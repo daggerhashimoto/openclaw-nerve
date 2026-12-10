@@ -28,7 +28,7 @@
  */
 import { isSessionGone } from '../core/sessionDirectory.js';
 import type { HermesMessageRow } from '../hermes/types.js';
-import { invalidRequest } from '../protocol/frames.js';
+import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import { optionalInteger, optionalString } from '../protocol/params.js';
 import { defineSettings } from '../settings.js';
 import { defineGroup, type Handler, type SidecarContext } from './context.js';
@@ -60,7 +60,7 @@ const LIST_OFFSET_MAX = 1_000_000;
 /** OpenClaw lists 50 session rows unless asked (usage.ts `sessions.usage`). */
 const DEFAULT_SESSION_ROWS = 50;
 const MAX_SESSION_ROWS = 1_000;
-/** Compression segments a key's usage follows back (each one a Hermes call). */
+/** Compression segments a key's usage follows back (each one a Hermes call, and one more to tell a cut chain from one that ends there). */
 const MAX_CHAIN = 8;
 
 /** `SessionsUsageParams` fields that filter or project in ways the sidecar does not offer: refused, never ignored. */
@@ -177,14 +177,20 @@ function keyFor(ctx: SidecarContext, record: UsageRecord): string {
  * before it (a parent that ended with `end_reason: "compression"`; a fork's parent ended
  * `branched` and is another conversation). Captured from Hermes v1.0.0 at commit 2e0157dd on
  * 2026-12-09: test/fixtures/hs-06-sessions-list-children.json.
+ *
+ * Each segment started before the one that continues it (the same capture: the root at
+ * 1796852204.6, then 1796852245.8 and 1796852245.9), so once a segment started before `fromMs`,
+ * none before it can count, and the walk stops. `MAX_CHAIN` segments at most are read; when one
+ * more segment of the conversation exists and could fall in the range, `cut` says the totals may
+ * be short.
  */
-async function conversationRecords(ctx: SidecarContext, key: string): Promise<UsageRecord[]> {
-  if (!ctx.keys.owns(key)) return [];
+async function conversationRecords(ctx: SidecarContext, key: string, fromMs: number): Promise<{ records: UsageRecord[]; cut: boolean }> {
+  const records: UsageRecord[] = [];
+  if (!ctx.keys.owns(key)) return { records, cut: false };
   const entry = await ctx.directory.resolve(key);
-  if (!entry?.sessionId) return [];
-  const out: UsageRecord[] = [];
+  if (!entry?.sessionId) return { records, cut: false };
   let id: string | null = entry.sessionId;
-  for (let hop = 0; id && hop < MAX_CHAIN; hop += 1) {
+  for (let hop = 0; id && hop <= MAX_CHAIN; hop += 1) {
     let session;
     try {
       session = await ctx.hermes.sessions.get(id);
@@ -195,11 +201,14 @@ async function conversationRecords(ctx: SidecarContext, key: string): Promise<Us
     // A segment before the first one counts only when it was cut by compression
     if (hop > 0 && session.end_reason !== 'compression') break;
     const record = recordOf(session);
-    if (!record || out.some((r) => r.id === record.id)) break;
-    out.push(record);
+    if (!record || records.some((r) => r.id === record.id)) break;
+    // One past the bound: read only to tell whether the chain goes on into the range
+    if (hop === MAX_CHAIN) return { records, cut: record.startedMs >= fromMs };
+    records.push(record);
+    if (record.startedMs < fromMs) break;
     id = record.parentId;
   }
-  return out;
+  return { records, cut: false };
 }
 
 function emptyWindowReport(ctx: SidecarContext, window: UsageWindow): Record<string, unknown> {
@@ -234,23 +243,27 @@ const sessionsUsage: Handler = async (params, ctx) => {
   if (agentId && agentId !== ctx.agentId) return emptyWindowReport(ctx, window);
 
   let records: UsageRecord[];
-  let truncated = false;
+  let partial: { reason: string; message: string } | undefined;
   if (key) {
-    records = await conversationRecords(ctx, key);
+    const conversation = await conversationRecords(ctx, key, window.startMs);
+    records = conversation.records;
+    if (conversation.cut) {
+      partial = { reason: 'chain-limit', message: `Only the newest ${MAX_CHAIN} compression segments of this conversation were read; totals may be short.` };
+    }
   } else {
     const listing = await listingsOf(ctx).get(window.startMs);
     records = listing.records;
-    truncated = listing.truncated;
+    if (listing.truncated) {
+      const maxSessions = ctx.settings.get(settings).maxSessions;
+      partial = { reason: 'session-limit', message: `Only the ${maxSessions} most recently active Hermes sessions were read; totals may be short.` };
+    }
   }
-  const maxSessions = ctx.settings.get(settings).maxSessions;
   return buildUsageReport(records, window, {
     agentId: ctx.agentId,
     keyFor: (record) => keyFor(ctx, record),
     limit,
     offset,
-    ...(truncated
-      ? { partial: { reason: 'session-limit', message: `Only the ${maxSessions} most recently active Hermes sessions were read; totals may be short.` } }
-      : {}),
+    ...(partial ? { partial } : {}),
   });
 };
 
@@ -261,6 +274,13 @@ const DEFAULT_LOGS = 200;
 const MAX_LOGS = 1_000;
 /** Hermes returns 500 messages at most per page (api_server_store.py:137). */
 const MESSAGE_PAGE = 500;
+/**
+ * Rows read for one answer: four per entry asked for, and at least two pages. Rows that are not
+ * entries are few: a `session_meta` row after a turn's first reply (one in the 13 rows of
+ * test/fixtures/messages-default.json), and an empty hidden row or two where a run was stopped. So
+ * a real transcript gives its entries well inside this.
+ */
+const logRowsFor = (limit: number) => Math.max(2 * MESSAGE_PAGE, 4 * limit);
 /** Text kept across one answer; older entries past it keep their time and role, with their text cut. */
 const LOGS_TEXT_BUDGET = 1_000_000;
 
@@ -271,16 +291,21 @@ const sessionsUsageLogs: Handler = async (params, ctx) => {
   const entry = await ctx.directory.resolve(key);
   if (!entry?.sessionId) return { logs: [] };
 
-  // Newest first while collecting; rows of other roles (`session_meta` after each turn) are skipped
+  // Newest first while collecting; rows of other roles (`session_meta` after each turn) are skipped.
+  // Fewer entries than asked tells Nerve it saw the whole transcript (server/lib/attention-activity.ts
+  // counts the hours before a full page's oldest entry as unknown, and those of a shorter one as
+  // quiet), so a read the row bound stops short fails instead of answering short.
   const newest: UsageLogEntry[] = [];
   let cursor: string | null = null;
   const pageSize = Math.min(MESSAGE_PAGE, Math.ceil(limit * 1.5) + 10);
-  const maxPages = Math.ceil(limit / MESSAGE_PAGE) + 2;
-  for (let page = 0; page < maxPages && newest.length < limit; page += 1) {
+  const maxRows = logRowsFor(limit);
+  const maxPages = Math.ceil(maxRows / pageSize) + 2;
+  let scanned = 0;
+  for (let page = 0; ; page += 1) {
     let rows: HermesMessageRow[];
     let hasMore: boolean;
     try {
-      const read = await ctx.hermes.sessions.messages(entry.sessionId, { limit: pageSize, beforeCursor: cursor });
+      const read = await ctx.hermes.sessions.messages(entry.sessionId, { limit: Math.min(pageSize, maxRows - scanned), beforeCursor: cursor });
       rows = read.rows;
       hasMore = read.hasMore;
       cursor = read.nextCursor;
@@ -289,11 +314,15 @@ const sessionsUsageLogs: Handler = async (params, ctx) => {
       if (isSessionGone(err)) break;
       throw err;
     }
+    scanned += rows.length;
     for (let i = rows.length - 1; i >= 0 && newest.length < limit; i -= 1) {
       const logEntry = logEntryOf(rows[i]);
       if (logEntry) newest.push(logEntry);
     }
-    if (!hasMore || !cursor || rows.length === 0) break;
+    if (newest.length >= limit || !hasMore || !cursor || rows.length === 0) break;
+    if (scanned >= maxRows || page + 1 >= maxPages) {
+      throw new MethodError(ErrorCodes.UNAVAILABLE, `the newest ${scanned} transcript rows hold ${newest.length} entries, fewer than the ${limit} asked for; ask for fewer`);
+    }
   }
 
   let budget = LOGS_TEXT_BUDGET;

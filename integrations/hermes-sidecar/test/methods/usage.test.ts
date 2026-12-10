@@ -174,6 +174,43 @@ describe('sessions.usage', () => {
     expect(report.partial).toBeUndefined();
   });
 
+  it('says a conversation\'s totals may be short when its compression chain is longer than it reads', async () => {
+    // seg0 (9 days ago) ... seg9 (now), one a day; each segment from seg1 on continues the one before
+    // after compression. seg0 ended `branched`: seg1 was forked from it, so seg0 is another conversation.
+    const seededAt = Date.now();
+    h = await startHarness({
+      seed: (fake) => {
+        for (let i = 0; i < 10; i++) {
+          const started = seededAt / 1000 - (9 - i) * DAY;
+          const s = fake.store.createSession({ id: `seg${i}`, model: 'm', lastActive: started + 60 });
+          s.startedAt = started;
+          setUsage(s, { input_tokens: 100, output_tokens: 10, api_call_count: 1, estimated_cost_usd: 0.01 });
+          if (i > 0) s.extra.parent_session_id = `seg${i - 1}`;
+          if (i < 9) s.extra.end_reason = i === 0 ? 'branched' : 'compression';
+        }
+      },
+    });
+    const c = await h.client();
+    const ids = (report: Report) => report.sessions.map((s) => s.sessionId).sort();
+    // seg9 back to seg2 is as far as it reads; seg1 is one more segment of the same conversation
+    const all = await c.request('sessions.usage', { key: 'agent:hermes:direct:seg9', range: 'all' }) as Report;
+    expect(ids(all)).toEqual(['seg2', 'seg3', 'seg4', 'seg5', 'seg6', 'seg7', 'seg8', 'seg9']);
+    expect(all.cacheStatus).toEqual({ status: 'partial' });
+    expect(all.partial).toMatchObject({ reason: 'chain-limit', message: expect.stringContaining('8') });
+    // A range seg1 started before loses nothing to the cut: whole
+    const eight = await c.request('sessions.usage', { key: 'agent:hermes:direct:seg9', ...nerveRequest(8, seededAt), agentScope: undefined }) as Report;
+    expect(ids(eight)).toHaveLength(8);
+    expect(eight.cacheStatus).toEqual({ status: 'fresh' });
+    expect(eight.partial).toBeUndefined();
+    // A range that holds seg1 is short
+    const nine = await c.request('sessions.usage', { key: 'agent:hermes:direct:seg9', ...nerveRequest(9, seededAt), agentScope: undefined }) as Report;
+    expect(nine.cacheStatus).toEqual({ status: 'partial' });
+    // A chain that ends at the bound (seg8 back to seg1; seg0 is the fork's source) is whole
+    const ends = await c.request('sessions.usage', { key: 'agent:hermes:direct:seg8', range: 'all' }) as Report;
+    expect(ids(ends)).toEqual(['seg1', 'seg2', 'seg3', 'seg4', 'seg5', 'seg6', 'seg7', 'seg8']);
+    expect(ends.cacheStatus).toEqual({ status: 'fresh' });
+  });
+
   it('answers a key with its conversation: the current session and the compression segments before it', async () => {
     h = await startHarness({
       seed: (fake) => {
@@ -284,6 +321,45 @@ describe('sessions.usage.logs', () => {
     // The newest keep their text, the oldest past the budget keep their time and role
     expect(read.logs[0].content).toBe('…');
     expect(h.fake.requests.filter((r) => r.path === '/api/sessions/long_session/messages')).toHaveLength(3);
+  });
+
+  it('reads past rows that are not entries until it has the entries asked for', async () => {
+    h = await startHarness({
+      seed: (fake) => {
+        const s = fake.store.createSession({ id: 'meta_heavy' });
+        for (let i = 0; i < 60; i++) {
+          fake.store.appendRow(s.id, { role: 'user', content: `entry ${i}` });
+          for (let j = 0; j < 9; j++) fake.store.appendRow(s.id, { role: 'session_meta' });
+        }
+      },
+    });
+    const c = await h.client();
+    const read = await c.request('sessions.usage.logs', { key: 'agent:hermes:direct:meta_heavy', limit: 50 }) as Logs;
+    // Exactly what was asked: a shorter answer would read to Nerve as the whole transcript
+    expect(read.logs).toHaveLength(50);
+    expect(read.logs[0].content).toBe('entry 10');
+    expect(read.logs[49].content).toBe('entry 59');
+  });
+
+  it('fails rather than answer short when the entries asked for lie past what it reads', async () => {
+    h = await startHarness({
+      seed: (fake) => {
+        const s = fake.store.createSession({ id: 'mostly_meta' });
+        for (let i = 0; i < 60; i++) {
+          fake.store.appendRow(s.id, { role: 'user', content: `entry ${i}` });
+          for (let j = 0; j < 60; j++) fake.store.appendRow(s.id, { role: 'session_meta' });
+        }
+      },
+    });
+    const c = await h.client();
+    // Nerve's Desk counts a session it cannot read as no data, never as quiet (server/lib/attention-activity.ts)
+    await expect(c.request('sessions.usage.logs', { key: 'agent:hermes:direct:mostly_meta', limit: 50 }))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringContaining('50') });
+    // Reads stay bounded: 1000 rows for 50 entries
+    const read = h.fake.requests.filter((r) => r.path === '/api/sessions/mostly_meta/messages');
+    expect(read.reduce((n, r) => n + Number(r.query.limit), 0)).toBeLessThanOrEqual(1_000);
+    // Fewer entries asked for than the rows read hold: answered
+    expect(await c.request('sessions.usage.logs', { key: 'agent:hermes:direct:mostly_meta', limit: 10 })).toMatchObject({ logs: expect.arrayContaining([{ timestamp: expect.any(Number), role: 'user', content: 'entry 59' }]) });
   });
 
   it('is empty for a conversation with no Hermes session or one Hermes deleted, and refuses a bad key', async () => {

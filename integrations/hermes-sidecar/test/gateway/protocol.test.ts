@@ -173,6 +173,21 @@ describe('events', () => {
     await expect(reader.request('agents.list')).resolves.toBeDefined();
   });
 
+  it('does not send an event too large for one frame: it leaves a gap in seq, and the connection stays', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    const [conn] = h.sidecar.ctx.hub.ready();
+    expect(h.sidecar.ctx.hub.sendTo(conn.id, 'seam-test.small', { n: 1 })).toBe(true);
+    // A burst of events larger than a quarter of the client's buffer: none is sent, none closes it
+    for (let i = 0; i < 4; i++) expect(h.sidecar.ctx.hub.sendTo(conn.id, 'seam-test.big', { text: 'x'.repeat(5 * 1024 * 1024) })).toBe(false);
+    expect(h.sidecar.ctx.hub.sendTo(conn.id, 'seam-test.small', { n: 2 })).toBe(true);
+    await c.waitFor(() => c.events.filter((e) => e.event === 'seam-test.small').length === 2);
+    const [first, second] = c.events.filter((e) => e.event === 'seam-test.small');
+    expect(second.seq! - first.seq!).toBe(5);
+    expect(c.events.some((e) => e.event === 'seam-test.big')).toBe(false);
+    expect(c.closeCode).toBeNull();
+  });
+
   it('tells clients it is shutting down, then closes them with 1012', async () => {
     h = await startHarness();
     const c = await h.client();

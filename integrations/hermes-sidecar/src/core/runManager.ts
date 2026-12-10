@@ -180,6 +180,15 @@ function isWithdrawn(err: unknown): boolean {
   return err instanceof MethodError && err.message === WITHDRAWN;
 }
 
+/**
+ * A send under a key whose first send went to another conversation: the key moved since (a reset)
+ * and the message belongs to the old one. Nerve shows this text, and the operator sends the message
+ * again as a new one.
+ */
+function resetSinceSent(): MethodError {
+  return invalidRequest('this message was first sent before this conversation was reset; send it again as a new message');
+}
+
 /** Errors of sends `fail` kept as failed (a WeakSet: nothing to clean up). */
 const keptFailed = new WeakSet<object>();
 
@@ -281,8 +290,15 @@ export class RunManager {
     if (this.closing) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is shutting down', { retryable: true });
     if (text.length > this.timing.maxPromptChars) throw invalidRequest(`message is longer than ${this.timing.maxPromptChars} characters`);
     const existing = this.deps.state.send(key);
+    // A send pruned from the map since: answered as it would have been, settled, and not posted
+    // again (Hermes would refuse or replay the reused key within its idempotency window)
+    const retired = existing ? null : this.deps.state.retiredSend(key);
+    if (retired) {
+      if (retired.sessionKey !== sessionKey) throw resetSinceSent();
+      return { ack: { runId: key, status: 'ok' }, begin: null };
+    }
     if (existing) {
-      if (existing.sessionKey !== sessionKey) throw invalidRequest('idempotencyKey was already used for another session');
+      if (existing.sessionKey !== sessionKey) throw resetSinceSent();
       const unanswered = existing.status === 'lost' && existing.hermesRunId === null && existing.pendingText !== null;
       if (!unanswered) {
         // Still being saved or posted for the first caller: answer only once that is done, and with

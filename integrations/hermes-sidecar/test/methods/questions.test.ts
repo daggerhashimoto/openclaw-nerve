@@ -244,6 +244,18 @@ describe('questions that end without an answer', () => {
     await expect(c.request('question.resolve', { id: record.id, answers: answers(['red']) })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
+  it('reports an unanswered question expired when nothing after the settle tells why it settled', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record } = await ask(c, harness, [clarifyStep(capturedClarify('unanswered'), { timeoutMs: 100 }), { gate: 'quiet' }, { complete: 'none' }], 'Ask, then go quiet.');
+    await c.waitFor(() => harness.fake.store.runs.size > 0 && [...harness.fake.store.runs.values()].some((r) => r.answers.length > 0), 5_000, 'the timeout');
+    // Settled, the tool ended (which tells nothing), and the run waits: not listed, not answerable
+    expect(await list(c)).toEqual([]);
+    await expect(c.request('question.resolve', { id: record.id, cancel: true })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'expired' });
+    harness.fake.store.openGate('quiet');
+  });
+
   it('reports a question cancelled when the run is stopped while it waits', async () => {
     const harness = await start();
     const c = await harness.client();

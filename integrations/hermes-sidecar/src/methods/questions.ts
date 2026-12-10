@@ -233,7 +233,7 @@ class QuestionDesk {
       this.onSettled(run, event);
       return;
     }
-    if (NOT_DECISIVE.has(event.event)) return;
+    if (this.entries.size === 0 || NOT_DECISIVE.has(event.event)) return;
     // After a stop the run ends cancelled; after a timeout the turn goes on (hs-05-clarify-unanswered.sse)
     const stopped = event.event === 'run.cancelled' || event.event === 'run.interrupted';
     for (const entry of this.ofRun(run.hermesRunId)) {
@@ -296,6 +296,7 @@ class QuestionDesk {
     // Timed out or withdrawn by a stop: the run's next event tells which
     entry.phase = 'settling';
     entry.timer = this.later(SETTLE_DECIDE_MS, () => {
+      entry.timer = null;
       if (this.entries.get(entry.id) === entry) this.end(entry, { status: 'expired' });
     });
   }
@@ -334,10 +335,11 @@ class QuestionDesk {
       return;
     }
     let pending: ClarifyPrompt[];
-    let live: boolean;
+    let stopped = false;
     try {
       const status = await this.ctx.hermes.runs.status(run.hermesRunId);
-      live = !TERMINAL_RUN_STATUSES.has(status.status);
+      const live = !TERMINAL_RUN_STATUSES.has(status.status);
+      stopped = status.status === 'cancelled' || status.status === 'interrupted';
       const controls: unknown[] = Array.isArray(status.pending_controls) ? status.pending_controls.slice(0, 64) : [];
       pending = live ? controls.map(readClarifyPrompt).filter((p): p is ClarifyPrompt => p !== null) : [];
     } catch (err) {
@@ -345,7 +347,6 @@ class QuestionDesk {
       if (err instanceof HermesError && err.kind === 'http' && err.status === 404) {
         // Hermes no longer knows the run: nothing of it can be answered
         pending = [];
-        live = false;
       } else {
         // Hermes cannot be asked: what the replay rebuilt is the best there is, so show it rather than hide it
         this.ctx.log.warn('could not read a run\'s pending questions', { runId: run.runId, error: err });
@@ -364,9 +365,9 @@ class QuestionDesk {
       if (entry.phase === 'pending' && !entry.announced) this.announce(entry);
     }
     for (const entry of this.ofRun(run.hermesRunId)) {
-      if (waiting.has(entry.id) || entry.phase !== 'pending' || entry.seenAt > started) continue;
+      if (waiting.has(entry.id) || entry.phase !== 'pending' || entry.seenAt >= started) continue;
       // Settled while the sidecar was not looking
-      this.end(entry, { status: live ? 'expired' : 'cancelled' });
+      this.end(entry, { status: stopped ? 'cancelled' : 'expired' });
     }
   }
 
@@ -479,7 +480,8 @@ class QuestionDesk {
     this.ctx.hub.broadcast(event, payload, (conn) => scopeAllows(conn.scopes, QUESTIONS_SCOPE));
   }
 
-  private later(ms: number, fn: () => void): ReturnType<typeof setTimeout> {
+  private later(ms: number, fn: () => void): ReturnType<typeof setTimeout> | null {
+    if (this.closed) return null;
     const timer = setTimeout(() => {
       this.timers.delete(timer);
       if (!this.closed) fn();

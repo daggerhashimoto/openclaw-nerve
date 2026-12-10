@@ -58,6 +58,13 @@ describe('addresses', () => {
     expect(cidrContains(ula, 'fe80::1')).toBe(false);
     expect(cidrContains(parseCidr('0.0.0.0/0')!, '8.8.8.8')).toBe(true);
     for (const bad of ['10.0.0.0/33', 'fd00::/129', '10.0.0.0/8/1', 'host.example', '10.0.0.0/x', '']) expect(parseCidr(bad)).toBeNull();
+    // An IPv4-mapped block is the IPv4 block it maps: its prefix counts the 96 bits in front
+    expect(parseCidr('::ffff:100.64.0.0/106')).toEqual(parseCidr('100.64.0.0/10'));
+    expect(cidrContains(parseCidr('::ffff:100.64.0.0/106')!, '100.100.1.1')).toBe(true);
+    expect(cidrContains(parseCidr('::ffff:100.64.0.0/106')!, '100.128.0.1')).toBe(false);
+    expect(parseCidr('::ffff:10.0.0.5')).toEqual(parseCidr('10.0.0.5'));
+    expect(parseCidr('::ffff:10.0.0.5/128')).toEqual(parseCidr('10.0.0.5/32'));
+    for (const bad of ['::ffff:10.0.0.0/95', '::ffff:10.0.0.0/129']) expect(parseCidr(bad)).toBeNull();
   });
 
   it('takes the same loopback spellings for the bind host (config.ts)', () => {

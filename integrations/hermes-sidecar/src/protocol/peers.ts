@@ -105,6 +105,12 @@ export function parseCidr(text: string): Cidr | null {
   if (prefix !== undefined) {
     if (!/^\d{1,3}$/.test(prefix)) return null;
     bits = Number(prefix);
+    // An IPv4-mapped IPv6 block (::ffff:100.64.0.0/106) is the IPv4 block it maps (100.64.0.0/10):
+    // its prefix counts the 96 bits in front of the IPv4 address. A shorter one is not all mapped
+    if (version === 4 && addr.includes(':')) {
+      if (bits < 96 || bits > 128) return null;
+      bits -= 96;
+    }
     if (bits > width) return null;
   }
   return { version, base: value & mask(version, bits), bits };

@@ -270,6 +270,66 @@ describe('a send during a reset', () => {
     await until(() => h.fake.store.fenced.has(id), 'the removal');
   });
 
+  it('a reset that waited past its deadline stops nothing and makes nothing', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN });
+    h.fake.store.scripts.push([{ gate: 'going' }, { complete: 'first done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'going', idempotencyKey: 'dl-1' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'dl-2' });
+    // A rename holds the key's queue; the reset waits behind it
+    const renaming = h.fake.holdNext('PATCH', '/api/sessions/:id');
+    const patching = c.request('sessions.patch', { key: MAIN, label: 'Ops' });
+    await renaming.reached;
+    const madeBefore = sessionsMade();
+    const resetting = c.request('sessions.reset', { key: MAIN });
+    await c.request('agents.list', {});
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + RESET_DEADLINE_MS + 1_000);
+    try {
+      renaming.release();
+      await patching;
+      await expect(resetting).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/took too long/) });
+    } finally {
+      clock.mockRestore();
+    }
+    // The run going and the message queued behind it were left alone
+    expect(sessionsMade()).toBe(madeBefore);
+    h.fake.store.openGate('going');
+    await c.waitForRunEnd('dl-1');
+    await c.waitForRunEnd('dl-2');
+    expect(c.runKinds('dl-1')).toContain('chat:final');
+    expect(c.runKinds('dl-2')).toContain('chat:final');
+    expect(c.runKinds('dl-1')).not.toContain('chat:aborted');
+    expect(c.runKinds('dl-2')).not.toContain('chat:aborted');
+  });
+
+  it('a reset waiting for the stopped run to end gives up at its deadline, not later', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN });
+    const old = hermesIdOf(MAIN);
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'going', idempotencyKey: 'dq-1' });
+    await c.waitFor(() => h.sidecar.ctx.runs.snapshot(MAIN) !== null);
+    // The read after the stopped run is held: the run is not over until it answers
+    const readBack = h.fake.holdNext('GET', '/api/sessions/:id/messages');
+    const madeBefore = sessionsMade();
+    const resetting = c.request('sessions.reset', { key: MAIN });
+    await readBack.reached;
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + RESET_DEADLINE_MS + 1_000);
+    try {
+      await expect(resetting).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/took too long/) });
+    } finally {
+      clock.mockRestore();
+    }
+    readBack.release();
+    await c.waitForRunEnd('dq-1');
+    expect(sessionsMade()).toBe(madeBefore);
+    expect(hermesIdOf(MAIN)).toBe(old);
+  });
+
   it('a rename asked during a reset wins over the label the reset moves after it', async () => {
     h = await startHarness();
     const c = await h.client();

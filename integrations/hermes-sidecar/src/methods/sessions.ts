@@ -720,6 +720,11 @@ function watchesOf(ctx: SidecarContext): Map<string, ResetWatch> {
   return map;
 }
 
+/** The reset was asked more than RESET_DEADLINE_MS ago. */
+function pastDeadline(asked: number): boolean {
+  return Date.now() - asked > RESET_DEADLINE_MS;
+}
+
 function resetTooSlow(): MethodError {
   return new MethodError(ErrorCodes.UNAVAILABLE, 'the reset took too long and was not done; reset again', { retryable: true });
 }
@@ -746,16 +751,19 @@ function sentSince(ctx: SidecarContext, key: string, mark: number, watch: ResetW
  * send is taken under the key meanwhile (it stays in the conversation it was sent to) or the run
  * does not end in time.
  */
-async function quiesce(ctx: SidecarContext, key: string, mark: number, watch: ResetWatch): Promise<void> {
+async function quiesce(ctx: SidecarContext, key: string, mark: number, watch: ResetWatch, asked: number): Promise<void> {
   if (ctx.runs.isBusy(key)) {
     // A stop Hermes did not take shows below as a run that does not end
     await ctx.runs.abort({ sessionKey: key }).catch((err: unknown) => ctx.log.warn('reset: the run going could not be stopped', { key, error: err }));
   }
-  const deadline = Date.now() + RESET_SETTLE_MS;
+  // Never past the reset's own deadline: it would be refused then anyway, and the client should
+  // hear so before it stops waiting
+  const settleBy = Date.now() + RESET_SETTLE_MS;
   while (ctx.runs.isBusy(key)) {
     if (sentSince(ctx, key, mark, watch)) throw sentDuringReset();
     if (detached.has(ctx)) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is shutting down', { retryable: true });
-    if (Date.now() > deadline) {
+    if (pastDeadline(asked)) throw resetTooSlow();
+    if (Date.now() > settleBy) {
       throw new MethodError(ErrorCodes.UNAVAILABLE, 'the run going in this conversation did not stop in time; reset again', { retryable: true });
     }
     await pause(RESET_POLL_MS);
@@ -776,7 +784,7 @@ function resetFence(ctx: SidecarContext, key: string, mark: number, watch: Reset
   if (t.life.get(key) === null && !roomForLife(ctx, ctx.keys.isMain(key))) {
     throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar tracks too many conversations; delete some you no longer need', { retryable: true });
   }
-  if (Date.now() - asked > RESET_DEADLINE_MS) throw resetTooSlow();
+  if (pastDeadline(asked)) throw resetTooSlow();
   const before = ctx.state.session(key);
   ctx.directory.bindMade(key, created);
   retireUnanswered(ctx, key, before?.lineageRootId ?? before?.sessionId ?? null);
@@ -1165,7 +1173,11 @@ const reset: Handler = async (params, ctx) => {
     const watching = watchesOf(ctx);
     watching.set(key, watch);
     try {
-      await quiesce(ctx, key, mark, watch);
+      // A reset that waited past its deadline (in the key's queue, say) stops nothing and makes
+      // nothing: it would be refused at the end, and what it stopped would stay stopped
+      if (pastDeadline(asked)) throw resetTooSlow();
+      await quiesce(ctx, key, mark, watch, asked);
+      if (pastDeadline(asked)) throw resetTooSlow();
       const made = await ctx.directory.makeSession();
       let bound = false;
       try {

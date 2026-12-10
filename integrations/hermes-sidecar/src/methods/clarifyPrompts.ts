@@ -243,6 +243,57 @@ export function hermesAnswer(mapped: MappedQuestion, values: readonly string[]):
   return { answer };
 }
 
+/**
+ * What the clarify tool's result in the transcript says of one of its questions: `answered` with
+ * the answer values as Nerve names them, `skipped`, or `unanswered` (timed out, cancelled, not
+ * delivered). The result is the tool row's content, `{responses: [{question, choices_offered,
+ * status, user_response}], outcome}` (tools/clarify_tool.py:95-112 `_result`), one response per
+ * question of the call, in the order Hermes asked them. `index` is which one; null when the sidecar
+ * did not see the call's start, and then the only response, or the one whose question this is.
+ * A picked choice comes back as the choice Hermes offered (`choices_offered`), so it is named by
+ * the option at the same place; typed text is kept as typed (scrubbed). Null when the content is
+ * not such a result or does not hold the question.
+ */
+export function readClarifyResult(
+  content: unknown,
+  mapped: MappedQuestion,
+  index: number | null,
+  question: string,
+  scrub: (text: string) => string,
+): { status: 'answered'; values: string[] } | { status: 'skipped' | 'unanswered' } | null {
+  let parsed: unknown = content;
+  if (typeof content === 'string') {
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      return null;
+    }
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.responses)) return null;
+  const responses = parsed.responses.filter(isRecord);
+  if (responses.length !== parsed.responses.length) return null;
+  let at = index;
+  if (at === null) {
+    const asked = stripSkipHint(question);
+    at = responses.length === 1 ? 0 : responses.findIndex((r) => r.question === asked);
+  }
+  const response = at !== null && at >= 0 ? responses[at] : undefined;
+  if (!response) return null;
+  if (response.status === 'skipped') return { status: 'skipped' };
+  if (response.status !== 'answered') return { status: 'unanswered' };
+  const given = Array.isArray(response.user_response) ? response.user_response : [response.user_response];
+  const offered = Array.isArray(response.choices_offered) ? response.choices_offered : [];
+  const values: string[] = [];
+  for (const raw of given.slice(0, MAX_ANSWER_VALUES)) {
+    if (typeof raw !== 'string' || raw.trim().length === 0) continue;
+    const place = offered.indexOf(raw);
+    const option = place >= 0 ? mapped.question.options[place] : undefined;
+    const value = option ? option.value ?? option.label : clip(scrub(raw), MAX_ANSWER_CHARS);
+    if (!values.includes(value)) values.push(value);
+  }
+  return values.length > 0 ? { status: 'answered', values } : { status: 'skipped' };
+}
+
 /** A stable id for a prompt of a run, opaque to clients: the same after a restart of the sidecar. */
 export function questionIdFor(hermesRunId: string, promptId: string): string {
   return `hq_${createHash('sha256').update(`${hermesRunId}\n${promptId}`, 'utf8').digest('hex').slice(0, 24)}`;

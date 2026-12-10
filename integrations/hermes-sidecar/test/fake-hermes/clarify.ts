@@ -71,9 +71,55 @@ export function enableClarify(fake: FakeHermes): void {
   else fakeToolsets(fake).push({ name: 'clarify', enabled: true, configured: true, tools: ['clarify'] });
 }
 
+const RECOMMENDED = '(Recommended)';
+
+function bare(choice: string): string {
+  const trimmed = choice.trim();
+  return trimmed.toLowerCase().endsWith(RECOMMENDED.toLowerCase()) ? trimmed.slice(0, -RECOMMENDED.length).trim() : trimmed;
+}
+
+/**
+ * The clarify tool's result for an answer, as Hermes writes it to the transcript before
+ * `tool.completed` (tools/clarify_tool.py:87-112 `_result`; agent/tool_executor.py:205-218 flushes
+ * the tool row before the UI hears of it): one response per question, with `status` answered,
+ * skipped or unanswered and `user_response` (the answer without the recommendation label; a
+ * multi-select answer's JSON array as a list).
+ */
+export function clarifyResult(prompt: object, answer: string | null): string {
+  const fields = prompt as { question?: unknown; choices?: unknown; multi_select?: unknown };
+  const choices = Array.isArray(fields.choices) ? fields.choices.map((c) => bare(String(c))) : [];
+  let status = 'unanswered';
+  let value: string | string[] | null = null;
+  if (answer !== null && answer.trim() === '') status = 'skipped';
+  else if (answer !== null) {
+    status = 'answered';
+    if (fields.multi_select === true) {
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(answer); } catch { parsed = null; }
+      value = (Array.isArray(parsed) ? parsed : [answer]).map((v) => bare(String(v))).filter((v) => v.length > 0);
+    } else {
+      value = bare(answer);
+    }
+  }
+  const question = String(fields.question ?? '').split('\n')[0];
+  return JSON.stringify({ responses: [{ question, choices_offered: choices.length > 0 ? choices : null, status, user_response: value }], outcome: answer === null ? 'timed_out' : 'submitted' });
+}
+
 export function register(fake: FakeHermes): void {
   fake.route('POST', '/v1/runs/:runId/clarify', (req, res) => {
+    const run = fake.store.runs.get(req.params.runId);
+    const asked = run?.pending.find((p) => p.kind === 'clarify' && p.prompt_id === (req.body as { request_id?: unknown } | null)?.request_id);
     const { status, body } = fake.store.answerControl(req.params.runId, 'clarify', req.body);
+    // Hermes writes the clarify tool's result to the transcript; the fake's own tool row (an
+    // `{output}` row written after it, under the same call id) is not shaped like one
+    if (run && asked && status === 200 && (body as { status?: unknown }).status === 'resolved') {
+      const rows = fake.store.rows.get(fake.store.resolve(run.sessionId)?.id ?? run.sessionId) ?? [];
+      const call = [...rows].reverse().flatMap((row) => (row.tool_calls ?? []) as Array<{ id?: string; function?: { name?: string } }>).find((c) => c.function?.name === 'clarify');
+      const answer = (req.body as { answer?: unknown }).answer;
+      if (call?.id && typeof answer === 'string') {
+        fake.store.appendRow(run.sessionId, { role: 'tool', content: clarifyResult(asked, answer), tool_call_id: call.id, tool_name: 'clarify' });
+      }
+    }
     sendJson(res, status, body);
   });
 }

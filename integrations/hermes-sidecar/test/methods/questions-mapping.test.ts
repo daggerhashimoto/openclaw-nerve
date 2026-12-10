@@ -19,6 +19,7 @@ import {
   questionIdFor,
   readAnswerValues,
   readClarifyPrompt,
+  readClarifyResult,
   splitRecommended,
   stripSkipHint,
   UNLIMITED_HORIZON_MS,
@@ -226,6 +227,43 @@ describe('answers', () => {
     expect(fixture('hs-05-clarify-choice-respond.json').request.body).toEqual({ request_id: 'e8ac67be2b', execution_generation: 1, answer: 'green' });
     expect(fixture('hs-05-clarify-skip-respond.json').request.body).toMatchObject({ answer: '' });
     expect(fixture('hs-05-clarify-choice-respond.json').response).toMatchObject({ status: 200, body: { status: 'resolved', prompt_id: 'e8ac67be2b' } });
+  });
+});
+
+describe('the clarify tool\'s result', () => {
+  const same = (t: string) => t;
+  const choice = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, ...capturedClarify('choice') })!, same);
+  // As tools/clarify_tool.py:95-112 writes it: the choices offered without the label, the pick as offered
+  const result = (responses: unknown[], outcome = 'submitted') => JSON.stringify({ responses, outcome });
+  const response = (fields: Record<string, unknown>) => ({ question: 'Which colour do you prefer?', choices_offered: ['red', 'green', 'blue'], ...fields });
+
+  it('names a picked choice by its option, typed text as typed', () => {
+    expect(readClarifyResult(result([response({ status: 'answered', user_response: 'green' })]), choice, 0, 'Which colour do you prefer?', same)).toEqual({ status: 'answered', values: ['green'] });
+    // The recommended choice: its option's value
+    expect(readClarifyResult(result([response({ status: 'answered', user_response: 'red' })]), choice, 0, 'q', same)).toEqual({ status: 'answered', values: [choice.question.options[0].value ?? choice.question.options[0].label] });
+    expect(readClarifyResult(result([response({ status: 'answered', user_response: 'teal SECRET' })]), choice, 0, 'q', (t) => t.replaceAll('SECRET', '***'))).toEqual({ status: 'answered', values: ['teal ***'] });
+  });
+
+  it('reads a skip, a timeout, and a multi-select answer', () => {
+    expect(readClarifyResult(result([response({ status: 'skipped', user_response: null })]), choice, 0, 'q', same)).toEqual({ status: 'skipped' });
+    expect(readClarifyResult(result([response({ status: 'unanswered', user_response: null })], 'timed_out'), choice, 0, 'q', same)).toEqual({ status: 'unanswered' });
+    const multi = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, ...multiSelectClarify() })!, same);
+    const picked = { question: 'Which environments should get the fix?', choices_offered: ['staging', 'production', 'preview'], status: 'answered', user_response: ['staging', 'preview'] };
+    expect(readClarifyResult(result([picked]), multi, 0, 'q', same)).toEqual({ status: 'answered', values: [multi.question.options[0].value ?? multi.question.options[0].label, 'preview'] });
+  });
+
+  it('finds the question by its place in the call, or by its text when the place is not known', () => {
+    const two = result([{ question: 'First?', choices_offered: null, status: 'answered', user_response: 'one' }, response({ status: 'answered', user_response: 'blue' })]);
+    expect(readClarifyResult(two, choice, 1, 'ignored', same)).toEqual({ status: 'answered', values: ['blue'] });
+    expect(readClarifyResult(two, choice, null, 'Which colour do you prefer?\nReply "skip" to skip this question.', same)).toEqual({ status: 'answered', values: ['blue'] });
+    expect(readClarifyResult(two, choice, null, 'Something else?', same)).toBeNull();
+    expect(readClarifyResult(two, choice, 5, 'q', same)).toBeNull();
+  });
+
+  it('is null for a row that is not a clarify result', () => {
+    expect(readClarifyResult('{"output": "", "exit_code": 0, "error": null}', choice, 0, 'q', same)).toBeNull();
+    expect(readClarifyResult('not json', choice, 0, 'q', same)).toBeNull();
+    expect(readClarifyResult('{"error": "Failed to get user input: boom"}', choice, 0, 'q', same)).toBeNull();
   });
 });
 

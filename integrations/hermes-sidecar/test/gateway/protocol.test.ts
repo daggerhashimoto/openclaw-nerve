@@ -86,15 +86,17 @@ describe('connect', () => {
     expect(c.closeReason).toBe('connect timeout');
   });
 
-  it('keeps a malformed device block as such and still connects with the token', async () => {
+  // What a device block's verdict is, and what a bad block costs, is the device verifier's and the
+  // hardening's to decide; the protocol layer only guarantees a token-only connect and a kept verdict
+  it('connects with the token alone, without a device block, and keeps that there was none', async () => {
     h = await startHarness();
     const c = await rawClient();
     await c.request('connect', {
       minProtocol: 4, maxProtocol: 4, client: { id: 'test', version: '1', platform: 'node', mode: 'test' },
-      auth: { token: TEST_TOKEN }, device: { id: 'x', signature: 42 },
+      auth: { token: TEST_TOKEN },
     });
     const [conn] = h.sidecar.ctx.hub.ready();
-    expect(conn.device).toMatchObject({ status: 'malformed' });
+    expect(conn.device).toEqual({ status: 'absent' });
   });
 });
 

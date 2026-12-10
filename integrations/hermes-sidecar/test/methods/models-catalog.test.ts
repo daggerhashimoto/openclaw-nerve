@@ -92,6 +92,20 @@ describe('buildCatalog', () => {
     expect(buildCatalog(options([], 'p q', 'm')).configuredRef).toBeNull();
   });
 
+  it('keeps a row for the configured default when the providers before it fill the cap', () => {
+    const catalog = buildCatalog(options([
+      { slug: 'a', name: null, isCurrent: false, authenticated: true, models: ['a1', 'a2', 'a3'] },
+      { slug: 'b', name: null, isCurrent: true, authenticated: true, models: ['b1', 'dflt'] },
+    ], 'b', 'dflt'), 3);
+    expect(catalog.models.map((m) => [m.ref, m.isDefault])).toEqual([['a/a1', false], ['a/a2', false], ['b/dflt', true]]);
+    // A default on a provider that cannot run reserves nothing
+    const noRun = buildCatalog(options([
+      { slug: 'a', name: null, isCurrent: false, authenticated: true, models: ['a1', 'a2', 'a3'] },
+      { slug: 'b', name: null, isCurrent: true, authenticated: false, models: ['dflt'] },
+    ], 'b', 'dflt'), 3);
+    expect(noRun.models.map((m) => m.ref)).toEqual(['a/a1', 'a/a2', 'a/a3']);
+  });
+
   it('stops at the model cap', () => {
     const catalog = buildCatalog(options([{ slug: 'p', name: null, isCurrent: false, authenticated: true, models: ['a', 'b', 'c'] }]), 2);
     expect(catalog.models.map((m) => m.model)).toEqual(['a', 'b']);
@@ -141,6 +155,25 @@ describe('ModelCatalog', () => {
     expect(await catalog.get()).toMatchObject({ stale: true, at: 0 });
     now = STALE_CATALOG_MS;
     await expect(catalog.get()).rejects.toThrow('Hermes is not reachable');
+  });
+
+  it('stays stale on a cache hit after a failed refresh, until a read succeeds', async () => {
+    let now = 0;
+    let fail = false;
+    const catalog = new ModelCatalog(async () => {
+      if (fail) throw new HermesError('network', 'Hermes is not reachable');
+      return answer;
+    }, { ttlMs: 30_000, now: () => now });
+    expect(await catalog.get()).toMatchObject({ stale: false });
+    fail = true;
+    now = 1_000;
+    expect(await catalog.get({ fresh: true })).toMatchObject({ stale: true });
+    now = 2_000;
+    expect(await catalog.get()).toMatchObject({ stale: true, at: 0 });
+    fail = false;
+    expect(await catalog.get({ fresh: true })).toMatchObject({ stale: false, at: 2_000 });
+    now = 3_000;
+    expect(await catalog.get()).toMatchObject({ stale: false });
   });
 
   it('fails when nothing was ever read', async () => {

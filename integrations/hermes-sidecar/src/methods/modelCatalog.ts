@@ -52,26 +52,37 @@ function refOf(provider: string, model: string): string | null {
   return back && back.provider === provider && back.model === model ? ref : null;
 }
 
-/** The catalog of one model options answer (pure). */
+/**
+ * The catalog of one model options answer (pure). At most `maxModels` rows, in Hermes' order; the
+ * configured default of a provider that can run always has one of them, however many rows the
+ * providers before it fill (a catalog without it would lose Nerve's primary model).
+ */
 export function buildCatalog(options: HermesModelOptions, maxModels = MAX_CATALOG_MODELS): Catalog {
   const configuredRef = options.provider && options.model ? refOf(options.provider, options.model) : null;
   const models: CatalogModel[] = [];
   const seen = new Set<string>();
-  for (const row of options.providers) {
-    // A row Hermes has no credentials for is a setup hint, not something it can run
-    // (hermes_cli/inventory.py:848 `_apply_picker_hints`, :703 `_append_unconfigured_rows`)
-    if (!row.authenticated) continue;
+  // A row Hermes has no credentials for is a setup hint, not something it can run
+  // (hermes_cli/inventory.py:848 `_apply_picker_hints`, :703 `_append_unconfigured_rows`)
+  const runnable = options.providers.filter((row) => row.authenticated);
+  let defaultPending = configuredRef !== null && runnable.some((row) => row.slug === options.provider);
+  for (const row of runnable) {
     const ids = [...row.models];
     // The configured default on a provider that can run is listed even when the provider's catalog
     // does not name it (a model typed into config.yaml): Hermes runs it for every run without a model.
     // Assumption: the evidence only shows a default that the provider row lists.
     if (row.slug === options.provider && options.model && !ids.includes(options.model)) ids.unshift(options.model);
     for (const model of ids) {
-      if (models.length >= maxModels) return { models, configuredRef };
       const ref = refOf(row.slug, model);
       if (!ref || seen.has(ref)) continue;
+      const isDefault = ref === configuredRef;
+      // The last free row is kept for the default while it is still to come
+      if (models.length >= maxModels - (defaultPending && !isDefault ? 1 : 0)) {
+        if (!defaultPending) return { models, configuredRef };
+        continue;
+      }
       seen.add(ref);
-      models.push({ ref, provider: row.slug, model, providerName: row.name, isDefault: ref === configuredRef });
+      if (isDefault) defaultPending = false;
+      models.push({ ref, provider: row.slug, model, providerName: row.name, isDefault });
     }
   }
   return { models, configuredRef };
@@ -88,6 +99,8 @@ export interface CatalogRead {
 /** The cached catalog of one sidecar. */
 export class ModelCatalog {
   private last: { catalog: Catalog; at: number } | null = null;
+  /** The last read of Hermes failed; cleared only by a read that succeeds. */
+  private failing = false;
   private loading: Promise<{ catalog: Catalog; at: number }> | null = null;
   private readonly read: () => Promise<HermesModelOptions>;
   private readonly ttlMs: number;
@@ -105,7 +118,8 @@ export class ModelCatalog {
    */
   async get(options: { fresh?: boolean } = {}): Promise<CatalogRead> {
     const last = this.last;
-    if (!options.fresh && last && this.now() - last.at < this.ttlMs) return { ...last, stale: false };
+    // A cached catalog read after a failed refresh is still stale: Hermes has not answered since
+    if (!options.fresh && last && this.now() - last.at < this.ttlMs) return { ...last, stale: this.failing };
     try {
       return { ...await this.load(), stale: false };
     } catch (err) {
@@ -120,7 +134,11 @@ export class ModelCatalog {
     const loading = this.read().then((options) => {
       const entry = { catalog: buildCatalog(options), at: this.now() };
       this.last = entry;
+      this.failing = false;
       return entry;
+    }, (err: unknown) => {
+      this.failing = true;
+      throw err;
     });
     this.loading = loading;
     // Cleared whichever way it ends; the caller sees the rejection, nothing else does

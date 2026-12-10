@@ -61,6 +61,17 @@ describe('status', () => {
     expect(status.hermes.reachable).toBe(false);
   });
 
+  it('stays unreachable after a failed refresh while the catalog is cached', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    expect(await c.request('status', {})).toMatchObject({ hermes: { reachable: true } });
+    h.fake.failNext('GET', '/api/model/options', 503);
+    await c.request('models.list', { refresh: true });
+    expect(await c.request('status', {})).toMatchObject({ model: 'opencode-go/deepseek-v4.1-flash', hermes: { reachable: false } });
+    await c.request('models.list', { refresh: true });
+    expect(await c.request('status', {})).toMatchObject({ hermes: { reachable: true } });
+  });
+
   it('needs only the read scope', async () => {
     h = await startHarness();
     const c = await h.client({ scopes: ['operator.read'] });

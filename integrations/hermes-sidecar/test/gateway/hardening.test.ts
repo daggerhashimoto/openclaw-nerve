@@ -69,9 +69,22 @@ function httpRequest(port: number, options: { method?: string; path: string; hea
 
 const BROWSER = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'websocket', 'Sec-Fetch-Dest': 'websocket' };
 
-/** What the endpoint and /tools/invoke tell the hardening of a wrong or missing token, from loopback. */
-function authFailed(harness: Harness, origin: string | null): void {
-  hardening.authFailed!({ remoteAddress: '127.0.0.1', origin }, harness.sidecar.ctx);
+/** What the endpoint tells the hardening of a wrong or missing token on `connect`, from loopback. */
+function connectAuthFailed(harness: Harness, origin: string | null): void {
+  hardening.noteConnectAuthFailure({ remoteAddress: '127.0.0.1', origin }, harness.sidecar.ctx);
+}
+
+/** Connect params with a block that does not verify, built for `nonce` (a forgery, a stale one, a replay, junk). */
+function badBlocks(device: TestDevice, forger: TestDevice, replayed: Record<string, unknown>): Array<[string, (nonce: string) => Record<string, unknown>]> {
+  return [
+    ['replayed', () => replayed],
+    ['forged', (nonce) => {
+      const params = signedConnect(forger, nonce);
+      return { ...params, device: { ...(params.device as object), id: device.id, publicKey: device.publicKey } };
+    }],
+    ['stale', (nonce) => signedConnect(device, nonce, { signedAt: Date.now() - 5 * 60_000 })],
+    ['malformed', () => ({ ...signedConnect(null, ''), device: { id: 'x', signature: 42 } })],
+  ];
 }
 
 describe('device blocks', () => {
@@ -84,40 +97,36 @@ describe('device blocks', () => {
     expect(conn.device).toMatchObject({ status: 'verified', device: { id: device.id } });
   });
 
-  it('refuses a replayed connect: a frame signed for one connection, sent on another', async () => {
+  it('with the allow-list on, refuses a replayed connect, a forged, stale or malformed block, saying no more than that', async () => {
+    const device = makeDevice();
+    h = await startHarness({ env: { HERMES_SIDECAR_ALLOWED_DEVICES: device.id } });
+    const first = await rawClient();
+    const captured = signedConnect(device, first.nonce!);
+    await first.request('connect', captured);
+    for (const [, params] of badBlocks(device, makeDevice(), captured)) {
+      const c = await rawClient();
+      const err = await c.request('connect', params(c.nonce!)).catch((e: RpcError) => e);
+      expect(err).toMatchObject({ code: 'INVALID_REQUEST', message: 'device signature invalid' });
+      await c.waitForClose();
+      // A reason Nerve's proxy does not retry on: without the block it would be refused again
+      expect([c.closeCode, c.closeReason]).toEqual([1008, 'refused']);
+    }
+    expect(h.sidecar.ctx.hub.ready()).toHaveLength(1);
+  });
+
+  it('with the allow-list off, lets the same clients in on their token, with the block recorded as rejected', async () => {
     h = await startHarness();
     const device = makeDevice();
     const first = await rawClient();
     const captured = signedConnect(device, first.nonce!);
     await first.request('connect', captured);
-    const second = await rawClient();
-    expect(second.nonce).not.toBe(first.nonce);
-    const err = await second.request('connect', captured).catch((e: RpcError) => e);
-    expect(err).toMatchObject({ code: 'INVALID_REQUEST', message: 'device signature invalid' });
-    await second.waitForClose();
-    expect(second.closeCode).toBe(1008);
-    expect(h.sidecar.ctx.hub.ready()).toHaveLength(1);
-  });
-
-  it('refuses a forged signature, a stale one, and a malformed block, saying no more than that', async () => {
-    h = await startHarness();
-    const device = makeDevice();
-    const forger = makeDevice();
-    const cases: Array<(nonce: string) => Record<string, unknown>> = [
-      (nonce) => {
-        const params = signedConnect(forger, nonce);
-        return { ...params, device: { ...(params.device as object), id: device.id, publicKey: device.publicKey } };
-      },
-      (nonce) => signedConnect(device, nonce, { signedAt: Date.now() - 5 * 60_000 }),
-      () => ({ ...signedConnect(null, ''), device: { id: 'x', signature: 42 } }),
-    ];
-    for (const params of cases) {
+    for (const [name, params] of badBlocks(device, makeDevice(), captured)) {
       const c = await rawClient();
-      const err = await c.request('connect', params(c.nonce!)).catch((e: RpcError) => e);
-      expect(err).toMatchObject({ code: 'INVALID_REQUEST', message: 'device signature invalid' });
-      await c.waitForClose();
+      await expect(c.request('connect', params(c.nonce!))).resolves.toMatchObject({ type: 'hello-ok' });
+      const conn = h.sidecar.ctx.hub.ready().at(-1)!;
+      expect([name, conn.device.status]).toEqual([name, 'rejected']);
     }
-    expect(h.sidecar.ctx.hub.ready()).toHaveLength(0);
+    expect(h.sidecar.ctx.hub.ready()).toHaveLength(5);
   });
 
   it('lets only listed devices in when the allow-list is on', async () => {
@@ -150,7 +159,7 @@ describe('device blocks', () => {
 describe('limits', () => {
   it('locks a client out after authentication failures, without locking out another origin', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
-    for (let i = 0; i < 3; i++) authFailed(h, null);
+    for (let i = 0; i < 3; i++) connectAuthFailed(h, null);
     expect(await upgradeStatus(h.sidecar.url)).toBe(429);
     expect((await httpRequest(h.sidecar.port, { path: '/health' })).status).toBe(429);
     // Nerve's server sends its page's origin: another key, not locked out
@@ -163,12 +172,12 @@ describe('limits', () => {
     const known = await h.client();
     known.close();
     // Ten failures from ten Origins reach the peer's limit (10 x the per-client one)
-    for (let i = 0; i < 10; i++) authFailed(h, `https://guess-${i}.example`);
+    for (let i = 0; i < 10; i++) connectAuthFailed(h, `https://guess-${i}.example`);
     expect(await upgradeStatus(h.sidecar.url, { Origin: 'https://guess-new.example' })).toBe(429);
     await expect(h.client()).resolves.toBeDefined();
   });
 
-  it('locks nobody out for a hundred reloads, or a hundred device refusals each followed by a token-only connect', async () => {
+  it('locks nobody out for a hundred reloads, or a hundred connects with a block that does not verify', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
     const device = makeDevice();
     for (let i = 0; i < 100; i++) {
@@ -176,17 +185,31 @@ describe('limits', () => {
       const tab = await rawClient();
       if (i % 2 === 1) tab.send({ type: 'req', id: 'c', method: 'connect', params: signedConnect(null, '') });
       tab.ws!.terminate();
-      // Nerve's proxy with a block the sidecar refuses (here: signed for another nonce), then again on the token alone
+      // A Nerve whose block does not verify (a clock off by minutes, a signature this sidecar does not check)
       const signed = await rawClient();
-      await expect(signed.request('connect', signedConnect(device, 'another-nonce'))).rejects.toMatchObject({ message: 'device signature invalid' });
+      await signed.request('connect', signedConnect(device, 'another-nonce'));
+      signed.close();
       await signed.waitForClose();
-      const plain = await rawClient();
-      await plain.request('connect', signedConnect(null, ''));
-      plain.close();
-      await plain.waitForClose();
     }
     expect(await upgradeStatus(h.sidecar.url)).toBe(101);
     await expect(h.client()).resolves.toBeDefined();
+  });
+
+  it('counts a wrong or missing token on /tools/invoke toward the same lockout', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
+    const invoke = (authorization?: string) => httpRequest(h.sidecar.port, {
+      method: 'POST', path: '/tools/invoke',
+      headers: { 'Content-Type': 'application/json', ...(authorization ? { Authorization: authorization } : {}) },
+      body: JSON.stringify({ tool: 'memory_store', args: {}, sessionKey: 'main' }),
+    });
+    expect((await invoke('Bearer wrong-token-0123456789')).status).toBe(401);
+    expect((await invoke()).status).toBe(401);
+    expect((await invoke('Bearer wrong-token-0123456789')).status).toBe(401);
+    // The server tells the hardening once the 401 has gone out
+    await expect.poll(() => upgradeStatus(h.sidecar.url), { timeout: 2_000 }).toBe(429);
+    expect((await invoke(`Bearer ${TEST_TOKEN}`)).status).toBe(429);
+    // Another origin's client is not held
+    expect(await upgradeStatus(h.sidecar.url, { Origin: 'https://nerve.example' })).toBe(101);
   });
 
   it('counts a device the allow-list refuses as an authentication failure', async () => {
@@ -220,20 +243,14 @@ describe('limits', () => {
     expect(c.closeCode).toBe(1009);
   });
 
-  it('refuses a connection over the cap before the upgrade', async () => {
+  it('sets the endpoint\'s connection cap, which closes a connection past it with 1013', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_MAX_CONNECTIONS: '1' } });
     await h.client();
-    expect(await upgradeStatus(h.sidecar.url)).toBe(503);
-  });
-
-  it('refuses a /tools/invoke body declared over the limit before reading it', async () => {
-    h = await startHarness();
-    const res = await httpRequest(h.sidecar.port, {
-      method: 'POST', path: '/tools/invoke',
-      headers: { Authorization: `Bearer ${TEST_TOKEN}`, 'Content-Type': 'application/json', 'Content-Length': String(300 * 1024) },
-      body: '',
-    });
-    expect(res).toEqual({ status: 413, body: JSON.stringify({ ok: false, error: { type: 'INVALID_REQUEST', message: 'request body too large' } }) });
+    const second = new GatewayClient(h.sidecar.url);
+    h.clients.push(second);
+    await second.open();
+    await second.waitForClose();
+    expect(second.closeCode).toBe(1013);
   });
 });
 

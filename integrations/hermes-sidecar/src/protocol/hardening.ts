@@ -3,21 +3,25 @@
  *
  * The endpoint and the HTTP server ask these hooks at each door:
  *
- * - `admitSocket`, before a WebSocket upgrade: the peer and origin rules (peers.ts), the connection
- *   cap, the lockout of the client and of its peer, and the client's unfinished handshakes
- *   (throttle.ts).
+ * - `admitSocket`, before a WebSocket upgrade: the peer and origin rules (peers.ts), the lockout of
+ *   the client and of its peer, and the client's unfinished handshakes (throttle.ts). The cap on
+ *   connections is the endpoint's (`limits`), which closes one past it with 1013.
  * - `admitConnect`, after the token matched: the role, the device block (device.ts) and the optional
- *   device allow-list. The result is recorded on `conn.device`. A device the allow-list refuses
- *   counts toward the client's lockout; a block that does not verify while the allow-list is off
- *   does not (the token matched), and its close reason has Nerve's proxy retry on the token alone.
- * - `authFailed`, told of a wrong or missing token on `connect` or `/tools/invoke`: counts toward the
- *   client's lockout. Only these failures count; a socket that closes before its connect got
- *   through (a reload, a timeout) does not, and a success clears its client's count.
+ *   device allow-list. The verdict is recorded on `conn.device`. With the allow-list on, a connect
+ *   needs a verified block from a listed device, and a refusal counts toward the client's lockout.
+ *   With it off, the token is the credential: a block that does not verify is recorded as rejected
+ *   and logged, and the client connects on its token, as it would have without a block. (Refusing
+ *   it would lock a stock Nerve out: its proxy hands the refusal to the browser before it can retry
+ *   without the block, and its own RPC connection never retries; docs/hs-10.md.)
+ * - `noteConnectAuthFailure` and `noteHttpAuthFailure`, told of a wrong or missing token on
+ *   `connect` and on `/tools/invoke`: count toward the client's lockout. Only these failures and the
+ *   allow-list's refusals count; a socket that closes before its connect got through (a reload, a
+ *   timeout) does not, and a success clears its client's count.
  * - `admitRequest`, before each request: the request rate of the connection, and the scope of a
  *   method OpenClaw decides per call (scopes.ts `requiredScope`).
  * - `admitHttp`, before `GET /health` and `POST /tools/invoke`: the same peer, origin and lockout
- *   rules, a request rate per peer, and the declared body size. `/tools/invoke` checks the token
- *   itself (tools/invoke.ts) and reports a failure through `authFailed`.
+ *   rules, and a request rate per peer. `/tools/invoke` caps its body and checks the token itself
+ *   (tools/invoke.ts), and the server tells `noteHttpAuthFailure` of a 401.
  * - `limits`: frame size, connections and requests in flight.
  *
  * A refusal says what kind of thing was refused (`not allowed`, `device signature invalid`, ...) and
@@ -29,6 +33,7 @@
 import type { IncomingMessage } from 'node:http';
 import { implementedMethods, methodScope } from '../manifest.js';
 import type { SidecarContext } from '../methods/context.js';
+import type { HttpAuthFailureHook } from '../server.js';
 import { defineSettings, parseSettings, type SettingsSpec } from '../settings.js';
 import type { Connection } from './connection.js';
 import { verifyDeviceBlock } from './device.js';
@@ -56,16 +61,13 @@ export interface Refusal {
   message: string;
   /** For `admitSocket` and `admitHttp`: the HTTP status (403 by default). */
   httpStatus?: number;
-  /**
-   * For `admitConnect`: the WebSocket close reason. Nerve's proxy reads it (server/lib/ws-proxy.ts):
-   * on a 1008 whose reason holds `device signature invalid`, `unknown device`, `device token
-   * mismatch` or `pairing required` it connects again without its device block. Leave it out where
-   * that retry must not happen.
-   */
-  closeReason?: string;
 }
 
-/** Who failed to authenticate: the peer and the Origin it sent, as the socket or the request had them. */
+/**
+ * Who failed to authenticate on `connect`: the peer and the Origin it sent, as the socket had them.
+ * The hardening counts the failure with `noteConnectAuthFailure` (the endpoint checks the token
+ * before `admitConnect`, so this is how a wrong or missing one reaches it).
+ */
 export interface AuthFailure {
   remoteAddress: string | null | undefined;
   origin: string | null | undefined;
@@ -84,12 +86,12 @@ export interface Hardening {
   admitRequest(conn: Connection, frame: RequestFrame, ctx: SidecarContext): Refusal | null;
   admitHttp(req: IncomingMessage, ctx: SidecarContext): Refusal | null;
   limits(ctx: SidecarContext): EndpointLimits;
-  /**
-   * A wrong or missing token: on `connect` (the endpoint checks it before `admitConnect`) and on
-   * `POST /tools/invoke` (tools/invoke.ts answers 401). It counts toward the client's lockout.
-   */
-  authFailed?(failure: AuthFailure, ctx: SidecarContext): void;
 }
+
+/** The hooks this file fills: the seam's, and the authentication failures it is told of. */
+export type HardeningHooks = Hardening & Required<HttpAuthFailureHook> & {
+  noteConnectAuthFailure(failure: AuthFailure, ctx: SidecarContext): void;
+};
 
 const KIB = 1024;
 const MIB = 1024 * KIB;
@@ -111,8 +113,6 @@ export const MAX_TRACKED_KEYS = 4_096;
 /** `/health` and `/tools/invoke`, per peer: a burst, then a steady rate per second. */
 export const HTTP_BURST = 60;
 export const HTTP_PER_SECOND = 10;
-/** The largest `/tools/invoke` body (tools/invoke.ts reads no more than this either). */
-export const MAX_HTTP_BODY_BYTES = 256 * KIB;
 
 export interface HardeningSettings {
   /** Device ids (lower-case hex); when any are set, only these devices connect. */
@@ -284,15 +284,6 @@ function originRefusal(req: IncomingMessage, guard: Guard): Refusal | null {
   return null;
 }
 
-/**
- * The close reason that has Nerve's proxy connect again without its device block: one of the texts
- * server/lib/ws-proxy.ts looks for. Only for a device refusal while the allow-list is off.
- */
-export const DEVICE_RETRY_REASON = 'device signature invalid';
-
-/** Texts in a close reason that make Nerve's proxy retry without its device block. */
-export const NERVE_DEVICE_RETRY_TEXTS = ['device token mismatch', 'device signature invalid', 'unknown device', 'pairing required'] as const;
-
 /** Count one authentication failure, and log a lockout it starts. */
 function countFailure(ctx: SidecarContext, guard: Guard, key: string, group: string): void {
   const outcome = guard.throttle.fail(key, group);
@@ -314,7 +305,7 @@ function retryText(ms: number): string {
   return `${Math.max(1, Math.ceil(ms / 1_000))} s`;
 }
 
-export const hardening: Hardening = {
+export const hardening: HardeningHooks = {
   settings: hardeningSettings,
 
   admitSocket(req, ctx) {
@@ -329,10 +320,6 @@ export const hardening: Hardening = {
       warnSometimes(ctx, guard, 'origin', 'connection refused: origin not allowed', { peer, origin: headerOrigin(req), browser: isBrowserRequest(req) });
       return refused;
     }
-    if (ctx.hub.size >= guard.settings.maxConnections) {
-      warnSometimes(ctx, guard, 'connections', 'connection refused: too many connections', { limit: guard.settings.maxConnections });
-      return { code: ErrorCodes.UNAVAILABLE, message: 'too many connections', httpStatus: 503 };
-    }
     const key = clientKey(req.socket.remoteAddress, headerOrigin(req));
     const group = peerBucket(req.socket.remoteAddress);
     const admitted = guard.throttle.begin(key, group);
@@ -346,7 +333,7 @@ export const hardening: Hardening = {
       return { code: ErrorCodes.UNAVAILABLE, message: 'too many connections being opened; try again shortly', httpStatus: admitted.reason === 'busy' ? 503 : 429 };
     }
     // A socket that closes before its connect got through (a reload, a timeout) is not a failure:
-    // it gives its handshake slot back. Failures are counted where they happen (authFailed,
+    // it gives its handshake slot back. Failures are counted where they happen (the note hooks,
     // admitConnect)
     const attempt: Attempt = admitted.attempt;
     req.socket.once('close', () => guard.throttle.settle(attempt));
@@ -370,31 +357,27 @@ export const hardening: Hardening = {
     });
     conn.device = verdict;
     const allowList = guard.devices.size > 0;
-    if (verdict.status === 'rejected') {
-      ctx.log.warn('connect refused: device block did not verify', {
-        conn: conn.id,
-        client: request.clientId,
-        reason: verdict.reason,
-        ...(verdict.device ? { device: verdict.device.id.slice(0, 64) } : {}),
-      });
-      if (!allowList) {
-        // The token matched, so this is not a guess, and the close reason has Nerve's proxy connect
-        // again without its block, on the token alone (clock skew, a signature it cannot make):
-        // neither counts toward a lockout
-        return { code: ErrorCodes.INVALID_REQUEST, message: 'device signature invalid', closeReason: DEVICE_RETRY_REASON };
-      }
-      // With the allow-list on, a token without the device is not enough: no retry, and it counts
-      return refuseDevice(ctx, conn, guard, { code: ErrorCodes.INVALID_REQUEST, message: 'device signature invalid', closeReason: 'device refused' });
-    }
+    const rejected = verdict.status === 'rejected'
+      ? { reason: verdict.reason, ...(verdict.device ? { device: verdict.device.id.slice(0, 64) } : {}) }
+      : null;
+    // A refusal below names no close reason Nerve's proxy retries on (the endpoint closes with
+    // `refused`): a retry without the block would only be refused again
     if (allowList) {
+      if (rejected) {
+        ctx.log.warn('connect refused: device block did not verify', { conn: conn.id, client: request.clientId, ...rejected });
+        return refuseDevice(ctx, conn, guard, { code: ErrorCodes.INVALID_REQUEST, message: 'device signature invalid' });
+      }
       if (verdict.status !== 'verified') {
         ctx.log.warn('connect refused: the device allow-list is on and the client sent no device block', { conn: conn.id, client: request.clientId });
-        return refuseDevice(ctx, conn, guard, { code: ErrorCodes.FORBIDDEN, message: 'device identity required', closeReason: 'device identity required' });
+        return refuseDevice(ctx, conn, guard, { code: ErrorCodes.FORBIDDEN, message: 'device identity required' });
       }
       if (!guard.devices.has(verdict.device.id)) {
         ctx.log.warn('connect refused: device not in HERMES_SIDECAR_ALLOWED_DEVICES', { conn: conn.id, client: request.clientId, device: verdict.device.id });
-        return refuseDevice(ctx, conn, guard, { code: ErrorCodes.FORBIDDEN, message: 'device not allowed', closeReason: 'device not allowed' });
+        return refuseDevice(ctx, conn, guard, { code: ErrorCodes.FORBIDDEN, message: 'device not allowed' });
       }
+    } else if (rejected) {
+      // The token is the credential: the client gets what its token gives, as without a block
+      warnSometimes(ctx, guard, 'device-rejected', 'device block did not verify; the client connected on its token alone (with HERMES_SIDECAR_ALLOWED_DEVICES set it would be refused)', { conn: conn.id, client: request.clientId, ...rejected });
     } else if (verdict.status === 'verified' && !guard.devicesLogged.has(verdict.device.id) && guard.devicesLogged.size < 64) {
       guard.devicesLogged.add(verdict.device.id);
       ctx.log.info('client device verified; to let only known devices connect, list them in HERMES_SIDECAR_ALLOWED_DEVICES', { device: verdict.device.id });
@@ -440,17 +423,16 @@ export const hardening: Hardening = {
       warnSometimes(ctx, guard, 'http-rate', 'HTTP request refused: rate limit', { client: key });
       return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', httpStatus: 429 };
     }
-    const declared = Number(req.headers['content-length'] ?? 0);
-    if (!Number.isFinite(declared) || declared > MAX_HTTP_BODY_BYTES) {
-      return { code: ErrorCodes.INVALID_REQUEST, message: 'request body too large', httpStatus: 413 };
-    }
     return null;
   },
 
-  authFailed(failure, ctx) {
-    const guard = guardFor(ctx);
+  noteConnectAuthFailure(failure, ctx) {
     const origin = typeof failure.origin === 'string' ? failure.origin.slice(0, 256) : null;
-    countFailure(ctx, guard, clientKey(failure.remoteAddress, origin), peerBucket(failure.remoteAddress));
+    countFailure(ctx, guardFor(ctx), clientKey(failure.remoteAddress, origin), peerBucket(failure.remoteAddress));
+  },
+
+  noteHttpAuthFailure(req, ctx) {
+    countFailure(ctx, guardFor(ctx), clientKey(req.socket.remoteAddress, headerOrigin(req)), peerBucket(req.socket.remoteAddress));
   },
 
   limits(ctx) {

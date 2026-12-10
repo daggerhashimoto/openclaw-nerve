@@ -230,6 +230,9 @@ describe('limits', () => {
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(5);
     const refused = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map((r) => r.reason as RpcError);
     expect(refused.map((e) => [e.code, e.message])).toEqual(Array(3).fill(['UNAVAILABLE', 'rate limit exceeded; retry shortly']));
+    // Retryable, as the core's in-flight refusal is
+    const frames = c.frames.filter((f) => f.type === 'res' && f.ok === false);
+    expect(frames.map((f) => (f.error as { retryable?: boolean }).retryable)).toEqual([true, true, true]);
     expect(c.closeCode).toBeNull();
     await expect.poll(() => c.request('agents.list').then(() => 'ok', () => 'refused'), { timeout: 3_000, interval: 300 }).toBe('ok');
   });

@@ -61,6 +61,8 @@ export interface Refusal {
   message: string;
   /** For `admitSocket` and `admitHttp`: the HTTP status (403 by default). */
   httpStatus?: number;
+  /** For `admitRequest`: the client may send the same request again later (a rate limit). */
+  retryable?: boolean;
 }
 
 /**
@@ -391,7 +393,8 @@ export const hardening: HardeningHooks = {
     const own = conn.data('hardening', () => ({ requests: new TokenBucket(guard.settings.requestBurst, guard.settings.requestRate) }));
     if (!own.requests.take()) {
       warnSometimes(ctx, guard, 'rate', 'request refused: rate limit', { conn: conn.id, method: frame.method });
-      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly' };
+      // Retryable, as the core's in-flight refusal is: the same request goes through once the bucket refills
+      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', retryable: true };
     }
     const scope = methodScope(frame.method);
     // Only for a method this sidecar implements, so an unadvertised one still answers `unknown method`

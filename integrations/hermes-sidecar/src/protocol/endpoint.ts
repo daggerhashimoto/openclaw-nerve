@@ -77,7 +77,7 @@ export interface EndpointOptions<Ctx> {
   /** After the token matched, before hello-ok: a refusal closes the socket (hardening.ts), with its close reason. */
   admitConnect?: (conn: Connection, request: ConnectRequest) => ConnectRefusal | null;
   /** Before a request is dispatched: a refusal answers it, and the connection goes on. */
-  admitRequest?: (conn: Connection, frame: RequestFrame) => { code: ErrorCode; message: string } | null;
+  admitRequest?: (conn: Connection, frame: RequestFrame) => { code: ErrorCode; message: string; retryable?: boolean } | null;
 }
 
 export class GatewayEndpoint<Ctx> {
@@ -238,7 +238,7 @@ export class GatewayEndpoint<Ctx> {
     }
     const refusal = this.options.admitRequest?.(conn, frame) ?? null;
     if (refusal) {
-      conn.send(errorResponse(frame.id, new MethodError(refusal.code, refusal.message).toShape()));
+      conn.send(errorResponse(frame.id, new MethodError(refusal.code, refusal.message, refusal.retryable !== undefined ? { retryable: refusal.retryable } : {}).toShape()));
       return;
     }
     const method = registry.lookup(frame.method);

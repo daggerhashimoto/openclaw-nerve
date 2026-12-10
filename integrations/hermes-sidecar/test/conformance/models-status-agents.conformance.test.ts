@@ -75,6 +75,7 @@ let dataDir = '';
 let stateDir = '';
 let frameLog = '';
 const created: string[] = [];
+let ambient: { name: string | undefined; allow: string | undefined } = { name: undefined, allow: undefined };
 
 class NodeWebSocket extends WsClient {
   constructor(url: string) {
@@ -105,8 +106,13 @@ beforeAll(async () => {
   fake.store.stepGapMs = 2;
   const session = fake.store.createSession({ id: 'hs02_seed', title: 'Files in the project' });
   fake.store.seedTurn(session.id, 'List the files here.', 'There is one file, hello.txt. Shall I open it?');
+  // Settings in the process environment must not reach this suite, which tests the defaults
+  ambient = { name: process.env.HERMES_SIDECAR_AGENT_NAME, allow: process.env.HERMES_SIDECAR_ALLOW_ONESHOT_RUNS };
+  process.env.HERMES_SIDECAR_AGENT_NAME = 'Ambient Name';
+  process.env.HERMES_SIDECAR_ALLOW_ONESHOT_RUNS = '1';
   sidecar = await startSidecar({
     config: testConfig(fake, stateDir, { HERMES_SIDECAR_FRAME_LOG: frameLog }),
+    env: {},
     log: silentLogger,
     timing: FAST_TIMING,
   });
@@ -132,6 +138,10 @@ afterAll(async () => {
   for (const dir of created) await removeDir(dir);
   delete process.env.NERVE_DATA_DIR;
   delete process.env.OPENCLAW_CONFIG_PATH;
+  for (const [name, value] of [['HERMES_SIDECAR_AGENT_NAME', ambient.name], ['HERMES_SIDECAR_ALLOW_ONESHOT_RUNS', ambient.allow]] as const) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
   vi.restoreAllMocks();
 });
 

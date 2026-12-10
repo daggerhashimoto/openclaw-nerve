@@ -51,7 +51,8 @@ export interface EventEntry {
 const m = (name: string, scope: string, status: ManifestStatus, owner: ManifestOwner, reason?: string): MethodEntry =>
   ({ kind: 'method', name, scope, status, owner, ...(reason ? { reason } : {}) });
 
-const NOT_YET = 'not built yet';
+/** The reason of an entry no card has built yet. Exported, so it stays declared once every card has flipped its lines. */
+export const NOT_YET = 'not built yet';
 
 export const METHODS: readonly MethodEntry[] = [
   // HS-00: chat core

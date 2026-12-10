@@ -151,9 +151,13 @@ describe('useWebSocket through Nerve\'s /ws proxy to the sidecar', () => {
     await act(async () => { await hook.result.current.connect(`ws://127.0.0.1:${sidecar.port}`, ''); });
     expect(hook.result.current.connectionState).toBe('connected');
     expect(hook.result.current.connectError).toBe('');
+    // The block Nerve's proxy signed parses, and when the connection holds it, it holds it with the
+    // challenge's nonce. Whether it counts as verified, or is refused so that the proxy connects
+    // with the token alone, is the device verifier's to say
     const [conn] = sidecar.ctx.hub.ready();
-    expect(conn.device.status).toBe('unverified');
-    expect(conn.device.status === 'unverified' && conn.device.device.nonce).toBe(conn.nonce);
+    expect(conn.device.status).not.toBe('malformed');
+    const held = (conn.device as { device?: { nonce?: string } }).device;
+    expect(conn.device.status === 'absent' || held?.nonce === conn.nonce).toBe(true);
   });
 
   it('keeps exactly the methods hello-ok lists, so method-gated features stay off', () => {

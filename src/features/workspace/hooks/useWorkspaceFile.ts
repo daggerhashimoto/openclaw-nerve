@@ -13,9 +13,14 @@ interface WorkspaceFileState {
   exists: boolean;
   /** The workspace is on the gateway, and the gateway does not offer its files. */
   unavailable?: boolean;
+  /** The file was read through the gateway: the workspace is not on this host. */
+  remote?: boolean;
+  /** A save answered "not available on this gateway": the file can be read but not written. */
+  writeUnavailable?: boolean;
 }
 
-export type WorkspaceFileSaveResult = 'saved' | 'stale' | 'error';
+/** `unavailable`: the gateway takes no write of this file; the draft is kept and nothing changed. */
+export type WorkspaceFileSaveResult = 'saved' | 'stale' | 'error' | 'unavailable';
 
 const INITIAL_STATE: WorkspaceFileState = {
   content: null,
@@ -61,7 +66,7 @@ export function useWorkspaceFile(agentId: string) {
         return;
       }
 
-      const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; remoteWorkspace?: boolean } | null;
       if (isGatewayUnsupportedResponse(res.status, data)) {
         setState({ content: null, isLoading: false, error: null, exists: false, unavailable: true });
         return;
@@ -72,7 +77,11 @@ export function useWorkspaceFile(agentId: string) {
         return;
       }
 
-      setState({ content: data.content ?? '', isLoading: false, error: null, exists: true });
+      setState(s => ({
+        content: data.content ?? '', isLoading: false, error: null, exists: true,
+        ...(data.remoteWorkspace === true ? { remote: true } : {}),
+        ...(s.writeUnavailable ? { writeUnavailable: true } : {}),
+      }));
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
       if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
@@ -94,13 +103,18 @@ export function useWorkspaceFile(agentId: string) {
         body: JSON.stringify({ content, agentId: requestAgentId }),
       });
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      if (isGatewayUnsupportedResponse(res.status, data)) {
+        if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return 'stale';
+        setState(s => ({ ...s, isLoading: false, writeUnavailable: true }));
+        return 'unavailable';
+      }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to save');
 
       if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
         return 'stale';
       }
 
-      setState({ content, isLoading: false, error: null, exists: true });
+      setState(s => ({ content, isLoading: false, error: null, exists: true, ...(s.remote ? { remote: true } : {}) }));
       return 'saved';
     } catch (err) {
       if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {

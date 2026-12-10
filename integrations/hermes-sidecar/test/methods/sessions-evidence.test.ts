@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FAKE_API_KEY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
+import { autoTitles, deriveTitle } from '../fake-hermes/sessions.js';
 
 interface Capture {
   provenance: { hermes_version: string; hermes_commit: string };
@@ -69,6 +70,30 @@ describe('what the captures show', () => {
   });
 });
 
+describe('Hermes names an untitled session itself', () => {
+  it('with the first line of its first prompt, cut at a word boundary (captured)', () => {
+    const prompt = (capture('compression-inplace-before-messages').response.body.data as Row[])[0].content as string;
+    const title = (capture('compression-inplace-before-get').response.body.session as { title: string }).title;
+    expect(deriveTitle(prompt)).toBe(title);
+    expect(deriveTitle('short one')).toBe('short one');
+  });
+
+  it('in the fake when turned on: never over a title set through the API, again only after a later prompt', async () => {
+    fake = await startFakeHermes();
+    autoTitles(fake).on = true;
+    const plain = fake.store.createSession({ id: 'plain' });
+    fake.store.seedTurn(plain.id, 'Run echo and rev, then report', 'done');
+    expect(((await call('GET', '/api/sessions/plain')).body.session as { title: string }).title).toBe('Run echo and rev, then report');
+    const named = fake.store.createSession({ id: 'named', title: 'Set by the user' });
+    fake.store.seedTurn(named.id, 'Something else entirely', 'ok');
+    expect(((await call('GET', '/api/sessions/named')).body.session as { title: string }).title).toBe('Set by the user');
+    await call('PATCH', '/api/sessions/named', { title: null });
+    expect(((await call('GET', '/api/sessions/named')).body.session as { title: string | null }).title).toBeNull();
+    fake.store.seedTurn(named.id, 'A later prompt', 'ok');
+    expect(((await call('GET', '/api/sessions/named')).body.session as { title: string }).title).toBe('A later prompt');
+  });
+});
+
 describe('the fake answers as the captures do', () => {
   it('creates with a title, minting an api_<epoch>_<hex8> id without one', async () => {
     fake = await startFakeHermes();
@@ -83,6 +108,19 @@ describe('the fake answers as the captures do', () => {
     // A title is held once
     const again = await call('POST', '/api/sessions', { title: 'A title' });
     expect(again).toMatchObject({ status: 400, body: { error: { code: 'invalid_title' } } });
+  });
+
+  it('counts a title\'s length in code points, as Python\'s len does (persistence/conversation/sessions.py:271-273)', async () => {
+    fake = await startFakeHermes();
+    // 60 emoji: 60 characters to Hermes, 120 UTF-16 units
+    expect(await call('POST', '/api/sessions', { title: '🚀'.repeat(60) })).toMatchObject({ status: 201 });
+    expect(await call('POST', '/api/sessions', { title: '🦊'.repeat(100) })).toMatchObject({ status: 201 });
+    expect(await call('POST', '/api/sessions', { title: '🐙'.repeat(101) })).toMatchObject({
+      status: 400, body: { error: { code: 'invalid_title', message: 'Title too long (101 chars, max 100)' } },
+    });
+    // Invisible characters are dropped before the count, and whitespace runs collapse
+    const cleaned = await call('POST', '/api/sessions', { title: `  A\u200b  title\u0007 ${'x'.repeat(91)}` });
+    expect((cleaned.body.session as { title: string }).title).toBe(`A title ${'x'.repeat(91)}`);
   });
 
   it('patches as captured: fields, refusals and envelopes', async () => {

@@ -77,12 +77,24 @@ function decodeCursor(text: string): { rootId: string; position: number } | null
   }
 }
 
-/** A title as Hermes stores it, or null for none; throws the refusal's text (sessions.py:260-276). */
+/** What Hermes drops from a title (persistence/conversation/sessions.py:255-257): ASCII controls but tab, newline and return, */
+function isTitleControl(code: number): boolean {
+  return (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
+}
+/** and zero-width, bidi and object-replacement characters. */
+const TITLE_INVISIBLE = /[\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufffc\ufff9-\ufffb]/g;
+
+/**
+ * A title as Hermes stores it, or null for none; throws the refusal's text (sessions.py:260-276).
+ * Its length is Python's `len`, which counts code points: an emoji is one, not two UTF-16 units.
+ */
 function cleanTitle(title: unknown): string | null {
   if (title === null || title === undefined || title === '') return null;
-  const cleaned = String(title).replace(/\s+/g, ' ').trim();
+  const visible = [...String(title)].filter((ch) => !isTitleControl(ch.codePointAt(0) ?? 0)).join('');
+  const cleaned = visible.replace(TITLE_INVISIBLE, '').replace(/\s+/g, ' ').trim();
   if (!cleaned) return null;
-  if (cleaned.length > TITLE_MAX) throw new Error(`Title too long (${cleaned.length} chars, max ${TITLE_MAX})`);
+  const length = [...cleaned].length;
+  if (length > TITLE_MAX) throw new Error(`Title too long (${length} chars, max ${TITLE_MAX})`);
   return cleaned;
 }
 
@@ -101,8 +113,53 @@ function takeTitle(store: FakeStore, raw: unknown, owner: FakeSession | null): {
   return { title };
 }
 
+/** Hermes' derived title cut (agent/title_generator.py:56 MAX_DERIVED_TITLE_CHARS). */
+const DERIVED_TITLE_MAX = 48;
+
+/**
+ * Hermes' instant title for a prompt (agent/title_generator.py:368 `derive_title`): its first
+ * non-empty line, whitespace collapsed, cut to 48 characters at a word boundary with "…"
+ * (test/fixtures/hs-01-compression-inplace-before-get.json: "Turn 1. Here is a log excerpt for
+ * reference; do…"). Hermes may replace it later with a title a model writes; the fake does not.
+ */
+export function deriveTitle(prompt: string): string | null {
+  const first = prompt.split(/\r?\n/).map((line) => line.trim()).find((line) => line.length > 0) ?? '';
+  let line = first.split(/\s+/).filter(Boolean).join(' ');
+  if ([...line].length > DERIVED_TITLE_MAX) {
+    const cut = [...line].slice(0, DERIVED_TITLE_MAX).join('');
+    const space = cut.lastIndexOf(' ');
+    line = `${(space > DERIVED_TITLE_MAX / 2 ? cut.slice(0, space) : cut).replace(/[ ,.;:—-]+$/, '')}…`;
+  }
+  return line || null;
+}
+
+/**
+ * Hermes titles an untitled session itself once it has a turn (a derived title, then a model's;
+ * agent/title_generator.py:789-839). The fake does it when a test turns it on:
+ * `autoTitles(fake).on = true`. It is off by default because the other groups' tests take a session
+ * made without a title to stay untitled. A title set through the API is never replaced, and after
+ * one is cleared only a later prompt names the session again (persistence/sqlite/conversation/
+ * _store/titles.py:105-106: an automatic title never outranks one a user set).
+ */
+export function autoTitles(fake: FakeHermes): { on: boolean; userMark: Map<string, number> } {
+  return fake.area('session-auto-titles', () => ({ on: false, userMark: new Map<string, number>() }));
+}
+
 export function register(fake: FakeHermes): void {
   const { store } = fake;
+  const titles = autoTitles(fake);
+  /** Give an untitled session Hermes' own title, when that is on (see autoTitles). */
+  const titled = (session: FakeSession): FakeSession => {
+    if (!titles.on || session.title !== null) return session;
+    const mark = titles.userMark.get(session.rootId) ?? 0;
+    const prompt = store.rowsOf(session.id).find((row) => row.id > mark && row.role === 'user' && row.display_kind !== 'steer' && typeof row.content === 'string');
+    const title = prompt ? deriveTitle(prompt.content as string) : null;
+    if (!title) return session;
+    // A derived title that another session holds is not taken (titles.py:121-157)
+    if ([...store.sessions.values()].some((s) => s.title === title && s.rootId !== session.rootId)) return session;
+    session.title = title;
+    return session;
+  };
 
   fake.route('GET', '/api/sessions', (req, res) => {
     const limit = Math.min(Number(req.query.get('limit') ?? 50) || 50, 200);
@@ -118,7 +175,7 @@ export function register(fake: FakeHermes): void {
     const page = tips.slice(offset, offset + limit);
     sendJson(res, 200, {
       object: 'list',
-      data: page.map((s) => sessionJson(s, store.rowsOf(s.id))),
+      data: page.map((s) => sessionJson(titled(s), store.rowsOf(s.id))),
       limit,
       offset,
       has_more: tips.length > offset + limit,
@@ -153,7 +210,7 @@ export function register(fake: FakeHermes): void {
       sendError(res, 404, `Session not found: ${req.params.id}`, 'session_not_found');
       return;
     }
-    sendJson(res, 200, { object: 'hermes.session', session: sessionJson(session, store.rowsOf(session.id)) });
+    sendJson(res, 200, { object: 'hermes.session', session: sessionJson(titled(session), store.rowsOf(session.id)) });
   });
 
   // PATCH /api/sessions/{id} (api_server.py:2633; hs-01-sessions-patch-*.json)
@@ -186,6 +243,8 @@ export function register(fake: FakeHermes): void {
         return;
       }
       session.title = taken.title;
+      // The user's choice stands: only a prompt after this one names the session again
+      titles.userMark.set(session.rootId, store.rowsOf(session.id).reduce((max, row) => Math.max(max, row.id), 0));
     }
     if ('archived' in body) session.archived = body.archived as boolean;
     if ('hidden' in body) session.hidden = body.hidden as boolean;

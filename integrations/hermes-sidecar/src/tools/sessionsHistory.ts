@@ -71,14 +71,28 @@ export function cleanMessage(message: unknown, options: { conversationOnly: bool
   return { message: out, truncated: meta?.truncated === true };
 }
 
-function placeholder(message: unknown): Message {
+/**
+ * A message too big to show, as a placeholder. Besides OpenClaw's fields it keeps what says a run
+ * ended on this message (`stopReason`, `__openclaw.runId`, `__openclaw.runTerminal`): Nerve's Kanban
+ * poller reads them to tell a finished run from one still going (server/routes/kanban.ts
+ * endsWithFinalReply), and a run whose last reply is long must still read as finished.
+ */
+export function placeholder(message: unknown): Message {
   const m = isRecord(message) ? message : {};
   const meta = isRecord(m.__openclaw) ? m.__openclaw : {};
+  const kept = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
   return {
     role: typeof m.role === 'string' ? m.role : 'assistant',
     ...(typeof m.timestamp === 'number' ? { timestamp: m.timestamp } : {}),
     content: OMITTED_TEXT,
-    __openclaw: { ...(typeof meta.id === 'string' ? { id: meta.id } : {}), truncated: true, reason: 'oversized' },
+    ...(kept(m.stopReason, 64) ? { stopReason: m.stopReason } : {}),
+    __openclaw: {
+      ...(kept(meta.id, 128) ? { id: meta.id } : {}),
+      ...(kept(meta.runId, 512) ? { runId: meta.runId } : {}),
+      ...(meta.runTerminal === true ? { runTerminal: true } : {}),
+      truncated: true,
+      reason: 'oversized',
+    },
   };
 }
 

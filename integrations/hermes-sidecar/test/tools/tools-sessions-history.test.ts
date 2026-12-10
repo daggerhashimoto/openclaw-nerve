@@ -152,6 +152,25 @@ describe('sessions_history', () => {
     const huge = await history({ sessionKey: 'agent:hermes:direct:one_huge', limit: 1, maxChars: 64_000 });
     expect(huge.messages).toEqual([expect.objectContaining({ role: 'assistant', content: OMITTED_TEXT, __openclaw: expect.objectContaining({ truncated: true, reason: 'oversized' }) })]);
     expect(huge).toMatchObject({ truncated: true, droppedMessages: true, contentTruncated: true });
+    // The reply ended its turn: the placeholder still says so
+    expect(huge.messages[0].stopReason).toBe('stop');
+  });
+
+  it('keeps the marks of the reply that ended a run when that reply is too big to show', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    h.fake.store.scripts.push([{ delta: 'Here it is.' }, { complete: '€'.repeat(40_000) }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'Write in euros', idempotencyKey: 'run-huge' });
+    await c.waitForRunEnd('run-huge');
+    const details = await history({ sessionKey: MAIN, limit: 3, maxChars: 64_000 });
+    const last = details.messages.at(-1)!;
+    expect(last).toMatchObject({
+      role: 'assistant',
+      content: OMITTED_TEXT,
+      stopReason: 'stop',
+      __openclaw: { runId: 'run-huge', runTerminal: true, truncated: true, reason: 'oversized' },
+    });
+    expect(details.bytes as number).toBeLessThanOrEqual(HISTORY_MAX_BYTES);
   });
 
   it('answers an own session it does not know as empty, and another agent\'s as not found', async () => {

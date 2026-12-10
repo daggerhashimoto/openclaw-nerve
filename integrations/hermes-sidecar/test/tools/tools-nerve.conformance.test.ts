@@ -12,9 +12,10 @@
  * HS-01's session methods are a stand-in too (tools-helpers.ts).
  */
 import { Hono } from 'hono';
+import { CUT_MARKER } from '../../src/mapping/transcript.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { startHarness, TEST_TOKEN, type GatewayClient, type Harness } from '../helpers/harness.js';
-import { MAIN, sessionsStandIn, until, withGroups, type SessionsStandIn } from './tools-helpers.js';
+import { sleep, startHarness, TEST_TOKEN, type GatewayClient, type Harness } from '../helpers/harness.js';
+import { detailsOf, invokeTool, MAIN, sessionsStandIn, until, withGroups, type SessionsStandIn } from './tools-helpers.js';
 
 const target = vi.hoisted(() => ({ url: 'http://127.0.0.1:1', token: '' }));
 
@@ -212,19 +213,35 @@ describe('Nerve\'s Kanban poller on the sidecar', () => {
     await c.request('sessions.send', { key: failed, message: 'Do task two', idempotencyKey: 'kanban-run-2' });
     await c.waitForRunEnd('kanban-run-1');
     await c.waitForRunEnd('kanban-run-2');
+    // A third with a long final reply, which ended before the poller's two-hour window: only the
+    // history can tell Nerve that it is over, from the reply's marks (text cut at 4000 characters)
+    const old = 'agent:hermes:subagent:5f0e1d2c-0000-4000-8000-000000000003';
+    await c.request('sessions.create', { key: old, parentSessionKey: MAIN, label: 'kanban-task-three' });
+    h.fake.store.scripts.push([{ delta: 'Report:' }, { complete: '€'.repeat(40_000) }]);
+    await c.request('sessions.send', { key: old, message: 'Do task three', idempotencyKey: 'kanban-run-3' });
+    await c.waitForRunEnd('kanban-run-3');
+    // Once the chat core's second read-back has bound the run's rows, the run is made three hours old
+    await until(async () => h.sidecar.ctx.state.send('kanban-run-3'), (s) => s?.terminalRowId != null, 5_000, 'the run read back');
+    await sleep(300);
+    const send = h.sidecar.ctx.state.send('kanban-run-3')!;
+    h.sidecar.ctx.state.putSend({ ...send, endedAt: Date.now() - 3 * 60 * 60_000 });
+    const listed = detailsOf(await invokeTool(h.sidecar.port, { tool: 'subagents', args: { action: 'list', recentMinutes: 120 } }));
+    expect(listed.recent as Array<{ sessionKey: string }>).not.toContainEqual(expect.objectContaining({ sessionKey: old }));
 
     const startedAt = Date.now() - 1_000;
     const { store, completed } = kanbanStore([
       { id: 'task-1', status: 'in-progress', run: { sessionKey: 'legacy-run-1', childSessionKey: done, runId: 'kanban-run-1', status: 'running', startedAt } },
       { id: 'task-2', status: 'in-progress', run: { sessionKey: 'legacy-run-2', childSessionKey: failed, runId: 'kanban-run-2', status: 'running', startedAt } },
+      { id: 'task-3', status: 'in-progress', run: { sessionKey: 'legacy-run-3', childSessionKey: old, runId: 'kanban-run-3', status: 'running', startedAt } },
     ]);
     nerve.setKanbanStore(store as never);
-    expect(await nerve.resumeKanbanRuns()).toBe(2);
+    expect(await nerve.resumeKanbanRuns()).toBe(3);
     // The poller's first look is 3 s after it starts
-    await until(async () => completed.length, (n) => n === 2, 10_000, 'both runs completed');
+    await until(async () => completed.length, (n) => n === 3, 10_000, 'the three runs completed');
     expect(completed).toEqual(expect.arrayContaining([
       { taskId: 'task-1', key: 'legacy-run-1', result: 'Task finished: 42' },
       { taskId: 'task-2', key: 'legacy-run-2', error: 'Unknown provider: nowhere' },
+      { taskId: 'task-3', key: 'legacy-run-3', result: `${'€'.repeat(4_000)}${CUT_MARKER}` },
     ]));
   }, 20_000);
 });

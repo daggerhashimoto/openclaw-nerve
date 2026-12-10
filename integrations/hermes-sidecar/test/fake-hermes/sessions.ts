@@ -140,12 +140,21 @@ export function deriveTitle(prompt: string): string | null {
  * made without a title to stay untitled. A title set through the API is never replaced, and after
  * one is cleared only a later prompt names the session again (persistence/sqlite/conversation/
  * _store/titles.py:105-106: an automatic title never outranks one a user set). A compaction is not
- * a turn: the copies it writes of earlier prompts keep their words (test/fixtures/
- * hs-01-compression-inplace-after-messages-old-id.json), so a prompt with the words of one the
- * session held when its title was cleared does not name it.
+ * a turn: the copies it writes of earlier prompts (new ids, the same words, test/fixtures/
+ * hs-01-compression-inplace-after-messages-old-id.json) do not name it. Compact with
+ * `compactTracked` while this is on, so the fake knows which rows are copies; a new turn that
+ * repeats an earlier prompt's words still names it.
  */
-export function autoTitles(fake: FakeHermes): { on: boolean; userMark: Map<string, { after: number; seen: Set<string> }> } {
-  return fake.area('session-auto-titles', () => ({ on: false, userMark: new Map<string, { after: number; seen: Set<string> }>() }));
+export function autoTitles(fake: FakeHermes): { on: boolean; userMark: Map<string, number>; copies: Set<number> } {
+  return fake.area('session-auto-titles', () => ({ on: false, userMark: new Map<string, number>(), copies: new Set<number>() }));
+}
+
+/** `store.compactInPlace`, with the copies it writes remembered as copies (see autoTitles). */
+export function compactTracked(fake: FakeHermes, sessionId: string, rewrite?: Parameters<FakeHermes['store']['compactInPlace']>[1]): FakeRow[] {
+  const copies = fake.store.compactInPlace(sessionId, rewrite);
+  const { copies: known } = autoTitles(fake);
+  for (const row of copies) known.add(row.id);
+  return copies;
 }
 
 /** A prompt row: a user row that is not a steer. */
@@ -159,8 +168,8 @@ export function register(fake: FakeHermes): void {
   /** Give an untitled session Hermes' own title, when that is on (see autoTitles). */
   const titled = (session: FakeSession): FakeSession => {
     if (!titles.on || session.title !== null) return session;
-    const mark = titles.userMark.get(session.rootId);
-    const prompt = store.rowsOf(session.id).find((row) => isPrompt(row) && (!mark || (row.id > mark.after && !mark.seen.has(row.content))));
+    const after = titles.userMark.get(session.rootId) ?? 0;
+    const prompt = store.rowsOf(session.id).find((row) => isPrompt(row) && row.id > after && !titles.copies.has(row.id));
     const title = prompt ? deriveTitle(prompt.content as string) : null;
     if (!title) return session;
     // A derived title that another session holds is not taken (titles.py:121-157)
@@ -252,11 +261,7 @@ export function register(fake: FakeHermes): void {
       }
       session.title = taken.title;
       // The user's choice stands: only a prompt after this one names the session again
-      const rows = store.rowsOf(session.id);
-      titles.userMark.set(session.rootId, {
-        after: rows.reduce((max, row) => Math.max(max, row.id), 0),
-        seen: new Set(rows.filter(isPrompt).map((row) => row.content)),
-      });
+      titles.userMark.set(session.rootId, store.rowsOf(session.id).reduce((max, row) => Math.max(max, row.id), 0));
     }
     if ('archived' in body) session.archived = body.archived as boolean;
     if ('hidden' in body) session.hidden = body.hidden as boolean;
@@ -287,7 +292,12 @@ export function register(fake: FakeHermes): void {
       sendError(res, 409, `Session ${req.params.id} has a turn in progress`, 'session_active_turn');
       return;
     }
-    for (const s of lineage) store.deleteSession(s.id);
+    const unread = fake.area('session-unread', () => new Map<string, boolean>());
+    for (const s of lineage) {
+      for (const row of store.rowsOf(s.id)) titles.copies.delete(row.id);
+      store.deleteSession(s.id);
+      unread.delete(s.id);
+    }
     // The archived rows of an in-place compaction go with it
     store.compacted.delete(session.rootId);
     titles.userMark.delete(session.rootId);

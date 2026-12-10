@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FAKE_API_KEY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
-import { autoTitles, deriveTitle } from '../fake-hermes/sessions.js';
+import { autoTitles, compactTracked, deriveTitle } from '../fake-hermes/sessions.js';
 
 interface Capture {
   provenance: { hermes_version: string; hermes_commit: string };
@@ -49,6 +49,13 @@ describe('what the captures show', () => {
     const old = new Set(rowsOf(before).map((r) => r.id));
     expect(rowsOf(after).length).toBeGreaterThan(0);
     expect(rowsOf(after).some((r) => old.has(r.id))).toBe(false);
+    // ...and it is the same conversation: the turns held before come first, in order, with their
+    // words (the copies lose `internal_notification` and trailing whitespace), and later turns follow
+    const turns = (rows: Row[]) => rows.filter((r) => r.role === 'user' || r.role === 'assistant').map((r) => `${r.role}: ${String(r.content).trim()}`);
+    const held = turns(rowsOf(before));
+    expect(held.length).toBeGreaterThan(0);
+    expect(turns(rowsOf(after)).slice(0, held.length)).toEqual(held);
+    expect(turns(rowsOf(after)).length).toBeGreaterThan(held.length);
   });
 
   it('a rotation reads the whole lineage under the live tip\'s id, old rows keeping theirs', () => {
@@ -90,10 +97,14 @@ describe('Hermes names an untitled session itself', () => {
     await call('PATCH', '/api/sessions/named', { title: null });
     expect(((await call('GET', '/api/sessions/named')).body.session as { title: string | null }).title).toBeNull();
     // A compaction copies the prompts under new ids: not a turn, so still no title
-    fake.store.compactInPlace(named.id);
+    compactTracked(fake, named.id);
     expect(((await call('GET', '/api/sessions/named')).body.session as { title: string | null }).title).toBeNull();
     fake.store.seedTurn(named.id, 'A later prompt', 'ok');
     expect(((await call('GET', '/api/sessions/named')).body.session as { title: string }).title).toBe('A later prompt');
+    // A new turn with the words of an earlier prompt is a turn all the same
+    await call('PATCH', '/api/sessions/named', { title: null });
+    fake.store.seedTurn(named.id, 'Something else entirely', 'again');
+    expect(((await call('GET', '/api/sessions/named')).body.session as { title: string }).title).toBe('Something else entirely');
   });
 });
 
@@ -142,7 +153,7 @@ describe('the fake answers as the captures do', () => {
     const unsupported = await call('PATCH', '/api/sessions/one', { model: 'x' });
     expect(unsupported).toEqual({ status: 400, body: capture('sessions-patch-error-unsupported-field').response.body });
     const badType = await call('PATCH', '/api/sessions/one', { pinned: 'yes' });
-    expect(badType.body).toEqual(capture('sessions-patch-error-bad-type').response.body);
+    expect(badType).toEqual({ status: 400, body: capture('sessions-patch-error-bad-type').response.body });
     const unknown = await call('PATCH', '/api/sessions/hsr0-does-not-exist', { title: 'x' });
     expect(unknown).toEqual({ status: 404, body: capture('sessions-patch-error-unknown').response.body });
     const pinned = await call('PATCH', '/api/sessions/one', { pinned: true, unread: true });
@@ -171,7 +182,11 @@ describe('the fake answers as the captures do', () => {
     fake.store.seedTurn(session.id, 'q', 'a');
     fake.store.compactInPlace(session.id);
     expect(fake.store.compacted.get(session.rootId)?.length).toBeGreaterThan(0);
+    await call('PATCH', '/api/sessions/compacted_one', { unread: true });
+    const unread = fake.area('session-unread', () => new Map<string, boolean>());
+    expect(unread.has('compacted_one')).toBe(true);
     await call('DELETE', '/api/sessions/compacted_one');
     expect(fake.store.compacted.has(session.rootId)).toBe(false);
+    expect(unread.has('compacted_one')).toBe(false);
   });
 });

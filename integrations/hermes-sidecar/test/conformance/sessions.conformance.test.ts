@@ -133,12 +133,8 @@ async function readTailAsNerve(sessionKey: string, held: ReturnType<typeof start
  * server's calls (Kanban, subagents) included, which the browser's checks do not see.
  */
 function checkFrameLog(file: string): void {
-  let frames: ReturnType<typeof readFrameLog>;
-  try {
-    frames = readFrameLog(file);
-  } catch {
-    return; // setup failed before the sidecar wrote one
-  }
+  // A log that cannot be read or parsed fails the suite: nothing in it would be checked
+  const frames = readFrameLog(file);
   const failures = validateFrames(frames).failures;
   if (failures.length > 0) throw new Error(`frames off the schema: ${JSON.stringify(failures.slice(0, 3))}`);
 }
@@ -154,7 +150,10 @@ beforeAll(async () => {
   const stateDir = await makeTempDir('sessions-conformance-state');
   cleanups.push(() => removeDir(stateDir));
   const frameLog = path.join(dataDir, 'frames.jsonl');
-  cleanups.push(() => checkFrameLog(frameLog));
+  // Checked once the sidecar has closed its log (this runs after the sidecar's own cleanup), and
+  // only when the sidecar started: before that there is no log to check
+  let logged = false;
+  cleanups.push(() => { if (logged) checkFrameLog(frameLog); });
   process.env.NERVE_DATA_DIR = dataDir;
   cleanups.push(() => { delete process.env.NERVE_DATA_DIR; });
 
@@ -168,6 +167,7 @@ beforeAll(async () => {
     timing: FAST_TIMING,
   });
   cleanups.push(() => sidecar.close());
+  logged = true;
 
   // Nerve's server: its /ws proxy and its own gateway RPC client, both pointed at the sidecar
   const mutable = nerveConfig as { gatewayUrl: string; gatewayToken: string };

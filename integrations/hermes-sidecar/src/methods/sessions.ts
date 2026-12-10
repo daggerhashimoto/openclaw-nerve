@@ -81,7 +81,7 @@ export function modelOptionsFor(level: EffortLevel): Record<string, unknown> {
 
 // ─── What the sidecar keeps per session ──────────────────────────────────────
 //
-// Three tables in the state file, each bounded, kept apart so that losing one kind never costs
+// Four tables in the state file, each bounded, kept apart so that losing one kind never costs
 // another:
 // - `sessions`: the choices (model, effort). Optional: past MAX_PREFS the session whose choices
 //   changed longest ago loses them and runs on Hermes' defaults again.
@@ -90,7 +90,9 @@ export function modelOptionsFor(level: EffortLevel): Record<string, unknown> {
 //   run failed with, the label the operator gave it). Never dropped silently: an entry whose key no
 //   longer has a mapping is pruned to make room, and a create that would still not fit is refused.
 // - `sessions-efforts`: the effort given with one send, by run id, until that run ends. Written
-//   only once the run manager took the send; while it decides, the effort is held in memory.
+//   before the run manager takes the send, so it is on disk with it; never into a full table, and
+//   taken out again for a duplicate or a refused send.
+// - `sessions-retired`: resends refused after a reset (`retireUnanswered`), for RETIRED_HOLD_MS.
 
 /** A session's choices. */
 export interface SessionChoices {
@@ -111,13 +113,37 @@ export interface SessionLife {
    * reset). Sends at or before it belong to an earlier conversation under the same key.
    */
   fence?: number;
-  /** The error the latest failed run ended with (scrubbed, cut short). */
-  failure?: { runId: string; error: string };
+  /**
+   * How the conversation's latest run ended, kept here as well as on the send: the send map prunes
+   * settled sends (state/store.ts pruneSends), and Nerve's pollers wait for this on the row.
+   */
+  outcome?: RunEnd;
   /** The label the operator gave the conversation (its Hermes title, kept here so a reset can move it). */
   label?: string;
   /** The Hermes session that holds the label as its title (a reset that could not move it leaves it there). */
   labelOn?: string;
 }
+
+/** How a run ended, as a row reports it (see `runOutcome`). */
+export interface RunEnd {
+  runId: string;
+  /** The send's place in the run manager's order of sends (`SendRecord.createdAt`). */
+  at: number;
+  status: 'done' | 'failed' | 'killed' | 'interrupted';
+  endedAt: number;
+  /** For a failed run: the error it ended with (scrubbed, cut short). */
+  error?: string;
+}
+
+const END_STATUSES: ReadonlySet<string> = new Set(['done', 'failed', 'killed', 'interrupted']);
+
+/** A run's end event as a row's status (OpenClaw's words: SessionRow `status`). */
+const END_STATUS: Readonly<Record<string, RunEnd['status']>> = {
+  'run.completed': 'done',
+  'run.failed': 'failed',
+  'run.cancelled': 'killed',
+  'run.interrupted': 'interrupted',
+};
 
 /** Sessions with choices kept; the oldest set is dropped past it. */
 export const MAX_PREFS = 2_000;
@@ -150,9 +176,13 @@ export function parseLife(value: unknown): SessionLife | null {
   if (v.created === true) out.created = true;
   if (typeof v.parentSessionKey === 'string' && KEY_RE.test(v.parentSessionKey)) out.parentSessionKey = v.parentSessionKey;
   if (typeof v.fence === 'number' && Number.isFinite(v.fence) && v.fence > 0) out.fence = v.fence;
-  const failure = v.failure as { runId?: unknown; error?: unknown } | null | undefined;
-  if (failure && typeof failure.runId === 'string' && failure.runId.length <= 512 && typeof failure.error === 'string') {
-    out.failure = { runId: failure.runId, error: failure.error.slice(0, MAX_ERROR_CHARS) };
+  const end = v.outcome as Record<string, unknown> | null | undefined;
+  if (end && typeof end.runId === 'string' && end.runId.length <= 512 && typeof end.at === 'number' && Number.isFinite(end.at)
+    && typeof end.status === 'string' && END_STATUSES.has(end.status) && typeof end.endedAt === 'number' && Number.isFinite(end.endedAt)) {
+    out.outcome = {
+      runId: end.runId, at: end.at, status: end.status as RunEnd['status'], endedAt: end.endedAt,
+      ...(typeof end.error === 'string' ? { error: end.error.slice(0, MAX_ERROR_CHARS) } : {}),
+    };
   }
   if (typeof v.label === 'string' && v.label.trim() && v.label.length <= MAX_LABEL_CHARS) out.label = v.label;
   if (typeof v.labelOn === 'string' && v.labelOn.length > 0 && v.labelOn.length <= 512) out.labelOn = v.labelOn;
@@ -167,12 +197,35 @@ export function parseSendEffort(value: unknown): { key: string; level: EffortLev
   return typeof v.key === 'string' && KEY_RE.test(v.key) && level ? { key: v.key, level } : null;
 }
 
+/** A resend that `retireUnanswered` took off its key: refused under that key until `until` (ms). */
+export interface RetiredSend {
+  key: string;
+  until: number;
+}
+
+/** A retired-send entry read back from the state file. */
+export function parseRetired(value: unknown): RetiredSend | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  return typeof v.key === 'string' && KEY_RE.test(v.key) && typeof v.until === 'number' && Number.isFinite(v.until)
+    ? { key: v.key, until: v.until }
+    : null;
+}
+
+/**
+ * How long a retired send stays refused: as long as Hermes keeps an Idempotency-Key and would
+ * take a resend with it for the same run (gateway/platforms/api_server_run_idempotency.py:62-63,
+ * 24 hours).
+ */
+export const RETIRED_HOLD_MS = 24 * 60 * 60 * 1000;
+/** Retired sends kept; past it the oldest marker goes. One arises only from a POST with no answer, then a reset. */
+export const MAX_RETIRED = 2_000;
+
 interface Tables {
   choices: ExtensionTable<SessionChoices>;
   life: ExtensionTable<SessionLife>;
   efforts: ExtensionTable<{ key: string; level: EffortLevel }>;
-  /** Efforts of sends the run manager is deciding on now (never persisted). */
-  provisional: Map<string, EffortLevel>;
+  retired: ExtensionTable<RetiredSend>;
 }
 
 const tableSets = new WeakMap<SidecarState, Tables>();
@@ -184,7 +237,7 @@ function tables(ctx: SidecarContext): Tables {
       choices: ctx.state.extension<SessionChoices>('sessions', { maxEntries: MAX_PREFS, parse: parseChoices }),
       life: ctx.state.extension<SessionLife>('sessions-life', { maxEntries: MAX_LIFE, parse: parseLife }),
       efforts: ctx.state.extension<{ key: string; level: EffortLevel }>('sessions-efforts', { maxEntries: MAX_SEND_EFFORTS, parse: parseSendEffort }),
-      provisional: new Map(),
+      retired: ctx.state.extension<RetiredSend>('sessions-retired', { maxEntries: MAX_RETIRED, parse: parseRetired }),
     };
     tableSets.set(ctx.state, found);
   }
@@ -293,7 +346,23 @@ const LOST_RUN = 'The sidecar lost contact with this run; the transcript holds w
  * under the key (before a reset, or before the key was deleted and created again).
  */
 export function runOutcome(send: SendRecord | null, life: SessionLife | null): Record<string, unknown> {
-  if (!send || (life?.fence !== undefined && send.createdAt <= life.fence)) return {};
+  const fence = life?.fence;
+  const current = send && (fence === undefined || send.createdAt > fence) ? send : null;
+  const kept = life?.outcome && (fence === undefined || life.outcome.at > fence) ? life.outcome : null;
+  // The send itself when it is the run kept or a later one; else what was kept of the latest end
+  // (its send was pruned since)
+  if (current && (!kept || current.createdAt >= kept.at)) return sendOutcome(current, kept);
+  return kept ? endOutcome(kept) : {};
+}
+
+function endOutcome(end: RunEnd): Record<string, unknown> {
+  const ended = { endedAt: end.endedAt };
+  if (end.status === 'killed') return { status: 'killed', abortedLastRun: true, ...ended };
+  if (end.status === 'failed') return { status: 'failed', ...ended, ...(end.error ? { lastRunError: end.error, error: end.error } : {}) };
+  return { status: end.status, ...ended };
+}
+
+function sendOutcome(send: SendRecord, kept: RunEnd | null): Record<string, unknown> {
   const ended = send.endedAt !== null ? { endedAt: send.endedAt } : {};
   switch (send.status) {
     case 'completed':
@@ -306,7 +375,7 @@ export function runOutcome(send: SendRecord | null, life: SessionLife | null): R
     case 'lost': {
       // The error the run failed with, else the one the run manager kept on the send (a queued send
       // that failed before Hermes took it, runManager.ts `fail`)
-      const error = life?.failure?.runId === send.key ? life.failure.error : send.error ?? (send.status === 'lost' ? LOST_RUN : undefined);
+      const error = (kept?.runId === send.key ? kept.error : undefined) ?? send.error ?? (send.status === 'lost' ? LOST_RUN : undefined);
       return { status: 'failed', ...ended, ...(error ? { lastRunError: error, error } : {}) };
     }
     default:
@@ -589,12 +658,20 @@ function exclusive<T>(ctx: SidecarContext, key: string, work: () => Promise<T>):
  * "idempotencyKey was already used for another session"; sessions.send says it in its own words).
  * Nerve marks such a refused message "Not sent" and the operator sends it again as a new message
  * (docs/hs-01.md, "Sends and lifecycle changes").
+ *
+ * The send map prunes settled sends (state/store.ts pruneSends), so the refusal is also kept apart
+ * for RETIRED_HOLD_MS (`sessions-retired`), which sessions.send reads. A chat.send resend after the
+ * record was pruned is the chat core's: it goes to the run manager as a new send, and Hermes, which
+ * keeps the Idempotency-Key as long, refuses it (409 `idempotency_key_conflict`) when it holds the
+ * first one, so the message never reaches two conversations.
  */
 function retireUnanswered(ctx: SidecarContext, key: string, oldRoot: string | null): void {
+  const { retired } = tables(ctx);
   for (const send of ctx.state.sendsForSession(key)) {
     if (!isUnanswered(send)) continue;
     const from = oldRoot ?? send.sessionId;
     ctx.state.putSend({ ...send, pendingText: null, ...(from ? { sessionKey: ctx.keys.directKeyFor(from) } : {}) });
+    retired.set(send.key, { key, until: Date.now() + RETIRED_HOLD_MS });
   }
 }
 
@@ -604,16 +681,83 @@ function isUnanswered(send: SendRecord): boolean {
 }
 
 /** A send `retireUnanswered` moved off `key` to the conversation it was posted to. */
-function wasRetired(ctx: SidecarContext, send: SendRecord | null, key: string): boolean {
+function wasRetired(ctx: SidecarContext, idempotencyKey: string, key: string): boolean {
+  const { retired } = tables(ctx);
+  const marker = retired.get(idempotencyKey);
+  if (marker && marker.until <= Date.now()) retired.delete(idempotencyKey);
+  else if (marker?.key === key) return true;
+  const send = ctx.state.send(idempotencyKey);
   return send !== null && send.sessionKey !== key && ctx.keys.isDirect(send.sessionKey)
     && send.status === 'lost' && send.hermesRunId === null && send.pendingText === null;
 }
 
-/** Remove a Hermes session the sidecar made and will not use (a reset or create that was refused). */
-async function discard(ctx: SidecarContext, sessionId: string): Promise<void> {
-  await ctx.hermes.sessions.delete(sessionId).catch((err: unknown) => {
+type Made = Awaited<ReturnType<SidecarContext['directory']['makeSession']>>;
+
+/** When a failed removal of an unused session is tried again (ms after the one before). */
+export const DISCARD_RETRY_MS: readonly number[] = [1_000, 5_000, 30_000];
+
+const discards = new WeakMap<SidecarContext, Set<{ timer: ReturnType<typeof setTimeout>; made: Made }>>();
+
+/** Delete a session; true once Hermes no longer has it (a 404 says so too). */
+async function removed(ctx: SidecarContext, sessionId: string): Promise<boolean> {
+  try {
+    await ctx.hermes.sessions.delete(sessionId);
+    return true;
+  } catch (err) {
+    if (err instanceof HermesError && err.status === 404) return true;
     ctx.log.warn('could not remove an unused Hermes session', { sessionId, error: err });
-  });
+    return false;
+  }
+}
+
+/**
+ * Remove a Hermes session the sidecar made and will not use (a reset or create that was refused).
+ * It stays out of the session list (it is still being made, core/sessionDirectory.ts listHermes)
+ * until Hermes confirms it is gone; a failed removal is tried again (DISCARD_RETRY_MS), and after
+ * the last try, or at shutdown, it is let go and shows as a conversation of its own.
+ */
+async function discard(ctx: SidecarContext, made: Made): Promise<void> {
+  if (await removed(ctx, made.session.id)) {
+    made.done();
+    return;
+  }
+  let pending = discards.get(ctx);
+  if (!pending) {
+    pending = new Set();
+    discards.set(ctx, pending);
+  }
+  const set = pending;
+  const retry = (attempt: number): void => {
+    if (detached.has(ctx) || attempt >= DISCARD_RETRY_MS.length) {
+      ctx.log.warn('left an unused Hermes session in Hermes', { sessionId: made.session.id });
+      made.done();
+      return;
+    }
+    const slot = {
+      made,
+      timer: setTimeout(() => {
+        set.delete(slot);
+        void removed(ctx, made.session.id).then((gone) => {
+          if (gone) made.done();
+          else retry(attempt + 1);
+        });
+      }, DISCARD_RETRY_MS[attempt]),
+    };
+    slot.timer.unref();
+    set.add(slot);
+  };
+  retry(0);
+}
+
+/** At shutdown: stop the removals still to be tried, and let their sessions go. */
+function dropDiscards(ctx: SidecarContext): void {
+  const pending = discards.get(ctx);
+  if (!pending) return;
+  for (const slot of pending) {
+    clearTimeout(slot.timer);
+    slot.made.done();
+  }
+  pending.clear();
 }
 
 // ─── Reset ───────────────────────────────────────────────────────────────────
@@ -701,7 +845,7 @@ function resetFence(ctx: SidecarContext, key: string, mark: number, watch: Reset
   // Outcomes, efforts and errors of the conversation left behind do not carry over
   for (const [runId, entry] of t.efforts.entries()) if (entry.key === key) t.efforts.delete(runId);
   const fence = lastSendOrder(ctx.state, key);
-  update(t.life, key, (l) => ({ ...l, fence: fence > 0 ? fence : undefined, failure: undefined }));
+  update(t.life, key, (l) => ({ ...l, fence: fence > 0 ? fence : undefined, outcome: undefined }));
 }
 
 /** The scope a client needs to read a session's transcript (chat.history's, from the manifest). */
@@ -726,26 +870,23 @@ async function mainWithTitle(ctx: SidecarContext, title: string): Promise<{ entr
   const key = ctx.keys.mainKey;
   const entry = await ctx.directory.resolve(key);
   if (entry?.sessionId) return { entry, titled: false, session: null };
-  let made: Awaited<ReturnType<SidecarContext['directory']['makeSession']>>;
+  let made: Made;
   try {
     made = await ctx.directory.makeSession({ title });
   } catch (err) {
     throw refusal(ctx, err);
   }
+  let bound = false;
   try {
     const since = ctx.state.session(key);
-    if (since?.sessionId) {
-      await discard(ctx, made.session.id);
-      return { entry: since, titled: false, session: null };
-    }
+    if (since?.sessionId) return { entry: since, titled: false, session: null };
     ctx.directory.bindMade(key, made.session);
+    bound = true;
     ctx.directory.invalidate();
     return { entry: ctx.state.session(key)!, titled: true, session: made.session };
-  } catch (err) {
-    await discard(ctx, made.session.id);
-    throw err;
   } finally {
-    made.done();
+    if (bound) made.done();
+    else await discard(ctx, made);
   }
 }
 
@@ -767,10 +908,14 @@ const create: Handler = async (params, ctx) => {
     ...(model ? { model } : {}),
     ...(effort ? { thinkingLevel: effort } : {}),
   });
-  /** The label the operator gave, kept for main and for conversations made here (a reset moves it). */
+  /**
+   * The label the operator gave, kept for main and for conversations made here (a reset moves it):
+   * the title Hermes stored, which it may have cleaned away entirely (then there is no label).
+   */
   const keepLabel = (key: string, on: HermesSession | null, sessionId: string) => {
     if (label && (ctx.keys.isMain(key) || tables(ctx).life.get(key)?.created)) {
-      updateLife(ctx, key, (l) => ({ ...l, label: on?.title ?? label, labelOn: sessionId }));
+      const stored = on?.title ?? null;
+      updateLife(ctx, key, (l) => (stored ? { ...l, label: stored, labelOn: sessionId } : { ...l, label: undefined, labelOn: undefined }));
     }
   };
 
@@ -803,13 +948,14 @@ const create: Handler = async (params, ctx) => {
       if (entry?.goneSessionId || ctx.keys.isDirect(requested)) {
         throw invalidRequest(`${requested.slice(0, 80)} names a Hermes session that does not exist; use another key for a new conversation`);
       }
-      // A new conversation made here is tracked; one that cannot be is refused before Hermes makes anything
-      if (!tables(ctx).life.get(requested) && !roomForLife(ctx, false)) {
-        throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar tracks too many conversations; delete some you no longer need', { retryable: true });
-      }
+    }
+    // A new conversation made here is tracked; one that cannot be is refused before Hermes makes
+    // anything (with a key or without; the commit below checks again for creates that raced)
+    if ((!requested || !tables(ctx).life.get(requested)) && !roomForLife(ctx, false)) {
+      throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar tracks too many conversations; delete some you no longer need', { retryable: true });
     }
 
-    let made: Awaited<ReturnType<SidecarContext['directory']['makeSession']>>;
+    let made: Made;
     try {
       made = await ctx.directory.makeSession({ title: label ?? null });
     } catch (err) {
@@ -817,6 +963,7 @@ const create: Handler = async (params, ctx) => {
     }
     const { session } = made;
     let key: string;
+    let kept = false;
     try {
       key = requested ?? ctx.keys.directKeyFor(session.id);
       ctx.directory.bindMade(key, session);
@@ -827,17 +974,19 @@ const create: Handler = async (params, ctx) => {
       const fence = lastSendOrder(ctx.state, key);
       updateLife(ctx, key, (l) => ({
         ...l, created: true, ...(fence > 0 ? { fence } : {}), ...(parent ? { parentSessionKey: parent } : {}),
-        ...(label ? { label: session.title ?? label, labelOn: session.id } : {}),
+        // The label is the title Hermes stored, which it may have cleaned away entirely
+        ...(label && session.title ? { label: session.title, labelOn: session.id } : {}),
       }));
+      kept = true;
     } catch (err) {
       // Nobody could reach the new session: it goes again
       if (ctx.state.session(requested ?? ctx.keys.directKeyFor(session.id))?.sessionId === session.id) {
         ctx.state.deleteSession(requested ?? ctx.keys.directKeyFor(session.id));
       }
-      await discard(ctx, session.id);
       throw err;
     } finally {
-      made.done();
+      if (kept) made.done();
+      else await discard(ctx, made);
     }
     updateChoices(ctx, key, choose);
     ctx.directory.invalidate();
@@ -886,7 +1035,8 @@ const patch: Handler = async (params, ctx) => {
         if (made.titled) {
           delete fields.title;
           session = made.session;
-          updateLife(ctx, key, (l) => ({ ...l, label: made.session?.title ?? undefined, labelOn: made.session?.id }));
+          const stored = made.session?.title ?? null;
+          updateLife(ctx, key, (l) => (stored ? { ...l, label: stored, labelOn: made.session?.id } : { ...l, label: undefined, labelOn: undefined }));
         }
       } else if (Object.keys(fields).length > 0) {
         entry = await ctx.directory.ensureForSend(key);
@@ -906,10 +1056,12 @@ const patch: Handler = async (params, ctx) => {
       ctx.directory.invalidate();
       // The label is kept for main and conversations made here, as Hermes stored it (cleaned)
       if (fields.title !== undefined && (ctx.keys.isMain(key) || tables(ctx).life.get(key)?.created)) {
+        // The title Hermes stored (it cleans a title, and may clean it away): none, no label
         const id = entry.sessionId;
-        updateLife(ctx, key, (l) => (fields.title === null
+        const stored = session?.title ?? null;
+        updateLife(ctx, key, (l) => (stored === null
           ? { ...l, label: undefined, labelOn: undefined }
-          : { ...l, label: session?.title ?? fields.title ?? undefined, labelOn: id }));
+          : { ...l, label: stored, labelOn: id }));
       }
     }
     updateChoices(ctx, key, (choices) => ({
@@ -1057,13 +1209,13 @@ const reset: Handler = async (params, ctx) => {
     try {
       await quiesce(ctx, key, mark, watch);
       const made = await ctx.directory.makeSession();
+      let bound = false;
       try {
         resetFence(ctx, key, mark, watch, made.session);
-      } catch (err) {
-        await discard(ctx, made.session.id);
-        throw err;
+        bound = true;
       } finally {
-        made.done();
+        if (bound) made.done();
+        else await discard(ctx, made);
       }
       ctx.directory.invalidate();
       const created = made.session;
@@ -1125,6 +1277,20 @@ const get: Handler = async (params, ctx) => {
 
 const SEND_PARAMS: ReadonlySet<string> = new Set(['key', 'agentId', 'message', 'thinking', 'idempotencyKey', 'attachments']);
 
+/**
+ * Whether the efforts table has room for one more without dropping another's: entries of sends
+ * that ended (or were dropped from the queue) before their run's end event are cleared first.
+ */
+function roomForEffort(ctx: SidecarContext): boolean {
+  const { efforts } = tables(ctx);
+  if (efforts.size < MAX_SEND_EFFORTS) return true;
+  for (const runId of efforts.keys()) {
+    const send = ctx.state.send(runId);
+    if (!send || SETTLED_SEND_STATUSES.has(send.status)) efforts.delete(runId);
+  }
+  return efforts.size < MAX_SEND_EFFORTS;
+}
+
 /** Whether a send under this idempotency key starts a run rather than answering as a duplicate (runManager.ts `send`). */
 function startsRun(state: SidecarState, idempotencyKey: string): boolean {
   const existing = state.send(idempotencyKey);
@@ -1156,37 +1322,38 @@ const send: Handler = async (params, ctx, call) => {
       if (!entry?.sessionId) throw notFound(key, entry);
     }
     // A resend of a message whose POST got no answer before the conversation was reset goes nowhere
-    if (wasRetired(ctx, ctx.state.send(idempotencyKey), key)) {
+    if (wasRetired(ctx, idempotencyKey, key)) {
       throw new MethodError(ErrorCodes.INVALID_REQUEST, 'this message was sent to the conversation before it was reset, and Hermes may hold it there; it was not sent again. Send it again as a new message.', {
         retryable: false,
         details: { reason: 'conversation-reset' },
       });
     }
-    // Known before the run manager posts (it may post before it answers). The effort is held in
-    // memory until the send is taken: a duplicate or a refused send changes no table
+    // The effort goes into the state before the run manager takes the send: the manager writes the
+    // state file (the same one) before it acknowledges a queued send or posts one (runManager.ts
+    // `send`, `post`), so a send and its effort are on disk together, and a send resumed after a
+    // restart is posted with it. Only into room the table has: a send never pushes another's effort
+    // out, and a duplicate or a refused send takes its entry back out
     const t = tables(ctx);
     const own = effort !== undefined && startsRun(ctx.state, idempotencyKey);
-    if (own) t.provisional.set(idempotencyKey, effort);
-    try {
-      const taken = await ctx.runs.send({ sessionKey: key, text, idempotencyKey });
-      if (own && taken.ack.status === 'started') {
-        // Queued: its own effort for when it is posted, kept until its run ends (efforts of this
-        // key's sends that ended before they ran are dropped on the way)
-        const sent = ctx.state.send(idempotencyKey);
-        if (sent && sent.status === 'queued') {
-          for (const [runId, entry] of t.efforts.entries()) {
-            const other = entry.key === key ? ctx.state.send(runId) : undefined;
-            if (other !== undefined && (other === null || SETTLED_SEND_STATUSES.has(other.status))) t.efforts.delete(runId);
-          }
-          t.efforts.set(idempotencyKey, { key, level: effort });
-        }
-        updateChoices(ctx, key, (choices) => ({ ...choices, thinkingLevel: effort }));
+    if (own) {
+      if (!roomForEffort(ctx)) {
+        throw new MethodError(ErrorCodes.UNAVAILABLE, 'too many messages with their own effort are waiting; try again when some have run', { retryable: true });
       }
-      if (taken.begin) call.afterResponse(taken.begin);
-      return taken.ack;
-    } finally {
-      if (own) t.provisional.delete(idempotencyKey);
+      t.efforts.set(idempotencyKey, { key, level: effort });
     }
+    let taken: Awaited<ReturnType<SidecarContext['runs']['send']>>;
+    try {
+      taken = await ctx.runs.send({ sessionKey: key, text, idempotencyKey });
+    } catch (err) {
+      if (own) t.efforts.delete(idempotencyKey);
+      throw err;
+    }
+    if (own) {
+      if (taken.ack.status === 'started') updateChoices(ctx, key, (choices) => ({ ...choices, thinkingLevel: effort }));
+      else t.efforts.delete(idempotencyKey);
+    }
+    if (taken.begin) call.afterResponse(taken.begin);
+    return taken.ack;
   });
 };
 
@@ -1209,7 +1376,7 @@ export const group = defineGroup({
     // /v1/runs routes on the run body only
     ctx.runs.setRunOptions((sessionKey) => {
       const posting = postingSend(ctx.state, sessionKey);
-      const own = posting ? t.provisional.get(posting.key) ?? t.efforts.get(posting.key)?.level : undefined;
+      const own = posting ? t.efforts.get(posting.key)?.level : undefined;
       return runOptionsFor(t.choices.get(sessionKey), own);
     });
     const off = ctx.runs.onEvent((run, event) => {
@@ -1219,14 +1386,23 @@ export const group = defineGroup({
       // Exactly one end per run, also when it was learned by polling (runManager.ts RunEventListener)
       if (!TERMINAL_RUN_EVENTS.has(event.event)) return;
       t.efforts.delete(run.runId);
-      // The error a created session's run failed with, for its row (Nerve's Kanban card shows it)
+      // How a created session's run ended, for its row (Nerve's Kanban and subagent pollers wait for
+      // it), kept with the conversation: its send may be pruned before a poller reads the row
       const life = t.life.get(run.sessionKey);
-      if (event.event === 'run.failed' && life?.created && typeof event.error === 'string' && event.error.trim()) {
-        t.life.set(run.sessionKey, { ...life, failure: { runId: run.runId, error: ctx.scrub(event.error).slice(0, MAX_ERROR_CHARS) } });
-      }
+      const send = ctx.state.send(run.runId);
+      if (!life?.created || !send || (life.fence !== undefined && send.createdAt <= life.fence)) return;
+      if (life.outcome && life.outcome.at > send.createdAt) return;
+      const error = event.event === 'run.failed' && typeof event.error === 'string' && event.error.trim()
+        ? ctx.scrub(event.error).slice(0, MAX_ERROR_CHARS)
+        : undefined;
+      t.life.set(run.sessionKey, {
+        ...life,
+        outcome: { runId: run.runId, at: send.createdAt, status: END_STATUS[event.event] ?? 'failed', endedAt: Date.now(), ...(error ? { error } : {}) },
+      });
     });
     return () => {
       detached.add(ctx);
+      dropDiscards(ctx);
       off();
       ctx.runs.setRunOptions(() => null);
     };

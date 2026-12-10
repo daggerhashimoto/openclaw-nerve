@@ -5,7 +5,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MAX_LIFE, MAX_PREFS } from '../../src/methods/sessions.js';
+import { DISCARD_RETRY_MS, MAX_LIFE, MAX_PREFS } from '../../src/methods/sessions.js';
+import { writeFileAtomic } from '../../src/state/atomic.js';
 import { sleep, startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
 
 let h: Harness;
@@ -156,6 +157,34 @@ describe('a send during a reset', () => {
     await until(() => [...h.fake.store.runs.values()].some((r) => r.input === 'slow two' && r.status === 'completed'), 'the late run');
     expect(await c.request('chat.send', { sessionKey: MAIN, message: 'slow two', idempotencyKey: 'u-2' })).toMatchObject({ runId: 'u-2', status: 'started' });
     expect(runBodies().filter((b) => b.input === 'slow two').every((b) => b.session_id === fresh)).toBe(true);
+  });
+
+  it('a resend after a reset stays refused once the send map pruned the message', async () => {
+    // One settled send kept: any later send prunes the retired one (state/store.ts pruneSends)
+    h = await startHarness({ env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '300' }, sidecar: { stateLimits: { maxSends: 1 } } });
+    const c = await h.client();
+    const other = child();
+    await c.request('sessions.create', { key: MAIN });
+    await c.request('sessions.create', { key: other });
+    h.fake.delayNext('POST', '/v1/runs', 900);
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'pr-u1' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await until(() => [...h.fake.store.runs.values()].some((r) => r.input === 'slow one' && r.status === 'completed'), 'the late run');
+    const { sessionId: fresh } = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string };
+    await c.request('chat.send', { sessionKey: other, message: 'elsewhere', idempotencyKey: 'pr-u2' });
+    await c.waitForRunEnd('pr-u2');
+    expect(h.sidecar.ctx.state.send('pr-u1')).toBeNull();
+    // Still refused, in sessions.send's own words, and nothing is posted
+    const posted = runBodies().length;
+    await expect(c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'pr-u1' })).rejects.toMatchObject({
+      code: 'INVALID_REQUEST', message: expect.stringMatching(/before it was reset/),
+    });
+    expect(runBodies()).toHaveLength(posted);
+    // A chat.send resend is a new send to the run manager now; Hermes, which holds the first one
+    // under that Idempotency-Key, refuses it: the message never reaches the new conversation
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'pr-u1' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    expect([...h.fake.store.runs.values()].filter((r) => r.input === 'slow one').map((r) => r.sessionId)).not.toContain(fresh);
+    // A new key is a new message, as ever
+    expect(await c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'pr-u3' })).toMatchObject({ status: 'started' });
   });
 
   it('sessions.send during a reset waits for it, then goes to the new session', async () => {
@@ -368,6 +397,24 @@ describe('a send\'s outcome belongs to its conversation', () => {
     expect(row).toMatchObject({ status: 'failed', lastRunError: expect.stringMatching(/failed \(400\)/) });
   });
 
+  it('keeps a finished run\'s outcome on the row after the send map pruned the send', async () => {
+    h = await startHarness({ sidecar: { stateLimits: { maxSends: 1 } } });
+    const c = await h.client();
+    const key = child();
+    const other = child();
+    await c.request('sessions.create', { key, parentSessionKey: MAIN });
+    await c.request('sessions.create', { key: other });
+    await c.request('sessions.send', { key, message: 'the task', idempotencyKey: 'po-1' });
+    await c.waitForRunEnd('po-1');
+    await until(() => !h.sidecar.ctx.runs.isBusy(key), 'the run to settle');
+    await c.request('sessions.send', { key: other, message: 'elsewhere', idempotencyKey: 'po-2' });
+    expect(h.sidecar.ctx.state.send('po-1')).toBeNull();
+    expect(await rowOf(c, key)).toMatchObject({ status: 'done', endedAt: expect.any(Number) });
+    // A reset starts the conversation over: no outcome until it has one of its own
+    await c.request('sessions.reset', { key });
+    expect((await rowOf(c, key))?.status).toBeUndefined();
+  });
+
   it('a run whose end was learned by polling reports Hermes\' error', async () => {
     h = await startHarness();
     const c = await h.client();
@@ -471,12 +518,75 @@ describe('what is kept per conversation', () => {
       life.set(key, { created: true });
     }
     await expect(c.request('sessions.create', { key: child() })).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/too many conversations/) });
+    // Without a key too, before Hermes makes anything
+    await expect(c.request('sessions.create', { label: 'keyless' })).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/too many conversations/) });
     expect(sessionsMade()).toBe(0);
     // Their conversations go: the next create finds room
     for (let i = 0; i < 20; i++) h.sidecar.ctx.state.deleteSession(`agent:hermes:subagent:filler-${i}`);
     await expect(c.request('sessions.create', { key: child() })).resolves.toMatchObject({ ok: true });
     expect(life.get('agent:hermes:subagent:filler-0')).toBeNull();
     expect(life.get('agent:hermes:subagent:filler-30')).not.toBeNull();
+  });
+});
+
+describe('sessions made and not used', () => {
+  it('a replacement whose removal failed stays out of the list until a retry removes it', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN });
+    const before = new Set(h.fake.store.sessions.keys());
+    const making = h.fake.holdNext('POST', '/api/sessions');
+    const resetting = c.request('sessions.reset', { key: MAIN });
+    await making.reached;
+    await c.request('chat.send', { sessionKey: MAIN, message: 'during', idempotencyKey: 'dr-1' });
+    h.fake.failNext('DELETE', '/api/sessions/:id', 500);
+    making.release();
+    await expect(resetting).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    const made = [...h.fake.store.sessions.keys()].find((id) => !before.has(id))!;
+    expect(made).toBeDefined();
+    h.sidecar.ctx.directory.invalidate();
+    const listed = await c.request('sessions.list', { limit: 200 }) as { sessions: Row[] };
+    expect(listed.sessions.some((r) => r.sessionId === made)).toBe(false);
+    // The retry removes it
+    await until(() => !h.fake.store.sessions.has(made), 'the retried removal', DISCARD_RETRY_MS[0] + 3_000);
+    expect(h.fake.store.fenced.has(made)).toBe(true);
+  });
+});
+
+describe('labels Hermes cleans away', () => {
+  it('a label Hermes stores as no title is no label', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    const key = child();
+    // Only a zero-width space: Hermes drops it (persistence/conversation/sessions.py:255-276)
+    await c.request('sessions.create', { key, label: '\u200b' });
+    expect(h.fake.store.sessions.get(hermesIdOf(key))?.title).toBeNull();
+    expect((await rowOf(c, key))?.label).toBeUndefined();
+    await c.request('sessions.patch', { key: MAIN, label: 'Ops' });
+    expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops' });
+    await c.request('sessions.patch', { key: MAIN, label: '\u200b' });
+    expect((await rowOf(c, MAIN))?.label).toBeUndefined();
+    expect(h.sidecar.ctx.state.extension<Record<string, unknown>>('sessions-life').get(MAIN)?.label).toBeUndefined();
+  });
+});
+
+describe('a queued send\'s own effort', () => {
+  it('is on disk with the send when the send is acknowledged', async () => {
+    const written: string[] = [];
+    h = await startHarness({ sidecar: { stateWriter: async (file, data) => { written.push(data); await writeFileAtomic(file, data); } } });
+    const c = await h.client();
+    const key = child();
+    await c.request('sessions.create', { key });
+    h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'a' }]);
+    await c.request('sessions.send', { key, message: 'first', idempotencyKey: 'ef-1' });
+    expect(await c.request('sessions.send', { key, message: 'queued', thinking: 'high', idempotencyKey: 'ef-2' })).toEqual({ runId: 'ef-2', status: 'started' });
+    // The first write that holds the queued send (the run manager's, before it acknowledged it) holds its effort too
+    const first = written.map((data) => JSON.parse(data) as { sends: Record<string, { status: string }>; ext?: Record<string, Record<string, unknown>> })
+      .find((state) => state.sends['ef-2']?.status === 'queued');
+    expect(first?.ext?.['sessions-efforts']?.['ef-2']).toEqual({ key, level: 'high' });
+    h.fake.store.openGate('first');
+    await c.waitForRunEnd('ef-2');
+    expect(runBodies().find((b) => b.input === 'queued')).toMatchObject({ model_options: { reasoning: { effort: 'high' } } });
   });
 });
 

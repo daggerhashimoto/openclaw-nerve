@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { EFFORT_LEVELS, MAX_LIFE, MAX_PREFS, modelOptionsFor, parseChoices, parseLife, parseSendEffort, runOptionsFor, runOutcome } from '../../src/methods/sessions.js';
+import { EFFORT_LEVELS, MAX_LIFE, MAX_PREFS, modelOptionsFor, parseChoices, parseLife, parseRetired, parseSendEffort, runOptionsFor, runOutcome, type RunEnd } from '../../src/methods/sessions.js';
 import type { SendRecord } from '../../src/state/store.js';
 import { autoTitles } from '../fake-hermes/sessions.js';
 import { startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
@@ -520,8 +520,16 @@ describe('pure parts', () => {
     expect(runOutcome(send({}), null)).toEqual({ status: 'done', endedAt: 20 });
     expect(runOutcome(send({ status: 'cancelled' }), null)).toEqual({ status: 'killed', abortedLastRun: true, endedAt: 20 });
     expect(runOutcome(send({ status: 'interrupted' }), null)).toEqual({ status: 'interrupted', endedAt: 20 });
-    expect(runOutcome(send({ status: 'failed' }), { failure: { runId: 'k', error: 'boom' } })).toEqual({ status: 'failed', endedAt: 20, lastRunError: 'boom', error: 'boom' });
-    expect(runOutcome(send({ status: 'failed' }), { failure: { runId: 'other', error: 'boom' } })).toEqual({ status: 'failed', endedAt: 20 });
+    const end = (over: Partial<RunEnd>): RunEnd => ({ runId: 'k', at: 10, status: 'failed', endedAt: 21, error: 'boom', ...over });
+    expect(runOutcome(send({ status: 'failed' }), { outcome: end({}) })).toEqual({ status: 'failed', endedAt: 20, lastRunError: 'boom', error: 'boom' });
+    expect(runOutcome(send({ status: 'failed', createdAt: 12 }), { outcome: end({ runId: 'other' }) })).toEqual({ status: 'failed', endedAt: 20 });
+    expect(runOutcome(send({ status: 'failed', error: 'refused' }), null)).toMatchObject({ lastRunError: 'refused' });
+    // The send was pruned: what was kept of its end; a newer send wins over an older end kept
+    expect(runOutcome(null, { outcome: end({ status: 'done', error: undefined }) })).toEqual({ status: 'done', endedAt: 21 });
+    expect(runOutcome(null, { outcome: end({ status: 'killed' }) })).toEqual({ status: 'killed', abortedLastRun: true, endedAt: 21 });
+    expect(runOutcome(send({ key: 'newer', createdAt: 30 }), { outcome: end({}) })).toEqual({ status: 'done', endedAt: 20 });
+    expect(runOutcome(send({ key: 'older', createdAt: 5 }), { outcome: end({ status: 'done' }) })).toEqual({ status: 'done', endedAt: 21 });
+    expect(runOutcome(null, { outcome: end({ at: 6 }), fence: 6 })).toEqual({});
     expect(runOutcome(send({ status: 'lost' }), null)).toMatchObject({ status: 'failed', lastRunError: expect.stringMatching(/lost contact/) });
     expect(runOutcome(send({ status: 'running' }), null)).toEqual({});
     // A send of an earlier conversation under the key says nothing about the one after it
@@ -544,9 +552,12 @@ describe('pure parts', () => {
     expect(parseChoices({ model: 'bare', thinkingLevel: 'adaptive' })).toBeNull();
     expect(parseChoices({ model: 'opencode-go/glm-5.3', thinkingLevel: 'HIGH', created: true })).toEqual({ model: 'opencode-go/glm-5.3', thinkingLevel: 'high' });
     expect(parseLife({ parentSessionKey: 'not a key', created: 'yes', label: '  ' })).toBeNull();
-    expect(parseLife({ created: true, fence: 7, label: 'Ops', failure: { runId: 'r', error: 'e'.repeat(900) }, model: 'a/b' })).toEqual({
-      created: true, fence: 7, label: 'Ops', failure: { runId: 'r', error: 'e'.repeat(500) },
+    expect(parseLife({ created: true, fence: 7, label: 'Ops', outcome: { runId: 'r', at: 8, status: 'failed', endedAt: 9, error: 'e'.repeat(900) }, model: 'a/b' })).toEqual({
+      created: true, fence: 7, label: 'Ops', outcome: { runId: 'r', at: 8, status: 'failed', endedAt: 9, error: 'e'.repeat(500) },
     });
+    expect(parseLife({ created: true, outcome: { runId: 'r', at: 8, status: 'weird', endedAt: 9 } })).toEqual({ created: true });
+    expect(parseRetired({ key: 'agent:hermes:main', until: 5 })).toEqual({ key: 'agent:hermes:main', until: 5 });
+    expect(parseRetired({ key: 'agent:hermes:main' })).toBeNull();
     expect(parseSendEffort({ key: 'agent:hermes:main', level: 'max' })).toEqual({ key: 'agent:hermes:main', level: 'max' });
     expect(parseSendEffort({ key: 'x', level: 'max' })).toBeNull();
     // The conversations made here are tracked beyond what the session map holds (state/store.ts)

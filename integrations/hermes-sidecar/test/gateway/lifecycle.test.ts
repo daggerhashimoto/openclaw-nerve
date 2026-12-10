@@ -356,6 +356,33 @@ describe('a run whose replay Hermes truncated after a restart', () => {
   });
 });
 
+describe('a run restored with no saved event checkpoint', () => {
+  it('is reported without its snapshot when Hermes truncated the replay', async () => {
+    const { fake, stateDir } = await world();
+    const first = await start(fake, stateDir);
+    const c1 = await connect(first);
+    fake.store.scripts.push([{ delta: 'Hello ' }, { gate: 'nockpt-1' }, { delta: 'wor' }, { gate: 'nockpt-2' }, { complete: 'Hello world' }]);
+    await c1.request('chat.send', { sessionKey: MAIN, message: 'greet', idempotencyKey: 'no-checkpoint' });
+    await c1.waitFor(() => c1.runKinds('no-checkpoint').includes('chat:delta'));
+    // As if the process stopped before its checkpoint of the streamed events reached disk
+    const { state } = first.ctx;
+    state.putRun({ ...state.run('no-checkpoint')!, lastSeq: -1, frameSeq: 0 });
+    await first.close();
+    fake.store.backlogLimit = 1;
+    fake.store.openGate('nockpt-1');
+    await waitUntil(() => [...fake.store.runs.values()].some((r) => r.backlog.some((item) => JSON.stringify(item.payload).includes('wor'))));
+    const sidecar = await start(fake, stateDir);
+    cleanup.push(() => sidecar.close());
+    const c = await connect(sidecar);
+    await sleep(100);
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as { inFlightRun?: unknown; sessionInfo: { hasActiveRun: boolean } };
+    expect(read.sessionInfo.hasActiveRun).toBe(true);
+    expect(read.inFlightRun).toBeUndefined();
+    fake.store.openGate('nockpt-2');
+    await c.waitForRunEnd('no-checkpoint');
+  });
+});
+
 describe('close', () => {
   it('cuts a socket refused at the connection limit that never answers the close handshake', async () => {
     const { fake, stateDir } = await world();

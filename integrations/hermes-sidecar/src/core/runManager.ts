@@ -162,6 +162,8 @@ interface LiveRun {
   markRestored: () => void;
   /** Hermes truncated the replay after a restart: the text streamed before is gone (`snapshot` is withheld). */
   replayGap: boolean;
+  /** Claimed from the run registry at a restart (its replay may hold text streamed before it). */
+  resumed: boolean;
   /** Run listeners in this process were told the run ended. */
   endSeen: boolean;
   /** A previous process told its listeners the run ended (RunRecord.endNotified). */
@@ -426,7 +428,7 @@ export class RunManager {
     else this.queues.delete(sessionKey);
   }
 
-  private claim(record: SendRecord, init: { hermesRunId?: string; replayUntil?: number; frameSeq?: number; startedAt?: number; endNotified?: boolean } = {}): LiveRun {
+  private claim(record: SendRecord, init: { hermesRunId?: string; replayUntil?: number; frameSeq?: number; startedAt?: number; endNotified?: boolean; resumed?: boolean } = {}): LiveRun {
     let resolveReplay = () => {};
     const replayed = new Promise<void>((resolve) => { resolveReplay = resolve; });
     let resolveRestored = () => {};
@@ -454,6 +456,7 @@ export class RunManager {
       restoredDone,
       restored: false,
       replayGap: false,
+      resumed: init.resumed === true,
       markRestored: () => {
         live.restored = true;
         resolveRestored();
@@ -766,7 +769,9 @@ export class RunManager {
         for await (const event of stream) {
           let replaying = false;
           // Hermes no longer holds every event the run streamed before the restart
-          if (event.event === 'replay.truncated' && live.replayUntil >= 0 && !live.restored) live.replayGap = true;
+          // (for a run restored after a restart, before this process saw an event past its checkpoint;
+          // a checkpoint of -1, saved before the first event, included)
+          if (event.event === 'replay.truncated' && live.resumed && live.lastSeq <= live.replayUntil) live.replayGap = true;
           if (typeof event.seq === 'number') {
             if (event.seq <= live.lastSeq) continue;
             live.lastSeq = event.seq;
@@ -964,7 +969,7 @@ export class RunManager {
         continue;
       }
       // Hermes replays its backlog from the start: events up to lastSeq rebuild what was streamed
-      const live = this.claim(send, { hermesRunId: run.hermesRunId, replayUntil: run.lastSeq, frameSeq: run.frameSeq ?? 0, startedAt: run.startedAt, endNotified: run.endNotified });
+      const live = this.claim(send, { hermesRunId: run.hermesRunId, replayUntil: run.lastSeq, frameSeq: run.frameSeq ?? 0, startedAt: run.startedAt, endNotified: run.endNotified, resumed: true });
       log.info('resuming run after restart', { runId: run.runId, lastSeq: run.lastSeq });
       this.startPump(live);
       replays.push(live.replayed);

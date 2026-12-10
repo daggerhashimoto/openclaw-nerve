@@ -1344,17 +1344,19 @@ export const group = defineGroup({
       if (!TERMINAL_RUN_EVENTS.has(event.event)) return;
       t.efforts.delete(run.runId);
       // How a created session's run ended, for its row (Nerve's Kanban and subagent pollers wait for
-      // it), kept with the conversation: its send may be pruned before a poller reads the row
+      // it), kept with the conversation: its send may be pruned before a poller reads the row, and
+      // before this is told (a settled send can go at once), so its place in the order comes with the
+      // run (RunRef.createdAt; the send record only for a ref made without it)
       const life = t.life.get(run.sessionKey);
-      const send = ctx.state.send(run.runId);
-      if (!life?.created || !send || (life.fence !== undefined && send.createdAt <= life.fence)) return;
-      if (life.outcome && life.outcome.at > send.createdAt) return;
+      const at = run.createdAt ?? ctx.state.send(run.runId)?.createdAt;
+      if (!life?.created || at === undefined || (life.fence !== undefined && at <= life.fence)) return;
+      if (life.outcome && life.outcome.at > at) return;
       const error = event.event === 'run.failed' && typeof event.error === 'string' && event.error.trim()
         ? ctx.scrub(event.error).slice(0, MAX_ERROR_CHARS)
         : undefined;
       t.life.set(run.sessionKey, {
         ...life,
-        outcome: { runId: run.runId, at: send.createdAt, status: END_STATUS[event.event] ?? 'failed', endedAt: Date.now(), ...(error ? { error } : {}) },
+        outcome: { runId: run.runId, at, status: END_STATUS[event.event] ?? 'failed', endedAt: Date.now(), ...(error ? { error } : {}) },
       });
     });
     return () => {

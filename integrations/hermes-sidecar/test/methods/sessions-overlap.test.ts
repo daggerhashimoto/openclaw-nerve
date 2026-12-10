@@ -519,6 +519,27 @@ describe('a send\'s outcome belongs to its conversation', () => {
     expect((await rowOf(c, key))?.status).toBeUndefined();
   });
 
+  it('keeps the outcome of a run whose end was learned by polling when its send is pruned as it settles', async () => {
+    h = await startHarness({ sidecar: { stateLimits: { maxSends: 1 } } });
+    const c = await h.client();
+    const key = child();
+    const other = child();
+    await c.request('sessions.create', { key, parentSessionKey: MAIN });
+    await c.request('sessions.create', { key: other });
+    // A run kept going on another key: its send is not settled, so this one is pruned as it settles
+    h.fake.store.scripts.push([{ gate: 'hold' }, { complete: 'held' }]);
+    await c.request('sessions.send', { key: other, message: 'elsewhere', idempotencyKey: 'sp-2' });
+    // The stream is swept, so the end comes from the run's status (runManager.ts pollStatus)
+    h.fake.store.scripts.push([{ forgetStream: true }, { delay: 30 }, { complete: 'done' }]);
+    await c.request('sessions.send', { key, message: 'the task', idempotencyKey: 'sp-1' });
+    await c.waitForRunEnd('sp-1');
+    await until(() => !h.sidecar.ctx.runs.isBusy(key), 'the run to settle');
+    expect(h.sidecar.ctx.state.send('sp-1')).toBeNull();
+    expect(await rowOf(c, key)).toMatchObject({ status: 'done', endedAt: expect.any(Number) });
+    h.fake.store.openGate('hold');
+    await c.waitForRunEnd('sp-2');
+  });
+
   it('a run whose end was learned by polling reports Hermes\' error', async () => {
     h = await startHarness();
     const c = await h.client();

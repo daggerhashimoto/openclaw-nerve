@@ -160,6 +160,8 @@ interface LiveRun {
   /** The replay reached what was streamed before, or the run no longer goes: `snapshot` is whole. */
   restored: boolean;
   markRestored: () => void;
+  /** Hermes truncated the replay after a restart: the text streamed before is gone (`snapshot` is withheld). */
+  replayGap: boolean;
   /** Run listeners in this process were told the run ended. */
   endSeen: boolean;
   /** A previous process told its listeners the run ended (RunRecord.endNotified). */
@@ -234,7 +236,10 @@ export class RunManager {
   /** The run going in a session, as chat.history reports it; null when none has been posted. */
   snapshot(sessionKey: string): InFlightSnapshot | null {
     const live = this.active.get(sessionKey);
-    return live && live.hermesRunId ? live.translator.snapshot() : null;
+    // A run whose replay Hermes truncated after a restart cannot be rebuilt: what it streamed before
+    // is gone, so no snapshot is served (the run is still reported as going; its last frame carries
+    // the reply Hermes stored)
+    return live && live.hermesRunId && !live.replayGap ? live.translator.snapshot() : null;
   }
 
   /**
@@ -423,6 +428,7 @@ export class RunManager {
       finishReplay: () => resolveReplay(),
       restoredDone,
       restored: false,
+      replayGap: false,
       markRestored: () => {
         live.restored = true;
         resolveRestored();
@@ -715,6 +721,8 @@ export class RunManager {
       try {
         for await (const event of stream) {
           let replaying = false;
+          // Hermes no longer holds every event the run streamed before the restart
+          if (event.event === 'replay.truncated' && live.replayUntil >= 0 && !live.restored) live.replayGap = true;
           if (typeof event.seq === 'number') {
             if (event.seq <= live.lastSeq) continue;
             live.lastSeq = event.seq;

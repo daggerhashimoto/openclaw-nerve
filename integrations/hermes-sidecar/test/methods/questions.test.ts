@@ -280,6 +280,30 @@ describe('questions that end without an answer', () => {
     expect(await list(c)).toEqual([]);
   });
 
+  it('gives a question Hermes still waits on more time before a client would expire it', async () => {
+    // The setting says 1 s, but this Hermes waits longer (its own clarify timeout is longer, or none)
+    const harness = await start({ env: { HERMES_SIDECAR_QUESTIONS_TIMEOUT_S: '1' } });
+    const c = await harness.client();
+    const { record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Hermes waits longer.');
+    expect(record.expiresAtMs - record.createdAtMs).toBe(1_000);
+    // Nerve ends a question 2 s after its expiresAtMs (src/features/questions/useQuestions.ts)
+    await c.waitFor(() => questionEvents(c, 'question.requested').length >= 2, record.expiresAtMs + 2_000 - Date.now(), 'the renewed question');
+    const renewed = await requested(c, 2);
+    expect(renewed.id).toBe(record.id);
+    expect(renewed.createdAtMs).toBe(record.createdAtMs);
+    expect(renewed.expiresAtMs).toBeGreaterThan(record.expiresAtMs);
+    expect(questionEvents(c, 'question.resolved')).toEqual([]);
+    await answer(c, { id: record.id, answers: answers(['green']) });
+  });
+
+  it('does not give more time to a question Hermes settled at its timeout', async () => {
+    const harness = await start({ env: { HERMES_SIDECAR_QUESTIONS_TIMEOUT_S: '1' } });
+    const c = await harness.client();
+    const { record } = await ask(c, harness, [clarifyStep(capturedClarify('unanswered'), { timeoutMs: 1_000 }), { delta: 'none' }, { complete: 'none' }], 'Hermes times out on time.');
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'expired' });
+    expect(questionEvents(c, 'question.requested')).toHaveLength(1);
+  });
+
   it('drops a question Hermes says is no longer pending, and tells every client', async () => {
     const harness = await start();
     const c = await harness.client();
@@ -303,6 +327,21 @@ describe('answering once', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     await expect(c.request('question.resolve', { id: record.id, answers: answers(['blue']) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question is already being answered' });
     await expect(first).resolves.toEqual({ status: 'answered', answers: answers(['green']) });
+    expect(run.answers.map((a) => a.value)).toEqual(['green']);
+  });
+
+  it('leaves the outcome to the first answer when the run ends before its reply, and a second answer comes', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Run ends before the reply.');
+    // Hermes takes the answer, the run completes, and the reply comes later
+    harness.fake.delayNext('POST', '/v1/runs/:runId/clarify', 400, { mode: 'after' });
+    const first = c.request('question.resolve', { id: record.id, answers: answers(['green']) });
+    await c.waitForRunEnd(key);
+    await expect(c.request('question.resolve', { id: record.id, answers: answers(['blue']) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question is already being answered' });
+    await expect(first).resolves.toEqual({ status: 'answered', answers: answers(['green']) });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers(['green']) });
+    expect(questionEvents(c, 'question.resolved')).toHaveLength(1);
     expect(run.answers.map((a) => a.value)).toEqual(['green']);
   });
 
@@ -453,6 +492,28 @@ describe('a restart while a question waits', () => {
     expect((await listed(c, 2)).map((q) => q.id).sort()).toEqual(before);
     harness.fake.store.openGate('many');
   }, 20_000);
+
+  it('does not list a replayed question before the run\'s check says Hermes still waits on it', async () => {
+    const harness = await start();
+    let c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { gate: 'after-answer' }, { complete: 'done' }], 'Answered, replay stops short.');
+    await answer(c, { id: record.id, answers: answers(['blue']) });
+    // The replay holds the prompt but not yet its settle, and the check of the run is slow
+    const settles = run.backlog.filter((item) => item.payload.event === 'clarify.settled');
+    expect(settles).toHaveLength(1);
+    run.backlog.splice(run.backlog.indexOf(settles[0]), 1);
+    const held = harness.fake.holdNext('GET', '/v1/runs/:runId');
+    await harness.restart();
+    c = await harness.client();
+    await held.reached;
+    expect(await list(c)).toEqual([]);
+    held.release();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await list(c)).toEqual([]);
+    expect(questionEvents(c, 'question.requested')).toEqual([]);
+    expect(questionEvents(c, 'question.resolved')).toEqual([]);
+    harness.fake.store.openGate('after-answer');
+  });
 
   it('does not bring back a question that was answered before the restart', async () => {
     const harness = await start();

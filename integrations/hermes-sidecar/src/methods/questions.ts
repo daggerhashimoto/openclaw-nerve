@@ -93,6 +93,12 @@ const RECONCILE_RETRY_MS = 1_000;
 const RECONCILE_ATTEMPTS = 5;
 /** A replayed prompt is checked once its replay burst is over. */
 const REPLAY_CHECK_MS = 50;
+/**
+ * A question Hermes still waits on gets more time this long after its `expiresAtMs`: before Nerve
+ * ends it, 2 s after (src/features/questions/useQuestions.ts), and after Hermes' settle when the
+ * setting matches Hermes' clarify timeout (the settle comes about at `expiresAtMs`).
+ */
+const RENEW_AFTER_MS = 500;
 /** After an unanswered settle, how long the run's next event may take to tell a stop from a timeout. */
 const SETTLE_DECIDE_MS = 2_000;
 /** Events that come between a settle and what tells why it settled (the clarify tool's own end, for one). */
@@ -126,6 +132,8 @@ interface Entry {
   /** How its run ended while an answer was on its way (a stop: cancelled), if it did. */
   runEndWhileAnswering: 'cancelled' | 'expired' | null;
   timer: ReturnType<typeof setTimeout> | null;
+  /** Gives the question more time once its `expiresAtMs` passed and Hermes still waits (renew). */
+  renewTimer: ReturnType<typeof setTimeout> | null;
 }
 
 /** The pending questions of one sidecar. */
@@ -163,15 +171,13 @@ class QuestionDesk {
   list(): { questions: Record<string, unknown>[] } {
     this.sweep();
     const now = Date.now();
+    // A replayed prompt is not shown before its run's check says Hermes still waits on it: the
+    // replay may not have reached its settle yet. The check announces it (or, when Hermes cannot be
+    // asked, shows it anyway).
     const listed = [...this.entries.values()]
-      .filter((entry) => entry.phase !== 'settling')
+      .filter((entry) => entry.announced && entry.phase !== 'settling')
       .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
-    return {
-      questions: listed.map((entry) => {
-        entry.announced = true;
-        return this.record(entry, now);
-      }),
-    };
+    return { questions: listed.map((entry) => this.record(entry, now)) };
   }
 
   async resolve(params: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
@@ -186,11 +192,12 @@ class QuestionDesk {
     }
     const entry = this.entries.get(id);
     if (!entry || entry.phase === 'settling') throw gone();
+    // Before the run's liveness: an answer on its way may have ended the run, and its reply says how the question ended
+    if (entry.phase === 'answering') throw invalidRequest('this question is already being answered');
     if (!this.runAlive(entry)) {
       this.end(entry, { status: 'expired' });
       throw gone();
     }
-    if (entry.phase === 'answering') throw invalidRequest('this question is already being answered');
     let answer = '';
     if (!skip) {
       const built = hermesAnswer(entry.mapped, values);
@@ -468,6 +475,7 @@ class QuestionDesk {
       settledWhileAnswering: false,
       runEndWhileAnswering: null,
       timer: null,
+      renewTimer: null,
     };
     this.entries.set(entry.id, entry);
     if (this.entries.size > MAX_PENDING) {
@@ -483,15 +491,41 @@ class QuestionDesk {
   private announce(entry: Entry): void {
     entry.announced = true;
     this.broadcast('question.requested', this.record(entry, Date.now()));
+    this.scheduleRenewal(entry);
+  }
+
+  /**
+   * Give an announced question more time once its `expiresAtMs` passed and Hermes still waits on it
+   * (its clarify timeout is longer than the setting, or it has none): a new `expiresAtMs`, sent as
+   * `question.requested` again, which Nerve takes as the same question with a new end (it keeps the
+   * draft, src/features/questions/questionModel.ts applyRequested). Otherwise Nerve would end the
+   * question while Hermes still waits on it, and not take it back from a later list.
+   */
+  private scheduleRenewal(entry: Entry): void {
+    if (entry.renewTimer) {
+      clearTimeout(entry.renewTimer);
+      this.timers.delete(entry.renewTimer);
+    }
+    entry.renewTimer = this.later(Math.max(0, entry.expiresAtMs + RENEW_AFTER_MS - Date.now()), () => {
+      entry.renewTimer = null;
+      // A settled question ends within SETTLE_DECIDE_MS; an ended one is gone
+      if (this.entries.get(entry.id) !== entry || entry.phase === 'settling') return;
+      const now = Date.now();
+      if (entry.expiresAtMs <= now + RENEW_AFTER_MS) entry.expiresAtMs = now + entry.waitMs;
+      this.broadcast('question.requested', this.record(entry, now));
+      this.scheduleRenewal(entry);
+    });
   }
 
   /** End a question: forget it and, when a client may have seen it, say how it ended. */
   private end(entry: Entry, outcome: Outcome): void {
-    if (entry.timer) {
-      clearTimeout(entry.timer);
-      this.timers.delete(entry.timer);
-      entry.timer = null;
+    for (const timer of [entry.timer, entry.renewTimer]) {
+      if (!timer) continue;
+      clearTimeout(timer);
+      this.timers.delete(timer);
     }
+    entry.timer = null;
+    entry.renewTimer = null;
     if (this.entries.get(entry.id) !== entry) return;
     this.entries.delete(entry.id);
     this.remember(entry.id);
@@ -514,7 +548,8 @@ class QuestionDesk {
   /** The QuestionRecord of a pending question. */
   private record(entry: Entry, now: number): Record<string, unknown> {
     // Hermes still waits past the time the setting gave it: its clarify timeout is longer (or it
-    // was asked before a restart); a record whose end passed would show as expired, so give it more
+    // was asked before a restart); a record whose end passed would show as expired, so give it more.
+    // Announced questions get it before that from their renewal (scheduleRenewal)
     if (entry.expiresAtMs <= now) entry.expiresAtMs = now + entry.waitMs;
     const questions: QuestionItem[] = [entry.mapped.question];
     return {

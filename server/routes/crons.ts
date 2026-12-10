@@ -229,15 +229,17 @@ function replaceCronJobsInResult(result: unknown, jobs: Record<string, unknown>[
   return result;
 }
 
-async function getGatewayCronRunEntries(jobId: string): Promise<Record<string, unknown>[]> {
+/** The gateway's run history, and what is missing when the gateway does not offer it. */
+async function getGatewayCronRunEntries(jobId: string): Promise<{ entries: Record<string, unknown>[]; missing: string | null }> {
   try {
     const gatewayResult = await gatewayRpcCall('cron.runs', { id: jobId, limit: 10 });
-    return getCronRunEntriesFromResult(gatewayResult);
+    return { entries: getCronRunEntriesFromResult(gatewayResult), missing: null };
   } catch (err) {
-    if (!unsupportedRequirement(err)) {
+    const missing = unsupportedRequirement(err);
+    if (!missing) {
       console.warn('[crons] gateway runs unavailable, falling back to manual history only:', (err as Error).message);
     }
-    return [];
+    return { entries: [], missing };
   }
 }
 
@@ -369,20 +371,20 @@ app.post('/api/crons/:id/run', rateLimitGeneral, async (c) => {
 app.get('/api/crons/:id/runs', rateLimitGeneral, async (c) => {
   const id = c.req.param('id');
   try {
-    const gatewayEntries = await getGatewayCronRunEntries(id);
+    const { entries: gatewayEntries, missing } = await getGatewayCronRunEntries(id);
     const manualEntries = await readManualCronRunEntries(id);
     const entries = sortCronRunEntries([...gatewayEntries, ...manualEntries]).slice(0, 10);
-    return c.json({
-      ok: true,
-      result: {
-        entries,
-        total: entries.length,
-        offset: 0,
-        limit: 10,
-        hasMore: false,
-        nextOffset: null,
-      },
-    });
+    const result = {
+      entries,
+      total: entries.length,
+      offset: 0,
+      limit: 10,
+      hasMore: false,
+      nextOffset: null,
+    };
+    // No cron.runs on this gateway and no older manual runs to show: say so rather than "no runs"
+    if (missing && entries.length === 0) return gatewayUnsupportedRead(c, missing, { result });
+    return c.json({ ok: true, result });
   } catch (err) {
     return cronFailure(c, 'runs', err);
   }

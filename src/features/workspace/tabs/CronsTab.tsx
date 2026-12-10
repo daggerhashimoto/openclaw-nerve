@@ -9,14 +9,14 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw, Play, Plus, Trash2, Pencil, History, Loader2, Settings2 } from 'lucide-react';
-import type { CronJob, CronRun, CronsState } from '../hooks/useCrons';
+import { CRON_RUNS_ROUTE_KEY, type CronJob, type CronRun, type CronsState } from '../hooks/useCrons';
 import { CronDialog } from './CronDialog';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { Pane } from '@/components/ui/Pane';
 import { paneStateLabel, type PaneState } from '@/lib/paneState';
 import { isFailedCronStatus, isOkCronStatus } from '../cronStatus';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
-import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 
 type CronRowJob = CronJob;
 
@@ -150,6 +150,8 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
       document.removeEventListener('keydown', handleEscape, true);
     };
   }, [actionsOpen]);
+
+  const historyUnavailable = useGatewayRouteUnsupported(CRON_RUNS_ROUTE_KEY);
 
   const showRuns = useCallback(async () => {
     const r = await onFetchRuns(job.id);
@@ -365,7 +367,7 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
         <div className="pb-1 pl-[1.917rem] pr-3 text-[0.8rem]">
           {!runs.length && (
             <div className="flex min-h-[var(--row-unit)] items-center text-muted-foreground">
-              No run history yet.
+              {historyUnavailable ? 'Run history is not available on this gateway.' : 'No run history yet.'}
             </div>
           )}
           {runs.map((r, i) => {

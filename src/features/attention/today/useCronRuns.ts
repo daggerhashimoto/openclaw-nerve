@@ -7,7 +7,9 @@
  */
 
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
-import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import { CRON_RUNS_ROUTE_KEY, type CronJob } from '@/features/workspace/hooks/useCrons';
+import { fetchGatewayRoute } from '@/lib/gatewayMethods';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { SourceStatus } from '../types';
 import type { CronRunEntry } from './buildDay';
@@ -54,12 +56,14 @@ export function normalizeCronRun(raw: Record<string, unknown>): CronRunEntry | n
 
 /** Unlike `useCrons().fetchRuns`, a failure or malformed payload throws, so the digest can say the job was not read. */
 export async function loadCronRuns(id: string, signal?: AbortSignal): Promise<CronRunEntry[]> {
-  const res = await fetch(`/api/crons/${encodeURIComponent(id)}/runs`, { signal });
+  const res = await fetchGatewayRoute(`/api/crons/${encodeURIComponent(id)}/runs`, { signal }, CRON_RUNS_ROUTE_KEY);
   const data = await res.json().catch(() => null) as {
     ok?: boolean;
     result?: { entries?: unknown; runs?: unknown } | unknown[];
     error?: string;
   } | null;
+  // No run history on this gateway: no runs to put in the day, which is not a failed read
+  if (isGatewayUnsupported(data)) return [];
   if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   const result = data.result;
   const raw = Array.isArray(result)

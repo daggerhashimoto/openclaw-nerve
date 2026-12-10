@@ -7,6 +7,8 @@ import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
 const CRONS_URL = '/api/crons';
+/** Every job's run history shares one answer: the gateway offers cron.runs, or it does not. */
+export const CRON_RUNS_ROUTE_KEY = '/api/crons/*/runs';
 
 export interface CronDelivery {
   mode: string;
@@ -246,12 +248,14 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
 
   const fetchRuns = useCallback(async (id: string): Promise<CronRun[]> => {
     try {
-      const res = await fetch(`/api/crons/${encodeURIComponent(id)}/runs`);
+      const res = await fetchGatewayRoute(`/api/crons/${encodeURIComponent(id)}/runs`, undefined, CRON_RUNS_ROUTE_KEY);
       const data = await res.json().catch(() => null) as {
         ok?: boolean;
         result?: { entries?: unknown[]; runs?: unknown[]; details?: { entries?: unknown[] } };
         error?: string;
       } | null;
+      // No run history on this gateway: none to list, and the row says so (useGatewayRouteUnsupported)
+      if (isGatewayUnsupported(data)) return [];
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch runs');
       const rawRuns = data.result?.entries || data.result?.runs || data.result?.details?.entries || (Array.isArray(data.result) ? data.result : []);
       return (rawRuns as Record<string, unknown>[]).map(r => ({

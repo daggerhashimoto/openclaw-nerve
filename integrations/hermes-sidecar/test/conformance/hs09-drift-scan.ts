@@ -124,6 +124,29 @@ function fnName(fn: FnLike): string | null {
   return null;
 }
 
+/** The declaration a function is known by: itself, or the variable or property it is the value of (through `useCallback` and the like). */
+function fnDeclaration(fn: FnLike): ts.Node {
+  if (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) return fn;
+  let parent: ts.Node = fn.parent;
+  while (ts.isCallExpression(parent) || ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent)) parent = parent.parent;
+  return ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent) ? parent : fn;
+}
+
+/** The function a declaration stands for, when it is one: a function or method, or a variable or property set to one. */
+function functionOf(decl: ts.Node): FnLike | null {
+  if (ts.isFunctionDeclaration(decl) || ts.isMethodDeclaration(decl)) return decl;
+  if (!(ts.isVariableDeclaration(decl) || ts.isPropertyAssignment(decl)) || !decl.initializer) return null;
+  let value: ts.Expression = decl.initializer;
+  for (let hops = 0; hops < 4; hops++) {
+    value = unwrap(value);
+    if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
+    // useCallback(fn, deps), useMemo(() => fn, deps): the function passed in
+    if (ts.isCallExpression(value) && value.arguments[0]) value = value.arguments[0];
+    else return null;
+  }
+  return null;
+}
+
 /** The index of a function's parameter named `name` (also as a destructured property), or -1. */
 function paramIndex(fn: FnLike, name: string): number {
   return fn.parameters.findIndex((param) => {
@@ -359,16 +382,28 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
     });
   }
 
-  /** Helper name → the indices of its parameters that become the method (or tool) of a request. */
-  const helpers = { method: new Map<string, Set<number>>(), tool: new Map<string, Set<number>>() };
-  const helperSize = (kind: 'method' | 'tool') => [...helpers[kind].values()].reduce((n, set) => n + set.size, 0);
-  const addHelper = (kind: 'method' | 'tool', name: string, index: number): boolean => {
-    const set = helpers[kind].get(name) ?? new Set<number>();
-    if (set.has(index)) return false;
-    set.add(index);
-    helpers[kind].set(name, set);
+  /**
+   * The helpers: each function that sends a request, by its declaration, with the indices of its
+   * parameters that become the method (or tool). A call is matched to a helper by the declaration
+   * its callee binds to; the names are kept for callees the binder cannot follow (a value
+   * destructured from a hook, say) and for the report.
+   */
+  interface Helper { fn: FnLike; indices: Set<number> }
+  const helpers = { method: new Map<ts.Node, Helper>(), tool: new Map<ts.Node, Helper>() };
+  const helperNames = { method: new Map<string, Set<number>>(), tool: new Map<string, Set<number>>() };
+  const helperSize = (kind: 'method' | 'tool') => [...helpers[kind].values()].reduce((n, helper) => n + helper.indices.size, 0);
+  const addHelper = (kind: 'method' | 'tool', fn: FnLike, index: number): boolean => {
+    const decl = fnDeclaration(fn);
+    const helper = helpers[kind].get(decl) ?? { fn, indices: new Set<number>() };
+    helpers[kind].set(decl, helper);
+    const name = fnName(fn);
+    if (name) helperNames[kind].set(name, new Set([...(helperNames[kind].get(name) ?? []), index]));
+    if (helper.indices.has(index)) return false;
+    helper.indices.add(index);
     return true;
   };
+  /** Whether a function's parameter at `index` is one its helper entry forwards. */
+  const forwards = (kind: 'method' | 'tool', fn: FnLike, index: number) => helpers[kind].get(fnDeclaration(fn))?.indices.has(index) ?? false;
 
   // Sinks: a function that builds a request frame from its parameter, or posts /tools/invoke with one
   for (const { sf } of parsed) {
@@ -385,8 +420,7 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
       const valueDecl = prop && ts.isShorthandPropertyAssignment(prop) ? (checker.getShorthandAssignmentValueSymbol(prop)?.declarations?.[0] ?? null)
         : prop && ts.isPropertyAssignment(prop) && ts.isIdentifier(unwrap(prop.initializer)) ? declarationOf(unwrap(prop.initializer)) : null;
       const owner = parameterOf(valueDecl);
-      const name = owner ? fnName(owner.fn) : null;
-      if (owner && name) addHelper('method', name, owner.index);
+      if (owner) addHelper('method', owner.fn, owner.index);
     });
     // /tools/invoke: a fetch to a URL ending in /tools/invoke whose body carries a `tool` parameter
     visit(sf, (node) => {
@@ -395,8 +429,7 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
       for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
         if (!isFnLike(current)) continue;
         const index = paramIndex(current, 'tool');
-        const name = fnName(current);
-        if (index >= 0 && name) addHelper('tool', name, index);
+        if (index >= 0) addHelper('tool', current, index);
         break;
       }
     });
@@ -409,7 +442,7 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
     const size = helperSize(kind);
     const cached = boundCache.get(cacheKey);
     if (cached && cached.size === size) return cached.bound;
-    const bound = new Map<string, Set<number>>([...helpers[kind]].map(([name, set]) => [name, new Set(set)]));
+    const bound = new Map<string, Set<number>>([...helperNames[kind]].map(([name, set]) => [name, new Set(set)]));
     boundCache.set(cacheKey, { size, bound });
     const isRpcType = (type: ts.TypeNode | undefined) => Boolean(type) && (
       rpcFunctionType(type, kind)
@@ -451,22 +484,29 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
 
   const isRpcName = (name: string, kind: 'method' | 'tool') => kind === 'method' && /rpc/i.test(name.replace(/\.current$/, ''));
 
-  /** A helper reached under another name (`import { send as dispatch }`): found by the declaration the callee binds to. */
-  const helperByDeclaration = (calleeExpr: ts.Expression, kind: 'method' | 'tool'): ReadonlySet<number> | null => {
-    const expr = unwrap(calleeExpr);
-    if (!ts.isIdentifier(expr)) return null;
-    const decl = declarationOf(expr);
-    const name = decl && (ts.isFunctionDeclaration(decl) || ts.isVariableDeclaration(decl)) && decl.name && ts.isIdentifier(decl.name) ? decl.name.text : null;
-    return name ? helpers[kind].get(name) ?? null : null;
-  };
-
-  /** How a call sends a request: its indices, and whether it was recognised by name alone (`…rpc…`). */
-  const callOf = (bound: Map<string, Set<number>>, node: ts.CallExpression, kind: 'method' | 'tool'): { callee: string; indices: ReadonlySet<number>; byName: boolean } | null => {
+  /**
+   * How a call sends a request: its indices, the helper's function when it is known, and whether it
+   * was recognised by name alone (`…rpc…`). A callee named plainly and bound to a function
+   * declaration (imports and renamed imports followed) is that function, a helper or not, whatever
+   * its name; any other callee (a method of an object, a value the binder cannot follow to a
+   * function) falls back to names.
+   */
+  const callOf = (bound: Map<string, Set<number>>, node: ts.CallExpression, kind: 'method' | 'tool'): { callee: string; indices: ReadonlySet<number>; fn: FnLike | null; byName: boolean } | null => {
     const callee = calleeName(node.expression);
     if (!callee) return null;
-    const known = bound.get(callee) ?? helperByDeclaration(node.expression, kind);
-    if (known) return { callee, indices: known, byName: false };
-    return isRpcName(callee, kind) ? { callee, indices: new Set([0]), byName: true } : null;
+    const expr = unwrap(node.expression);
+    // A plain name only: binding `obj.method` would make the checker work out the type of `obj` for every call
+    const decl = ts.isIdentifier(expr) ? declarationOf(expr) : null;
+    if (decl && functionOf(decl)) {
+      const helper = helpers[kind].get(decl);
+      return helper ? { callee, indices: helper.indices, fn: helper.fn, byName: false } : null;
+    }
+    // A helper's name stands for that helper only as a plain name (a value destructured from a hook, say):
+    // a method of an object that happens to share it (`ws.send`) is not the helper `send`
+    const sharesHelperName = !ts.isIdentifier(expr) && helperNames[kind].has(callee);
+    const known = sharesHelperName ? undefined : bound.get(callee);
+    if (known) return { callee, indices: known, fn: null, byName: false };
+    return isRpcName(callee, kind) ? { callee, indices: new Set([0]), fn: null, byName: true } : null;
   };
 
   /** An argument that cannot be a method name: a number, an object, a list, a function, a keyword value. */
@@ -494,8 +534,7 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
             if (!ts.isIdentifier(arg)) continue;
             // The parameter this identifier is bound to, not one that happens to share its name
             const owner = parameterBoundTo(arg);
-            const name = owner ? fnName(owner.fn) : null;
-            if (owner && name && addHelper(kind, name, owner.index)) grew = true;
+            if (owner && addHelper(kind, owner.fn, owner.index)) grew = true;
           }
         });
       }
@@ -509,8 +548,8 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
     methodLiterals: new Map(),
     unresolvedMethods: [],
     unresolvedTools: [],
-    methodHelpers: new Map([...helpers.method].map(([name, set]) => [name, [...set].sort((a, b) => a - b)])),
-    toolHelpers: new Map([...helpers.tool].map(([name, set]) => [name, [...set].sort((a, b) => a - b)])),
+    methodHelpers: new Map([...helperNames.method].map(([name, set]) => [name, [...set].sort((a, b) => a - b)])),
+    toolHelpers: new Map([...helperNames.tool].map(([name, set]) => [name, [...set].sort((a, b) => a - b)])),
   };
 
   /** A published method named in a check of the advertised method list (any name, dotted or not). */
@@ -538,7 +577,8 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
           const call = callOf(bound[kind], node, kind);
           if (!call) continue;
           for (const index of call.indices) {
-            const arg = node.arguments[index];
+            // An omitted argument is the parameter's default, when it has one; without one nothing is sent
+            const arg = node.arguments[index] ?? call.fn?.parameters[index]?.initializer;
             if (!arg) continue;
             const site: Site = { file, line: lineOf(sf, node), via: call.callee };
             const plain = unwrap(arg);
@@ -546,10 +586,10 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
             if (call.byName && plainlyNoMethod(plain)) continue;
             // A parameter the enclosing helper forwards as a method (bound to it, not a local of the same name): its callers are read instead
             const owner = ts.isIdentifier(plain) ? parameterBoundTo(plain) : null;
-            if (owner && helpers[kind].get(fnName(owner.fn) ?? '')?.has(owner.index)) continue;
+            if (owner && forwards(kind, owner.fn, owner.index)) continue;
             const values = resolve(arg);
             if (values === null) {
-              (kind === 'method' ? result.unresolvedMethods : result.unresolvedTools).push({ ...site, arg: arg.getText(sf).slice(0, 120) });
+              (kind === 'method' ? result.unresolvedMethods : result.unresolvedTools).push({ ...site, arg: arg.getText().slice(0, 120) });
             } else {
               for (const value of values) add(kind === 'method' ? result.methods : result.tools, value, site);
             }

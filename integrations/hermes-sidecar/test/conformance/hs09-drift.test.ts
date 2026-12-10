@@ -293,6 +293,28 @@ describe('planted drift in Nerve\'s code', () => {
     expect([...scan.methods.keys()]).toEqual(['new.method']);
   });
 
+  it('a renamed import of one helper is not taken for another helper of that name', () => {
+    const scan = plant({
+      ...senders,
+      'server/lib/send.ts': 'export function send(m: string) { return gatewayRpcCall(m, {}); }',
+      'server/lib/dispatch.ts': 'export function dispatch(ignored: number, m: string) { return gatewayRpcCall(m, {}); }',
+      'server/routes/a.ts': 'import { send as dispatch } from "../lib/send.js"; export const a = () => dispatch("new.method");',
+      'server/routes/b.ts': 'import { dispatch } from "../lib/dispatch.js"; export const b = () => dispatch(1, "logs.tail");',
+    });
+    expect([...scan.methods.keys()].sort()).toEqual(['logs.tail', 'new.method']);
+    expect(scan.unresolvedMethods).toEqual([]);
+  });
+
+  it('an argument left out is the parameter\'s default', () => {
+    const scan = plant({
+      ...senders,
+      'server/lib/wrap.ts': 'export function wrap(m = "new.method") { return gatewayRpcCall(m, {}); }\nexport function wrap2(m = pick()) { return gatewayRpcCall(m, {}); }\nexport function wrap3(m?: string) { return gatewayRpcCall(m, {}); }',
+      'server/routes/w.ts': 'import { wrap, wrap2, wrap3 } from "../lib/wrap.js"; export const w = () => [wrap(), wrap("chat.history"), wrap2(), wrap3()];',
+    });
+    expect([...scan.methods.keys()].sort()).toEqual(['chat.history', 'new.method']);
+    expect(scan.unresolvedMethods.map((site) => `${site.file} ${site.arg}`)).toEqual(['server/routes/w.ts pick()']);
+  });
+
   it('a local that shadows a forwarded parameter is read as itself', () => {
     const scan = plant({
       ...senders,

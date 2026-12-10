@@ -222,18 +222,60 @@ function parseCron(expr: string): CronSpec {
   };
 }
 
-/** The next minute an expression matches after `from`, in UTC; day of month OR day of week, as croniter. */
+const DAY_MS = 86_400_000;
+/** How far croniter looks for a next match before it gives up: 50 years (its `max_years_between_matches`). */
+const CRON_SEARCH_DAYS = 50 * 366;
+
+/**
+ * The next minute an expression matches after `from`, in UTC; day of month OR day of week, as
+ * croniter. Day by day, so a sparse expression (February 29) is found years ahead.
+ */
 function nextCron(expr: string, from: Date): Date | null {
   const spec = parseCron(expr);
-  const t = new Date(Math.floor(from.getTime() / 60_000) * 60_000 + 60_000);
-  for (let i = 0; i < 366 * 24 * 60; i++, t.setTime(t.getTime() + 60_000)) {
-    if (!spec.minute.has(t.getUTCMinutes()) || !spec.hour.has(t.getUTCHours()) || !spec.month.has(t.getUTCMonth() + 1)) continue;
-    const domOk = spec.dom.has(t.getUTCDate());
-    const dowOk = spec.dow.has(t.getUTCDay());
+  const start = Math.floor(from.getTime() / 60_000) * 60_000 + 60_000;
+  const first = new Date(start);
+  const day0 = Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), first.getUTCDate());
+  const hours = [...spec.hour].sort((a, b) => a - b);
+  const minutes = [...spec.minute].sort((a, b) => a - b);
+  for (let d = 0; d < CRON_SEARCH_DAYS; d++) {
+    const day = new Date(day0 + d * DAY_MS);
+    if (!spec.month.has(day.getUTCMonth() + 1)) continue;
+    const domOk = spec.dom.has(day.getUTCDate());
+    const dowOk = spec.dow.has(day.getUTCDay());
     const dayOk = spec.domAny && spec.dowAny ? true : spec.domAny ? dowOk : spec.dowAny ? domOk : domOk || dowOk;
-    if (dayOk) return new Date(t);
+    if (!dayOk) continue;
+    for (const hour of hours) {
+      for (const minute of minutes) {
+        const at = day.getTime() + hour * 3_600_000 + minute * 60_000;
+        if (at >= start) return new Date(at);
+      }
+    }
   }
   return null;
+}
+
+/** A zone's offset from UTC at an instant, in minutes. */
+function zoneOffsetMinutes(ms: number, zone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(ms));
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  const wall = Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'), part('second'));
+  return Math.round((wall - Math.floor(ms / 1000) * 1000) / 60_000);
+}
+
+/** Python's isoformat of an instant in a zone's offset: `2027-01-01T09:00:00+09:00`. */
+function pyIsoAt(ms: number, offsetMinutes: number): string {
+  if (offsetMinutes === 0) return pyIso(new Date(ms));
+  const wall = new Date(ms + offsetMinutes * 60_000);
+  const iso = pyIso(wall).replace(/\+00:00$/, '');
+  const abs = Math.abs(offsetMinutes);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${iso}${offsetMinutes < 0 ? '-' : '+'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+function daysIn(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
 function cronSchedule(expr: string, display: string, label: string): Record<string, unknown> {
@@ -245,7 +287,11 @@ function cronSchedule(expr: string, display: string, label: string): Record<stri
   return { kind: 'cron', expr, display };
 }
 
-export function parseSchedule(schedule: string, now: Date): Record<string, unknown> {
+/**
+ * `parse_schedule` (cron/jobs.py:788). `timezone` is the job's own zone: a time with no offset is
+ * that zone's wall clock (:829-830), else the profile's, which is UTC in the fake.
+ */
+export function parseSchedule(schedule: string, now: Date, timezone?: string | null): Record<string, unknown> {
   const original = schedule.trim();
   const lower = original.toLowerCase();
   const isEvery = lower.startsWith('every ');
@@ -259,12 +305,27 @@ export function parseSchedule(schedule: string, now: Date): Record<string, unkno
   const parts = original.split(/\s+/);
   if (parts.length >= 5 && parts.slice(0, 5).every((p) => /^[A-Za-z\d*\-,/]+$/.test(p))) return cronSchedule(original, original, 'cron expression');
   if (original.includes('T') || /^\d{4}-\d{2}-\d{2}/.test(original)) {
-    const match = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?))?(Z|[+-]\d{2}:\d{2})?$/.exec(original);
-    const ms = match ? Date.parse(`${match[1]}T${match[2] ?? '00:00'}${match[3] ?? 'Z'}`) : NaN;
-    if (!Number.isFinite(ms)) throw new StoreError(`Invalid timestamp '${original}': Invalid isoformat string: '${original}'`);
-    // A naive time is the profile's zone in Hermes; the fake's profile is UTC
-    const at = new Date(ms);
-    return { kind: 'once', run_at: pyIso(at), display: `once at ${at.toISOString().slice(0, 16).replace('T', ' ')}` };
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?)?(Z|([+-])(\d{2}):(\d{2}))?$/.exec(original);
+    if (!m) throw new StoreError(`Invalid timestamp '${original}': Invalid isoformat string: '${original}'`);
+    const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const [hour, minute, second] = [Number(m[4] ?? 0), Number(m[5] ?? 0), Number(m[6] ?? 0)];
+    const micros = m[7] ? Number(m[7].padEnd(6, '0')) : 0;
+    // Python's own checks, before anything is converted: Date.parse would move Feb 29 to Mar 1
+    const bad = month < 1 || month > 12 ? 'month must be in 1..12'
+      : day < 1 || day > daysIn(year, month) ? `day ${day} must be in range 1..${daysIn(year, month)} for month ${month} in year ${year}`
+        : hour > 23 ? 'hour must be in 0..23' : minute > 59 ? 'minute must be in 0..59' : second > 59 ? 'second must be in 0..59' : null;
+    if (bad) throw new StoreError(`Invalid timestamp '${original}': ${bad}`);
+    const wall = Date.UTC(year, month - 1, day, hour, minute, second, Math.floor(micros / 1000));
+    let offset: number;
+    if (m[8] === 'Z') offset = 0;
+    else if (m[8]) offset = (m[9] === '-' ? -1 : 1) * (Number(m[10]) * 60 + Number(m[11]));
+    else if (timezone) {
+      // A naive time is the wall clock of the job's zone (cron/jobs.py:829-830)
+      offset = zoneOffsetMinutes(wall - zoneOffsetMinutes(wall, timezone) * 60_000, timezone);
+    } else offset = 0;
+    const at = wall - offset * 60_000;
+    const run = pyIsoAt(at, offset);
+    return { kind: 'once', run_at: micros % 1000 === 0 ? run : run.replace(/(\.\d{3})000/, `$1${String(micros % 1000).padStart(3, '0')}`), display: `once at ${new Date(wall).toISOString().slice(0, 16).replace('T', ' ')}` };
   }
   if (lower.startsWith('in ')) {
     const text = original.slice(3).trim();
@@ -308,17 +369,26 @@ function jobsError(res: http.ServerResponse, status: number, message: string): v
 }
 
 /**
- * Hermes takes any key its zone database resolves and keeps it as given (cron/jobs_time.py:56,
- * `ZoneInfo(name).key`): `Etc/UTC` stays `Etc/UTC`. The fake asks Intl, which knows keys it does not
- * enumerate; zone keys are case-sensitive on Hermes' host, so a name in another case is refused.
+ * Zone keys the tz database has that Intl does not list (it lists CLDR's names, 418 of them on this
+ * Node): the UTC and GMT links, and the current IANA names CLDR keeps under older ones.
  */
+const ZONE_ALIASES = [
+  'UTC', 'UCT', 'GMT', 'GMT0', 'GMT+0', 'GMT-0', 'Greenwich', 'Universal', 'Zulu',
+  'Etc/UTC', 'Etc/UCT', 'Etc/GMT', 'Etc/GMT0', 'Etc/GMT+0', 'Etc/GMT-0', 'Etc/Greenwich', 'Etc/Universal', 'Etc/Zulu',
+  ...Array.from({ length: 12 }, (_, i) => `Etc/GMT+${i + 1}`), ...Array.from({ length: 14 }, (_, i) => `Etc/GMT-${i + 1}`),
+  'Asia/Kolkata', 'Europe/Kyiv', 'Asia/Kathmandu', 'Asia/Ho_Chi_Minh', 'Asia/Yangon', 'Atlantic/Faroe', 'America/Nuuk', 'Pacific/Kanton',
+];
+
+/**
+ * Hermes takes a key its zone database has and keeps it as given (cron/jobs_time.py:56,
+ * `ZoneInfo(name).key`): `Etc/UTC` stays `Etc/UTC`. Zone keys are file names, so on Hermes' host
+ * their spelling is exact: `Etc/utc` is refused. Intl resolves names in any case, so the fake checks
+ * the exact spelling against Intl's list and the aliases above.
+ */
+const ZONE_KEYS = new Set([...Intl.supportedValuesOf('timeZone'), ...ZONE_ALIASES]);
+
 function zoneResolves(name: string): boolean {
-  try {
-    const resolved = new Intl.DateTimeFormat('en-US', { timeZone: name }).resolvedOptions().timeZone;
-    return /^[A-Z]/.test(name) && (resolved === name || resolved.toLowerCase() !== name.toLowerCase());
-  } catch {
-    return false;
-  }
+  return ZONE_KEYS.has(name);
 }
 
 function checkTimezone(value: unknown): string | null {
@@ -330,6 +400,14 @@ function checkTimezone(value: unknown): string | null {
     throw new StoreError(`Unknown timezone '${name}'. Use an IANA key from \`zoneinfo.available_timezones()\`, e.g. 'Asia/Hong_Kong'.`);
   }
   return name;
+}
+
+/** Python's truth of a JSON value. */
+function pyTruthy(value: unknown): boolean {
+  if (value === undefined || value === null || value === false || value === 0 || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
 }
 
 function isTerminal(job: FakeJob): boolean {
@@ -366,12 +444,27 @@ export function fakeJobs(fake: FakeHermes): FakeJobsArea {
         const ok = status === 'ok' || status === 'delivery_failed';
         job.last_error = ok || status === 'cancelled' ? null : (outcome.error ?? 'run failed');
         job.last_delivery_error = outcome.deliveryError ?? null;
-        job.failure_streak = ok ? 0 : Number(job.failure_streak ?? 0) + 1;
+        // An operator stop is not a failure: the streak stays (cron/jobs.py:2407-2418)
+        if (status !== 'cancelled') job.failure_streak = ok ? 0 : Number(job.failure_streak ?? 0) + 1;
         job.fire_claim = null;
         const schedule = job.schedule as Record<string, unknown>;
-        if (manual) job.next_run_at = restore ?? null;
-        else if (schedule.kind === 'once') Object.assign(job, { enabled: false, state: 'completed', next_run_at: null });
-        else job.next_run_at = nextRun(schedule, now, job.last_run_at);
+        const repeat = { completed: 0, ...(job.repeat && typeof job.repeat === 'object' ? job.repeat as Record<string, unknown> : {}) } as { times?: unknown; completed: number };
+        if (manual) {
+          // An extra fire (cron/extra_fire.py:81-95): the repeat budget is untouched, a slot still
+          // ahead is kept, a passed one-shot slot fires at once, a passed recurring one is dropped
+          const slot = typeof restore === 'string' ? Date.parse(restore) : NaN;
+          if (Number.isFinite(slot) && slot > now.getTime()) job.next_run_at = restore;
+          else if (schedule.kind === 'once') job.next_run_at = pyIso(now);
+          else job.next_run_at = nextRun(schedule, now, job.last_run_at) ?? restore ?? null;
+        } else {
+          // _advance_after_run (cron/jobs.py:2433): count the run, retire the job at its limit
+          repeat.completed = Number(repeat.completed ?? 0) + 1;
+          job.repeat = repeat;
+          const times = typeof repeat.times === 'number' && repeat.times > 0 ? repeat.times : null;
+          if ((times !== null && repeat.completed >= times) || schedule.kind === 'once') {
+            Object.assign(job, { enabled: false, state: 'completed', next_run_at: null });
+          } else job.next_run_at = nextRun(schedule, now, job.last_run_at);
+        }
         if (outcome.noSession) return null;
         const name = String(job.name ?? '') || String(job.prompt ?? '') || job.id;
         const base = Array.from(name.split(/\s+/).filter(Boolean).join(' ')).slice(0, 60).join('').trim() || `cron ${job.id}`;
@@ -451,7 +544,8 @@ export function register(fake: FakeHermes): void {
   fake.route('GET', '/api/jobs', (req, res) => {
     if (!guard(res)) return;
     const all = ['true', '1'].includes((req.query.get('include_disabled') ?? '').toLowerCase());
-    const jobs = [...area().jobs.values()].filter((job) => all || job.enabled !== false);
+    // list_jobs keeps a job by Python's truth of `enabled`, absent meaning on (cron/jobs.py:1963-1964)
+    const jobs = [...area().jobs.values()].filter((job) => all || !('enabled' in job) || pyTruthy(job.enabled));
     sendJson(res, 200, { jobs: jobs.map((job) => ({ ...job, latest_execution: null, live_execution: null })) });
   });
 
@@ -477,7 +571,7 @@ export function register(fake: FakeHermes): void {
       const now = area().now();
       const paused = body.paused === true;
       const timezone = checkTimezone(body.timezone);
-      const parsed = parseSchedule(schedule, now);
+      const parsed = parseSchedule(schedule, now, timezone);
       const promptText = String(prompt ?? '').trim();
       const skills = Array.isArray(body.skills) ? body.skills.filter((s): s is string => typeof s === 'string') : [];
       if (!promptText && skills.length === 0) throw new StoreError(EMPTY_PAYLOAD_ERROR);
@@ -518,7 +612,9 @@ export function register(fake: FakeHermes): void {
         last_delivery_unverified: null,
         last_failure: null,
         failure_streak: 0,
-        deliver: typeof body.deliver === 'string' ? body.deliver : 'local',
+        // `body.get("deliver", "local")`, unchecked (api_server.py:3328): absent is local, null is
+        // "origin" (create_job's default with an origin, cron/jobs.py:1837-1838), anything else kept
+        deliver: !('deliver' in body) ? 'local' : body.deliver === null ? 'origin' : body.deliver,
         origin: { platform: 'api_server', chat_id: 'api', source_ip: '127.0.0.1', peer_ip: '127.0.0.1' },
         enabled_toolsets: null,
         workdir: null,
@@ -568,7 +664,7 @@ export function register(fake: FakeHermes): void {
         if (key in updates) next[key] = updates[key];
       }
       if (typeof updates.schedule === 'string') {
-        const parsed = parseSchedule(updates.schedule, now);
+        const parsed = parseSchedule(updates.schedule, now, typeof next.timezone === 'string' ? next.timezone : null);
         const oldKind = (job.schedule as Record<string, unknown>).kind;
         // _rederive_repeat_for_schedule_change (cron/jobs.py:2028)
         if (!('repeat' in updates) && oldKind !== parsed.kind) {

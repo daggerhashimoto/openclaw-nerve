@@ -171,16 +171,105 @@ describe('the fake jobs routes, against the captures', () => {
       headers: { Authorization: `Bearer ${FAKE_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: `tz ${timezone}`, schedule: '0 9 * * *', prompt: 'x', timezone }),
     });
-    for (const zone of ['Etc/UTC', 'Asia/Calcutta', 'Europe/Istanbul', 'UTC']) {
+    for (const zone of ['Etc/UTC', 'Asia/Calcutta', 'Asia/Kolkata', 'Europe/Istanbul', 'UTC']) {
       const res = await create(zone);
       expect(res.status, zone).toBe(200);
       expect(((await res.json()) as { job: FakeJob }).job.timezone, zone).toBe(zone);
     }
-    for (const zone of ['europe/istanbul', 'Mars/Olympus']) {
+    // Zone keys are file names on Hermes' host: a spelling in another case is not one, alias or not
+    for (const zone of ['europe/istanbul', 'Etc/utc', 'etc/UTC', 'Mars/Olympus']) {
       const res = await create(zone);
       expect(res.status, zone).toBe(400);
       expect(await res.json(), zone).toEqual({ error: `Unknown timezone '${zone}'. Use an IANA key from \`zoneinfo.available_timezones()\`, e.g. 'Asia/Hong_Kong'.` });
     }
+  });
+
+  /** POST or PATCH a body to the fake, at a set time. */
+  async function send(method: string, path: string, body: unknown, at = '2026-01-01T00:00:00Z'): Promise<{ status: number; body: Record<string, unknown> }> {
+    fakeJobs(fake).now = () => new Date(at);
+    const res = await fetch(`${fake.url}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${FAKE_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() as Record<string, unknown> };
+  }
+
+  it('finds the next run of a sparse cron expression years ahead, as croniter does', () => {
+    const fakeAt = (expr: string, at: string) => {
+      fakeJobs(fake).now = () => new Date(at);
+      return send('POST', '/api/jobs', { name: expr, schedule: expr, prompt: 'x' }, at);
+    };
+    return (async () => {
+      expect(jobOf((await fakeAt('0 0 29 2 *', '2026-01-01T00:00:00Z')).body).next_run_at).toBe('2028-02-29T00:00:00+00:00');
+      expect(jobOf((await fakeAt('0 0 28 2 *', '2026-01-01T00:00:00Z')).body).next_run_at).toBe('2026-02-28T00:00:00+00:00');
+      expect(jobOf((await fakeAt('30 8 * * 1-5', '2026-12-09T21:40:52Z')).body).next_run_at).toBe('2026-12-10T08:30:00+00:00');
+    })();
+  });
+
+  it('reads a time without an offset in the job\'s own zone, and refuses a date not on the calendar', async () => {
+    const tokyo = await send('POST', '/api/jobs', { name: 'tokyo', schedule: '2027-01-01T09:00:00', prompt: 'x', timezone: 'Asia/Tokyo' });
+    expect(jobOf(tokyo.body).schedule).toEqual({ kind: 'once', run_at: '2027-01-01T09:00:00+09:00', display: 'once at 2027-01-01 09:00' });
+    expect(Date.parse(String(jobOf(tokyo.body).next_run_at))).toBe(Date.parse('2027-01-01T00:00:00Z'));
+    // An offset of its own wins; no zone is the profile's, UTC in the fake
+    expect(jobOf((await send('POST', '/api/jobs', { name: 'z', schedule: '2027-01-01T09:00:00Z', prompt: 'x', timezone: 'Asia/Tokyo' })).body).schedule).toMatchObject({ run_at: '2027-01-01T09:00:00+00:00' });
+    expect(jobOf((await send('POST', '/api/jobs', { name: 'u', schedule: '2027-01-01T09:00:00', prompt: 'x' })).body).schedule).toMatchObject({ run_at: '2027-01-01T09:00:00+00:00' });
+    // PATCH reads it in the job's zone too
+    const id = jobOf(tokyo.body).id;
+    const patched = await send('PATCH', `/api/jobs/${id}`, { schedule: '2027-02-01T08:30:00' });
+    expect(jobOf(patched.body).schedule).toMatchObject({ run_at: '2027-02-01T08:30:00+09:00' });
+    // February 29 of a common year: refused as Python refuses it, not moved to March 1
+    const leap = await send('POST', '/api/jobs', { name: 'leap', schedule: '2027-02-29T09:00:00Z', prompt: 'x' });
+    expect(leap).toEqual({ status: 400, body: { error: "Invalid timestamp '2027-02-29T09:00:00Z': day 29 must be in range 1..28 for month 2 in year 2027" } });
+    expect((await send('POST', '/api/jobs', { name: 'leap28', schedule: '2028-02-29T09:00:00Z', prompt: 'x' })).status).toBe(200);
+  });
+
+  it('keeps a delivery list as given, and takes a null delivery as Hermes does', async () => {
+    expect(jobOf((await send('POST', '/api/jobs', { name: 'l', schedule: '30m', prompt: 'x', deliver: ['telegram:12345'] })).body).deliver).toEqual(['telegram:12345']);
+    expect(jobOf((await send('POST', '/api/jobs', { name: 'n', schedule: '30m', prompt: 'x', deliver: null })).body).deliver).toBe('origin');
+    expect(jobOf((await send('POST', '/api/jobs', { name: 'a', schedule: '30m', prompt: 'x' })).body).deliver).toBe('local');
+  });
+
+  it('leaves out of the default list a job whose `enabled` Python takes as false', async () => {
+    const jobs = fakeJobs(fake);
+    const base = capturedJob('hs-03-jobs-get.json');
+    jobs.seed({ ...base, id: '111111111111', enabled: 0 });
+    jobs.seed({ ...base, id: '222222222222', enabled: [] });
+    const absent: FakeJob = { ...base, id: '333333333333' };
+    delete absent.enabled;
+    jobs.seed(absent);
+    const list = (query: string) => fetch(`${fake.url}/api/jobs${query}`, { headers: { Authorization: `Bearer ${FAKE_API_KEY}` } }).then((r) => r.json() as Promise<{ jobs: FakeJob[] }>);
+    expect((await list('')).jobs.map((j) => j.id)).toEqual(['333333333333']);
+    expect((await list('?include_disabled=true')).jobs.map((j) => j.id)).toEqual(['111111111111', '222222222222', '333333333333']);
+  });
+
+  it('finishes runs as Hermes does: a stop keeps the streak, a repeat count retires the job, a manual run keeps the slot', () => {
+    const jobs = fakeJobs(fake);
+    const base = capturedJob('hs-03-jobs-get.json');
+    // A stop is not a failure
+    const streak = jobs.seed({ ...base, id: '444444444444', failure_streak: 2, schedule: { kind: 'interval', minutes: 60, display: 'every 60m' } });
+    jobs.now = () => new Date('2026-12-10T10:00:00Z');
+    jobs.finishRun(streak.id, { status: 'cancelled', noSession: true });
+    expect(jobs.jobs.get(streak.id)).toMatchObject({ failure_streak: 2, last_error: null, last_status: 'cancelled' });
+    jobs.finishRun(streak.id, { status: 'error', error: 'boom', noSession: true });
+    expect(jobs.jobs.get(streak.id)).toMatchObject({ failure_streak: 3 });
+    // Two scheduled runs of a job that runs twice: the second retires it
+    const twice = jobs.seed({ ...base, id: '555555555555', repeat: { times: 2, completed: 0 }, schedule: { kind: 'interval', minutes: 60, display: 'every 60m' } });
+    jobs.finishRun(twice.id, { noSession: true });
+    expect(jobs.jobs.get(twice.id)).toMatchObject({ repeat: { times: 2, completed: 1 }, enabled: true, state: 'scheduled' });
+    jobs.finishRun(twice.id, { noSession: true });
+    expect(jobs.jobs.get(twice.id)).toMatchObject({ repeat: { times: 2, completed: 2 }, enabled: false, state: 'completed', next_run_at: null });
+    // A manual run: the budget is untouched; a slot still ahead is kept, a passed one is dropped for the next
+    const manual = jobs.seed({ ...base, id: '666666666666', repeat: { times: 5, completed: 1 }, schedule: { kind: 'cron', expr: '5 10 * * *', display: '5 10 * * *' } });
+    const queue = (restore: string) => Object.assign(manual, { next_run_at: '2026-12-10T10:00:00+00:00', manual_run_at: '2026-12-10T10:00:00+00:00', manual_run_restore_at: restore });
+    queue('2026-12-10T10:05:00+00:00');
+    jobs.now = () => new Date('2026-12-10T10:03:00Z');
+    jobs.finishRun(manual.id, { noSession: true });
+    expect(jobs.jobs.get(manual.id)).toMatchObject({ next_run_at: '2026-12-10T10:05:00+00:00', repeat: { times: 5, completed: 1 } });
+    queue('2026-12-10T10:05:00+00:00');
+    jobs.now = () => new Date('2026-12-10T10:06:00Z');
+    jobs.finishRun(manual.id, { noSession: true });
+    expect(jobs.jobs.get(manual.id)).toMatchObject({ next_run_at: '2026-12-11T10:05:00+00:00', repeat: { times: 5, completed: 1 } });
   });
 
   it('answers 501 on every route without its cron module', async () => {

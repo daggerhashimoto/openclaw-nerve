@@ -9,7 +9,7 @@ import { QUESTION_ID } from '../../src/methods/clarifyPrompts.js';
 import { MAX_RECONCILES } from '../../src/methods/questions.js';
 import type { FakeRun, Step } from '../fake-hermes/store.js';
 import { capturedClarify, clarifyStep, enableClarify, multiSelectClarify } from '../fake-hermes/clarify.js';
-import { startHarness, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
+import { startHarness, waitUntil, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
 
 const MAIN = 'agent:hermes:main';
@@ -454,6 +454,32 @@ describe('answering once', () => {
     await answer(c, { id: record.id, answers: answers(['green']) });
     expect(run.answers.map((a) => a.value)).toEqual(['green']);
   });
+});
+
+describe('many runs at once', () => {
+  it('takes an answer while 32 runs stream their events', async () => {
+    const STREAMS = 32;
+    const harness = await start({
+      env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '2000' },
+      seed: (fake) => {
+        for (let i = 0; i < STREAMS; i++) fake.store.createSession({ id: `hq-busy-${i}`, title: `busy ${i}` });
+      },
+    });
+    const c = await harness.client();
+    // Run 0 asks; the other 31 stream and wait, each holding an event stream open
+    harness.fake.store.scripts.push([clarifyStep(capturedClarify('choice')), { complete: 'green' }]);
+    await c.request('chat.send', { sessionKey: 'agent:hermes:direct:hq-busy-0', message: 'busy 0', idempotencyKey: 'hq-busy-0' });
+    const record = await requested(c);
+    for (let i = 1; i < STREAMS; i++) {
+      harness.fake.store.scripts.push([{ gate: 'busy' }]);
+      await c.request('chat.send', { sessionKey: `agent:hermes:direct:hq-busy-${i}`, message: `busy ${i}`, idempotencyKey: `hq-busy-${i}` });
+    }
+    await waitUntil(() => [...harness.fake.store.runs.values()].filter((r) => r.subscribers.size > 0).length >= STREAMS, 5_000, 'every stream open');
+    const started = Date.now();
+    await expect(answer(c, { id: record.id, answers: answers(['green']) })).resolves.toEqual({ status: 'answered', answers: answers(['green']) });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    harness.fake.store.openGate('busy');
+  }, 30_000);
 });
 
 describe('who sees questions', () => {

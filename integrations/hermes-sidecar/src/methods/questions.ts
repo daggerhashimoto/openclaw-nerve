@@ -86,7 +86,7 @@ const MAX_PENDING = 256;
 const MAX_ENDED = 512;
 /**
  * Runs checked against `pending_controls` at the same time; more wait their turn. Small: the Hermes
- * client's sockets (32, hermes/http.ts) are shared with every run's event stream.
+ * client's requests share a pool of 32 sockets (hermes/http.ts), answers and other groups' calls too.
  */
 export const MAX_RECONCILES = 8;
 /** Runs waiting for a check; the run manager holds far fewer runs than this (state.ts maxRuns). */

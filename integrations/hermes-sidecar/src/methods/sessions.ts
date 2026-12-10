@@ -667,7 +667,9 @@ type Made = Awaited<ReturnType<SidecarContext['directory']['makeSession']>>;
  * A resend under the moved key, by chat.send or sessions.send, is then refused by the run manager
  * (runManager.ts `send`, resetSinceSent), also once the send map has pruned the send: the store
  * remembers a pruned send's key with its session key for Hermes' idempotency window
- * (state/store.ts retiredSend). Nerve marks such a refused message "Not sent" and the operator
+ * (state/store.ts retiredSend). One pruned before the reset is not here to move; the store keeps
+ * the Hermes session it was posted to, and the run manager refuses it once the key names another
+ * conversation. Nerve marks such a refused message "Not sent" and the operator
  * sends it again as a new message (docs/hs-01.md, "Sends and lifecycle changes").
  */
 function retireUnanswered(ctx: SidecarContext, key: string, oldRoot: string | null): void {

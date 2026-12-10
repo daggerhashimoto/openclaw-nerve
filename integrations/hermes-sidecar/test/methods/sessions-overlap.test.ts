@@ -196,6 +196,31 @@ describe('a send during a reset', () => {
     expect(await c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'pr-u3' })).toMatchObject({ status: 'started' });
   });
 
+  it('a resend after a reset is refused also when the send map pruned the message before the reset', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '300' }, sidecar: { stateLimits: { maxSends: 1 } } });
+    const c = await h.client();
+    const other = child();
+    await c.request('sessions.create', { key: MAIN });
+    await c.request('sessions.create', { key: other });
+    h.fake.delayNext('POST', '/v1/runs', 900);
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'pb-u1' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await until(() => [...h.fake.store.runs.values()].some((r) => r.input === 'slow one' && r.status === 'completed'), 'the late run');
+    // Pruned before the reset: the store remembers it got no answer, and where it was posted
+    await c.request('chat.send', { sessionKey: other, message: 'elsewhere', idempotencyKey: 'pb-u2' });
+    await c.waitForRunEnd('pb-u2');
+    expect(h.sidecar.ctx.state.send('pb-u1')).toBeNull();
+    const { sessionId: fresh } = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string };
+    const posted = runBodies().length;
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'pb-u1' })).rejects.toMatchObject({
+      code: 'INVALID_REQUEST', message: RESET_SINCE_SENT,
+    });
+    await expect(c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'pb-u1' })).rejects.toMatchObject({
+      code: 'INVALID_REQUEST', message: RESET_SINCE_SENT,
+    });
+    expect(runBodies()).toHaveLength(posted);
+    expect(runBodies().filter((b) => b.session_id === fresh)).toEqual([]);
+  });
+
   it('a reset that would be done after the client stopped waiting is refused and changes nothing', async () => {
     h = await startHarness();
     const c = await h.client();

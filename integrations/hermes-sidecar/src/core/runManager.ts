@@ -92,6 +92,8 @@ export type RunEventListener = (run: RunRef, event: HermesRunEvent, info: { repl
 export interface RunOptions {
   model?: string;
   provider?: string;
+  /** Hermes `model_options` for the run (HS-01: the reasoning effort). */
+  modelOptions?: Record<string, unknown>;
 }
 
 export type RunOptionsSource = (sessionKey: string) => RunOptions | null;
@@ -352,6 +354,7 @@ export class RunManager {
           idempotencyKey: hermesIdempotencyKey(record.key, digestText),
           ...(options.model ? { model: options.model } : {}),
           ...(options.provider ? { provider: options.provider } : {}),
+          ...(options.modelOptions ? { modelOptions: options.modelOptions } : {}),
         });
       } catch (err) {
         if (isSessionGone(err)) {

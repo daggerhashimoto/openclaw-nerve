@@ -139,10 +139,18 @@ export function deriveTitle(prompt: string): string | null {
  * `autoTitles(fake).on = true`. It is off by default because the other groups' tests take a session
  * made without a title to stay untitled. A title set through the API is never replaced, and after
  * one is cleared only a later prompt names the session again (persistence/sqlite/conversation/
- * _store/titles.py:105-106: an automatic title never outranks one a user set).
+ * _store/titles.py:105-106: an automatic title never outranks one a user set). A compaction is not
+ * a turn: the copies it writes of earlier prompts keep their words (test/fixtures/
+ * hs-01-compression-inplace-after-messages-old-id.json), so a prompt with the words of one the
+ * session held when its title was cleared does not name it.
  */
-export function autoTitles(fake: FakeHermes): { on: boolean; userMark: Map<string, number> } {
-  return fake.area('session-auto-titles', () => ({ on: false, userMark: new Map<string, number>() }));
+export function autoTitles(fake: FakeHermes): { on: boolean; userMark: Map<string, { after: number; seen: Set<string> }> } {
+  return fake.area('session-auto-titles', () => ({ on: false, userMark: new Map<string, { after: number; seen: Set<string> }>() }));
+}
+
+/** A prompt row: a user row that is not a steer. */
+function isPrompt(row: FakeRow): row is FakeRow & { content: string } {
+  return row.role === 'user' && row.display_kind !== 'steer' && typeof row.content === 'string';
 }
 
 export function register(fake: FakeHermes): void {
@@ -151,8 +159,8 @@ export function register(fake: FakeHermes): void {
   /** Give an untitled session Hermes' own title, when that is on (see autoTitles). */
   const titled = (session: FakeSession): FakeSession => {
     if (!titles.on || session.title !== null) return session;
-    const mark = titles.userMark.get(session.rootId) ?? 0;
-    const prompt = store.rowsOf(session.id).find((row) => row.id > mark && row.role === 'user' && row.display_kind !== 'steer' && typeof row.content === 'string');
+    const mark = titles.userMark.get(session.rootId);
+    const prompt = store.rowsOf(session.id).find((row) => isPrompt(row) && (!mark || (row.id > mark.after && !mark.seen.has(row.content))));
     const title = prompt ? deriveTitle(prompt.content as string) : null;
     if (!title) return session;
     // A derived title that another session holds is not taken (titles.py:121-157)
@@ -244,7 +252,11 @@ export function register(fake: FakeHermes): void {
       }
       session.title = taken.title;
       // The user's choice stands: only a prompt after this one names the session again
-      titles.userMark.set(session.rootId, store.rowsOf(session.id).reduce((max, row) => Math.max(max, row.id), 0));
+      const rows = store.rowsOf(session.id);
+      titles.userMark.set(session.rootId, {
+        after: rows.reduce((max, row) => Math.max(max, row.id), 0),
+        seen: new Set(rows.filter(isPrompt).map((row) => row.content)),
+      });
     }
     if ('archived' in body) session.archived = body.archived as boolean;
     if ('hidden' in body) session.hidden = body.hidden as boolean;
@@ -276,6 +288,9 @@ export function register(fake: FakeHermes): void {
       return;
     }
     for (const s of lineage) store.deleteSession(s.id);
+    // The archived rows of an in-place compaction go with it
+    store.compacted.delete(session.rootId);
+    titles.userMark.delete(session.rootId);
     sendJson(res, 200, { object: 'hermes.session.deleted', id: req.params.id, deleted: true });
   });
 

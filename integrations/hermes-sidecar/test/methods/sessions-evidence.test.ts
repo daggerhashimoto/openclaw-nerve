@@ -89,6 +89,9 @@ describe('Hermes names an untitled session itself', () => {
     expect(((await call('GET', '/api/sessions/named')).body.session as { title: string }).title).toBe('Set by the user');
     await call('PATCH', '/api/sessions/named', { title: null });
     expect(((await call('GET', '/api/sessions/named')).body.session as { title: string | null }).title).toBeNull();
+    // A compaction copies the prompts under new ids: not a turn, so still no title
+    fake.store.compactInPlace(named.id);
+    expect(((await call('GET', '/api/sessions/named')).body.session as { title: string | null }).title).toBeNull();
     fake.store.seedTurn(named.id, 'A later prompt', 'ok');
     expect(((await call('GET', '/api/sessions/named')).body.session as { title: string }).title).toBe('A later prompt');
   });
@@ -160,5 +163,15 @@ describe('the fake answers as the captures do', () => {
     expect(fake.store.fenced.has(tip.id)).toBe(true);
     const again = await call('DELETE', `/api/sessions/${root.id}`);
     expect(again).toEqual({ status: 404, body: capture('sessions-delete-error-unknown').response.body });
+  });
+
+  it('a delete takes the archived rows of an in-place compaction with it', async () => {
+    fake = await startFakeHermes();
+    const session = fake.store.createSession({ id: 'compacted_one' });
+    fake.store.seedTurn(session.id, 'q', 'a');
+    fake.store.compactInPlace(session.id);
+    expect(fake.store.compacted.get(session.rootId)?.length).toBeGreaterThan(0);
+    await call('DELETE', '/api/sessions/compacted_one');
+    expect(fake.store.compacted.has(session.rootId)).toBe(false);
   });
 });

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FAKE_API_KEY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
-import { capturedJob, fakeJobs, type FakeJob } from '../fake-hermes/jobs.js';
+import { capturedJob, fakeJobs, parseSchedule, type FakeJob } from '../fake-hermes/jobs.js';
 
 interface Capture {
   captured_at: string;
@@ -153,6 +153,34 @@ describe('the fake jobs routes, against the captures', () => {
     const captured = capture('hs-03-jobs-list.json').response.body.jobs as FakeJob[];
     expect(captured.every((j) => j.enabled === true)).toBe(true);
     expect(Object.keys(enabled.jobs[0])).toEqual(Object.keys(captured[0]));
+  });
+
+  it('refuses a cron field with a second step or range, as croniter does, and keeps the plain forms', () => {
+    const now = new Date('2026-12-09T21:40:00Z');
+    for (const expr of ['*/2/3 * * * *', '1-2-3 * * * *', '0 9-17- * * *', '*/x * * * *', '0 9 * * -1']) {
+      expect(() => parseSchedule(expr, now), expr).toThrow(/^Invalid cron expression/);
+    }
+    for (const expr of ['*/2 * * * *', '1-2 * * * *', '0 9-17/2 * * 1-5', '0 9 * * mon']) {
+      expect(parseSchedule(expr, now), expr).toMatchObject({ kind: 'cron', expr });
+    }
+  });
+
+  it('takes every time zone key Hermes\' zone database resolves, kept as given', async () => {
+    const create = (timezone: string) => fetch(`${fake.url}/api/jobs`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${FAKE_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: `tz ${timezone}`, schedule: '0 9 * * *', prompt: 'x', timezone }),
+    });
+    for (const zone of ['Etc/UTC', 'Asia/Calcutta', 'Europe/Istanbul', 'UTC']) {
+      const res = await create(zone);
+      expect(res.status, zone).toBe(200);
+      expect(((await res.json()) as { job: FakeJob }).job.timezone, zone).toBe(zone);
+    }
+    for (const zone of ['europe/istanbul', 'Mars/Olympus']) {
+      const res = await create(zone);
+      expect(res.status, zone).toBe(400);
+      expect(await res.json(), zone).toEqual({ error: `Unknown timezone '${zone}'. Use an IANA key from \`zoneinfo.available_timezones()\`, e.g. 'Asia/Hong_Kong'.` });
+    }
   });
 
   it('answers 501 on every route without its cron module', async () => {

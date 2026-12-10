@@ -186,13 +186,18 @@ function cronField(field: string, min: number, max: number, names: string[] = []
     return Number(part);
   };
   for (const item of field.split(',')) {
-    const [range, stepText] = item.split('/');
+    // One step and one range at most: `*/2/3` and `1-2-3` are refused, not read as `*/2` and `1-2`
+    const slashed = item.split('/');
+    if (slashed.length > 2) throw new Error(`bad step ${item}`);
+    const [range, stepText] = slashed;
     const step = stepText === undefined ? 1 : Number(stepText);
-    if (!Number.isInteger(step) || step < 1) throw new Error(`bad step ${item}`);
+    if (!/^\d+$/.test(stepText ?? '1') || !Number.isInteger(step) || step < 1) throw new Error(`bad step ${item}`);
     let lo = min;
     let hi = max;
     if (range !== '*') {
-      const [a, b] = range.split('-');
+      const parts = range.split('-');
+      if (parts.length > 2 || parts.some((part) => part === '')) throw new Error(`bad range ${item}`);
+      const [a, b] = parts;
       lo = value(a);
       hi = b === undefined ? (stepText === undefined ? lo : max) : value(b);
     }
@@ -302,14 +307,26 @@ function jobsError(res: http.ServerResponse, status: number, message: string): v
   sendJson(res, status, { error: message });
 }
 
-const TIMEZONES = new Set(Intl.supportedValuesOf('timeZone'));
+/**
+ * Hermes takes any key its zone database resolves and keeps it as given (cron/jobs_time.py:56,
+ * `ZoneInfo(name).key`): `Etc/UTC` stays `Etc/UTC`. The fake asks Intl, which knows keys it does not
+ * enumerate; zone keys are case-sensitive on Hermes' host, so a name in another case is refused.
+ */
+function zoneResolves(name: string): boolean {
+  try {
+    const resolved = new Intl.DateTimeFormat('en-US', { timeZone: name }).resolvedOptions().timeZone;
+    return /^[A-Z]/.test(name) && (resolved === name || resolved.toLowerCase() !== name.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 function checkTimezone(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string') throw new StoreError(`timezone must be an IANA name such as 'Asia/Hong_Kong', not ${typeof value}.`);
   const name = value.trim();
   if (!name) return null;
-  if (name !== 'UTC' && !TIMEZONES.has(name)) {
+  if (!zoneResolves(name)) {
     throw new StoreError(`Unknown timezone '${name}'. Use an IANA key from \`zoneinfo.available_timezones()\`, e.g. 'Asia/Hong_Kong'.`);
   }
   return name;
@@ -526,6 +543,9 @@ export function register(fake: FakeHermes): void {
         const zone = checkTimezone(updates.timezone);
         if (zone) next.timezone = zone;
         else delete next.timezone;
+        // A zone alone moves the next run without parsing the schedule again (cron/jobs.py:2127-2133);
+        // the fake's cron times are UTC, so it only recomputes
+        if (typeof updates.schedule !== 'string' && next.state !== 'paused') next.next_run_at = nextRun(next.schedule as Record<string, unknown>, now);
       }
       for (const key of ['name', 'prompt', 'deliver', 'skills', 'skill', 'repeat', 'enabled'] as const) {
         if (key in updates) next[key] = updates[key];

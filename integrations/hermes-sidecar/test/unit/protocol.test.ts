@@ -164,9 +164,9 @@ describe('Connection and ConnectionHub', () => {
 
   it('closes a connection whose socket is backed up instead of buffering without bound', () => {
     const socket = new FakeSocket();
-    const conn = new Connection('c', socket as unknown as WebSocket, 'n', { maxBufferedBytes: 100 });
+    const conn = new Connection('c', socket as unknown as WebSocket, 'n', { maxBufferedBytes: 1_000 });
     conn.phase = 'ready';
-    socket.bufferedAmount = 90;
+    socket.bufferedAmount = 990;
     expect(conn.sendEvent('chat', { text: 'x'.repeat(50) })).toBe(false);
     expect(socket.closed).toEqual({ code: 1013, reason: 'backlog exceeded' });
     expect(conn.sendEvent('chat', {})).toBe(false);

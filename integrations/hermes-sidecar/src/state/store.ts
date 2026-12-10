@@ -104,9 +104,18 @@ export interface StateLimits {
   maxSessions: number;
   maxSends: number;
   maxRuns: number;
+  /** Keys of pruned sends remembered (`retiredSend`), oldest dropped first. */
+  maxRetired: number;
 }
 
-export const DEFAULT_LIMITS: StateLimits = { maxSessions: 2_000, maxSends: 5_000, maxRuns: 256 };
+export const DEFAULT_LIMITS: StateLimits = { maxSessions: 2_000, maxSends: 5_000, maxRuns: 256, maxRetired: 20_000 };
+
+/**
+ * How long the key of a pruned send is remembered: Hermes' own idempotency window
+ * (gateway/platforms/api_server_run_idempotency.py:62-63). A resend within it is answered here as
+ * settled, without a POST.
+ */
+export const RETIRED_KEY_MS = 24 * 60 * 60 * 1000;
 
 const SEND_STATUSES = new Set<SendStatus>(['queued', 'posting', 'running', 'completed', 'cancelled', 'failed', 'interrupted', 'lost']);
 
@@ -218,6 +227,8 @@ export class SidecarState {
   private readonly sessions = new Map<string, SessionMapEntry>();
   private readonly sends = new Map<string, SendRecord>();
   private readonly runs = new Map<string, RunRecord>();
+  /** Idempotency keys of pruned sends: key → its session key and when it was pruned. */
+  private readonly retired = new Map<string, { sessionKey: string; at: number }>();
   /** Extension tables opened in this process, and ones read from the file but not opened yet. */
   private readonly extensions = new Map<string, { table: Map<string, unknown>; max: number }>();
   private readonly extensionsRaw = new Map<string, Record<string, unknown>>();
@@ -278,6 +289,12 @@ export class SidecarState {
     for (const [key, entry] of Object.entries(asRecord(root.runs) ?? {})) {
       const loaded = loadRun(key, entry);
       if (loaded) this.runs.set(key, loaded);
+    }
+    const now = Date.now();
+    for (const [key, value] of Object.entries(asRecord(root.retired) ?? {})) {
+      const v = asRecord(value);
+      if (!v || !isString(key, 512) || !isString(v.sessionKey, 512) || typeof v.at !== 'number' || now - v.at > RETIRED_KEY_MS) continue;
+      this.retired.set(key, { sessionKey: v.sessionKey, at: v.at });
     }
     for (const [owner, table] of Object.entries(asRecord(root.ext) ?? {})) {
       const entries = asRecord(table);
@@ -400,13 +417,18 @@ export class SidecarState {
     return [...this.runs.values()];
   }
 
+  /**
+   * Store a run. A run record is never dropped to make room: it is how a restart finds a run Hermes
+   * still holds. The run manager refuses a new run before its POST when `hasRoomForRun` is false.
+   */
   putRun(record: RunRecord): void {
     this.runs.set(record.runId, { ...record });
-    if (this.runs.size > this.limits.maxRuns) {
-      const oldest = [...this.runs.values()].sort((a, b) => a.startedAt - b.startedAt)[0];
-      if (oldest) this.runs.delete(oldest.runId);
-    }
     this.changed();
+  }
+
+  /** Whether the registry holds fewer than `maxRuns` runs: room for one more. */
+  hasRoomForRun(): boolean {
+    return this.runs.size < this.limits.maxRuns;
   }
 
   deleteRun(runId: string): void {
@@ -421,7 +443,35 @@ export class SidecarState {
     const settled = [...this.sends.values()]
       .filter((send) => SETTLED_SEND_STATUSES.has(send.status))
       .sort((a, b) => (a.endedAt ?? a.createdAt) - (b.endedAt ?? b.createdAt));
-    for (const send of settled.slice(0, over)) this.sends.delete(send.key);
+    for (const send of settled.slice(0, over)) {
+      this.sends.delete(send.key);
+      this.retire(send);
+    }
+  }
+
+  /** Remember a pruned send's key for Hermes' idempotency window. */
+  private retire(send: SendRecord): void {
+    const now = Date.now();
+    this.retired.delete(send.key);
+    this.retired.set(send.key, { sessionKey: send.sessionKey, at: now });
+    for (const [key, value] of this.retired) {
+      if (this.retired.size <= this.limits.maxRetired && now - value.at <= RETIRED_KEY_MS) break;
+      this.retired.delete(key);
+    }
+  }
+
+  /**
+   * A send pruned from the send map within Hermes' idempotency window (24 h): its session key. A
+   * resend under its key is then answered as settled, as the send itself would have been.
+   */
+  retiredSend(key: string): { sessionKey: string } | null {
+    const entry = this.retired.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.at > RETIRED_KEY_MS) {
+      this.retired.delete(key);
+      return null;
+    }
+    return { sessionKey: entry.sessionKey };
   }
 
   /** Mappings that count against the limit: every one but the main conversations. */
@@ -453,6 +503,7 @@ export class SidecarState {
       sessions: Object.fromEntries(this.sessions),
       sends: Object.fromEntries(this.sends),
       runs: Object.fromEntries(this.runs),
+      ...(this.retired.size > 0 ? { retired: Object.fromEntries(this.retired) } : {}),
       ...(this.extensions.size + this.extensionsRaw.size > 0 ? {
         ext: {
           ...Object.fromEntries(this.extensionsRaw),

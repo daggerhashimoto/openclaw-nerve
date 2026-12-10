@@ -191,6 +191,27 @@ describe('a frame before connect', () => {
   });
 });
 
+describe('an HTTP refusal', () => {
+  it('answers 413 and 429 with the types an OpenClaw gateway uses, and 429 with Retry-After', async () => {
+    // Built outside the hook, so a hardening whose Refusal has no `retryAfterMs` yet still type-checks
+    const limited = { code: ErrorCodes.UNAVAILABLE, message: 'slow down', httpStatus: 429, retryAfterMs: 2_500 };
+    const tooBig = { code: ErrorCodes.INVALID_REQUEST, message: 'body too large', httpStatus: 413 };
+    const plain429 = { code: ErrorCodes.UNAVAILABLE, message: 'slow down', httpStatus: 429 };
+    let calls = 0;
+    h = await startHarness({ sidecar: { hardening: { admitHttp: () => [limited, plain429, tooBig][calls++] ?? null } } });
+    const url = `http://127.0.0.1:${h.sidecar.port}/health`;
+    const first = await fetch(url);
+    expect(first.status).toBe(429);
+    expect(first.headers.get('retry-after')).toBe('3');
+    expect(await first.json()).toEqual({ ok: false, error: { type: 'rate_limited', message: 'slow down' } });
+    const second = await fetch(url);
+    expect(second.headers.get('retry-after')).toBe('1');
+    const third = await fetch(url);
+    expect(third.status).toBe(413);
+    expect(await third.json()).toEqual({ ok: false, error: { type: 'invalid_request_error', message: 'body too large' } });
+  });
+});
+
 describe('probes', () => {
   it('run their startup check once, and add their fields to /health', async () => {
     let started = 0;

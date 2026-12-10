@@ -160,6 +160,8 @@ interface LiveRun {
   /** The replay reached what was streamed before, or the run no longer goes: `snapshot` is whole. */
   restored: boolean;
   markRestored: () => void;
+  /** Hermes truncated the replay after a restart: the text streamed before is gone (`snapshot` is withheld). */
+  replayGap: boolean;
   /** Run listeners in this process were told the run ended. */
   endSeen: boolean;
   /** A previous process told its listeners the run ended (RunRecord.endNotified). */
@@ -177,6 +179,18 @@ const WITHDRAWN = 'the send was withdrawn';
 function isWithdrawn(err: unknown): boolean {
   return err instanceof MethodError && err.message === WITHDRAWN;
 }
+
+/**
+ * A send under a key whose first send went to another conversation: the key moved since (a reset)
+ * and the message belongs to the old one. Nerve shows this text, and the operator sends the message
+ * again as a new one.
+ */
+function resetSinceSent(): MethodError {
+  return invalidRequest('this message was first sent before this conversation was reset; send it again as a new message');
+}
+
+/** Errors of sends `fail` kept as failed (a WeakSet: nothing to clean up). */
+const keptFailed = new WeakSet<object>();
 
 /** createdAt values are unique, so a reservation is told apart from a later one for the same key. */
 let lastCreatedAt = 0;
@@ -199,6 +213,8 @@ export class RunManager {
    * duplicate waits for it and shares its outcome, and the queue does not take the send before.
    */
   private readonly acking = new Map<string, { createdAt: number; done: Promise<void> }>();
+  /** Sessions whose queue head waits for its own first write before the queue takes it. */
+  private readonly waitingOnWrite = new Set<string>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly sleepers = new Set<() => void>();
   private readonly listeners = new Set<RunEventListener>();
@@ -229,7 +245,10 @@ export class RunManager {
   /** The run going in a session, as chat.history reports it; null when none has been posted. */
   snapshot(sessionKey: string): InFlightSnapshot | null {
     const live = this.active.get(sessionKey);
-    return live && live.hermesRunId ? live.translator.snapshot() : null;
+    // A run whose replay Hermes truncated after a restart cannot be rebuilt: what it streamed before
+    // is gone, so no snapshot is served (the run is still reported as going; its last frame carries
+    // the reply Hermes stored)
+    return live && live.hermesRunId && !live.replayGap ? live.translator.snapshot() : null;
   }
 
   /**
@@ -271,8 +290,15 @@ export class RunManager {
     if (this.closing) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is shutting down', { retryable: true });
     if (text.length > this.timing.maxPromptChars) throw invalidRequest(`message is longer than ${this.timing.maxPromptChars} characters`);
     const existing = this.deps.state.send(key);
+    // A send pruned from the map since: answered as it would have been, settled, and not posted
+    // again (Hermes would refuse or replay the reused key within its idempotency window)
+    const retired = existing ? null : this.deps.state.retiredSend(key);
+    if (retired) {
+      if (retired.sessionKey !== sessionKey) throw resetSinceSent();
+      return { ack: { runId: key, status: 'ok' }, begin: null };
+    }
     if (existing) {
-      if (existing.sessionKey !== sessionKey) throw invalidRequest('idempotencyKey was already used for another session');
+      if (existing.sessionKey !== sessionKey) throw resetSinceSent();
       const unanswered = existing.status === 'lost' && existing.hermesRunId === null && existing.pendingText !== null;
       if (!unanswered) {
         // Still being saved or posted for the first caller: answer only once that is done, and with
@@ -373,11 +399,16 @@ export class RunManager {
     else this.deps.state.deleteSend(record.key);
   }
 
-  /** A send acknowledged as queued that failed before Hermes took it: kept as `failed`, with its error. */
+  /**
+   * A send acknowledged as queued that failed before Hermes took it: kept as `failed`, with its error.
+   * The outcome is noted on the error too, for the queue to tell listeners: the send map may prune the
+   * record at once.
+   */
   private fail(record: SendRecord, err: unknown): void {
     if (!this.holds(record)) return;
     const current = this.deps.state.send(record.key) ?? record;
     this.deps.state.putSend({ ...current, status: 'failed', endedAt: Date.now(), pendingText: null, error: failureText(err, this.deps.scrub) });
+    if (err && typeof err === 'object') keptFailed.add(err);
   }
 
   private unqueue(sessionKey: string, key: string): void {
@@ -413,6 +444,7 @@ export class RunManager {
       finishReplay: () => resolveReplay(),
       restoredDone,
       restored: false,
+      replayGap: false,
       markRestored: () => {
         live.restored = true;
         resolveRestored();
@@ -469,6 +501,10 @@ export class RunManager {
         this.stopIfClosing();
         posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
+        // Every run Hermes holds keeps its record, for a restart to find it: a full registry takes no more
+        if (!this.deps.state.hasRoomForRun()) {
+          throw new MethodError(ErrorCodes.UNAVAILABLE, 'too many runs are going; send it again when one has ended', { retryable: true });
+        }
         this.deps.state.putSend(posting);
         try {
           await this.deps.state.flush();
@@ -507,7 +543,9 @@ export class RunManager {
           throw err;
         }
         if (isSessionGone(err)) {
-          if (live.sessionId) this.deps.directory.forget(record.sessionKey, live.sessionId);
+          if (live.sessionId && this.deps.directory.forget(record.sessionKey, live.sessionId)) {
+            this.deps.directory.rememberGone(record.sessionKey, live.sessionId);
+          }
           if (attempt === 0 && this.deps.directory.keys.isMain(record.sessionKey)) {
             floor = null;
             continue;
@@ -705,6 +743,8 @@ export class RunManager {
       try {
         for await (const event of stream) {
           let replaying = false;
+          // Hermes no longer holds every event the run streamed before the restart
+          if (event.event === 'replay.truncated' && live.replayUntil >= 0 && !live.restored) live.replayGap = true;
           if (typeof event.seq === 'number') {
             if (event.seq <= live.lastSeq) continue;
             live.lastSeq = event.seq;
@@ -842,22 +882,35 @@ export class RunManager {
   private drain(sessionKey: string): void {
     if (this.closing || this.active.has(sessionKey)) return;
     const queue = this.queues.get(sessionKey);
-    const next = queue?.shift();
-    if (queue && queue.length === 0) this.queues.delete(sessionKey);
-    if (!next) return;
+    const head = queue?.[0];
+    if (!queue || !head) {
+      this.queues.delete(sessionKey);
+      return;
+    }
+    // A send whose own first write is still out stays in the queue (an abort can still drop it
+    // there) until that write is done; then the queue is looked at again. When the write fails,
+    // its caller was refused and the send left the queue with it.
+    const saving = this.acking.get(head.key);
+    const headRecord = this.deps.state.send(head.key);
+    if (saving && headRecord && saving.createdAt === headRecord.createdAt) {
+      if (!this.waitingOnWrite.has(sessionKey)) {
+        this.waitingOnWrite.add(sessionKey);
+        void saving.done.catch(() => {}).then(() => {
+          this.waitingOnWrite.delete(sessionKey);
+          this.drain(sessionKey);
+        });
+      }
+      return;
+    }
+    const next = queue.shift()!;
+    if (queue.length === 0) this.queues.delete(sessionKey);
     const record = this.deps.state.send(next.key);
     if (!record || record.status !== 'queued') {
       this.drain(sessionKey);
       return;
     }
     const live = this.claim(record);
-    // A send whose own first write is still out is taken only once it is on disk; when that write
-    // fails, its caller was refused and it is withdrawn
-    const saving = this.acking.get(record.key);
-    const saved = saving && saving.createdAt === record.createdAt
-      ? saving.done.catch(() => { throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true }); })
-      : Promise.resolve();
-    void this.track(saved.then(() => this.post(live, record, next.text, true))).then(
+    void this.track(this.post(live, record, next.text, true)).then(
       () => this.startPump(live),
       (err) => {
         this.release(live);
@@ -868,7 +921,7 @@ export class RunManager {
           this.deps.log.warn('queued send failed', { runId: record.key, error: err });
           this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: message }, null));
           // Kept as failed: run listeners hear it ended, as they hear of every run's end
-          if (this.deps.state.send(record.key)?.status === 'failed') this.notifyNeverPosted(record, message);
+          if (err && typeof err === 'object' && keptFailed.has(err)) this.notifyNeverPosted(record, message);
           this.nudge(sessionKey, record.key);
         }
         this.drain(sessionKey);

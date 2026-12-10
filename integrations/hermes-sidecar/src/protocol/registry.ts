@@ -45,6 +45,12 @@ export interface MethodGroup<Ctx> {
    * is not attached; its manifest entries can still say `implemented`. Absent: always enabled.
    */
   enabled?(ctx: Ctx): boolean | Promise<boolean>;
+  /**
+   * Hermes sessions of the group's own (throwaway sessions a one-shot run makes, say) that the
+   * session list leaves out: true for a session id (or lineage root id) to hide. Applies while the
+   * group is enabled; it must be quick and must not throw (a throw counts as false).
+   */
+  excludeSession?(hermesId: string): boolean;
 }
 
 export interface RegisteredMethod<Ctx> {

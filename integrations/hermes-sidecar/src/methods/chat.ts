@@ -86,13 +86,14 @@ function hooked(ctx: SidecarContext, query: HistoryQuery, answer: Record<string,
 }
 
 /**
- * Remember that the conversation under a hashed direct key was deleted. Its key cannot be traced
- * back to the session id, so without this a second tab reading it would get an empty answer with no
- * session id and keep the old transcript. A plain id or a key rule finds the deletion from Hermes
- * again, and main keeps its own tombstone. Bounded like every direct mapping: it can be evicted.
+ * Remember that the conversation under a direct key was deleted. A hashed key cannot be traced back
+ * to the session id, so without this a second tab reading it would get an empty answer with no
+ * session id and keep the old transcript; a plain-id key would cost a lookup in Hermes on every
+ * later read. Hermes never gives a deleted id out again (its ids stay fenced), so the tombstone
+ * stays true. Main keeps its own. Bounded like every direct mapping: it can be evicted.
  */
 function rememberGone(ctx: SidecarContext, sessionKey: string, goneSessionId: string): void {
-  if (!ctx.keys.isDirect(sessionKey) || ctx.keys.plainIdOf(sessionKey) || ctx.state.session(sessionKey)) return;
+  if (!ctx.keys.isDirect(sessionKey) || ctx.state.session(sessionKey)) return;
   ctx.state.putSession({
     key: sessionKey, sessionId: null, lineageRootId: null, hermesSessionKey: null, createdBySidecar: false,
     lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId,
@@ -131,10 +132,10 @@ async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = fal
       maxBytes: query.maxBytes,
       maxChars: query.maxChars,
       cursor,
-      bindingsFor: (rows) => {
+      bindingsFor: (rows, page) => {
         // Rows of a session the key has left are never bound to its sends (a send in the session it
         // moved to can have the same words); the read is done again below
-        if (stillOn()) bindPrompts(ctx.state, sessionKey, rows);
+        if (stillOn()) bindPrompts(ctx.state, sessionKey, rows, { complete: page?.complete === true });
         return bindingsFor(ctx.state, sessionKey);
       },
     });

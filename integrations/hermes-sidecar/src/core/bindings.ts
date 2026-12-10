@@ -65,8 +65,36 @@ function promptsOfOthers(state: SidecarState, send: SendRecord): Set<number> {
   return taken;
 }
 
-/** Bind the prompts of posted sends in `sessionKey` to user rows among `rows`. */
-export function bindPrompts(state: SidecarState, sessionKey: string, rows: readonly HermesMessageRow[]): void {
+/**
+ * Whether `row` could be another send's prompt as well: an unbound posted send with the same words
+ * whose window holds it. Only a send whose POST got no answer keeps a floor that lets two windows
+ * overlap like this (sends without floors are left as they were).
+ */
+function contested(state: SidecarState, send: SendRecord, row: HermesMessageRow): boolean {
+  for (const other of state.sendsForSession(send.sessionKey)) {
+    if (other.key === send.key || other.userRowId !== null || !POSTED.has(other.status)) continue;
+    if (other.textDigest !== send.textDigest || (other.floorRowId ?? null) === null) continue;
+    const { low, high } = windowOf(state, other);
+    if (row.id > low && row.id <= high) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether `rows` hold every row of the session after `low`: the read reached the conversation's
+ * start (`complete`), or holds a row at or below `low`. Only then is the first prompt with a send's
+ * words in its window known to be the first one after its floor.
+ */
+function reaches(rows: readonly HermesMessageRow[], low: number, complete: boolean): boolean {
+  return complete || rows.some((row) => row.id <= low);
+}
+
+/**
+ * Bind the prompts of posted sends in `sessionKey` to user rows among `rows`. A send whose rows the
+ * read may not hold from its floor on is bound only when the prompt cannot be another send's too:
+ * an ambiguous binding is left unset for a read that reaches further back.
+ */
+export function bindPrompts(state: SidecarState, sessionKey: string, rows: readonly HermesMessageRow[], read: { complete?: boolean } = {}): void {
   const entry = state.session(sessionKey);
   if (!entry) return;
   const pending = state.sendsForSession(sessionKey)
@@ -82,6 +110,8 @@ export function bindPrompts(state: SidecarState, sessionKey: string, rows: reado
     const match = prompts.find((row) => row.id > low && row.id <= high && !taken.has(row.id)
       && digestText(textOf(row.content)) === send.textDigest);
     if (!match) continue;
+    const legacy = (send.floorRowId ?? null) === null;
+    if (!legacy && !reaches(rows, low, read.complete === true) && contested(state, send, match)) continue;
     lastBound = Math.max(lastBound, match.id);
     state.putSend({ ...send, userRowId: match.id });
   }
@@ -106,7 +136,7 @@ export function recordRunRows(
   // The session's sends that are still unbound take their own prompts first, oldest first: a
   // resent send keeps its first floor, so an earlier send with the same words (whose own read
   // failed) has its prompt inside the resent one's window
-  bindPrompts(state, sendNow.sessionKey, rows);
+  bindPrompts(state, sendNow.sessionKey, rows, read);
   const send = state.send(sendNow.key) ?? sendNow;
   const entry = state.session(send.sessionKey);
   const sorted = [...rows].sort((a, b) => a.id - b.id);
@@ -116,8 +146,10 @@ export function recordRunRows(
   if (userRowId === null) {
     const taken = promptsOfOthers(state, send);
     const prompts = own.filter((row) => isPrompt(row) && !taken.has(row.id));
-    const match = prompts.find((row) => digestText(textOf(row.content)) === send.textDigest);
-    const reachesFloor = read.complete || sorted.some((row) => row.id <= low);
+    const reachesFloor = reaches(sorted, low, read.complete);
+    let match = prompts.find((row) => digestText(textOf(row.content)) === send.textDigest);
+    // Another unbound send's prompt may be this one: leave it unset for a read that reaches further
+    if (match && !reachesFloor && (send.floorRowId ?? null) !== null && contested(state, send, match)) match = undefined;
     userRowId = match?.id ?? (reachesFloor ? prompts[0]?.id ?? null : null);
   }
   if (userRowId === null) return null;

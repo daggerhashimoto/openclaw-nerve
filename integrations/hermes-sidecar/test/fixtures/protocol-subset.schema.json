@@ -195,6 +195,18 @@
   "agent.wait": {
    "since": "<=2026.7",
    "scope": "operator.write"
+  },
+  "gateway.restart.request": {
+   "since": "<=2026.7",
+   "scope": "operator.admin"
+  },
+  "skills.status": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "tools.invoke": {
+   "since": "<=2026.7",
+   "scope": "operator.write"
   }
  },
  "definitions": {

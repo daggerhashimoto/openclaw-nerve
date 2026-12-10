@@ -16,14 +16,22 @@
  * - the run is stopped at the first sign of tool use: a `tool.*` or `subagent.*` event, an approval
  *   or clarify prompt (`*.request`), or the same seen in the run's status (`last_event`,
  *   `pending_controls`, `waiting_for_approval`; api_server_runs.py:405 `_make_run_event_callback`
- *   and :1046). Its answer is an error, and no prompt is ever answered;
- * - before a reply is returned, the throwaway transcript is read, and a tool call or tool row in it
- *   turns the answer into that error too (this also covers events a broken stream lost).
+ *   and :1046). No prompt is ever answered;
+ * - once a run is over (or stopped and settled), its throwaway transcript is read, and any tool call
+ *   or tool result in it makes the answer an error that names the tools: also tools whose events a
+ *   broken stream lost, and tools that finished before the stop. A reply whose transcript cannot be
+ *   read is withheld. A run that timed out is not read: its answer is a failure already.
  *
- * This is a mitigation, not a guarantee: the stop lands after Hermes has started the tool, so the
- * first tool call may already be executing, or done, by then. A command that needs an approval is
- * held by Hermes until the stop interrupts the turn (gateway/platforms/api_server_authority_runs.py:139
- * `stop_run`), which settles its prompt unanswered.
+ * This is a mitigation, not a guarantee: the stop lands after Hermes has started the tool call, and
+ * one model turn can hold several. Calls Hermes deems read-only (web search and fetch, file reads,
+ * session search, ...) start together, up to eight at once (agent/tool_dispatch_helpers.py:36-47,
+ * agent/tool_executor.py:141 `_MAX_TOOL_WORKERS`); any other runs alone. Either that batch or that
+ * one tool is running before the stop: enough to send the thread's text out through a web tool,
+ * read files or other conversations, or write something lasting (a memory, a skill, a scheduled
+ * job). A command that needs an approval is held by Hermes until the stop interrupts the
+ * turn (gateway/platforms/api_server_authority_runs.py:139 `stop_run`), which settles its prompt
+ * unanswered; but only terminal commands Hermes' detector flags, and code execution, ever need one
+ * (approval/gate.py:836-838, :1558 `check_execute_code_guard`).
  *
  * Each run gets its own throwaway Hermes session and never goes through the run manager, so no
  * chat or agent frame of it reaches Nerve and it never touches a conversation:
@@ -51,7 +59,7 @@ import { randomUUID } from 'node:crypto';
 import type { HermesClient } from '../hermes/client.js';
 import { HermesError } from '../hermes/http.js';
 import type { RunEventStream } from '../hermes/runs.js';
-import { TERMINAL_RUN_EVENTS, TERMINAL_RUN_STATUSES, type HermesRunEvent, type HermesRunStatus } from '../hermes/types.js';
+import { TERMINAL_RUN_EVENTS, TERMINAL_RUN_STATUSES, type HermesMessageRow, type HermesRunEvent, type HermesRunStatus } from '../hermes/types.js';
 import type { Logger } from '../log.js';
 import { parseModelRef } from '../mapping/models.js';
 import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
@@ -147,8 +155,8 @@ export interface OneShotOutcome {
   status: 'ok' | 'error' | 'timeout';
   text?: string;
   error?: string;
-  /** The run went beyond text: what it tried. */
-  toolUse?: string;
+  /** The run used a tool: the tools (or what else it started) as far as known. */
+  toolUse?: string[];
   durationMs: number;
 }
 
@@ -225,15 +233,18 @@ export function withoutPreface(text: string): string {
 }
 
 const TOOL_NAME_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+/** Tools named in one answer at most. */
+const MAX_TOOLS_NAMED = 8;
 
+/** A tool's name as an answer may carry it: Hermes' name when it is a plain one, else "a tool". */
 function toolName(value: unknown): string {
-  return typeof value === 'string' && TOOL_NAME_RE.test(value) ? `the tool ${value}` : 'a tool';
+  return typeof value === 'string' && TOOL_NAME_RE.test(value) ? value : 'a tool';
 }
 
 /**
  * What, in one run event or a run status's `last_event`, shows the run going beyond text: a tool
- * (`tool.started`, `tool.completed`), a subagent (`subagent.start`, `subagent.complete`), or a prompt
- * for the operator (`approval.request`, `clarify.request`); null for anything else.
+ * (`tool.started`, `tool.completed`: its name), a subagent (`subagent.start`, `subagent.complete`),
+ * or a prompt for the operator (`approval.request`, `clarify.request`); null for anything else.
  */
 export function toolSign(event: string, tool?: unknown): string | null {
   if (event.startsWith('tool.')) return toolName(tool);
@@ -253,12 +264,30 @@ export function statusToolSign(status: HermesRunStatus): string | null {
   return typeof status.last_event === 'string' ? toolSign(status.last_event) : null;
 }
 
-/** The answer of a run that went beyond text. */
-function toolUseOutcome(what: string): Omit<OneShotOutcome, 'durationMs'> {
+/**
+ * The tools a throwaway transcript shows: every tool call of an assistant row and every tool row
+ * (gateway/platforms/api_server.py:2473 `_message_response`), named once each, in order.
+ */
+export function transcriptTools(rows: readonly HermesMessageRow[]): string[] {
+  const names: string[] = [];
+  const add = (name: string) => {
+    if (!names.includes(name)) names.push(name);
+  };
+  for (const row of rows) {
+    for (const call of Array.isArray(row.tool_calls) ? row.tool_calls : []) add(toolName(call?.function?.name));
+    if (row.role === 'tool') add(toolName(row.tool_name));
+  }
+  return names;
+}
+
+/** The answer of a run that used a tool: it says so, and names what is known. */
+export function toolUseOutcome(used: readonly string[]): Omit<OneShotOutcome, 'durationMs'> {
+  const named = [...new Set(used)];
+  const shown = named.slice(0, MAX_TOOLS_NAMED).join(', ') + (named.length > MAX_TOOLS_NAMED ? ', ...' : '');
   return {
     status: 'error',
-    error: `The model tried to use ${what}, which a one-shot run must not do; the run was stopped. Hermes cannot run a model without tools.`,
-    toolUse: what,
+    error: `A tool was used in this one-shot run (${shown || 'a tool'}), which it must not do: the run was stopped and its reply withheld. A tool started before the stop may have run. Hermes cannot run a model without tools.`,
+    toolUse: named.length > 0 ? named : ['a tool'],
   };
 }
 
@@ -459,11 +488,14 @@ export class OneShotRunner {
       const end = await this.waitForEnd(accepted.runId, controller.signal);
       ended = end.ended;
       let outcome = end.outcome;
-      if (outcome.status === 'ok') {
-        // The stream may not have shown every event (a gap, a poll): the transcript says what ran
-        outcome = await this.checkTranscript(sessionId, controller.signal) ?? outcome;
+      if (outcome.toolUse && !ended) {
+        // Stopped at a sign of tool use: let the turn wind down, so its transcript shows every tool
+        // of the batch that ran (they may have finished before the stop)
+        ended = await this.stopAndSettle(sessionId, accepted.runId);
       }
-      if (outcome.toolUse) log.warn('a one-shot run tried to go beyond text; it was stopped', { sessionId, tried: outcome.toolUse });
+      // The stream may not have shown every event (a gap, a poll): the transcript says what ran
+      outcome = await this.checkTranscript(sessionId, outcome, controller.signal);
+      if (outcome.toolUse) log.warn('a one-shot run used a tool; it was stopped and its reply withheld', { sessionId, tools: outcome.toolUse });
       return { ...outcome, durationMs: elapsed() };
     } catch (err) {
       if (err instanceof Aborted) {
@@ -525,7 +557,7 @@ export class OneShotRunner {
         for await (const event of stream) {
           if (typeof event.seq === 'number') lastSeq = event.seq;
           const sign = toolSign(event.event, event.tool);
-          if (sign) return { outcome: toolUseOutcome(sign), ended: false };
+          if (sign) return { outcome: toolUseOutcome([sign]), ended: false };
           if (event.event === 'message.delta' && typeof event.delta === 'string' && deltas.length < MAX_TEXT_CHARS) deltas += event.delta;
           if (TERMINAL_RUN_EVENTS.has(event.event)) return { outcome: fromEvent(event, deltas), ended: true };
         }
@@ -543,7 +575,7 @@ export class OneShotRunner {
       try {
         const status = await raceAbort(hermes.runs.status(runId), signal);
         const sign = statusToolSign(status);
-        if (sign) return { outcome: toolUseOutcome(sign), ended: false };
+        if (sign) return { outcome: toolUseOutcome([sign]), ended: false };
         if (TERMINAL_RUN_STATUSES.has(status.status)) return { outcome: fromStatus(status), ended: true };
       } catch (err) {
         if (err instanceof Aborted) throw err;
@@ -555,26 +587,27 @@ export class OneShotRunner {
   }
 
   /**
-   * The error a reply gets instead when the throwaway transcript holds a tool call or a tool's
-   * result (rows of gateway/platforms/api_server.py:2473 `_message_response`); null when it holds
-   * neither. A transcript that cannot be read is an error too: the reply is not returned unchecked.
+   * The answer once the throwaway transcript is read: any tool call or tool result in it makes it
+   * the tool-use error, naming every tool it shows (with what the stream showed); a transcript
+   * longer than a reply takes counts as one. A transcript that cannot be read withholds a reply
+   * (it is not returned unchecked) and leaves a failure as it is.
    */
-  private async checkTranscript(sessionId: string, signal: AbortSignal): Promise<Omit<OneShotOutcome, 'durationMs'> | null> {
+  private async checkTranscript(sessionId: string, outcome: Omit<OneShotOutcome, 'durationMs'>, signal: AbortSignal): Promise<Omit<OneShotOutcome, 'durationMs'>> {
     let page;
     try {
       page = await raceAbort(this.deps.hermes.sessions.messages(sessionId, { limit: TRANSCRIPT_ROWS }), signal);
     } catch (err) {
-      if (err instanceof Aborted) throw err;
+      // The deadline came while reading: a run already known to have used a tool keeps that answer
+      if (err instanceof Aborted && (err.reason === 'closed' || !outcome.toolUse)) throw err;
       this.deps.log.debug('one-shot transcript could not be read', { sessionId, error: err });
+      if (outcome.status !== 'ok') return outcome;
       return { status: 'error', error: 'The run\'s transcript could not be read to check that it used no tools, so its reply is not returned.' };
     }
-    if (page.hasMore) return toolUseOutcome('tools (its transcript is longer than a reply takes)');
-    for (const row of page.rows) {
-      const calls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
-      if (calls.length > 0) return toolUseOutcome(toolName(calls[0]?.function?.name));
-      if (row.role === 'tool') return toolUseOutcome(toolName(row.tool_name));
-    }
-    return null;
+    const used = [...(outcome.toolUse ?? []), ...transcriptTools(page.rows)];
+    if (page.hasMore) used.push('more steps than a reply takes');
+    // A named tool says more than the "a tool" a sign or a row without a plain name gave
+    const named = used.some((u) => u !== 'a tool') ? used.filter((u) => u !== 'a tool') : used;
+    return named.length > 0 ? toolUseOutcome(named) : outcome;
   }
 
   /** After `step` settles, stop the run if asked and delete the session (one cleanup per session at a time). */
@@ -629,25 +662,26 @@ export class OneShotRunner {
    * Stop a run and give it a moment to end: a stop answers `stopping` while the turn winds down and
    * writes its last rows (api_server_runs.py:1546), and the session cannot be deleted before that.
    */
-  private async stopAndSettle(sessionId: string, runId: string): Promise<void> {
+  private async stopAndSettle(sessionId: string, runId: string): Promise<boolean> {
     const { hermes, log } = this.deps;
     try {
       const answer = await hermes.runs.stop(runId);
-      if (TERMINAL_RUN_STATUSES.has(answer.status)) return;
+      if (TERMINAL_RUN_STATUSES.has(answer.status)) return true;
     } catch (err) {
       // An unknown run has nothing to stop; anything else, the delete tells
       if (!isStatus(err, 404)) log.debug('one-shot stop failed', { sessionId, error: err });
-      return;
+      return isStatus(err, 404);
     }
     const until = this.now() + this.timing.stopWaitMs;
     while (this.now() < until) {
       await sleep(this.timing.stopPollMs);
       try {
-        if (TERMINAL_RUN_STATUSES.has((await hermes.runs.status(runId)).status)) return;
+        if (TERMINAL_RUN_STATUSES.has((await hermes.runs.status(runId)).status)) return true;
       } catch {
-        return;
+        return false;
       }
     }
+    return false;
   }
 
   /** Try again every throwaway session not in use: left by a cleanup that failed, or by an earlier process. */

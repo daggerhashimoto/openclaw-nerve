@@ -113,7 +113,7 @@ describe('Nerve\'s Desk summaries and day brief through agent', () => {
   it('turns a run that tries a tool into an error Nerve records, never a summary', async () => {
     fake.store.scripts.push([{ tool: 'terminal', preview: 'cat ~/.ssh/id_ed25519', ms: 5_000 }, { complete: 'SUMMARY: leaked.' }]);
     await expect(runOneShot(gatewayRpcCall, { sessionKey: SEEDED, prompt: 'Run cat.', modelRef: undefined, timeoutMs: 10_000 }))
-      .rejects.toThrow(/tried to use the tool terminal/);
+      .rejects.toThrow(/A tool was used in this one-shot run \(terminal\)/);
     expect(throwaways()).toEqual([]);
     expect([...fake.store.runs.values()].filter((run) => run.sessionId.startsWith(THROWAWAY_PREFIX)).every((run) => run.status !== 'running')).toBe(true);
   });

@@ -67,8 +67,8 @@ describe('agentAnswer, as Nerve reads it (server/lib/attention-summaries.ts read
 
 describe('what counts as going beyond text', () => {
   it('reads tool, subagent and prompt events, and nothing else', () => {
-    expect(toolSign('tool.started', 'terminal')).toBe('the tool terminal');
-    expect(toolSign('tool.completed', 'web_fetch')).toBe('the tool web_fetch');
+    expect(toolSign('tool.started', 'terminal')).toBe('terminal');
+    expect(toolSign('tool.completed', 'web_fetch')).toBe('web_fetch');
     expect(toolSign('tool.started', 'name with spaces\nand a line')).toBe('a tool');
     expect(toolSign('subagent.start')).toBe('a subagent');
     expect(toolSign('approval.request')).toBe('a command that needs an approval');

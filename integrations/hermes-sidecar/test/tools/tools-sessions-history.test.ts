@@ -32,7 +32,8 @@ afterEach(async () => {
 function seedCapture(fake: FakeHermes): void {
   fake.store.createSession({ id: SEEDED_ID, title: 'paging seed' });
   for (const row of capture.response.body.data) {
-    const { id: _id, session_id: _sid, ...fields } = row;
+    // The fake numbers its rows itself, in the session it is given
+    const fields = Object.fromEntries(Object.entries(row).filter(([name]) => name !== 'id' && name !== 'session_id'));
     fake.store.appendRow(SEEDED_ID, fields as { role: string });
   }
 }

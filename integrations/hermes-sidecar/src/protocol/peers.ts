@@ -21,9 +21,13 @@ import type { IncomingMessage } from 'node:http';
 export function normalizeAddress(address: string | null | undefined): string | null {
   if (!address) return null;
   let bare = address.trim().replace(/^\[(.*)\]$/, '$1');
-  const zone = bare.indexOf('%');
-  if (zone !== -1) bare = bare.slice(0, zone);
+  // The whole address is checked first: a zone (`%eth0`) belongs to an IPv6 address only, so
+  // `10.0.0.5%eth0` is not an address. A valid IPv6 one has its zone dropped before its groups are read
   const version = net.isIP(bare);
+  if (version === 6) {
+    const zone = bare.indexOf('%');
+    if (zone !== -1) bare = bare.slice(0, zone);
+  }
   if (version === 4) return bare;
   if (version !== 6) return null;
   const groups = ipv6Groups(bare);

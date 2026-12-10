@@ -29,6 +29,10 @@ describe('addresses', () => {
     expect(normalizeAddress('fe80::1%eth0')).toBe('fe80:0:0:0:0:0:0:1');
     expect(normalizeAddress('2001:db8::')).toBe('2001:db8:0:0:0:0:0:0');
     for (const bad of [null, undefined, '', 'localhost', '127.1', '1.2.3.256', ':::1', '1:2:3:4:5:6:7:8:9']) expect(normalizeAddress(bad)).toBeNull();
+    // A zone belongs to an IPv6 address only: an IPv4 one with a zone is not an address
+    expect(normalizeAddress('10.0.0.5%eth0')).toBeNull();
+    expect(parseCidr('10.0.0.5%eth0/24')).toBeNull();
+    expect(normalizeAddress('[fe80::1%eth0]')).toBe('fe80:0:0:0:0:0:0:1');
   });
 
   it('knows loopback in every spelling, and nothing else', () => {

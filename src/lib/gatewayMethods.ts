@@ -63,11 +63,26 @@ export function useSubagentSpawnAbsent(): boolean {
 const unsupportedRoutes = new Map<string, { status: number; body: unknown }>();
 /** The newest request made for each key, so a late answer to an older one is not remembered. */
 const latestRequest = new Map<string, number>();
+/**
+ * Which connection the answers belong to: it moves on every reset, so an answer to a request made
+ * before the socket closed is never kept for the next connection.
+ */
+let routeEpoch = 0;
 
 /** Forget every remembered route answer: the socket closed, and the next connection asks again. */
 export function forgetGatewayRouteAnswers(): void {
-  if (unsupportedRoutes.size === 0) return;
+  routeEpoch += 1;
   unsupportedRoutes.clear();
+  // Every subscriber hears it; one whose own answer did not change does not render again
+  for (const listener of listeners) listener();
+}
+
+/**
+ * Forget one route's answer on this connection, for an operator who asks again on purpose (a
+ * Refresh): what the route needs may have appeared on Nerve's host since (an OpenClaw CLI, say).
+ */
+export function forgetGatewayRouteAnswer(key: string): void {
+  if (!unsupportedRoutes.delete(key)) return;
   for (const listener of listeners) listener();
 }
 
@@ -108,15 +123,23 @@ export async function fetchGatewayRoute(url: string, init?: RequestInit, key = r
   }
   const request = (latestRequest.get(key) ?? 0) + 1;
   latestRequest.set(key, request);
+  const epoch = routeEpoch;
   const res = init === undefined ? await fetch(url) : await fetch(url, init);
-  // Only the newest request for a key speaks for it: a late answer to an older one changes nothing
+  // Only the newest request for a key, made on this connection, speaks for it: a late answer to an
+  // older one, or to one made before the socket closed, changes nothing
+  const current = () => latestRequest.get(key) === request && routeEpoch === epoch;
   const json = typeof res.clone === 'function' && res.headers?.get?.('content-type')?.includes('json');
-  if (json && latestRequest.get(key) === request) {
+  if (json && current()) {
     const body: unknown = await res.clone().json().catch(() => null);
-    if (isGatewayUnsupported(body) && latestRequest.get(key) === request && !unsupportedRoutes.has(key)) {
+    if (isGatewayUnsupported(body) && current() && !unsupportedRoutes.has(key)) {
       unsupportedRoutes.set(key, { status: res.status, body });
       for (const listener of listeners) listener();
     }
   }
   return res;
+}
+
+/** Changes on every new connection (every reset of the route answers); for state learned per connection. */
+export function useGatewayRouteEpoch(): number {
+  return useSyncExternalStore(subscribe, () => routeEpoch, () => routeEpoch);
 }

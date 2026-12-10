@@ -127,6 +127,23 @@ describe('useWebSocket with a partial method list', () => {
     }
   });
 
+  it('forgets what the routes said when connect() replaces an open socket', async () => {
+    const { hook } = await connectWith({ type: 'hello-ok', features: { methods: ['chat.send'] } });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: false, code: 'gateway_unsupported', missing: 'x' })));
+    try {
+      await fetchGatewayRoute('/api/tokens');
+      expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(true);
+
+      act(() => { void hook.result.current.connect('ws://localhost:18790', 'token').catch(() => {}); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+
+      expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      forgetGatewayRouteAnswers();
+    }
+  });
+
   it('publishes the list for the rest of the app, and clears it on disconnect', async () => {
     const { hook } = await connectWith({ type: 'hello-ok', features: { methods: ['chat.send'] } });
 

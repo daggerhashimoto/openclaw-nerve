@@ -204,7 +204,12 @@ export function useWebSocket(): UseWebSocketReturn {
       if (!isReconnect) {
         setConnectError('');
       }
-      if (wsRef.current) { wsRef.current.close(); wsRef.current = null; }
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+        // The closed socket's onclose is ignored below (a newer generation), so its route answers go here
+        forgetGatewayRouteAnswers();
+      }
       rejectPending(new Error('Disconnected'));
       // Settle any in-flight previous connect before installing new callbacks.
       // Without this the previous promise leaks: the prior socket's onclose

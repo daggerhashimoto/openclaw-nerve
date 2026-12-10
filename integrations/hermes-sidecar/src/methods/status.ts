@@ -19,7 +19,7 @@
  * drops any session-key mapping of one, which the off group cannot do itself.
  */
 import { defineGroup, type Handler } from './context.js';
-import { createRunner, forgetThrowawayMappings, isThrowaway, oneShotRunsAllowed, throwawayTable } from './agentRuns.js';
+import { createRunner, forgetThrowawayMappings, isThrowaway, oneShotRunsAllowed } from './agentRuns.js';
 import { modelCatalog, type CatalogRead } from './modelCatalog.js';
 
 const status: Handler = async (_params, ctx) => {
@@ -52,8 +52,8 @@ export const group = defineGroup({
   attach(ctx) {
     if (oneShotRunsAllowed(ctx)) return undefined;
     forgetThrowawayMappings(ctx);
-    if (throwawayTable(ctx.state).size === 0) return undefined;
-    // Cleanup only: it never runs anything, so one at a time is plenty
+    // Cleanup only: it never runs anything, so one at a time is plenty. It runs even with nothing
+    // to delete: a direct key naming a throwaway id can map one at any time, and each tick drops it
     const sweeper = createRunner(ctx, 1);
     sweeper.start();
     return () => sweeper.close();

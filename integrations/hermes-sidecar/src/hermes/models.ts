@@ -26,12 +26,16 @@
  *   two calls live here, in HS-02's area file, because the shared sessions API creates without an
  *   id and has no patch; HS-01 adds a general patch to hermes/sessions.ts.
  *
+ * - throwaway.transcript: GET /api/sessions/{id}/messages?order=latest (api_server_store.py:98),
+ *   read strictly so the `agent` method can tell a whole transcript from one with rows it could not
+ *   read (it checks that a one-shot run used no tool).
+ *
  * Everything Hermes sends is untrusted: counts and string lengths are capped here, and the caller
  * checks every model id before it becomes a model reference.
  */
 import type { HermesTransport } from './http.js';
 import { HermesError } from './http.js';
-import { asSessionEnvelope } from './types.js';
+import { asMessageRow, asSessionEnvelope, type HermesMessageRow } from './types.js';
 
 /** One provider row of `/api/model/options`, as far as the sidecar reads it. */
 export interface HermesProviderRow {
@@ -99,12 +103,39 @@ export function asModelOptions(value: unknown): HermesModelOptions {
   };
 }
 
+/** A throwaway transcript, read strictly: `complete` is false when any row or the pagination could not be read. */
+export interface ThrowawayTranscript {
+  rows: HermesMessageRow[];
+  hasMore: boolean;
+  complete: boolean;
+}
+
+/**
+ * The newest rows of a messages page (api_server_store.py:98, test/fixtures/messages-default.json),
+ * strictly: the shared reader drops a row it cannot take, which here could hide a tool call.
+ */
+export function asThrowawayTranscript(value: unknown): ThrowawayTranscript {
+  if (!isRecord(value) || !Array.isArray(value.data)) throw new HermesError('protocol', 'Hermes sent an unexpected message page');
+  const rows: HermesMessageRow[] = [];
+  let complete = true;
+  for (const raw of value.data) {
+    const row = asMessageRow(raw);
+    if (row) rows.push(row);
+    else complete = false;
+  }
+  const pagination = value.pagination;
+  if (!isRecord(pagination) || typeof pagination.has_more !== 'boolean') complete = false;
+  return { rows, hasMore: isRecord(pagination) && pagination.has_more === true, complete };
+}
+
 /** The throwaway sessions of the `agent` method (see the module comment). */
 export interface ThrowawaySessionsApi {
   /** Create a session under `sessionId`; Hermes answers 409 for an id that exists or was deleted. */
   create(sessionId: string, title: string): Promise<void>;
   /** Hide it from Hermes' session list. */
   hide(sessionId: string): Promise<void>;
+  /** Its newest `limit` rows, read strictly (see `asThrowawayTranscript`). */
+  transcript(sessionId: string, limit: number): Promise<ThrowawayTranscript>;
 }
 
 export interface ModelsApi {
@@ -135,6 +166,15 @@ export function createModelsApi(transport: HermesTransport): ModelsApi {
         const res = await transport.request({ method: 'PATCH', path: ['api', 'sessions', sessionId], body: { hidden: true } });
         const session = asSessionEnvelope(res.body);
         if (session.hidden !== true) throw new HermesError('protocol', 'Hermes did not hide the session');
+      },
+
+      async transcript(sessionId, limit) {
+        const res = await transport.request({
+          method: 'GET',
+          path: ['api', 'sessions', sessionId, 'messages'],
+          query: { limit: Math.min(Math.max(limit, 1), 500), order: 'latest' },
+        });
+        return asThrowawayTranscript(res.body);
       },
     },
   };

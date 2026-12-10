@@ -99,10 +99,15 @@ export function bindPrompts(state: SidecarState, sessionKey: string, rows: reado
  */
 export function recordRunRows(
   state: SidecarState,
-  send: SendRecord,
+  sendNow: SendRecord,
   rows: readonly HermesMessageRow[],
   read: { complete: boolean } = { complete: false },
 ): HermesMessageRow | null {
+  // The session's sends that are still unbound take their own prompts first, oldest first: a
+  // resent send keeps its first floor, so an earlier send with the same words (whose own read
+  // failed) has its prompt inside the resent one's window
+  bindPrompts(state, sendNow.sessionKey, rows);
+  const send = state.send(sendNow.key) ?? sendNow;
   const entry = state.session(send.sessionKey);
   const sorted = [...rows].sort((a, b) => a.id - b.id);
   const { low, high } = windowOf(state, send);

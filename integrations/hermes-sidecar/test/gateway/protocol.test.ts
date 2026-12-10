@@ -86,15 +86,17 @@ describe('connect', () => {
     expect(c.closeReason).toBe('connect timeout');
   });
 
-  it('keeps a malformed device block as such and still connects with the token', async () => {
+  // What a device block's verdict is, and what a bad block costs, is the device verifier's and the
+  // hardening's to decide; the protocol layer only guarantees a token-only connect and a kept verdict
+  it('connects with the token alone, without a device block, and keeps that there was none', async () => {
     h = await startHarness();
     const c = await rawClient();
     await c.request('connect', {
       minProtocol: 4, maxProtocol: 4, client: { id: 'test', version: '1', platform: 'node', mode: 'test' },
-      auth: { token: TEST_TOKEN }, device: { id: 'x', signature: 42 },
+      auth: { token: TEST_TOKEN },
     });
     const [conn] = h.sidecar.ctx.hub.ready();
-    expect(conn.device).toMatchObject({ status: 'malformed' });
+    expect(conn.device).toEqual({ status: 'absent' });
   });
 });
 
@@ -136,6 +138,21 @@ describe('events', () => {
     await c.waitFor(() => c.events.filter((e) => e.event === 'tick').length >= 2);
     expect(c.events.slice(0, 2).map((e) => e.seq)).toEqual([1, 2]);
     expect(c.events[0].payload).toEqual({ ts: expect.any(Number) });
+  });
+
+  it('sends a run\'s chat, agent and sessions.changed frames only to connections that may read a chat', async () => {
+    h = await startHarness({ sidecar: { policy: { tickIntervalMs: 40 } } });
+    const sender = await h.client();
+    const reader = await h.client({ scopes: ['operator.read'] });
+    const blind = await h.client({ scopes: ['made.up'] });
+    await sender.request('chat.send', { sessionKey: 'agent:hermes:main', message: 'hi', idempotencyKey: 'scoped' });
+    await sender.waitForRunEnd('scoped');
+    await reader.waitForRunEnd('scoped');
+    await blind.waitFor(() => blind.events.filter((e) => e.event === 'tick').length >= 2);
+    await reader.waitFor(() => reader.events.some((e) => e.event === 'sessions.changed'));
+    const kinds = (c: GatewayClient) => new Set(c.events.map((e) => e.event));
+    expect([...kinds(reader)]).toEqual(expect.arrayContaining(['chat', 'agent', 'sessions.changed']));
+    expect([...kinds(blind)].filter((k) => k === 'chat' || k === 'agent' || k === 'sessions.changed')).toEqual([]);
   });
 
   it('tells clients it is shutting down, then closes them with 1012', async () => {

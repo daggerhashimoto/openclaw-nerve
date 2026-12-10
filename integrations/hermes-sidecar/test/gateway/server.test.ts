@@ -101,3 +101,15 @@ describe('credentials', () => {
     }
   });
 });
+
+describe('ctx.scrub', () => {
+  it('takes the Hermes key and the sidecar token out of text going to a client, and never shortens it', async () => {
+    h = await startHarness();
+    const long = `${'a'.repeat(300_000)} ${TEST_TOKEN} ${FAKE_API_KEY} end`;
+    const out = h.sidecar.ctx.scrub(long);
+    expect(out).not.toContain(TEST_TOKEN);
+    expect(out).not.toContain(FAKE_API_KEY);
+    expect(out.endsWith(' end')).toBe(true);
+    expect(out.length).toBe(long.length - TEST_TOKEN.length - FAKE_API_KEY.length + 2 * '[redacted]'.length);
+  });
+});

@@ -1,0 +1,379 @@
+/**
+ * Questions (src/methods/questions.ts) against the fake Hermes' clarify scripting: a Hermes run's
+ * clarify prompt shown as a question, each kind of answer reaching Hermes, and the timeout, stop,
+ * restart and race cases leaving nothing behind. Every question frame is checked against the
+ * published schema (test/fixtures/protocol/hs-05.schema.json).
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { QUESTION_ID } from '../../src/methods/clarifyPrompts.js';
+import type { FakeRun, Step } from '../fake-hermes/store.js';
+import { capturedClarify, clarifyStep, enableClarify, multiSelectClarify } from '../fake-hermes/clarify.js';
+import { startHarness, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
+import { expectValidPayload } from '../helpers/schema.js';
+
+const MAIN = 'agent:hermes:main';
+
+let h: Harness | null = null;
+
+afterEach(async () => {
+  await h?.close();
+  h = null;
+});
+
+async function start(options: HarnessOptions & { clarify?: boolean } = {}): Promise<Harness> {
+  const { clarify = true, ...rest } = options;
+  h = await startHarness({
+    ...rest,
+    seed: (fake) => {
+      if (clarify) enableClarify(fake);
+      rest.seed?.(fake);
+    },
+  });
+  return h;
+}
+
+interface QuestionRecordShape {
+  id: string;
+  questions: Array<{ questionId: string; question: string; options: Array<{ label: string; value?: string }>; multiSelect?: boolean }>;
+  sessionKey: string;
+  runId: string;
+  agentId: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  status: string;
+}
+
+const questionEvents = (c: GatewayClient, name: string): Frame[] => c.events.filter((e) => e.event === name);
+
+async function requested(c: GatewayClient, count = 1): Promise<QuestionRecordShape> {
+  await c.waitFor(() => questionEvents(c, 'question.requested').length >= count, 5_000, 'question.requested');
+  const payload = questionEvents(c, 'question.requested')[count - 1].payload as QuestionRecordShape;
+  expectValidPayload('hs-05', 'QuestionRecord', payload);
+  return payload;
+}
+
+async function resolved(c: GatewayClient, id: string): Promise<Record<string, unknown>> {
+  await c.waitFor(() => questionEvents(c, 'question.resolved').some((e) => (e.payload as { id: string }).id === id), 5_000, 'question.resolved');
+  const payload = questionEvents(c, 'question.resolved').find((e) => (e.payload as { id: string }).id === id)!.payload as Record<string, unknown>;
+  expectValidPayload('hs-05', 'QuestionResolvedEvent', payload);
+  return payload;
+}
+
+async function list(c: GatewayClient): Promise<QuestionRecordShape[]> {
+  const result = await c.request('question.list', {}) as { questions: QuestionRecordShape[] };
+  expectValidPayload('hs-05', 'QuestionListResult', result);
+  return result.questions;
+}
+
+async function answer(c: GatewayClient, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  expectValidPayload('hs-05', 'QuestionResolveParams', params);
+  const result = await c.request('question.resolve', params) as Record<string, unknown>;
+  expectValidPayload('hs-05', 'QuestionResolveResult', result);
+  return result;
+}
+
+const answers = (values: string[]) => ({ answers: { [QUESTION_ID]: values } });
+
+/** What Nerve does on (re)connect: list until the question is there. */
+async function listed(c: GatewayClient, count: number): Promise<QuestionRecordShape[]> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const questions = await list(c);
+    if (questions.length >= count) return questions;
+    if (Date.now() > deadline) throw new Error(`question.list did not list ${count} question(s)`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/** The fake's run for a send (its input is the message). */
+function runOf(harness: Harness, message: string): FakeRun {
+  const run = [...harness.fake.store.runs.values()].find((r) => r.input === message);
+  if (!run) throw new Error(`no run for ${message}`);
+  return run;
+}
+
+async function ask(c: GatewayClient, harness: Harness, steps: Step[], message: string): Promise<{ key: string; record: QuestionRecordShape; run: FakeRun }> {
+  harness.fake.store.scripts.push(steps);
+  const key = `q-${message.replace(/\W+/g, '-')}-${Date.now()}`;
+  const before = questionEvents(c, 'question.requested').length;
+  await c.request('chat.send', { sessionKey: MAIN, message, idempotencyKey: key });
+  const record = await requested(c, before + 1);
+  return { key, record, run: runOf(harness, message) };
+}
+
+describe('advertising', () => {
+  it('advertises question.* when Hermes offers clarify to API runs', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const features = c.hello!.features as { methods: string[]; events: string[] };
+    expect(features.methods).toEqual(expect.arrayContaining(['question.list', 'question.resolve']));
+    expect(features.events).toEqual(expect.arrayContaining(['question.requested', 'question.resolved']));
+    expect(await list(c)).toEqual([]);
+  });
+
+  it('leaves question.* out on Hermes\' default toolsets, where no question can come', async () => {
+    const harness = await start({ clarify: false });
+    const c = await harness.client();
+    const features = c.hello!.features as { methods: string[]; events: string[] };
+    expect(features.methods).not.toContain('question.list');
+    expect(features.events).not.toContain('question.requested');
+    await expect(c.request('question.list')).rejects.toMatchObject({ message: 'unknown method: question.list' });
+  });
+
+  it('follows the setting over the toolsets', async () => {
+    let harness = await start({ clarify: false, env: { HERMES_SIDECAR_QUESTIONS: 'on' } });
+    expect(((await harness.client()).hello!.features as { methods: string[] }).methods).toContain('question.list');
+    await harness.close();
+    h = null;
+    harness = await start({ clarify: true, env: { HERMES_SIDECAR_QUESTIONS: 'off' } });
+    expect(((await harness.client()).hello!.features as { methods: string[] }).methods).not.toContain('question.list');
+  });
+
+  it('advertises question.* when the toolsets cannot be read: a wrong "on" only lists nothing', async () => {
+    const harness = await start({ clarify: false, seed: (fake) => fake.failNext('GET', '/v1/toolsets', 500, { code: 'server_error' }) });
+    const c = await harness.client();
+    expect((c.hello!.features as { methods: string[] }).methods).toContain('question.list');
+    expect(await list(c)).toEqual([]);
+  });
+
+  it('refuses a bad setting at startup, naming the variable', async () => {
+    await expect(startHarness({ env: { HERMES_SIDECAR_QUESTIONS: 'maybe' } })).rejects.toThrow(/HERMES_SIDECAR_QUESTIONS must be one of auto, on, off/);
+    await expect(startHarness({ env: { HERMES_SIDECAR_QUESTIONS_TIMEOUT_S: '-1' } })).rejects.toThrow(/HERMES_SIDECAR_QUESTIONS_TIMEOUT_S/);
+  });
+});
+
+describe('a clarify prompt as a question', () => {
+  it('shows a captured choice prompt once, in the run\'s session, as asked; a choice reaches Hermes', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { delta: 'green' }, { complete: 'green' }], 'Ask me my colour.');
+    expect(record).toMatchObject({
+      sessionKey: MAIN,
+      runId: key,
+      agentId: 'hermes',
+      status: 'pending',
+      questions: [{ questionId: QUESTION_ID, header: '', question: 'Which colour do you prefer?', options: [{ label: 'red (Recommended)', value: 'red' }, { label: 'green' }, { label: 'blue' }] }],
+    });
+    expect(record.expiresAtMs - record.createdAtMs).toBe(90_000);
+    expect((await list(c)).map((q) => q.id)).toEqual([record.id]);
+
+    expect(await answer(c, { id: record.id, answers: answers(['green']) })).toEqual({ status: 'answered', answers: answers(['green']) });
+    expect(run.answers).toEqual([{ kind: 'clarify', prompt_id: run.answers[0].prompt_id, value: 'green' }]);
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers(['green']) });
+    await c.waitForRunEnd(key);
+    expect(c.runKinds(key)).toContain('chat:final');
+    expect(await list(c)).toEqual([]);
+    expect(questionEvents(c, 'question.requested')).toHaveLength(1);
+    // Answered once: the same answer again is refused, and Hermes got one answer
+    await expect(c.request('question.resolve', { id: record.id, answers: answers(['green']) })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this question is no longer pending' });
+    expect(run.answers).toHaveLength(1);
+  });
+
+  it('sends the recommended choice without its label', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'red' }], 'Pick for me.');
+    await answer(c, { id: record.id, answers: answers(['red']) });
+    expect(run.answers[0].value).toBe('red');
+  });
+
+  it('sends typed text on a free-form question, and as "Other" on a choice question', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const free = await ask(c, harness, [clarifyStep(capturedClarify('free')), { complete: 'Capybara.' }], 'Ask me my favourite animal.');
+    expect(free.record.questions[0]).toMatchObject({ question: 'What is your favourite animal?', options: [] });
+    await answer(c, { id: free.record.id, answers: answers(['a capybara']) });
+    expect(free.run.answers[0].value).toBe('a capybara');
+    await c.waitForRunEnd(free.key);
+
+    const other = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'purple' }], 'Ask me my colour again.');
+    await answer(c, { id: other.record.id, answers: answers(['purple']) });
+    expect(other.run.answers[0].value).toBe('purple');
+  });
+
+  it('sends several choices of a multi-select question as the JSON array the clarify tool decodes', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(multiSelectClarify()), { complete: 'ok' }], 'Where should the fix go?');
+    expect(record.questions[0]).toMatchObject({ multiSelect: true, question: 'Which environments should get the fix?' });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([]) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('empty') });
+    await answer(c, { id: record.id, answers: answers(['staging', 'preview']) });
+    expect(run.answers[0].value).toBe('["staging","preview"]');
+  });
+
+  it('refuses two answers to a single-choice question, and keeps it answerable', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'blue' }], 'One colour only.');
+    await expect(c.request('question.resolve', { id: record.id, answers: answers(['red', 'blue']) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question takes one answer' });
+    await expect(c.request('question.resolve', { id: record.id, answers: { answers: { other: ['x'] } } })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    await expect(c.request('question.resolve', { id: record.id, cancel: 'yes' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(run.answers).toEqual([]);
+    await answer(c, { id: record.id, answers: answers(['blue']) });
+    expect(run.answers[0].value).toBe('blue');
+  });
+
+  it('skips a question with the empty answer Hermes reads as skipped', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('skip')), { complete: 'None' }], 'Ask, I will skip.');
+    expect(await answer(c, { id: record.id, cancel: true })).toEqual({ status: 'cancelled' });
+    expect(run.answers[0].value).toBe('');
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'cancelled' });
+    await c.waitForRunEnd(key);
+    expect(await list(c)).toEqual([]);
+  });
+
+  it('refuses an unknown question', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    await expect(c.request('question.resolve', { id: 'hq_000000000000000000000000', cancel: true })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this question is no longer pending' });
+    await expect(c.request('question.resolve', {})).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'id is required' });
+  });
+});
+
+describe('questions that end without an answer', () => {
+  it('reports an unanswered question expired when Hermes settles it and the turn goes on', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('unanswered'), { timeoutMs: 150 }), { delta: 'none' }, { complete: 'none' }], 'Ask, nobody answers.');
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'expired' });
+    await c.waitForRunEnd(key);
+    expect(run.answers).toEqual([{ kind: 'clarify', prompt_id: run.answers[0].prompt_id, value: null }]);
+    expect(await list(c)).toEqual([]);
+    await expect(c.request('question.resolve', { id: record.id, answers: answers(['red']) })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('reports a question cancelled when the run is stopped while it waits', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { key, record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'never' }], 'Ask, then I stop you.');
+    await c.request('chat.abort', { sessionKey: MAIN });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'cancelled' });
+    await c.waitForRunEnd(key);
+    expect(await list(c)).toEqual([]);
+    await expect(c.request('question.resolve', { id: record.id, cancel: true })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('ends a question whose run the sidecar stopped following without an event (a lost stream)', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { key, record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'x' }], 'Ask, then the run is lost.');
+    // As the run manager does when a lost run is polled to its end: the run leaves its registry
+    harness.sidecar.ctx.state.deleteRun(key);
+    expect(await list(c)).toEqual([]);
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'expired' });
+    await c.request('chat.abort', { sessionKey: MAIN });
+  });
+
+  it('drops a question Hermes says is no longer pending, and tells every client', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const other = await harness.client();
+    const { record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'x' }], 'Ask, Hermes forgets.');
+    harness.fake.failNext('POST', '/v1/runs/:runId/clarify', 409, { code: 'approval_not_pending' });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers(['green']) })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this question is no longer pending' });
+    expect(await resolved(other, record.id)).toEqual({ id: record.id, status: 'expired' });
+    expect(await list(c)).toEqual([]);
+    await c.request('chat.abort', { sessionKey: MAIN });
+  });
+});
+
+describe('answering once', () => {
+  it('refuses a second answer while the first is on its way; Hermes gets one', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Two tabs answer.');
+    harness.fake.delayNext('POST', '/v1/runs/:runId/clarify', 300);
+    const first = c.request('question.resolve', { id: record.id, answers: answers(['green']) });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect(c.request('question.resolve', { id: record.id, answers: answers(['blue']) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question is already being answered' });
+    await expect(first).resolves.toEqual({ status: 'answered', answers: answers(['green']) });
+    expect(run.answers.map((a) => a.value)).toEqual(['green']);
+  });
+
+  it('reports the answer once when Hermes settles the prompt before its reply arrives', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Settle before reply.');
+    // Hermes takes the answer (and streams clarify.settled) now, and replies later
+    harness.fake.delayNext('POST', '/v1/runs/:runId/clarify', 200, { mode: 'after' });
+    await answer(c, { id: record.id, answers: answers(['green']) });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers(['green']) });
+    expect(questionEvents(c, 'question.resolved')).toHaveLength(1);
+  });
+
+  it('keeps a question answerable when Hermes did not reply, and takes the answer again', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Hermes hiccups.');
+    harness.fake.failNext('POST', '/v1/runs/:runId/clarify', 503, { code: 'server_error' });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers(['green']) })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect((await list(c)).map((q) => q.id)).toEqual([record.id]);
+    await answer(c, { id: record.id, answers: answers(['green']) });
+    expect(run.answers.map((a) => a.value)).toEqual(['green']);
+  });
+});
+
+describe('who sees questions', () => {
+  it('sends question events only to connections that may answer questions, as OpenClaw does', async () => {
+    const harness = await start();
+    const operator = await harness.client();
+    const reader = await harness.client({ scopes: ['operator.read', 'operator.write'] });
+    const answerer = await harness.client({ scopes: ['operator.questions'] });
+    const { record } = await ask(operator, harness, [clarifyStep(capturedClarify('choice')), { complete: 'x' }], 'Who sees this?');
+    await requested(answerer);
+    await expect(reader.request('question.list')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await answer(answerer, { id: record.id, cancel: true });
+    await resolved(operator, record.id);
+    expect(reader.events.filter((e) => String(e.event).startsWith('question.'))).toEqual([]);
+  });
+});
+
+describe('a restart while a question waits', () => {
+  it('lists the question again after the run is resumed, and the answer reaches Hermes', async () => {
+    const harness = await start();
+    let c = await harness.client();
+    const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { delta: 'green' }, { complete: 'green' }], 'Ask across a restart.');
+    await harness.restart();
+    c = await harness.client();
+    const again = await listed(c, 1);
+    expect(again.map((q) => q.id)).toEqual([record.id]);
+    expect(again[0].questions).toEqual(record.questions);
+    // The time it was asked comes from the replayed event
+    expect(Math.abs(again[0].createdAtMs - record.createdAtMs)).toBeLessThan(50);
+    await answer(c, { id: record.id, answers: answers(['green']) });
+    expect(run.answers.map((a) => a.value)).toEqual(['green']);
+    await c.waitForRunEnd(key);
+    expect(await list(c)).toEqual([]);
+  });
+
+  it('finds the question in the run\'s pending_controls when the replay no longer holds it', async () => {
+    // With nothing to replay, startup would wait its whole replay budget for the run
+    const harness = await start({ timing: { resumeReplayMs: 100 } });
+    let c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('free')), { complete: 'ok' }], 'Ask, then lose the backlog.');
+    // Hermes keeps the last 1000 events of a run: here none of this run's are left
+    run.backlog.splice(0);
+    await harness.restart();
+    c = await harness.client();
+    const [again] = await listed(c, 1);
+    expect(again.id).toBe(record.id);
+    expect(again.questions[0].question).toBe('What is your favourite animal?');
+    await answer(c, { id: record.id, answers: answers(['an otter']) });
+    expect(run.answers.map((a) => a.value)).toEqual(['an otter']);
+  });
+
+  it('does not bring back a question that was answered before the restart', async () => {
+    const harness = await start();
+    let c = await harness.client();
+    const { record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { gate: 'after-answer' }, { complete: 'done' }], 'Answered, then restart.');
+    await answer(c, { id: record.id, answers: answers(['blue']) });
+    await harness.restart();
+    c = await harness.client();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await list(c)).toEqual([]);
+    expect(questionEvents(c, 'question.requested')).toEqual([]);
+    harness.fake.store.openGate('after-answer');
+  });
+});

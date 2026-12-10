@@ -27,7 +27,8 @@ const KINDS = ['main', 'group', 'cron', 'hook', 'node', 'other'] as const;
 
 /**
  * OpenClaw's list kind for a row: the agent's main conversation is `main`, a Hermes cron run's
- * session (`source: "cron"`, kept in the row's `channel`) is `cron`, the rest are `other`.
+ * session is `cron`, the rest are `other`. A cron run is an ordinary session with `source: "cron"`
+ * (hermes_cli/web_routers/cron.py:528), which `sessions.list` keeps in the row's `channel`.
  */
 export function kindOf(ctx: SidecarContext, row: Row): string {
   if (ctx.keys.isMain(row.key as string)) return 'main';

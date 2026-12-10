@@ -21,7 +21,7 @@
  * effort, server/routes/gateway.ts). Each stands for gateway methods and calls them with
  * `ctx.invoke`, so it gets their checks; the sidecar token is the operator's, with every scope, as
  * a shared-secret bearer is on OpenClaw. `memory_store` stays unsupported: Hermes has no memory
- * write API.
+ * write API (`memory_write_api: False`, gateway/platforms/api_server.py:55; test/fixtures/capabilities.json).
  *
  * The call runs as the session the body's `sessionKey` names: `main` (what Nerve sends) or absent
  * is the agent's main conversation; another key must be one of this agent's.

@@ -12,7 +12,9 @@
  *
  * Nerve reads `messages` (server/routes/kanban.ts readPrimaryChildMessages, `limit: 3`) for the
  * reply that ended a child's run: the last assistant message, marked `__openclaw.runTerminal` (the
- * chat core marks the reply that ended a run it started) or stopped with `stopReason: 'stop'`.
+ * chat core marks the reply that ended a run it started) or stopped with `stopReason: 'stop'`
+ * (Hermes writes `finish_reason: "stop"` on a turn's last reply, test/fixtures/messages-default.json,
+ * and mapping/transcript.ts maps it).
  *
  * Not supported, refused by name: `offset`, `messageId` and `sessionId` (the sidecar pages by
  * cursor only), and `pendingBefore` (the sidecar keeps no pending-input rows).

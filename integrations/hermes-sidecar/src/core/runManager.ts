@@ -390,6 +390,12 @@ export class RunManager {
       settle();
       return answer;
     } catch (err) {
+      // The reservation was undone (or kept as lost): on disk before the caller hears it was refused.
+      // A debounced write may have put it there as `queued` while it waited, and a restart posts those.
+      // While closing, the last state write does it.
+      if (!this.closing) {
+        await this.deps.state.flush().catch((writeErr: unknown) => this.deps.log.error('could not write a refused send\'s undo', { runId: key, error: writeErr }));
+      }
       settle(err ?? new Error('send failed'));
       throw err;
     } finally {

@@ -267,6 +267,16 @@ final class WebShellController: UIViewController {
         return cleaned.isEmpty ? "download" : cleaned
     }
 
+    /// WebKit needs a destination that does not exist yet, so each download
+    /// gets its own directory and the share sheet still shows the file's name.
+    static func downloadDestination(named name: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NerveDownloads", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent(name)
+    }
+
     private func presentShareSheet(_ url: URL) {
         let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         if let popover = controller.popoverPresentationController {
@@ -421,14 +431,10 @@ extension WebShellController: WKDownloadDelegate {
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("NerveDownloads", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        } catch {
+        guard let url = try? Self.downloadDestination(named: filename(suggestedFilename)) else {
             completionHandler(nil)
             return
         }
-        let url = directory.appendingPathComponent(filename(suggestedFilename))
         downloadDestinations[ObjectIdentifier(download)] = url
         completionHandler(url)
     }

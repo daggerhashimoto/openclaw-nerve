@@ -255,6 +255,26 @@ describe('a send the full run registry refuses', () => {
     expect(writes.written.some((data) => /"cap-b":\{[^}]*"status":"posting"/.test(data))).toBe(false);
     await c.request('chat.abort', { sessionKey: 'agent:hermes:direct:cap_a' });
   });
+
+  it('is not posted at a restart when its reservation reached the state file while it waited', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write, stateLimits: { maxRuns: 1 } }, seed: (fake) => { fake.store.createSession({ id: 'cap_c' }); fake.store.createSession({ id: 'cap_d' }); } });
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: 'agent:hermes:direct:cap_c', message: 'c', idempotencyKey: 'cap-c' });
+    // D waits for its floor; meanwhile its reservation is written, as a debounced write can
+    const floor = h.fake.holdNext('GET', '/api/sessions/:id/messages', { match: (q) => q.get('limit') === '1' });
+    const d = c.request('chat.send', { sessionKey: 'agent:hermes:direct:cap_d', message: 'd', idempotencyKey: 'cap-d' });
+    const refused = expect(d).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringContaining('too many runs') });
+    await floor.reached;
+    await h.sidecar.ctx.state.flush();
+    expect(writes.written.some((data) => /"cap-d":\{[^}]*"status":"queued"/.test(data))).toBe(true);
+    floor.release();
+    await refused;
+    // A crash as soon as the refusal is out must not leave it for a restart to post: read the file as a restarted sidecar would
+    const onDisk = JSON.parse(await fs.readFile(path.join(h.stateDir, 'state.json'), 'utf8')) as { sends: Record<string, unknown> };
+    expect(onDisk.sends['cap-d']).toBeUndefined();
+    await c.request('chat.abort', { sessionKey: 'agent:hermes:direct:cap_c' });
+  });
 });
 
 describe('a send whose POST got no answer, pruned since', () => {

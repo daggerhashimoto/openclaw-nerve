@@ -100,7 +100,8 @@ export interface RunRef {
  * ended across a restart), with `synthesized: true` and no `seq`. When a previous process already
  * told its listeners the run ended, the end comes again with `replayed: true`. A send acknowledged
  * as queued that fails before Hermes took it ends with a synthesized `run.failed` too; Hermes never
- * had it, so its `RunRef.hermesRunId` is ''.
+ * had it, so its `RunRef.hermesRunId` is ''. When its POST got no answer, that end is marked
+ * `resendable` (see RunEventInfo).
  */
 export type RunEventListener = (run: RunRef, event: HermesRunEvent, info: RunEventInfo) => void;
 
@@ -109,6 +110,14 @@ export interface RunEventInfo {
   replayed: boolean;
   /** The sidecar made this end-of-run event: Hermes' own did not come on the stream. */
   synthesized?: boolean;
+  /**
+   * The end of a send acknowledged as queued whose POST got no answer (kept as `lost`): Hermes may
+   * have the run, and the client may send it again under the same key. That resend posts the first
+   * request again (Hermes replays it) and is a run of its own: the same `runId`, a later
+   * `RunRef.createdAt`, and its own end. After the conversation was reset, the resend is refused
+   * and this end is the last. Absent on every other end, which is final for its send.
+   */
+  resendable?: boolean;
 }
 
 
@@ -237,7 +246,7 @@ export class RunManager {
    * Reservations (`createdAt`) of queued sends `fail` kept as failed, until the queue has told the
    * listeners: the send map may prune the record first. Each is removed as soon as it is read.
    */
-  private readonly keptFailed = new Set<number>();
+  private readonly keptFailed = new Map<number, { resendable: boolean }>();
   /** Runs being posted now: they hold a place in the run registry until Hermes answers. */
   private admitting = 0;
   /** Sessions whose queue head waits for its own first write before the queue takes it. */
@@ -381,6 +390,12 @@ export class RunManager {
       settle();
       return answer;
     } catch (err) {
+      // The reservation was undone (or kept as lost): on disk before the caller hears it was refused.
+      // A debounced write may have put it there as `queued` while it waited, and a restart posts those.
+      // While closing, the last state write does it.
+      if (!this.closing) {
+        await this.deps.state.flush().catch((writeErr: unknown) => this.deps.log.error('could not write a refused send\'s undo', { runId: key, error: writeErr }));
+      }
       settle(err ?? new Error('send failed'));
       throw err;
     } finally {
@@ -445,7 +460,7 @@ export class RunManager {
     const current = this.deps.state.send(record.key) ?? record;
     this.deps.state.putSend({ ...current, status: 'failed', endedAt: Date.now(), pendingText: null, error: failureText(err, this.deps.scrub) });
     // Noted by the send's reservation, whatever was thrown: the queue tells listeners from this
-    this.keptFailed.add(record.createdAt);
+    this.keptFailed.set(record.createdAt, { resendable: false });
   }
 
   private unqueue(sessionKey: string, key: string): void {
@@ -632,6 +647,8 @@ export class RunManager {
         if ((unanswered || postedBefore) && this.holds(record)) {
           // Hermes may hold it: keep the prompt, so a resend under the same key replays it
           this.deps.state.putSend({ ...posting, status: 'lost', endedAt: Date.now() });
+          // Its caller was told it started: listeners hear it ended, as one a resend may post again
+          if (acked) this.keptFailed.set(record.createdAt, { resendable: true });
         } else if (acked) {
           // Its caller was told it started: keep it, as a run that failed, with what went wrong
           this.fail(record, err);
@@ -746,15 +763,16 @@ export class RunManager {
   }
 
   /**
-   * The end of a send acknowledged as queued that failed before Hermes took it: a synthesized
-   * `run.failed` with its error. Hermes never had it, so its `hermesRunId` is ''.
+   * The end of a send acknowledged as queued that failed before Hermes took it, or whose POST got no
+   * answer (`resendable`): a synthesized `run.failed` with its error. Hermes never had it, or the
+   * sidecar never learned its run, so its `hermesRunId` is ''.
    */
-  private notifyNeverPosted(record: SendRecord, error: string): void {
+  private notifyNeverPosted(record: SendRecord, error: string, resendable: boolean): void {
     const ref: RunRef = { runId: record.key, sessionKey: record.sessionKey, hermesRunId: '', createdAt: record.createdAt };
     const event: HermesRunEvent = { event: 'run.failed', run_id: '', timestamp: Date.now() / 1000, error };
     for (const listener of this.listeners) {
       try {
-        listener(ref, event, { replayed: false, synthesized: true });
+        listener(ref, event, { replayed: false, synthesized: true, ...(resendable ? { resendable: true } : {}) });
       } catch (err) {
         this.deps.log.error('run event listener failed', { error: err });
       }
@@ -997,8 +1015,12 @@ export class RunManager {
           const message = failureText(err, this.deps.scrub);
           this.deps.log.warn('queued send failed', { runId: record.key, error: err });
           this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: message }, null));
-          // Kept as failed: run listeners hear it ended, as they hear of every run's end
-          if (this.keptFailed.delete(record.createdAt)) this.notifyNeverPosted(record, message);
+          // Kept as failed or lost: run listeners hear it ended, as they hear of every run's end
+          const kept = this.keptFailed.get(record.createdAt);
+          if (kept) {
+            this.keptFailed.delete(record.createdAt);
+            this.notifyNeverPosted(record, message, kept.resendable);
+          }
           this.nudge(sessionKey, record.key);
         }
         this.drain(sessionKey);

@@ -199,6 +199,8 @@ export class RunManager {
    * duplicate waits for it and shares its outcome, and the queue does not take the send before.
    */
   private readonly acking = new Map<string, { createdAt: number; done: Promise<void> }>();
+  /** Sessions whose queue head waits for its own first write before the queue takes it. */
+  private readonly waitingOnWrite = new Set<string>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly sleepers = new Set<() => void>();
   private readonly listeners = new Set<RunEventListener>();
@@ -842,22 +844,35 @@ export class RunManager {
   private drain(sessionKey: string): void {
     if (this.closing || this.active.has(sessionKey)) return;
     const queue = this.queues.get(sessionKey);
-    const next = queue?.shift();
-    if (queue && queue.length === 0) this.queues.delete(sessionKey);
-    if (!next) return;
+    const head = queue?.[0];
+    if (!queue || !head) {
+      this.queues.delete(sessionKey);
+      return;
+    }
+    // A send whose own first write is still out stays in the queue (an abort can still drop it
+    // there) until that write is done; then the queue is looked at again. When the write fails,
+    // its caller was refused and the send left the queue with it.
+    const saving = this.acking.get(head.key);
+    const headRecord = this.deps.state.send(head.key);
+    if (saving && headRecord && saving.createdAt === headRecord.createdAt) {
+      if (!this.waitingOnWrite.has(sessionKey)) {
+        this.waitingOnWrite.add(sessionKey);
+        void saving.done.catch(() => {}).then(() => {
+          this.waitingOnWrite.delete(sessionKey);
+          this.drain(sessionKey);
+        });
+      }
+      return;
+    }
+    const next = queue.shift()!;
+    if (queue.length === 0) this.queues.delete(sessionKey);
     const record = this.deps.state.send(next.key);
     if (!record || record.status !== 'queued') {
       this.drain(sessionKey);
       return;
     }
     const live = this.claim(record);
-    // A send whose own first write is still out is taken only once it is on disk; when that write
-    // fails, its caller was refused and it is withdrawn
-    const saving = this.acking.get(record.key);
-    const saved = saving && saving.createdAt === record.createdAt
-      ? saving.done.catch(() => { throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true }); })
-      : Promise.resolve();
-    void this.track(saved.then(() => this.post(live, record, next.text, true))).then(
+    void this.track(this.post(live, record, next.text, true)).then(
       () => this.startPump(live),
       (err) => {
         this.release(live);

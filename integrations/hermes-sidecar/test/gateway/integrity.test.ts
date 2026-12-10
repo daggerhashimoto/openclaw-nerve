@@ -256,6 +256,29 @@ describe('a queued send', () => {
     expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['long']);
   });
 
+  it('that is aborted while its first write is still out is never posted', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
+    h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'first done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'ab-a' });
+    const held = writes.holdNext((data) => data.includes('"ab-b"'));
+    const queued = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'ab-b' });
+    await held.reached;
+    // The run before it ends while B's write is out, then B is stopped
+    h.fake.store.openGate('first');
+    await c.waitForRunEnd('ab-a');
+    await sleep(50);
+    expect(await c.request('chat.abort', { sessionKey: MAIN, runId: 'ab-b' })).toEqual({ ok: true, aborted: true, runIds: ['ab-b'] });
+    held.release();
+    expect(await queued).toEqual({ runId: 'ab-b', status: 'started' });
+    await c.waitForRunEnd('ab-b');
+    await sleep(100);
+    expect(c.streamKinds('ab-b').at(-1)).toBe('chat:aborted');
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first']);
+    expect(h.sidecar.ctx.state.send('ab-b')).toMatchObject({ status: 'cancelled' });
+    expect(h.sidecar.ctx.runs.isBusy(MAIN)).toBe(false);
+  });
+
   it('answers a duplicate only once the first is on disk, and with the first one\'s refusal when it is not', async () => {
     const writes = new TestStateWriter();
     const c = await setup({ sidecar: { stateWriter: writes.write } });

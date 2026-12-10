@@ -48,6 +48,7 @@ import { historyRecordsSend, readChatHistory, rowsHoldSendReply, startHistory } 
 import { classifyCommittedRow, classifyStreamEvent, extractStreamDelta } from '@/features/chat/operations/streamEventHandler';
 import type { ChatEventPayload, ChatMessage, GatewayEvent } from '@/types';
 import { silentLogger } from '../../src/log.js';
+import { implementedMethods } from '../../src/manifest.js';
 import { startSidecar, type RunningSidecar } from '../../src/server.js';
 import { CANNED_STOP_REPLY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
@@ -157,7 +158,8 @@ describe('useWebSocket through Nerve\'s /ws proxy to the sidecar', () => {
 
   it('keeps exactly the methods hello-ok lists, so method-gated features stay off', () => {
     const methods = hook.result.current.methods;
-    expect(methods && [...methods].sort()).toEqual(['agents.list', 'chat.abort', 'chat.history', 'chat.message.get', 'chat.send', 'sessions.list']);
+    expect(methods && [...methods].sort()).toEqual(sidecar.registry.methods());
+    expect(implementedMethods()).toEqual(expect.arrayContaining(sidecar.registry.methods()));
     expect(methods?.has('better-prompt.session.v1')).toBe(false);
   });
 
@@ -166,9 +168,10 @@ describe('useWebSocket through Nerve\'s /ws proxy to the sidecar', () => {
   });
 
   it('rejects an unsupported method with a GatewayRequestError Nerve\'s fallbacks recognise', async () => {
-    const err = await rpc('cron.list', {}).catch((e: unknown) => e);
+    // A method v1 leaves out (manifest `v1-out`), so no card makes it known
+    const err = await rpc('agents.create', {}).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(GatewayRequestError);
-    expect((err as Error).message).toBe('unknown method: cron.list');
+    expect((err as Error).message).toBe('unknown method: agents.create');
     expect((err as Error).message).toMatch(/unknown method|method not found|unsupported method|not implemented/i);
   });
 });

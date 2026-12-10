@@ -299,18 +299,22 @@ describe('when Hermes refuses or cannot be reached at send time', () => {
     const c = await setup({ env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '300' } });
     await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: 'warm2' });
     await c.waitForRunEnd('warm2');
-    // Hermes takes the run, but its answer comes after the sidecar stopped waiting
-    h.fake.delayNext('POST', '/v1/runs', 600);
+    // Hermes takes the run at once, but its answer comes after the sidecar stopped waiting
+    h.fake.delayNext('POST', '/v1/runs', 600, { mode: 'after' });
     const err = await c.request('chat.send', { sessionKey: MAIN, message: 'again', idempotencyKey: 'net' }).catch((e: RpcError) => e);
     expect(err).toBeInstanceOf(RpcError);
     expect((err as RpcError).code).toBe('UNAVAILABLE');
     expect(h.sidecar.ctx.state.send('net')).toMatchObject({ status: 'lost', pendingText: 'again', hermesRunId: null, postAttempted: true });
+    const taken = [...h.fake.store.runs.values()].filter((r) => r.input === 'again');
+    expect(taken).toHaveLength(1);
     await sleep(700);
     expect(await c.request('chat.send', { sessionKey: MAIN, message: 'again', idempotencyKey: 'net' })).toEqual({ runId: 'net', status: 'started' });
     await c.waitForRunEnd('net');
-    expect(h.sidecar.ctx.state.send('net')).toMatchObject({ status: 'completed', pendingText: null });
-    // One run in Hermes: the second POST was its replay
-    expect(new Set(runPosts().filter((r) => r.headers['idempotency-key'] === 'net').map((r) => JSON.stringify(r.body))).size).toBe(1);
+    // Two POSTs with the same key and body, one run in Hermes: the second POST was its replay
+    expect(h.sidecar.ctx.state.send('net')).toMatchObject({ status: 'completed', pendingText: null, hermesRunId: taken[0].id });
+    const posts = runPosts().filter((r) => r.headers['idempotency-key'] === 'net');
+    expect(posts).toHaveLength(2);
+    expect(new Set(posts.map((r) => JSON.stringify(r.body))).size).toBe(1);
     expect([...h.fake.store.runs.values()].filter((r) => r.input === 'again')).toHaveLength(1);
   });
 

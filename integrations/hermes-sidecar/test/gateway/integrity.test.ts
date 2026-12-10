@@ -347,6 +347,55 @@ describe('the Hermes session a send makes for main', () => {
   });
 });
 
+describe('a Hermes session made for main that something else took first', () => {
+  const mapping = (key: string, sessionId: string) => ({
+    key, sessionId, lineageRootId: sessionId, hermesSessionKey: null, createdBySidecar: true, lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId: null,
+  });
+
+  it('is not deleted when another key used it meanwhile', async () => {
+    const c = await setup();
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'taken-main' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    // Its plain direct key is read, then a turn goes in it under that key
+    const direct = `agent:hermes:direct:${id}`;
+    await c.request('chat.history', { sessionKey: direct, limit: 5 });
+    await c.request('chat.send', { sessionKey: direct, message: 'mine now', idempotencyKey: 'taken-direct' });
+    await c.waitForRunEnd('taken-direct');
+    made.release();
+    await expect(send).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await sleep(50);
+    expect(h.fake.requests.filter((r) => r.method === 'DELETE' && r.path === `/api/sessions/${id}`)).toEqual([]);
+    expect(h.fake.store.sessions.has(id)).toBe(true);
+    expect(h.sidecar.ctx.state.session(direct)?.sessionId).toBe(id);
+  });
+
+  it('stays out of the list until Hermes has removed it, when main was mapped elsewhere meanwhile', async () => {
+    const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'elsewhere' }) });
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'unused-main' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    // A list read now caches Hermes' rows, the new session among them
+    await c.request('sessions.list', {});
+    h.sidecar.ctx.state.putSession(mapping(MAIN, 'elsewhere'));
+    const removing = h.fake.holdNext('DELETE', '/api/sessions/:id');
+    made.release();
+    expect(await send).toEqual({ runId: 'unused-main', status: 'started' });
+    await removing.reached;
+    const listed = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
+    expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    removing.release();
+    await c.waitForRunEnd('unused-main');
+    const after = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
+    expect(after.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    expect(h.sidecar.ctx.state.allSessions().filter((e) => e.sessionId === id)).toEqual([]);
+  });
+});
+
 describe('a direct conversation deleted in Hermes', () => {
   it('stays gone: a second send is NOT_FOUND too, and no session is made for it', async () => {
     const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'doomed' }).id, 'q', 'a') });

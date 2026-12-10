@@ -228,17 +228,16 @@ export class SessionDirectory {
         // there, and remove the empty session made here so it does not show up as a conversation
         const since = this.deps.state.session(key);
         if (since?.sessionId) {
-          this.removeUnused(created.id);
+          this.removeUnused(created.id, done);
           return since as BoundSession;
         }
         const bound = this.bindMade(key, created, { lastBoundRowId: entry?.lastBoundRowId ?? 0 });
+        done();
         this.deps.log.info('created Hermes session', { key, sessionId: created.id });
         return bound;
       } catch (err) {
-        this.removeUnused(created.id);
+        this.removeUnused(created.id, done);
         throw err;
-      } finally {
-        done();
       }
     })();
     this.creating.set(key, work);
@@ -304,10 +303,23 @@ export class SessionDirectory {
     return bound;
   }
 
-  /** Delete a session made here that no key took. */
-  private removeUnused(sessionId: string): void {
+  /**
+   * Delete a session made here that no key took, keeping it out of the list until Hermes answered
+   * (`done` ends that). A session another key holds by now (it was read, or used, under its own key
+   * meanwhile) is that key's conversation: it is kept, and listed again.
+   */
+  private removeUnused(sessionId: string, done: () => void): void {
+    if (this.deps.state.sessionByHermesId(sessionId)) {
+      this.invalidate();
+      done();
+      return;
+    }
     void this.deps.hermes.sessions.delete(sessionId).catch((err: unknown) => {
       this.deps.log.warn('could not remove an unused Hermes session', { sessionId, error: err });
+    }).finally(() => {
+      // A list read while it was being removed may hold it: read again before it can show
+      this.invalidate();
+      done();
     });
   }
 

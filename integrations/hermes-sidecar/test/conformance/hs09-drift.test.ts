@@ -104,10 +104,12 @@ describe('what Nerve\'s code asks of the gateway', () => {
   });
 
   it('lists in the manifest no method, tool or event Nerve no longer uses', () => {
-    // A manifest line nobody calls is noise that hides real drift; v1-out lines stay as the record of a decision
+    // A manifest line nobody calls or names is noise that hides real drift; v1-out lines stay as the
+    // record of a decision (a method a Nerve change checks for, say, before that change is in)
+    const used = (name: string) => scan.methods.has(name) || scan.methodLiterals.has(name);
     const stale = [
-      ...METHODS.filter((m) => !scan.methods.has(m.name)).map((m) => `method ${m.name}`),
-      ...TOOLS.filter((t) => !scan.tools.has(t.name)).map((t) => `tool ${t.name}`),
+      ...METHODS.filter((m) => m.owner !== 'v1-out' && !used(m.name)).map((m) => `method ${m.name}`),
+      ...TOOLS.filter((t) => t.owner !== 'v1-out' && !scan.tools.has(t.name)).map((t) => `tool ${t.name}`),
       ...EVENTS.filter((e) => e.owner !== 'v1-out' && !scan.events.has(e.name) && !['tick', 'shutdown'].includes(e.name)).map((e) => `event ${e.name}`),
     ];
     expect(stale).toEqual([]);

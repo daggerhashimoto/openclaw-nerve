@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sleep, startHarness, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
+import { sleep, startHarness, TestStateWriter, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 
 const MAIN = 'agent:hermes:main';
 
@@ -17,7 +17,6 @@ type History = {
 
 let h: Harness;
 afterEach(async () => {
-  if (h) await fs.chmod(h.stateDir, 0o700).catch(() => {});
   await h?.close();
 });
 
@@ -54,6 +53,53 @@ describe('binding a send to its own prompt', () => {
     expect(after.messages.map((m) => [m.role, m.__openclaw.runId ?? null, m.__openclaw.runTerminal ?? false])).toEqual([
       ['user', null, false], ['assistant', null, false], ['user', 'same-words', false], ['assistant', 'same-words', true],
     ]);
+  });
+});
+
+describe('the rows a send can bind', () => {
+  type Row = History['messages'][number] & { idempotencyKey?: string };
+  const marks = (read: History) => read.messages.map((m: Row) => [m.role, m.idempotencyKey ?? null, m.__openclaw.runId ?? null, m.__openclaw.runTerminal ?? false]);
+
+  it('are not capped by the sends of a main session Hermes deleted', async () => {
+    const c = await setup();
+    // Two turns in A: the second send's floor is above the first's
+    for (const word of ['one', 'two']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: word, idempotencyKey: `old-${word}` });
+      await c.waitForRunEnd(`old-${word}`);
+    }
+    h.fake.store.deleteSession(h.sidecar.ctx.state.session(MAIN)!.sessionId!);
+    // The send that makes main's new session has the floor of an empty session
+    h.fake.store.scripts.push([{ complete: 'three done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'three', idempotencyKey: 'new-three' });
+    await c.waitForRunEnd('new-three');
+    expect(textOf(c.streamEvents('new-three').find((e) => (e.payload as { state?: string }).state === 'final'))).toBe('three done');
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as History;
+    expect(marks(read)).toEqual([['user', 'new-three:user', 'new-three', false], ['assistant', null, 'new-three', true]]);
+  });
+
+  it('reach past the sends posted while a send whose POST got no answer waited to be sent again', async () => {
+    const c = await setup();
+    await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: 'warm-r' });
+    await c.waitForRunEnd('warm-r');
+    // A's POST is cut before Hermes reads it: no run, and the sidecar keeps A (with its floor) to send again
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'retry-a' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(h.sidecar.ctx.state.send('retry-a')).toMatchObject({ status: 'lost', hermesRunId: null });
+    // B and C go first, each with a floor above the last
+    for (const word of ['beta', 'gamma']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: word, idempotencyKey: `then-${word}` });
+      await c.waitForRunEnd(`then-${word}`);
+    }
+    h.fake.store.scripts.push([{ complete: 'alpha done' }]);
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'retry-a' })).toEqual({ runId: 'retry-a', status: 'started' });
+    await c.waitForRunEnd('retry-a');
+    expect(textOf(c.streamEvents('retry-a').find((e) => (e.payload as { state?: string }).state === 'final'))).toBe('alpha done');
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as History;
+    expect(marks(read).slice(-2)).toEqual([['user', 'retry-a:user', 'retry-a', false], ['assistant', null, 'retry-a', true]]);
+    expect(marks(read).filter(([role]) => role === 'user').map(([, key]) => key)).toEqual(['warm-r:user', 'then-beta:user', 'then-gamma:user', 'retry-a:user']);
   });
 });
 
@@ -101,26 +147,59 @@ describe('a queued send', () => {
   });
 
   it('is refused, and not kept, when it cannot be written', async () => {
-    const c = await setup();
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
     h.fake.store.scripts.push([{ hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'w-a' });
-    await fs.chmod(h.stateDir, 0o500);
+    writes.failNext({ match: (data) => data.includes('"w-b"') });
     await expect(c.request('chat.send', { sessionKey: MAIN, message: 'waiting', idempotencyKey: 'w-b' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(h.sidecar.ctx.state.send('w-b')).toBeNull();
-    await fs.chmod(h.stateDir, 0o700);
     expect(await c.request('chat.abort', { sessionKey: MAIN })).toEqual({ ok: true, aborted: true, runIds: ['w-a'] });
   });
 
+  it('is not posted when the run before it ends while its first write is still out, and that write fails', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
+    h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'first done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'wd-a' });
+    const sessionId = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
+    const floorReads = () => h.fake.requests.filter((r) => r.method === 'GET' && r.path === `/api/sessions/${sessionId}/messages` && r.query.limit === '1').length;
+    // The queued send's own write (the one before its ack) is held, and will fail
+    const held = writes.holdNext((data) => data.includes('"wd-b"'), { fail: true });
+    const queued = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'wd-b' });
+    await held.reached;
+    // Meanwhile the run before it ends, and the queue moves on to it: it reads its floor, then waits for its write
+    const floorsBefore = floorReads();
+    h.fake.store.openGate('first');
+    await c.waitForRunEnd('wd-a');
+    await c.waitFor(() => floorReads() > floorsBefore);
+    await sleep(30);
+    held.release();
+    await expect(queued).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await sleep(150);
+    // Its caller was told it was not taken: Hermes never gets it, and no frame says otherwise
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first']);
+    expect(h.sidecar.ctx.state.send('wd-b')).toBeNull();
+    expect(c.streamKinds('wd-b')).toEqual([]);
+    expect(h.sidecar.ctx.runs.isBusy(MAIN)).toBe(false);
+    // and it can be sent again
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'wd-b' })).toEqual({ runId: 'wd-b', status: 'started' });
+    await c.waitForRunEnd('wd-b');
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first', 'second']);
+  });
+
   it('that fails before its POST can be sent again under the same key', async () => {
-    const c = await setup();
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
     h.fake.store.scripts.push([{ hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'f-a' });
     await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' });
-    await fs.chmod(h.stateDir, 0o500);
+    // The write before its POST fails: every write that holds it as being posted
+    writes.failNext({ times: 5, match: (data) => /"f-b":\{[^}]*"status":"posting"/.test(data) });
     await c.request('chat.abort', { sessionKey: MAIN, runId: 'f-a' });
     await c.waitForRunEnd('f-b');
     expect(c.streamKinds('f-b').at(-1)).toBe('chat:error');
-    await fs.chmod(h.stateDir, 0o700);
+    writes.clear();
     expect(h.sidecar.ctx.state.send('f-b')).toBeNull();
     expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' })).toEqual({ runId: 'f-b', status: 'started' });
     await c.waitFor(() => c.streamKinds('f-b').includes('chat:final'));
@@ -181,6 +260,24 @@ describe('a direct conversation deleted in Hermes', () => {
   });
 });
 
+describe('a conversation under a hashed key, deleted in Hermes', () => {
+  it('reads as deleted in every tab, not only in the first one that noticed', async () => {
+    const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'has space' }).id, 'hi', 'hello') });
+    const listed = await c.request('sessions.list', {}) as { sessions: Array<{ key: string }> };
+    const key = listed.sessions.map((s) => s.key).find((k) => k.includes(':direct:h~'))!;
+    expect(key).toBeDefined();
+    const tail = await c.request('chat.history', { sessionKey: key, limit: 1, maxBytes: 200 }) as History & { olderCursor?: string };
+    expect(tail.messages).toHaveLength(1);
+    h.fake.store.deleteSession('has space');
+    // The first tab notices; the second reads after it; the second's cursor read too
+    for (let tab = 0; tab < 2; tab++) {
+      expect(await c.request('chat.history', { sessionKey: key, limit: 20 })).toMatchObject({ sessionId: 'hermes-deleted:has space', messages: [] });
+    }
+    expect(await c.request('chat.history', { sessionKey: key, limit: 20, cursor: tail.olderCursor })).toMatchObject({ sessionId: 'hermes-deleted:has space', messages: [], windowReset: true });
+    await expect(c.request('chat.send', { sessionKey: key, message: 'hello?', idempotencyKey: 'hashed-gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
 describe('a history read that answers after main moved to a new session', () => {
   async function mainOnA(c: GatewayClient): Promise<string> {
     await c.request('chat.send', { sessionKey: MAIN, message: 'on A', idempotencyKey: 'on-a' });
@@ -209,6 +306,59 @@ describe('a history read that answers after main moved to a new session', () => 
     expect(read.sessionId).toBe(b);
   });
 
+  it('does not bind the prompt of a send on B to a row of A with the same words', async () => {
+    const c = await setup();
+    const a = await mainOnA(c);
+    // A turn made outside the sidecar (Hermes' own app), with the words the next send will have
+    h.fake.store.seedTurn(a, 'same words', 'answered outside');
+    const held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const late = c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as Promise<History>;
+    await held.reached;
+    // A is deleted and main moves to B, where a send with the same words is posted while A's page is out
+    h.fake.store.deleteSession(a);
+    h.fake.store.scripts.push([{ gate: 'on-b' }, { complete: 'answered on B' }]);
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'same words', idempotencyKey: 'same-b' })).toEqual({ runId: 'same-b', status: 'started' });
+    const b = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
+    expect(b).not.toBe(a);
+    await sleep(30);
+    held.release();
+    const read = await late;
+    expect(read.sessionId).toBe(b);
+    expect(read.messages.filter((m) => m.role === 'user').map((m) => m.idempotencyKey ?? null)).toEqual(['same-b:user']);
+    h.fake.store.openGate('on-b');
+    await c.waitForRunEnd('same-b');
+    expect(textOf(c.streamEvents('same-b').find((e) => (e.payload as { state?: string }).state === 'final'))).toBe('answered on B');
+  });
+
+  it('answers a retryable error, not a page of a session main has left, when main moves again during the second read', async () => {
+    const c = await setup({
+      seed: (fake) => {
+        for (const id of ['moved_b', 'moved_c']) fake.store.seedTurn(fake.store.createSession({ id }).id, `on ${id}`, 'ok');
+      },
+    });
+    await mainOnA(c);
+    const state = h.sidecar.ctx.state;
+    // As a card that resets main would: map it to another Hermes session
+    const moveMainTo = (id: string) => state.putSession({ ...state.session(MAIN)!, sessionId: id, lineageRootId: id });
+    const first = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const late = c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as Promise<History>;
+    await first.reached;
+    moveMainTo('moved_b');
+    const second = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    first.release();
+    await second.reached;
+    moveMainTo('moved_c');
+    second.release();
+    await expect(late).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    // One move during a read still answers with the session main moved to
+    const once = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const next = c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as Promise<History>;
+    await once.reached;
+    moveMainTo('moved_b');
+    once.release();
+    expect((await next).sessionId).toBe('moved_b');
+  });
+
   it('does not put A back on main when its late answer is A\'s page', async () => {
     const c = await setup();
     const a = await mainOnA(c);
@@ -222,6 +372,69 @@ describe('a history read that answers after main moved to a new session', () => 
   });
 });
 
+
+describe('a key mapped while the directory waited on Hermes', () => {
+  const mapping = (key: string, sessionId: string, lastBoundRowId = 0) => ({
+    key, sessionId, lineageRootId: sessionId, hermesSessionKey: null, createdBySidecar: true, lastBoundRowId, updatedAt: Date.now(), goneSessionId: null,
+  });
+
+  it('keeps that mapping when the lookup answers late, whether Hermes found the session or not', async () => {
+    await setup({ seed: (fake) => fake.store.createSession({ id: 'plain_1' }) });
+    const { state, directory } = h.sidecar.ctx;
+    const found = 'agent:hermes:direct:plain_1';
+    let held = h.fake.holdNext('GET', '/api/sessions/:id', { mode: 'after' });
+    let lookup = directory.resolve(found);
+    await held.reached;
+    state.putSession(mapping(found, 'plain_1', 7));
+    held.release();
+    expect(await lookup).toMatchObject({ sessionId: 'plain_1', lastBoundRowId: 7, createdBySidecar: true });
+    expect(state.session(found)).toMatchObject({ lastBoundRowId: 7, createdBySidecar: true });
+    // Hermes answered "no such session" before a card made it and mapped the key: not a deleted conversation
+    const made = 'agent:hermes:direct:made_1';
+    held = h.fake.holdNext('GET', '/api/sessions/:id', { mode: 'after' });
+    lookup = directory.resolve(made);
+    await held.reached;
+    h.fake.store.createSession({ id: 'made_1' });
+    state.putSession(mapping(made, 'made_1'));
+    held.release();
+    expect(await lookup).toMatchObject({ sessionId: 'made_1', goneSessionId: null });
+  });
+
+  it('sends to the session main was mapped to while the send read its floor', async () => {
+    const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'reset_2' }) });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'floor-1' });
+    await c.waitForRunEnd('floor-1');
+    const { state } = h.sidecar.ctx;
+    const held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'floor-2' });
+    await held.reached;
+    state.putSession(mapping(MAIN, 'reset_2'));
+    held.release();
+    expect(await send).toEqual({ runId: 'floor-2', status: 'started' });
+    await c.waitForRunEnd('floor-2');
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first', 'second']);
+    expect((runPosts()[1].body as { session_id?: string }).session_id).toBe('reset_2');
+    expect(state.send('floor-2')).toMatchObject({ sessionId: 'reset_2', status: 'completed' });
+  });
+
+  it('sends to the session main was mapped to while the send made one, and removes the one it made', async () => {
+    const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'reset_1' }) });
+    const { state } = h.sidecar.ctx;
+    const held = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'hello', idempotencyKey: 'made-race' });
+    await held.reached;
+    // A card resets main meanwhile: it maps main to a session of its own
+    state.putSession(mapping(MAIN, 'reset_1'));
+    held.release();
+    expect(await send).toEqual({ runId: 'made-race', status: 'started' });
+    await c.waitForRunEnd('made-race');
+    expect(state.session(MAIN)?.sessionId).toBe('reset_1');
+    expect(runPosts().map((p) => (p.body as { session_id?: string }).session_id)).toEqual(['reset_1']);
+    const made = [...h.fake.store.sessions.keys()].filter((id) => id !== 'reset_1');
+    expect(made).toHaveLength(0);
+    expect(h.fake.requests.filter((r) => r.method === 'DELETE').map((r) => r.path)).toHaveLength(1);
+  });
+});
 
 describe('the run state chat.history reports', () => {
   it('is the state when the answer is built, not when the read began', async () => {
@@ -246,11 +459,21 @@ describe('a Hermes stream that lost events while the sidecar was away', () => {
     const c = await setup();
     h.fake.store.backlogLimit = 2;
     h.fake.store.scripts.push([
-      { delta: 'one ' }, { delta: 'two ' }, { dropStream: true }, { delta: 'lost ' }, { delta: 'three ' }, { delta: 'four' },
+      { delta: 'one ' }, { delta: 'two ' }, { gate: 'drop' }, { dropStream: true }, { delta: 'lost ' }, { delta: 'three ' }, { delta: 'four' },
       { gate: 'after-gap' }, { complete: 'one two lost three four' },
     ]);
+    const deltaCount = () => c.streamEvents('gap').filter((e) => (e.payload as { state?: string }).state === 'delta').length;
     await c.request('chat.send', { sessionKey: MAIN, message: 'count', idempotencyKey: 'gap' });
-    await c.waitFor(() => c.streamEvents('gap').filter((e) => (e.payload as { state?: string }).state === 'delta').length >= 4);
+    await c.waitFor(() => deltaCount() >= 2);
+    // The reconnect waits until Hermes has emitted the rest and its backlog no longer holds 'lost '
+    const reconnect = h.fake.holdNext('GET', '/v1/runs/:runId/events');
+    h.fake.store.openGate('drop');
+    await reconnect.reached;
+    const run = [...h.fake.store.runs.values()].find((r) => r.input === 'count')!;
+    const backlogText = () => run.backlog.map((item) => JSON.stringify(item.payload)).join('');
+    await c.waitFor(() => backlogText().includes('four') && !backlogText().includes('lost '));
+    reconnect.release();
+    await c.waitFor(() => deltaCount() >= 4);
     h.fake.store.openGate('after-gap');
     await c.waitForRunEnd('gap');
     const deltas = c.streamEvents('gap').filter((e) => (e.payload as { state?: string }).state === 'delta').map((e) => e.payload as { deltaText: string; replace?: boolean });

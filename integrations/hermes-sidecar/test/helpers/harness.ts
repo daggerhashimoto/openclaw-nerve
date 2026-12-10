@@ -13,6 +13,8 @@ import { parseConfig, type SidecarConfig } from '../../src/config.js';
 import type { RunTiming } from '../../src/core/runManager.js';
 import { silentLogger, type Logger } from '../../src/log.js';
 import { startSidecar, type RunningSidecar, type SidecarOptions } from '../../src/server.js';
+import { writeFileAtomic } from '../../src/state/atomic.js';
+import type { StateWriter } from '../../src/state/store.js';
 import { FAKE_API_KEY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 
 export const TEST_TOKEN = 'test-sidecar-token-0123456789abcdef';
@@ -46,6 +48,50 @@ export function testConfig(fake: FakeHermes, stateDir: string, env: Record<strin
   });
 }
 
+/**
+ * A state writer a test can fail or hold (`startHarness({ sidecar: { stateWriter: writes.write } })`),
+ * so a write failure does not depend on the file system or the user the tests run as.
+ */
+export class TestStateWriter {
+  private readonly rules: Array<{ match: (data: string) => boolean; fail: boolean; reached: () => void; released: Promise<void> | null }> = [];
+  /** Every write that went through, in order. */
+  readonly written: string[] = [];
+
+  readonly write: StateWriter = async (file, data) => {
+    const at = this.rules.findIndex((rule) => rule.match(data));
+    if (at >= 0) {
+      const [rule] = this.rules.splice(at, 1);
+      rule.reached();
+      if (rule.released) await rule.released;
+      if (rule.fail) throw Object.assign(new Error('EACCES: permission denied (test)'), { code: 'EACCES' });
+    }
+    await writeFileAtomic(file, data);
+    this.written.push(data);
+  };
+
+  /** Fail the next `times` writes whose content `match` accepts (every write by default). */
+  failNext(options: { times?: number; match?: (data: string) => boolean } = {}): void {
+    for (let i = 0; i < (options.times ?? 1); i++) {
+      this.rules.push({ match: options.match ?? (() => true), fail: true, reached: () => {}, released: null });
+    }
+  }
+
+  /** Hold the next write whose content `match` accepts until `release()`; then fail it or write it. */
+  holdNext(match: (data: string) => boolean, options: { fail?: boolean } = {}): { reached: Promise<void>; release(): void } {
+    let reached!: () => void;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { reached = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    this.rules.push({ match, fail: options.fail ?? false, reached, released });
+    return { reached: held, release };
+  }
+
+  /** Drop the rules not used yet. */
+  clear(): void {
+    this.rules.splice(0);
+  }
+}
+
 export interface Harness {
   fake: FakeHermes;
   sidecar: RunningSidecar;
@@ -63,8 +109,8 @@ export interface HarnessOptions {
   log?: Logger;
   env?: Record<string, string>;
   sidecar?: Partial<SidecarOptions>;
-  /** Called with the fake before the sidecar starts (seed sessions, scripts). */
-  seed?: (fake: FakeHermes) => void;
+  /** Called with the fake before the sidecar starts (seed sessions, scripts); a promise it returns is awaited. */
+  seed?: (fake: FakeHermes) => unknown;
 }
 
 export async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
@@ -81,7 +127,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   });
   let sidecar: RunningSidecar;
   try {
-    options.seed?.(fake);
+    await options.seed?.(fake);
     stateDir = await makeTempDir('state');
     sidecar = await start();
   } catch (err) {

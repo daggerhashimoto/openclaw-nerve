@@ -315,6 +315,59 @@ describe('hooks and rules a group adds from attach', () => {
     expect(page.oldestActive).toBe(5_000_000 - 199);
   });
 
+  /**
+   * The client's list made to answer as Hermes does (sessions.py:1411-1461): an activity window of
+   * `limit` rows at `offset`, `has_more` from the count of unpinned rows only, then the pinned sessions
+   * outside the window (on the first page).
+   */
+  function hermesLikeList(): void {
+    const { hermes } = h.sidecar.ctx;
+    const all = () => [...h.fake.store.sessions.values()].filter((s) => s.rotatedTo === null).sort((a, b) => b.lastActive - a.lastActive);
+    hermes.sessions.list = async (options = {}) => {
+      const limit = options.limit ?? 50;
+      const offset = options.offset ?? 0;
+      const rows = all();
+      const window = rows.slice(offset, offset + limit);
+      const unpinned = rows.filter((s) => s.extra.pinned !== true);
+      const inWindow = new Set(window.map((s) => s.id));
+      const pins = offset === 0 ? rows.filter((s) => s.extra.pinned === true && !inWindow.has(s.id)) : [];
+      const sessions = await Promise.all([...window, ...pins].map((s) => hermes.sessions.get(s.id)));
+      return { sessions, hasMore: unpinned.length > offset + limit };
+    };
+    h.sidecar.ctx.directory.invalidate();
+  }
+
+  it('backfills from the end of Hermes\' activity window, not from the end of its answer with pins appended', async () => {
+    const excluded = new Set<string>(['newer_000']);
+    const group = defineGroup({ name: 'seam-test', handlers: {}, excludeSession: (id) => excluded.has(id) });
+    await start(withGroups(group), {
+      seed: (fake) => {
+        fake.store.createSession({ id: 'pinned_old', lastActive: 1_000 }).extra.pinned = true;
+        for (let i = 0; i < 205; i++) fake.store.createSession({ id: `newer_${String(i).padStart(3, '0')}`, lastActive: 5_000_000 - i });
+      },
+    });
+    hermesLikeList();
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    const ids = page.sessions.map((s) => s.id);
+    // newer_200 is the first session past the window: the one to fill in for the excluded newer_000
+    expect(ids).toContain('newer_200');
+    expect(ids).toContain('pinned_old');
+    expect(ids.filter((id) => id.startsWith('newer_'))).toHaveLength(200);
+  });
+
+  it('does not take a full window holding a pin for a complete list', async () => {
+    await start(METHOD_GROUPS, {
+      seed: (fake) => {
+        fake.store.createSession({ id: 'pinned_recent', lastActive: 9_000_000 }).extra.pinned = true;
+        for (let i = 0; i < 200; i++) fake.store.createSession({ id: `u_${String(i).padStart(3, '0')}`, lastActive: 5_000_000 - i });
+      },
+    });
+    hermesLikeList();
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.sessions.map((s) => s.id)).toContain('u_199');
+    expect(page.truncated).toBe(true);
+  });
+
   it('lists the runs Hermes holds', async () => {
     const c = await start(METHOD_GROUPS);
     h.fake.store.scripts.push([{ hang: true }]);

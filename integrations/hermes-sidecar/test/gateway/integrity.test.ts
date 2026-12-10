@@ -157,6 +157,106 @@ describe('a resend whose send record was pruned', () => {
   });
 });
 
+describe('a send whose POST Hermes took but whose answer was lost', () => {
+  /** Main on a session, a turn in it, then a send Hermes takes whose answer is cut. */
+  async function takenButUnanswered(c: GatewayClient): Promise<string> {
+    await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: 'tb-warm' });
+    await c.waitForRunEnd('tb-warm');
+    const tip = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
+    h.fake.store.scripts.push([{ complete: 'taken reply' }]);
+    const answer = h.fake.holdNext('POST', '/v1/runs', { mode: 'after' });
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'taken', idempotencyKey: 'tb-lost' });
+    await answer.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await waitUntil(() => [...h.fake.store.runs.values()].some((r) => r.input === 'taken' && r.status === 'completed'));
+    return tip;
+  }
+
+  /** Compaction with rotation, twice, and the sidecar follows. */
+  async function rotateTwice(c: GatewayClient, root: string): Promise<void> {
+    h.fake.store.rotate(root);
+    h.fake.store.rotate(root);
+    await c.request('chat.history', { sessionKey: MAIN, limit: 5 });
+  }
+
+  it('is posted again with its first request, so Hermes replays it after a rotation', async () => {
+    const c = await setup();
+    const tip = await takenButUnanswered(c);
+    await rotateTwice(c, tip);
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'taken', idempotencyKey: 'tb-lost' })).toEqual({ runId: 'tb-lost', status: 'started' });
+    await c.waitForRunEnd('tb-lost');
+    const posts = runPosts().filter((p) => p.headers['idempotency-key'] === 'tb-lost');
+    expect(posts).toHaveLength(2);
+    expect(posts[1].body).toEqual(posts[0].body);
+    expect([...h.fake.store.runs.values()].filter((r) => r.input === 'taken')).toHaveLength(1);
+  });
+
+  it('is replayed with its first floor and request after it was pruned, so its prompt binds', async () => {
+    const c = await setup({ sidecar: { stateLimits: { maxSends: 2 } } });
+    const tip = await takenButUnanswered(c);
+    for (const key of ['tb-later-1', 'tb-later-2', 'tb-later-3']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: key, idempotencyKey: key });
+      await c.waitForRunEnd(key);
+    }
+    expect(h.sidecar.ctx.state.send('tb-lost')).toBeNull();
+    await rotateTwice(c, tip);
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'taken', idempotencyKey: 'tb-lost' })).toEqual({ runId: 'tb-lost', status: 'started' });
+    await c.waitForRunEnd('tb-lost');
+    const posts = runPosts().filter((p) => p.headers['idempotency-key'] === 'tb-lost');
+    expect(posts[1].body).toEqual(posts[0].body);
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 50 }) as History;
+    const prompt = read.messages.find((m) => m.role === 'user' && m.content[0]?.text === 'taken') as (History['messages'][number] & { idempotencyKey?: string }) | undefined;
+    expect(prompt?.idempotencyKey).toBe('tb-lost:user');
+  });
+
+  it('is refused after main\'s conversation was deleted, and a new key still starts a new one', async () => {
+    const c = await setup({ sidecar: { stateLimits: { maxSends: 2 } } });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: 'ts-warm' });
+    await c.waitForRunEnd('ts-warm');
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'ts-lost' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    for (const key of ['ts-later-1', 'ts-later-2', 'ts-later-3']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: key, idempotencyKey: key });
+      await c.waitForRunEnd(key);
+    }
+    expect(h.sidecar.ctx.state.send('ts-lost')).toBeNull();
+    // Hermes deletes main's session; a read leaves main tombstoned
+    h.fake.store.deleteSession(h.sidecar.ctx.state.session(MAIN)!.sessionId!);
+    await c.request('chat.history', { sessionKey: MAIN, limit: 5 });
+    expect(h.sidecar.ctx.state.session(MAIN)?.sessionId).toBeNull();
+    const posts = runPosts().length;
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'ts-lost' }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this message was first sent before this conversation was reset; send it again as a new message' });
+    expect(runPosts()).toHaveLength(posts);
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'fresh', idempotencyKey: 'ts-fresh' })).toEqual({ runId: 'ts-fresh', status: 'started' });
+    await c.waitForRunEnd('ts-fresh');
+  });
+});
+
+describe('a send the full run registry refuses', () => {
+  it('never reaches the state file as being posted, so a restart cannot post it', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write, stateLimits: { maxRuns: 1 } }, seed: (fake) => { fake.store.createSession({ id: 'cap_a' }); fake.store.createSession({ id: 'cap_b' }); } });
+    h.fake.store.scripts.push([{ hang: true }]);
+    // A's write before its POST is held; meanwhile B comes
+    const heldA = writes.holdNext((data) => /"cap-a":\{[^}]*"status":"posting"/.test(data));
+    const a = c.request('chat.send', { sessionKey: 'agent:hermes:direct:cap_a', message: 'a', idempotencyKey: 'cap-a' });
+    await heldA.reached;
+    const b = c.request('chat.send', { sessionKey: 'agent:hermes:direct:cap_b', message: 'b', idempotencyKey: 'cap-b' });
+    const refused = expect(b).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await sleep(50);
+    heldA.release();
+    expect(await a).toEqual({ runId: 'cap-a', status: 'started' });
+    await refused;
+    expect(writes.written.some((data) => /"cap-b":\{[^}]*"status":"posting"/.test(data))).toBe(false);
+    await c.request('chat.abort', { sessionKey: 'agent:hermes:direct:cap_a' });
+  });
+});
+
 describe('a send whose POST got no answer, pruned since', () => {
   async function lostThenPruned(): Promise<GatewayClient> {
     const c = await setup({ sidecar: { stateLimits: { maxSends: 2 } } });
@@ -563,6 +663,16 @@ describe('the removal of an unused Hermes session, unconfirmed or overtaken', ()
     await made.reached;
     const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
     h.sidecar.ctx.state.putSession(elsewhere('elsewhere_4'));
+    // Signalled once the directory has had Hermes' answer to the removal and released the session
+    // (its continuation runs in the microtasks right after the answer)
+    const sessions = h.sidecar.ctx.hermes.sessions;
+    const realDelete = sessions.delete.bind(sessions);
+    let confirmed = false;
+    sessions.delete = async (sessionId: string) => {
+      const deleted = await realDelete(sessionId);
+      setImmediate(() => { confirmed = true; });
+      return deleted;
+    };
     // A list read whose answer, built while the session still exists, is held until after its removal
     h.sidecar.ctx.directory.invalidate();
     const listHeld = h.fake.holdNext('GET', '/api/sessions', { mode: 'after' });
@@ -570,8 +680,7 @@ describe('the removal of an unused Hermes session, unconfirmed or overtaken', ()
     await listHeld.reached;
     made.release();
     await send;
-    await waitUntil(() => !h.fake.store.sessions.has(id), 3_000, 'the session removed');
-    await sleep(50);
+    await waitUntil(() => confirmed, 3_000, 'the removal confirmed and released');
     listHeld.release();
     const listed = await listing;
     expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);

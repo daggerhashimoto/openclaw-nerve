@@ -504,7 +504,8 @@ export class SessionDirectory {
   /**
    * Hermes' sessions, newest activity first (cached for a moment), up to LISTED_SESSIONS:
    * - `truncated`: Hermes holds more than were shown, or may: true whenever Hermes' first read said
-   *   it has more, even when the backfill brought the rest (two reads are two queries);
+   *   it has more or filled its window, even when the backfill brought the rest (two reads are two
+   *   queries);
    * - `oldestActive`: a read boundary, the `last_active` of the oldest unpinned session the read
    *   went through (Hermes adds pinned ones after its window); null when there is none. When
    *   `truncated` is false the list came from one query, which held every unpinned session last
@@ -525,14 +526,20 @@ export class SessionDirectory {
       const first = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
       let rows = first.sessions;
       // Each Hermes page is its own LIMIT/OFFSET query (persistence/sqlite/conversation/_store/
-      // sessions.py:1411-1412): a session can move between two of them. The backfill only adds
-      // sessions; whether the list is complete is the first read's to say
-      if (first.hasMore) {
-        const more = await this.deps.hermes.sessions.list({ limit: LIST_BACKFILL, offset: first.sessions.length });
+      // sessions.py:1411-1412): a session can move between two of them. Hermes' window is the first
+      // LISTED_SESSIONS rows by activity, pinned ones included, with the pinned sessions outside it
+      // appended after (sessions.py:1436-1461), and its has_more counts unpinned rows only: a full
+      // window can hold more than it says. So the backfill reads on from the window's end (not from
+      // the end of an answer with pins appended) whenever the answer fills the window, and a list
+      // made from two reads is never complete
+      let backfilled = false;
+      if (first.hasMore || first.sessions.length >= LISTED_SESSIONS) {
+        const more = await this.deps.hermes.sessions.list({ limit: LIST_BACKFILL, offset: LISTED_SESSIONS });
         const seen = new Set(rows.map((s) => s.id));
         rows = [...rows, ...more.sessions.filter((s) => !seen.has(s.id))];
+        backfilled = true;
       }
-      const page = { rows, hasMore: first.hasMore };
+      const page = { rows, hasMore: first.hasMore || backfilled };
       // A list read that began before a change is not kept: the next read asks again
       if (generation === this.listGeneration) this.listCache = { at: Date.now(), page };
       return page;

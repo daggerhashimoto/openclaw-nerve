@@ -448,6 +448,27 @@ describe('a key mapped while the directory waited on Hermes', () => {
     expect(state.send('floor-2')).toMatchObject({ sessionId: 'reset_2', status: 'completed' });
   });
 
+  it('refuses the send, retryable, when main keeps moving through every try', async () => {
+    const ids = ['hop_1', 'hop_2', 'hop_3', 'hop_4'];
+    const c = await setup({ seed: (fake) => { for (const id of ids) fake.store.createSession({ id }); } });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'hop-0' });
+    await c.waitForRunEnd('hop-0');
+    const { state } = h.sidecar.ctx;
+    let held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'hop-1' });
+    // Main moves while each try reads its floor
+    for (const [i, id] of ids.entries()) {
+      await held.reached;
+      state.putSession(mapping(MAIN, id));
+      const current = held;
+      if (i < ids.length - 1) held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+      current.release();
+    }
+    await expect(send).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first']);
+    expect(state.send('hop-1')).toBeNull();
+  });
+
   it('sends to the session main was mapped to while the send made one, and removes the one it made', async () => {
     const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'reset_1' }) });
     const { state } = h.sidecar.ctx;

@@ -381,7 +381,9 @@ export class RunManager {
         // there instead, with that session's floor. A send posted before stays where Hermes may hold it.
         const now = this.deps.state.session(record.sessionKey);
         const moved = now?.sessionId && now.sessionId !== session.sessionId && now.lineageRootId !== session.lineageRootId;
-        if (moved && !postedBefore && attempt < 3) {
+        if (moved && !postedBefore) {
+          // A key that keeps moving: never post to a session it has left
+          if (attempt >= 3) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the conversation kept moving to another Hermes session; send it again', { retryable: true });
           floor = null;
           continue;
         }

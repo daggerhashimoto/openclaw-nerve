@@ -58,7 +58,14 @@ export function openFrameLog(file: string, secrets: readonly string[], maxBytes 
   return {
     write(dir, connId, frame) {
       if (full || closed) return;
-      const line = `${JSON.stringify({ t: new Date().toISOString(), dir, conn: connId, frame: redactFrame(frame, secrets) })}\n`;
+      // Never throws: whether a frame is logged never decides whether it is answered
+      let line: string;
+      try {
+        line = `${JSON.stringify({ t: new Date().toISOString(), dir, conn: connId, frame: redactFrame(frame, secrets) })}\n`;
+      } catch (err) {
+        const name = err instanceof Error ? err.name : 'error';
+        line = `${JSON.stringify({ t: new Date().toISOString(), dir, conn: connId, note: `frame could not be logged (${name})` })}\n`;
+      }
       const size = Buffer.byteLength(line);
       if (written + size > frameLimit) {
         full = true;

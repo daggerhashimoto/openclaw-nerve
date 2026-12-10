@@ -93,6 +93,25 @@ describe('recordRunRows', () => {
     expect(state.send('a')).toMatchObject({ userRowId: 10, lastRowId: 12, terminalRowId: 12 });
   });
 
+  it('binds no prompt it cannot tell apart from another send\'s, from a read that does not reach their floors', () => {
+    // A's first POST got no answer, so A keeps its floor (0); B came later with the same words and
+    // stayed unbound (its reads failed); A, sent again, is reserved after B
+    send('b', 'alpha', { createdAt: 2, floorRowId: 2, status: 'completed' });
+    const a = send('a', 'alpha', { createdAt: 3, floorRowId: 0, status: 'completed', postAttempted: true });
+    const all = [row(1, 'user', 'warm'), row(2, 'assistant', 'warm reply'), row(3, 'user', 'alpha'), row(4, 'assistant', 'reply for b')];
+    for (let id = 5; id < 110; id++) all.push(row(id, 'session_meta'));
+    all.push(row(110, 'user', 'alpha'), row(111, 'assistant', 'reply for a'));
+    // The read after A's run holds the newest 100 rows only: B's prompt is not in it
+    const tail = all.slice(-100);
+    expect(recordRunRows(state, a, tail, { complete: false })).toBeNull();
+    expect(state.send('a')?.userRowId).toBeNull();
+    expect(state.send('b')?.userRowId).toBeNull();
+    // A read that reaches the start binds each to its own
+    bindPrompts(state, KEY, all, { complete: true });
+    expect(state.send('b')?.userRowId).toBe(3);
+    expect(state.send('a')?.userRowId).toBe(110);
+  });
+
   it('falls back to the first new user row when the text does not match (Hermes rewrote it)', () => {
     const record = send('k', 'what was sent', { status: 'completed', floorRowId: 9 });
     // The read reaches back to the floor (row 9), so the first prompt after it is this send's

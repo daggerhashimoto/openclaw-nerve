@@ -400,13 +400,18 @@ export class SidecarState {
     return [...this.runs.values()];
   }
 
+  /**
+   * Store a run. A run record is never dropped to make room: it is how a restart finds a run Hermes
+   * still holds. The run manager refuses a new run before its POST when `hasRoomForRun` is false.
+   */
   putRun(record: RunRecord): void {
     this.runs.set(record.runId, { ...record });
-    if (this.runs.size > this.limits.maxRuns) {
-      const oldest = [...this.runs.values()].sort((a, b) => a.startedAt - b.startedAt)[0];
-      if (oldest) this.runs.delete(oldest.runId);
-    }
     this.changed();
+  }
+
+  /** Whether the registry holds fewer than `maxRuns` runs: room for one more. */
+  hasRoomForRun(): boolean {
+    return this.runs.size < this.limits.maxRuns;
   }
 
   deleteRun(runId: string): void {

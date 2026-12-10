@@ -222,6 +222,29 @@ describe('hooks and rules a group adds from attach', () => {
     expect(listed).toContain('agent:hermes:direct:seam-test-throwaway-1');
   });
 
+  it('applies a group\'s exclusion to a list read from the cache too', async () => {
+    const throwaway = new Set<string>();
+    const group = defineGroup({ name: 'seam-test', handlers: {}, excludeSession: (id) => throwaway.has(id) });
+    await start(withGroups(group), { seed: (fake) => { fake.store.createSession({ id: 'made_then_hidden' }); } });
+    const { directory } = h.sidecar.ctx;
+    expect((await directory.listHermes()).map((s) => s.id)).toContain('made_then_hidden');
+    // Excluded after the list was read and cached: the next read, from the cache, leaves it out
+    throwaway.add('made_then_hidden');
+    expect((await directory.listHermes()).map((s) => s.id)).not.toContain('made_then_hidden');
+    throwaway.delete('made_then_hidden');
+    expect((await directory.listHermes()).map((s) => s.id)).toContain('made_then_hidden');
+  });
+
+  it('says whether Hermes cut the session list short', async () => {
+    await start(METHOD_GROUPS, { seed: (fake) => { for (let i = 0; i < 205; i++) fake.store.createSession({ id: `many_${i}` }); } });
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.truncated).toBe(true);
+    expect(page.sessions).toHaveLength(200);
+    await h.close();
+    await start(METHOD_GROUPS, { seed: (fake) => { fake.store.createSession({ id: 'few_1' }); } });
+    expect(await h.sidecar.ctx.directory.listHermesPage()).toMatchObject({ truncated: false, sessions: [expect.objectContaining({ id: 'few_1' })] });
+  });
+
   it('lists the runs Hermes holds', async () => {
     const c = await start(METHOD_GROUPS);
     h.fake.store.scripts.push([{ hang: true }]);

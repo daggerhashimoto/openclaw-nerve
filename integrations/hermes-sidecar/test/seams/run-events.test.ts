@@ -164,6 +164,20 @@ describe('the end of a run, for run listeners', () => {
     expect(endsOf(seen, 'q-failed')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', error: 'the message could not be saved; try again', replayed: false, synthesized: true })]);
   });
 
+  it('is run.failed for such a send even when the send map prunes it at once', async () => {
+    const writes = new TestStateWriter();
+    const { c, seen } = await setup({ sidecar: { stateWriter: writes.write, stateLimits: { maxSends: 1 } } });
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'p-first' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'p-failed' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'after', idempotencyKey: 'p-after' });
+    writes.failNext({ times: 5, match: (data) => /"p-failed":\{[^}]*"status":"posting"/.test(data) });
+    await c.request('chat.abort', { sessionKey: MAIN, runId: 'p-first' });
+    await settled(c, 'p-failed');
+    expect(endsOf(seen, 'p-failed')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', synthesized: true })]);
+    await c.request('chat.abort', { sessionKey: MAIN });
+  });
+
   it('reaches every listener and settles the run when a listener throws', async () => {
     const { c, seen } = await setup({ throwFirst: true });
     h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { delay: 60 }, { complete: 'from status' }]);

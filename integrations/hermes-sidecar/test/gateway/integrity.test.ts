@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { decodeCursor } from '../../src/mapping/paging.js';
 import { sleep, startHarness, TestStateWriter, waitUntil, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 
 const MAIN = 'agent:hermes:main';
@@ -256,6 +257,29 @@ describe('a queued send', () => {
     expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['long']);
   });
 
+  it('that is aborted while its first write is still out is never posted', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
+    h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'first done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'ab-a' });
+    const held = writes.holdNext((data) => data.includes('"ab-b"'));
+    const queued = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'ab-b' });
+    await held.reached;
+    // The run before it ends while B's write is out, then B is stopped
+    h.fake.store.openGate('first');
+    await c.waitForRunEnd('ab-a');
+    await sleep(50);
+    expect(await c.request('chat.abort', { sessionKey: MAIN, runId: 'ab-b' })).toEqual({ ok: true, aborted: true, runIds: ['ab-b'] });
+    held.release();
+    expect(await queued).toEqual({ runId: 'ab-b', status: 'started' });
+    await c.waitForRunEnd('ab-b');
+    await sleep(100);
+    expect(c.streamKinds('ab-b').at(-1)).toBe('chat:aborted');
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first']);
+    expect(h.sidecar.ctx.state.send('ab-b')).toMatchObject({ status: 'cancelled' });
+    expect(h.sidecar.ctx.runs.isBusy(MAIN)).toBe(false);
+  });
+
   it('answers a duplicate only once the first is on disk, and with the first one\'s refusal when it is not', async () => {
     const writes = new TestStateWriter();
     const c = await setup({ sidecar: { stateWriter: writes.write } });
@@ -283,6 +307,23 @@ describe('a queued send', () => {
     expect(await first2).toEqual({ runId: 'dup-c', status: 'started' });
     expect(await duplicate2).toEqual({ runId: 'dup-c', status: 'in_flight' });
     await c.request('chat.abort', { sessionKey: MAIN });
+  });
+});
+
+describe('the run registry, full', () => {
+  it('refuses a new run, retryable, before its POST, and keeps every run it holds', async () => {
+    const c = await setup({ sidecar: { stateLimits: { maxRuns: 1 } }, seed: (fake) => fake.store.createSession({ id: 'second_conv' }) });
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'full-a' });
+    const err = await c.request('chat.send', { sessionKey: 'agent:hermes:direct:second_conv', message: 'another', idempotencyKey: 'full-b' }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'UNAVAILABLE' });
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['long']);
+    expect(h.sidecar.ctx.state.allRuns().map((r) => r.runId)).toEqual(['full-a']);
+    expect(h.sidecar.ctx.state.send('full-b')).toBeNull();
+    await c.request('chat.abort', { sessionKey: MAIN });
+    await c.waitForRunEnd('full-a');
+    expect(await c.request('chat.send', { sessionKey: 'agent:hermes:direct:second_conv', message: 'another', idempotencyKey: 'full-b' })).toEqual({ runId: 'full-b', status: 'started' });
+    await c.waitForRunEnd('full-b');
   });
 });
 
@@ -344,6 +385,55 @@ describe('the Hermes session a send makes for main', () => {
     expect(holders).toEqual([MAIN]);
     const after = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
     expect(after.sessions.filter((s) => s.sessionId === id).map((s) => s.key)).toEqual([MAIN]);
+  });
+});
+
+describe('a Hermes session made for main that something else took first', () => {
+  const mapping = (key: string, sessionId: string) => ({
+    key, sessionId, lineageRootId: sessionId, hermesSessionKey: null, createdBySidecar: true, lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId: null,
+  });
+
+  it('is not deleted when another key used it meanwhile', async () => {
+    const c = await setup();
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'taken-main' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    // Its plain direct key is read, then a turn goes in it under that key
+    const direct = `agent:hermes:direct:${id}`;
+    await c.request('chat.history', { sessionKey: direct, limit: 5 });
+    await c.request('chat.send', { sessionKey: direct, message: 'mine now', idempotencyKey: 'taken-direct' });
+    await c.waitForRunEnd('taken-direct');
+    made.release();
+    await expect(send).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await sleep(50);
+    expect(h.fake.requests.filter((r) => r.method === 'DELETE' && r.path === `/api/sessions/${id}`)).toEqual([]);
+    expect(h.fake.store.sessions.has(id)).toBe(true);
+    expect(h.sidecar.ctx.state.session(direct)?.sessionId).toBe(id);
+  });
+
+  it('stays out of the list until Hermes has removed it, when main was mapped elsewhere meanwhile', async () => {
+    const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'elsewhere' }) });
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'unused-main' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    // A list read now caches Hermes' rows, the new session among them
+    await c.request('sessions.list', {});
+    h.sidecar.ctx.state.putSession(mapping(MAIN, 'elsewhere'));
+    const removing = h.fake.holdNext('DELETE', '/api/sessions/:id');
+    made.release();
+    expect(await send).toEqual({ runId: 'unused-main', status: 'started' });
+    await removing.reached;
+    const listed = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
+    expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    removing.release();
+    await c.waitForRunEnd('unused-main');
+    const after = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
+    expect(after.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    expect(h.sidecar.ctx.state.allSessions().filter((e) => e.sessionId === id)).toEqual([]);
   });
 });
 
@@ -454,12 +544,53 @@ describe('a history cursor that ends at a Hermes page edge', () => {
     expect(older[0]).toBe('old q0');
   });
 
+  it('still leads to the rows before it when the conversation grew since (no windowReset for an append)', async () => {
+    const c = await setup({
+      seed: (fake) => {
+        // 501 visible rows and no hidden ones: the tail read fills its 500 entries at a Hermes page's end
+        fake.store.createSession({ id: 'grows' });
+        fake.store.appendRow('grows', { role: 'user', content: 'the very first' });
+        for (let i = 0; i < 250; i++) {
+          fake.store.appendRow('grows', { role: 'user', content: `q${i}` });
+          fake.store.appendRow('grows', { role: 'assistant', content: `a${i}`, finish_reason: 'stop' });
+        }
+      },
+    });
+    const key = 'agent:hermes:direct:grows';
+    const tail = await c.request('chat.history', { sessionKey: key, limit: 500, maxBytes: 16 * 1024 * 1024 }) as Page;
+    expect(tail.messages).toHaveLength(500);
+    expect(tail.olderCursor).toBeDefined();
+    expect(decodeCursor(tail.olderCursor!)?.hc).toBeNull();
+    // A turn lands at the tail before the reader asks for the page before
+    h.fake.store.seedTurn('grows', 'new q', 'new a');
+    const older = await c.request('chat.history', { sessionKey: key, limit: 500, maxBytes: 16 * 1024 * 1024, cursor: tail.olderCursor }) as Page;
+    expect(older.windowReset).toBeUndefined();
+    expect(older.messages.map((m) => m.content[0]?.text)).toEqual(['the very first']);
+    expect(older.olderCursor).toBeUndefined();
+  });
+
   it('is checked against the conversation: after an in-place compaction it answers a fresh tail with windowReset', async () => {
     const { c, tail } = await edgeCursor();
     h.fake.store.compactInPlace('edge');
     const after = await c.request('chat.history', { sessionKey: KEY, limit: 10, cursor: tail.olderCursor }) as Page;
     expect(after.windowReset).toBe(true);
     expect(after.messages.length).toBeGreaterThan(0);
+  });
+});
+
+describe('a plain-id conversation whose deletion a send found first', () => {
+  it('reads as deleted without asking Hermes again on every read', async () => {
+    const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'sent_gone' }).id, 'hi', 'hello') });
+    const key = 'agent:hermes:direct:sent_gone';
+    await c.request('chat.history', { sessionKey: key, limit: 5 });
+    h.fake.store.deleteSession('sent_gone');
+    await expect(c.request('chat.send', { sessionKey: key, message: 'still there?', idempotencyKey: 'sent-gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const lookups = () => h.fake.requests.filter((r) => r.method === 'GET' && r.path === '/api/sessions/sent_gone').length;
+    const before = lookups();
+    for (let read = 0; read < 3; read++) {
+      expect(await c.request('chat.history', { sessionKey: key, limit: 5 })).toMatchObject({ sessionId: 'hermes-deleted:sent_gone', messages: [] });
+    }
+    expect(lookups()).toBe(before);
   });
 });
 

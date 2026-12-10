@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { createLogger } from '../../src/log.js';
+import { hardening } from '../../src/protocol/hardening.js';
 import { FAKE_API_KEY } from '../fake-hermes/index.js';
 import { GatewayClient, RpcError, startHarness, TEST_TOKEN, type Harness } from '../helpers/harness.js';
 import { makeDevice, signDevice, type TestDevice } from '../unit/hardening-signer.js';
@@ -68,18 +69,9 @@ function httpRequest(port: number, options: { method?: string; path: string; hea
 
 const BROWSER = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'websocket', 'Sec-Fetch-Dest': 'websocket' };
 
-/** Open a socket with this Origin, send connect with a wrong token, and wait for the close. */
-function wrongTokenFrom(url: string, origin: string): Promise<void> {
-  return new Promise((resolve) => {
-    const ws = new WebSocket(url, { headers: { Origin: origin } });
-    ws.on('message', (data) => {
-      const frame = JSON.parse(String(data)) as { event?: string };
-      if (frame.event !== 'connect.challenge') return;
-      ws.send(JSON.stringify({ type: 'req', id: 'c', method: 'connect', params: { minProtocol: 4, maxProtocol: 4, client: CLIENT, role: 'operator', auth: { token: 'wrong-token-0123456789' } } }));
-    });
-    ws.on('close', () => resolve());
-    ws.on('error', () => resolve());
-  });
+/** What the endpoint and /tools/invoke tell the hardening of a wrong or missing token, from loopback. */
+function authFailed(harness: Harness, origin: string | null): void {
+  hardening.authFailed!({ remoteAddress: '127.0.0.1', origin }, harness.sidecar.ctx);
 }
 
 describe('device blocks', () => {
@@ -156,15 +148,10 @@ describe('device blocks', () => {
 });
 
 describe('limits', () => {
-  it('locks a client out after failed connects, without locking out another origin', async () => {
+  it('locks a client out after authentication failures, without locking out another origin', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
-    for (let i = 0; i < 3; i++) {
-      const c = await rawClient();
-      await expect(c.connect('wrong-token-0123456789')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
-      await c.waitForClose();
-    }
-    // The last socket's close is counted once the server sees it
-    await expect.poll(() => upgradeStatus(h.sidecar.url), { timeout: 2_000 }).toBe(429);
+    for (let i = 0; i < 3; i++) authFailed(h, null);
+    expect(await upgradeStatus(h.sidecar.url)).toBe(429);
     expect((await httpRequest(h.sidecar.port, { path: '/health' })).status).toBe(429);
     // Nerve's server sends its page's origin: another key, not locked out
     expect(await upgradeStatus(h.sidecar.url, { Origin: 'https://nerve.example' })).toBe(101);
@@ -176,11 +163,41 @@ describe('limits', () => {
     const known = await h.client();
     known.close();
     // Ten failures from ten Origins reach the peer's limit (10 x the per-client one)
-    for (let i = 0; i < 10; i++) {
-      await wrongTokenFrom(h.sidecar.url, `https://guess-${i}.example`);
-    }
-    await expect.poll(() => upgradeStatus(h.sidecar.url, { Origin: 'https://guess-new.example' }), { timeout: 2_000 }).toBe(429);
+    for (let i = 0; i < 10; i++) authFailed(h, `https://guess-${i}.example`);
+    expect(await upgradeStatus(h.sidecar.url, { Origin: 'https://guess-new.example' })).toBe(429);
     await expect(h.client()).resolves.toBeDefined();
+  });
+
+  it('locks nobody out for a hundred reloads, or a hundred device refusals each followed by a token-only connect', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
+    const device = makeDevice();
+    for (let i = 0; i < 100; i++) {
+      // A reload: the socket goes before, or right after, its connect
+      const tab = await rawClient();
+      if (i % 2 === 1) tab.send({ type: 'req', id: 'c', method: 'connect', params: signedConnect(null, '') });
+      tab.ws!.terminate();
+      // Nerve's proxy with a block the sidecar refuses (here: signed for another nonce), then again on the token alone
+      const signed = await rawClient();
+      await expect(signed.request('connect', signedConnect(device, 'another-nonce'))).rejects.toMatchObject({ message: 'device signature invalid' });
+      await signed.waitForClose();
+      const plain = await rawClient();
+      await plain.request('connect', signedConnect(null, ''));
+      plain.close();
+      await plain.waitForClose();
+    }
+    expect(await upgradeStatus(h.sidecar.url)).toBe(101);
+    await expect(h.client()).resolves.toBeDefined();
+  });
+
+  it('counts a device the allow-list refuses as an authentication failure', async () => {
+    const listed = makeDevice();
+    h = await startHarness({ env: { HERMES_SIDECAR_ALLOWED_DEVICES: listed.id, HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
+    for (let i = 0; i < 3; i++) {
+      const c = await rawClient();
+      await expect(c.request('connect', signedConnect(makeDevice(), c.nonce!))).rejects.toMatchObject({ code: 'FORBIDDEN', message: 'device not allowed' });
+      await c.waitForClose();
+    }
+    expect(await upgradeStatus(h.sidecar.url)).toBe(429);
   });
 
   it('answers a request flood with a rate-limit error and keeps the connection', async () => {

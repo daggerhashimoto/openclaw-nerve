@@ -1,9 +1,14 @@
 /**
- * Counting at the sidecar's doors (HS-10): failed handshakes per client, with a lockout, the
+ * Counting at the sidecar's doors (HS-10): authentication failures per client, with a lockout, the
  * handshakes a client has open, and token buckets for request rates.
  *
  * Nothing here starts a timer: entries expire when they are next looked at, and the tables are
- * bounded. `hardening.ts` counts failures at two levels:
+ * bounded. Only real authentication failures count toward a lockout: a wrong or missing token, a
+ * device the allow-list refuses (`hardening.ts` says which). A socket that closes before its connect
+ * got through (a reload, a tab closed mid-handshake, a timeout) only frees its handshake slot, and a
+ * success clears its client's count.
+ *
+ * Failures are counted at two levels:
  *
  * - a *key*, what one client is counted under: its peer and the Origin it sent. A web page in the
  *   operator's browser that guesses tokens locks out only its own origin, never Nerve's;
@@ -15,9 +20,9 @@
  */
 
 export interface AuthThrottleOptions {
-  /** Failed handshakes of one key within `windowMs` that lock the key out. */
+  /** Authentication failures of one key within `windowMs` that lock the key out. */
   maxFailures: number;
-  /** Failed handshakes of a group's unproven keys within `windowMs` that lock those keys out. */
+  /** Authentication failures of a group's unproven keys within `windowMs` that lock those keys out. */
   maxGroupFailures: number;
   windowMs: number;
   /** The first lockout; each further one of the same key or group doubles, up to 8 times as long. */
@@ -32,7 +37,6 @@ export interface AuthThrottleOptions {
 /** One admitted socket that has not finished its handshake. */
 export interface Attempt {
   readonly key: string;
-  readonly group: string;
   settled: boolean;
 }
 
@@ -61,17 +65,14 @@ export interface FailureOutcome {
   groupLockedForMs: number | null;
 }
 
-const NO_OUTCOME: FailureOutcome = { lockedForMs: null, groupLockedForMs: null };
-
 /**
- * Failed-handshake accounting. A socket is admitted with `begin`; a connect that passes every check
- * calls `succeed`; the socket's close calls `settle`, and a socket that closes without having
- * succeeded is a failure: a wrong token, a refused device, a timeout, junk.
+ * Authentication accounting. A socket is admitted with `begin` and gives its handshake slot back with
+ * `settle` when it closes; a connect that passes every check calls `succeed`; an authentication
+ * failure, on the socket or over HTTP, calls `fail`.
  *
- * `succeed` cannot tell which of a key's open sockets it was told about, so it settles the oldest.
- * The count stays exact: every success settles one socket, every socket settles once. Only when a
- * client that has the token and one that does not share a key can a failure be counted when a later
- * socket closes rather than when its own did.
+ * `succeed` cannot tell which of a key's open sockets it was told about, so it frees the oldest
+ * slot. Every socket frees one slot exactly once, so the count of open handshakes is right in
+ * number; which socket holds a slot can be off while a key has several open.
  */
 export class AuthThrottle {
   private readonly options: Required<AuthThrottleOptions>;
@@ -101,22 +102,27 @@ export class AuthThrottle {
   /** Admit a new socket for `key` of `group`, or say why not. */
   begin(key: string, group: string): AdmitAttempt {
     const now = this.options.now();
-    let state = this.keys.get(key);
-    if (state && state.lockedUntil > now) return { ok: false, reason: 'locked', retryAfterMs: state.lockedUntil - now };
-    const shared = this.groups.get(group);
-    if (!state?.proven && shared && shared.lockedUntil > now) return { ok: false, reason: 'group-locked', retryAfterMs: shared.lockedUntil - now };
-    if (state && state.pending.size >= this.options.maxPendingPerKey) return { ok: false, reason: 'pending', retryAfterMs: 1_000 };
-    if (!state) {
-      if (this.keys.size >= this.options.maxKeys && !this.evict(now)) return { ok: false, reason: 'busy', retryAfterMs: 1_000 };
-      state = { failures: [], lockedUntil: 0, trips: 0, pending: new Set(), proven: false };
-      this.keys.set(key, state);
+    const locked = this.lockedFor(key, group);
+    if (locked > 0) {
+      const own = (this.keys.get(key)?.lockedUntil ?? 0) > now;
+      return { ok: false, reason: own ? 'locked' : 'group-locked', retryAfterMs: locked };
     }
-    const attempt: Attempt = { key, group, settled: false };
+    const state = this.keys.get(key) ?? this.create(key, now);
+    if (!state) return { ok: false, reason: 'busy', retryAfterMs: 1_000 };
+    if (state.pending.size >= this.options.maxPendingPerKey) return { ok: false, reason: 'pending', retryAfterMs: 1_000 };
+    const attempt: Attempt = { key, settled: false };
     state.pending.add(attempt);
     return { ok: true, attempt };
   }
 
-  /** A connect from `key` passed every check: the oldest open handshake of the key is settled. */
+  /** A socket closed: its handshake slot is free again. Never a failure by itself. */
+  settle(attempt: Attempt): void {
+    if (attempt.settled) return;
+    attempt.settled = true;
+    this.keys.get(attempt.key)?.pending.delete(attempt);
+  }
+
+  /** A connect from `key` passed every check: a slot is freed and the key's count is cleared. */
   succeed(key: string): void {
     const state = this.keys.get(key);
     if (!state) return;
@@ -125,32 +131,37 @@ export class AuthThrottle {
       state.pending.delete(attempt);
       break;
     }
-    // A client that gets in has shown the token: further lockouts of the key start short again,
-    // and its group's lockout no longer holds it
+    // A client that gets in has shown the token: its count starts over, further lockouts of it start
+    // short again, and its group's lockout no longer holds it
+    state.failures = [];
     state.trips = 0;
     state.proven = true;
   }
 
-  /** A socket closed. Unless a success settled it, that is a failed handshake of its key (and group). */
-  settle(attempt: Attempt): FailureOutcome {
-    if (attempt.settled) return NO_OUTCOME;
-    attempt.settled = true;
-    const state = this.keys.get(attempt.key);
-    if (!state) return NO_OUTCOME;
-    state.pending.delete(attempt);
-    const lockedForMs = this.fail(state, this.options.maxFailures);
-    if (state.proven) return { lockedForMs, groupLockedForMs: null };
-    let group = this.groups.get(attempt.group);
-    if (!group) {
-      if (this.groups.size >= this.options.maxKeys) this.evictGroups();
-      group = { failures: [], lockedUntil: 0, trips: 0 };
-      this.groups.set(attempt.group, group);
+  /** A real authentication failure of `key` (and, while the key has never got in, of `group`). */
+  fail(key: string, group: string): FailureOutcome {
+    const now = this.options.now();
+    const state = this.keys.get(key) ?? this.create(key, now);
+    // A full table that cannot make room still counts the failure for the group
+    const lockedForMs = state ? this.count(state, this.options.maxFailures, now) : null;
+    if (state?.proven) return { lockedForMs, groupLockedForMs: null };
+    let shared = this.groups.get(group);
+    if (!shared) {
+      if (this.groups.size >= this.options.maxKeys) this.evictGroups(now);
+      shared = { failures: [], lockedUntil: 0, trips: 0 };
+      this.groups.set(group, shared);
     }
-    return { lockedForMs, groupLockedForMs: this.fail(group, this.options.maxGroupFailures) };
+    return { lockedForMs, groupLockedForMs: this.count(shared, this.options.maxGroupFailures, now) };
   }
 
-  private fail(counter: Counter, limit: number): number | null {
-    const now = this.options.now();
+  private create(key: string, now: number): KeyState | null {
+    if (this.keys.size >= this.options.maxKeys && !this.evict(now)) return null;
+    const state: KeyState = { failures: [], lockedUntil: 0, trips: 0, pending: new Set(), proven: false };
+    this.keys.set(key, state);
+    return state;
+  }
+
+  private count(counter: Counter, limit: number, now: number): number | null {
     const since = now - this.options.windowMs;
     counter.failures = counter.failures.filter((at) => at > since);
     counter.failures.push(now);
@@ -179,8 +190,7 @@ export class AuthThrottle {
   }
 
   /** Drop idle groups; a group table that stays full forgets its oldest entry (it holds no socket). */
-  private evictGroups(): void {
-    const now = this.options.now();
+  private evictGroups(now: number): void {
     for (const [group, counter] of this.groups) if (this.idle(counter, now)) this.groups.delete(group);
     if (this.groups.size >= this.options.maxKeys) {
       const oldest = this.groups.keys().next();

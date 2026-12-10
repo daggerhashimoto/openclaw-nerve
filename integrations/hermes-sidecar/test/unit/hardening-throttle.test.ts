@@ -1,5 +1,5 @@
 /**
- * HS-10: failed-handshake lockout and token buckets (src/protocol/throttle.ts), on a fake clock.
+ * HS-10: authentication lockout, handshake slots and token buckets (src/protocol/throttle.ts), on a fake clock.
  */
 import { describe, expect, it } from 'vitest';
 import { AuthThrottle, KeyedBuckets, TokenBucket, type Attempt } from '../../src/protocol/throttle.js';
@@ -20,52 +20,49 @@ function begin(t: AuthThrottle, key: string, group = 'peer'): Attempt {
 }
 
 describe('AuthThrottle', () => {
-  it('locks a key out after too many failed handshakes in the window, then lets it in again', () => {
+  it('locks a key out after too many authentication failures in the window, then lets it in again', () => {
     const c = clock();
     const t = throttle(c);
-    expect(t.settle(begin(t, 'a')).lockedForMs).toBeNull();
-    expect(t.settle(begin(t, 'a')).lockedForMs).toBeNull();
-    expect(t.settle(begin(t, 'a')).lockedForMs).toBe(10_000);
+    expect(t.fail('a', 'peer').lockedForMs).toBeNull();
+    expect(t.fail('a', 'peer').lockedForMs).toBeNull();
+    expect(t.fail('a', 'peer')).toEqual({ lockedForMs: 10_000, groupLockedForMs: null });
     expect(t.begin('a', 'peer')).toMatchObject({ ok: false, reason: 'locked', retryAfterMs: 10_000 });
     expect(t.lockedFor('a')).toBe(10_000);
-    expect(t.settle(begin(t, 'b'))).toEqual({ lockedForMs: null, groupLockedForMs: null });
     // Another key is not affected
-    expect(t.begin('c', 'peer').ok).toBe(true);
+    expect(t.begin('b', 'peer').ok).toBe(true);
     c.advance(10_000);
     expect(t.begin('a', 'peer').ok).toBe(true);
+  });
+
+  it('never counts a socket that closes before its connect got through (reloads, timeouts)', () => {
+    const c = clock();
+    const t = throttle(c);
+    for (let i = 0; i < 100; i++) t.settle(begin(t, 'tab'));
+    expect(t.lockedFor('tab', 'peer')).toBe(0);
+    expect(t.begin('tab', 'peer').ok).toBe(true);
   });
 
   it('forgets failures older than the window', () => {
     const c = clock();
     const t = throttle(c);
-    t.settle(begin(t, 'a'));
-    t.settle(begin(t, 'a'));
+    t.fail('a', 'peer');
+    t.fail('a', 'peer');
     c.advance(60_001);
-    expect(t.settle(begin(t, 'a')).lockedForMs).toBeNull();
+    expect(t.fail('a', 'peer').lockedForMs).toBeNull();
   });
 
-  it('does not count a handshake that succeeded, and settles each socket once', () => {
+  it('clears a key\'s count when it gets in', () => {
     const c = clock();
     const t = throttle(c);
     for (let i = 0; i < 10; i++) {
+      t.fail('nerve', 'peer');
+      t.fail('nerve', 'peer');
       const attempt = begin(t, 'nerve');
       t.succeed('nerve');
-      expect(t.settle(attempt).lockedForMs).toBeNull();
-      expect(t.settle(attempt).lockedForMs).toBeNull();
+      t.settle(attempt);
     }
-    expect(t.lockedFor('nerve')).toBe(0);
-  });
-
-  it('keeps the count exact when a success and failures share a key', () => {
-    const c = clock();
-    const t = throttle(c, { maxFailures: 2 });
-    const failing = begin(t, 'k');
-    const good = begin(t, 'k');
-    t.succeed('k'); // settles the oldest open one: `failing`
-    expect(t.settle(failing).lockedForMs).toBeNull();
-    // The one that really failed is counted when the other socket closes
-    expect(t.settle(good).lockedForMs).toBeNull();
-    expect(t.settle(begin(t, 'k')).lockedForMs).toBe(10_000);
+    expect(t.lockedFor('nerve', 'peer')).toBe(0);
+    expect(t.fail('nerve', 'peer').lockedForMs).toBeNull();
   });
 
   it('doubles a repeated lockout up to eight times, and starts short again after a success', () => {
@@ -73,14 +70,14 @@ describe('AuthThrottle', () => {
     const t = throttle(c, { maxFailures: 1 });
     const lockouts: Array<number | null> = [];
     for (let i = 0; i < 5; i++) {
-      lockouts.push(t.settle(begin(t, 'a')).lockedForMs);
+      lockouts.push(t.fail('a', 'peer').lockedForMs);
       c.advance(t.lockedFor('a'));
     }
     expect(lockouts).toEqual([10_000, 20_000, 40_000, 80_000, 80_000]);
     const attempt = begin(t, 'a');
     t.succeed('a');
     t.settle(attempt);
-    expect(t.settle(begin(t, 'a')).lockedForMs).toBe(10_000);
+    expect(t.fail('a', 'peer').lockedForMs).toBe(10_000);
   });
 
   it('locks a peer\'s unproven keys out when rotating keys runs up its failures, and not a proven key', () => {
@@ -91,7 +88,7 @@ describe('AuthThrottle', () => {
     t.succeed('loopback https://nerve.example');
     t.settle(nerve);
     // Another client tries a new Origin each time: no key reaches its own limit
-    const outcomes = [1, 2, 3, 4, 5].map((i) => t.settle(begin(t, `loopback http://localhost:${i}`, 'loopback')));
+    const outcomes = [1, 2, 3, 4, 5].map((i) => t.fail(`loopback http://localhost:${i}`, 'loopback'));
     expect(outcomes.map((o) => o.lockedForMs)).toEqual([null, null, null, null, null]);
     expect(outcomes.map((o) => o.groupLockedForMs)).toEqual([null, null, null, null, 10_000]);
     expect(t.begin('loopback http://localhost:6', 'loopback')).toMatchObject({ ok: false, reason: 'group-locked', retryAfterMs: 10_000 });
@@ -102,26 +99,32 @@ describe('AuthThrottle', () => {
     expect(t.begin('loopback https://nerve.example', 'loopback').ok).toBe(true);
     expect(t.begin('10.0.0.5', '10.0.0.5').ok).toBe(true);
     // A proven key's failures are its own, not its group's
-    t.settle(begin(t, 'loopback https://nerve.example', 'loopback'));
+    expect(t.fail('loopback https://nerve.example', 'loopback').groupLockedForMs).toBeNull();
     c.advance(10_000);
     expect(t.begin('loopback http://localhost:7', 'loopback').ok).toBe(true);
   });
 
-  it('caps the handshakes a key has open', () => {
+  it('caps the handshakes a key has open, and frees a slot on success or close', () => {
     const c = clock();
     const t = throttle(c);
     const open = [0, 1, 2, 3].map(() => begin(t, 'a'));
     expect(t.begin('a', 'peer')).toMatchObject({ ok: false, reason: 'pending' });
     t.succeed('a');
+    const fifth = begin(t, 'a');
+    expect(t.begin('a', 'peer')).toMatchObject({ ok: false, reason: 'pending' });
+    t.settle(open[3]);
     expect(t.begin('a', 'peer').ok).toBe(true);
-    expect(open).toHaveLength(4);
+    // A socket settles once, whichever way its slot was freed
+    t.settle(open[0]);
+    t.settle(fifth);
+    expect(t.lockedFor('a')).toBe(0);
   });
 
   it('bounds the keys it tracks, dropping the ones with nothing to remember first', () => {
     const c = clock();
     const t = throttle(c, { maxKeys: 3 });
     const held = begin(t, 'held');
-    t.settle(begin(t, 'failed'));
+    t.fail('failed', 'peer');
     const quiet = begin(t, 'quiet');
     t.succeed('quiet');
     t.settle(quiet);
@@ -129,6 +132,8 @@ describe('AuthThrottle', () => {
     expect(t.begin('new', 'peer').ok).toBe(true);
     expect(t.size).toBe(3);
     expect(t.begin('another', 'peer')).toMatchObject({ ok: false, reason: 'busy' });
+    // A failure of a key with no room left still counts for its group
+    expect(t.fail('another', 'peer')).toMatchObject({ lockedForMs: null });
     c.advance(60_001);
     t.settle(held);
     expect(t.begin('another', 'peer').ok).toBe(true);

@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { decodeCursor } from '../../src/mapping/paging.js';
 import { sleep, startHarness, TestStateWriter, waitUntil, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 
 const MAIN = 'agent:hermes:main';
@@ -541,6 +542,31 @@ describe('a history cursor that ends at a Hermes page edge', () => {
     expect(cursor).toBeUndefined();
     expect(older).toHaveLength(40);
     expect(older[0]).toBe('old q0');
+  });
+
+  it('still leads to the rows before it when the conversation grew since (no windowReset for an append)', async () => {
+    const c = await setup({
+      seed: (fake) => {
+        // 501 visible rows and no hidden ones: the tail read fills its 500 entries at a Hermes page's end
+        fake.store.createSession({ id: 'grows' });
+        fake.store.appendRow('grows', { role: 'user', content: 'the very first' });
+        for (let i = 0; i < 250; i++) {
+          fake.store.appendRow('grows', { role: 'user', content: `q${i}` });
+          fake.store.appendRow('grows', { role: 'assistant', content: `a${i}`, finish_reason: 'stop' });
+        }
+      },
+    });
+    const key = 'agent:hermes:direct:grows';
+    const tail = await c.request('chat.history', { sessionKey: key, limit: 500, maxBytes: 16 * 1024 * 1024 }) as Page;
+    expect(tail.messages).toHaveLength(500);
+    expect(tail.olderCursor).toBeDefined();
+    expect(decodeCursor(tail.olderCursor!)?.hc).toBeNull();
+    // A turn lands at the tail before the reader asks for the page before
+    h.fake.store.seedTurn('grows', 'new q', 'new a');
+    const older = await c.request('chat.history', { sessionKey: key, limit: 500, maxBytes: 16 * 1024 * 1024, cursor: tail.olderCursor }) as Page;
+    expect(older.windowReset).toBeUndefined();
+    expect(older.messages.map((m) => m.content[0]?.text)).toEqual(['the very first']);
+    expect(older.olderCursor).toBeUndefined();
   });
 
   it('is checked against the conversation: after an in-place compaction it answers a fresh tail with windowReset', async () => {

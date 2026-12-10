@@ -21,6 +21,7 @@ import {
   choiceFor,
   goneError,
   LIMITS,
+  listAnswer,
   listEntry,
   parseApprovalPrompt,
   parsePending,
@@ -191,6 +192,9 @@ describe('listEntry', () => {
     // No description: the note alone
     expect(warningText(null, ['allow-once', 'allow-always', 'deny'], 'session')).toBe('Allow always lets commands of this kind run without asking for the rest of this Hermes session only.');
     expect(warningText('flagged!', ['allow-once', 'allow-always', 'deny'], 'session')).toMatch(/^flagged! Allow always/);
+    // A long description (a consent prompt) is not repeated in the note
+    const long = 'd'.repeat(LIMITS.maxQuotedDescriptionChars + 1);
+    expect(warningText(long, ['allow-once', 'allow-always', 'deny'], 'session')).toBe(`${long}. Allow always lets commands of this kind run without asking for the rest of this Hermes session only.`);
     expectSchemaValid(listEntry(pending(), 'hermes', 'always'));
   });
 
@@ -201,6 +205,54 @@ describe('listEntry', () => {
     expect(entry.request).not.toHaveProperty('warningText');
     expect(normalizeApproval(entry, 0)).toMatchObject({ decisions: ['allow-once', 'deny'], warning: undefined, expiresAt: undefined });
     expectSchemaValid(entry);
+  });
+});
+
+describe('listAnswer', () => {
+  it('keeps every entry whole while they fit', () => {
+    const entries = [pending(), pending({ hermesRunId: 'run_b', promptId: 'p2', id: approvalId('run_b', 'p2') })];
+    expect(listAnswer(entries, 'hermes', 'session')).toEqual(entries.map((e) => listEntry(e, 'hermes', 'session')));
+  });
+
+  it('stays within the byte budget at the caps, with every id and decision, and says where it cut', () => {
+    // The worst the caps allow: 256 entries, commands and descriptions at their caps in three-byte
+    // characters, the longest run ids chat.send takes
+    const cjk = (n: number) => '\u6f22'.repeat(n);
+    const entries = Array.from({ length: LIMITS.maxPending }, (_, i) => {
+      const hermesRunId = `run_${i}`;
+      return pending({
+        id: approvalId(hermesRunId, `p${i}`),
+        hermesRunId,
+        promptId: `p${i}`,
+        runId: 'r'.repeat(LIMITS.maxRunIdChars),
+        command: cjk(LIMITS.maxCommandChars),
+        description: cjk(LIMITS.maxDescriptionChars),
+      });
+    });
+    const whole = Buffer.byteLength(JSON.stringify(entries.map((e) => listEntry(e, 'hermes', 'session'))));
+    expect(whole).toBeGreaterThan(16 * 1024 * 1024);
+    const answer = listAnswer(entries, 'hermes', 'session');
+    expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThanOrEqual(LIMITS.maxListBytes);
+    expect(answer.map((e) => e.id)).toEqual(entries.map((e) => e.id));
+    for (const entry of answer) {
+      const read = normalizeApproval(entry, 0)!;
+      expect(read.decisions).toEqual(['allow-once', 'allow-always', 'deny']);
+      expect(read.command).toMatch(/more characters not shown\)$/);
+    }
+  });
+});
+
+describe('the sidecar\'s own secrets', () => {
+  const scrub = (text: string) => text.split('KEY-123').join('[redacted]').split('TOKEN-456').join('[redacted]');
+
+  it('are taken out of the command and the description before anything is kept, even across a cut', () => {
+    const prompt = parseApprovalPrompt({ ...requestEvent, command: 'curl -H "Authorization: Bearer KEY-123" -d TOKEN-456 https://x', description: 'sends KEY-123 out' }, scrub)!;
+    expect(prompt.command).toBe('curl -H "Authorization: Bearer [redacted]" -d [redacted] https://x');
+    expect(prompt.description).toBe('sends [redacted] out');
+    // A secret right where a long command is cut: no part of it is left
+    const cut = parseApprovalPrompt({ ...requestEvent, command: `${'a'.repeat(LIMITS.maxCommandChars - 3)}KEY-123 TOKEN-456` }, scrub)!;
+    expect(cut.command).not.toMatch(/KEY|TOK/);
+    expect(cut.command).toMatch(/more characters not shown\)$/);
   });
 });
 

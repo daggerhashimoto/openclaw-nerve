@@ -20,8 +20,8 @@ import { normalizeApproval, normalizeApprovalList, type ExecApproval } from '@/f
 import type { HermesMessagesPage } from '../../src/hermes/types.js';
 import { approvalRegistry, LIMITS, warningText } from '../../src/methods/approvals.js';
 import { approvalStep, approvalsArea, CAPTURED_PROMPT_FIELDS } from '../fake-hermes/approvals.js';
-import type { Step } from '../fake-hermes/index.js';
-import { RpcError, sleep, startHarness, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
+import { FAKE_API_KEY, type Step } from '../fake-hermes/index.js';
+import { RpcError, sleep, startHarness, TEST_TOKEN, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
 
 const MAIN = 'agent:hermes:main';
@@ -826,6 +826,62 @@ describe('several tools in one run', () => {
     expect(registry.size).toBe(LIMITS.maxPerRun - 1);
     await c.request('chat.abort', { sessionKey: MAIN });
     await c.waitForRunEnd('many-tools');
+    expect(registry.size).toBe(0);
+  });
+});
+
+describe('the sidecar\'s own secrets and the size of the list', () => {
+  it('the Hermes key and the sidecar token never reach a tab or the state file, even in a command Hermes did not redact', async () => {
+    const c = await setup();
+    const command = `curl -H "Authorization: Bearer ${FAKE_API_KEY}" "http://127.0.0.1:1/?t=${TEST_TOKEN}"`;
+    const entry = await ask(c, 'secrets', [approvalStep({ fields: { command, description: `uses ${TEST_TOKEN}` } }), { complete: 'done' }]);
+    expect(entry.command).toBe('curl -H "Authorization: Bearer [redacted]" "http://127.0.0.1:1/?t=[redacted]"');
+    expect(entry.warning).toMatch(/^uses \[redacted\]\. Allow always/);
+    const approvalFrames = c.events.filter((e) => String(e.event).startsWith('exec.approval.'));
+    const listed = await list(c);
+    for (const text of [JSON.stringify(approvalFrames), JSON.stringify(listed.map((e) => e.raw))]) {
+      expect(text).not.toContain(FAKE_API_KEY);
+      expect(text).not.toContain(TEST_TOKEN);
+    }
+    await h.sidecar.ctx.state.flush();
+    const file = readFileSync(path.join(h.stateDir, 'state.json'), 'utf8');
+    expect(file).toContain('Bearer [redacted]');
+    expect(file).not.toContain(FAKE_API_KEY);
+    expect(file).not.toContain(TEST_TOKEN);
+    await resolve(c, entry.id, 'deny');
+    await c.waitForRunEnd('secrets');
+  });
+
+  it('a list of the longest commands stays within the send budget and keeps the socket open', async () => {
+    const c = await setup({ seed: (fake) => { fake.store.createSession({ id: 'big_a' }); fake.store.createSession({ id: 'big_b' }); } });
+    const keys = [MAIN, 'agent:hermes:direct:big_a', 'agent:hermes:direct:big_b'];
+    for (const [i, key] of keys.entries()) {
+      script({ hang: true });
+      await c.request('chat.send', { sessionKey: key, message: 'hang', idempotencyKey: `big-${i}` });
+    }
+    await c.waitFor(() => h.sidecar.ctx.runs.activeRuns().length === keys.length);
+    const registry = approvalRegistry(h.sidecar.ctx)!;
+    // Three-byte characters at the command cap: whole, 96 of these are past a socket's 16 MiB budget
+    const command = '\u6f22'.repeat(LIMITS.maxCommandChars);
+    for (const ref of h.sidecar.ctx.runs.activeRuns()) {
+      for (let i = 0; i < LIMITS.maxPerRun; i++) {
+        // Added as a replay would add them: silently, so the test is about the list answer alone
+        registry.onEvent(ref, { event: 'approval.request', run_id: ref.hermesRunId, kind: 'approval', prompt_id: `big-${i}`, execution_generation: 1, command, description: 'recursive delete', choices: ['once', 'deny', 'session', 'always'] }, true);
+      }
+    }
+    expect(registry.size).toBe(keys.length * LIMITS.maxPerRun);
+    const raw = await c.request('exec.approval.list', {}) as unknown[];
+    expect(c.closeCode).toBeNull();
+    expect(Buffer.byteLength(JSON.stringify(raw))).toBeLessThanOrEqual(LIMITS.maxListBytes);
+    const entries = raw.map(seen);
+    expect(entries).toHaveLength(keys.length * LIMITS.maxPerRun);
+    expect(new Set(entries.map((e) => e.id)).size).toBe(entries.length);
+    for (const entry of entries) {
+      expect(entry.decisions).toEqual([...ALL]);
+      expect(entry.command).toMatch(/more characters not shown\)$/);
+    }
+    for (const key of keys) await c.request('chat.abort', { sessionKey: key });
+    for (let i = 0; i < keys.length; i++) await c.waitForRunEnd(`big-${i}`);
     expect(registry.size).toBe(0);
   });
 });

@@ -131,7 +131,18 @@ export const LIMITS = {
   maxRunIdChars: 512,
   /** Past its deadline an entry stays this long for Hermes' own tool error, then it goes. */
   expiryGraceMs: 5_000,
+  /**
+   * The `exec.approval.list` answer stays under this many bytes of JSON, far below a connection's
+   * send budget (16 MiB by default, server.ts DEFAULT_POLICY): past it a socket is closed. At the
+   * caps above a list of whole entries could be several times that.
+   */
+  maxListBytes: 4 * 1024 * 1024,
+  /** A description longer than this is not repeated in the Allow always note. */
+  maxQuotedDescriptionChars: 120,
 } as const;
+
+/** The command and description lengths tried, longest first, until the list answer fits. */
+const LIST_CUTS = [16_384, 4_096, 1_024, 256] as const;
 
 /** Commands up to this long reach Nerve whole; a longer one is cut, and says so. */
 function clip(text: string, max: number): string {
@@ -161,16 +172,19 @@ export function approvalId(hermesRunId: string, promptId: string): string {
  * command may not be allowed beyond once, session_pending_controls.py:23-27); without a list,
  * only `once` and `deny`, which it always offers.
  */
-export function parseApprovalPrompt(raw: unknown): ApprovalPrompt | null {
+export function parseApprovalPrompt(raw: unknown, scrub: (text: string) => string = (text) => text): ApprovalPrompt | null {
   if (!isRecord(raw)) return null;
   if (raw.kind !== undefined && raw.kind !== 'approval') return null;
   const promptId = token(raw.prompt_id);
   const generation = raw.execution_generation;
   if (!promptId || typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) return null;
-  const description = typeof raw.description === 'string' && raw.description.trim() ? clip(raw.description.trim(), LIMITS.maxDescriptionChars) : null;
+  // Hermes redacts what looks like a secret (gateway/run.py:565 `_redact_approval_command`, by
+  // pattern); the Hermes key and the sidecar token are taken out here too, whatever they look like,
+  // before the text is kept or sent (`scrub`). Taken out whole first, so a cut never leaves part of one
+  const description = typeof raw.description === 'string' && raw.description.trim() ? clip(scrub(raw.description.trim()), LIMITS.maxDescriptionChars) : null;
   // A consent or edit prompt may come without a command (session_pending_controls.py:28-35): its
   // description is what it asks about
-  const commandText = typeof raw.command === 'string' && raw.command.trim() ? raw.command : description ?? 'Hermes asks to go on (it gave no command text)';
+  const commandText = typeof raw.command === 'string' && raw.command.trim() ? scrub(raw.command) : description ?? 'Hermes asks to go on (it gave no command text)';
   const offered = Array.isArray(raw.choices) ? raw.choices.slice(0, 16) : ['once', 'deny'];
   const choices = HERMES_CHOICES.filter((choice) => offered.includes(choice));
   const timeout = raw.timeout_s;
@@ -213,7 +227,8 @@ export function allowedDecisions(choices: readonly HermesApprovalChoice[], mode:
  */
 export function warningText(description: string | null, allowed: readonly ApprovalDecision[], mode: AllowAlwaysMode): string | null {
   if (!allowed.includes('allow-always') || mode === 'off') return description;
-  const kind = description ? `commands of this kind ("${description}")` : 'commands of this kind';
+  const quoted = description !== null && description.length <= LIMITS.maxQuotedDescriptionChars;
+  const kind = quoted ? `commands of this kind ("${description}")` : 'commands of this kind';
   const note = mode === 'always'
     ? `Allow always saves ${kind} to Hermes' permanent allow-list (command_allowlist in its config.yaml): Hermes stops asking about them in every session until the entry is removed.`
     : `Allow always lets ${kind} run without asking for the rest of this Hermes session only.`;
@@ -240,6 +255,25 @@ export function listEntry(entry: PendingApproval, agentId: string, mode: AllowAl
       ...(allowed.includes('allow-always') ? {} : { unavailableDecisions: ['allow-always'] }),
     },
   };
+}
+
+/**
+ * The `exec.approval.list` answer: every entry, with its id and decisions, within
+ * `LIMITS.maxListBytes`. While whole entries do not fit, commands and descriptions are cut shorter
+ * (each cut says so); no entry is left out. `exec.approval.requested` carries one entry whole.
+ */
+export function listAnswer(entries: readonly PendingApproval[], agentId: string, mode: AllowAlwaysMode): Array<Record<string, unknown>> {
+  let out = entries.map((entry) => listEntry(entry, agentId, mode));
+  for (const cut of LIST_CUTS) {
+    if (Buffer.byteLength(JSON.stringify(out)) <= LIMITS.maxListBytes) return out;
+    out = entries.map((entry) => listEntry({
+      ...entry,
+      command: clip(entry.command, cut),
+      description: entry.description === null ? null : clip(entry.description, cut),
+    }, agentId, mode));
+  }
+  // The shortest cut: at most about 11 KiB an entry even fully escaped, so 256 entries stay under the budget
+  return out;
 }
 
 /**
@@ -385,7 +419,14 @@ export class ApprovalRegistry {
     this.ctx = ctx;
     this.options = options;
     this.now = options.now ?? Date.now;
-    this.table = ctx.state.extension<PendingApproval>('approvals', { maxEntries: LIMITS.maxPending, parse: parsePending });
+    this.table = ctx.state.extension<PendingApproval>('approvals', {
+      maxEntries: LIMITS.maxPending,
+      // Scrubbed again on load: a record written before a key or token changed keeps neither
+      parse: (raw) => {
+        const entry = parsePending(raw);
+        return entry && { ...entry, command: ctx.scrub(entry.command), description: entry.description === null ? null : ctx.scrub(entry.description) };
+      },
+    });
     // Entries from before a restart: a tab may still show them, so their drop is announced
     for (const id of this.table.keys()) this.announced.add(id);
   }
@@ -535,7 +576,7 @@ export class ApprovalRegistry {
   }
 
   private onRequest(run: RunRef, watch: RunWatch, event: HermesRunEvent, replayed: boolean): void {
-    const prompt = parseApprovalPrompt(event);
+    const prompt = parseApprovalPrompt(event, this.ctx.scrub);
     if (!prompt) {
       this.ctx.log.warn('approval.request without a usable prompt id or generation; it fails closed in Hermes', { runId: run.runId, hermesRunId: run.hermesRunId });
       return;
@@ -854,7 +895,7 @@ export class ApprovalRegistry {
     // (session_pending_controls.py:63-74 `snapshot`)
     const pending = new Map<string, ApprovalPrompt>();
     for (const raw of Array.isArray(status.pending_controls) ? status.pending_controls.slice(0, LIMITS.maxPerRun * 2) : []) {
-      const prompt = parseApprovalPrompt(raw);
+      const prompt = parseApprovalPrompt(raw, this.ctx.scrub);
       if (prompt && isRecord(raw) && raw.kind === 'approval') pending.set(prompt.promptId, prompt);
     }
     for (const entry of this.entriesOf(hermesRunId)) {
@@ -912,7 +953,7 @@ export function approvalRegistry(ctx: SidecarContext): ApprovalRegistry | null {
 const list: Handler = (_params, ctx, call) => {
   const registry = registryOf(ctx);
   const mode = ctx.settings.get(settings).allowAlways;
-  const entries = registry.list().map((entry) => listEntry(entry, ctx.agentId, mode));
+  const entries = listAnswer(registry.list(), ctx.agentId, mode);
   call.afterResponse(() => registry.refreshIfStale());
   return entries;
 };

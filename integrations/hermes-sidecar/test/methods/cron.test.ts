@@ -1,0 +1,350 @@
+/**
+ * The cron methods against the fake Hermes: what each one asks Hermes, what it answers, and that a
+ * job made in Hermes' own apps survives a round trip through Nerve's Crons tab. Jobs are seeded
+ * from captures (test/fixtures/hs-03-jobs-*.json).
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import type { FakeHermes } from '../fake-hermes/index.js';
+import { capturedJob, capturedJobs, fakeJobs, type FakeJob } from '../fake-hermes/jobs.js';
+import { startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
+import { expectValidPayload } from '../helpers/schema.js';
+
+let h: Harness;
+afterEach(async () => {
+  await h?.close();
+});
+
+const jobCalls = (fake: FakeHermes) => fake.requests.filter((r) => r.path.startsWith('/api/jobs')).map((r) => `${r.method} ${r.path}`);
+
+/** The error frame of the last failed request, with its details. */
+function lastError(c: GatewayClient): Record<string, unknown> | undefined {
+  return [...c.frames].reverse().find((f) => f.type === 'res' && f.ok === false)?.error as Record<string, unknown> | undefined;
+}
+
+/** Seed the jobs of the captured include_disabled list (four enabled, four paused). */
+function seedCaptured(fake: FakeHermes): FakeJob[] {
+  // The list adds these two to each job; the stored record has neither (cron/jobs.py:1960)
+  return capturedJobs('hs-03-jobs-list-include-disabled.json').map((job) => {
+    const record: FakeJob = { ...job };
+    delete record.latest_execution;
+    delete record.live_execution;
+    return fakeJobs(fake).seed(record);
+  });
+}
+
+type ListAnswer = { jobs: Array<Record<string, unknown> & { id: string; enabled: boolean }>; total: number; hasMore: boolean; nextOffset: number | null; offset: number; limit: number };
+
+describe('cron.list', () => {
+  it('lists Hermes\' jobs, disabled ones only when asked, as OpenClaw\'s CronJob', async () => {
+    let seeded: FakeJob[] = [];
+    h = await startHarness({ seed: (fake) => { seeded = seedCaptured(fake); } });
+    const c = await h.client();
+    expect((c.hello!.features as { methods: string[] }).methods).toEqual(expect.arrayContaining(['cron.list', 'cron.runs', 'cron.add', 'cron.update', 'cron.remove', 'cron.run']));
+    const all = await c.request('cron.list', { includeDisabled: true }) as ListAnswer;
+    expect(all.jobs.map((j) => j.id)).toEqual(seeded.map((j) => j.id));
+    expect(all).toMatchObject({ total: seeded.length, offset: 0, limit: 200, hasMore: false, nextOffset: null });
+    for (const job of all.jobs) expectValidPayload('hs-03', 'CronJob', job);
+    // The sidecar always reads disabled jobs too, and filters itself
+    expect(h.fake.requests.filter((r) => r.path === '/api/jobs').every((r) => r.query.include_disabled === 'true' || r.query.include_disabled === undefined)).toBe(true);
+    const enabledOnly = await c.request('cron.list', {}) as ListAnswer;
+    expect(enabledOnly.jobs.map((j) => j.id)).toEqual(seeded.filter((j) => j.enabled !== false).map((j) => j.id));
+    expect((await c.request('cron.list', { enabled: 'disabled' }) as ListAnswer).jobs.every((j) => !j.enabled)).toBe(true);
+  });
+
+  it('pages, filters and sorts the way Nerve\'s route reads it', async () => {
+    h = await startHarness({ seed: (fake) => { seedCaptured(fake); } });
+    const c = await h.client();
+    const first = await c.request('cron.list', { includeDisabled: true, limit: 5 }) as ListAnswer;
+    expect(first).toMatchObject({ hasMore: true, nextOffset: 5, total: 8 });
+    const second = await c.request('cron.list', { includeDisabled: true, limit: 5, offset: 5 }) as ListAnswer;
+    expect(second).toMatchObject({ hasMore: false, nextOffset: null, total: 8 });
+    expect(new Set([...first.jobs, ...second.jobs].map((j) => j.id)).size).toBe(8);
+    const byName = await c.request('cron.list', { includeDisabled: true, sortBy: 'name', sortDir: 'desc' }) as ListAnswer;
+    expect(byName.jobs.map((j) => j.name)).toEqual([...byName.jobs.map((j) => j.name as string)].sort().reverse());
+    expect((await c.request('cron.list', { includeDisabled: true, query: 'HSR0-IN-45M' }) as ListAnswer).jobs.map((j) => j.name)).toEqual(['hsr0-in-45m']);
+    expect((await c.request('cron.list', { includeDisabled: true, scheduleKind: 'at' }) as ListAnswer).jobs.map((j) => j.name)).toEqual(['hsr0-iso-timestamp', 'hsr0-in-45m']);
+    // Another agent, or a conversation, holds no Hermes job
+    expect(await c.request('cron.list', { agentId: 'reviewer' })).toMatchObject({ jobs: [], total: 0 });
+    expect(await c.request('cron.list', { sessionKey: 'agent:hermes:main' })).toMatchObject({ jobs: [], total: 0 });
+    await expect(c.request('cron.list', { surprise: 1 })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'invalid cron.list params: unexpected property surprise' });
+    await expect(c.request('cron.list', { limit: 500 })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+  });
+});
+
+describe('cron.add', () => {
+  it('creates the job in Hermes from what Nerve\'s dialog sends', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    const job = await c.request('cron.add', {
+      schedule: { kind: 'every', everyMs: 3_600_000 },
+      payload: { kind: 'agentTurn', message: 'Check the build.' },
+      sessionTarget: 'isolated',
+      delivery: { mode: 'none' },
+      enabled: true,
+      sessionKey: 'agent:main:main',
+      agentId: 'main',
+      name: 'Build check',
+    }) as Record<string, unknown> & { id: string };
+    expectValidPayload('hs-03', 'CronAddResult', job);
+    const post = h.fake.requests.find((r) => r.method === 'POST' && r.path === '/api/jobs')!;
+    expect(post.body).toEqual({ name: 'Build check', schedule: 'every 60m', prompt: 'Check the build.', deliver: 'local' });
+    expect(job).toMatchObject({ name: 'Build check', enabled: true, agentId: 'hermes', schedule: { kind: 'every', everyMs: 3_600_000 }, payload: { kind: 'agentTurn', message: 'Check the build.' }, delivery: { mode: 'none' } });
+    expect(fakeJobs(h.fake).jobs.get(job.id)).toMatchObject({ schedule: { kind: 'interval', minutes: 60, display: 'every 60m' }, deliver: 'local', enabled: true });
+  });
+
+  it('refuses what Hermes cannot do without asking Hermes, and passes on what Hermes refuses', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await expect(c.request('cron.add', { name: 'x', schedule: { kind: 'cron', expr: '0 9 * * *' }, payload: { kind: 'systemEvent', text: 'Standup' }, sessionTarget: 'main' }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringMatching(/^invalid cron\.add params: payload\.kind "systemEvent" has no Hermes equivalent/) });
+    expect(jobCalls(h.fake).filter((call) => call.startsWith('POST'))).toEqual([]);
+    // A one-shot in the past: Hermes' own words come back
+    await expect(c.request('cron.add', { name: 'late', schedule: { kind: 'at', at: '2020-01-01T00:00:00Z' }, payload: { kind: 'agentTurn', message: 'x' } }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('is more than 120s in the past and cannot be scheduled') });
+    await expect(c.request('cron.add', { name: 'tz', schedule: { kind: 'cron', expr: '0 9 * * *', tz: 'Mars/Olympus' }, payload: { kind: 'agentTurn', message: 'x' } }))
+      .rejects.toMatchObject({ message: expect.stringContaining("Unknown timezone 'Mars/Olympus'") });
+  });
+
+  it('needs the admin scope', async () => {
+    h = await startHarness();
+    const c = await h.client({ scopes: ['operator.read'] });
+    await expect(c.request('cron.add', { name: 'x', schedule: { kind: 'every', everyMs: 60_000 }, payload: { kind: 'agentTurn', message: 'x' } }))
+      .rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|UNAUTHORIZED|INVALID_REQUEST/) });
+    await expect(c.request('cron.list', {})).resolves.toMatchObject({ jobs: [] });
+    expect(jobCalls(h.fake).filter((call) => call.startsWith('POST'))).toEqual([]);
+  });
+});
+
+describe('cron.update', () => {
+  /** A job made in Hermes' own app: skills, a delivery target, a repeat count and a pinned model. */
+  function richJob(fake: FakeHermes): FakeJob {
+    return fakeJobs(fake).seed({
+      ...capturedJob('hs-03-jobs-get-after-run.json'),
+      skills: ['github-review'],
+      skill: 'github-review',
+      model: 'glm-5.3',
+      provider: 'opencode-go',
+      deliver: 'telegram:12345',
+      repeat: { times: 5, completed: 2 },
+      reasoning_effort: 'high',
+    });
+  }
+
+  it('round-trips an unchanged edit without writing, and changes only what was changed', async () => {
+    let seeded: FakeJob;
+    h = await startHarness({ seed: (fake) => { seeded = richJob(fake); } });
+    const c = await h.client();
+    const [listed] = (await c.request('cron.list', { includeDisabled: true }) as ListAnswer).jobs;
+    expect(listed).toMatchObject({ delivery: { mode: 'announce' }, payload: { model: 'opencode-go/glm-5.3' } });
+    // What the dialog sends on Save with nothing changed
+    const edit = {
+      schedule: listed.schedule,
+      payload: { kind: 'agentTurn', message: (listed.payload as { message: string }).message, model: 'opencode-go/glm-5.3' },
+      sessionTarget: 'isolated',
+      delivery: { mode: 'announce' },
+      enabled: true,
+      agentId: 'hermes',
+      name: listed.name,
+    };
+    const same = await c.request('cron.update', { id: listed.id, patch: edit });
+    expect(same).toEqual(listed);
+    expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([]);
+
+    const renamed = await c.request('cron.update', { id: listed.id, patch: { ...edit, name: 'Review digest', payload: { ...edit.payload, message: 'Summarize open reviews.' } } }) as Record<string, unknown>;
+    expectValidPayload('hs-03', 'CronJob', renamed);
+    const patch = h.fake.requests.find((r) => r.method === 'PATCH')!;
+    expect(patch.body).toEqual({ name: 'Review digest', prompt: 'Summarize open reviews.' });
+    // Everything Nerve does not show is as Hermes' app left it
+    expect(fakeJobs(h.fake).jobs.get(seeded!.id)).toMatchObject({
+      name: 'Review digest', prompt: 'Summarize open reviews.', skills: ['github-review'], model: 'glm-5.3', provider: 'opencode-go',
+      deliver: 'telegram:12345', repeat: { times: 5, completed: 2 }, reasoning_effort: 'high', schedule: seeded!.schedule,
+    });
+  });
+
+  it('switches a job off and on with Hermes\' pause and resume', async () => {
+    let id = '';
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
+    const c = await h.client();
+    // Nerve's toggle (server/routes/crons.ts: cron.update with patch { enabled })
+    expect(await c.request('cron.update', { id, patch: { enabled: false } })).toMatchObject({ enabled: false });
+    expect(fakeJobs(h.fake).jobs.get(id)).toMatchObject({ enabled: false, state: 'paused' });
+    expect(await c.request('cron.update', { id, patch: { enabled: true } })).toMatchObject({ enabled: true });
+    expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([`POST /api/jobs/${id}/pause`, `POST /api/jobs/${id}/resume`]);
+    // A change and a switch: the change first, then the switch
+    await c.request('cron.update', { id, patch: { enabled: false, schedule: { kind: 'cron', expr: '15 6 * * *', tz: 'Europe/Istanbul' } } });
+    expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET')).slice(-2)).toEqual([`PATCH /api/jobs/${id}`, `POST /api/jobs/${id}/pause`]);
+    expect(h.fake.requests.filter((r) => r.method === 'PATCH').at(-1)!.body).toEqual({ schedule: '15 6 * * *', timezone: 'Europe/Istanbul' });
+    expect(fakeJobs(h.fake).jobs.get(id)).toMatchObject({ timezone: 'Europe/Istanbul', schedule: { kind: 'cron', expr: '15 6 * * *' }, enabled: false });
+  });
+
+  it('says so when the change was saved but the switch failed', async () => {
+    let id = '';
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
+    const c = await h.client();
+    h.fake.failNext('POST', '/api/jobs/:id/pause', 500);
+    await expect(c.request('cron.update', { id, patch: { name: 'Renamed', enabled: false } }))
+      .rejects.toMatchObject({ message: expect.stringMatching(/^Hermes saved the change to name but did not pause the job: /) });
+    expect(fakeJobs(h.fake).jobs.get(id)).toMatchObject({ name: 'Renamed', enabled: true });
+  });
+
+  it('answers a missing job as OpenClaw does, and refuses what Hermes cannot change', async () => {
+    let id = '';
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
+    const c = await h.client();
+    await expect(c.request('cron.update', { id: '0123456789ab', patch: { name: 'x' } }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'Automation not found: 0123456789ab. List automations and retry with a current job id.' });
+    expect(lastError(c)).toMatchObject({ details: { code: 'CRON_JOB_NOT_FOUND', jobId: '0123456789ab' } });
+    // An id Hermes cannot have is not looked up at all
+    const before = h.fake.requests.length;
+    await expect(c.request('cron.update', { id: 'job-123', patch: { name: 'x' } })).rejects.toMatchObject({ message: expect.stringMatching(/^Automation not found: job-123/) });
+    expect(h.fake.requests.length).toBe(before);
+    await expect(c.request('cron.update', { id, patch: { payload: { kind: 'agentTurn', message: 'x', model: 'opencode-go/glm-5.3' } } }))
+      .rejects.toMatchObject({ message: expect.stringMatching(/payload\.model cannot be changed/) });
+    await expect(c.request('cron.update', { id, patch: { schedule: { kind: 'cron', expr: 'not a schedule at all' } } }))
+      .rejects.toMatchObject({ message: expect.stringMatching(/schedule\.expr must be a five-field cron expression/) });
+    await expect(c.request('cron.update', { id, patch: { name: 'x' }, expectedConfigRevision: 'r1' }))
+      .rejects.toMatchObject({ message: expect.stringMatching(/expectedConfigRevision has no Hermes equivalent/) });
+    expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([]);
+  });
+});
+
+describe('cron.remove', () => {
+  it('deletes the job in Hermes', async () => {
+    let id = '';
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
+    const c = await h.client();
+    expect(await c.request('cron.remove', { id })).toEqual({ ok: true, removed: true });
+    expect(fakeJobs(h.fake).jobs.has(id)).toBe(false);
+    await expect(c.request('cron.remove', { id })).rejects.toMatchObject({ message: expect.stringMatching(/^Automation not found: /) });
+    expect(lastError(c)).toMatchObject({ details: { code: 'CRON_JOB_NOT_FOUND', jobId: id } });
+    await expect(c.request('cron.remove', { jobId: 'nope' })).rejects.toMatchObject({ message: expect.stringMatching(/^Automation not found: nope/) });
+  });
+});
+
+describe('cron.run', () => {
+  it('queues the run with Hermes and answers before it starts', async () => {
+    let id = '';
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
+    const c = await h.client();
+    const answer = await c.request('cron.run', { id, mode: 'force' }) as Record<string, unknown>;
+    expect(answer).toMatchObject({ ok: true, enqueued: true, jobId: id });
+    expect(answer.ran).toBeUndefined();
+    expect(typeof answer.nextRunAtMs).toBe('number');
+    expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([`POST /api/jobs/${id}/run`]);
+    // The run-now carries no extra prompt
+    expect(h.fake.requests.find((r) => r.path.endsWith('/run'))!.body).toBeNull();
+    expect(fakeJobs(h.fake).jobs.get(id)).toMatchObject({ manual_run_at: expect.any(String), manual_run_restore_at: '2026-12-10T09:00:00+00:00' });
+  });
+
+  it('does not resume a paused job to run it, and says why it did not run', async () => {
+    let paused = '';
+    let running = '';
+    let finished = '';
+    let future = '';
+    h = await startHarness({
+      seed: (fake) => {
+        const jobs = fakeJobs(fake);
+        paused = jobs.seed(capturedJob('hs-03-jobs-pause.json')).id;
+        running = jobs.seed({ ...capturedJob('hs-03-jobs-get.json'), id: 'aaaaaaaaaaaa' }).id;
+        jobs.claim(running);
+        finished = jobs.seed({ ...capturedJob('hs-03-jobs-create-iso-timestamp.json'), enabled: false, state: 'completed', next_run_at: null }).id;
+        future = jobs.seed({ ...capturedJob('hs-03-jobs-get.json'), id: 'bbbbbbbbbbbb', next_run_at: '2099-01-01T00:00:00+00:00' }).id;
+      },
+    });
+    const c = await h.client();
+    await expect(c.request('cron.run', { id: paused, mode: 'force' }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'This job is paused, and Hermes cannot run a paused job without resuming its schedule. Resume the job, then run it.' });
+    expect(await c.request('cron.run', { id: paused, mode: 'if-enabled' })).toEqual({ ok: true, ran: false, reason: 'disabled' });
+    expect(await c.request('cron.run', { id: running })).toEqual({ ok: true, ran: false, reason: 'already-running' });
+    await expect(c.request('cron.run', { id: finished })).rejects.toMatchObject({ message: 'This Hermes job has finished and Hermes will not run it again; create a new job.' });
+    expect(await c.request('cron.run', { id: future, mode: 'due' })).toEqual({ ok: true, ran: false, reason: 'not-due' });
+    await expect(c.request('cron.run', { id: future, waitTimeoutMs: 5_000 })).rejects.toMatchObject({ message: expect.stringMatching(/waitTimeoutMs cannot be honoured/) });
+    expect(jobCalls(h.fake).filter((call) => call.endsWith('/run'))).toEqual([]);
+    expect(fakeJobs(h.fake).jobs.get(paused)).toMatchObject({ enabled: false, state: 'paused' });
+    // A claim older than Hermes' lease is stale: the job runs
+    fakeJobs(h.fake).claim(running, new Date(Date.now() - 600_000));
+    expect(await c.request('cron.run', { id: running })).toMatchObject({ ok: true, enqueued: true });
+  });
+});
+
+describe('cron.runs', () => {
+  it('reports each finished run Hermes can prove, newest first, with the session to open, and says it is partial', async () => {
+    let id = '';
+    let other = '';
+    h = await startHarness({
+      seed: (fake) => {
+        const jobs = fakeJobs(fake);
+        id = jobs.seed(capturedJob('hs-03-jobs-get.json')).id;
+        other = jobs.seed({ ...capturedJob('hs-03-jobs-get.json'), id: 'cccccccccccc', name: 'Other job', created_at: '2026-12-01T00:00:00+00:00' }).id;
+        const t = Date.parse('2026-12-09T22:00:00Z') / 1000;
+        jobs.finishRun(id, { endedAt: t, sessionId: 'local-run-1' });
+        jobs.finishRun(other, { endedAt: t + 60, sessionId: 'local-other-1' });
+        jobs.finishRun(id, { endedAt: t + 120, sessionId: 'local-run-2', status: 'error', error: 'provider timeout' });
+      },
+    });
+    const c = await h.client();
+    const answer = await c.request('cron.runs', { id, limit: 10 }) as { entries: Array<Record<string, unknown>>; total: number; partial: boolean };
+    expect(answer).toMatchObject({ total: 2, offset: 0, limit: 10, hasMore: false, nextOffset: null, partial: true });
+    expect(answer.entries.map((e) => [e.sessionId, e.status, e.error])).toEqual([['local-run-2', 'error', 'provider timeout'], ['local-run-1', 'ok', undefined]]);
+    expect(answer.entries[0]).toMatchObject({ jobId: id, action: 'finished', sessionKey: 'agent:hermes:cron:jobs:run:local-run-2', durationMs: 3_000 });
+    for (const entry of answer.entries) expectValidPayload('hs-03', 'CronRunLogEntry', entry);
+    // The run's session opens under that key, as listed
+    const history = await c.request('chat.history', { sessionKey: 'agent:hermes:cron:jobs:run:local-run-1' }) as { sessionId: string };
+    expect(history.sessionId).toBe('local-run-1');
+    const list = await c.request('sessions.list', { limit: 200 }) as { sessions: Array<{ key: string }> };
+    expect(list.sessions.map((s) => s.key)).toEqual(expect.arrayContaining(['agent:hermes:cron:jobs:run:local-run-2', 'agent:hermes:cron:jobs:run:local-other-1']));
+
+    const everything = await c.request('cron.runs', { scope: 'all' }) as { entries: Array<Record<string, unknown>> };
+    expect(everything.entries.map((e) => e.jobId)).toEqual([id, other, id]);
+    expect((await c.request('cron.runs', { id, statuses: ['error'] }) as { entries: unknown[] }).entries).toHaveLength(1);
+    expect((await c.request('cron.runs', { id, limit: 1 }) as { hasMore: boolean; nextOffset: number }).nextOffset).toBe(1);
+    await expect(c.request('cron.runs', { id: '0123456789ab' })).rejects.toMatchObject({ message: expect.stringMatching(/^Automation not found/) });
+  });
+
+  it('shows a last run that left no session (a script-only job) from the job itself', async () => {
+    let id = '';
+    h = await startHarness({
+      seed: (fake) => {
+        id = fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-get.json'), no_agent: true, script: 'digest.py' }).id;
+        fakeJobs(fake).finishRun(id, { noSession: true, status: 'ok' });
+      },
+    });
+    const c = await h.client();
+    const answer = await c.request('cron.runs', { id }) as { entries: Array<Record<string, unknown>> };
+    expect(answer.entries).toEqual([{ ts: expect.any(Number), jobId: id, jobName: 'hsr0-cron-expr', action: 'finished', status: 'ok' }]);
+  });
+
+  it('reads at most the configured number of cron sessions', async () => {
+    let id = '';
+    h = await startHarness({
+      env: { HERMES_SIDECAR_CRON_RUN_SESSIONS: '50' },
+      seed: (fake) => {
+        id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id;
+        const t = Date.parse('2026-12-09T22:00:00Z') / 1000;
+        for (let i = 0; i < 70; i++) fakeJobs(fake).finishRun(id, { endedAt: t + i * 60, sessionId: `local-many-${i}` });
+      },
+    });
+    const c = await h.client();
+    const answer = await c.request('cron.runs', { id, limit: 200 }) as { entries: unknown[]; total: number };
+    expect(answer.total).toBe(50);
+    expect(h.fake.requests.filter((r) => r.path === '/api/sessions' && r.query.source === 'cron').map((r) => r.query.limit)).toEqual(['50']);
+  });
+});
+
+describe('a Hermes without crons', () => {
+  it('advertises no cron method when Hermes says its cron module is missing', async () => {
+    h = await startHarness({ seed: (fake) => { fakeJobs(fake).available = false; } });
+    const c = await h.client();
+    expect((c.hello!.features as { methods: string[] }).methods.some((m) => m.startsWith('cron.'))).toBe(false);
+    await expect(c.request('cron.list', {})).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'unknown method: cron.list' });
+  });
+
+  it('keeps the methods when Hermes cannot be asked at startup, and reports what it answers later', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    fakeJobs(h.fake).available = false;
+    await expect(c.request('cron.list', {})).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/cron module/) });
+    fakeJobs(h.fake).available = true;
+    await expect(c.request('cron.list', {})).resolves.toMatchObject({ jobs: [] });
+  });
+});

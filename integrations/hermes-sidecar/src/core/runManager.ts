@@ -215,6 +215,8 @@ export class RunManager {
    * listeners: the send map may prune the record first. Each is removed as soon as it is read.
    */
   private readonly keptFailed = new Set<number>();
+  /** Runs being posted now: they hold a place in the run registry until Hermes answers. */
+  private admitting = 0;
   /** Sessions whose queue head waits for its own first write before the queue takes it. */
   private readonly waitingOnWrite = new Set<string>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
@@ -471,6 +473,13 @@ export class RunManager {
     if (this.active.get(live.sessionKey) === live) this.active.delete(live.sessionKey);
   }
 
+  /** Every run Hermes holds keeps its record, for a restart to find it: a full registry takes no more. */
+  private refuseWhenRegistryFull(): void {
+    if (!this.deps.state.hasRoomForRun(this.admitting)) {
+      throw new MethodError(ErrorCodes.UNAVAILABLE, 'too many runs are going; send it again when one has ended', { retryable: true });
+    }
+  }
+
   private stopIfClosing(): void {
     if (this.closing) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is shutting down; send it again', { retryable: true });
   }
@@ -508,10 +517,7 @@ export class RunManager {
         this.stopIfClosing();
         posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
-        // Every run Hermes holds keeps its record, for a restart to find it: a full registry takes no more
-        if (!this.deps.state.hasRoomForRun()) {
-          throw new MethodError(ErrorCodes.UNAVAILABLE, 'too many runs are going; send it again when one has ended', { retryable: true });
-        }
+        this.refuseWhenRegistryFull();
         this.deps.state.putSend(posting);
         try {
           await this.deps.state.flush();
@@ -534,16 +540,25 @@ export class RunManager {
           floor = null;
           continue;
         }
-        posted = true;
+        // The place in the run registry is taken before the POST, and becomes the run's record when
+        // Hermes takes it (synchronously after the answer): two POSTs out at once cannot both take
+        // the last place
+        this.refuseWhenRegistryFull();
         const options = this.runOptions(record.sessionKey) ?? {};
-        accepted = await this.deps.hermes.runs.start({
-          input: text,
-          sessionId: session.sessionId,
-          idempotencyKey: hermesIdempotencyKey(record.key, digestText),
-          ...(options.model ? { model: options.model } : {}),
-          ...(options.provider ? { provider: options.provider } : {}),
-          ...(options.modelOptions ? { modelOptions: options.modelOptions } : {}),
-        });
+        posted = true;
+        this.admitting += 1;
+        try {
+          accepted = await this.deps.hermes.runs.start({
+            input: text,
+            sessionId: session.sessionId,
+            idempotencyKey: hermesIdempotencyKey(record.key, digestText),
+            ...(options.model ? { model: options.model } : {}),
+            ...(options.provider ? { provider: options.provider } : {}),
+            ...(options.modelOptions ? { modelOptions: options.modelOptions } : {}),
+          });
+        } finally {
+          this.admitting -= 1;
+        }
       } catch (err) {
         if (this.closing && !posted) {
           if (!acked && !postedBefore) this.restore(record, null);

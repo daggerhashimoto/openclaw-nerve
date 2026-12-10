@@ -441,9 +441,9 @@ export class SidecarState {
     this.changed();
   }
 
-  /** Whether the registry holds fewer than `maxRuns` runs: room for one more. */
-  hasRoomForRun(): boolean {
-    return this.runs.size < this.limits.maxRuns;
+  /** Whether the registry has room for one more run, with `pending` runs being posted counted as held. */
+  hasRoomForRun(pending = 0): boolean {
+    return this.runs.size + pending < this.limits.maxRuns;
   }
 
   deleteRun(runId: string): void {

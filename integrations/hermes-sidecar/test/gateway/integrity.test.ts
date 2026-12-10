@@ -380,6 +380,22 @@ describe('the run registry, full', () => {
   });
 });
 
+describe('the run registry, filling while a POST is out', () => {
+  it('counts a run being posted, so two sends cannot both take its last place', async () => {
+    const c = await setup({ sidecar: { stateLimits: { maxRuns: 1 } }, seed: (fake) => { fake.store.createSession({ id: 'conv_a' }); fake.store.createSession({ id: 'conv_b' }); } });
+    h.fake.store.scripts.push([{ hang: true }]);
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const first = c.request('chat.send', { sessionKey: 'agent:hermes:direct:conv_a', message: 'a', idempotencyKey: 'slot-a' });
+    await held.reached;
+    await expect(c.request('chat.send', { sessionKey: 'agent:hermes:direct:conv_b', message: 'b', idempotencyKey: 'slot-b' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    held.release();
+    expect(await first).toEqual({ runId: 'slot-a', status: 'started' });
+    expect(h.sidecar.ctx.state.allRuns().map((r) => r.runId)).toEqual(['slot-a']);
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['a']);
+    await c.request('chat.abort', { sessionKey: 'agent:hermes:direct:conv_a' });
+  });
+});
+
 describe('a restart mid-run', () => {
   it('restores the streamed text and the frame numbering, so the live view goes on where it was', async () => {
     const c = await setup();

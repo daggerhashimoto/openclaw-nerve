@@ -47,7 +47,7 @@ describe('each card\'s schema file', () => {
   it('validates a payload by definition name, with readable errors', () => {
     expect(validatePayload('hs-05', 'QuestionListParams', {})).toEqual([]);
     expect(validatePayload('hs-01', 'SessionsDeleteParams', { key: 'agent:hermes:direct:x', surprise: 1 })).toEqual([expect.stringMatching(/additional properties \(surprise\)/)]);
-    expect(() => expectValidPayload('hs-08', 'ToolsInvokeParams', { tool: 3 })).toThrow(/ToolsInvokeParams \(hs-08\)/);
+    expect(() => expectValidPayload('hs-08', 'ToolsInvokeParams', { name: 3 })).toThrow(/ToolsInvokeParams \(hs-08\)/);
     expect(validatePayload('core', 'ChatAbortParams', { sessionKey: 'agent:hermes:main' })).toEqual([]);
     // A card file names the roots file to extend; the full schema (HERMES_SIDECAR_PROTOCOL_SCHEMA) only the definition
     expect(() => cardValidator('hs-03', 'NoSuchDefinition')).toThrow(process.env.HERMES_SIDECAR_PROTOCOL_SCHEMA ? /no schema for NoSuchDefinition/ : /hs-03.roots.json/);

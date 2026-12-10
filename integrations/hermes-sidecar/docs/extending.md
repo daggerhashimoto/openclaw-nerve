@@ -6,6 +6,8 @@ Each method group is one card (HS-01 to HS-10, in the table at the end). Groups 
 
 **A group changes only the files it owns (the table below) and its own lines in `src/manifest.ts`. Nothing else.**
 
+Besides the files in the table, a group owns the new files it adds for its tests: test files whose names start with its group's name (`test/methods/cron.test.ts`, `test/methods/cron-paging.test.ts`; under `test/methods/` unless they belong with another kind of test), and fixtures whose names start with its card id (`test/fixtures/hs-03-jobs-list.json`).
+
 The shared code has a seam for everything a group needs from it. If you still find you need a change in a file your group does not own, raise it with the maintainers instead of changing it yourself: the fix goes into the shared code first, and every group builds on it.
 
 A group never edits a shared test (any test outside its own files). Shared tests rely only on the chat core and on what the manifest says, so if one fails because your group implemented a method, tool or event, that is a defect in the shared code: report it to the maintainers.
@@ -19,7 +21,7 @@ export TMPDIR=<a directory on disk> && mkdir -p "$TMPDIR"
 
 # Fast: the sidecar's tests only (about 10 s), or one file
 npx vitest run --project node integrations/hermes-sidecar
-npx vitest run --project node integrations/hermes-sidecar/test/methods/cron.test.ts
+npx vitest run --project node integrations/hermes-sidecar/test/methods/<group>.test.ts   # your group's own test file
 
 # Types and lint of the sidecar
 npm run typecheck:hermes-sidecar
@@ -139,13 +141,18 @@ The fake's shapes follow responses captured from Hermes v1.0.0 at commit 2e0157d
 - **Schema validation** (`test/helpers/schema.ts`):
   - `validatePayload(card, definition, value)` and `expectValidPayload(...)` check a params, result or event payload against a definition of the published schema, from your card's own file `test/fixtures/protocol/<card>.schema.json`;
   - `validateFrames(readFrameLog(file))` checks a whole frame log (`HERMES_SIDECAR_FRAME_LOG`).
-- **Your card's schema file.** It holds the definitions your methods and events use, already generated. If you need another one, add a pattern to `<card>.roots.json` and regenerate your file only:
+- **Your card's schema file.** It holds the published definitions your methods and events use, already generated (the next point lists the payloads that have none). If you need another one, add a pattern to `<card>.roots.json` and regenerate your file only:
 
   ```bash
   node integrations/hermes-sidecar/scripts/extract-card-schemas.mjs <protocol.schema.json> 2026.12.2 <card>
   ```
 
   `<protocol.schema.json>` is the file in the unpacked `@openclaw/gateway-protocol` 2026.12.2 package (`npm pack` it into an empty directory and untar it); the script takes its path as an argument and has no default. Never regenerate another card's file or `protocol-subset.schema.json`.
+- **What the published schema does not cover.** Some payloads Nerve reads have no definition in `@openclaw/gateway-protocol` 2026.12.2, so no pattern brings them into a card's file. Test those against what Nerve's code reads (its parser, or the fields it uses), and never hand-edit a generated file:
+  - HS-04: the `exec.approval.list` result and the `exec.approval.requested` / `exec.approval.resolved` payloads. The file holds the params, the presentation and the snapshot (Nerve reads approvals in `src/features/attention/execApprovals.ts`).
+  - HS-06: the `usage.status` result: `^UsageStatus` matches no definition, and the file holds `SessionsUsageParams` only (Nerve reads the result with `parseUsageStatus` in `server/lib/gateway-usage.ts`).
+  - HS-07: the `session.message` and `sessions.changed` payloads; the file holds the subscribe params (Nerve reads the events in `src/features/chat/operations/streamEventHandler.ts`).
+  - HS-08: `POST /tools/invoke` is Nerve's HTTP contract, `{tool, args, sessionKey}` in and `{ok, result}` or `{ok: false, error}` out (`server/lib/gateway-client.ts`). `ToolsInvokeParams` in the file is the gateway method `tools.invoke`, whose tool is `name`: do not validate the HTTP body against it.
 
 ### Docs
 

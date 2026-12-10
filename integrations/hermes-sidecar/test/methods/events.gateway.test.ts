@@ -278,11 +278,15 @@ describe('the session tree', () => {
 
 describe('a deletion the session events found', () => {
   it('is recorded for the key, so the history read the notice brings asks Hermes nothing', async () => {
-    await start({}, { seed: seedCli });
+    // A slow list, so the head read's 404 finds the deletion, not the list
+    await start({ HERMES_SIDECAR_EVENTS_LIST_POLL_MS: '600000' }, { seed: seedCli });
     const tab = await h.client();
     await tab.request('sessions.messages.subscribe', { key: CLI_KEY });
     h.fake.store.deleteSession(CLI_ID);
     await tab.waitFor(() => changes(tab).some((p) => p.sessionKey === CLI_KEY && p.phase === 'message'), 4_000, 'the notice');
+    // The deletion is recorded for the key before the history read the notice brings
+    for (let waited = 0; waited < 2_000 && h.sidecar.ctx.state.session(CLI_KEY)?.goneSessionId !== CLI_ID; waited += 20) await sleep(20);
+    expect(h.sidecar.ctx.state.session(CLI_KEY)).toMatchObject({ sessionId: null, goneSessionId: CLI_ID });
     const reads = () => h.fake.requests.filter((r) => r.path.includes(CLI_ID)).length;
     const after = reads();
     expect(await history(tab, CLI_KEY)).toEqual([]);

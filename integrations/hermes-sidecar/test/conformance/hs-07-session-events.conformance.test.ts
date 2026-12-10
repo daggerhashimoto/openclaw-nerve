@@ -207,9 +207,11 @@ beforeAll(async () => {
   // Updates come from live sockets, not from test actions: React's act() checks do not apply
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = NodeWebSocket;
+  // Each directory is registered as soon as it is made, so a later failure still removes it
   const dataDir = await makeTempDir('hs07-nerve-data');
+  dirs.push(dataDir);
   const stateDir = await makeTempDir('hs07-state');
-  dirs.push(dataDir, stateDir);
+  dirs.push(stateDir);
   frameLog = path.join(dataDir, 'frames.jsonl');
   process.env.NERVE_DATA_DIR = dataDir;
 

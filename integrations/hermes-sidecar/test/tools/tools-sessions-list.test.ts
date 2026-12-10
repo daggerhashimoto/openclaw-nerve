@@ -47,9 +47,14 @@ describe('sessions_list', () => {
     // A Hermes session's key depends on the groups in the build (a cron run gets one of its own):
     // find those rows by their Hermes session id
     const byId = (rows: Listing['sessions'], id: string) => rows.find((row) => row.sessionId === id);
+    // A label is passed on only when the session list has one (the sessions group decides whether
+    // the main conversation has a default one)
+    const c = await h.client();
+    const listed = (await c.request('sessions.list', {}) as { sessions: Array<Record<string, unknown>> }).sessions.find((row) => row.key === MAIN)!;
     expect(byKey.get(MAIN)).toEqual({
       key: MAIN, agentId: 'hermes', kind: 'main', channel: 'unknown', archived: false, pinned: false, sidebarRoot: false,
-      label: 'Hermes', displayName: 'Hermes', updatedAt: expect.any(Number),
+      ...(typeof listed.label === 'string' ? { label: listed.label } : {}),
+      displayName: listed.displayName, updatedAt: expect.any(Number),
       model: 'glm-5.3', modelProvider: 'opencode-go', thinkingLevel: 'medium',
     });
     expect(byId(listing.sessions, 'api_one')).toMatchObject({

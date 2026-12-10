@@ -416,7 +416,13 @@ export class RunManager {
         posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
         this.deps.state.putSend(posting);
-        await this.deps.state.flush();
+        try {
+          await this.deps.state.flush();
+        } catch (err) {
+          // As for a queued send that cannot be written: the caller may send it again
+          this.deps.log.error('could not write a send before its POST', { runId: record.key, error: err });
+          throw new MethodError(ErrorCodes.UNAVAILABLE, 'the message could not be saved; try again', { retryable: true });
+        }
         this.stopIfClosing();
         // A queued send can be taken off the queue while its own first write is still out; when that
         // write fails, its caller is told it was not taken and the reservation is undone. Never post it then.

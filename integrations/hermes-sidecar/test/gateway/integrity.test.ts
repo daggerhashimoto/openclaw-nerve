@@ -177,6 +177,21 @@ describe('a queued send', () => {
     await c.request('chat.abort', { sessionKey: MAIN });
   });
 
+  it('to an idle session that cannot be written is refused as a queued one is: UNAVAILABLE, retryable, and not kept', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
+    writes.failNext({ times: 10, match: (data) => data.includes('"idle-w"') });
+    const err = await c.request('chat.send', { sessionKey: MAIN, message: 'idle', idempotencyKey: 'idle-w' }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'UNAVAILABLE', message: 'the message could not be saved; try again' });
+    const frame = c.frames.find((f) => f.type === 'res' && f.ok === false && (f.error as { message?: string } | undefined)?.message === 'the message could not be saved; try again');
+    expect((frame?.error as { retryable?: boolean } | undefined)?.retryable).toBe(true);
+    expect(h.sidecar.ctx.state.send('idle-w')).toBeNull();
+    expect(runPosts()).toHaveLength(0);
+    writes.clear();
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'idle', idempotencyKey: 'idle-w' })).toEqual({ runId: 'idle-w', status: 'started' });
+    await c.waitForRunEnd('idle-w');
+  });
+
   it('is refused, and not kept, when it cannot be written', async () => {
     const writes = new TestStateWriter();
     const c = await setup({ sidecar: { stateWriter: writes.write } });

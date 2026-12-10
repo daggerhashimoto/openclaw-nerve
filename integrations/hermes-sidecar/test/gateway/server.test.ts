@@ -42,16 +42,17 @@ describe('GET /health', () => {
 });
 
 describe('POST /tools/invoke', () => {
-  it('needs the sidecar token, and answers every tool unsupported until HS-08', async () => {
+  it('needs the sidecar token, and answers a tool it does not have as unsupported', async () => {
     h = await startHarness();
-    const body = JSON.stringify({ tool: 'sessions_list', args: {}, sessionKey: 'main' });
+    // A tool v1 leaves out (manifest `v1-out`), so no card makes it known
+    const body = JSON.stringify({ tool: 'memory_store', args: {}, sessionKey: 'main' });
     const port = h.sidecar.port;
     expect((await call(port, 'POST', '/tools/invoke', { body })).status).toBe(401);
     expect((await call(port, 'POST', '/tools/invoke', { body, headers: { Authorization: 'Bearer nope' } })).status).toBe(401);
     const auth = { Authorization: `Bearer ${TEST_TOKEN}`, 'Content-Type': 'application/json' };
     const unsupported = await call(port, 'POST', '/tools/invoke', { body, headers: auth });
     expect(unsupported.status).toBe(404);
-    expect(JSON.parse(unsupported.text)).toEqual({ ok: false, error: { type: 'not_found', message: 'unsupported tool: sessions_list' } });
+    expect(JSON.parse(unsupported.text)).toEqual({ ok: false, error: { type: 'not_found', message: 'unsupported tool: memory_store' } });
     expect((await call(port, 'POST', '/tools/invoke', { body: '{nope', headers: auth })).status).toBe(400);
     expect((await call(port, 'POST', '/tools/invoke', { body: JSON.stringify({ tool: '__proto__' }), headers: auth })).status).toBe(404);
     expect((await call(port, 'GET', '/tools/invoke', { headers: auth })).status).toBe(405);

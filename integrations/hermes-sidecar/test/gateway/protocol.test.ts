@@ -3,6 +3,7 @@
  * shutdown.
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import { implementedEvents, implementedMethods } from '../../src/manifest.js';
 import { GatewayClient, RpcError, startHarness, TEST_TOKEN, type Harness } from '../helpers/harness.js';
 
 let h: Harness;
@@ -32,8 +33,15 @@ describe('connect', () => {
       auth: { method: 'token', role: 'operator' },
       policy: { maxPayload: 8 * 1024 * 1024, maxBufferedBytes: 16 * 1024 * 1024, tickIntervalMs: 30_000 },
     });
-    expect((hello.features as { methods: string[] }).methods).toEqual(['agents.list', 'chat.abort', 'chat.history', 'chat.message.get', 'chat.send', 'sessions.list']);
-    expect((hello.features as { events: string[] }).events).toEqual(['agent', 'chat', 'connect.challenge', 'sessions.changed', 'shutdown', 'tick']);
+    // What the registry holds: the manifest's implemented methods and events, less those of a group
+    // that is off (server.ts checks that at startup), and always the chat core's
+    const { methods, events } = hello.features as { methods: string[]; events: string[] };
+    expect(methods).toEqual(h.sidecar.registry.methods());
+    expect(implementedMethods()).toEqual(expect.arrayContaining(methods));
+    expect(methods).toEqual(expect.arrayContaining(['agents.list', 'chat.abort', 'chat.history', 'chat.message.get', 'chat.send', 'sessions.list']));
+    expect(events).toEqual(h.sidecar.registry.events());
+    expect(implementedEvents()).toEqual(expect.arrayContaining(events));
+    expect(events).toEqual(expect.arrayContaining(['agent', 'chat', 'connect.challenge', 'sessions.changed', 'shutdown', 'tick']));
     expect((hello.policy as Record<string, unknown>).attachments).toBeUndefined();
     expect((hello.auth as { scopes: string[] }).scopes).toEqual(['operator.admin', 'operator.read', 'operator.write', 'operator.approvals', 'operator.pairing']);
   });
@@ -94,7 +102,7 @@ describe('dispatch', () => {
   it('answers unknown and unadvertised methods with the exact text Nerve matches', async () => {
     h = await startHarness();
     const c = await h.client();
-    for (const method of ['cron.list', 'sessions.patch', 'status', 'no.such.method', 'better-prompt.session.v1']) {
+    for (const method of ['agents.create', 'talk.catalog', 'no.such.method', 'better-prompt.session.v1']) {
       await expect(c.request(method, {})).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: `unknown method: ${method}` });
     }
     await expect(c.request('connect', {})).rejects.toMatchObject({ message: 'already connected' });

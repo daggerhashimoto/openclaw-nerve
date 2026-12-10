@@ -8,6 +8,8 @@ Each method group is one card (HS-01 to HS-10, in the table at the end). Groups 
 
 The shared code has a seam for everything a group needs from it. If you still find you need a change in a file your group does not own, raise it with the maintainers instead of changing it yourself: the fix goes into the shared code first, and every group builds on it.
 
+A group never edits a shared test (any test outside its own files). Shared tests rely only on the chat core and on what the manifest says, so if one fails because your group implemented a method, tool or event, that is a defect in the shared code: report it to the maintainers.
+
 ## The loop
 
 Run these from the root of your Nerve checkout. Tests put their temp files under `os.tmpdir()`; where `/tmp` is held in RAM, point `TMPDIR` at a directory on disk.

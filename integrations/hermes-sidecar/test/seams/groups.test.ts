@@ -88,7 +88,7 @@ describe('ctx.invoke', () => {
       handlers: {
         status: async (_p, ctx) => {
           fromTool = await ctx.invoke('agents.list');
-          await expect(ctx.invoke('cron.list')).rejects.toMatchObject({ message: 'unknown method: cron.list' });
+          await expect(ctx.invoke('agents.create')).rejects.toMatchObject({ message: 'unknown method: agents.create' });
           // afterResponse work runs: a send through invoke starts its run
           return ctx.invoke('chat.send', { sessionKey: MAIN, message: 'from inside', idempotencyKey: 'inside-1' });
         },

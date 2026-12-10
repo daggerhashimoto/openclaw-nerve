@@ -41,7 +41,7 @@ export interface RunsApi {
    * routes only on the body (api_server_runs.py:843-846; the lock is applied only by session
    * chat, api_server.py:2803).
    */
-  start(options: { input: string; sessionId?: string; idempotencyKey: string; model?: string; provider?: string }): Promise<HermesRunAccepted>;
+  start(options: { input: string; sessionId?: string; idempotencyKey: string; model?: string; provider?: string; modelOptions?: Record<string, unknown> }): Promise<HermesRunAccepted>;
   /** Events after `lastSeq` (all retained ones when it is undefined). */
   events(runId: string, options?: { lastSeq?: number; idleTimeoutMs?: number }): Promise<RunEventStream>;
   status(runId: string): Promise<HermesRunStatus>;
@@ -62,13 +62,14 @@ export function hermesIdempotencyKey(key: string, digest: (value: string) => str
 
 export function createRunsApi(transport: HermesTransport): RunsApi {
   return {
-    async start({ input, sessionId, idempotencyKey, model, provider }) {
+    async start({ input, sessionId, idempotencyKey, model, provider, modelOptions }) {
       const res = await transport.request({
         method: 'POST',
         path: ['v1', 'runs'],
         headers: { 'Idempotency-Key': idempotencyKey },
         // Without a session id the run gets a session named after its run id (api_server_runs.py:878)
-        body: { input, ...(sessionId ? { session_id: sessionId } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}) },
+        // `model_options` carries a reasoning effort for this run (api_server_request_options.py:13-34, :72-74)
+        body: { input, ...(sessionId ? { session_id: sessionId } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}), ...(modelOptions ? { model_options: modelOptions } : {}) },
       });
       return asRunAccepted(res.body);
     },

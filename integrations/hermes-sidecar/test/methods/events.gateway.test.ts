@@ -226,6 +226,29 @@ describe('a turn made by someone else in Hermes', () => {
   });
 });
 
+describe('a session deleted in Hermes while a tab shows it (live checklist step 5)', () => {
+  it('is told to the tab at once after another read found it gone, once, and then read no more', async () => {
+    // Slow clocks: whatever the tab hears here comes from the 404 another read got, not from polling
+    await start({ HERMES_SIDECAR_EVENTS_POLL_MS: '60000', HERMES_SIDECAR_EVENTS_LIST_POLL_MS: '60000' }, { seed: seedCli });
+    const tab = await h.client();
+    await tab.request('sessions.messages.subscribe', { key: CLI_KEY });
+    const other = await h.client();
+    h.fake.store.deleteSession(CLI_ID);
+    // Another client's history read gets Hermes' 404 first, and the key loses its mapping
+    expect(await history(other, CLI_KEY)).toEqual([]);
+    const t0 = Date.now();
+    await tab.waitFor(() => changes(tab).some((p) => p.sessionKey === CLI_KEY && p.phase === 'message'), 2_000, 'the notice');
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    // The tab reads history once on the notice; after that nothing asks Hermes about the session
+    expect(await history(tab, CLI_KEY)).toEqual([]);
+    const reads = () => h.fake.requests.filter((r) => r.path.includes(CLI_ID)).length;
+    const after = reads();
+    await sleep(1_500);
+    expect(reads()).toBe(after);
+    expect(changes(tab).filter((p) => p.sessionKey === CLI_KEY && p.phase === 'message')).toHaveLength(1);
+  });
+});
+
 describe('the session tree', () => {
   it('hears of created, renamed and deleted sessions, a cron run\'s among them; sessions.list shows the same', async () => {
     await start();

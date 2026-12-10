@@ -29,6 +29,23 @@ interface Stub {
   emitRun: RunEventListener;
   mapping: Map<string, { sessionId: string | null; lineageRootId: string | null }>;
   failMessages: { next: HermesError | null };
+  /** Hold the next head read (or list read) until the returned release is called. */
+  holdMessages(): () => void;
+  holdList(): () => void;
+  /** The next directory.resolve of an unmapped key fails like a network error. */
+  failResolve: { next: number };
+  /** directory.resolve finds sessions but cannot store their mapping (the map is full). */
+  mapFull: { on: boolean };
+  /** Sessions Hermes deleted: a head read of one answers 404 `session_not_found`. */
+  deleted: Set<string>;
+  /** The sends the state holds for every key. */
+  sends: Array<{ key: string; sessionKey: string; status: string; hermesRunId: string | null; userRowId: number | null; floorRowId: number | null; createdAt: number }>;
+}
+
+function deferred(): { promise: Promise<void>; release: () => void } {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => { release = resolve; });
+  return { promise, release };
 }
 
 function stub(): Stub {
@@ -43,6 +60,11 @@ function stub(): Stub {
     [OTHER, { sessionId: 's-other', lineageRootId: 's-other' }],
   ]);
   const failMessages = { next: null as HermesError | null };
+  const holds = { messages: [] as Array<Promise<void>>, list: [] as Array<Promise<void>> };
+  const failResolve = { next: 0 };
+  const mapFull = { on: false };
+  const sends: Stub['sends'] = [];
+  const deleted = new Set<string>();
   const ctx = {
     agentId: 'hermes',
     keys: new SessionKeys('hermes'),
@@ -52,18 +74,24 @@ function stub(): Stub {
       sessions: {
         async messages(sessionId: string, options: { limit: number }) {
           calls.push(`messages ${sessionId}`);
+          const held = holds.messages.shift();
+          if (held) await held;
           if (failMessages.next) {
             const err = failMessages.next;
             failMessages.next = null;
             throw err;
           }
+          if (deleted.has(sessionId)) throw new HermesError('http', 'gone', { status: 404, code: 'session_not_found' });
           const all = rows.get(sessionId) ?? [];
           const tail = all.slice(-options.limit);
           return { sessionId, rows: tail, hasMore: all.length > tail.length, nextCursor: null };
         },
         async list() {
           calls.push('list');
-          return { sessions: [...sessions], hasMore: false };
+          const answer = { sessions: [...sessions], hasMore: false };
+          const held = holds.list.shift();
+          if (held) await held;
+          return answer;
         },
       },
     },
@@ -72,12 +100,44 @@ function stub(): Stub {
         const entry = mapping.get(key);
         return entry ? { key, ...entry, lastBoundRowId: 0 } : null;
       },
-      sendsForSession: () => [],
+      sendsForSession: (key: string) => sends.filter((send) => send.sessionKey === key),
+      putSession: (entry: { key: string; sessionId: string | null; lineageRootId: string | null }) => {
+        mapping.set(entry.key, { sessionId: entry.sessionId, lineageRootId: entry.lineageRootId });
+      },
+      sessionByHermesId: (id: string) => {
+        for (const [key, entry] of mapping) if (entry.sessionId === id || entry.lineageRootId === id) return { key, ...entry };
+        return null;
+      },
     },
     directory: {
-      resolve: async (key: string) => (mapping.has(key) ? { key, ...mapping.get(key)! } : null),
-      keyFor: (session: HermesSession) => `agent:hermes:direct:${session.id}`,
+      resolve: async (key: string) => {
+        if (mapping.has(key)) return { key, ...mapping.get(key)! };
+        calls.push(`resolve ${key}`);
+        if (failResolve.next > 0) {
+          failResolve.next -= 1;
+          throw new HermesError('network', 'unreachable');
+        }
+        const id = key.split(':').pop()!;
+        if (!rows.has(id)) return null;
+        if (mapFull.on) return { key, sessionId: id, lineageRootId: id };
+        mapping.set(key, { sessionId: id, lineageRootId: id });
+        return { key, ...mapping.get(key)! };
+      },
+      // Names a listed session and maps it on first sight, as core/sessionDirectory.ts keyFor does
+      keyFor: (session: HermesSession) => {
+        const root = session._lineage_root_id ?? session.id;
+        for (const [key, entry] of mapping) if (entry.sessionId === session.id || entry.lineageRootId === root) return key;
+        const key = `agent:hermes:direct:${root}`;
+        mapping.set(key, { sessionId: session.id, lineageRootId: root });
+        return key;
+      },
       noteSessionId: () => false,
+      forget: (key: string, expected?: string) => {
+        const entry = mapping.get(key);
+        if (!entry || (expected !== undefined && entry.sessionId !== expected)) return false;
+        mapping.delete(key);
+        return true;
+      },
       invalidate: () => {},
     },
     runs: {
@@ -91,7 +151,15 @@ function stub(): Stub {
   const emitRun: RunEventListener = (run, event, info) => {
     for (const listener of listeners) listener(run, event, info);
   };
-  return { ctx, hub, calls, rows, sessions, busy, emitRun, mapping, failMessages };
+  const hold = (list: Array<Promise<void>>) => () => {
+    const gate = deferred();
+    list.push(gate.promise);
+    return gate.release;
+  };
+  return {
+    ctx, hub, calls, rows, sessions, busy, emitRun, mapping, failMessages,
+    holdMessages: hold(holds.messages), holdList: hold(holds.list), failResolve, sends, deleted, mapFull,
+  };
 }
 
 let nextConn = 0;
@@ -403,5 +471,261 @@ describe('runs of the sidecar\'s', () => {
     s.emitRun({ ...run, sessionKey: OTHER }, { event: 'tool.completed' }, { replayed: true });
     await vi.advanceTimersByTimeAsync(0);
     expect(s.calls).toEqual([]);
+  });
+});
+
+describe('a read that was out when things changed', () => {
+  it('an unsubscribe during the subscribe read is not undone when the read comes back', async () => {
+    const a = connect(s.hub);
+    const release = s.holdMessages();
+    const answer = service.subscribe(a, MAIN);
+    await vi.advanceTimersByTimeAsync(0);
+    // The tab switched to another session before the answer came
+    expect(service.unsubscribe(a, MAIN)).toBe(true);
+    release();
+    expect(await answer).toEqual({ subscribed: false, key: MAIN });
+    expect(service.watched()).toEqual([]);
+    const reads = s.calls.length;
+    add(s, 's-main');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(s.calls.length).toBe(reads);
+    expect(messagesOf(a)).toEqual([]);
+  });
+
+  it('of two subscribes for one key with an unsubscribe between, only the later one holds', async () => {
+    const a = connect(s.hub);
+    const first = s.holdMessages();
+    const one = service.subscribe(a, MAIN);
+    await vi.advanceTimersByTimeAsync(0);
+    service.unsubscribe(a, MAIN);
+    const two = service.subscribe(a, MAIN);
+    first();
+    expect(await one).toEqual({ subscribed: false, key: MAIN });
+    expect(await two).toEqual({ subscribed: true, key: MAIN, agentId: 'hermes' });
+    expect(service.watched().map((w) => [w.key, w.subscribers])).toEqual([[MAIN, 1]]);
+  });
+
+  it('a head page of a session the key has left is not delivered under the key', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    const old = add(s, 's-main', 'user', 'a row of the old session');
+    const release = s.holdMessages();
+    await vi.advanceTimersByTimeAsync(1_000);
+    // main moved to another session while the read was out (a reset, a send after a delete)
+    s.rows.set('s-new', []);
+    const fresh = add(s, 's-new', 'user', 'a row of the new session');
+    s.mapping.set(MAIN, { sessionId: 's-new', lineageRootId: 's-new' });
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(messagesOf(a)).not.toContain(`h${old.id}`);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(messagesOf(a)).toEqual([`h${fresh.id}`]);
+  });
+
+  it('a send that began posting while the head read was out holds its prompt back until it is bound', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    const release = s.holdMessages();
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The send is being posted, and Hermes already stored its prompt
+    s.sends.push({ key: 'k1', sessionKey: MAIN, status: 'posting', hermesRunId: null, userRowId: null, floorRowId: 0, createdAt: 1 });
+    const prompt = add(s, 's-main', 'user', 'go');
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(messagesOf(a)).toEqual([]);
+    // Posted (binding the prompt is core/bindings.ts's, tested there and in events.gateway.test.ts)
+    s.sends.length = 0;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(messagesOf(a)).toEqual([`h${prompt.id}`]);
+  });
+
+  it('a direct key that could not be resolved for a moment is resolved again, and its subscriber told to read', async () => {
+    s.rows.set('fresh', []);
+    const key = 'agent:hermes:direct:fresh';
+    const a = connect(s.hub);
+    s.failResolve.next = 1;
+    expect(await service.subscribe(a, key)).toMatchObject({ subscribed: true });
+    expect(service.watched().find((w) => w.key === key)?.cursor).toBeNull();
+    await vi.advanceTimersByTimeAsync(2_250);
+    expect(s.calls.filter((c) => c === `resolve ${key}`)).toHaveLength(2);
+    expect(noticesOf(a).map((n) => n.payload.phase)).toEqual(['message']);
+    const row = add(s, 'fresh');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(messagesOf(a)).toEqual([`h${row.id}`]);
+  });
+
+  it('a list read that was out when a session was deleted does not map that session again', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    s.sessions.push({ id: 'x', message_count: 1, last_active: 5 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(s.mapping.has('agent:hermes:direct:x')).toBe(true);
+    const release = s.holdList();
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Deleted through the sidecar while the list read was out (sessions.delete drops the mapping)
+    s.mapping.delete('agent:hermes:direct:x');
+    s.sessions.length = 0;
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.mapping.has('agent:hermes:direct:x')).toBe(false);
+  });
+});
+
+describe('more reads overtaken by a change', () => {
+  it('a 404 for a session the key left during the read is not taken for the key\'s session being deleted', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    const release = s.holdMessages();
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The key moved to another, live session, and the one it left was deleted
+    s.rows.set('s-new', []);
+    s.mapping.set(OTHER, { sessionId: 's-new', lineageRootId: 's-new' });
+    s.deleted.add('s-other');
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.mapping.get(OTHER)).toEqual({ sessionId: 's-new', lineageRootId: 's-new' });
+    // Later its mapping is evicted, and a tab subscribes again: its live session is found again
+    s.mapping.delete(OTHER);
+    service.unsubscribe(a, OTHER);
+    s.rows.set('other', s.rows.get('s-new')!);
+    await service.subscribe(a, OTHER);
+    expect(s.calls).toContain(`resolve ${OTHER}`);
+  });
+
+  it('a key whose found session cannot be stored (the map is full) costs one resolve per read, not a loop', async () => {
+    s.rows.set('fresh', []);
+    s.mapFull.on = true;
+    const key = 'agent:hermes:direct:fresh';
+    const a = connect(s.hub);
+    expect(await service.subscribe(a, key)).toMatchObject({ subscribed: true });
+    expect(s.calls.filter((c) => c === `resolve ${key}`).length).toBeLessThanOrEqual(3);
+    const row = add(s, 'fresh');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(messagesOf(a)).toEqual([`h${row.id}`]);
+  });
+});
+
+describe('a session deleted in Hermes while a tab shows it', () => {
+  const quiet = (from: number) => s.calls.slice(from).filter((c) => c !== 'list');
+  const phases = (conn: { sent: Array<{ event: string; payload: Record<string, unknown> }> }) => noticesOf(conn).filter((n) => n.payload.phase === 'message');
+
+  it('is told at once when another read found it gone, once, and is not read again', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    const before = s.calls.length;
+    // A history read got Hermes' 404 and dropped the mapping (methods/chat.ts)
+    s.deleted.add('s-other');
+    s.sessions.length = 0;
+    s.mapping.delete(OTHER);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(phases(a)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(quiet(before)).toEqual([]);
+    expect(phases(a)).toHaveLength(1);
+    expect(noticesOf(a).filter((n) => n.payload.reason === 'delete')).toHaveLength(1);
+  });
+
+  it('is told once when the list is first to show it gone, and is not read after that', async () => {
+    const slow = new SessionEvents(s.ctx, { pollMs: 60_000, listPollMs: 5_000 });
+    slow.start();
+    try {
+      const a = connect(s.hub);
+      await slow.subscribe(a, OTHER);
+      s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      const before = s.calls.length;
+      s.deleted.add('s-other');
+      s.sessions.length = 0;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(noticesOf(a).map((n) => n.payload.reason ?? n.payload.phase)).toEqual(['delete', 'message']);
+      expect(quiet(before)).toEqual([]);
+      // The tab's history read after the notice gets the 404 and drops the mapping
+      s.mapping.delete(OTHER);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(quiet(before)).toEqual([]);
+      expect(phases(a)).toHaveLength(1);
+    } finally {
+      const closing = slow.close(10);
+      await vi.advanceTimersByTimeAsync(20);
+      await closing;
+    }
+  });
+
+  it('is not read again after its first 404, and the list\'s later delete adds no second notice', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    s.deleted.add('s-other');
+    s.sessions.length = 0;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(phases(a)).toHaveLength(1);
+    const reads = s.calls.filter((c) => c === 'messages s-other').length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.calls.filter((c) => c === 'messages s-other').length).toBe(reads);
+    expect(phases(a)).toHaveLength(1);
+  });
+
+  it('its own 404 drops the key\'s mapping and records the deletion, so resolving the key asks Hermes nothing', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    s.deleted.add('s-other');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(phases(a)).toHaveLength(1);
+    expect(s.mapping.get(OTHER)).toEqual({ sessionId: null, lineageRootId: null });
+    await s.ctx.directory.resolve(OTHER);
+    expect(s.calls).not.toContain(`resolve ${OTHER}`);
+  });
+
+  it('a new subscribe on a key whose session it saw go asks Hermes nothing to find it', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The list shows it gone, then the tab's history read gets Hermes' 404 and drops the mapping
+    s.deleted.add('s-other');
+    s.sessions.length = 0;
+    await vi.advanceTimersByTimeAsync(5_000);
+    s.mapping.delete(OTHER);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(phases(a)).toHaveLength(1);
+    // The tab subscribes again (a reload)
+    service.unsubscribe(a, OTHER);
+    const before = s.calls.length;
+    expect(await service.subscribe(a, OTHER)).toMatchObject({ subscribed: true });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(quiet(before)).toEqual([]);
+  });
+
+  it('a session that only left the list (archived, hidden) is read for a run of the sidecar\'s, and polled again once listed', async () => {
+    const slow = new SessionEvents(s.ctx, { pollMs: 60_000, listPollMs: 5_000 });
+    slow.start();
+    try {
+      const a = connect(s.hub);
+      await slow.subscribe(a, OTHER);
+      s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      s.sessions.length = 0;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(phases(a)).toHaveLength(1);
+      const row = add(s, 's-other', 'user', 'a turn sent through the sidecar');
+      s.emitRun({ runId: 'k2', sessionKey: OTHER, hermesRunId: 'run_2' }, { event: 'message.delta' }, { replayed: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(messagesOf(a)).toEqual([`h${row.id}`]);
+      // Unarchived: it is listed again, and a row from elsewhere comes by the clock
+      s.sessions.push({ id: 's-other', message_count: 2, last_active: 9 });
+      await vi.advanceTimersByTimeAsync(10_000);
+      const later = add(s, 's-other', 'assistant', 'from the CLI');
+      s.sessions[0] = { id: 's-other', message_count: 3, last_active: 10 };
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(messagesOf(a)).toEqual([`h${row.id}`, `h${later.id}`]);
+      expect(phases(a)).toHaveLength(1);
+    } finally {
+      const closing = slow.close(10);
+      await vi.advanceTimersByTimeAsync(20);
+      await closing;
+    }
   });
 });

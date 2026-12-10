@@ -347,8 +347,9 @@ describe('frames', () => {
   it('are valid protocol frames, and session.message carries what chat.history shows for the row', async () => {
     const dir = await import('node:os').then((os) => os.tmpdir());
     const log = path.join(dir, `hs07-frames-${process.pid}-${Date.now()}.jsonl`);
-    await start({ HERMES_SIDECAR_FRAME_LOG: log }, { seed: seedCli });
     try {
+      // Inside the try: the sidecar makes the log before it listens, so a failed start leaves one too
+      await start({ HERMES_SIDECAR_FRAME_LOG: log }, { seed: seedCli });
       const c = await h.client();
       await c.request('sessions.messages.subscribe', { key: CLI_KEY });
       h.fake.store.appendRow(CLI_ID, { role: 'user', content: 'frame check' });

@@ -269,6 +269,8 @@ describe('Nerve\'s chat in two tabs on one session', () => {
     await waitFor(() => expect(sidecar!.ctx.hub.ready().length).toBe(2));
     const prompt = 'Run sleep 6 with the terminal tool, then say done.';
     hermes().store.scripts.push([
+      // The tool starts only once tab B shows the prompt, so a slow render cannot make the prompt late
+      { gate: 'two-tabs-tool' },
       { tool: 'terminal', preview: 'sleep 6', args: { command: 'sleep 6' }, result: 'slept', ms: 1_500 },
       { gate: 'two-tabs-answer' },
       { delta: 'Done, it slept.' },
@@ -281,6 +283,7 @@ describe('Nerve\'s chat in two tabs on one session', () => {
     const toolEnded = hermes().store.runs.size > 0 && [...hermes().store.runs.values()].some((r) => r.backlog.some((e) => e.payload.event === 'tool.completed'));
     expect(toolEnded).toBe(false);
     await waitFor(() => expect(b.chat.isGenerating).toBe(true), { timeout: 5_000, interval: 20 });
+    await act(async () => { hermes().store.openGate('two-tabs-tool'); });
 
     // The finished tool, while the run still waits for its answer. Nerve keeps a running turn's rows
     // out of the transcript until its final (src/contexts/ChatContext.tsx, "Rows of a run on screen

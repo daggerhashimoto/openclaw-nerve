@@ -1251,3 +1251,25 @@ describe('round 5', () => {
     }
   });
 });
+
+describe('round 6', () => {
+  it('a conversation change whose first read failed is still told, once, before the new rows', async () => {
+    const a = connect(s.hub);
+    add(s, 's-main', 'user', 'in the old conversation');
+    await service.subscribe(a, MAIN);
+    // main moves to another session (a reset); the first read of it fails for a moment
+    s.rows.set('s-new', []);
+    const fresh = add(s, 's-new', 'user', 'in the new conversation');
+    s.mapping.set(MAIN, { sessionId: 's-new', lineageRootId: 's-new' });
+    s.failMessages.next = new HermesError('http', 'busy', { status: 503, code: 'busy' });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(a.sent.filter((f) => f.event === 'session.message' || f.event === 'sessions.changed')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const told = a.sent.filter((f) => f.event === 'session.message' || (f.event === 'sessions.changed' && f.payload.phase === 'message'));
+    expect(told.map((f) => f.event)).toEqual(['sessions.changed', 'session.message']);
+    expect(messagesOf(a)).toEqual([`h${fresh.id}`]);
+    // Later reads do not tell it again
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(noticesOf(a).filter((n) => n.payload.phase === 'message')).toHaveLength(1);
+  });
+});

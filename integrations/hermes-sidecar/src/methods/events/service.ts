@@ -163,6 +163,12 @@ interface Watch {
   urgent: Array<{ at: number; forRun: boolean; tries: number }>;
   /** Bumped each time the list shows the session gone: a clock read that began before is not used. */
   listEpoch: number;
+  /**
+   * The key moved to another conversation and its subscribers have not been told yet: the first
+   * read of the new one that gets through tells them, before any of its rows (any read-again notice
+   * does).
+   */
+  switchPending: boolean;
   /** The directory refused the key (another key's session): the subscribe is refused with it. */
   refusal: MethodError | null;
   reading: Promise<void> | null;
@@ -333,6 +339,7 @@ export class SessionEvents {
       dueAt: Date.now() + this.settings.pollMs,
       urgent: [],
       listEpoch: 0,
+      switchPending: false,
       refusal: null,
       reading: null,
       again: false,
@@ -425,8 +432,12 @@ export class SessionEvents {
 
   /** "This session's transcript changed in a way not sent row by row: read it again." */
   private notice(watch: Watch, only?: ReadonlySet<string>): void {
-    // A notice to every subscriber is the one those waiting for the start need too
-    if (!only) watch.awaitingStart.clear();
+    // A notice to every subscriber is the one those waiting for the start need too, and the one a
+    // conversation change owes them
+    if (!only) {
+      watch.awaitingStart.clear();
+      watch.switchPending = false;
+    }
     this.toSubscribers(watch, 'sessions.changed', { sessionKey: watch.key, agentId: this.ctx.agentId, phase: 'message', ts: Date.now() }, only);
   }
 
@@ -478,7 +489,6 @@ export class SessionEvents {
     if (!sessionId || sessionId === watch.goneSessionId || sessionId === this.gone.get(watch.key)?.id) {
       return this.noSession(watch, sessionId, tombstoned);
     }
-    let switched = false;
     const parked = watch.parked;
     watch.parked = null;
     if (watch.sessionId === null && parked && (parked.sessionId === sessionId || (parked.lineageRootId !== null && parked.lineageRootId === entry!.lineageRootId))) {
@@ -493,7 +503,7 @@ export class SessionEvents {
       // Another conversation under the key (main started over, a reset): its rows are all new
       if (watch.sessionId !== null && !rotated) {
         watch.cursor = 0;
-        switched = true;
+        watch.switchPending = true;
       }
       watch.sessionId = sessionId;
       watch.lineageRootId = entry!.lineageRootId;
@@ -580,6 +590,8 @@ export class SessionEvents {
       this.notice(watch);
       return true;
     }
+    // The conversation changed under the key since the last read that got through: say so first
+    const switched = watch.switchPending;
     if (switched) this.notice(watch);
     if (outcome.rows.length === 0) return switched;
     // Bind prompts of the sidecar's own sends first, so a row carries what chat.history would show:

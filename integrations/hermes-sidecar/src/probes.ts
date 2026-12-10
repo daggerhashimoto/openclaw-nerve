@@ -185,6 +185,8 @@ interface ProbeState {
   /** Hermes answered the last read of /health. */
   reachable: boolean | null;
   running: Promise<void> | null;
+  /** When Hermes was last read for a check (ms), answered or not. */
+  lastReadAt: number;
   timer: ReturnType<typeof setTimeout> | null;
   warned: Set<string>;
   attached: boolean;
@@ -199,6 +201,7 @@ function stateOf(ctx: SidecarContext): ProbeState {
       compat: { version: null, routes: { at: null, verdicts: {} }, checkedAt: null },
       reachable: null,
       running: null,
+      lastReadAt: 0,
       timer: null,
       warned: new Set(),
       attached: false,
@@ -296,6 +299,7 @@ function runCheck(ctx: SidecarContext, state: ProbeState, read: () => Promise<{ 
   if (state.running) return state.running;
   state.running = (async () => {
     const before = { reachable: state.reachable, version: state.compat.version?.reported ?? null, checked: state.compat.checkedAt !== null };
+    state.lastReadAt = Date.now();
     const now = await read();
     state.reachable = now.reachable;
     if (!now.reachable) return;
@@ -367,14 +371,18 @@ export const probes: Probes = {
   health(ctx) {
     const state = STATES.get(ctx);
     if (!state) return {};
-    // No check yet (Hermes was not there at startup), or the server read another version than the
-    // last check saw: check again from a read of Hermes of its own, in the background. The server's
-    // version can be older than the last check's (it keeps its read for a while), so it only
-    // prompts a read and is never taken as the answer.
+    // Check again from a read of Hermes of its own, in the background, when: no check ran yet
+    // (Hermes was not there at startup); the server read another version than the last check saw
+    // (the server's version can be older than the last check's, and it keeps the last version it
+    // read when Hermes stops sending one, so it only prompts a read and is never the answer); or the
+    // last read is older than the interval (no client is connected to poll, and Hermes may have
+    // changed in a way the server's version does not show, such as no longer reporting one)
+    const { intervalMs, timeoutMs } = ctx.settings.get(probesSettings);
     const seen = ctx.hermesVersion();
     const { version, routes } = state.compat;
-    if (state.compat.checkedAt === null || (seen !== null && seen.slice(0, 64) !== (version?.reported ?? null))) {
-      void runCheck(ctx, state, () => readHealth(ctx, ctx.settings.get(probesSettings).timeoutMs));
+    const due = intervalMs > 0 && Date.now() - state.lastReadAt >= intervalMs;
+    if (state.compat.checkedAt === null || due || (seen !== null && seen.slice(0, 64) !== (version?.reported ?? null))) {
+      void runCheck(ctx, state, () => readHealth(ctx, timeoutMs));
     }
     if (state.compat.checkedAt === null) return {};
     if (version?.verdict === 'tested' && routes.at === null) return {};

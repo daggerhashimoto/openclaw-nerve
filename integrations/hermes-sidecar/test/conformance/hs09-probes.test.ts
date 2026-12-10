@@ -434,3 +434,23 @@ describe('what a check keeps from the one before it', () => {
     expect(compatibility(h.sidecar.ctx)!.version?.reported).toBe('1.6.0');
   });
 });
+
+describe('a /health request with no client connected', () => {
+  it('reads Hermes again once the last read is older than the interval, and finds a version that is gone', async () => {
+    const log = recorder();
+    h = await startHarness({ log, env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '60' } });
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'tested', 'the startup check');
+    // Nobody connected, so nothing polls; Hermes now answers without a version, which the server's cached read does not show
+    fakeHealth(h.fake).raw = { status: 200, body: JSON.stringify({ status: 'ok', platform: 'hermes-agent' }), contentType: 'application/json' };
+    await sleep(100);
+    await get(h.sidecar.port, '/health');
+    expect(h.sidecar.ctx.hermesVersion()).toBe('1.0.0');
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'unknown', 'the re-check');
+    expect(log.warnings().filter((l) => l.message.startsWith('Hermes did not report a version'))).toHaveLength(1);
+    // Within the interval, a /health request does not read Hermes again
+    const reads = healthReads(h.fake);
+    await get(h.sidecar.port, '/health');
+    await sleep(20);
+    expect(healthReads(h.fake) - reads).toBeLessThanOrEqual(1);
+  });
+});

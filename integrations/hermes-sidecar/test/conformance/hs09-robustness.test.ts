@@ -3,8 +3,13 @@
  * name with the right error, keep the connections that did nothing wrong, and leak nothing.
  *
  * - From a client: seeded garbage (not JSON, cut short, wrong types, forged cursors, every chat
- *   method with nonsense params), an oversized frame, a binary frame, a flood of requests, a client
- *   that stops reading, one that vanishes in the middle of a run or of a request.
+ *   method with nonsense params), a deeply nested frame, a flood of requests, connections that go
+ *   in every way, a client that stops reading, one that vanishes in the middle of a run or of a
+ *   request.
+ *
+ * The limits themselves (frame size, connection cap, request rate, lockouts) belong to the
+ * hardening and are tested there (test/gateway/hardening.test.ts, HS-10); a binary frame's close is
+ * the protocol core's (test/gateway/protocol.test.ts). The tests here hold whichever limits apply.
  * - From Hermes (hs09-hermes-proxy.ts in front of the fake): garbage, a wrong shape, unexpected
  *   statuses, a redirect, a body cut short, one that never comes, one too large; an event stream
  *   that repeats, garbles, reorders or drops its frames.
@@ -183,21 +188,6 @@ describe('a client that sends garbage', () => {
     }, 40_000);
   }
 
-  it('closes a socket that sends an oversized or a binary frame, and only that one', async () => {
-    h = await startHarness({ seed, sidecar: { policy: { maxPayload: 64 * 1024 } } });
-    const bystander = await h.client();
-    const big = await h.client();
-    big.ws!.send(JSON.stringify({ type: 'req', id: 'big', method: 'chat.history', params: { sessionKey: MAIN, pad: 'x'.repeat(70 * 1024) } }));
-    await big.waitForClose();
-    expect(big.closeCode).toBe(1009);
-    const binary = await h.client();
-    binary.ws!.send(Buffer.from([0xff, 0x00, 0x7b]));
-    await binary.waitForClose();
-    expect(binary.closeCode).toBe(1003);
-    expect(await bystander.request('agents.list', {})).toMatchObject({ agents: expect.any(Array) });
-    await until(() => h!.sidecar.ctx.hub.size === 1, 'the closed sockets forgotten');
-  });
-
   it('answers a request whose params are nested very deep', async () => {
     h = await startHarness({ seed });
     const c = await h.client();
@@ -210,11 +200,12 @@ describe('a client that sends garbage', () => {
   // DEFECT (foundation, src/protocol/endpoint.ts onMessage with src/protocol/frameLog.ts): with
   // HERMES_SIDECAR_FRAME_LOG set, an inbound frame nested deeper than JSON.stringify can follow (a
   // 40 KB frame) parses, but the frame log's redaction (`redactFrame`, JSON.stringify) throws a
-  // RangeError in `onMessage`, outside any try. The request is never answered and the rejection
-  // escapes unhandled: the CLI logs it and goes on, a host without that handler exits. The frame
-  // log should never throw ("a debugging aid must never take the sidecar down"), or the parse
-  // should refuse such depth. Expected to fail until the foundation fixes it.
-  it.fails('answers that request with the frame log on, without an unhandled rejection [defect: frame log throws on deep frames]', async () => {
+  // RangeError before the request is dispatched, so the request is never answered. Since the
+  // foundation's db28364 the throw is caught and logged ("frame handling failed") instead of
+  // escaping as an unhandled rejection; the missing answer remains. The frame log should never
+  // throw ("a debugging aid must never take the sidecar down"), or the parse should refuse such
+  // depth with an error answer. Expected to fail until the foundation fixes it.
+  it.fails('answers that request with the frame log on, and lets no rejection escape [defect: frame log throws on deep frames]', async () => {
     const dir = await makeTempDir('hs09-deep');
     dirs.push(dir);
     const escaped: unknown[] = [];
@@ -238,7 +229,10 @@ describe('a client that sends garbage', () => {
 });
 
 describe('a client that floods, stalls or vanishes', () => {
-  it('answers a burst of 500 requests on one connection, refusing past its in-flight bound with a retryable error', async () => {
+  // Which bound refuses (the core's requests in flight, or HS-10's request rate) and with what
+  // words is the bound's owner's to test (test/gateway/hardening.test.ts); here, that a flood gets
+  // every request answered once, and costs the connection nothing
+  it('answers each of a burst of 500 requests on one connection once, and keeps the connection', async () => {
     h = await startHarness({ seed });
     const c = await h.client();
     const ids: string[] = [];
@@ -247,25 +241,40 @@ describe('a client that floods, stalls or vanishes', () => {
       ids.push(id);
       c.send({ type: 'req', id, method: i % 2 ? 'chat.history' : 'sessions.list', params: i % 2 ? { sessionKey: SEEDED, limit: 3 } : {} });
     }
-    await c.waitFor(() => ids.every((id) => responses(c, id).length === 1), 15_000, 'every answer');
-    const refused = ids.map((id) => responses(c, id)[0]).filter((f) => !f.ok);
-    for (const f of refused) expect(f.error).toMatchObject({ code: 'UNAVAILABLE', message: 'too many requests in flight', retryable: true });
+    await c.waitFor(() => ids.every((id) => responses(c, id).length > 0), 15_000, 'every answer');
+    await sleep(50);
+    expect(ids.filter((id) => responses(c, id).length !== 1)).toEqual([]);
+    const answers = ids.map((id) => responses(c, id)[0]);
+    expect(answers.filter((f) => f.ok).length).toBeGreaterThan(0);
+    for (const f of answers.filter((a) => !a.ok)) expect(f.error!.code).toBe('UNAVAILABLE');
     expect(c.closeCode).toBeNull();
-    expect(await c.request('agents.list', {})).toMatchObject({ agents: expect.any(Array) });
+    // Usable again once the burst is over
+    const end = Date.now() + 5_000;
+    let again: unknown = null;
+    while (!again && Date.now() < end) {
+      again = await c.request('agents.list', {}).catch(() => null);
+      if (!again) await sleep(200);
+    }
+    expect(again).toMatchObject({ agents: expect.any(Array) });
   }, 30_000);
 
-  it('turns away connections past its bound and forgets every one that closed', async () => {
+  // How many connections are let in is the hardening's to test (test/gateway/hardening.test.ts);
+  // here, that every connection that goes is forgotten, however it goes
+  it('forgets every connection that goes: closed, cut, or left in the middle of its handshake', async () => {
     h = await startHarness({ seed });
-    const clients: GatewayClient[] = [];
-    for (let i = 0; i < 70; i++) {
+    const ready = await Promise.all(Array.from({ length: 12 }, () => h!.client()));
+    const halfway: GatewayClient[] = [];
+    for (let i = 0; i < 10; i++) {
       const c = new GatewayClient(h.sidecar.url);
       h.clients.push(c);
-      clients.push(c);
+      halfway.push(c);
+      await c.open();
     }
-    await Promise.all(clients.map((c) => c.open().catch(() => {})));
-    await until(() => clients.filter((c) => c.closeCode === 1013).length === 6, 'the six past the bound turned away');
-    for (const c of clients) c.close();
+    await until(() => h!.sidecar.ctx.hub.size === 22, 'every connection open');
+    ready.forEach((c, i) => (i % 2 ? c.close() : c.ws!.close(1000, 'bye')));
+    for (const c of halfway) c.close();
     await until(() => h!.sidecar.ctx.hub.size === 0, 'every connection forgotten');
+    expect(h.sidecar.ctx.hub.readyCount).toBe(0);
     const after = await h.client();
     expect(await after.request('agents.list', {})).toMatchObject({ agents: expect.any(Array) });
   });

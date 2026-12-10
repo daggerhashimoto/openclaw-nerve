@@ -18,7 +18,7 @@ import { getSessionKey } from '@/types';
 import { getSessionType } from '@/features/sessions/sessionTree';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { isGatewayRefusal } from '@/lib/gatewayRequestError';
-import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks } from '@/lib/gatewayMethods';
 import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
 import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
@@ -96,6 +96,8 @@ export type GatewayModelInfo = ModelLabelSource & {
 type GatewayModelsResponse = {
   models: GatewayModelInfo[];
   error: string | null;
+  /** The gateway has no catalog to give (a typed 501): follow-ups would only ask again. */
+  unsupported?: boolean;
 };
 
 /** Extract the base model name from a "provider/model" ref. */
@@ -205,12 +207,13 @@ function newChildSessionId(): string {
 
 async function fetchGatewayModels(agentId?: string | null): Promise<GatewayModelsResponse | null> {
   try {
-    const res = await fetch(gatewayModelsUrl(agentId));
+    // One answer for every agent: "not available" holds for all of them until the next connection
+    const res = await fetchGatewayRoute(gatewayModelsUrl(agentId));
     if (res.status === 501) {
       // No catalog on this gateway, and no OpenClaw config to read one from: the picker shows the
       // session's model alone, with no error under it.
       const body = await res.json().catch(() => null);
-      return isGatewayUnsupportedResponse(res.status, body) ? { models: [], error: null } : null;
+      return isGatewayUnsupportedResponse(res.status, body) ? { models: [], error: null, unsupported: true } : null;
     }
     if (!res.ok) return null;
     const data = (await res.json()) as { models?: GatewayModelInfo[]; error?: string | null };
@@ -557,6 +560,7 @@ export function useModelEffort(): UseModelEffortReturn {
             return;
           }
           newestApplied = request;
+          if (result.unsupported) for (const timer of timers) clearTimeout(timer);
           // A follow-up answer that changed nothing keeps the list as it is, so nothing that depends
           // on it runs again.
           setGatewayModels((prev) => (sameCatalog(prev, result.models) ? prev : result.models));
@@ -632,7 +636,7 @@ export function useModelEffort(): UseModelEffortReturn {
         const jobIdMatch = currentSession.match(/:cron:([^:]+)$/);
         if (jobIdMatch) {
           try {
-            const res = await fetch('/api/crons');
+            const res = await fetchGatewayRoute('/api/crons');
             if (signal.cancelled) return;
             const data = await res.json();
             if (data.ok) {
@@ -656,6 +660,7 @@ export function useModelEffort(): UseModelEffortReturn {
     return () => { signal.cancelled = true; };
   }, [currentSession, modelOptionsList]);
 
+  // A gateway that listed its methods without sessions.patch cannot take a model or effort change.
   // A gateway that listed its methods without sessions.patch cannot take a model or effort change.
   const patchAbsent = useGatewayLacks('sessions.patch');
   // A chat that starts on another model needs sessions.create; without it no such chat is offered.

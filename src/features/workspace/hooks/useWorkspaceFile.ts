@@ -4,6 +4,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 interface WorkspaceFileState {
   content: string | null;
@@ -50,7 +51,7 @@ export function useWorkspaceFile(agentId: string) {
 
     setState(s => ({ ...s, isLoading: true, error: null }));
     try {
-      const res = await fetch(`/api/workspace/${key}?${params.toString()}`, { signal: controller.signal });
+      const res = await fetchGatewayRoute(`/api/workspace/${key}?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(requestAgentId));
       if (controller.signal.aborted || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
         return;
       }

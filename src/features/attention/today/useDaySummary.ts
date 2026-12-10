@@ -12,6 +12,7 @@
 
 import { useEffect, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
+import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 import type { ThreadSummary } from '../useAttentionSummaries';
 
 export const DAY_SUMMARY_URL = '/api/attention/day-summary';
@@ -36,7 +37,7 @@ export type DaySummaryState = Omit<ThreadSummary, 'status'> & {
 const STATUSES = new Set(['ready', 'pending', 'error']);
 
 export async function fetchDaySummary(facts: unknown, signal?: AbortSignal): Promise<DaySummaryState> {
-  const res = await fetch(DAY_SUMMARY_URL, {
+  const res = await fetchGatewayRoute(DAY_SUMMARY_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ facts }),

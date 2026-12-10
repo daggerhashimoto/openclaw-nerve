@@ -3,8 +3,10 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+
+const CRONS_URL = '/api/crons';
 
 export interface CronDelivery {
   mode: string;
@@ -122,9 +124,9 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
   const loadErrorRef = useRef<string | null>(null);
   const runRefreshRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   // A gateway that listed its methods without cron.list has no crons to show: nothing is asked for.
-  // A route that answers "not available on this gateway" means the same.
+  // The route answering "not available on this gateway" means the same until the next connection.
   const listAbsent = useGatewayLacks('cron.list');
-  const [routeUnsupported, setRouteUnsupported] = useState(false);
+  const routeUnsupported = useGatewayRouteUnsupported(CRONS_URL);
   const unavailable = listAbsent || routeUnsupported;
 
   const setErrorState = useCallback((err: unknown) => {
@@ -141,15 +143,13 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
     }
     inFlightRef.current += 1;
     try {
-      const res = await fetch('/api/crons');
+      const res = await fetchGatewayRoute(CRONS_URL);
       const data = await res.json().catch(() => null) as { ok?: boolean; result?: { jobs?: unknown[]; details?: { jobs?: unknown[] } }; error?: string } | null;
       if (isGatewayUnsupportedResponse(res.status, data)) {
-        setRouteUnsupported(true);
         setJobs([]);
         return;
       }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
-      setRouteUnsupported(false);
       const rawJobs = data.result?.jobs || data.result?.details?.jobs || (Array.isArray(data.result) ? data.result : []);
       setJobs((rawJobs as Record<string, unknown>[]).map(normalizeCronJob));
       const failed = loadErrorRef.current;
@@ -171,16 +171,16 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
 
   // Auto-fetch on first mount so activeCount is available immediately (e.g. for tab badge)
   useEffect(() => {
-    if (!fetchedRef.current && !listAbsent) {
+    if (!fetchedRef.current && !unavailable) {
       fetchedRef.current = true;
       fetchJobs();
     }
-  }, [fetchJobs, listAbsent]);
+  }, [fetchJobs, unavailable]);
 
   // While the tab is in view: load now, then every 30 s, and again when the page comes back. A hidden
   // page asks for nothing, and a request still waiting is waited for rather than queued behind.
   useEffect(() => {
-    if (!active || listAbsent) return;
+    if (!active || unavailable) return;
     const poll = () => {
       if (document.visibilityState === 'hidden' || inFlightRef.current > 0) return;
       void loadJobs(true);
@@ -195,7 +195,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [active, listAbsent, loadJobs]);
+  }, [active, unavailable, loadJobs]);
 
   useEffect(() => () => clearTimeout(runRefreshRef.current), []);
 

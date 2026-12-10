@@ -13,7 +13,8 @@ import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import { normalizeCronJob, type CronJob } from '@/features/workspace/hooks/useCrons';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
-import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
+import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 import type { AttentionSource, SourceStatus } from './types';
 
 type PolledSource = Exclude<AttentionSource, 'sessions' | 'approvals' | 'asks'>;
@@ -112,12 +113,14 @@ async function loadProposals(signal: AbortSignal): Promise<KanbanProposal[]> {
 
 /** Parsed the way `useCrons.fetchJobs` parses the same endpoint, rejecting missing jobs arrays. */
 async function loadCrons(signal: AbortSignal): Promise<CronJob[]> {
-  const res = await fetch(CRONS_URL, { signal });
+  const res = await fetchGatewayRoute(CRONS_URL, { signal });
   const data = await res.json().catch(() => null) as {
     ok?: boolean;
     result?: { jobs?: unknown; details?: { jobs?: unknown } } | unknown[];
     error?: string;
   } | null;
+  // No crons on this gateway: the source turns off (below), and nothing is listed meanwhile.
+  if (isGatewayUnsupportedResponse(res.status, data)) return [];
   if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
   const result = data.result;
   const rawJobs = Array.isArray(result)
@@ -139,7 +142,9 @@ export function useAttentionSources(
   const [crons, setCrons] = useState<CronJob[]>([]);
   // A gateway that listed its methods without cron.list has no crons: the source is off, as an
   // unused board is, rather than a source that could not be read.
-  const cronsOff = useGatewayLacks('cron.list');
+  const cronListAbsent = useGatewayLacks('cron.list');
+  const cronsRouteUnsupported = useGatewayRouteUnsupported(CRONS_URL);
+  const cronsOff = cronListAbsent || cronsRouteUnsupported;
   const [fetchStatus, setFetchStatus] = useState<Record<PolledSource, SourceStatus>>({
     tasks: LOADING,
     proposals: LOADING,

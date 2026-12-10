@@ -9,9 +9,14 @@
  *
  * It lives outside React context so a hook deep in the tree can ask without a provider, and so a
  * test that renders a feature on its own sees "unknown", as it always did.
+ *
+ * It also keeps what Nerve's own routes answered with "not available on this gateway" (501,
+ * `gateway_unsupported`): some of that only the server knows (no OpenClaw config or transcripts on
+ * its host, a workspace that is not there). Read through `fetchGatewayRoute`, such a route is asked
+ * once per connection: until the socket closes, asking again answers from memory with no request.
  */
 import { useSyncExternalStore } from 'react';
-import { gatewayLacks } from './gatewayPolicy';
+import { gatewayLacks, isGatewayUnsupportedResponse } from './gatewayPolicy';
 
 let current: ReadonlySet<string> | null = null;
 const listeners = new Set<() => void>();
@@ -40,4 +45,61 @@ export function gatewayLacksNow(...names: string[]): boolean {
 /** Whether the connected Gateway is known not to take one of `names`; re-renders when a connect brings a new list. */
 export function useGatewayLacks(...names: string[]): boolean {
   return gatewayLacks(useSyncExternalStore(subscribe, snapshot, snapshot), ...names);
+}
+
+/** Typed "not available on this gateway" answers by route key, for the current connection. */
+const unsupportedRoutes = new Map<string, unknown>();
+/** The newest request made for each key, so a late answer to an older one is not remembered. */
+const latestRequest = new Map<string, number>();
+
+/** Forget every remembered route answer: the socket closed, and the next connection asks again. */
+export function forgetGatewayRouteAnswers(): void {
+  if (unsupportedRoutes.size === 0) return;
+  unsupportedRoutes.clear();
+  for (const listener of listeners) listener();
+}
+
+/** The memory key of a route: its path, or what the caller names (a per-agent workspace, say). */
+function routeKey(url: string): string {
+  return url.split('?')[0];
+}
+
+/** Whether `key` answered "not available on this gateway" on this connection, for code outside React. */
+export function gatewayRouteUnsupportedNow(key: string): boolean {
+  return unsupportedRoutes.has(key);
+}
+
+/** Whether `key` answered "not available on this gateway" on this connection; re-renders when that changes. */
+export function useGatewayRouteUnsupported(key: string): boolean {
+  return useSyncExternalStore(subscribe, () => unsupportedRoutes.has(key), () => unsupportedRoutes.has(key));
+}
+
+/** The workspace files of one agent share one answer: there is no way to read them, or there is. */
+export function workspaceFilesRouteKey(agentId: string): string {
+  return `/api/workspace/*?agentId=${agentId}`;
+}
+
+/**
+ * `fetch` for a read from a Nerve route that can answer "not available on this gateway". The first
+ * such answer is remembered under `key` (the path by default) until the socket closes; asking again
+ * meanwhile gets the same answer back at once, without a request. Any other answer passes through
+ * untouched, so on a gateway that offers the route this is plain `fetch`.
+ */
+export async function fetchGatewayRoute(url: string, init?: RequestInit, key = routeKey(url)): Promise<Response> {
+  const remembered = unsupportedRoutes.get(key);
+  if (remembered !== undefined) {
+    return new Response(JSON.stringify(remembered), { status: 501, headers: { 'Content-Type': 'application/json' } });
+  }
+  const request = (latestRequest.get(key) ?? 0) + 1;
+  latestRequest.set(key, request);
+  const res = init === undefined ? await fetch(url) : await fetch(url, init);
+  // Only the newest request for a key speaks for it: a late answer to an older one changes nothing
+  if (res.status === 501 && typeof res.clone === 'function' && latestRequest.get(key) === request) {
+    const body: unknown = await res.clone().json().catch(() => null);
+    if (isGatewayUnsupportedResponse(501, body) && latestRequest.get(key) === request && !unsupportedRoutes.has(key)) {
+      unsupportedRoutes.set(key, body);
+      for (const listener of listeners) listener();
+    }
+  }
+  return res;
 }

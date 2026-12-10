@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ArrowLeft, ArrowRight, Bot, GitBranch } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks } from '@/lib/gatewayMethods';
+import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 import { Pane } from '@/components/ui/Pane';
 import {
   Dialog,
@@ -110,7 +111,9 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
 
     (async () => {
       try {
-        const res = await fetch(modelCatalogUrl);
+        const res = await fetchGatewayRoute(modelCatalogUrl);
+        // No catalog on this gateway (a typed 501): the dialog offers the default model, with no error
+        if (res.status === 501 && isGatewayUnsupportedResponse(501, await res.clone().json().catch(() => null))) return;
         if (!res.ok) {
           if (!cancelled) setModelLoadError('Could not load configured models');
           return;

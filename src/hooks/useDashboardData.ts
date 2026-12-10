@@ -20,6 +20,9 @@ import {
 } from '@/features/memory/useMemories';
 import type { Memory, TokenData, TokenRange, GatewayEvent } from '@/types';
 import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+import { fetchGatewayRoute, gatewayRouteUnsupportedNow } from '@/lib/gatewayMethods';
+
+const TOKENS_URL = '/api/tokens';
 
 // Polling intervals - much longer now since SSE/WS provide real-time updates
 // These are just safety nets for edge cases
@@ -113,7 +116,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     if (timeZone) params.set('tz', timeZone);
 
     try {
-      const res = await fetch(`/api/tokens?${params.toString()}`, { signal });
+      const res = await fetchGatewayRoute(`${TOKENS_URL}?${params.toString()}`, { signal });
       // A 501 "not available on this gateway" is kept too: the panel says so instead of loading forever.
       if (!signal?.aborted && (res.ok || res.status === 501)) {
         const data = (await res.json()) as TokenData;
@@ -249,7 +252,10 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     if (!enabled) return;
     const controller = new AbortController();
     refreshTokens(controller.signal);
-    const tokIv = setInterval(() => refreshTokens(controller.signal), TOKEN_POLL_INTERVAL);
+    // A gateway without usage, as the route said on this connection, is not asked again until the next one
+    const tokIv = setInterval(() => {
+      if (!gatewayRouteUnsupportedNow(TOKENS_URL)) void refreshTokens(controller.signal);
+    }, TOKEN_POLL_INTERVAL);
 
     return () => {
       controller.abort();

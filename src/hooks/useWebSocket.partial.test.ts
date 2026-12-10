@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useWebSocket } from './useWebSocket';
-import { gatewayLacksNow, publishGatewayMethods } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, forgetGatewayRouteAnswers, gatewayLacksNow, gatewayRouteUnsupportedNow, publishGatewayMethods } from '@/lib/gatewayMethods';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
 class MockWebSocket {
@@ -108,6 +108,23 @@ describe('useWebSocket with a partial method list', () => {
 
     expect(ws.methodsSent()).toContain('cron.list');
     expect(gatewayLacksNow('cron.list')).toBe(false);
+  });
+
+  it('forgets what the routes said when the socket closes, so the next connection asks again', async () => {
+    const { ws } = await connectWith({ type: 'hello-ok', features: { methods: ['chat.send'] } });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: false, code: 'gateway_unsupported', missing: 'x' }, { status: 501 })));
+    try {
+      await fetchGatewayRoute('/api/tokens');
+      expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(true);
+
+      act(() => ws.close());
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+
+      expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      forgetGatewayRouteAnswers();
+    }
   });
 
   it('publishes the list for the rest of the app, and clears it on disconnect', async () => {

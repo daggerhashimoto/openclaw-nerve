@@ -22,7 +22,7 @@
 
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
-import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks } from '@/lib/gatewayMethods';
 
 export interface ThreadSummary {
   status: 'ready' | 'pending' | 'error' | 'empty';
@@ -130,7 +130,7 @@ function readSummary(value: unknown): ThreadSummary | null {
 }
 
 export async function fetchSummaries(sessionKeys: string[], signal?: AbortSignal): Promise<Record<string, ThreadSummary>> {
-  const res = await fetch(SUMMARIES_URL, {
+  const res = await fetchGatewayRoute(SUMMARIES_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sessionKeys }),

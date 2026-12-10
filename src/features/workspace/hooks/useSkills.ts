@@ -3,7 +3,7 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { gatewayLacksNow, useGatewayLacks } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, gatewayLacksNow, useGatewayLacks } from '@/lib/gatewayMethods';
 import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 
 export interface SkillMissing {
@@ -52,7 +52,7 @@ export function useSkills(agentId: string = 'main') {
     setError(null);
 
     try {
-      const res = await fetch(`/api/skills?${params.toString()}`, { signal: controller.signal });
+      const res = await fetchGatewayRoute(`/api/skills?${params.toString()}`, { signal: controller.signal });
       if (controller.signal.aborted || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
         return;
       }

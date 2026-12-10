@@ -4,7 +4,7 @@ import { gatewayLacks, readGatewayAttachmentPolicy, readGatewayMethods, type Gat
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
-import { publishGatewayMethods } from '@/lib/gatewayMethods';
+import { forgetGatewayRouteAnswers, publishGatewayMethods } from '@/lib/gatewayMethods';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -358,6 +358,8 @@ export function useWebSocket(): UseWebSocketReturn {
 
         clearConnectTimeout();
         rejectPending(new Error('WebSocket disconnected'));
+        // What the routes said belongs to this connection: the next one may be to a gateway that has them
+        forgetGatewayRouteAnswers();
 
         if (connectRejectRef.current) {
           // The connect never completed. A reconnect stays quiet, but a first connect
@@ -416,6 +418,7 @@ export function useWebSocket(): UseWebSocketReturn {
         wsRef.current = null;
       }
       if (methodsRef.current) publishGatewayMethods(null);
+      forgetGatewayRouteAnswers();
       rejectPending(new Error('Component unmounted'));
     };
   }, [clearConnectTimeout, clearReconnectTimeout, rejectPending]);
@@ -436,6 +439,7 @@ export function useWebSocket(): UseWebSocketReturn {
     setAttachmentPolicy(null);
     methodsRef.current = null;
     publishGatewayMethods(null);
+    forgetGatewayRouteAnswers();
     setMethods(null);
     setConnectionState('disconnected');
   }, [clearConnectTimeout, clearReconnectTimeout, rejectPending, settleConnectFailure]);

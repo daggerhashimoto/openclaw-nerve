@@ -26,8 +26,9 @@
  *   sends no second one.
  *
  * A session deleted in Hermes is read at most once more by this module: the first 404 (this
- * module's, or a history read's that dropped the key's mapping) or the list no longer showing it
- * stops its reads, and its subscribers are told once to read history again.
+ * module's, or a history read's, which records the deletion in the key's mapping, methods/chat.ts
+ * `rememberGone`) or the list no longer showing it stops its reads, and its subscribers are told
+ * once to read history again.
  *
  * Every read may be overtaken by what happens while it is out: an unsubscribe, a closed
  * connection, the key moving to another session or losing it, a send of the sidecar's starting to
@@ -107,6 +108,12 @@ const READ_ON_EVENTS = new Set(['tool.started', 'tool.completed', 'run.steered']
 
 const OWNER = 'events';
 
+/**
+ * Sessions the directory may leave out of a full page of Hermes' list (being made, excluded by a
+ * group): a list this many short of a full page is taken to hold every listed session.
+ */
+const LIST_MARGIN = 20;
+
 /** One connection's subscriptions. */
 interface ConnectionSubs {
   /** Keys subscribed to, oldest first. */
@@ -185,7 +192,7 @@ export class SessionEvents {
   private snapshot: ListSnapshot | null = null;
   /**
    * Keys whose session this module saw go (key → Hermes id; bounded, oldest out): a new watch on
-   * one does not ask Hermes to find the session again. Cleared when the list shows it again.
+   * one does not read it again, nor ask Hermes to find it. Cleared when the list shows it again.
    */
   private readonly gone = new Map<string, string>();
   private closed = false;
@@ -436,7 +443,11 @@ export class SessionEvents {
       watch.unstored = Boolean(entry?.sessionId) && !this.ctx.state.session(watch.key);
     }
     const sessionId = entry?.sessionId ?? null;
-    if (!sessionId || sessionId === watch.goneSessionId) return this.noSession(watch, sessionId);
+    // A key whose mapping records the deletion (a history read's 404, methods/chat.ts rememberGone)
+    const tombstoned = entry !== null && !sessionId;
+    if (!sessionId || sessionId === watch.goneSessionId || sessionId === this.gone.get(watch.key)) {
+      return this.noSession(watch, sessionId, tombstoned);
+    }
     let switched = false;
     const parked = watch.parked;
     watch.parked = null;
@@ -482,12 +493,10 @@ export class SessionEvents {
         return false;
       }
       watch.unstored = false;
-      // Deleted in Hermes: say so once, and do not ask again. The key's mapping goes as after a
-      // history read's 404 (methods/chat.ts), and a direct key keeps a record that its session was
-      // deleted, so the history read the notice brings, and any read after it, answers without
-      // asking Hermes (Hermes fences a deleted id: it never comes back, surprise 21 of the captures)
+      // Deleted in Hermes: say so once, and do not ask again (Hermes fences a deleted id: it never
+      // comes back, surprise 21 of the captures). The key's mapping is the history read's to change:
+      // the read the notice brings gets the 404 and records the deletion (methods/chat.ts)
       this.markGone(watch.key, sessionId);
-      if (this.ctx.directory.forget(watch.key, sessionId)) this.rememberDeleted(watch.key, sessionId);
       const told = watch.unlisted === sessionId;
       watch.goneSessionId = sessionId;
       watch.sessionId = null;
@@ -542,16 +551,18 @@ export class SessionEvents {
    * comes are all new. Subscribers are told once that the one they saw went, unless they were told
    * already when it left the list.
    */
-  private noSession(watch: Watch, sessionId: string | null): boolean {
+  private noSession(watch: Watch, sessionId: string | null, tombstoned = false): boolean {
     const had = watch.sessionId;
     const starting = watch.cursor === null;
-    // It left the list, then its mapping went (a history read got Hermes' 404): it was deleted
-    if (had !== null && watch.unlisted === had) this.markGone(watch.key, had);
-    // The mapping went with no deletion seen: keep where the watch was, in case it comes back
-    watch.parked = had !== null && !sessionId && watch.unlisted !== had && watch.cursor !== null
+    const unlisted = had !== null && watch.unlisted === had;
+    // The mapping records the deletion, or it left the list and then its mapping went: deleted
+    if (had !== null && (tombstoned || unlisted)) this.markGone(watch.key, had);
+    // The mapping went with no deletion seen (the state evicted it): keep where the watch was, in
+    // case it comes back for the same conversation
+    watch.parked = had !== null && !sessionId && !tombstoned && !unlisted && watch.cursor !== null
       ? { sessionId: had, lineageRootId: watch.lineageRootId, cursor: watch.cursor }
       : null;
-    if (had !== null && watch.unlisted !== had) this.notice(watch);
+    if (had !== null && !unlisted) this.notice(watch);
     if (!sessionId) watch.goneSessionId = null;
     watch.sessionId = null;
     watch.lineageRootId = null;
@@ -586,27 +597,11 @@ export class SessionEvents {
     if (this.gone.size > this.limits.maxWatches * 4) this.gone.delete(this.gone.keys().next().value as string);
   }
 
-  /**
-   * After Hermes answered 404 for a direct key's session: keep a record that it was deleted, as
-   * methods/chat.ts does for hashed keys, so resolving the key does not ask Hermes again. Main keeps
-   * its own record (core/sessionDirectory.ts forget); a key mapped again meanwhile is left alone.
-   */
-  private rememberDeleted(key: string, sessionId: string): void {
-    if (!this.ctx.keys.isDirect(key) || this.ctx.state.session(key)) return;
-    try {
-      this.ctx.state.putSession({
-        key, sessionId: null, lineageRootId: null, hermesSessionKey: null, createdBySidecar: false,
-        lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId: sessionId,
-      });
-    } catch (err) {
-      // A full map refuses it; the key is then found deleted from Hermes again, as before
-      this.ctx.log.debug('could not record a deleted session', { sessionKey: key, error: err });
-    }
-  }
-
   private deliver(watch: Watch, page: HermesMessagesPage, rows: HermesMessagesPage['rows']): void {
     // Bind prompts of the sidecar's own sends first, so a row carries what chat.history would show
-    bindPrompts(this.ctx.state, watch.key, page.rows);
+    // Only with evidence the prompt is the send's own: a page that reaches the conversation's start
+    // counts as complete (core/bindings.ts bindPrompts)
+    bindPrompts(this.ctx.state, watch.key, page.rows, { complete: !page.hasMore });
     const bindings = bindingsFor(this.ctx.state, watch.key);
     for (const row of rows) {
       const message = mapRow(row, { maxChars: this.limits.maxChars, bindings });
@@ -736,9 +731,12 @@ export class SessionEvents {
     // The first read is the start: the next one comes after the base interval
     let changed = this.snapshot === null;
     try {
-      const { sessions, hasMore } = await this.ctx.hermes.sessions.list({ limit: LISTED_SESSIONS });
+      // The sessions `sessions.list` shows: hidden, archived and delegate children left out, and the
+      // sessions the sidecar keeps out of the list (a group's throwaway sessions, one being made)
+      const visible = await this.ctx.directory.listHermes();
       if (generation !== this.listGeneration || this.closed) return;
-      const visible = sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child);
+      // Hermes lists at most LISTED_SESSIONS; a list well short of that holds every listed session
+      const hasMore = visible.length >= LISTED_SESSIONS - LIST_MARGIN;
       const previous = this.snapshot;
       const next = snapshotOf(visible, (session) => this.keyOf(session, previous, mappedAtStart));
       if (this.snapshot) {

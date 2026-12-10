@@ -276,6 +276,26 @@ describe('the session tree', () => {
   });
 });
 
+describe('sessions the sidecar keeps out of the list', () => {
+  it('a session a group excludes (its own throwaway session) is never told as created, nor given a key', async () => {
+    await start();
+    const c = await h.client();
+    await c.request('sessions.messages.subscribe', { key: MAIN });
+    const off = h.sidecar.ctx.directory.excludeSessions((id) => id === 'throwaway_run');
+    try {
+      await sleep(1_300);
+      h.fake.store.createSession({ id: 'throwaway_run', title: 'A one-shot run' });
+      h.fake.store.createSession({ id: 'listed_one', title: 'Listed' });
+      await c.waitFor(() => changes(c).some((p) => p.reason === 'create' && p.sessionKey === 'agent:hermes:direct:listed_one'), 4_000, 'the listed one');
+      await sleep(1_200);
+      expect(changes(c).filter((p) => String(p.sessionKey).includes('throwaway_run'))).toEqual([]);
+      expect(h.sidecar.ctx.state.sessionByHermesId('throwaway_run')).toBeNull();
+    } finally {
+      off();
+    }
+  });
+});
+
 describe('cost', () => {
   it('asks Hermes nothing while no connection is subscribed, a connection that never subscribes included', async () => {
     await start({}, { seed: seedCli });

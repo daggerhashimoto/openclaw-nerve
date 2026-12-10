@@ -165,6 +165,11 @@ function stub(): Stub {
         return key;
       },
       noteSessionId: () => false,
+      // The sessions the list shows, read through the directory as sessions.list reads them
+      listHermes: async () => {
+        const { sessions: listed } = await (ctx as unknown as { hermes: { sessions: { list(): Promise<{ sessions: HermesSession[] }> } } }).hermes.sessions.list();
+        return listed.filter((x) => !x.hidden && !x.archived && !x.is_internal_child);
+      },
       forget: (key: string, expected?: string) => {
         const entry = mapping.get(key);
         if (!entry || (expected !== undefined && entry.sessionId !== expected)) return false;
@@ -653,10 +658,10 @@ describe('a session deleted in Hermes while a tab shows it', () => {
     s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
     await vi.advanceTimersByTimeAsync(1_000);
     const before = s.calls.length;
-    // A history read got Hermes' 404 and dropped the mapping (methods/chat.ts)
+    // A history read got Hermes' 404 and recorded the deletion in the mapping (methods/chat.ts)
     s.deleted.add('s-other');
     s.sessions.length = 0;
-    s.mapping.delete(OTHER);
+    s.mapping.set(OTHER, { sessionId: null, lineageRootId: null });
     await vi.advanceTimersByTimeAsync(250);
     expect(phases(a)).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -679,8 +684,8 @@ describe('a session deleted in Hermes while a tab shows it', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       expect(noticesOf(a).map((n) => n.payload.reason ?? n.payload.phase)).toEqual(['delete', 'message']);
       expect(quiet(before)).toEqual([]);
-      // The tab's history read after the notice gets the 404 and drops the mapping
-      s.mapping.delete(OTHER);
+      // The tab's history read after the notice gets the 404 and records the deletion
+      s.mapping.set(OTHER, { sessionId: null, lineageRootId: null });
       await vi.advanceTimersByTimeAsync(120_000);
       expect(quiet(before)).toEqual([]);
       expect(phases(a)).toHaveLength(1);
@@ -706,15 +711,20 @@ describe('a session deleted in Hermes while a tab shows it', () => {
     expect(phases(a)).toHaveLength(1);
   });
 
-  it('its own 404 drops the key\'s mapping and records the deletion, so resolving the key asks Hermes nothing', async () => {
+  it('after its own 404 it reads the session no more, a new subscribe included, and leaves the mapping to the history read', async () => {
     const a = connect(s.hub);
     await service.subscribe(a, OTHER);
     s.deleted.add('s-other');
     await vi.advanceTimersByTimeAsync(1_000);
     expect(phases(a)).toHaveLength(1);
-    expect(s.mapping.get(OTHER)).toEqual({ sessionId: null, lineageRootId: null });
-    await s.ctx.directory.resolve(OTHER);
-    expect(s.calls).not.toContain(`resolve ${OTHER}`);
+    // The history read the notice brings records the deletion (methods/chat.ts); until then the key maps it
+    expect(s.mapping.get(OTHER)).toEqual({ sessionId: 's-other', lineageRootId: 's-other' });
+    const reads = () => s.calls.filter((c) => c === 'messages s-other').length;
+    const before = reads();
+    service.unsubscribe(a, OTHER);
+    expect(await service.subscribe(a, OTHER)).toMatchObject({ subscribed: true });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads()).toBe(before);
   });
 
   it('a new subscribe on a key whose session it saw go asks Hermes nothing to find it', async () => {
@@ -722,11 +732,11 @@ describe('a session deleted in Hermes while a tab shows it', () => {
     await service.subscribe(a, OTHER);
     s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
     await vi.advanceTimersByTimeAsync(1_000);
-    // The list shows it gone, then the tab's history read gets Hermes' 404 and drops the mapping
+    // The list shows it gone, then the tab's history read gets Hermes' 404 and records the deletion
     s.deleted.add('s-other');
     s.sessions.length = 0;
     await vi.advanceTimersByTimeAsync(5_000);
-    s.mapping.delete(OTHER);
+    s.mapping.set(OTHER, { sessionId: null, lineageRootId: null });
     await vi.advanceTimersByTimeAsync(250);
     expect(phases(a)).toHaveLength(1);
     // The tab subscribes again (a reload)

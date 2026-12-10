@@ -12,6 +12,12 @@
  *
  * Bounded: a job's queue drops its entry once empty; past `maxWaiting` calls on one job, or
  * `maxKeys` jobs at once, a call is refused as busy rather than queued.
+ *
+ * A call that has waited `maxWaitMs` without starting is refused, retryable, and never starts: its
+ * caller may have given up by then (Nerve's server waits 10 s for a gateway call,
+ * server/lib/gateway-rpc.ts DEFAULT_TIMEOUT_MS), and a write it believes failed must not be made
+ * after. The protocol carries no deadline, so the limit is the sidecar's own. A call that has
+ * started is not stopped: its writes may already be on their way to Hermes.
  */
 import { ErrorCodes, MethodError } from '../protocol/frames.js';
 
@@ -24,10 +30,12 @@ export class JobQueue {
   private readonly slots = new Map<string, Slot>();
   private readonly maxKeys: number;
   private readonly maxWaiting: number;
+  private readonly maxWaitMs: number;
 
-  constructor(options: { maxKeys?: number; maxWaiting?: number } = {}) {
+  constructor(options: { maxKeys?: number; maxWaiting?: number; maxWaitMs?: number } = {}) {
     this.maxKeys = options.maxKeys ?? 256;
     this.maxWaiting = options.maxWaiting ?? 16;
+    this.maxWaitMs = options.maxWaitMs ?? Infinity;
   }
 
   /** Jobs with a call running or waiting. */
@@ -35,7 +43,15 @@ export class JobQueue {
     return this.slots.size;
   }
 
-  /** Run `fn` after every call queued before it for the same job has settled, however it settled. */
+  /** Calls running or waiting for one job. */
+  waitingFor(jobId: string): number {
+    return this.slots.get(jobId)?.waiting ?? 0;
+  }
+
+  /**
+   * Run `fn` after every call queued before it for the same job has settled, however it settled.
+   * Refused, without `fn` running, when that takes longer than `maxWaitMs`.
+   */
   async run<T>(jobId: string, fn: () => Promise<T>): Promise<T> {
     let slot = this.slots.get(jobId);
     if (!slot) {
@@ -44,23 +60,41 @@ export class JobQueue {
       this.slots.set(jobId, slot);
     }
     if (slot.waiting >= this.maxWaiting) throw busy();
-    slot.waiting += 1;
-    const before = slot.tail;
+    const held = slot;
+    held.waiting += 1;
+    const before = held.tail;
     let release!: () => void;
     const mine = new Promise<void>((resolve) => { release = resolve; });
     // `before` never rejects: each link is a promise this class resolves
-    slot.tail = before.then(() => mine);
+    held.tail = before.then(() => mine);
+    const finish = () => {
+      release();
+      held.waiting -= 1;
+      if (held.waiting === 0 && this.slots.get(jobId) === held) this.slots.delete(jobId);
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const turn = await new Promise<'go' | 'expired'>((resolve) => {
+      void before.then(() => resolve('go'));
+      if (Number.isFinite(this.maxWaitMs)) timer = setTimeout(() => resolve('expired'), this.maxWaitMs);
+    });
+    if (timer) clearTimeout(timer);
+    if (turn === 'expired') {
+      // Given up without starting; the calls queued after it still wait for the ones before it
+      void before.then(finish);
+      throw expired();
+    }
     try {
-      await before;
       return await fn();
     } finally {
-      release();
-      slot.waiting -= 1;
-      if (slot.waiting === 0 && this.slots.get(jobId) === slot) this.slots.delete(jobId);
+      finish();
     }
   }
 }
 
 function busy(): MethodError {
   return new MethodError(ErrorCodes.UNAVAILABLE, 'Too many changes to this job are waiting; try again in a moment.', { retryable: true });
+}
+
+function expired(): MethodError {
+  return new MethodError(ErrorCodes.UNAVAILABLE, 'Another change to this job took too long, so this one was not started. Nothing was sent to Hermes; try again.', { retryable: true });
 }

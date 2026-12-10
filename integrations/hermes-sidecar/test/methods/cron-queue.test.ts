@@ -28,6 +28,27 @@ describe('JobQueue', () => {
     expect(queue.size).toBe(0);
   });
 
+  it('refuses a call that waited too long, without starting it, and keeps the order of the rest', async () => {
+    const queue = new JobQueue({ maxWaitMs: 40 });
+    const order: string[] = [];
+    const hold = gate();
+    const first = queue.run('j1', async () => { order.push('first'); await hold.wait; return 'first done'; });
+    let started = false;
+    const late = queue.run('j1', async () => { started = true; return 'late'; });
+    await expect(late).rejects.toMatchObject({ code: 'UNAVAILABLE', retryable: true, message: expect.stringMatching(/was not started\. Nothing was sent to Hermes/) });
+    // Queued after the expired one: it still waits for the first, then runs
+    const third = queue.run('j1', async () => { order.push('third'); return 'third done'; });
+    expect(queue.waitingFor('j1')).toBe(3);
+    hold.open();
+    await expect(first).resolves.toBe('first done');
+    await expect(third).resolves.toBe('third done');
+    expect(started).toBe(false);
+    expect(order).toEqual(['first', 'third']);
+    expect(queue.size).toBe(0);
+    // A call whose turn comes at once is never refused
+    await expect(new JobQueue({ maxWaitMs: 0 }).run('j2', async () => 'now')).resolves.toBe('now');
+  });
+
   it('refuses a call past its bounds, as busy, and takes calls again once they clear', async () => {
     const queue = new JobQueue({ maxKeys: 2, maxWaiting: 2 });
     const hold = gate();

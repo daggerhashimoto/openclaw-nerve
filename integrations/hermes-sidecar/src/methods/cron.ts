@@ -19,7 +19,7 @@
  * Hermes cannot take are `invalid <method> params: <field> ...`.
  */
 import { HermesError } from '../hermes/http.js';
-import { isHermesJobId, type HermesJob } from '../hermes/jobs.js';
+import { HERMES_JOBS_LIST_BYTES, isHermesJobId, type HermesJob, type JobList } from '../hermes/jobs.js';
 import type { HermesSession } from '../hermes/types.js';
 import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import { optionalBoolean, optionalInteger, optionalString } from '../protocol/params.js';
@@ -42,6 +42,11 @@ import {
 export const settings = defineSettings('cron', (read) => ({
   /** The most cron-run sessions one `cron.runs` reads from Hermes, newest first. */
   runSessions: read.integer('HERMES_SIDECAR_CRON_RUN_SESSIONS', { default: 600, min: 50, max: 5_000 }),
+  /**
+   * How long a change to a job waits for the one before it before it is refused unstarted
+   * (cronQueue.ts). Below Nerve's 10 s gateway timeout less the time a change takes.
+   */
+  queueWaitMs: read.integer('HERMES_SIDECAR_CRON_QUEUE_WAIT_MS', { default: 4_000, min: 100, max: 60_000 }),
 }));
 
 /** How long startup waits for Hermes to say whether it has jobs routes. */
@@ -64,33 +69,50 @@ const END_AFTER_ACTIVITY_MS = 300_000;
 /** Each sidecar's queue of read-decide-write sequences per job (cronQueue.ts). */
 const queues = new WeakMap<SidecarContext, JobQueue>();
 
-function queueOf(ctx: SidecarContext): JobQueue {
+export function queueOf(ctx: SidecarContext): JobQueue {
   let queue = queues.get(ctx);
   if (!queue) {
-    queue = new JobQueue();
+    queue = new JobQueue({ maxWaitMs: ctx.settings.get(settings).queueWaitMs });
     queues.set(ctx, queue);
   }
   return queue;
 }
 
-/**
- * The job with exactly this id (hermes/jobs.ts `lookup`): not found when the id is gone, without
- * asking Hermes to act on it. `namedLike` counts the other jobs shown under the id as their name.
- */
-async function lookupJob(ctx: SidecarContext, jobId: string): Promise<{ job: HermesJob; namedLike: number }> {
-  const { job, namedLike } = await hermes(ctx, null, () => ctx.hermes.jobs.lookup(jobId));
-  if (!job) throw jobNotFound(jobId);
-  return { job, namedLike };
+/** The job with exactly this id (GET by id, cron/jobs.py:1924): not found when it is gone. */
+function readJob(ctx: SidecarContext, jobId: string): Promise<HermesJob> {
+  return hermes(ctx, jobId, () => ctx.hermes.jobs.get(jobId));
 }
 
 /**
- * Refuse a call Hermes resolves by id or else by name (delete, pause, resume, run) while another
- * job is shown under the id as its name: Hermes would act on that job instead if this one were
- * removed before the call arrived.
+ * Before a call Hermes resolves by id or else by name (delete, pause, resume, run): refuse it while
+ * another job is shown under the id as its name, since Hermes would act on that job instead if this
+ * one were removed before the call arrived. This needs every job's name: when Hermes' whole list
+ * cannot be read (larger than the sidecar reads), the call is refused, not sent unchecked.
  */
-function refuseNameFallback(method: string, jobId: string, namedLike: number): void {
+async function refuseNameFallback(ctx: SidecarContext, method: string, jobId: string): Promise<void> {
+  let namedLike: number;
+  try {
+    namedLike = await hermes(ctx, null, () => ctx.hermes.jobs.namedLike(jobId));
+  } catch (err) {
+    if (!(err instanceof HermesError && err.kind === 'too_large')) throw err;
+    throw new MethodError(ErrorCodes.UNAVAILABLE, `Hermes' job list is larger than the sidecar reads (${HERMES_JOBS_LIST_BYTES / 1024 / 1024} MiB), so it cannot make sure Hermes acts on this job and not on another named like its id. Remove, pause, resume and run it in Hermes.`);
+  }
   if (namedLike > 0) {
     throw invalidRequest(`invalid ${method} params: another Hermes job is named ${jobId}, and Hermes would act on that job if this one were removed first. Rename that job in Hermes, then try again.`);
+  }
+}
+
+function listTooLarge(): MethodError {
+  return new MethodError(ErrorCodes.UNAVAILABLE, `Hermes' job list is larger than the sidecar reads (${HERMES_JOBS_LIST_BYTES / 1024 / 1024} MiB); Hermes has no paging, so it cannot be listed here.`);
+}
+
+/** Every job, as `cron.list` reads it; a list too large to read says so. */
+async function readJobs(ctx: SidecarContext): Promise<JobList> {
+  try {
+    return await hermes(ctx, null, () => ctx.hermes.jobs.list());
+  } catch (err) {
+    if (!(err instanceof HermesError && err.kind === 'too_large')) throw err;
+    throw listTooLarge();
   }
 }
 
@@ -132,23 +154,36 @@ function jobIdOf(method: string, params: Params): string {
   return raw;
 }
 
+/** The kind of a write, for what its failures can mean. */
+type WriteKind = 'create' | 'patch' | 'delete' | 'switch' | 'run';
+
 /**
- * Whether a failed write leaves its outcome unknown: Hermes may have done it and the answer was
- * lost (no answer, a gateway in front of Hermes failing, an answer the sidecar could not read).
- * Hermes' own error answers (400, 404, 409, 500, 501) say it was not done: its store refuses before
- * it saves (api_server_cron_jobs.py:13 `job_response`).
+ * Whether a failed write leaves its outcome unknown: Hermes may have done it.
+ * - No answer, a gateway in front of Hermes failing (502 to 504), an answer the sidecar could not
+ *   read or one about another job: unknown.
+ * - A 500 from create, PATCH or DELETE is an exception, not a refusal: Hermes answers its refusals
+ *   there with 400, 404 or 424 (api_server.py:3338-3343, api_server_cron_jobs.py:13 `job_response`), and
+ *   an exception can come after the store was saved (`remove_job` removes the job's output folder
+ *   after saving, cron/jobs.py:2316-2323). Unknown.
+ * - Pause, resume and run answer their refusals with a 500 whose text starts "Cannot"
+ *   (cron/jobs.py:2164, :2208, :2230, :1990): not done. Any other 500 there: unknown.
+ * - Every other error answer (400, 404, 409, 424, 501): not done.
  */
-function outcomeUnknown(err: unknown): boolean {
+function outcomeUnknown(err: unknown, kind: WriteKind): boolean {
   if (!(err instanceof HermesError)) return false;
-  return err.kind !== 'http' || (err.status !== null && err.status >= 502);
+  if (err.kind !== 'http') return true;
+  if (err.status !== null && err.status >= 502) return true;
+  if (err.status !== 500) return false;
+  if (kind === 'create' || kind === 'patch' || kind === 'delete') return true;
+  return !/ failed \(500\): Cannot /.test(err.message);
 }
 
 /** A write whose outcome is unknown says so, instead of the transport's error. */
-async function write<T>(ctx: SidecarContext, jobId: string | null, what: string, call: () => Promise<T>): Promise<T> {
+async function write<T>(ctx: SidecarContext, jobId: string | null, what: string, kind: WriteKind, call: () => Promise<T>): Promise<T> {
   try {
     return await hermes(ctx, jobId, call);
   } catch (err) {
-    if (!outcomeUnknown(err)) throw err;
+    if (!outcomeUnknown(err, kind)) throw err;
     throw new MethodError(ErrorCodes.UNAVAILABLE, `Hermes did not confirm that it ${what}; it may have. Refresh before trying again. (${ctx.scrub((err as Error).message)})`);
   }
 }
@@ -205,7 +240,7 @@ const list: Handler = async (params, ctx) => {
 
   // A name seen in an answer was held when the request went out, or later: stamp it with that time
   const asked = Date.now();
-  const { jobs, truncated, skipped } = await hermes(ctx, null, () => ctx.hermes.jobs.list());
+  const { jobs, truncated, skipped } = await readJobs(ctx);
   observeNames(nameHistory(ctx), jobs, asked);
   if (skipped > 0) ctx.log.warn('Hermes listed jobs the sidecar cannot show (no usable id, or an id listed twice)', { skipped });
   const showDisabled = enabled === 'all' || enabled === 'disabled' || (enabled === undefined && includeDisabled);
@@ -305,21 +340,34 @@ const runs: Handler = async (params, ctx) => {
 
   // Every job, disabled ones too, and the names they hold now (cronRuns.ts)
   const now = Date.now();
-  const read = await hermes(ctx, null, () => ctx.hermes.jobs.list());
+  let read: JobList;
+  try {
+    read = await hermes(ctx, null, () => ctx.hermes.jobs.list());
+  } catch (err) {
+    if (!(err instanceof HermesError && err.kind === 'too_large')) throw err;
+    if (!jobId) throw listTooLarge();
+    // A list too large to read: one job's own record still is, by its id; no title links then
+    read = { jobs: [], truncated: true, skipped: 0, skippedJobs: [] };
+  }
   const jobs = [...read.jobs];
   const history = nameHistory(ctx);
   observeNames(history, jobs, now);
   if (jobId && !jobs.some((job) => job.id === jobId)) {
     // A list cut at the read limit proves nothing about a job past it: ask for that job
     if (!read.truncated) throw jobNotFound(jobId);
-    jobs.push(await hermes(ctx, jobId, () => ctx.hermes.jobs.get(jobId)));
+    jobs.push(await readJob(ctx, jobId));
   }
-  // A cut list cannot show that a name belongs to one job only: titles link nothing then
-  const index = new JobIndex(jobs, read.truncated ? null : history, now);
+  // A list that is cut, or that left out jobs whose names it could not all keep, cannot show that a
+  // name belongs to one job only: titles link nothing then. Names of the left-out jobs it kept make
+  // a title that matches them link nothing either.
+  const complete = !read.truncated && read.skipped === read.skippedJobs.length;
+  const index = new JobIndex(jobs, complete ? history : null, now, read.skippedJobs);
   const filtered = Boolean(statuses || (status && status !== 'all') || deliveryStatuses || deliveryStatus || query || runId);
   // Without filters, newest first, the scan stops once no session further down can end later than
-  // the runs it has (END_AFTER_ACTIVITY_MS); else it reads up to the setting's bound
-  const need = sortDir === 'desc' && !filtered ? offset + limit : Infinity;
+  // the newest `offset + limit + 1` runs it has (END_AFTER_ACTIVITY_MS): those are then the right
+  // ones, and the one past the page says there is more. `total` counts the runs read so far. Else it
+  // reads up to the setting's bound.
+  const need = sortDir === 'desc' && !filtered ? offset + limit + 1 : Infinity;
   const scanMax = ctx.settings.get(settings).runSessions;
 
   let entries: CronRunEntry[] = [];
@@ -378,7 +426,7 @@ const runs: Handler = async (params, ctx) => {
 
 const add: Handler = async (params, ctx) => {
   const body = addToHermes(params, ctx.agentId);
-  const job = await write(ctx, null, 'created the job', () => ctx.hermes.jobs.create(body));
+  const job = await write(ctx, null, 'created the job', 'create', () => ctx.hermes.jobs.create(body));
   // The sidecar named it: its runs are its own from its creation on
   const now = Date.now();
   observeNames(nameHistory(ctx), [job], now, { exact: true, since: isoMs(job.created_at) ?? now });
@@ -398,19 +446,19 @@ const update: Handler = async (params, ctx) => {
 };
 
 async function updateJob(ctx: SidecarContext, method: string, jobId: string, patch: unknown) {
-  const { job, namedLike } = await lookupJob(ctx, jobId);
+  // Read and PATCH by the exact id only (cron/jobs.py:1924, :1644): an edit of fields needs no list
+  const job = await readJob(ctx, jobId);
   const plan = planUpdate(job, patch, ctx.agentId);
   if (planIsEmpty(plan)) return toCronJob(job, ctx.agentId);
-  // Hermes' PATCH reaches the exact id only (cron/jobs.py:1644); its pause and resume also reach a
-  // job by name (:2159, :2184)
-  if (plan.enable !== undefined) refuseNameFallback(method, jobId, namedLike);
+  // Pause and resume also reach a job by name (:2159, :2184)
+  if (plan.enable !== undefined) await refuseNameFallback(ctx, method, jobId);
   const history = nameHistory(ctx);
   let result: HermesJob = job;
   const fields = Object.keys(plan.patch);
   if (fields.length > 0) {
     // The name held until now, exactly: a rename starts the new one from here
     observeNames(history, [job], Date.now(), { exact: true });
-    result = await write(ctx, jobId, `saved the change to ${fields.join(', ')}`, () => ctx.hermes.jobs.update(jobId, plan.patch));
+    result = await write(ctx, jobId, `saved the change to ${fields.join(', ')}`, 'patch', () => ctx.hermes.jobs.update(jobId, plan.patch));
     observeNames(history, [result], Date.now(), { exact: true });
   }
   if (plan.enable !== undefined) {
@@ -421,7 +469,7 @@ async function updateJob(ctx: SidecarContext, method: string, jobId: string, pat
     } catch (err) {
       if (!(err instanceof MethodError || err instanceof HermesError)) throw err;
       const saved = fields.length > 0 ? `Hermes saved the change to ${fields.join(', ')}, but ` : 'Hermes ';
-      if (outcomeUnknown(err)) {
+      if (outcomeUnknown(err, 'switch')) {
         // No answer is not a refusal: the switch may have happened
         throw new MethodError(ErrorCodes.UNAVAILABLE, `${saved}did not confirm that it ${switched} the job. Refresh to see its state. (${ctx.scrub(err.message)})`);
       }
@@ -447,9 +495,9 @@ const remove: Handler = async (params, ctx) => {
     // and none while another is named like it. A change between this read and the delete made
     // outside the sidecar (this job removed and another named like its id, both in that moment) is
     // not covered: Hermes has no delete by id only.
-    refuseNameFallback(method, jobId, (await lookupJob(ctx, jobId)).namedLike);
-    const removed = await write(ctx, jobId, 'removed the job', () => ctx.hermes.jobs.remove(jobId));
-    if (!removed) throw jobNotFound(jobId);
+    await readJob(ctx, jobId);
+    await refuseNameFallback(ctx, method, jobId);
+    await write(ctx, jobId, 'removed the job', 'delete', () => ctx.hermes.jobs.remove(jobId));
     ctx.log.info('Hermes job removed', { jobId });
     return { ok: true, removed: true };
   });
@@ -485,7 +533,7 @@ const run: Handler = async (params, ctx) => {
 };
 
 async function runJob(ctx: SidecarContext, method: string, jobId: string, mode: 'due' | 'force' | 'if-enabled') {
-  const { job, namedLike } = await lookupJob(ctx, jobId);
+  const job = await readJob(ctx, jobId);
   const enabled = isRunnable(job);
   // Hermes refuses to run a job in a terminal state (cron/jobs.py:2227-2232), and answers that
   // with a 500 (api_server_cron_jobs.py:13): say it plainly instead
@@ -507,8 +555,8 @@ async function runJob(ctx: SidecarContext, method: string, jobId: string, mode: 
   const nextMs = isoMs(job.next_run_at);
   if (mode === 'due' && (nextMs === undefined || nextMs > Date.now())) return { ok: true, ran: false, reason: 'not-due' };
   // Hermes' run-now reaches a job by id, else by name (cron/jobs.py:2224)
-  refuseNameFallback(method, jobId, namedLike);
-  const queued = await write(ctx, jobId, 'queued the run', () => ctx.hermes.jobs.run(jobId));
+  await refuseNameFallback(ctx, method, jobId);
+  const queued = await write(ctx, jobId, 'queued the run', 'run', () => ctx.hermes.jobs.run(jobId));
   ctx.log.info('Hermes job run queued', { jobId });
   const at = isoMs(queued.next_run_at);
   // Queued, not started: Hermes' ticker takes it within a minute, and cron.runs shows it once it ends

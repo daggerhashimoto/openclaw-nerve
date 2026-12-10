@@ -542,6 +542,22 @@ describe('cron run sessions', () => {
     expect(index.jobOf(runOf('Digest', at('2026-12-09T09:30:00Z')))).toBeNull();
   });
 
+  it('leave a run unlinked when a job the list left out holds its name', () => {
+    const history = memoryTable<NameHistory>();
+    observeNames(history, [digest], at('2026-12-09T08:00:00Z'));
+    const run = runOf('Digest', at('2026-12-09T09:00:00Z'));
+    expect(new JobIndex([digest], history, at('2026-12-09T10:00:00Z')).jobOf(run)).toBe(digest.id);
+    // A hand-edited job with an id the API cannot address, under the same name: Hermes runs it too
+    const unlisted = [{ id: 'legacy job', name: 'Digest', prompt: 'x' }];
+    expect(new JobIndex([digest], history, at('2026-12-09T10:00:00Z'), unlisted).jobOf(run)).toBeNull();
+    // Its last-run fallback is off too
+    const ran = { ...digest, last_run_at: new Date(at('2026-12-09T09:00:03Z') + 1_000).toISOString().replace('Z', '+00:00') };
+    expect(new JobIndex([ran], memoryTable<NameHistory>(), at('2026-12-09T10:00:00Z'), unlisted).jobOf(run)).toBeNull();
+    expect(new JobIndex([ran], memoryTable<NameHistory>(), at('2026-12-09T10:00:00Z')).jobOf(run)).toBe(digest.id);
+    // A direct id still links
+    expect(new JobIndex([digest], history, at('2026-12-09T10:00:00Z'), unlisted).jobOf({ ...run, title: `cron ${digest.id}` })).toBe(digest.id);
+  });
+
   it('leave a run unlinked when two jobs held its name then', () => {
     const history = memoryTable<NameHistory>();
     const twin = { ...other, name: 'Digest' };

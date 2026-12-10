@@ -18,8 +18,8 @@
  * - Delete, pause, resume and run find their job by `resolve_job_ref` (cron/jobs.py:1942, used at
  *   :2159, :2184, :2224, :2304): the job with that exact id, else the one job whose name is that
  *   text in any case. Get and update use the exact id only (cron/jobs.py:1924, :1644). So a call
- *   for an id that is gone can reach another job named like it; `lookup` reads what Hermes would
- *   find, for the caller to refuse that.
+ *   for an id that is gone can reach another job named like it; `namedLike` counts the jobs Hermes
+ *   would find by name, for the caller to refuse that.
  * - pause, resume: POST /api/jobs/{id}/pause|resume (:3367, :3371; cron/jobs.py:2148, :2175).
  * - run: POST /api/jobs/{id}/run (:3375; cron/jobs.py:2221 `trigger_job`). Only sets `next_run_at`
  *   to now for Hermes' in-process ticker, which runs every 60 s (cron/jobs.py:100
@@ -45,6 +45,14 @@ export const HERMES_JOB_PROMPT_MAX = 5000;
  * run's title names only one job) is not taken from it.
  */
 export const HERMES_JOBS_READ_MAX = 2000;
+/**
+ * Hermes answers the whole list in one body; the transport reads at most 32 MiB of an answer
+ * (hermes/http.ts DEFAULT_MAX_RESPONSE_BYTES). A larger list cannot be read at all, apart from the
+ * row limit above: a call that needs it fails with `too_large`.
+ */
+export const HERMES_JOBS_LIST_BYTES = 32 * 1024 * 1024;
+/** The records of skipped entries kept for their names (cronRuns.ts); past it, names are unknown. */
+export const HERMES_JOBS_SKIPPED_KEPT = 100;
 /**
  * The ids a listed job may have. Hermes makes 12 hex characters (cron/jobs.py:1839), and its API
  * addresses nothing else (api_server.py:3242); a hand-edited jobs file can hold another id, which
@@ -145,31 +153,37 @@ export interface HermesJobPatch {
 }
 
 /**
- * What Hermes' delete, pause, resume and run would act on for an id: `job` is the job with exactly
- * that id (null when there is none), `namedLike` how many other jobs Hermes shows under a name equal
- * to the id in any case, which its name fallback would match once that job is gone.
+ * A read of the whole job list. `skipped` counts entries that are not listed (no usable id, or an id
+ * listed twice); `skippedJobs` keeps up to HERMES_JOBS_SKIPPED_KEPT of those that are records, for
+ * their names: Hermes still runs such a job and titles its runs by its name.
  */
-export interface JobLookup {
-  job: HermesJob | null;
-  namedLike: number;
+export interface JobList {
+  jobs: HermesJob[];
+  truncated: boolean;
+  skipped: number;
+  skippedJobs: Record<string, unknown>[];
 }
 
 /** Whether the jobs routes answer: `missing` for a Hermes without them (501, or no route at all). */
 export type JobsProbe = 'available' | 'missing' | 'unknown';
 
 export interface JobsApi {
-  list(): Promise<{ jobs: HermesJob[]; truncated: boolean; skipped: number }>;
+  list(): Promise<JobList>;
   get(jobId: string): Promise<HermesJob>;
   create(body: HermesJobCreate): Promise<HermesJob>;
   update(jobId: string, patch: HermesJobPatch): Promise<HermesJob>;
-  /** True when Hermes removed it. */
-  remove(jobId: string): Promise<boolean>;
+  /** Resolves when Hermes confirms the removal (`{ok: true}`); any other answer is a protocol error. */
+  remove(jobId: string): Promise<void>;
   pause(jobId: string): Promise<HermesJob>;
   resume(jobId: string): Promise<HermesJob>;
   /** Queue a run for Hermes' ticker. */
   run(jobId: string): Promise<HermesJob>;
-  /** Read every job (no read limit applies) for what Hermes' name fallback would reach. */
-  lookup(jobId: string): Promise<JobLookup>;
+  /**
+   * How many jobs Hermes shows under this id as their name, other than the job with the id: what
+   * its name fallback would reach (`resolve_job_ref`). Reads the whole list, with no row limit;
+   * fails with `too_large` when the list is larger than the transport reads.
+   */
+  namedLike(jobId: string): Promise<number>;
   probe(timeoutMs: number): Promise<JobsProbe>;
 }
 
@@ -199,45 +213,60 @@ export function asJobEnvelope(value: unknown): HermesJob {
  * An id listed twice (a hand-edited file) is kept once: every API call by that id reaches the
  * first record (cron/jobs.py:1924 `get_job`, :1644 `_with_job`).
  */
-export function asJobList(value: unknown, max = HERMES_JOBS_READ_MAX): { jobs: HermesJob[]; truncated: boolean; skipped: number } {
+export function asJobList(value: unknown, max = HERMES_JOBS_READ_MAX): JobList {
   if (!isRecord(value) || !Array.isArray(value.jobs)) throw new HermesError('protocol', 'Hermes sent an unexpected job list');
   const jobs: HermesJob[] = [];
   const seen = new Set<string>();
+  const skippedJobs: Record<string, unknown>[] = [];
   let skipped = 0;
   for (const raw of value.jobs) {
     const job = asJob(raw);
     if (!job || seen.has(job.id)) {
       skipped += 1;
+      if (isRecord(raw) && skippedJobs.length < HERMES_JOBS_SKIPPED_KEPT) skippedJobs.push(raw);
       continue;
     }
-    if (jobs.length >= max) return { jobs, truncated: true, skipped };
+    if (jobs.length >= max) return { jobs, truncated: true, skipped, skippedJobs };
     seen.add(job.id);
     jobs.push(job);
   }
-  return { jobs, truncated: false, skipped };
+  return { jobs, truncated: false, skipped, skippedJobs };
 }
 
 /**
- * A lookup from a whole list answer, as `resolve_job_ref` would match: the name compared in lower
- * case (cron/jobs.py:1951-1952). The list shows names normalized (stripped, or made from the prompt
- * when a job has none, cron/jobs.py:508-525), so a name is counted when either form matches: a job
- * Hermes might reach is never missed, at the cost of an occasional needless refusal.
+ * The job an answer about `jobId` holds. Delete, pause, resume and run reach a job by id or else by
+ * name (cron/jobs.py:1942), so an answer for another job means Hermes acted on that one: say so,
+ * rather than confirm a change to the job asked for.
  */
-export function jobLookupIn(value: unknown, jobId: string): JobLookup {
+function sameJob(job: HermesJob, jobId: string, what: string): HermesJob {
+  if (job.id !== jobId) {
+    throw new HermesError('protocol', `Hermes answered ${what} for job ${job.id.slice(0, 64)}, not ${jobId}: it acted on another job`);
+  }
+  return job;
+}
+
+/**
+ * From a whole list answer, the jobs `resolve_job_ref` could reach by name for an id: the name
+ * compared in lower case (cron/jobs.py:1951-1952), the job with the id itself left out (its first
+ * record: the id wins over a name, :1948-1950). The list shows names normalized (stripped, or made
+ * from the prompt when a job has none, cron/jobs.py:508-525), so a name is counted when either form
+ * matches: a job Hermes might reach is never missed, at the cost of an occasional needless refusal.
+ */
+export function namedLikeIn(value: unknown, jobId: string): number {
   if (!isRecord(value) || !Array.isArray(value.jobs)) throw new HermesError('protocol', 'Hermes sent an unexpected job list');
   const ref = jobId.toLowerCase();
-  let job: HermesJob | null = null;
+  let own = false;
   let namedLike = 0;
   for (const raw of value.jobs) {
     if (!isRecord(raw)) continue;
-    if (job === null && raw.id === jobId) {
-      job = asJob(raw);
+    if (!own && raw.id === jobId) {
+      own = true;
       continue;
     }
     const name = typeof raw.name === 'string' ? raw.name.toLowerCase() : '';
     if (name === ref || name.trim() === ref) namedLike += 1;
   }
-  return { job, namedLike };
+  return namedLike;
 }
 
 export function createJobsApi(transport: HermesTransport): JobsApi {
@@ -260,34 +289,36 @@ export function createJobsApi(transport: HermesTransport): JobsApi {
 
     async update(jobId, patch) {
       const res = await transport.request({ method: 'PATCH', path: jobPath(jobId), body: patch });
-      return asJobEnvelope(res.body);
+      return sameJob(asJobEnvelope(res.body), jobId, 'the change');
     },
 
     async remove(jobId) {
       const res = await transport.request({ method: 'DELETE', path: jobPath(jobId) });
-      return isRecord(res.body) && res.body.ok === true;
+      // `{ok: true}` (api_server.py:3363) confirms it; a missing job is a 404, which the transport
+      // throws. Any other answer says nothing about whether the job is gone.
+      if (!isRecord(res.body) || res.body.ok !== true) throw new HermesError('protocol', 'Hermes answered the removal without confirming it');
     },
 
     async pause(jobId) {
       const res = await transport.request({ method: 'POST', path: jobPath(jobId, 'pause') });
-      return asJobEnvelope(res.body);
+      return sameJob(asJobEnvelope(res.body), jobId, 'the pause');
     },
 
     async resume(jobId) {
       const res = await transport.request({ method: 'POST', path: jobPath(jobId, 'resume') });
-      return asJobEnvelope(res.body);
+      return sameJob(asJobEnvelope(res.body), jobId, 'the resume');
     },
 
     async run(jobId) {
       // No body: a `prompt` here would be a one-off extra prompt for this run (api_server.py:3386),
       // which OpenClaw's cron.run has no field for
       const res = await transport.request({ method: 'POST', path: jobPath(jobId, 'run') });
-      return asJobEnvelope(res.body);
+      return sameJob(asJobEnvelope(res.body), jobId, 'the run');
     },
 
-    async lookup(jobId) {
+    async namedLike(jobId) {
       const res = await transport.request({ method: 'GET', path: ['api', 'jobs'], query: { include_disabled: 'true' } });
-      return jobLookupIn(res.body, jobId);
+      return namedLikeIn(res.body, jobId);
     },
 
     async probe(timeoutMs) {

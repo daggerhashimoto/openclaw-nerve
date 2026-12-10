@@ -226,14 +226,19 @@ export class JobIndex {
   readonly byId = new Map<string, HermesJob>();
   private readonly holders = new Map<string, Holder[]>();
   private readonly current = new Map<string, HermesJob[]>();
+  /** Names of jobs the list left out (no usable id, an id listed twice): Hermes still runs them. */
+  private readonly unlisted = new Set<string>();
   private readonly titles: boolean;
 
   /**
    * @param history the name history, observed with `jobs` at `now`; null when the read of the jobs
    *   was cut short, so no name can be proved to belong to one job only, and titles link nothing
+   * @param unlisted records the list left out (hermes/jobs.ts `skippedJobs`): a title one of them
+   *   could have made links nothing, since the sidecar keeps no history of their names
    */
-  constructor(jobs: readonly HermesJob[], history: ExtensionTable<NameHistory> | null, now: number) {
+  constructor(jobs: readonly HermesJob[], history: ExtensionTable<NameHistory> | null, now: number, unlisted: readonly Record<string, unknown>[] = []) {
     this.titles = history !== null;
+    for (const raw of unlisted) for (const name of namesOf(raw as HermesJob)) this.unlisted.add(name);
     const currentKey = new Map<string, string>();
     for (const job of jobs) {
       this.byId.set(job.id, job);
@@ -268,6 +273,7 @@ export class JobIndex {
     if ('jobId' in read) return read.jobId;
     if (!this.titles) return null;
     const name = nameHash(read.base);
+    if (this.unlisted.has(name)) return null;
     const started = secondsMs(session.started_at) ?? secondsMs(session.ended_at);
     if (started !== undefined) {
       const owners = new Set((this.holders.get(name) ?? []).filter((h) => h.from <= started && started <= h.to).map((h) => h.id));

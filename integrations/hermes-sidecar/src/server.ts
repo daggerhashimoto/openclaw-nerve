@@ -15,7 +15,7 @@ import { RunManager, type RunTiming } from './core/runManager.js';
 import { SessionDirectory } from './core/sessionDirectory.js';
 import { createHermesClient, type HermesClient } from './hermes/client.js';
 import { HermesError } from './hermes/http.js';
-import { createLogger, redact, type Logger } from './log.js';
+import { createLogger, type Logger } from './log.js';
 import { implementedMethods, methodScope } from './manifest.js';
 import { SessionKeys } from './mapping/sessionKeys.js';
 import type { Group, SidecarContext } from './methods/context.js';
@@ -64,7 +64,7 @@ export interface SidecarOptions {
   /** Method groups to run instead of METHOD_GROUPS (tests of a seam). The manifest check is skipped then. */
   groups?: readonly Group[];
   /** Hooks to use instead of protocol/hardening.ts (tests). */
-  hardening?: Partial<Hardening>;
+  hardening?: Partial<Hardening & HttpAuthFailureHook>;
   /** Hooks to use instead of probes.ts (tests). */
   probes?: Partial<Probes>;
   /** How long startup waits for a group's `enabled` answer before taking it as disabled. */
@@ -119,6 +119,26 @@ export interface RunningSidecar {
   ctx: SidecarContext;
   registry: MethodRegistry<SidecarContext>;
   close(): Promise<void>;
+}
+
+/**
+ * Text going to a client with the Hermes key and the sidecar token taken out, whole: unlike the
+ * logger's redaction, it is never shortened (a reply or a question can be long).
+ */
+export function scrubSecrets(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const secret of secrets) {
+    if (secret && out.includes(secret)) out = out.split(secret).join('[redacted]');
+  }
+  return out;
+}
+
+/**
+ * A hook the hardening may add (src/protocol/hardening.ts): told of every `POST /tools/invoke`
+ * refused with 401, with the request (peer address, headers), as the other HTTP hooks are.
+ */
+export interface HttpAuthFailureHook {
+  noteHttpAuthFailure?(req: http.IncomingMessage, ctx: SidecarContext): void;
 }
 
 /** A method error for a Hermes failure: the message is already short and scrubbed. */
@@ -198,10 +218,10 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
   // 1. Settings
   const secrets = [config.hermesApiKey, config.token];
   const log = options.log ?? createLogger({ level: config.logLevel, secrets });
-  const scrub = (text: string) => redact(text, secrets) as string;
+  const scrub = (text: string) => scrubSecrets(text, secrets);
   const startedAt = Date.now();
   const groups = options.groups ?? METHOD_GROUPS;
-  const hardening: Hardening = { ...defaultHardening, ...options.hardening };
+  const hardening: Hardening & HttpAuthFailureHook = { ...defaultHardening, ...options.hardening };
   const probes: Probes = { ...defaultProbes, ...options.probes };
   let settings = options.settings;
   if (!settings) {
@@ -449,6 +469,15 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
         return;
       }
       if (path === '/tools/invoke') {
+        // The tools facade checks the token itself: a 401 from it is told to the hardening
+        res.once('finish', () => {
+          if (res.statusCode !== 401 || !hardening.noteHttpAuthFailure) return;
+          try {
+            hardening.noteHttpAuthFailure(req, ctx);
+          } catch (err) {
+            log.error('noteHttpAuthFailure failed', { error: err });
+          }
+        });
         handleToolsInvoke(req, res, ctx, config.token).catch((err) => {
           log.error('tools/invoke failed', { error: err });
           if (!res.headersSent) res.writeHead(500);

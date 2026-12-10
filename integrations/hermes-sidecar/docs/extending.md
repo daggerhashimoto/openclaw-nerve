@@ -91,7 +91,7 @@ Declare them in your own file with `defineSettings(owner, (read) => ...)` and re
 | `ctx.hub` | `broadcast(event, payload, filter?)`, `sendTo(connId, event, payload)`, `readyCount` (0 means nobody is connected: do not poll), `onReady(fn)`, `onClose(fn)`, `ready()`, `get(connId)`. |
 | `ctx.hooks.history` | Add a function from `attach` to change every `chat.history` answer (a compaction signal, say). |
 | `ctx.invoke(method, params)` | Call another registered method from inside the sidecar, with every scope. It works from `attach` on, not in `enabled`. |
-| `ctx.keys`, `ctx.log`, `ctx.scrub`, `ctx.agentId`, `ctx.hermesVersion()` | Session-key helpers, the logger (it redacts the key and token), a redactor for text going to a client, and so on. |
+| `ctx.keys`, `ctx.log`, `ctx.scrub`, `ctx.agentId`, `ctx.hermesVersion()` | Session-key helpers, the logger (it redacts the key and token), `ctx.scrub(text)`, which takes the Hermes key and the sidecar token out of text going to a client and never shortens it, and so on. |
 
 ### The Hermes client
 
@@ -159,6 +159,13 @@ The fake's shapes follow responses captured from Hermes v1.0.0 at commit 2e0157d
 ### Docs
 
 Write what your card adds in `docs/<card>.md` (it exists): settings, behaviour, the cases a reader would ask about, and what is left out. Do not edit `README.md`; it already links every card's file.
+
+### Hardening additions
+
+Two optional additions to the hardening hooks (HS-10), both additive:
+
+- **A refused connect's close reason.** `admitConnect` may return `{ code, message, closeReason }`, where `closeReason` is a `ConnectCloseReason` (`src/protocol/endpoint.ts`): one of `CONNECT_CLOSE_REASONS`, `device token mismatch`, `device signature invalid`, `unknown device` or `pairing required`. The socket is then closed with 1008 and that reason; on these, Nerve's proxy connects again without its device block, as it does with an OpenClaw gateway. Any other value, or none, closes with `refused`; a wrong token still closes with `unauthorized`. Type the field on `Refusal` as `closeReason?: ConnectCloseReason`.
+- **`noteHttpAuthFailure(req, ctx)`** (`HttpAuthFailureHook` in `src/server.ts`): called for every `POST /tools/invoke` the tools facade answers 401, with the request (peer address, headers) as `admitHttp` gets it. Add it to the `Hardening` object to count those failures.
 
 ## Conventions groups must agree on
 

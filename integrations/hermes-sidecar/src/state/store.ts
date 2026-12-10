@@ -117,6 +117,15 @@ export const DEFAULT_LIMITS: StateLimits = { maxSessions: 2_000, maxSends: 5_000
  */
 export const RETIRED_KEY_MS = 24 * 60 * 60 * 1000;
 
+/** What is remembered of a pruned send (`SidecarState.retiredSend`). */
+export interface RetiredSend {
+  sessionKey: string;
+  /** Its POST got no answer: Hermes may never have had it, so a resend must reach Hermes. */
+  unanswered?: boolean;
+  /** For an unanswered send: the Hermes session it was posted to. */
+  sessionId?: string | null;
+}
+
 const SEND_STATUSES = new Set<SendStatus>(['queued', 'posting', 'running', 'completed', 'cancelled', 'failed', 'interrupted', 'lost']);
 
 function isString(value: unknown, max = 1024): value is string {
@@ -227,8 +236,11 @@ export class SidecarState {
   private readonly sessions = new Map<string, SessionMapEntry>();
   private readonly sends = new Map<string, SendRecord>();
   private readonly runs = new Map<string, RunRecord>();
-  /** Idempotency keys of pruned sends: key → its session key and when it was pruned. */
-  private readonly retired = new Map<string, { sessionKey: string; at: number }>();
+  /**
+   * Idempotency keys of pruned sends: key → its session key, when it was pruned, and for a send whose
+   * POST got no answer (`unanswered`) the Hermes session it was posted to.
+   */
+  private readonly retired = new Map<string, RetiredSend & { at: number }>();
   /** Extension tables opened in this process, and ones read from the file but not opened yet. */
   private readonly extensions = new Map<string, { table: Map<string, unknown>; max: number }>();
   private readonly extensionsRaw = new Map<string, Record<string, unknown>>();
@@ -294,7 +306,10 @@ export class SidecarState {
     for (const [key, value] of Object.entries(asRecord(root.retired) ?? {})) {
       const v = asRecord(value);
       if (!v || !isString(key, 512) || !isString(v.sessionKey, 512) || typeof v.at !== 'number' || now - v.at > RETIRED_KEY_MS) continue;
-      this.retired.set(key, { sessionKey: v.sessionKey, at: v.at });
+      this.retired.set(key, {
+        sessionKey: v.sessionKey, at: v.at,
+        ...(v.unanswered === true ? { unanswered: true, sessionId: nullableString(v.sessionId) } : {}),
+      });
     }
     for (const [owner, table] of Object.entries(asRecord(root.ext) ?? {})) {
       const entries = asRecord(table);
@@ -426,9 +441,9 @@ export class SidecarState {
     this.changed();
   }
 
-  /** Whether the registry holds fewer than `maxRuns` runs: room for one more. */
-  hasRoomForRun(): boolean {
-    return this.runs.size < this.limits.maxRuns;
+  /** Whether the registry has room for one more run, with `pending` runs being posted counted as held. */
+  hasRoomForRun(pending = 0): boolean {
+    return this.runs.size + pending < this.limits.maxRuns;
   }
 
   deleteRun(runId: string): void {
@@ -449,11 +464,16 @@ export class SidecarState {
     }
   }
 
-  /** Remember a pruned send's key for Hermes' idempotency window. */
+  /**
+   * Remember a pruned send's key for Hermes' idempotency window. A send whose POST got no answer
+   * (Hermes may never have had it) is remembered as `unanswered`, with the session it was posted to:
+   * a resend of it must reach Hermes, not be answered as settled.
+   */
   private retire(send: SendRecord): void {
     const now = Date.now();
+    const unanswered = send.status === 'lost' && send.hermesRunId === null;
     this.retired.delete(send.key);
-    this.retired.set(send.key, { sessionKey: send.sessionKey, at: now });
+    this.retired.set(send.key, { sessionKey: send.sessionKey, at: now, ...(unanswered ? { unanswered: true, sessionId: send.sessionId } : {}) });
     for (const [key, value] of this.retired) {
       if (this.retired.size <= this.limits.maxRetired && now - value.at <= RETIRED_KEY_MS) break;
       this.retired.delete(key);
@@ -461,17 +481,20 @@ export class SidecarState {
   }
 
   /**
-   * A send pruned from the send map within Hermes' idempotency window (24 h): its session key. A
-   * resend under its key is then answered as settled, as the send itself would have been.
+   * A send pruned from the send map within Hermes' idempotency window (24 h, while the table has
+   * room): its session key. A resend under its key is answered as settled, as the send itself would
+   * have been, unless its POST got no answer (`unanswered`): that one is sent again.
    */
-  retiredSend(key: string): { sessionKey: string } | null {
+  retiredSend(key: string): RetiredSend | null {
     const entry = this.retired.get(key);
     if (!entry) return null;
     if (Date.now() - entry.at > RETIRED_KEY_MS) {
       this.retired.delete(key);
       return null;
     }
-    return { sessionKey: entry.sessionKey };
+    const { at: _at, ...retired } = entry;
+    void _at;
+    return retired;
   }
 
   /** Mappings that count against the limit: every one but the main conversations. */

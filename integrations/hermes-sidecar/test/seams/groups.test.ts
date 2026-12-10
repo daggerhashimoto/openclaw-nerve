@@ -258,8 +258,22 @@ describe('hooks and rules a group adds from attach', () => {
     const page = await h.sidecar.ctx.directory.listHermesPage();
     expect(page.sessions).toHaveLength(195);
     expect(page.sessions.some((s) => excluded.has(s.id))).toBe(false);
-    expect(page.truncated).toBe(false);
+    // Two reads are two queries: a list put together from them is never taken as complete
+    expect(page.truncated).toBe(true);
     expect(page.oldestActive).toBe(2_000_000 - 204);
+  });
+
+  it('takes oldestActive from the sessions in Hermes\' activity window, not the pinned ones it adds after it', async () => {
+    await start(METHOD_GROUPS, {
+      seed: (fake) => {
+        for (let i = 0; i < 5; i++) fake.store.createSession({ id: `w_${i}`, lastActive: 4_000_000 - i });
+        // Hermes lists pinned sessions after its window, whatever their activity
+        fake.store.createSession({ id: 'pinned_old', lastActive: 1_000 }).extra.pinned = true;
+      },
+    });
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.sessions.map((s) => s.id)).toContain('pinned_old');
+    expect(page).toMatchObject({ truncated: false, oldestActive: 4_000_000 - 4 });
   });
 
   it('says where Hermes\' list stopped when it cut it short', async () => {
@@ -275,7 +289,7 @@ describe('hooks and rules a group adds from attach', () => {
     h.fake.store.scripts.push([{ hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'active-1' });
     await c.waitFor(() => c.runKinds('active-1').includes('chat:status'));
-    expect(h.sidecar.ctx.runs.activeRuns()).toEqual([{ runId: 'active-1', sessionKey: MAIN, hermesRunId: expect.stringMatching(/^run_/) }]);
+    expect(h.sidecar.ctx.runs.activeRuns()).toEqual([{ runId: 'active-1', sessionKey: MAIN, hermesRunId: expect.stringMatching(/^run_/), createdAt: h.sidecar.ctx.state.send('active-1')!.createdAt }]);
     await c.request('chat.abort', { sessionKey: MAIN });
     await c.waitForRunEnd('active-1');
     expect(h.sidecar.ctx.runs.activeRuns()).toEqual([]);

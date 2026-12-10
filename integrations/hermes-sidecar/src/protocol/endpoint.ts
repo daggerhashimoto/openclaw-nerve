@@ -79,7 +79,7 @@ export interface EndpointOptions<Ctx> {
   /** Told of each connect refused for a wrong or missing token (the hardening counts them). Must not throw; a throw is logged. */
   onConnectAuthFailure?: (conn: Connection) => void;
   /** Before a request is dispatched: a refusal answers it, and the connection goes on. */
-  admitRequest?: (conn: Connection, frame: RequestFrame) => { code: ErrorCode; message: string; retryable?: boolean } | null;
+  admitRequest?: (conn: Connection, frame: RequestFrame) => { code: ErrorCode; message: string; retryable?: boolean; retryAfterMs?: number } | null;
 }
 
 export class GatewayEndpoint<Ctx> {
@@ -246,7 +246,10 @@ export class GatewayEndpoint<Ctx> {
     }
     const refusal = this.options.admitRequest?.(conn, frame) ?? null;
     if (refusal) {
-      conn.send(errorResponse(frame.id, new MethodError(refusal.code, refusal.message, refusal.retryable !== undefined ? { retryable: refusal.retryable } : {}).toShape()));
+      conn.send(errorResponse(frame.id, new MethodError(refusal.code, refusal.message, {
+        ...(refusal.retryable !== undefined ? { retryable: refusal.retryable } : {}),
+        ...(waitOf(refusal.retryAfterMs) !== undefined ? { retryAfterMs: waitOf(refusal.retryAfterMs) } : {}),
+      }).toShape()));
       return;
     }
     const method = registry.lookup(frame.method);
@@ -341,6 +344,11 @@ export class GatewayEndpoint<Ctx> {
     ]);
     if (timer) clearTimeout(timer);
   }
+}
+
+/** A refusal's wait as it goes to the client: a whole, non-negative number of milliseconds, or none. */
+export function waitOf(ms: unknown): number | undefined {
+  return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? Math.ceil(ms) : undefined;
 }
 
 /** The byte length of a received message, without decoding it. */

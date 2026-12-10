@@ -486,27 +486,29 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
 
   /**
    * How a call sends a request: its indices, the helper's function when it is known, and whether it
-   * was recognised by name alone (`…rpc…`). A callee named plainly and bound to a function
-   * declaration (imports and renamed imports followed) is that function, a helper or not, whatever
-   * its name; any other callee (a method of an object, a value the binder cannot follow to a
-   * function) falls back to names.
+   * was recognised by name alone (`…rpc…`).
+   *
+   * A callee bound to a function declaration is that function, whatever its name: a plain name
+   * (imports and renamed imports followed), or a member whose name is a helper's (`client.send`,
+   * bound only then: binding a member makes the checker work out its object's type). A function
+   * that is not a helper is still taken for a sender when its name says `rpc`, as any callee is. A
+   * member that shares a helper's name but does not bind to it (`ws.send`) is not that helper; any
+   * other callee falls back to names.
    */
   const callOf = (bound: Map<string, Set<number>>, node: ts.CallExpression, kind: 'method' | 'tool'): { callee: string; indices: ReadonlySet<number>; fn: FnLike | null; byName: boolean } | null => {
     const callee = calleeName(node.expression);
     if (!callee) return null;
     const expr = unwrap(node.expression);
-    // A plain name only: binding `obj.method` would make the checker work out the type of `obj` for every call
-    const decl = ts.isIdentifier(expr) ? declarationOf(expr) : null;
+    const memberOfHelperName = ts.isPropertyAccessExpression(expr) && helperNames[kind].has(callee);
+    const decl = ts.isIdentifier(expr) || memberOfHelperName ? declarationOf(expr) : null;
+    const byName = isRpcName(callee, kind) ? { callee, indices: new Set([0]), fn: null, byName: true } : null;
     if (decl && functionOf(decl)) {
       const helper = helpers[kind].get(decl);
-      return helper ? { callee, indices: helper.indices, fn: helper.fn, byName: false } : null;
+      return helper ? { callee, indices: helper.indices, fn: helper.fn, byName: false } : byName;
     }
-    // A helper's name stands for that helper only as a plain name (a value destructured from a hook, say):
-    // a method of an object that happens to share it (`ws.send`) is not the helper `send`
-    const sharesHelperName = !ts.isIdentifier(expr) && helperNames[kind].has(callee);
-    const known = sharesHelperName ? undefined : bound.get(callee);
+    const known = memberOfHelperName ? undefined : bound.get(callee);
     if (known) return { callee, indices: known, fn: null, byName: false };
-    return isRpcName(callee, kind) ? { callee, indices: new Set([0]), fn: null, byName: true } : null;
+    return byName;
   };
 
   /** An argument that cannot be a method name: a number, an object, a list, a function, a keyword value. */

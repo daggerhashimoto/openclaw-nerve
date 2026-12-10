@@ -305,6 +305,21 @@ describe('planted drift in Nerve\'s code', () => {
     expect(scan.unresolvedMethods).toEqual([]);
   });
 
+  it('a function the scan does not find to be a sender is still one when its name says rpc', () => {
+    const scan = plant({ 'src/s.ts': 'function rpcSend(method: string, params: object) { const frame: Record<string, unknown> = { method, params }; frame.type = "req"; ws.send(JSON.stringify(frame)); }\nexport const s = () => rpcSend("new.method", {});' });
+    expect([...scan.methods.keys()]).toEqual(['new.method']);
+  });
+
+  it('a helper that is a method of an object, called as one; a method that only shares its name is not', () => {
+    const scan = plant({
+      ...senders,
+      'server/lib/client.ts': 'export const client = { send(m: string) { return gatewayRpcCall(m, {}); } };\nexport const c = () => client.send("new.method");',
+      'server/lib/socket.ts': 'export const s = (ws: WebSocket) => ws.send("not a method");',
+    });
+    expect([...scan.methods.keys()]).toEqual(['new.method']);
+    expect(scan.unresolvedMethods).toEqual([]);
+  });
+
   it('an argument left out is the parameter\'s default', () => {
     const scan = plant({
       ...senders,

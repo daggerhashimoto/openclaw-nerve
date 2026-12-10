@@ -280,6 +280,56 @@ describe('start', () => {
   });
 });
 
+describe('a run restored after a restart', () => {
+  it('is reported by a history read only once its replay reached what was streamed, not when the replay stream broke', async () => {
+    const { fake, stateDir } = await world();
+    // Two deltas streamed before the restart
+    const first = await start(fake, stateDir);
+    const c1 = await connect(first);
+    fake.store.scripts.push([{ delta: 'Hel' }, { delta: 'lo ' }, { gate: 'cut-replay' }, { complete: 'Hello world' }]);
+    await c1.request('chat.send', { sessionKey: MAIN, message: 'greet', idempotencyKey: 'cut-replay' });
+    await c1.waitFor(() => c1.runKinds('cut-replay').filter((k) => k === 'chat:delta').length === 2);
+    await first.close();
+    // After the restart the replay stream breaks after its first event, and the next one is held
+    const real = createHermesClient({ baseUrl: new URL(fake.url), apiKey: FAKE_API_KEY, timeoutMs: 5_000 });
+    cleanup.push(() => real.close());
+    let opens = 0;
+    let releaseSecond = () => {};
+    const secondHeld = new Promise<void>((resolve) => { releaseSecond = resolve; });
+    const hermes: HermesClient = {
+      ...real,
+      runs: {
+        ...real.runs,
+        events: async (runId, options) => {
+          opens += 1;
+          if (opens === 2) await secondHeld;
+          const stream = await real.runs.events(runId, options);
+          if (opens !== 1) return stream;
+          return {
+            close: () => stream.close(),
+            async *[Symbol.asyncIterator]() {
+              for await (const event of stream) {
+                yield event;
+                throw new Error('stream broke');
+              }
+            },
+          };
+        },
+      },
+    };
+    const sidecar = await start(fake, stateDir, { hermes, timing: { ...FAST_TIMING, resumeReplayMs: 150 } });
+    cleanup.push(() => sidecar.close());
+    await waitUntil(() => opens >= 2);
+    const c = await connect(sidecar);
+    await expect(c.request('chat.history', { sessionKey: MAIN, limit: 20 })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    releaseSecond();
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as { inFlightRun?: { text: string } };
+    expect(read.inFlightRun).toMatchObject({ text: 'Hello ' });
+    fake.store.openGate('cut-replay');
+    await c.waitForRunEnd('cut-replay');
+  });
+});
+
 describe('close', () => {
   it('cuts a socket refused at the connection limit that never answers the close handshake', async () => {
     const { fake, stateDir } = await world();

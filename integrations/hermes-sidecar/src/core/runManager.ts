@@ -149,10 +149,17 @@ interface LiveRun {
   replayUntil: number;
   /** The frame seq reached before a restart: frames after the replay go on above it. */
   frameSeqFloor: number;
-  /** Resolves once the replay is done (at once for a run that is not resumed). */
+  /**
+   * Resolves once the replay stopped holding up startup: it reached what was streamed before, or
+   * its stream ended or broke first (at once for a run that is not resumed).
+   */
   replayed: Promise<void>;
   finishReplay: () => void;
-  replayDone: boolean;
+  /** Resolves once the run holds again what it streamed before the restart (`markRestored`). */
+  restoredDone: Promise<void>;
+  /** The replay reached what was streamed before, or the run no longer goes: `snapshot` is whole. */
+  restored: boolean;
+  markRestored: () => void;
   /** Run listeners in this process were told the run ended. */
   endSeen: boolean;
   /** A previous process told its listeners the run ended (RunRecord.endNotified). */
@@ -232,10 +239,10 @@ export class RunManager {
    */
   async restored(sessionKey: string): Promise<boolean> {
     const live = this.active.get(sessionKey);
-    if (!live || live.replayDone) return true;
+    if (!live || live.restored) return true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const done = await Promise.race([
-      live.replayed.then(() => true),
+      live.restoredDone.then(() => true),
       new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), this.timing.resumeReplayMs); }),
     ]);
     if (timer) clearTimeout(timer);
@@ -382,6 +389,8 @@ export class RunManager {
   private claim(record: SendRecord, init: { hermesRunId?: string; replayUntil?: number; frameSeq?: number; startedAt?: number; endNotified?: boolean } = {}): LiveRun {
     let resolveReplay = () => {};
     const replayed = new Promise<void>((resolve) => { resolveReplay = resolve; });
+    let resolveRestored = () => {};
+    const restoredDone = new Promise<void>((resolve) => { resolveRestored = resolve; });
     const replayUntil = init.replayUntil ?? -1;
     const live: LiveRun = {
       runId: record.key,
@@ -401,20 +410,25 @@ export class RunManager {
       replayUntil,
       frameSeqFloor: init.frameSeq ?? 0,
       replayed,
-      finishReplay: () => {
-        live.replayDone = true;
+      finishReplay: () => resolveReplay(),
+      restoredDone,
+      restored: false,
+      markRestored: () => {
+        live.restored = true;
+        resolveRestored();
         resolveReplay();
       },
-      replayDone: false,
       endSeen: false,
       endNotifiedBefore: init.endNotified === true,
     };
-    if (replayUntil < 0) live.finishReplay();
+    if (replayUntil < 0) live.markRestored();
     this.active.set(record.sessionKey, live);
     return live;
   }
 
   private release(live: LiveRun): void {
+    // A run that no longer goes has no snapshot to wait for
+    live.markRestored();
     if (this.active.get(live.sessionKey) === live) this.active.delete(live.sessionKey);
   }
 
@@ -707,7 +721,9 @@ export class RunManager {
             this.emit(out.frames);
             this.noteSeq(live);
           }
-          if (typeof event.seq === 'number' && event.seq >= live.replayUntil) live.finishReplay();
+          // Only an event at or past what was streamed before ends the replay: a stream that breaks
+          // first is resumed from `lastSeq`, and the run's snapshot is not whole until then
+          if (typeof event.seq === 'number' && event.seq >= live.replayUntil) live.markRestored();
           if (out.terminal) {
             terminal = out.terminal;
             break;

@@ -27,14 +27,14 @@ export interface AuthThrottleOptions {
   windowMs: number;
   /** The first lockout; each further one of the same key or group doubles, up to 8 times as long. */
   lockoutMs: number;
-  /** Handshakes one key may have open at once. */
+  /** Handshakes one key may have unfinished at once. */
   maxPendingPerKey: number;
   /** Keys (and groups) tracked at once; past this, those with nothing to remember are dropped first. */
   maxKeys: number;
   now?: () => number;
 }
 
-/** One admitted socket that has not finished its handshake. */
+/** One admitted socket, until it closes. */
 export interface Attempt {
   readonly key: string;
   settled: boolean;
@@ -48,7 +48,7 @@ interface Counter {
 }
 
 interface KeyState extends Counter {
-  /** Open handshakes, oldest first. */
+  /** The key's admitted sockets that are still open, connected or not. */
   pending: Set<Attempt>;
   /** A connect of this key has got through: its group's lockout does not hold it. */
   proven: boolean;
@@ -66,13 +66,13 @@ export interface FailureOutcome {
 }
 
 /**
- * Authentication accounting. A socket is admitted with `begin` and gives its handshake slot back with
- * `settle` when it closes; a connect that passes every check calls `succeed`; an authentication
- * failure, on the socket or over HTTP, calls `fail`.
+ * Authentication accounting. A socket is admitted with `begin` and leaves with `settle` when it
+ * closes; a connect that passes every check calls `succeed`; an authentication failure, on the
+ * socket or over HTTP, calls `fail`.
  *
- * `succeed` cannot tell which of a key's open sockets it was told about, so it frees the oldest
- * slot. Every socket frees one slot exactly once, so the count of open handshakes is right in
- * number; which socket holds a slot can be off while a key has several open.
+ * The unfinished handshakes of a key are its open sockets less its connected ones, which the caller
+ * counts (`begin`'s `connected`): a connected socket holds no slot, whichever of the key's sockets
+ * it is, and a socket that closes gives back exactly its own.
  */
 export class AuthThrottle {
   private readonly options: Required<AuthThrottleOptions>;
@@ -99,8 +99,11 @@ export class AuthThrottle {
     return Math.max(0, own, shared);
   }
 
-  /** Admit a new socket for `key` of `group`, or say why not. */
-  begin(key: string, group: string): AdmitAttempt {
+  /**
+   * Admit a new socket for `key` of `group`, or say why not. `connected` is how many of the key's
+   * open sockets have finished their handshake (they hold no slot).
+   */
+  begin(key: string, group: string, connected = 0): AdmitAttempt {
     const now = this.options.now();
     const locked = this.lockedFor(key, group);
     if (locked > 0) {
@@ -109,28 +112,23 @@ export class AuthThrottle {
     }
     const state = this.keys.get(key) ?? this.create(key, now);
     if (!state) return { ok: false, reason: 'busy', retryAfterMs: 1_000 };
-    if (state.pending.size >= this.options.maxPendingPerKey) return { ok: false, reason: 'pending', retryAfterMs: 1_000 };
+    if (state.pending.size - connected >= this.options.maxPendingPerKey) return { ok: false, reason: 'pending', retryAfterMs: 1_000 };
     const attempt: Attempt = { key, settled: false };
     state.pending.add(attempt);
     return { ok: true, attempt };
   }
 
-  /** A socket closed: its handshake slot is free again. Never a failure by itself. */
+  /** A socket closed: it is no longer counted. Never a failure by itself. */
   settle(attempt: Attempt): void {
     if (attempt.settled) return;
     attempt.settled = true;
     this.keys.get(attempt.key)?.pending.delete(attempt);
   }
 
-  /** A connect from `key` passed every check: a slot is freed and the key's count is cleared. */
+  /** A connect from `key` passed every check: the key's count is cleared. */
   succeed(key: string): void {
     const state = this.keys.get(key);
     if (!state) return;
-    for (const attempt of state.pending) {
-      attempt.settled = true;
-      state.pending.delete(attempt);
-      break;
-    }
     // A client that gets in has shown the token: its count starts over, further lockouts of it start
     // short again, and its group's lockout no longer holds it
     state.failures = [];

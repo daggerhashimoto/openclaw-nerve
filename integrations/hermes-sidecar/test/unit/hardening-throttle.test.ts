@@ -13,8 +13,8 @@ function throttle(c: ReturnType<typeof clock>, overrides: Partial<ConstructorPar
   return new AuthThrottle({ maxFailures: 3, maxGroupFailures: 1_000, windowMs: 60_000, lockoutMs: 10_000, maxPendingPerKey: 4, maxKeys: 8, now: c.now, ...overrides });
 }
 
-function begin(t: AuthThrottle, key: string, group = 'peer'): Attempt {
-  const r = t.begin(key, group);
+function begin(t: AuthThrottle, key: string, group = 'peer', connected = 0): Attempt {
+  const r = t.begin(key, group, connected);
   if (!r.ok) throw new Error(`refused: ${r.reason}`);
   return r.attempt;
 }
@@ -104,20 +104,35 @@ describe('AuthThrottle', () => {
     expect(t.begin('loopback http://localhost:7', 'loopback').ok).toBe(true);
   });
 
-  it('caps the handshakes a key has open, and frees a slot on success or close', () => {
+  it('caps the unfinished handshakes of a key: its open sockets less its connected ones', () => {
     const c = clock();
     const t = throttle(c);
     const open = [0, 1, 2, 3].map(() => begin(t, 'a'));
     expect(t.begin('a', 'peer')).toMatchObject({ ok: false, reason: 'pending' });
-    t.succeed('a');
-    const fifth = begin(t, 'a');
-    expect(t.begin('a', 'peer')).toMatchObject({ ok: false, reason: 'pending' });
+    // One of them connected: it holds no slot
+    expect(t.begin('a', 'peer', 1).ok).toBe(true);
+    // A socket that closes gives back its own slot, once
     t.settle(open[3]);
-    expect(t.begin('a', 'peer').ok).toBe(true);
-    // A socket settles once, whichever way its slot was freed
-    t.settle(open[0]);
-    t.settle(fifth);
-    expect(t.lockedFor('a')).toBe(0);
+    t.settle(open[3]);
+    expect(t.begin('a', 'peer', 1).ok).toBe(true);
+    expect(t.begin('a', 'peer', 1)).toMatchObject({ ok: false, reason: 'pending' });
+    expect(open).toHaveLength(4);
+  });
+
+  it('frees the connected socket\'s slot, not an older one\'s, when a later socket connects', () => {
+    const c = clock();
+    const t = throttle(c);
+    // A opens, B opens and connects, A closes without connecting
+    const a = begin(t, 'k');
+    const b = begin(t, 'k');
+    t.succeed('k');
+    t.settle(a);
+    // Three more start: with B connected, three are unfinished, under the cap of 4
+    for (let i = 0; i < 3; i++) begin(t, 'k', 'peer', 1);
+    expect(t.begin('k', 'peer', 1).ok).toBe(true);
+    // B closes: it gives back only its own place
+    t.settle(b);
+    expect(t.begin('k', 'peer', 0)).toMatchObject({ ok: false, reason: 'pending' });
   });
 
   it('bounds the keys it tracks, dropping the ones with nothing to remember first', () => {

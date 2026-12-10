@@ -324,7 +324,9 @@ export const hardening: HardeningHooks = {
     }
     const key = clientKey(req.socket.remoteAddress, headerOrigin(req));
     const group = peerBucket(req.socket.remoteAddress);
-    const admitted = guard.throttle.begin(key, group);
+    // Its connected sockets hold no handshake slot
+    const connected = ctx.hub.ready().filter((conn) => clientKey(conn.remoteAddress, conn.origin) === key).length;
+    const admitted = guard.throttle.begin(key, group, connected);
     if (!admitted.ok) {
       if (admitted.reason === 'locked' || admitted.reason === 'group-locked') {
         const who = admitted.reason === 'locked' ? 'this client' : 'this peer\'s new clients';

@@ -174,10 +174,22 @@ async function within(work: Promise<unknown> | null, ms: number): Promise<void> 
   if (timer) clearTimeout(timer);
 }
 
+const STOPPED_WHILE_STARTING = Symbol('stopped while starting');
+
 function abortError(): Error {
   const err = new Error('the sidecar was stopped while it started');
   err.name = 'AbortError';
+  Object.defineProperty(err, STOPPED_WHILE_STARTING, { value: true });
   return err;
+}
+
+/**
+ * Whether startSidecar rejected because `options.signal` stopped it: a clean stop. Any other
+ * error, also one that comes after the stop was asked for (a state directory that cannot be
+ * opened, say), is a failure.
+ */
+export function isStartAborted(err: unknown): boolean {
+  return err instanceof Error && (err as Error & { [STOPPED_WHILE_STARTING]?: boolean })[STOPPED_WHILE_STARTING] === true;
 }
 
 /**

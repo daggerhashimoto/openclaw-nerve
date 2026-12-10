@@ -12,7 +12,7 @@ import { createHermesClient, type HermesClient } from '../../src/hermes/client.j
 import { silentLogger, type Logger } from '../../src/log.js';
 import { defineGroup } from '../../src/methods/context.js';
 import { METHOD_GROUPS } from '../../src/methods/index.js';
-import { startSidecar, type RunningSidecar, type SidecarOptions } from '../../src/server.js';
+import { isStartAborted, startSidecar, type RunningSidecar, type SidecarOptions } from '../../src/server.js';
 import { SidecarState } from '../../src/state/store.js';
 import { FAKE_API_KEY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, GatewayClient, makeTempDir, removeDir, sleep, TEST_TOKEN, TestStateWriter, testConfig, waitUntil } from '../helpers/harness.js';
@@ -136,6 +136,24 @@ describe('start', () => {
     expect(closes()).toBe(1);
     expect(await portIsFree(port)).toBe(true);
     replay.release();
+  });
+
+  it('tells a stop apart from a failure that comes after the stop was asked for', async () => {
+    const { fake, stateDir } = await world();
+    // Stopped at a step: the start's own stop
+    const early = new AbortController();
+    early.abort();
+    const stopped = await start(fake, stateDir, { signal: early.signal }).catch((err: unknown) => err);
+    expect(isStartAborted(stopped)).toBe(true);
+    // Stopped while the state was being opened, and the open fails: that failure is what it is
+    const notADir = path.join(stateDir, 'file');
+    await fs.writeFile(notADir, 'x');
+    const late = new AbortController();
+    const starting = start(fake, path.join(notADir, 'state'), { signal: late.signal });
+    late.abort();
+    const failed = await starting.catch((err: unknown) => err);
+    expect(failed).toMatchObject({ code: 'ENOTDIR' });
+    expect(isStartAborted(failed)).toBe(false);
   });
 
   describe('a failure at a step closes what the steps before it opened, and throws the step\'s error', () => {

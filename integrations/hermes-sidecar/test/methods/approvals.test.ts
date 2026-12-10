@@ -398,6 +398,38 @@ describe('when Hermes stops waiting', () => {
     expect(named(c, 'exec.approval.resolved').map((e) => e.payload)).toEqual([{ id: entry.id, decision: 'allow-once', ts: expect.any(Number) }]);
   });
 
+  it('a competing always answer that wins is recorded as Hermes records it, and ours is told it lost', async () => {
+    const c = await setup();
+    const entry = await ask(c, 'race-always');
+    Object.assign(approvalsArea(h.fake), { answeredElsewhere: 1, elsewhereChoice: 'always' });
+    await expect(resolve(c, entry.id, 'allow-once')).rejects.toMatchObject({ message: expect.stringMatching(/Hermes settled it/) });
+    await c.waitForRunEnd('race-always');
+    expect(h.fake.store.runs.get(hermesRunOf('race-always'))!.answers.map((a) => a.value)).toEqual(['always']);
+    expect(approvalsArea(h.fake).allowlist).toEqual([CAPTURED_PROMPT_FIELDS.description]);
+  });
+
+  it('one tab\'s list does not stop the event that tells the other tabs', async () => {
+    const a = await setup();
+    const b = await h.client();
+    script({ hang: true });
+    await a.request('chat.send', { sessionKey: MAIN, message: 'hang', idempotencyKey: 'listed-first' });
+    await a.waitFor(() => h.sidecar.ctx.runs.activeRuns().length === 1);
+    const [ref] = h.sidecar.ctx.runs.activeRuns();
+    const registry = approvalRegistry(h.sidecar.ctx)!;
+    // Rebuilt by a replay: held, not announced yet
+    registry.onEvent(ref, { event: 'approval.request', run_id: ref.hermesRunId, kind: 'approval', prompt_id: 'p-listed', execution_generation: 1, command: 'rm -r x', description: 'recursive delete', choices: ['once', 'deny', 'session', 'always'] }, true);
+    // Tab A reads the list first
+    const [listed] = await list(a);
+    expect(named(b, 'exec.approval.requested')).toEqual([]);
+    // The run is live again: every tab is told, B included
+    registry.onEvent(ref, { event: 'tool.started', run_id: ref.hermesRunId, tool_call_id: 'call_live' }, false);
+    await b.waitFor(() => named(b, 'exec.approval.requested').length === 1, 5_000, 'the event for tab B');
+    expect(requested(b)[0].id).toBe(listed.id);
+    await a.request('chat.abort', { sessionKey: MAIN });
+    await a.waitForRunEnd('listed-first');
+    for (const tab of [a, b]) expect(resolvedIds(tab)).toEqual([listed.id]);
+  });
+
   it('a tool end taken for the asking tool\'s while Hermes still waits: the next read of pending_controls brings it back', async () => {
     const c = await setup();
     const entry = await ask(c, 'wrong-guess');
@@ -424,14 +456,20 @@ describe('a settle and our answer that cross', () => {
     const c = await setup();
     const entry = await ask(c, 'settle-first');
     // Hermes publishes the settle, then answers the POST (session_pending_controls.py:110-112): the
-    // fake takes the answer now (settling the prompt on the stream) and sends its body 300 ms later
-    h.fake.delayNext('POST', '/v1/runs/:runId/approval', 300, { mode: 'after' });
-    const answer = resolve(c, entry.id, 'allow-once');
-    await until(() => (h.fake.store.runs.get(hermesRunOf('settle-first'))?.answers.length ?? 0) === 1, 'Hermes to take the answer');
-    await sleep(100);
-    // Meanwhile the approval is not listed, and nothing was said yet
-    expect(await list(c)).toEqual([]);
-    expect(named(c, 'exec.approval.resolved')).toEqual([]);
+    // fake takes the answer now (settling the prompt on the stream) and holds its body until released
+    const held = h.fake.holdNext('POST', '/v1/runs/:runId/approval', { mode: 'after' });
+    let answer: Promise<unknown> | null = null;
+    try {
+      answer = resolve(c, entry.id, 'allow-once');
+      await held.reached;
+      // The settle is on the stream; the sidecar has read it once the registry holds it back
+      await until(() => !approvalRegistry(h.sidecar.ctx)!.list().some((e) => e.id === entry.id), 'the settle to be read');
+      // Meanwhile the approval is not listed, and nothing was said yet
+      expect(await list(c)).toEqual([]);
+      expect(named(c, 'exec.approval.resolved')).toEqual([]);
+    } finally {
+      held.release();
+    }
     expect(await answer).toEqual({ ok: true });
     await c.waitForRunEnd('settle-first');
     expect(named(c, 'exec.approval.resolved').map((e) => e.payload)).toEqual([{ id: entry.id, decision: 'allow-once', ts: expect.any(Number) }]);
@@ -443,11 +481,18 @@ describe('a settle and our answer that cross', () => {
     const c = await setup();
     const entry = await ask(c, 'crossed');
     // Our POST is held before Hermes looks at it; the other answer lands first
-    h.fake.delayNext('POST', '/v1/runs/:runId/approval', 300);
-    const answer = resolve(c, entry.id, 'allow-once');
-    await until(() => approvalPosts().length === 1, 'our answer to reach Hermes');
+    const held = h.fake.holdNext('POST', '/v1/runs/:runId/approval');
     const run = h.fake.store.runs.get(hermesRunOf('crossed'))!;
-    expect(h.fake.store.answerControl(run.id, 'approval', { request_id: run.pending[0].prompt_id, execution_generation: 1, choice: 'deny' }).status).toBe(200);
+    let answer: Promise<unknown> | null = null;
+    try {
+      answer = resolve(c, entry.id, 'allow-once');
+      await held.reached;
+      expect(h.fake.store.answerControl(run.id, 'approval', { request_id: run.pending[0].prompt_id, execution_generation: 1, choice: 'deny' }).status).toBe(200);
+      // The sidecar has read the other answer's settle before ours goes on
+      await until(() => !approvalRegistry(h.sidecar.ctx)!.list().some((e) => e.id === entry.id), 'the settle to be read');
+    } finally {
+      held.release();
+    }
     await expect(answer).rejects.toMatchObject({
       code: 'INVALID_REQUEST',
       message: 'approval expired or not found: Hermes settled it (answered elsewhere, or its run was stopped)',
@@ -461,10 +506,17 @@ describe('a settle and our answer that cross', () => {
   it('the run is stopped while our answer is out: once, without a decision, and the entry does not linger', async () => {
     const c = await setup();
     const entry = await ask(c, 'stopped-mid-answer');
-    h.fake.delayNext('POST', '/v1/runs/:runId/approval', 300);
-    const answer = resolve(c, entry.id, 'allow-once');
-    await until(() => approvalPosts().length === 1, 'our answer to reach Hermes');
-    await c.request('chat.abort', { sessionKey: MAIN });
+    const held = h.fake.holdNext('POST', '/v1/runs/:runId/approval');
+    let answer: Promise<unknown> | null = null;
+    try {
+      answer = resolve(c, entry.id, 'allow-once');
+      await held.reached;
+      await c.request('chat.abort', { sessionKey: MAIN });
+      // The stop's events are read before our answer goes on
+      await until(() => !approvalRegistry(h.sidecar.ctx)!.list().some((e) => e.id === entry.id), 'the stop to be read');
+    } finally {
+      held.release();
+    }
     await expect(answer).rejects.toMatchObject({ message: expect.stringMatching(/^approval expired or not found: Hermes stopped waiting for it/) });
     await c.waitForRunEnd('stopped-mid-answer');
     expect(h.fake.store.runs.get(hermesRunOf('stopped-mid-answer'))!.answers).toEqual([]);
@@ -480,15 +532,19 @@ describe('answers from several places', () => {
     const b = await h.client();
     const entry = await ask(a, 'two-tabs');
     await b.waitFor(() => requested(b).length === 1);
-    h.fake.delayNext('POST', '/v1/runs/:runId/approval', 150);
-    const first = resolve(a, entry.id, 'allow-once');
-    // The first answer is on its way to Hermes when the other tab's arrive
-    await until(() => approvalPosts().length === 1, 'the first answer to reach Hermes');
-    const results = await Promise.allSettled([
-      first,
-      resolve(b, entry.id, 'allow-once'),
-      resolve(b, entry.id, 'deny'),
-    ]);
+    const held = h.fake.holdNext('POST', '/v1/runs/:runId/approval');
+    let answers: Array<Promise<unknown>> = [];
+    try {
+      const first = resolve(a, entry.id, 'allow-once');
+      // The first answer is on its way to Hermes when the other tab's arrive
+      await held.reached;
+      answers = [first, resolve(b, entry.id, 'allow-once'), resolve(b, entry.id, 'deny')];
+      // A request after them on the same socket: once it is answered, the sidecar has taken both
+      expect((await list(b)).map((e) => e.id)).toEqual([entry.id]);
+    } finally {
+      held.release();
+    }
+    const results = await Promise.allSettled(answers);
     expect(results[0]).toEqual({ status: 'fulfilled', value: { ok: true } });
     expect(results[1]).toEqual({ status: 'fulfilled', value: { ok: true } });
     expect(results[2].status).toBe('rejected');

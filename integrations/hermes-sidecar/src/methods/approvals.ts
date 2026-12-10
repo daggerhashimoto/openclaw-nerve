@@ -97,6 +97,11 @@ export interface PendingApproval {
    * that is not known (an entry found in `pending_controls` before its event).
    */
   toolCallIds: string[];
+  /**
+   * `createdAtMs` is when the sidecar found it in `pending_controls`, not when Hermes asked; the
+   * prompt's own event, when it comes, puts Hermes' time (and the deadline from it) in its place.
+   */
+  timeEstimated?: boolean;
 }
 
 /** The fields of an `approval.request` event or a `pending_controls` entry the registry uses. */
@@ -310,6 +315,7 @@ export function parsePending(raw: unknown): PendingApproval | null {
     createdAtMs,
     expiresAtMs: typeof raw.expiresAtMs === 'number' && Number.isFinite(raw.expiresAtMs) ? raw.expiresAtMs : null,
     toolCallIds,
+    ...(raw.timeEstimated === true ? { timeEstimated: true } : {}),
   };
 }
 
@@ -404,8 +410,14 @@ export class ApprovalRegistry {
   private readonly reconciling = new Map<string, Promise<void>>();
   /** When each active run's status was last read (on `clock`): a pass reads the least recent first. */
   private readonly readAt = new Map<string, number>();
-  /** Entries a client may know of: a drop is announced only for these. */
+  /** Entries whose `exec.approval.requested` went out from this process. */
   private readonly announced = new Set<string>();
+  /**
+   * Entries a client may know of (announced, listed to one tab, or kept from before a restart): a
+   * drop is told only for these. Kept apart from `announced`, so one tab's list never stops the
+   * event that tells the other tabs.
+   */
+  private readonly known = new Set<string>();
   /** When each entry was added, on a counter: a status read only drops entries older than itself. */
   private readonly addedAt = new Map<string, number>();
   private clock = 0;
@@ -427,8 +439,8 @@ export class ApprovalRegistry {
         return entry && { ...entry, command: ctx.scrub(entry.command), description: entry.description === null ? null : ctx.scrub(entry.description) };
       },
     });
-    // Entries from before a restart: a tab may still show them, so their drop is announced
-    for (const id of this.table.keys()) this.announced.add(id);
+    // Entries from before a restart: a tab may still show them, so their drop is told
+    for (const id of this.table.keys()) this.known.add(id);
   }
 
   /** Watch runs; check entries against Hermes at once (after a restart) and then every `reconcileMs`. */
@@ -484,7 +496,7 @@ export class ApprovalRegistry {
       .map(([, entry]) => entry)
       .filter((entry) => !this.inFlight.get(entry.id)?.stopped)
       .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
-    for (const entry of out) this.announced.add(entry.id);
+    for (const entry of out) this.known.add(entry.id);
     return out;
   }
 
@@ -586,12 +598,22 @@ export class ApprovalRegistry {
     const existing = this.table.get(id);
     if (existing) {
       // Found in `pending_controls` before its event came (the stream was behind): the tools
-      // running when Hermes asked are known now
+      // running when Hermes asked are known now, and so is when it asked
+      let next = existing;
       const tools = [...watch.openTools];
-      if (existing.toolCallIds.length === 0 && tools.length > 0) this.table.set(id, { ...existing, toolCallIds: tools });
+      if (existing.toolCallIds.length === 0 && tools.length > 0) next = { ...next, toolCallIds: tools };
+      const asked = this.eventTime(event.timestamp);
+      if (existing.timeEstimated && asked !== null) {
+        next = { ...next, createdAtMs: asked, expiresAtMs: this.deadline(asked, prompt), timeEstimated: false };
+      }
+      if (next === existing) return;
+      this.table.set(id, next);
+      // A tab that may show it gets the deadline counted from when Hermes asked
+      const moved = next.createdAtMs !== existing.createdAtMs || next.expiresAtMs !== existing.expiresAtMs;
+      if (moved && this.known.has(id) && !this.inFlight.get(id)?.stopped) this.announce(next);
       return;
     }
-    const createdAtMs = this.eventTime(event.timestamp);
+    const createdAtMs = this.eventTime(event.timestamp) ?? this.now();
     const added = this.add({
       id,
       runId: run.runId,
@@ -637,12 +659,12 @@ export class ApprovalRegistry {
     if (unclear && !replayed) this.reconcileRun(run.hermesRunId);
   }
 
-  /** Hermes' event time in ms when it is plausible, else now. */
-  private eventTime(timestamp: unknown): number {
+  /** Hermes' event time in ms when it is plausible, else null. */
+  private eventTime(timestamp: unknown): number | null {
     const now = this.now();
-    if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return now;
+    if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return null;
     const ms = Math.round(timestamp * 1000);
-    return ms > now - 86_400_000 && ms <= now + 60_000 ? ms : now;
+    return ms > now - 86_400_000 && ms <= now + 60_000 ? ms : null;
   }
 
   // ─── Changes ───────────────────────────────────────────────────────────────
@@ -697,7 +719,8 @@ export class ApprovalRegistry {
     const watch = this.watches.get(entry.hermesRunId);
     if (watch && FINAL_REASONS.has(gone.reason)) this.noteSettled(watch, entry.promptId);
     this.ctx.log.info('approval no longer pending', { runId: entry.runId, approvalId: entry.id, reason: gone.reason, ...(gone.decision ? { decision: gone.decision } : {}) });
-    if (this.announced.delete(entry.id)) {
+    this.announced.delete(entry.id);
+    if (this.known.delete(entry.id)) {
       this.broadcast('exec.approval.resolved', { id: entry.id, ...(gone.decision ? { decision: gone.decision } : {}), ts: this.now() });
     }
   }
@@ -729,6 +752,7 @@ export class ApprovalRegistry {
 
   private announce(entry: PendingApproval): void {
     this.announced.add(entry.id);
+    this.known.add(entry.id);
     this.broadcast('exec.approval.requested', listEntry(entry, this.ctx.agentId, this.options.allowAlways));
   }
 
@@ -929,6 +953,7 @@ export class ApprovalRegistry {
         // Which tool asked is not known yet (its event may still come): a tool's end only starts a
         // read then, and never drops it on a guess
         toolCallIds: [],
+        timeEstimated: true,
       });
       if (added) this.announce(added);
     }

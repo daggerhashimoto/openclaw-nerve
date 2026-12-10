@@ -456,7 +456,10 @@ describe('a tool\'s end', () => {
     expect(stand.registry.get(id)?.toolCallIds).toEqual([]);
     stand.reads.length = 0;
     stand.feed(run, { event: 'tool.completed', tool_call_id: 'call_other', error: true });
+    // The tool's end itself started the read (the stand-in records a read before it waits)
+    expect(stand.reads).toEqual([run.hermesRunId]);
     expect(stand.registry.get(id)).not.toBeNull();
+    // Joins that read: no second one
     await stand.registry.reconcileRun(run.hermesRunId);
     expect(stand.reads).toEqual([run.hermesRunId]);
     expect(stand.registry.get(id)).not.toBeNull();
@@ -471,6 +474,30 @@ describe('a tool\'s end', () => {
 describe('deadlines', () => {
   const asked = 1_796_851_313.62;
   const askedMs = Math.round(asked * 1000);
+
+  it('found in pending_controls before its event: the event puts in when Hermes asked, and the tabs get the corrected deadline', async () => {
+    const run = runRef(1);
+    const now = askedMs + 45_000;
+    const stand = await standIn([run], { now: () => now });
+    stand.controls.set(run.hermesRunId, [promptOf('p1')]);
+    await stand.registry.reconcileRun(run.hermesRunId);
+    const id = approvalId(run.hermesRunId, 'p1');
+    expect(stand.registry.get(id)).toMatchObject({ createdAtMs: now, expiresAtMs: now + 300_000, timeEstimated: true });
+    // An event without a usable time leaves the estimate
+    stand.feed(run, { event: 'approval.request', timestamp: 'soon', ...promptOf('p1') });
+    expect(stand.registry.get(id)).toMatchObject({ createdAtMs: now, timeEstimated: true });
+    stand.feed(run, { event: 'approval.request', timestamp: asked, ...promptOf('p1') });
+    expect(stand.registry.get(id)).toMatchObject({ createdAtMs: askedMs, expiresAtMs: askedMs + 300_000, timeEstimated: false });
+    const told = named(stand, 'exec.approval.requested');
+    expect(told).toHaveLength(2);
+    expect(normalizeApproval(told[1].payload, 0)).toMatchObject({ id, createdAt: askedMs, expiresAt: askedMs + 300_000 });
+    // Its time is Hermes' from now on: a later event (a replay) changes nothing
+    stand.feed(run, { event: 'approval.request', timestamp: asked + 10, ...promptOf('p1') });
+    expect(stand.registry.get(id)?.createdAtMs).toBe(askedMs);
+    expect(named(stand, 'exec.approval.requested')).toHaveLength(2);
+    // Kept across a restart
+    expect(parsePending(JSON.parse(JSON.stringify({ ...stand.registry.get(id), timeEstimated: true })))?.timeEstimated).toBe(true);
+  });
 
   it('is the setting from when Hermes asked, or Hermes\' own timeout when it sends one; 0 means none', async () => {
     const run = runRef(1);

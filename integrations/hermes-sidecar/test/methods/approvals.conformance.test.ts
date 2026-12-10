@@ -251,6 +251,17 @@ describe('Nerve\'s approval code against the sidecar', () => {
   }, 20_000);
 
   it('sent params and answered entries match the published ExecApproval definitions and Nerve\'s reader', async () => {
+    // A scenario of its own, so the audit holds when this test runs alone: an approval raised,
+    // listed and answered through Nerve's rpc
+    fake.store.scripts.push([approvalStep(), { complete: 'Deleted.' }]);
+    await rpc('chat.send', { sessionKey: MAIN, message: 'Delete it for the audit.', idempotencyKey: 'conf-appr-audit' });
+    let listed: Array<{ id: string }> = [];
+    await waitFor(async () => {
+      listed = await rpc('exec.approval.list', {}) as Array<{ id: string }>;
+      expect(listed).toHaveLength(1);
+    }, { timeout: 5_000, interval: 20 });
+    await rpc('exec.approval.resolve', { id: listed[0].id, decision: 'deny' });
+    await waitFor(() => expect(ended('conf-appr-audit')).toBe(true), { timeout: 5_000, interval: 20 });
     await sidecar.close();
     const frames = readFrameLog(frameLog);
     const listIds = new Set<string>();
@@ -283,8 +294,9 @@ describe('Nerve\'s approval code against the sidecar', () => {
         entries += 1;
       }
     }
-    expect(resolves).toBe(3);
-    expect(entries).toBeGreaterThanOrEqual(3);
-    expect(resolved).toBe(3);
+    // At least this test's own scenario; more when the tests before it ran
+    expect(resolves).toBeGreaterThanOrEqual(1);
+    expect(entries).toBeGreaterThanOrEqual(2);
+    expect(resolved).toBeGreaterThanOrEqual(1);
   });
 });

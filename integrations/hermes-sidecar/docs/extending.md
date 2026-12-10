@@ -162,10 +162,11 @@ Write what your card adds in `docs/<card>.md` (it exists): settings, behaviour, 
 
 ### Hardening additions
 
-Two optional additions to the hardening hooks (HS-10), both additive:
+Three optional additions to the hardening hooks (HS-10), all additive:
 
 - **A refused connect's close reason.** `admitConnect` may return `{ code, message, closeReason }`, where `closeReason` is a `ConnectCloseReason` (`src/protocol/endpoint.ts`): one of `CONNECT_CLOSE_REASONS`, `device token mismatch`, `device signature invalid`, `unknown device` or `pairing required`. The socket is then closed with 1008 and that reason; on these, Nerve's proxy connects again without its device block, as it does with an OpenClaw gateway. Any other value, or none, closes with `refused`; a wrong token still closes with `unauthorized`. `ConnectRefusal.closeReason` is typed `string` so a `Refusal` with `closeReason?: string` fits; only the four reasons are ever sent.
 - **`noteHttpAuthFailure(req, ctx)`** (`HttpAuthFailureHook` in `src/server.ts`): called for every `POST /tools/invoke` the tools facade answers 401, with the request (peer address, headers) as `admitHttp` gets it. Add it to the `Hardening` object to count those failures.
+- **`noteConnectAuthFailure(info, ctx)`** (`ConnectAuthFailureHook` in `src/server.ts`): called once for every `connect` refused for a wrong or missing token, with `info = { remoteAddress: string | null; origin: string | null }`. The endpoint checks the token before `admitConnect`, so this is the only way such a refusal reaches the hardening. A throw is logged; the refusal goes out as before.
 
 ## Conventions groups must agree on
 

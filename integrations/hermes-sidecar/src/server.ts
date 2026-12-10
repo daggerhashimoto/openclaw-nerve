@@ -64,7 +64,7 @@ export interface SidecarOptions {
   /** Method groups to run instead of METHOD_GROUPS (tests of a seam). The manifest check is skipped then. */
   groups?: readonly Group[];
   /** Hooks to use instead of protocol/hardening.ts (tests). */
-  hardening?: Partial<Hardening & HttpAuthFailureHook>;
+  hardening?: Partial<Hardening & HttpAuthFailureHook & ConnectAuthFailureHook>;
   /** Hooks to use instead of probes.ts (tests). */
   probes?: Partial<Probes>;
   /** How long startup waits for a group's `enabled` answer before taking it as disabled. */
@@ -139,6 +139,15 @@ export function scrubSecrets(text: string, secrets: readonly string[]): string {
  */
 export interface HttpAuthFailureHook {
   noteHttpAuthFailure?(req: http.IncomingMessage, ctx: SidecarContext): void;
+}
+
+/**
+ * A hook the hardening may add (src/protocol/hardening.ts): told of every `connect` refused for a
+ * wrong or missing token, once per refusal, with the peer's address and origin. The endpoint checks
+ * the token before `admitConnect`, so this is how such a refusal reaches the hardening.
+ */
+export interface ConnectAuthFailureHook {
+  noteConnectAuthFailure?(info: { remoteAddress: string | null; origin: string | null }, ctx: SidecarContext): void;
 }
 
 /** A method error for a Hermes failure: the message is already short and scrubbed. */
@@ -221,7 +230,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
   const scrub = (text: string) => scrubSecrets(text, secrets);
   const startedAt = Date.now();
   const groups = options.groups ?? METHOD_GROUPS;
-  const hardening: Hardening & HttpAuthFailureHook = { ...defaultHardening, ...options.hardening };
+  const hardening: Hardening & HttpAuthFailureHook & ConnectAuthFailureHook = { ...defaultHardening, ...options.hardening };
   const probes: Probes = { ...defaultProbes, ...options.probes };
   let settings = options.settings;
   if (!settings) {
@@ -427,6 +436,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
       maxInFlight: limits.maxInFlight,
       admitConnect: (conn, request) => hardening.admitConnect(conn, request, ctx),
       admitRequest: (conn, frame) => hardening.admitRequest(conn, frame, ctx),
+      onConnectAuthFailure: (conn) => hardening.noteConnectAuthFailure?.({ remoteAddress: conn.remoteAddress, origin: conn.origin }, ctx),
     });
     endpoint = gateway;
 

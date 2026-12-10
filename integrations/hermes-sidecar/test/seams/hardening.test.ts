@@ -128,6 +128,26 @@ describe('what a refused connect tells the client', () => {
   });
 });
 
+describe('a connect refused for its token', () => {
+  it('is told to the hardening, once per refusal, with the peer and the origin', async () => {
+    const told: Array<{ remoteAddress: string | null; origin: string | null }> = [];
+    h = await startHarness({ sidecar: { hardening: { noteConnectAuthFailure: (info) => { told.push(info); } } } });
+    await expect(h.client({ token: 'wrong-token-0123456789' })).rejects.toBeDefined();
+    await expect(h.client({ token: null })).rejects.toBeDefined();
+    await h.client();
+    expect(told).toEqual([
+      { remoteAddress: expect.stringMatching(/127\.0\.0\.1/), origin: null },
+      { remoteAddress: expect.stringMatching(/127\.0\.0\.1/), origin: null },
+    ]);
+  });
+
+  it('is refused as before when the hook throws', async () => {
+    h = await startHarness({ sidecar: { hardening: { noteConnectAuthFailure: () => { throw new Error('counting failed'); } } } });
+    await expect(h.client({ token: 'wrong-token-0123456789' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(h.client()).resolves.toBeDefined();
+  });
+});
+
 describe('a POST /tools/invoke the tools facade refuses with 401', () => {
   it('is told to the hardening, with the request', async () => {
     const told: Array<{ peer: string | undefined; path: string | undefined }> = [];

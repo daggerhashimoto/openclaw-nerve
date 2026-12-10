@@ -76,6 +76,8 @@ export interface EndpointOptions<Ctx> {
   maxInFlight?: number;
   /** After the token matched, before hello-ok: a refusal closes the socket (hardening.ts), with its close reason. */
   admitConnect?: (conn: Connection, request: ConnectRequest) => ConnectRefusal | null;
+  /** Told of each connect refused for a wrong or missing token (the hardening counts them). Must not throw; a throw is logged. */
+  onConnectAuthFailure?: (conn: Connection) => void;
   /** Before a request is dispatched: a refusal answers it, and the connection goes on. */
   admitRequest?: (conn: Connection, frame: RequestFrame) => { code: ErrorCode; message: string } | null;
 }
@@ -187,6 +189,11 @@ export class GatewayEndpoint<Ctx> {
     }
     if (!tokenMatches(request.token, this.options.token)) {
       this.options.log.warn('connect refused: bad or missing token', { conn: conn.id, client: request.clientId });
+      try {
+        this.options.onConnectAuthFailure?.(conn);
+      } catch (err) {
+        this.options.log.error('connect auth failure hook failed', { error: err });
+      }
       fail(unauthorizedError(), 'unauthorized');
       return;
     }

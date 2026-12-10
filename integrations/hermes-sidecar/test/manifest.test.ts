@@ -57,7 +57,7 @@ describe('manifest', () => {
 
   it('advertises exactly the methods it marks implemented', () => {
     expect(registry.methods()).toEqual(implementedMethods());
-    expect(implementedMethods()).toEqual(expect.arrayContaining(['agents.list', 'chat.abort', 'chat.history', 'chat.message.get', 'chat.send', 'sessions.list']));
+    expect(implementedMethods()).toEqual(['agents.list', 'chat.abort', 'chat.history', 'chat.message.get', 'chat.send', 'sessions.list']);
   });
 
   it('advertises exactly the events it marks implemented', () => {

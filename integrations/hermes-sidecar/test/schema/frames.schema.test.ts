@@ -56,7 +56,7 @@ describe('frames against the published schema', () => {
     await c.request('chat.history', { sessionKey: 'agent:hermes:direct:seeded', limit: 3, cursor: tail.olderCursor });
     await c.request('chat.message.get', { sessionKey: 'agent:hermes:direct:seeded', messageId: tail.messages[0].__openclaw.id });
     await c.request('chat.message.get', { sessionKey: 'agent:hermes:direct:seeded', messageId: 'h99999' });
-    for (const method of ['cron.list', 'talk.catalog', 'agents.create']) {
+    for (const method of ['cron.list', 'status', 'models.list']) {
       await expect(c.request(method, {})).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: `unknown method: ${method}` });
     }
     await c.request('chat.send', { sessionKey: MAIN, message: 'x', idempotencyKey: 'bad', attachments: [{}] }).catch(() => {});

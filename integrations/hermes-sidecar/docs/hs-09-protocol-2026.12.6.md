@@ -55,7 +55,7 @@ Which code vendors which schema:
 
 ## Required changes, by card
 
-All of them only regenerate vendored files; no code change is needed for 2026.12.6.
+All of them only regenerate vendored files; no code change is needed for 2026.12.6. They are made together, in the one coordinated schema change scheduled for wave 2 (integration), not card by card.
 
 | Card | Change |
 |---|---|
@@ -66,7 +66,7 @@ All of them only regenerate vendored files; no code change is needed for 2026.12
 | HS-05 questions | Regenerate `hs-05.schema.json` (the four `Question*` definitions). |
 | HS-09 conformance | Regenerate `hs-09.schema.json` (`HelloOk`) and `hs-09.method-names.json`. |
 | HS-10 security | Regenerate `hs-10.schema.json` (`HelloOk`). |
-| HS-04, HS-06, HS-07, HS-08 | Nothing: none of their vendored definitions changed. |
+| HS-04, HS-06, HS-07, HS-08 | Regenerate their files too, for the release they name: none of their definitions changed, but every vendored file must name the same release (`hs09-drift.test.ts` checks it). |
 
 Follow-ups for when Nerve adopts a 2026.12.6 field (not needed for v1):
 - **`chat.send` `expectedSessionId`** (chat core): refuse the send when the key's current Hermes session is not the expected one, instead of ignoring it.

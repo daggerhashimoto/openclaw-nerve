@@ -97,8 +97,8 @@ export const METHODS: readonly MethodEntry[] = [
   m('usage.status', 'operator.read', 'unsupported', 'HS-06', NOT_YET),
 
   // HS-07: session events
-  m('sessions.messages.subscribe', 'operator.read', 'unsupported', 'HS-07', NOT_YET),
-  m('sessions.messages.unsubscribe', 'operator.read', 'unsupported', 'HS-07', NOT_YET),
+  m('sessions.messages.subscribe', 'operator.read', 'implemented', 'HS-07'),
+  m('sessions.messages.unsubscribe', 'operator.read', 'implemented', 'HS-07'),
 
   // Left out of v1
   m('agents.create', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are created with its CLI; one sidecar fronts one profile'),
@@ -135,7 +135,7 @@ export const EVENTS: readonly EventEntry[] = [
   { kind: 'event', name: 'sessions.changed', status: 'implemented', owner: 'HS-00', reason: 'HS-00 sends it at the end of runs the sidecar started; HS-07 adds the rest' },
 
   // HS-07: session events
-  { kind: 'event', name: 'session.message', status: 'unsupported', owner: 'HS-07', reason: NOT_YET },
+  { kind: 'event', name: 'session.message', status: 'implemented', owner: 'HS-07' },
 
   // HS-04: approvals
   { kind: 'event', name: 'exec.approval.requested', status: 'unsupported', owner: 'HS-04', reason: NOT_YET },

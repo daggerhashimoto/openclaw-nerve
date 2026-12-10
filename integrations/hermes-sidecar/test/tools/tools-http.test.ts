@@ -67,9 +67,16 @@ describe('POST /tools/invoke', () => {
     }
     expect((await invokeTool(port, null, { method: 'GET' })).status).toBe(405);
     expect((await invokeTool(port, null, { method: 'GET' })).headers.allow).toBe('POST');
-    const big = await invokeTool(port, null, { raw: JSON.stringify({ tool: 'sessions_list', args: { search: 'x'.repeat(300 * 1024) } }) });
+    const oversized = JSON.stringify({ tool: 'sessions_list', args: { search: 'x'.repeat(300 * 1024) } });
+    // Sent without a declared length, the body is measured as it is read
+    const big = await invokeTool(port, null, { raw: oversized, chunked: true });
     expect(big.status).toBe(413);
     expect(big.body).toEqual({ ok: false, error: { type: 'too_large', message: 'request body too large' } });
+    // A declared length over the cap is 413 too (the hardening may answer it before the body is read)
+    expect((await invokeTool(port, null, { raw: oversized })).status).toBe(413);
+    // Just under the cap, in chunks: read whole
+    const fits = JSON.stringify({ tool: 'sessions_list', args: {}, padding: 'x'.repeat(250 * 1024) });
+    expect((await invokeTool(port, null, { raw: fits, chunked: true })).status).toBe(200);
   });
 
   it('takes `name` over `tool`, `action` into the args of a tool that has one, and `sessionKey: main` or an own key', async () => {

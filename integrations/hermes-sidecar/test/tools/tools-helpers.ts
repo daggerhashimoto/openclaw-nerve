@@ -25,8 +25,11 @@ export interface ToolAnswer {
   headers: http.IncomingHttpHeaders;
 }
 
-/** POST /tools/invoke with a JSON body (or raw text), with the sidecar token unless told otherwise. */
-export function invokeTool(port: number, body: unknown, options: { token?: string | null; raw?: string; method?: string } = {}): Promise<ToolAnswer> {
+/**
+ * POST /tools/invoke with a JSON body (or raw text), with the sidecar token unless told otherwise.
+ * `chunked` sends the body in two chunks without a declared length.
+ */
+export function invokeTool(port: number, body: unknown, options: { token?: string | null; raw?: string; method?: string; chunked?: boolean } = {}): Promise<ToolAnswer> {
   const token = options.token === undefined ? TEST_TOKEN : options.token;
   const payload = options.raw ?? JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -51,7 +54,15 @@ export function invokeTool(port: number, body: unknown, options: { token?: strin
       });
     });
     req.on('error', reject);
-    req.end(options.method === 'GET' ? undefined : payload);
+    if (options.method === 'GET') {
+      req.end();
+    } else if (options.chunked) {
+      const half = Math.floor(payload.length / 2);
+      req.write(payload.slice(0, half));
+      req.end(payload.slice(half));
+    } else {
+      req.end(payload);
+    }
   });
 }
 

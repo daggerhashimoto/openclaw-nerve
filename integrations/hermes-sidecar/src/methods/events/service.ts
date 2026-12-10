@@ -80,6 +80,8 @@ export interface EventsLimits {
   maxUrgent: number;
   /** How long a read waits while a send of the sidecar's in the session is being posted. */
   postingWaitMs: number;
+  /** A watched mapping not stored for this long is stored again, so the state keeps it (see `keepMapped`). */
+  touchMs: number;
   /** Text fields of a delivered row are cut to this many characters, as `chat.history` cuts them. */
   maxChars: number;
 }
@@ -96,6 +98,7 @@ export const DEFAULT_LIMITS: EventsLimits = {
   settleMs: 1_500,
   maxUrgent: 8,
   postingWaitMs: 100,
+  touchMs: 30_000,
   maxChars: 8_000,
 };
 
@@ -137,8 +140,16 @@ interface Watch {
   subscribers: Set<string>;
   /** Subscribed while the cursor was not known: told to read history once it is. */
   awaitingStart: Set<string>;
-  /** Subscribe calls still waiting on their first read: the watch stays while there are any. */
+  /** Subscribes still waiting on their first read and not cancelled: the watch stays while there are any. */
   joining: number;
+  /**
+   * Where the watch was when the key lost its mapping without a deletion being seen: the mapping
+   * may come back for the same conversation (the state evicted it, a history read found it again),
+   * and the watch then goes on from its cursor rather than taking every row for new.
+   */
+  parked: { sessionId: string; lineageRootId: string | null; cursor: number } | null;
+  /** When the watch last stored its mapping again. */
+  touchedAt: number;
   interval: number;
   dueAt: number;
   /** Extra read times, soonest first. */
@@ -236,17 +247,19 @@ export class SessionEvents {
       this.watches.set(key, watch);
       this.ensureTicker();
     }
-    // An unsubscribe, or a later subscribe, for this key while the read is out takes this one's place
+    // An unsubscribe, or a later subscribe, for this key while the read is out takes this one's
+    // place. `joining` counts the subscribes not cancelled: a cancelled one keeps no watch alive, so
+    // a read the watch has out is not used once nobody wants it
     const token = ++this.keyOrder;
+    const replaced = subs.pending.has(key);
     subs.pending.set(key, token);
-    watch.joining += 1;
-    try {
-      await this.read(watch);
-    } finally {
+    if (!replaced) watch.joining += 1;
+    await this.read(watch);
+    const current = subs.pending.get(key) === token;
+    if (current) {
+      subs.pending.delete(key);
       watch.joining -= 1;
     }
-    const current = subs.pending.get(key) === token;
-    if (current) subs.pending.delete(key);
     if (!current || conn.phase === 'closed' || this.closed) {
       this.dropIfUnwatched(watch);
       return { subscribed: false, key };
@@ -271,6 +284,7 @@ export class SessionEvents {
     const had = subs.keys.delete(key) || making;
     const watch = this.watches.get(key);
     if (watch) {
+      if (making) watch.joining -= 1;
       watch.subscribers.delete(conn.id);
       watch.awaitingStart.delete(conn.id);
       this.dropIfUnwatched(watch);
@@ -279,7 +293,8 @@ export class SessionEvents {
   }
 
   private dropConnection(conn: Connection): void {
-    for (const key of [...this.subsOf(conn).keys.keys()]) this.unsubscribe(conn, key);
+    const subs = this.subsOf(conn);
+    for (const key of new Set([...subs.keys.keys(), ...subs.pending.keys()])) this.unsubscribe(conn, key);
   }
 
   private newWatch(key: string): Watch {
@@ -292,6 +307,8 @@ export class SessionEvents {
       unlisted: null,
       runUntil: 0,
       unstored: false,
+      parked: null,
+      touchedAt: Date.now(),
       subscribers: new Set(),
       awaitingStart: new Set(),
       joining: 0,
@@ -335,6 +352,10 @@ export class SessionEvents {
       do {
         passes += 1;
         watch.again = false;
+        // The extra reads due by now are met by this one; one due later is kept for a later read,
+        // even if it falls due while this one is out (a settle read after a slow answer)
+        const startedAt = Date.now();
+        watch.urgent = watch.urgent.filter((at) => at > startedAt);
         try {
           if (await this.readOnce(watch)) changed = true;
         } catch (err) {
@@ -342,7 +363,6 @@ export class SessionEvents {
         }
       } while (watch.again && passes < 3 && !this.stale(watch));
       const now = Date.now();
-      watch.urgent = watch.urgent.filter((at) => at > now);
       watch.interval = watch.busy
         ? this.settings.pollMs
         : nextInterval(watch.interval, this.settings.pollMs, this.settings.pollMs * this.limits.headIdleFactor, changed);
@@ -374,6 +394,8 @@ export class SessionEvents {
 
   /** "This session's transcript changed in a way not sent row by row: read it again." */
   private notice(watch: Watch, only?: ReadonlySet<string>): void {
+    // A notice to every subscriber is the one those waiting for the start need too
+    if (!only) watch.awaitingStart.clear();
     this.toSubscribers(watch, 'sessions.changed', { sessionKey: watch.key, agentId: this.ctx.agentId, phase: 'message', ts: Date.now() }, only);
   }
 
@@ -416,6 +438,14 @@ export class SessionEvents {
     const sessionId = entry?.sessionId ?? null;
     if (!sessionId || sessionId === watch.goneSessionId) return this.noSession(watch, sessionId);
     let switched = false;
+    const parked = watch.parked;
+    watch.parked = null;
+    if (watch.sessionId === null && parked && (parked.sessionId === sessionId || (parked.lineageRootId !== null && parked.lineageRootId === entry!.lineageRootId))) {
+      // The mapping came back for the conversation the watch was on: go on from where it was
+      watch.sessionId = parked.sessionId;
+      watch.lineageRootId = parked.lineageRootId;
+      watch.cursor = parked.cursor;
+    }
     if (watch.sessionId !== sessionId) {
       const rotated = watch.sessionId !== null && entry!.lineageRootId !== null && entry!.lineageRootId === watch.lineageRootId;
       // Another conversation under the key (main started over, a reset): its rows are all new
@@ -480,8 +510,9 @@ export class SessionEvents {
       this.readSoon(watch, this.limits.postingWaitMs);
       return false;
     }
-    // It answered, so it is there (archived or hidden, if it left the list): read it as before
-    if (watch.unlisted === sessionId) watch.unlisted = null;
+    // An answer shows Hermes serves the session by id, not that it is listed again: a session
+    // that left the list stays off the clock until the list shows it (or a run of the sidecar's)
+    this.keepMapped(watch);
     // Compression moved the conversation to a new id: record it as a history read does
     if (page.sessionId !== sessionId) {
       this.ctx.directory.noteSessionId(watch.key, page.sessionId, sessionId);
@@ -516,6 +547,10 @@ export class SessionEvents {
     const starting = watch.cursor === null;
     // It left the list, then its mapping went (a history read got Hermes' 404): it was deleted
     if (had !== null && watch.unlisted === had) this.markGone(watch.key, had);
+    // The mapping went with no deletion seen: keep where the watch was, in case it comes back
+    watch.parked = had !== null && !sessionId && watch.unlisted !== had && watch.cursor !== null
+      ? { sessionId: had, lineageRootId: watch.lineageRootId, cursor: watch.cursor }
+      : null;
     if (had !== null && watch.unlisted !== had) this.notice(watch);
     if (!sessionId) watch.goneSessionId = null;
     watch.sessionId = null;
@@ -525,6 +560,24 @@ export class SessionEvents {
     if (starting || had !== null) watch.cursor = 0;
     this.started(watch);
     return had !== null || starting;
+  }
+
+  /**
+   * Store a watched mapping again now and then. The state evicts the direct mappings stored longest
+   * ago when its map is full (state/store.ts `evictSession`); one a tab follows is kept recent, so it
+   * is not the one to go. Done at most every `touchMs`, so the state file is not rewritten per read.
+   */
+  private keepMapped(watch: Watch): void {
+    const now = Date.now();
+    if (now - watch.touchedAt < this.limits.touchMs) return;
+    watch.touchedAt = now;
+    const entry = this.ctx.state.session(watch.key);
+    if (!entry?.sessionId || this.ctx.keys.isMain(watch.key)) return;
+    try {
+      this.ctx.state.putSession({ ...entry });
+    } catch (err) {
+      this.ctx.log.debug('could not keep a watched mapping', { sessionKey: watch.key, error: err });
+    }
   }
 
   private markGone(key: string, sessionId: string): void {
@@ -643,7 +696,10 @@ export class SessionEvents {
   }
 
   private stopList(): void {
-    if (this.listTimer) clearTimeout(this.listTimer);
+    if (this.listTimer) {
+      clearTimeout(this.listTimer);
+      this.timers.delete(this.listTimer);
+    }
     this.listTimer = null;
     this.listGeneration += 1;
     this.listReading = false;
@@ -670,6 +726,13 @@ export class SessionEvents {
     }
     const generation = this.listGeneration;
     this.listReading = true;
+    // The keys mapped when the read began: one that loses its mapping while the read is out (a
+    // history read found it deleted, sessions.delete) is not mapped again from the late answer
+    const mappedAtStart = new Map<string, string>();
+    for (const entry of this.ctx.state.allSessions()) {
+      if (entry.sessionId) mappedAtStart.set(entry.sessionId, entry.key);
+      if (entry.lineageRootId) mappedAtStart.set(entry.lineageRootId, entry.key);
+    }
     // The first read is the start: the next one comes after the base interval
     let changed = this.snapshot === null;
     try {
@@ -677,7 +740,7 @@ export class SessionEvents {
       if (generation !== this.listGeneration || this.closed) return;
       const visible = sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child);
       const previous = this.snapshot;
-      const next = snapshotOf(visible, (session) => this.keyOf(session, previous));
+      const next = snapshotOf(visible, (session) => this.keyOf(session, previous, mappedAtStart));
       if (this.snapshot) {
         const changes = diffSnapshots(this.snapshot, next, { complete: !hasMore });
         // Only a change a client hears of counts as one: an activity stamp alone keeps backing off
@@ -700,16 +763,17 @@ export class SessionEvents {
 
   /**
    * The Nerve key of a listed session, as `sessions.list` names it; null when it cannot be named now.
-   * A session this module saw mapped before and that has no mapping now was deleted or forgotten
-   * while the list was read (sessions.delete drops its mapping): it keeps its key here and is not
-   * mapped again, which `directory.keyFor` would do. Only a session new to the list is named that way.
+   * A session this module saw mapped before (in the last list, or mapped when this read began) and
+   * that has no mapping now was deleted or forgotten while the list was read (sessions.delete, a
+   * history read's 404): it keeps its key here and is not mapped again, which `directory.keyFor`
+   * would do. Only a session new to the list and to the map is named that way.
    */
-  private keyOf(session: HermesSession, previous: ListSnapshot | null): string | null {
+  private keyOf(session: HermesSession, previous: ListSnapshot | null, mappedAtStart: ReadonlyMap<string, string>): string | null {
     const root = session._lineage_root_id || session.id;
     const mapped = this.ctx.state.sessionByHermesId(session.id) ?? this.ctx.state.sessionByHermesId(root);
     if (mapped) return mapped.key;
-    const known = previous?.get(root);
-    if (known) return known.key;
+    const known = previous?.get(root)?.key ?? mappedAtStart.get(session.id) ?? mappedAtStart.get(root);
+    if (known) return known;
     try {
       return this.ctx.directory.keyFor(session);
     } catch {

@@ -29,9 +29,16 @@ interface Stub {
   emitRun: RunEventListener;
   mapping: Map<string, { sessionId: string | null; lineageRootId: string | null }>;
   failMessages: { next: HermesError | null };
-  /** Hold the next head read (or list read) until the returned release is called. */
-  holdMessages(): () => void;
+  /**
+   * Hold the next head read (or list read) until the returned release is called. With `after`, the
+   * head page is taken when the read arrives and only its answer is held (a slow response).
+   */
+  holdMessages(options?: { after?: boolean }): () => void;
   holdList(): () => void;
+  holdResolve(): () => void;
+  /** When each mapping was last stored (fake clock), and the most the map holds besides main. */
+  stored: Map<string, number>;
+  maxMapped: { n: number };
   /** The next directory.resolve of an unmapped key fails like a network error. */
   failResolve: { next: number };
   /** directory.resolve finds sessions but cannot store their mapping (the map is full). */
@@ -60,7 +67,23 @@ function stub(): Stub {
     [OTHER, { sessionId: 's-other', lineageRootId: 's-other' }],
   ]);
   const failMessages = { next: null as HermesError | null };
-  const holds = { messages: [] as Array<Promise<void>>, list: [] as Array<Promise<void>> };
+  const holds = {
+    messages: [] as Array<{ gate: Promise<void>; after: boolean }>,
+    list: [] as Array<Promise<void>>,
+    resolve: [] as Array<Promise<void>>,
+  };
+  const stored = new Map<string, number>([[MAIN, Date.now()], [OTHER, Date.now()]]);
+  const maxMapped = { n: Number.POSITIVE_INFINITY };
+  /** Store a mapping as the state does: a new one when the map is full evicts the oldest stored direct mapping. */
+  const store = (key: string, entry: { sessionId: string | null; lineageRootId: string | null }) => {
+    if (!mapping.has(key) && key !== MAIN && mapping.size - 1 >= maxMapped.n) {
+      let oldest: string | null = null;
+      for (const [k] of mapping) if (k !== MAIN && (oldest === null || stored.get(k)! < stored.get(oldest)!)) oldest = k;
+      if (oldest) mapping.delete(oldest);
+    }
+    mapping.set(key, entry);
+    stored.set(key, Date.now());
+  };
   const failResolve = { next: 0 };
   const mapFull = { on: false };
   const sends: Stub['sends'] = [];
@@ -75,7 +98,14 @@ function stub(): Stub {
         async messages(sessionId: string, options: { limit: number }) {
           calls.push(`messages ${sessionId}`);
           const held = holds.messages.shift();
-          if (held) await held;
+          if (held?.after) {
+            const all = rows.get(sessionId) ?? [];
+            const tail = all.slice(-options.limit);
+            const answer = { sessionId, rows: tail, hasMore: all.length > tail.length, nextCursor: null };
+            await held.gate;
+            return answer;
+          }
+          if (held) await held.gate;
           if (failMessages.next) {
             const err = failMessages.next;
             failMessages.next = null;
@@ -102,8 +132,9 @@ function stub(): Stub {
       },
       sendsForSession: (key: string) => sends.filter((send) => send.sessionKey === key),
       putSession: (entry: { key: string; sessionId: string | null; lineageRootId: string | null }) => {
-        mapping.set(entry.key, { sessionId: entry.sessionId, lineageRootId: entry.lineageRootId });
+        store(entry.key, { sessionId: entry.sessionId, lineageRootId: entry.lineageRootId });
       },
+      allSessions: () => [...mapping].map(([key, entry]) => ({ key, ...entry })),
       sessionByHermesId: (id: string) => {
         for (const [key, entry] of mapping) if (entry.sessionId === id || entry.lineageRootId === id) return { key, ...entry };
         return null;
@@ -113,6 +144,8 @@ function stub(): Stub {
       resolve: async (key: string) => {
         if (mapping.has(key)) return { key, ...mapping.get(key)! };
         calls.push(`resolve ${key}`);
+        const held = holds.resolve.shift();
+        if (held) await held;
         if (failResolve.next > 0) {
           failResolve.next -= 1;
           throw new HermesError('network', 'unreachable');
@@ -120,7 +153,7 @@ function stub(): Stub {
         const id = key.split(':').pop()!;
         if (!rows.has(id)) return null;
         if (mapFull.on) return { key, sessionId: id, lineageRootId: id };
-        mapping.set(key, { sessionId: id, lineageRootId: id });
+        store(key, { sessionId: id, lineageRootId: id });
         return { key, ...mapping.get(key)! };
       },
       // Names a listed session and maps it on first sight, as core/sessionDirectory.ts keyFor does
@@ -128,7 +161,7 @@ function stub(): Stub {
         const root = session._lineage_root_id ?? session.id;
         for (const [key, entry] of mapping) if (entry.sessionId === session.id || entry.lineageRootId === root) return key;
         const key = `agent:hermes:direct:${root}`;
-        mapping.set(key, { sessionId: session.id, lineageRootId: root });
+        store(key, { sessionId: session.id, lineageRootId: root });
         return key;
       },
       noteSessionId: () => false,
@@ -156,9 +189,14 @@ function stub(): Stub {
     list.push(gate.promise);
     return gate.release;
   };
+  const holdMessages = (options: { after?: boolean } = {}) => {
+    const gate = deferred();
+    holds.messages.push({ gate: gate.promise, after: options.after === true });
+    return gate.release;
+  };
   return {
     ctx, hub, calls, rows, sessions, busy, emitRun, mapping, failMessages,
-    holdMessages: hold(holds.messages), holdList: hold(holds.list), failResolve, sends, deleted, mapFull,
+    holdMessages, holdList: hold(holds.list), holdResolve: hold(holds.resolve), failResolve, sends, deleted, mapFull, stored, maxMapped,
   };
 }
 
@@ -727,5 +765,128 @@ describe('a session deleted in Hermes while a tab shows it', () => {
       await vi.advanceTimersByTimeAsync(20);
       await closing;
     }
+  });
+});
+
+describe('round 2: reads and state overtaken by a change', () => {
+  const phases = (conn: { sent: Array<{ event: string; payload: Record<string, unknown> }> }) => noticesOf(conn).filter((n) => n.payload.phase === 'message');
+
+  it('a subscribe cancelled while its key is being resolved releases the watch, and its session is not read', async () => {
+    s.rows.set('fresh', []);
+    const key = 'agent:hermes:direct:fresh';
+    const a = connect(s.hub);
+    const release = s.holdResolve();
+    const answer = service.subscribe(a, key);
+    await vi.advanceTimersByTimeAsync(0);
+    service.unsubscribe(a, key);
+    expect(service.watched()).toEqual([]);
+    release();
+    expect(await answer).toEqual({ subscribed: false, key });
+    expect(s.calls).not.toContain('messages fresh');
+  });
+
+  it('a settle read due while another read is out still happens once that read is back', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    const run = { runId: 'k9', sessionKey: MAIN, hermesRunId: 'run_9' };
+    // The end-of-run read takes its page at once, and its answer comes 1.6 s later
+    const release = s.holdMessages({ after: true });
+    s.emitRun(run, { event: 'run.completed' }, { replayed: false });
+    await vi.advanceTimersByTimeAsync(1_600);
+    // A row stored after that page was taken, before its answer came
+    const late = add(s, 's-main', 'assistant', 'committed after the end');
+    release();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(messagesOf(a)).toEqual([`h${late.id}`]);
+  });
+
+  it('a watched direct mapping is kept recent, so the state evicts an idle one before it', async () => {
+    // Another mapping, stored just after the watched one and idle since
+    s.rows.set('idle', []);
+    s.mapping.set('agent:hermes:direct:idle', { sessionId: 'idle', lineageRootId: 'idle' });
+    s.stored.set('agent:hermes:direct:idle', Date.now() + 1);
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    // The map is full, and a new session is mapped (a list read, say)
+    s.maxMapped.n = 2;
+    s.sessions.push({ id: 'n1', message_count: 1, last_active: 1 });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(s.mapping.has(OTHER)).toBe(true);
+    expect(s.mapping.has('agent:hermes:direct:idle')).toBe(false);
+    const row = add(s, 's-other', 'user', 'still followed');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(messagesOf(a)).toEqual([`h${row.id}`]);
+  });
+
+  it('a mapping that went and came back for the same conversation goes on from the cursor, sending no row twice', async () => {
+    const seen = [add(s, 's-other', 'user', 'one'), add(s, 's-other', 'assistant', 'two')];
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    // Evicted, then found again by a history read (directory.resolve maps it again)
+    s.mapping.delete(OTHER);
+    await vi.advanceTimersByTimeAsync(250);
+    s.mapping.set(OTHER, { sessionId: 's-other', lineageRootId: 's-other' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(messagesOf(a)).toEqual([]);
+    const row = add(s, 's-other', 'user', 'three');
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(messagesOf(a)).toEqual([`h${row.id}`]);
+    void seen;
+  });
+
+  it('a deletion found by a read that retries the start is told once', async () => {
+    const a = connect(s.hub);
+    s.failMessages.next = new HermesError('network', 'down');
+    expect(await service.subscribe(a, OTHER)).toMatchObject({ subscribed: true });
+    s.deleted.add('s-other');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(phases(a)).toHaveLength(1);
+  });
+
+  it('a read that was out when the list showed the session gone does not bring its clock reads back', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // A head read is out when Hermes deletes the session and the list shows it gone
+    const release = s.holdMessages({ after: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    s.deleted.add('s-other');
+    s.sessions.length = 0;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(phases(a)).toHaveLength(1);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = s.calls.filter((c) => c === 'messages s-other').length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.calls.filter((c) => c === 'messages s-other').length).toBe(reads);
+    expect(phases(a)).toHaveLength(1);
+  });
+
+  it('a list timer cancelled when the last tab goes is not kept', async () => {
+    const timers = () => (Reflect.get(service, 'timers') as Set<unknown>).size;
+    for (let i = 0; i < 20; i++) {
+      const a = connect(s.hub);
+      await service.subscribe(a, MAIN);
+      disconnect(s.hub, a);
+    }
+    expect(timers()).toBe(0);
+  });
+
+  it('a first list read that was out when a session was deleted does not map that session again', async () => {
+    s.rows.set('x', []);
+    s.mapping.set('agent:hermes:direct:x', { sessionId: 'x', lineageRootId: 'x' });
+    s.sessions.push({ id: 'x', message_count: 1, last_active: 5 });
+    const a = connect(s.hub);
+    const release = s.holdList();
+    await service.subscribe(a, MAIN);
+    await vi.advanceTimersByTimeAsync(1_000);
+    // A history read got Hermes' 404 for x and dropped its mapping while the list read was out
+    s.mapping.delete('agent:hermes:direct:x');
+    s.sessions.length = 0;
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.mapping.has('agent:hermes:direct:x')).toBe(false);
   });
 });

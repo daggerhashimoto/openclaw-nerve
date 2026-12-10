@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ArrowLeft, ArrowRight, Bot, GitBranch } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { fetchGatewayRoute, useGatewayLacks, useSubagentSpawnAbsent } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported, useSubagentSpawnAbsent } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { Pane } from '@/components/ui/Pane';
 import {
@@ -85,6 +85,9 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
   const [modelLoadError, setModelLoadError] = useState('');
   // The gateway has no catalog to give ("not available"): the session starts on its default model
   const [catalogUnavailable, setCatalogUnavailable] = useState(false);
+  // That answer holds for one connection; when it clears, an open dialog reads its catalog again.
+  // On a gateway with a catalog it never changes, so nothing is read again there.
+  const catalogRouteUnsupported = useGatewayRouteUnsupported('/api/gateway/models');
   const [spawnError, setSpawnError] = useState('');
 
   const rootSessions = useMemo(
@@ -149,7 +152,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     })();
 
     return () => { cancelled = true; };
-  }, [open, modelCatalogUrl]);
+  }, [open, modelCatalogUrl, catalogRouteUnsupported]);
 
   // The inherited option names the primary model when the catalog says which it is, as the chat
   // header does: its own text on the closed select, "<text> (primary)" in the list.

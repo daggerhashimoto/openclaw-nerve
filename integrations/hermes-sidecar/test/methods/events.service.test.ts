@@ -176,7 +176,9 @@ function stub(): Stub {
       },
       listHermesPage: async () => {
         const { sessions: listed, hasMore } = await (ctx as unknown as { hermes: { sessions: { list(): Promise<{ sessions: HermesSession[]; hasMore: boolean }> } } }).hermes.sessions.list();
-        return { sessions: listed.filter((x) => !x.hidden && !x.archived && !x.is_internal_child), truncated: hasMore };
+        // The oldest session the read went through, hidden ones included (core/sessionDirectory.ts)
+        const oldestActive = listed.length > 0 ? listed[listed.length - 1].last_active ?? null : null;
+        return { sessions: listed.filter((x) => !x.hidden && !x.archived && !x.is_internal_child), truncated: hasMore, oldestActive };
       },
       rememberGone: (key: string) => {
         if (key.startsWith('agent:hermes:direct:') && !mapping.has(key)) mapping.set(key, { sessionId: null, lineageRootId: null });
@@ -1030,6 +1032,23 @@ describe('round 3', () => {
 });
 
 describe('round 4: a list Hermes cut short', () => {
+  it('judges a missing session against the oldest session the read went through, hidden ones included', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    s.listTruncated.on = true;
+    s.sessions.push(
+      { id: 'x', message_count: 1, last_active: 300 },
+      { id: 'y', message_count: 1, last_active: 200 },
+      { id: 'z', message_count: 1, last_active: 100 },
+      { id: 'h', message_count: 1, last_active: 50, hidden: true },
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    // z is deleted: older than every session still shown, newer than the oldest the read went through
+    s.sessions.splice(2, 1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(noticesOf(a).filter((n) => n.payload.reason === 'delete').map((n) => n.payload.sessionKey)).toEqual(['agent:hermes:direct:z']);
+  });
+
   it('a watched session that only fell off a full page is not taken for deleted, however few sessions the page shows', async () => {
     const a = connect(s.hub);
     await service.subscribe(a, OTHER);

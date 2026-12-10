@@ -93,6 +93,16 @@ describe('diffSnapshots', () => {
     expect(diffSnapshots(before, after, { complete: true })).toContainEqual({ kind: 'deleted', key: 'agent:hermes:direct:old', rootId: 'old' });
   });
 
+  it('on an incomplete list, judges a missing session against the boundary it is given', () => {
+    const before = snap([session('a', { last_active: 300 }), session('b', { last_active: 100 })]);
+    const after = snap([session('a', { last_active: 300 })]);
+    // Without a boundary, the oldest session shown (300): b may only have aged out
+    expect(diffSnapshots(before, after, { complete: false })).toEqual([]);
+    // The read went through sessions as old as 50: b was not among them, so it is gone
+    expect(diffSnapshots(before, after, { complete: false, oldestActive: 50 })).toEqual([{ kind: 'deleted', key: 'agent:hermes:direct:b', rootId: 'b' }]);
+    expect(diffSnapshots(before, after, { complete: false, oldestActive: 150 })).toEqual([]);
+  });
+
   it('takes an empty list for everything gone only when it is complete', () => {
     const before = snap([session('a'), session('b')]);
     expect(diffSnapshots(before, snap([]), { complete: false })).toEqual([]);

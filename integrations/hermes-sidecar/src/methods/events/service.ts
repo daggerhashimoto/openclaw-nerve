@@ -759,14 +759,14 @@ export class SessionEvents {
     try {
       // The sessions `sessions.list` shows: hidden, archived and delegate children left out, and the
       // sessions the sidecar keeps out of the list (a group's throwaway sessions, one being made).
-      // `truncated` is Hermes' own `has_more` for the LISTED_SESSIONS it was asked for
-      const { sessions: visible, truncated } = await this.ctx.directory.listHermesPage();
+      // `truncated`: Hermes holds more than were shown; `oldestActive`: the activity stamp of the
+      // oldest session the read went through, the sessions left out included
+      const { sessions: visible, truncated, oldestActive } = await this.ctx.directory.listHermesPage();
       if (generation !== this.listGeneration || this.closed) return;
-      const hasMore = truncated;
       const previous = this.snapshot;
       const next = snapshotOf(visible, (session) => this.keyOf(session, previous, mappedAtStart));
       if (this.snapshot) {
-        const changes = diffSnapshots(this.snapshot, next, { complete: !hasMore });
+        const changes = diffSnapshots(this.snapshot, next, { complete: !truncated, oldestActive });
         // Only a change a client hears of counts as one: an activity stamp alone keeps backing off
         changed = changes.some((c) => c.kind !== 'active');
         if (changes.length > 0) this.ctx.directory.invalidate();

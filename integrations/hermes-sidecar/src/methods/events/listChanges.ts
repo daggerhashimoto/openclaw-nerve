@@ -81,20 +81,26 @@ export function snapshotOf(sessions: readonly HermesSession[], keyFor: (session:
 /**
  * The changes from `before` to `after`. `complete` says `after` holds every listed session (Hermes
  * answered `has_more: false`). When it does not, a session that left the list but was older than
- * every session still in it may only have dropped out of the window, so it is not reported; and an
- * incomplete list showing no session at all says nothing about any.
+ * the window the read went through may only have dropped out of it, so it is not reported.
  *
- * The boundary is the oldest session `after` shows, which can be newer than the oldest one Hermes
- * sent (the sidecar leaves some out: hidden, archived, delegate children, its own). A session that
- * left the window between the two is not reported: a missed notice, never a false one.
+ * The window's edge is `oldestActive`: the `last_active` of the oldest session Hermes sent, hidden
+ * and left-out ones included (core/sessionDirectory.ts `listHermesPage`). Its activity stamp only
+ * grows, so a session at or after that edge that is not in `after` is not in Hermes' list at all.
+ * Without it, the oldest session `after` shows stands in, which can only miss a notice. An
+ * incomplete list with no edge says nothing about any session.
  */
-export function diffSnapshots(before: ListSnapshot, after: ListSnapshot, options: { complete: boolean }): ListChange[] {
+export function diffSnapshots(
+  before: ListSnapshot,
+  after: ListSnapshot,
+  options: { complete: boolean; oldestActive?: number | null },
+): ListChange[] {
   const changes: ListChange[] = [];
   let oldest = Number.POSITIVE_INFINITY;
   for (const session of after.values()) oldest = Math.min(oldest, session.lastActive);
+  const edge = typeof options.oldestActive === 'number' && Number.isFinite(options.oldestActive) ? options.oldestActive : oldest;
   for (const [rootId, was] of before) {
     if (after.has(rootId)) continue;
-    if (options.complete || (after.size > 0 && was.lastActive >= oldest)) changes.push({ kind: 'deleted', key: was.key, rootId });
+    if (options.complete || (Number.isFinite(edge) && was.lastActive >= edge)) changes.push({ kind: 'deleted', key: was.key, rootId });
   }
   for (const [rootId, now] of after) {
     const was = before.get(rootId);

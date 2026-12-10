@@ -14,10 +14,11 @@
  * - `hermes`: whether the last read of Hermes succeeded, and the version `/health` reported.
  *
  * While one-shot runs are off, this group also deletes the throwaway sessions an earlier run left
- * in Hermes (from a crash, or a cleanup Hermes refused), which the off group cannot do itself.
+ * in Hermes (from a crash, or a cleanup Hermes refused), and drops any session-key mapping of one,
+ * which the off group cannot do itself.
  */
 import { defineGroup, type Handler } from './context.js';
-import { createRunner, oneShotRunsAllowed, throwawayTable } from './agentRuns.js';
+import { createRunner, forgetThrowawayMappings, oneShotRunsAllowed, throwawayTable } from './agentRuns.js';
 import { modelCatalog, type CatalogRead } from './modelCatalog.js';
 
 const status: Handler = async (_params, ctx) => {
@@ -45,7 +46,9 @@ export const group = defineGroup({
     status,
   },
   attach(ctx) {
-    if (oneShotRunsAllowed(ctx) || throwawayTable(ctx.state).size === 0) return undefined;
+    if (oneShotRunsAllowed(ctx)) return undefined;
+    forgetThrowawayMappings(ctx);
+    if (throwawayTable(ctx.state).size === 0) return undefined;
     // Cleanup only: it never runs anything, so one at a time is plenty
     const sweeper = createRunner(ctx, 1);
     sweeper.start();

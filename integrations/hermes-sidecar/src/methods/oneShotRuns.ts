@@ -39,7 +39,10 @@
  * 1. a session id of the sidecar's own (`nerve-oneshot-<uuid>`) is written to the state and the
  *    state is flushed, before Hermes hears of it, so a crash at any later point leaves a record;
  * 2. the session is created under that id and hidden (hermes/models.ts), so no session list
- *    (Hermes' own, or `sessions.list` here) shows it;
+ *    (Hermes' own, or `sessions.list` here) shows it. Hermes cannot create it hidden
+ *    (api_server.py:2572), so a list read in that moment can still see it; every session-key
+ *    mapping of a throwaway id is dropped again at each step and on every sweep tick
+ *    (agentRuns.ts `forgetThrowawayMappings`);
  * 3. the prompt is run on it with `POST /v1/runs` (hermes/runs.ts), and the reply is read from the
  *    run's event stream: `run.completed` carries the whole reply as `output`, `run.failed` its
  *    `error` (gateway/platforms/api_server_runs.py:1133-1137 `_finish`, the reply at :1206;
@@ -53,9 +56,13 @@
  *    tried again every minute, and at the next start, from the state, for up to a day.
  *
  * The answer waits for the delete a few seconds at most. Runs are bounded: `concurrency` at once,
- * a few more waiting, and a deadline on each that counts from when the request arrived.
+ * a few more waiting, a deadline on each that counts from when the request arrived (no write or
+ * Hermes call starts after it, and the request does not wait for one past it), and the sessions
+ * still to delete plus the runs admitted stay under MAX_TRACKED. A prompt whose run used a tool is
+ * remembered by digest (REFUSED_TABLE, MAX_REFUSED entries, REFUSED_TTL_MS) and refused at once
+ * when Nerve sends it again, instead of running it again.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { HermesClient } from '../hermes/client.js';
 import { HermesError } from '../hermes/http.js';
 import type { RunEventStream } from '../hermes/runs.js';
@@ -81,6 +88,12 @@ export const MAX_WAITING = 16;
 export const MAX_TRACKED = 256;
 /** The state table of throwaway sessions (`ext.agent-runs` in state.json). */
 export const THROWAWAY_TABLE = 'agent-runs';
+/** The state table of prompts whose run used a tool (`ext.agent-runs-refused`): digests only, never the text. */
+export const REFUSED_TABLE = 'agent-runs-refused';
+/** Prompts remembered as having made a run use a tool; the oldest is forgotten first. */
+export const MAX_REFUSED = 256;
+/** How long such a prompt is refused without a run. */
+export const REFUSED_TTL_MS = 24 * 60 * 60_000;
 /** Times a broken event stream is opened again before the run's status is polled instead. */
 const STREAM_REOPENS = 3;
 /** Rows read back from a throwaway transcript; a run without tools writes a handful. */
@@ -140,6 +153,28 @@ export function parseThrowawayRecord(value: unknown): ThrowawayRecord | null {
   if (v.runId !== null && (typeof v.runId !== 'string' || v.runId.length === 0 || v.runId.length > 256)) return null;
   if (typeof v.createdAt !== 'number' || !Number.isFinite(v.createdAt)) return null;
   return { sessionId: v.sessionId, runId: v.runId as string | null, createdAt: v.createdAt };
+}
+
+/** A prompt whose run used a tool: when, and what it used. */
+export interface RefusedRecord {
+  at: number;
+  tools: string[];
+}
+
+export function parseRefusedRecord(value: unknown): RefusedRecord | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.at !== 'number' || !Number.isFinite(v.at) || !Array.isArray(v.tools)) return null;
+  const tools = v.tools.filter((t): t is string => typeof t === 'string' && t.length > 0 && t.length <= 128).slice(0, 16);
+  return { at: v.at, tools };
+}
+
+/**
+ * The key a prompt is remembered under: a digest of the model it asks for and its text, so the
+ * state never holds the text. Nerve sends the same prompt again for a thread that has not changed.
+ */
+export function promptDigest(request: Pick<OneShotRequest, 'message' | 'provider' | 'model'>): string {
+  return createHash('sha256').update(`${request.provider ?? ''}\u0000${request.model ?? ''}\u0000${request.message}`).digest('hex');
 }
 
 export interface OneShotRequest {
@@ -280,15 +315,17 @@ export function transcriptTools(rows: readonly HermesMessageRow[]): string[] {
   return names;
 }
 
-/** The answer of a run that used a tool: it says so, and names what is known. */
-export function toolUseOutcome(used: readonly string[]): Omit<OneShotOutcome, 'durationMs'> {
+/**
+ * The answer of a run that used a tool: it says so, and names what is known. `refusedEarlier`: no
+ * run was made, because this prompt's run used a tool before.
+ */
+export function toolUseOutcome(used: readonly string[], options: { refusedEarlier?: boolean } = {}): Omit<OneShotOutcome, 'durationMs'> {
   const named = [...new Set(used)];
   const shown = named.slice(0, MAX_TOOLS_NAMED).join(', ') + (named.length > MAX_TOOLS_NAMED ? ', ...' : '');
-  return {
-    status: 'error',
-    error: `A tool was used in this one-shot run (${shown || 'a tool'}), which it must not do: the run was stopped and its reply withheld. A tool started before the stop may have run. Hermes cannot run a model without tools.`,
-    toolUse: named.length > 0 ? named : ['a tool'],
-  };
+  const error = options.refusedEarlier
+    ? `Refused without a run: an earlier one-shot run of this prompt used a tool (${shown || 'a tool'}), which it must not do. The prompt is refused for a day, or until it changes. Hermes cannot run a model without tools.`
+    : `A tool was used in this one-shot run (${shown || 'a tool'}), which it must not do: the run was stopped and its reply withheld. A tool started before the stop may have run. Hermes cannot run a model without tools.`;
+  return { status: 'error', error, toolUse: named.length > 0 ? named : ['a tool'] };
 }
 
 class Aborted extends Error {
@@ -342,8 +379,14 @@ export interface OneShotDeps {
   log: Logger;
   scrub: (text: string) => string;
   concurrency: number;
-  /** A throwaway session was hidden, or is gone: drop it from any session list or mapping. */
-  forgetSession?: (sessionId: string) => void;
+  /**
+   * Drop every session-key mapping of a throwaway session: called once one is hidden, after each is
+   * deleted, and on every sweep tick (a session list read in the moment before a session was hidden
+   * can map it later).
+   */
+  forgetSession?: () => void;
+  /** Prompts whose run used a tool (see `REFUSED_TABLE`); without it nothing is remembered. */
+  refused?: ExtensionTable<RefusedRecord>;
   timing?: Partial<OneShotTiming>;
   now?: () => number;
 }
@@ -392,10 +435,18 @@ export class OneShotRunner {
     if (this.closed) return Promise.reject(new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is stopping', { retryable: true }));
     const existing = this.inFlight.get(request.runId);
     if (existing) return existing;
+    // A prompt whose run used a tool is refused without a run while it is remembered: Nerve tries
+    // the same prompt again every few minutes, and each try would be a fresh agent turn with tools
+    const digest = promptDigest(request);
+    const refused = this.refusedTools(digest);
+    if (refused) return Promise.resolve({ ...toolUseOutcome(refused, { refusedEarlier: true }), durationMs: 0 });
     if (this.inFlight.size >= this.deps.concurrency + MAX_WAITING) {
       return Promise.reject(new MethodError(ErrorCodes.UNAVAILABLE, 'too many one-shot runs at once', { retryable: true }));
     }
-    if (this.deps.table.size >= MAX_TRACKED) {
+    // Every run admitted may add one record before it is deleted: the records held and the runs
+    // admitted together stay under MAX_TRACKED, so the table (MAX_TRACKED + 16 entries) never
+    // drops a session that still has to be deleted
+    if (this.deps.table.size + this.inFlight.size >= MAX_TRACKED) {
       return Promise.reject(new MethodError(ErrorCodes.UNAVAILABLE, 'too many one-shot sessions are waiting to be deleted in Hermes', { retryable: true }));
     }
     const started = this.now();
@@ -406,7 +457,9 @@ export class OneShotRunner {
         return { status: 'timeout', error: `The model run timed out after ${Math.round(request.timeoutMs / 1000)} s`, durationMs: this.now() - started };
       }
       try {
-        return await this.execute(request, started, deadline);
+        const outcome = await this.execute(request, started, deadline);
+        if (outcome.toolUse) this.rememberRefused(digest, outcome.toolUse);
+        return outcome;
       } finally {
         this.release();
       }
@@ -414,6 +467,22 @@ export class OneShotRunner {
     this.inFlight.set(request.runId, work);
     void work.finally(() => this.inFlight.delete(request.runId)).catch(() => {});
     return work;
+  }
+
+  /** The tools a remembered prompt's run used, or null when it is not remembered (or too long ago). */
+  private refusedTools(digest: string): string[] | null {
+    const table = this.deps.refused;
+    const record = table?.get(digest);
+    if (!table || !record) return null;
+    if (this.now() - record.at > REFUSED_TTL_MS || record.at > this.now() + 60_000) {
+      table.delete(digest);
+      return null;
+    }
+    return record.tools.length > 0 ? record.tools : ['a tool'];
+  }
+
+  private rememberRefused(digest: string, tools: readonly string[]): void {
+    this.deps.refused?.set(digest, { at: this.now(), tools: tools.slice(0, 16).map((t) => t.slice(0, 128)) });
   }
 
   private acquire(deadline: number): Promise<boolean> {
@@ -449,10 +518,14 @@ export class OneShotRunner {
     const controller = new AbortController();
     const deadlineTimer = setTimeout(() => controller.abort('timeout'), Math.max(0, deadline - this.now()));
     this.running.set(sessionId, controller);
-    // The Hermes call under way: a cleanup waits for it to settle, so a session made after the
-    // delete was tried is never left behind
+    // The call under way (a state write, a Hermes request): a cleanup waits for it to settle, so a
+    // session made after the delete was tried is never left behind. Nothing new starts once the
+    // request is cancelled (its deadline, or shutdown); a call already started goes on, bounded by
+    // its own timeout, while the request answers.
     let step: Promise<unknown> = Promise.resolve();
-    const track = <T>(promise: Promise<T>): Promise<T> => {
+    const track = <T>(start: () => Promise<T>): Promise<T> => {
+      if (controller.signal.aborted) return Promise.reject(abortReason(controller.signal));
+      const promise = start();
       step = promise.then(() => {}, () => {});
       return raceAbort(promise, controller.signal);
     };
@@ -462,36 +535,46 @@ export class OneShotRunner {
     try {
       this.deps.table.set(sessionId, { sessionId, runId: null, createdAt: this.now() });
       try {
-        await this.deps.flush();
-      } catch {
+        // A write that stalls holds the request no longer than its deadline; the record stays
+        // until the write settles and the cleanup has run
+        await track(() => this.deps.flush());
+      } catch (err) {
+        if (err instanceof Aborted) throw err;
         this.deps.table.delete(sessionId);
         throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar could not write its state', { retryable: true });
       }
-      await track(hermes.models.throwaway.create(sessionId, `Nerve one-shot run ${sessionId.slice(THROWAWAY_PREFIX.length)}`));
-      await track(hermes.models.throwaway.hide(sessionId));
-      this.deps.forgetSession?.(sessionId);
-      const starting = hermes.runs.start({
-        input: withPreface(request.message),
-        sessionId,
-        idempotencyKey: sessionId,
-        ...(request.provider && request.model ? { provider: request.provider, model: request.model } : {}),
+      await track(() => hermes.models.throwaway.create(sessionId, `Nerve one-shot run ${sessionId.slice(THROWAWAY_PREFIX.length)}`));
+      await track(() => hermes.models.throwaway.hide(sessionId));
+      this.deps.forgetSession?.();
+      const accepted = await track(() => {
+        const starting = hermes.runs.start({
+          input: withPreface(request.message),
+          sessionId,
+          idempotencyKey: sessionId,
+          ...(request.provider && request.model ? { provider: request.provider, model: request.model } : {}),
+        });
+        // Recorded and written even when the deadline came first, so a cleanup (in this process or
+        // the next) can stop the run before it deletes the session
+        void starting.then((started) => {
+          const record = this.deps.table.get(sessionId);
+          if (!record || record.runId) return;
+          this.deps.table.set(sessionId, { ...record, runId: started.runId });
+          void this.deps.flush().catch(() => {});
+        }, () => {});
+        return starting;
       });
-      // Recorded and written even when the deadline came first, so a cleanup (in this process or
-      // the next) can stop the run before it deletes the session
-      void starting.then((accepted) => {
-        const record = this.deps.table.get(sessionId);
-        if (!record || record.runId) return;
-        this.deps.table.set(sessionId, { ...record, runId: accepted.runId });
-        void this.deps.flush().catch(() => {});
-      }, () => {});
-      const accepted = await track(starting);
       const end = await this.waitForEnd(accepted.runId, controller.signal);
       ended = end.ended;
       let outcome = end.outcome;
       if (outcome.toolUse && !ended) {
         // Stopped at a sign of tool use: let the turn wind down, so its transcript shows every tool
-        // of the batch that ran (they may have finished before the stop)
-        ended = await this.stopAndSettle(sessionId, accepted.runId);
+        // of the batch that ran (they may have finished before the stop). The wait ends with the
+        // request's deadline; the stop goes on, and the cleanup waits for it before the delete.
+        try {
+          ended = await track(() => this.stopAndSettle(sessionId, accepted.runId));
+        } catch (err) {
+          if (!(err instanceof Aborted) || err.reason === 'closed') throw err;
+        }
       }
       // The stream may not have shown every event (a gap, a poll): the transcript says what ran
       outcome = await this.checkTranscript(sessionId, outcome, controller.signal);
@@ -633,13 +716,13 @@ export class OneShotRunner {
       try {
         await hermes.sessions.delete(sessionId);
         table.delete(sessionId);
-        this.deps.forgetSession?.(sessionId);
+        this.deps.forgetSession?.();
         return true;
       } catch (err) {
         // Never made, or already gone (api_server.py:2677: 404 `session_not_found`)
         if (isStatus(err, 404)) {
           table.delete(sessionId);
-          this.deps.forgetSession?.(sessionId);
+          this.deps.forgetSession?.();
           return true;
         }
         // A turn still writes to it: try again in a moment
@@ -686,6 +769,7 @@ export class OneShotRunner {
 
   /** Try again every throwaway session not in use: left by a cleanup that failed, or by an earlier process. */
   sweep(): Promise<void> {
+    if (!this.closed) this.deps.forgetSession?.();
     if (this.sweeping || this.closed || this.deps.table.size === 0) return this.sweeping ?? Promise.resolve();
     const sweeping = (async () => {
       for (const [sessionId] of this.deps.table.entries()) {

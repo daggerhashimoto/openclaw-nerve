@@ -27,11 +27,16 @@ import type { ExtensionTable, SidecarState } from '../state/store.js';
 import { defineGroup, type Handler, type SidecarContext } from './context.js';
 import {
   agentAnswer,
+  MAX_REFUSED,
   MAX_TRACKED,
   OneShotRunner,
   parseAgentParams,
+  parseRefusedRecord,
   parseThrowawayRecord,
+  REFUSED_TABLE,
+  THROWAWAY_PREFIX,
   THROWAWAY_TABLE,
+  type RefusedRecord,
   type ThrowawayRecord,
 } from './oneShotRuns.js';
 
@@ -54,21 +59,42 @@ export function throwawayTable(state: SidecarState): ExtensionTable<ThrowawayRec
   return state.extension<ThrowawayRecord>(THROWAWAY_TABLE, { maxEntries: MAX_TRACKED + 16, parse: parseThrowawayRecord });
 }
 
+/** The persistent table of prompts whose run used a tool (digests, never the text). */
+export function refusedTable(state: SidecarState): ExtensionTable<RefusedRecord> {
+  return state.extension<RefusedRecord>(REFUSED_TABLE, { maxEntries: MAX_REFUSED, parse: parseRefusedRecord });
+}
+
+const isThrowaway = (id: string | null | undefined): boolean => typeof id === 'string' && id.startsWith(THROWAWAY_PREFIX);
+
+/**
+ * Drop every session-key mapping of a throwaway session. Hermes creates one visible and the sidecar
+ * hides it right after (it cannot be created hidden, gateway/platforms/api_server.py:2572); a
+ * session list read in that moment can map it under a `direct:` key, even after it is deleted.
+ * Ids that start with THROWAWAY_PREFIX are the sidecar's own, so any mapping of one is such a
+ * leftover. Returns how many were dropped.
+ */
+export function forgetThrowawayMappings(ctx: Pick<SidecarContext, 'state' | 'keys' | 'directory'>): number {
+  let dropped = 0;
+  for (const entry of ctx.state.allSessions()) {
+    if (ctx.keys.isMain(entry.key)) continue;
+    if (!isThrowaway(entry.sessionId) && !isThrowaway(entry.lineageRootId) && !isThrowaway(entry.goneSessionId)) continue;
+    if (ctx.directory.forget(entry.key, entry.sessionId)) dropped += 1;
+  }
+  ctx.directory.invalidate();
+  return dropped;
+}
+
 /** A runner of this sidecar's one-shot runs (`concurrency` 1 for one that only cleans up). */
 export function createRunner(ctx: SidecarContext, concurrency: number): OneShotRunner {
   return new OneShotRunner({
     hermes: ctx.hermes,
     table: throwawayTable(ctx.state),
+    refused: refusedTable(ctx.state),
     flush: () => ctx.state.flush(),
     log: ctx.log,
     scrub: ctx.scrub,
     concurrency,
-    forgetSession: (sessionId) => {
-      // A list read in the moment before the session was hidden may have mapped it: drop that
-      const mapped = ctx.state.sessionByHermesId(sessionId);
-      if (mapped && !ctx.keys.isMain(mapped.key)) ctx.directory.forget(mapped.key, sessionId);
-      ctx.directory.invalidate();
-    },
+    forgetSession: () => { forgetThrowawayMappings(ctx); },
   });
 }
 

@@ -20,6 +20,12 @@ import {
   toolSign,
   withoutPreface,
   withPreface,
+  MAX_REFUSED,
+  parseRefusedRecord,
+  REFUSED_TABLE,
+  REFUSED_TTL_MS,
+  type OneShotDeps,
+  type RefusedRecord,
   type ThrowawayRecord,
 } from '../../src/methods/oneShotRuns.js';
 import { SidecarState, type ExtensionTable } from '../../src/state/store.js';
@@ -136,10 +142,11 @@ describe('OneShotRunner', () => {
     await removeDir(dir);
   });
 
-  const make = (timing: Record<string, number> = {}, concurrency = 2) => {
-    runner = new OneShotRunner({ hermes, table, flush: () => state.flush(), log, scrub: (t) => t, concurrency, timing });
+  const make = (timing: Record<string, number> = {}, concurrency = 2, extra: Partial<OneShotDeps> = {}) => {
+    runner = new OneShotRunner({ hermes, table, flush: () => state.flush(), log, scrub: (t) => t, concurrency, timing, ...extra });
     return runner;
   };
+  const writes = () => fake.requests.filter((r) => r.method !== 'GET');
 
   async function waitUntil(test: () => boolean, what: string): Promise<void> {
     const until = Date.now() + 5_000;
@@ -211,5 +218,66 @@ describe('OneShotRunner', () => {
     await expect(r.run({ runId: 'c', message: 'm', timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect([...fake.store.runs.values()][0].status).toBe('cancelled');
     expect(table.size).toBe(0);
+  });
+
+  it('admits no more runs than the records it may still have to keep', async () => {
+    for (let i = 0; i < MAX_TRACKED - 1; i++) table.set(`${THROWAWAY_PREFIX}${i}`, { sessionId: `${THROWAWAY_PREFIX}${i}`, runId: null, createdAt: Date.now() });
+    const r = make();
+    fake.store.scripts.push([{ gate: 'one' }, { complete: 'ok' }]);
+    // One record of room: the first run takes it at once, before it has written its record
+    const first = r.run({ runId: 'a', message: 'one', timeoutMs: 5_000 });
+    await expect(r.run({ runId: 'b', message: 'two', timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    fake.store.openGate('one');
+    expect(await first).toMatchObject({ status: 'ok' });
+    expect(table.size).toBe(MAX_TRACKED - 1);
+  });
+
+  it('answers by its deadline while the state write stalls, and then makes nothing in Hermes', async () => {
+    let release = () => {};
+    const stalled = new Promise<void>((resolve) => { release = resolve; });
+    const r = make({ answerWaitMs: 50 }, 1, { flush: () => stalled });
+    const started = Date.now();
+    const outcome = await r.run({ runId: 'a', message: 'm', timeoutMs: 150 });
+    expect(outcome).toMatchObject({ status: 'timeout' });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    // The slot is free again; the write settles later, and the record goes without a Hermes session
+    release();
+    await waitUntil(() => table.size === 0, 'the cleanup');
+    expect(writes().filter((w) => w.path === '/api/sessions' || w.path === '/v1/runs')).toEqual([]);
+  });
+
+  it('keeps the wait for a stopped tool within the deadline, and stops and deletes in the background', async () => {
+    const r = make({ answerWaitMs: 100 });
+    fake.store.scripts.push([{ tool: 'terminal', preview: 'x', ms: 5_000 }, { complete: 'never' }]);
+    fake.delayNext('POST', '/v1/runs/:runId/stop', 1_500);
+    const started = Date.now();
+    const outcome = await r.run({ runId: 'a', message: 'm', timeoutMs: 300 });
+    // The tool-use answer, not a timeout, and not after the slow stop
+    expect(outcome).toMatchObject({ status: 'error', toolUse: ['terminal'] });
+    expect(Date.now() - started).toBeLessThan(1_200);
+    await waitUntil(() => table.size === 0, 'the cleanup');
+    const [run] = [...fake.store.runs.values()];
+    expect(run.status).toBe('cancelled');
+    expect(fake.store.fenced.has(run.sessionId)).toBe(true);
+  });
+
+  it('remembers prompts whose run used a tool for a day, the newest few hundred, by digest', async () => {
+    let now = 1_000_000;
+    const refused = state.extension<RefusedRecord>(REFUSED_TABLE, { maxEntries: MAX_REFUSED, parse: parseRefusedRecord });
+    const r = make({}, 2, { refused, now: () => now });
+    fake.store.scripts.push([{ tool: 'web_search', preview: 'q' }, { hang: true }]);
+    expect(await r.run({ runId: 'a', message: 'bad', timeoutMs: 5_000 })).toMatchObject({ toolUse: ['web_search'] });
+    expect(refused.size).toBe(1);
+    expect(await r.run({ runId: 'b', message: 'bad', timeoutMs: 5_000 })).toMatchObject({ status: 'error', error: expect.stringMatching(/^Refused without a run/) });
+    // Another model for the same text is another prompt
+    expect(await r.run({ runId: 'c', message: 'bad', provider: 'p', model: 'm', timeoutMs: 5_000 })).toMatchObject({ status: 'ok' });
+    expect(fake.store.runs.size).toBe(2);
+    now += REFUSED_TTL_MS + 1;
+    expect(await r.run({ runId: 'd', message: 'bad', timeoutMs: 5_000 })).toMatchObject({ status: 'ok' });
+    expect(refused.size).toBe(0);
+    for (let i = 0; i < MAX_REFUSED + 10; i++) refused.set(`k${i}`, { at: now, tools: ['t'] });
+    expect(refused.size).toBe(MAX_REFUSED);
+    expect(parseRefusedRecord({ at: 1, tools: ['a', 5, ''] })).toEqual({ at: 1, tools: ['a'] });
+    expect(parseRefusedRecord({ at: 'x', tools: [] })).toBeNull();
   });
 });

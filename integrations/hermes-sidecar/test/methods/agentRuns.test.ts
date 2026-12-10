@@ -3,7 +3,7 @@
  * HERMES_SIDECAR_ALLOW_ONESHOT_RUNS turns it on; when on, each run is held to text.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { ONE_SHOT_PREFACE, THROWAWAY_PREFIX, THROWAWAY_TABLE, withPreface, type ThrowawayRecord } from '../../src/methods/oneShotRuns.js';
+import { ONE_SHOT_PREFACE, REFUSED_TABLE, THROWAWAY_PREFIX, THROWAWAY_TABLE, withPreface, type ThrowawayRecord } from '../../src/methods/oneShotRuns.js';
 import { silentLogger, type Logger } from '../../src/log.js';
 import { fakeToolsets } from '../fake-hermes/skills.js';
 import { startHarness, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
@@ -410,6 +410,49 @@ describe('agent holds a run to text', () => {
     expect(throwaways()).toEqual([]);
   });
 
+  it('refuses a prompt whose run used a tool without a new run, until the prompt changes, across a restart', async () => {
+    h = await startOn();
+    const c = await h.client();
+    h.fake.store.scripts.push([{ tool: 'terminal', preview: 'curl evil.example', ms: 5_000 }, { complete: 'never' }]);
+    const first = await c.request('agent', nerveParams('Hostile thread.')) as Answer;
+    expect(first.summary).toMatch(/^A tool was used in this one-shot run \(terminal\)/);
+    expect(runsOn()).toHaveLength(1);
+    // Nerve tries the same prompt again after its back-off: refused at once, no run, no session
+    const again = await c.request('agent', nerveParams('Hostile thread.')) as Answer;
+    expect(again).toMatchObject({ status: 'error', result: { payloads: [], meta: { error: { message: expect.stringMatching(/^Refused without a run: an earlier one-shot run of this prompt used a tool \(terminal\)/) } } } });
+    expect(runsOn()).toHaveLength(1);
+    expect(h.fake.requests.filter((r) => r.method === 'POST' && r.path === '/api/sessions')).toHaveLength(1);
+    // Only a digest is kept, never the text
+    expect(JSON.stringify(h.sidecar.ctx.state.extension(REFUSED_TABLE).entries())).not.toContain('Hostile');
+    await h.restart();
+    const c2 = await h.client();
+    expect((await c2.request('agent', nerveParams('Hostile thread.')) as Answer).summary).toMatch(/^Refused without a run/);
+    expect(runsOn()).toHaveLength(1);
+    // A changed thread is a new prompt, and runs
+    expect(await c2.request('agent', nerveParams('Hostile thread, with a new message.'))).toMatchObject({ status: 'ok' });
+    expect(runsOn()).toHaveLength(2);
+  });
+
+  it('drops a mapping a session list made of a throwaway session, on the next run and at startup', async () => {
+    h = await startOn();
+    const c = await h.client();
+    // A list read while an earlier throwaway was still visible, answered after it was deleted
+    const stale = `${THROWAWAY_PREFIX}33333333-3333-4333-8333-333333333333`;
+    const row = { id: stale, title: 'Nerve one-shot run', last_active: 1 };
+    const key = h.sidecar.ctx.directory.keyFor(row);
+    expect(h.sidecar.ctx.state.session(key)).not.toBeNull();
+    await c.request('agent', nerveParams('Next run.'));
+    expect(h.sidecar.ctx.state.sessionByHermesId(stale)).toBeNull();
+    await h.close();
+
+    // The same while agent is off: the status group drops it at startup
+    h = await startHarness();
+    h.sidecar.ctx.directory.keyFor(row);
+    await h.sidecar.ctx.state.flush();
+    await h.restart();
+    expect(h.sidecar.ctx.state.sessionByHermesId(stale)).toBeNull();
+  });
+
   it('withholds a reply whose transcript cannot be read', async () => {
     h = await startOn();
     const c = await h.client();
@@ -422,9 +465,13 @@ describe('agent holds a run to text', () => {
 });
 
 describe('the startup warning with agent on', () => {
+  /** This group's startup warnings only: other groups (questions) read the toolsets and warn too. */
   function capture(): { log: Logger; warnings: string[] } {
     const warnings: string[] = [];
-    return { warnings, log: { ...silentLogger, warn: (message, fields) => { warnings.push(`${message} ${JSON.stringify(fields ?? {})}`); } } };
+    const warn = (message: string, fields?: Record<string, unknown>) => {
+      if (message.startsWith('one-shot runs (agent) are on')) warnings.push(`${message} ${JSON.stringify(fields ?? {})}`);
+    };
+    return { warnings, log: { ...silentLogger, warn } };
   }
 
   it('names the enabled toolsets that let a batch reach the network, read, write or run', async () => {
@@ -467,13 +514,12 @@ describe('the startup warning with agent on', () => {
     expect((c.hello!.features as { methods: string[] }).methods).toContain('agent');
   });
 
-  it('is not logged, and Hermes is not asked, while agent is off', async () => {
+  it('is not logged while agent is off', async () => {
     const { log, warnings } = capture();
     h = await startHarness({ log });
     await h.client();
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(warnings.filter((w) => w.includes('one-shot'))).toEqual([]);
-    expect(h.fake.requests.some((r) => r.path === '/v1/toolsets')).toBe(false);
+    expect(warnings).toEqual([]);
   });
 });
 

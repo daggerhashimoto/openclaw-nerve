@@ -259,6 +259,24 @@ describe('a direct conversation deleted in Hermes', () => {
   });
 });
 
+describe('a conversation under a hashed key, deleted in Hermes', () => {
+  it('reads as deleted in every tab, not only in the first one that noticed', async () => {
+    const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'has space' }).id, 'hi', 'hello') });
+    const listed = await c.request('sessions.list', {}) as { sessions: Array<{ key: string }> };
+    const key = listed.sessions.map((s) => s.key).find((k) => k.includes(':direct:h~'))!;
+    expect(key).toBeDefined();
+    const tail = await c.request('chat.history', { sessionKey: key, limit: 1, maxBytes: 200 }) as History & { olderCursor?: string };
+    expect(tail.messages).toHaveLength(1);
+    h.fake.store.deleteSession('has space');
+    // The first tab notices; the second reads after it; the second's cursor read too
+    for (let tab = 0; tab < 2; tab++) {
+      expect(await c.request('chat.history', { sessionKey: key, limit: 20 })).toMatchObject({ sessionId: 'hermes-deleted:has space', messages: [] });
+    }
+    expect(await c.request('chat.history', { sessionKey: key, limit: 20, cursor: tail.olderCursor })).toMatchObject({ sessionId: 'hermes-deleted:has space', messages: [], windowReset: true });
+    await expect(c.request('chat.send', { sessionKey: key, message: 'hello?', idempotencyKey: 'hashed-gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
 describe('a history read that answers after main moved to a new session', () => {
   async function mainOnA(c: GatewayClient): Promise<string> {
     await c.request('chat.send', { sessionKey: MAIN, message: 'on A', idempotencyKey: 'on-a' });

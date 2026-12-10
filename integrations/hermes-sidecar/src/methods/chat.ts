@@ -85,6 +85,20 @@ function hooked(ctx: SidecarContext, query: HistoryQuery, answer: Record<string,
   return out;
 }
 
+/**
+ * Remember that the conversation under a hashed direct key was deleted. Its key cannot be traced
+ * back to the session id, so without this a second tab reading it would get an empty answer with no
+ * session id and keep the old transcript. A plain id or a key rule finds the deletion from Hermes
+ * again, and main keeps its own tombstone. Bounded like every direct mapping: it can be evicted.
+ */
+function rememberGone(ctx: SidecarContext, sessionKey: string, goneSessionId: string): void {
+  if (!ctx.keys.isDirect(sessionKey) || ctx.keys.plainIdOf(sessionKey) || ctx.state.session(sessionKey)) return;
+  ctx.state.putSession({
+    key: sessionKey, sessionId: null, lineageRootId: null, hermesSessionKey: null, createdBySidecar: false,
+    lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId,
+  });
+}
+
 /** The key moved to another Hermes session during the read, and again during the read after it. */
 function keptMoving(): MethodError {
   return new MethodError(ErrorCodes.UNAVAILABLE, 'the conversation moved to another Hermes session while it was read; read it again', { retryable: true });
@@ -122,7 +136,10 @@ async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = fal
     // Deleted in Hermes (its own app, its CLI): the conversation is empty now, as a reset one is.
     // Unless the key moved to another session while the read was out: then read that one.
     if (!isSessionGone(err)) throw err;
-    if (ctx.directory.forget(sessionKey, startedOn)) return emptyHistory(ctx, query, startedOn);
+    if (ctx.directory.forget(sessionKey, startedOn)) {
+      rememberGone(ctx, sessionKey, startedOn);
+      return emptyHistory(ctx, query, startedOn);
+    }
     if (again) throw keptMoving();
     return readHistory(ctx, query, true);
   }

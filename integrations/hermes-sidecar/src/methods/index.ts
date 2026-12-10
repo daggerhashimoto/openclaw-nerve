@@ -3,6 +3,7 @@
  * its own group's module and does not edit this file.
  */
 import type { Group } from './context.js';
+import { group as agentRuns } from './agentRuns.js';
 import { group as agents } from './agents.js';
 import { group as approvals } from './approvals.js';
 import { group as chat } from './chat.js';
@@ -20,6 +21,7 @@ export const METHOD_GROUPS: readonly Group[] = [
   agents,
   models,
   status,
+  agentRuns,
   cron,
   approvals,
   questions,

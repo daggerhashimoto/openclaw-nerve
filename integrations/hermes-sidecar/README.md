@@ -128,7 +128,9 @@ What each awkward case does:
 - the send map: idempotency key → session, Hermes run id, a digest of the prompt, status, and the row ids the run wrote. The prompt itself is kept only until Hermes has taken it;
 - the run registry: unsettled runs with their last event seq.
 
-Each send also records its floor, the newest Hermes row id in its session just before it was posted. Its own rows are newer than its floor and no newer than the next send's floor, so an older turn with the same words (in a conversation imported from Hermes) is never taken for its prompt.
+Each send also records its floor, the newest Hermes row id in its session just before it was posted. Its own rows are newer than its floor and no newer than the floor of the next send made after it, so an older turn with the same words (in a conversation imported from Hermes) is not taken for its prompt.
+
+One exception: a send whose POST got no answer keeps its first floor when it is sent again, because Hermes may already hold its prompt. If a turn with the same words is made outside the sidecar (Hermes' own app, its CLI) between the two POSTs, that turn can be taken for the send's prompt, and its reply for the send's reply.
 
 Writes are atomic (temp file, fsync, rename) and debounced; a failed write leaves no temp file. A send is written before it is acknowledged or posted. A corrupt file is moved aside, not overwritten. Every table is bounded. Settled sends are pruned oldest first. Session mappings are evicted only when Hermes can give them back (`direct:` keys); the `main` mapping is always kept, and when the map is full of mappings that cannot be rebuilt, a new one of that kind is refused with `UNAVAILABLE` rather than evicting a conversation. The file never holds the Hermes key or the sidecar token.
 

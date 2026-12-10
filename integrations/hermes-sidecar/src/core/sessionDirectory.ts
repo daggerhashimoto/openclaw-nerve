@@ -112,20 +112,26 @@ export class SessionDirectory {
    * none. A plain direct key whose session Hermes does not have answers an unstored tombstone
    * (`sessionId` null, `goneSessionId` set). Throws INVALID_REQUEST for a direct key naming a
    * session another key maps.
+   *
+   * A key mapped while Hermes was being asked (by a read or a send that got there first, or by a
+   * card) keeps that mapping: the late answer neither overwrites it nor reports it deleted.
    */
   async resolve(key: string): Promise<SessionMapEntry | null> {
     const entry = this.deps.state.session(key);
     if (entry) return entry;
     if (!this.deps.keys.owns(key)) return null;
+    const mappedSince = () => this.deps.state.session(key);
     const ruled = this.ruleSessionIdFor(key);
     if (ruled) {
       this.refuseAlias(key, [ruled]);
+      let session: HermesSession;
       try {
-        return this.adopt(key, await this.deps.hermes.sessions.get(ruled));
+        session = await this.deps.hermes.sessions.get(ruled);
       } catch (err) {
-        if (err instanceof HermesError && err.status === 404) return this.tombstone(key, ruled);
+        if (err instanceof HermesError && err.status === 404) return mappedSince() ?? this.tombstone(key, ruled);
         throw err;
       }
+      return mappedSince() ?? this.adopt(key, session);
     }
     const plain = this.deps.keys.plainIdOf(key);
     if (plain) {
@@ -134,15 +140,17 @@ export class SessionDirectory {
       try {
         session = await this.deps.hermes.sessions.get(plain);
       } catch (err) {
-        if (err instanceof HermesError && err.status === 404) return this.tombstone(key, plain);
+        if (err instanceof HermesError && err.status === 404) return mappedSince() ?? this.tombstone(key, plain);
         throw err;
       }
-      return this.adopt(key, session);
+      return mappedSince() ?? this.adopt(key, session);
     }
     if (this.deps.keys.isDirect(key)) {
       // A hashed slug: the session is one of those Hermes lists, under the same slug
       const session = (await this.listHermes()).find((s) => this.deps.keys.directKeyFor(s._lineage_root_id ?? s.id) === key
         || this.deps.keys.directKeyFor(s.id) === key);
+      const since = mappedSince();
+      if (since) return since;
       if (session) return this.adopt(key, session);
     }
     return null;
@@ -180,6 +188,15 @@ export class SessionDirectory {
         throw new MethodError(ErrorCodes.NOT_FOUND, entry?.goneSessionId ? 'this Hermes session was deleted' : 'this conversation has no Hermes session');
       }
       const created = await this.deps.hermes.sessions.create({});
+      // Mapped to a session while this one was made (a card reset the conversation, say): send
+      // there, and remove the empty session made here so it does not show up as a conversation
+      const since = this.deps.state.session(key);
+      if (since?.sessionId) {
+        void this.deps.hermes.sessions.delete(created.id).catch((err: unknown) => {
+          this.deps.log.warn('could not remove an unused Hermes session', { sessionId: created.id, error: err });
+        });
+        return since as BoundSession;
+      }
       const bound: BoundSession = {
         key,
         sessionId: created.id,

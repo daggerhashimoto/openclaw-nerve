@@ -34,11 +34,6 @@ interface Route {
   auth: boolean;
 }
 
-/**
- * A one-shot delay on a route: `before` holds the request back before the handler sees it (the
- * answer reflects the store as it is after the wait); `after` builds the answer now and holds its
- * body back (the answer reflects the store as it was).
- */
 /** A one-shot failure on a route: the next `remaining` requests get `status` with Hermes' error envelope. */
 interface FailRule {
   method: string;
@@ -48,12 +43,25 @@ interface FailRule {
   remaining: number;
 }
 
+/**
+ * A one-shot delay on a route: `before` holds the request back before the handler sees it (the
+ * answer reflects the store as it is after the wait); `after` builds the answer now and holds its
+ * body back (the answer reflects the store as it was).
+ */
 interface DelayRule {
   method: string;
   pattern: string;
   ms: number;
   mode: 'before' | 'after';
   remaining: number;
+  /** Held until released instead of for `ms` (`holdNext`). */
+  hold?: { reached: () => void; released: Promise<void> };
+}
+
+/** A request `holdNext` holds: `reached` once it is held, `release()` lets it go on. */
+export interface HeldRequest {
+  reached: Promise<void>;
+  release(): void;
 }
 
 export interface LoggedRequest {
@@ -128,6 +136,19 @@ export class FakeHermes {
   /** Delay the next `times` requests to a route (its pattern as registered, e.g. `/api/sessions/:id/messages`). */
   delayNext(method: string, pattern: string, ms: number, options: { mode?: 'before' | 'after'; times?: number } = {}): void {
     this.delays.push({ method, pattern, ms, mode: options.mode ?? 'before', remaining: options.times ?? 1 });
+  }
+
+  /**
+   * Hold the next request to a route until `release()`: `before` before the handler runs, `after`
+   * with its answer built and waiting. For races that a timed delay would only make likely.
+   */
+  holdNext(method: string, pattern: string, options: { mode?: 'before' | 'after' } = {}): HeldRequest {
+    let reached!: () => void;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { reached = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    this.delays.push({ method, pattern, ms: 0, mode: options.mode ?? 'before', remaining: 1, hold: { reached, released } });
+    return { reached: held, release };
   }
 
   /**
@@ -272,11 +293,15 @@ export class FakeHermes {
       return;
     }
     const delay = this.takeDelay(found.route);
-    if (delay?.mode === 'before') await new Promise((resolve) => setTimeout(resolve, delay.ms));
+    const wait = (rule: DelayRule) => {
+      rule.hold?.reached();
+      return rule.hold ? rule.hold.released : new Promise<void>((resolve) => setTimeout(resolve, rule.ms));
+    };
+    if (delay?.mode === 'before') await wait(delay);
     if (delay?.mode === 'after') {
       const end = res.end.bind(res) as (...args: unknown[]) => http.ServerResponse;
       res.end = ((...args: unknown[]) => {
-        setTimeout(() => end(...args), delay.ms);
+        void wait(delay).then(() => end(...args));
         return res;
       }) as typeof res.end;
     }

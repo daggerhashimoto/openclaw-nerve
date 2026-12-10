@@ -139,6 +139,24 @@ describe('the rows a send can bind', () => {
   });
 });
 
+describe('a resend whose send record was pruned', () => {
+  it('is answered as settled and posts nothing, also after a restart', async () => {
+    const c = await setup({ sidecar: { stateLimits: { maxSends: 2 } } });
+    for (const key of ['old-1', 'old-2', 'old-3']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: `msg ${key}`, idempotencyKey: key });
+      await c.waitForRunEnd(key);
+    }
+    expect(h.sidecar.ctx.state.send('old-1')).toBeNull();
+    const posts = runPosts().length;
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'msg old-1', idempotencyKey: 'old-1' })).toEqual({ runId: 'old-1', status: 'ok' });
+    await expect(c.request('chat.send', { sessionKey: 'agent:hermes:direct:elsewhere', message: 'x', idempotencyKey: 'old-1' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    await h.restart();
+    const again = await h.client();
+    expect(await again.request('chat.send', { sessionKey: MAIN, message: 'msg old-1', idempotencyKey: 'old-1' })).toEqual({ runId: 'old-1', status: 'ok' });
+    expect(runPosts()).toHaveLength(posts);
+  });
+});
+
 describe('the idempotency key is reserved before anything waits', () => {
   it('answers a duplicate sent while the first is still creating its session with in_flight, and posts once', async () => {
     const c = await setup();

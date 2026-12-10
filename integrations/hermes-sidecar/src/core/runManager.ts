@@ -281,6 +281,13 @@ export class RunManager {
     if (this.closing) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is shutting down', { retryable: true });
     if (text.length > this.timing.maxPromptChars) throw invalidRequest(`message is longer than ${this.timing.maxPromptChars} characters`);
     const existing = this.deps.state.send(key);
+    // A send pruned from the map since: answered as it would have been, settled, and not posted
+    // again (Hermes would refuse or replay the reused key within its idempotency window)
+    const retired = existing ? null : this.deps.state.retiredSend(key);
+    if (retired) {
+      if (retired.sessionKey !== sessionKey) throw invalidRequest('idempotencyKey was already used for another session');
+      return { ack: { runId: key, status: 'ok' }, begin: null };
+    }
     if (existing) {
       if (existing.sessionKey !== sessionKey) throw invalidRequest('idempotencyKey was already used for another session');
       const unanswered = existing.status === 'lost' && existing.hermesRunId === null && existing.pendingText !== null;

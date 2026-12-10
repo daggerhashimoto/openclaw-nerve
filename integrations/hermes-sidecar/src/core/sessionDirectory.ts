@@ -487,10 +487,11 @@ export class SessionDirectory {
 
   /**
    * Hermes' sessions, newest activity first (cached for a moment), up to LISTED_SESSIONS:
-   * - `truncated`: Hermes holds more than were shown;
-   * - `oldestActive`: the `last_active` of the oldest session the read went through (hidden and
-   *   excluded ones count), so a session missing from `sessions` and active after it is not in
-   *   Hermes' list at all; null when Hermes listed none.
+   * - `truncated`: Hermes holds more than were shown, or may: true whenever Hermes' first read said
+   *   it has more, even when the backfill brought the rest (two reads are two queries);
+   * - `oldestActive`: the `last_active` of the oldest unpinned session the read went through (hidden
+   *   and excluded ones count; Hermes adds pinned ones after its window), so a session missing from
+   *   `sessions` and active after it is not in Hermes' list at all; null when there is none.
    * Hidden, archived and delegate-child sessions are left out, as are the ones a group excludes
    * (`excludeSession`) and those being made here (`makeSession`) until they are bound; both apply to
    * a cached list too. When Hermes has more than LISTED_SESSIONS, up to LIST_BACKFILL more are read
@@ -504,14 +505,15 @@ export class SessionDirectory {
     const promise = (async () => {
       const first = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
       let rows = first.sessions;
-      let hasMore = first.hasMore;
-      if (hasMore) {
+      // Each Hermes page is its own LIMIT/OFFSET query (persistence/sqlite/conversation/_store/
+      // sessions.py:1411-1412): a session can move between two of them. The backfill only adds
+      // sessions; whether the list is complete is the first read's to say
+      if (first.hasMore) {
         const more = await this.deps.hermes.sessions.list({ limit: LIST_BACKFILL, offset: first.sessions.length });
         const seen = new Set(rows.map((s) => s.id));
         rows = [...rows, ...more.sessions.filter((s) => !seen.has(s.id))];
-        hasMore = more.hasMore;
       }
-      const page = { rows, hasMore };
+      const page = { rows, hasMore: first.hasMore };
       // A list read that began before a change is not kept: the next read asks again
       if (generation === this.listGeneration) this.listCache = { at: Date.now(), page };
       return page;
@@ -532,7 +534,9 @@ export class SessionDirectory {
     for (const row of page.rows) {
       if (sessions.length >= LISTED_SESSIONS) break;
       walked += 1;
-      if (typeof row.last_active === 'number') oldestActive = row.last_active;
+      // Hermes adds pinned sessions after its activity window, ordered by start (sessions.py:1436-1461):
+      // they say nothing about where the window stopped
+      if (typeof row.last_active === 'number' && row.pinned !== true) oldestActive = row.last_active;
       if (row.hidden || row.archived || row.is_internal_child || this.making.has(row.id) || this.excluded(row)) continue;
       sessions.push(row);
     }

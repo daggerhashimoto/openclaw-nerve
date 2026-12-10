@@ -4,7 +4,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
-import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayRouteEpoch, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 interface WorkspaceFileState {
   content: string | null;
@@ -13,8 +13,8 @@ interface WorkspaceFileState {
   exists: boolean;
   /** The workspace is on the gateway, and the gateway does not offer its files. */
   unavailable?: boolean;
-  /** The file was read through the gateway: the workspace is not on this host. */
-  remote?: boolean;
+  /** The server says a save of this file cannot happen: it lives on a gateway that takes no writes. */
+  readOnly?: boolean;
   /** A save answered "not available on this gateway": the file can be read but not written. */
   writeUnavailable?: boolean;
 }
@@ -45,6 +45,15 @@ export function useWorkspaceFile(agentId: string) {
     return () => abortRef.current?.abort();
   }, [agentId]);
 
+  // A refused save holds for the connection it was refused on; the next one may take it. The file
+  // and any draft stay. Nothing changes on a gateway that never refuses one.
+  const connection = useGatewayRouteEpoch();
+  const [savedOn, setSavedOn] = useState(connection);
+  if (savedOn !== connection) {
+    setSavedOn(connection);
+    if (state.writeUnavailable) setState(s => ({ ...s, writeUnavailable: false }));
+  }
+
   const load = useCallback(async (key: string) => {
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -66,7 +75,7 @@ export function useWorkspaceFile(agentId: string) {
         return;
       }
 
-      const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; remoteWorkspace?: boolean } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; readOnly?: boolean } | null;
       if (isGatewayUnsupported(data)) {
         setState({ content: null, isLoading: false, error: null, exists: false, unavailable: true });
         return;
@@ -79,7 +88,7 @@ export function useWorkspaceFile(agentId: string) {
 
       setState(s => ({
         content: data.content ?? '', isLoading: false, error: null, exists: true,
-        ...(data.remoteWorkspace === true ? { remote: true } : {}),
+        ...(data.readOnly === true ? { readOnly: true } : {}),
         ...(s.writeUnavailable ? { writeUnavailable: true } : {}),
       }));
     } catch (err) {
@@ -114,7 +123,7 @@ export function useWorkspaceFile(agentId: string) {
         return 'stale';
       }
 
-      setState(s => ({ content, isLoading: false, error: null, exists: true, ...(s.remote ? { remote: true } : {}) }));
+      setState({ content, isLoading: false, error: null, exists: true });
       return 'saved';
     } catch (err) {
       if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {

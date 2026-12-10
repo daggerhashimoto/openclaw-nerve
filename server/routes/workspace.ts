@@ -102,7 +102,10 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
   try {
     const file = await gatewayFilesGet(workspace.agentId, filename);
     if (file) {
-      return c.json({ ok: true, content: file.content, remoteWorkspace: true });
+      // A save goes where the workspace is: to this host when it is here, through agents.files.set
+      // when it is not. Say so when that save cannot happen, so the page offers no Edit.
+      const readOnly = !workspaceIsLocal && await gatewayLacks('agents.files.set');
+      return c.json({ ok: true, content: file.content, remoteWorkspace: true, ...(readOnly ? { readOnly: true } : {}) });
     }
   } catch (err) {
     console.warn('[workspace] Gateway fallback failed:', (err as Error).message);

@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button';
 import { useWorkspaceFile } from '../hooks/useWorkspaceFile';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
-import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { createChatPathLinksTemplate, type ChatPathLinksSeedContext } from '@/features/chat/chatPathLinks';
 import { Pane } from '@/components/ui/Pane';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
@@ -83,10 +82,9 @@ export function ConfigTab({
   onViewChange,
 }: ConfigTabProps) {
   const [selectedKey, setSelectedKey] = useState(() => getInitialSelectedKey(agentId));
-  const { content, isLoading, error, exists, load, save, unavailable, remote, writeUnavailable } = useWorkspaceFile(agentId);
-  // A file read through a gateway that takes no writes of it can be shown but not edited
-  const setAbsent = useGatewayLacks('agents.files.set');
-  const writeAbsent = Boolean(writeUnavailable) || (Boolean(remote) && setAbsent);
+  const { content, isLoading, error, exists, load, save, unavailable, readOnly, writeUnavailable } = useWorkspaceFile(agentId);
+  // A file the server says cannot be saved, or whose save was refused, can be shown but not edited
+  const writeAbsent = Boolean(writeUnavailable) || Boolean(readOnly);
   const initialDraft = readPersistedDraft<string>(getConfigDraftKind(getInitialSelectedKey(agentId)), agentId);
   const [editing, setEditing] = useState(() => initialDraft !== null);
   const [editContent, setEditContent] = useState(() => initialDraft ?? '');

@@ -123,6 +123,11 @@ export interface OneShotTiming {
   giveUpMs: number;
   /** How long shutdown waits for runs to stop and clean up. */
   closeWaitMs: number;
+  /**
+   * The longest a run's slot stays taken after its answer while Hermes has not confirmed its turn
+   * is over (an unanswered stop, a session Hermes will not delete); then it is freed with a warning.
+   */
+  holdMaxMs: number;
 }
 
 export const DEFAULT_ONE_SHOT_TIMING: OneShotTiming = {
@@ -136,6 +141,7 @@ export const DEFAULT_ONE_SHOT_TIMING: OneShotTiming = {
   sweepMs: 60_000,
   giveUpMs: 24 * 60 * 60_000,
   closeWaitMs: 3_000,
+  holdMaxMs: 120_000,
 };
 
 /** The state record of one throwaway session, kept until Hermes has deleted it. */
@@ -408,6 +414,11 @@ export class OneShotRunner {
   private readonly running = new Map<string, AbortController>();
   /** Cleanups under way, by session id. */
   private readonly cleaning = new Map<string, Promise<boolean>>();
+  /**
+   * Runs whose slot waits for Hermes to confirm their turn is over (one per slot at most): resolved
+   * when the stop is confirmed, the session is gone, or the cleanup gives up.
+   */
+  private readonly turnEnded = new Map<string, () => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private sweeping: Promise<void> | null = null;
   private closed = false;
@@ -456,12 +467,16 @@ export class OneShotRunner {
         if (this.closed) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is stopping', { retryable: true });
         return { status: 'timeout', error: `The model run timed out after ${Math.round(request.timeoutMs / 1000)} s`, durationMs: this.now() - started };
       }
+      // The slot is held until Hermes' turn is over, not only until the answer: a run that was
+      // stopped may still be running in Hermes while its answer goes out
+      const holder = { settled: Promise.resolve() as Promise<void> };
       try {
-        const outcome = await this.execute(request, started, deadline);
-        if (outcome.toolUse) this.rememberRefused(digest, outcome.toolUse);
-        return outcome;
+        // Another run of this prompt may have used a tool while this one waited for its slot
+        const refusedNow = this.refusedTools(digest);
+        if (refusedNow) return { ...toolUseOutcome(refusedNow, { refusedEarlier: true }), durationMs: this.now() - started };
+        return await this.execute(request, started, deadline, digest, holder);
       } finally {
-        this.release();
+        void this.holdUntil(holder.settled).then(() => this.release());
       }
     })();
     this.inFlight.set(request.runId, work);
@@ -483,6 +498,22 @@ export class OneShotRunner {
 
   private rememberRefused(digest: string, tools: readonly string[]): void {
     this.deps.refused?.set(digest, { at: this.now(), tools: tools.slice(0, 16).map((t) => t.slice(0, 128)) });
+  }
+
+  /** `settled`, or `holdMaxMs` (with a warning), whichever is first; never rejects. */
+  private async holdUntil(settled: Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), this.timing.holdMaxMs); });
+    const late = await Promise.race([settled.then(() => false, () => false), expired]);
+    clearTimeout(timer);
+    if (late && !this.closed) this.deps.log.warn('Hermes did not confirm a stopped one-shot run is over; its slot is freed anyway');
+  }
+
+  /** Hermes' turn on a throwaway session is over, or its session is gone: free the slot it holds. */
+  private confirmEnded(sessionId: string): void {
+    const resolve = this.turnEnded.get(sessionId);
+    this.turnEnded.delete(sessionId);
+    resolve?.();
   }
 
   private acquire(deadline: number): Promise<boolean> {
@@ -512,7 +543,7 @@ export class OneShotRunner {
     else this.active -= 1;
   }
 
-  private async execute(request: OneShotRequest, started: number, deadline: number): Promise<OneShotOutcome> {
+  private async execute(request: OneShotRequest, started: number, deadline: number, digest: string, holder: { settled: Promise<void> }): Promise<OneShotOutcome> {
     const { hermes, log } = this.deps;
     const sessionId = `${THROWAWAY_PREFIX}${randomUUID()}`;
     const controller = new AbortController();
@@ -523,8 +554,14 @@ export class OneShotRunner {
     // request is cancelled (its deadline, or shutdown); a call already started goes on, bounded by
     // its own timeout, while the request answers.
     let step: Promise<unknown> = Promise.resolve();
-    const track = <T>(start: () => Promise<T>): Promise<T> => {
+    // Whether anything was asked of Hermes (the state write comes first)
+    let reachedHermes = false;
+    const track = <T>(start: () => Promise<T>, toHermes = true): Promise<T> => {
+      // The clock as well as the signal: a slot handed over at the deadline starts nothing, though
+      // the deadline's timer has not fired yet
+      if (!controller.signal.aborted && this.now() >= deadline) controller.abort('timeout');
       if (controller.signal.aborted) return Promise.reject(abortReason(controller.signal));
+      if (toHermes) reachedHermes = true;
       const promise = start();
       step = promise.then(() => {}, () => {});
       return raceAbort(promise, controller.signal);
@@ -537,7 +574,7 @@ export class OneShotRunner {
       try {
         // A write that stalls holds the request no longer than its deadline; the record stays
         // until the write settles and the cleanup has run
-        await track(() => this.deps.flush());
+        await track(() => this.deps.flush(), false);
       } catch (err) {
         if (err instanceof Aborted) throw err;
         this.deps.table.delete(sessionId);
@@ -566,6 +603,8 @@ export class OneShotRunner {
       const end = await this.waitForEnd(accepted.runId, controller.signal);
       ended = end.ended;
       let outcome = end.outcome;
+      // Remembered at once, so a shutdown during the stop below does not let the prompt run again
+      if (outcome.toolUse) this.rememberRefused(digest, outcome.toolUse);
       if (outcome.toolUse && !ended) {
         // Stopped at a sign of tool use: let the turn wind down, so its transcript shows every tool
         // of the batch that ran (they may have finished before the stop). The wait ends with the
@@ -578,6 +617,7 @@ export class OneShotRunner {
       }
       // The stream may not have shown every event (a gap, a poll): the transcript says what ran
       outcome = await this.checkTranscript(sessionId, outcome, controller.signal);
+      if (outcome.toolUse) this.rememberRefused(digest, outcome.toolUse);
       if (outcome.toolUse) log.warn('a one-shot run used a tool; it was stopped and its reply withheld', { sessionId, tools: outcome.toolUse });
       return { ...outcome, durationMs: elapsed() };
     } catch (err) {
@@ -590,10 +630,18 @@ export class OneShotRunner {
       clearTimeout(deadlineTimer);
       this.running.delete(sessionId);
       if (this.deps.table.get(sessionId)) {
+        // A turn not known to be over keeps the slot until the cleanup confirms it (or gives up)
+        if (reachedHermes && !ended && !this.closed) {
+          holder.settled = new Promise<void>((resolve) => { this.turnEnded.set(sessionId, resolve); });
+        }
         const cleanup = this.cleanupAfter(sessionId, step, !ended);
-        const waited = new AbortController();
-        await Promise.race([cleanup, sleep(this.timing.answerWaitMs, waited.signal)]);
-        waited.abort();
+        // The answer waits a moment for the delete, so it leaves no session behind; not when
+        // nothing reached Hermes (a state write that stalled): then there is nothing to wait for
+        if (reachedHermes) {
+          const waited = new AbortController();
+          await Promise.race([cleanup, sleep(this.timing.answerWaitMs, waited.signal)]);
+          waited.abort();
+        }
       }
     }
   }
@@ -678,13 +726,18 @@ export class OneShotRunner {
   private async checkTranscript(sessionId: string, outcome: Omit<OneShotOutcome, 'durationMs'>, signal: AbortSignal): Promise<Omit<OneShotOutcome, 'durationMs'>> {
     let page;
     try {
-      page = await raceAbort(this.deps.hermes.sessions.messages(sessionId, { limit: TRANSCRIPT_ROWS }), signal);
+      page = await raceAbort(this.deps.hermes.models.throwaway.transcript(sessionId, TRANSCRIPT_ROWS), signal);
     } catch (err) {
       // The deadline came while reading: a run already known to have used a tool keeps that answer
       if (err instanceof Aborted && (err.reason === 'closed' || !outcome.toolUse)) throw err;
       this.deps.log.debug('one-shot transcript could not be read', { sessionId, error: err });
       if (outcome.status !== 'ok') return outcome;
       return { status: 'error', error: 'The run\'s transcript could not be read to check that it used no tools, so its reply is not returned.' };
+    }
+    if (!page.complete) {
+      // A row the reader could not take, or a page without its pagination, might hold a tool
+      this.deps.log.debug('one-shot transcript read incompletely', { sessionId });
+      if (outcome.status === 'ok') return { status: 'error', error: 'The run\'s transcript could not be read whole to check that it used no tools, so its reply is not returned.' };
     }
     const used = [...(outcome.toolUse ?? []), ...transcriptTools(page.rows)];
     if (page.hasMore) used.push('more steps than a reply takes');
@@ -710,18 +763,29 @@ export class OneShotRunner {
   private async cleanupOne(sessionId: string, stopRun: boolean): Promise<boolean> {
     const { hermes, table, log } = this.deps;
     const record = table.get(sessionId);
-    if (!record) return true;
-    if (stopRun && record.runId) await this.stopAndSettle(sessionId, record.runId);
+    if (!record) {
+      this.confirmEnded(sessionId);
+      return true;
+    }
+    // No run (it never started), or one already over, or a stop Hermes confirms: the turn is over
+    if (!stopRun || !record.runId || await this.stopAndSettle(sessionId, record.runId)) this.confirmEnded(sessionId);
     for (let attempt = 0; attempt < this.timing.deleteAttempts; attempt++) {
       try {
-        await hermes.sessions.delete(sessionId);
+        // Only a confirmed delete drops the record (api_server.py:2677 answers `deleted`); an
+        // answer that does not confirm it leaves the record for the sweep
+        if (!await hermes.sessions.delete(sessionId)) {
+          log.debug('Hermes did not confirm a one-shot session was deleted', { sessionId });
+          break;
+        }
         table.delete(sessionId);
+        this.confirmEnded(sessionId);
         this.deps.forgetSession?.();
         return true;
       } catch (err) {
         // Never made, or already gone (api_server.py:2677: 404 `session_not_found`)
         if (isStatus(err, 404)) {
           table.delete(sessionId);
+          this.confirmEnded(sessionId);
           this.deps.forgetSession?.();
           return true;
         }
@@ -737,6 +801,7 @@ export class OneShotRunner {
     if (this.now() - record.createdAt > this.timing.giveUpMs) {
       log.warn('giving up on deleting a one-shot Hermes session; it stays hidden in Hermes', { sessionId });
       table.delete(sessionId);
+      this.confirmEnded(sessionId);
     }
     return false;
   }
@@ -789,6 +854,8 @@ export class OneShotRunner {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    // Slots held for a turn still winding down are freed now: nothing new starts after close
+    for (const sessionId of [...this.turnEnded.keys()]) this.confirmEnded(sessionId);
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     for (const waiter of this.waiting.splice(0)) waiter.resolve(false);

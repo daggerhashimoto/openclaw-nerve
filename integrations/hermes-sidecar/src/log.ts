@@ -2,8 +2,11 @@
  * A small leveled logger that never prints a secret.
  *
  * Every line goes through `redact`: the configured secrets (the Hermes API key and the sidecar
- * token) are replaced wherever they appear, and fields whose name says they hold a credential are
- * blanked whatever their value. Lines go to stderr as `[hermes-sidecar] <level> <message> <json>`.
+ * token) are replaced wherever they appear, also URL-encoded; whatever follows `Bearer` or `Basic`
+ * is replaced, in case an upstream echoes a header back; and fields whose name says they hold a
+ * credential are blanked whatever their value. Lines go to stderr as
+ * `[hermes-sidecar] <level> <message> <json>`, one line each: control characters in the message are
+ * escaped, so text from a client or from Hermes cannot forge a line.
  */
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -19,10 +22,43 @@ export interface Logger {
 
 const ORDER: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
-/** Field names whose values are credentials, whatever they hold. */
-const SECRET_FIELD = /^(authorization|token|apikey|api_key|key|password|secret|signature|privatekey)$/i;
+/** Field names whose values are credentials, whatever they hold: lower case, without `-` and `_`. */
+const SECRET_FIELDS = new Set([
+  'authorization', 'proxyauthorization', 'cookie', 'setcookie',
+  'token', 'accesstoken', 'refreshtoken', 'idtoken', 'authtoken', 'bearertoken', 'sessiontoken', 'devicetoken', 'bootstraptoken',
+  'apikey', 'xapikey', 'key', 'password', 'passwd', 'secret', 'clientsecret', 'signature', 'privatekey', 'privatekeypem',
+]);
+
+function isSecretField(name: string): boolean {
+  return SECRET_FIELDS.has(name.toLowerCase().replace(/[-_]/g, ''));
+}
 
 const REDACTED = '[redacted]';
+
+/**
+ * A credential after an auth scheme, as an echoed `Authorization` header would show it. Sixteen
+ * characters at least (the shortest key Hermes and the sidecar accept), so prose ("basic setup") stays.
+ */
+const AUTH_SCHEME_VALUE = /\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{16,}/gi;
+
+/** Each secret, and its URL-encoded form when that differs (a secret in a query string or a path). */
+function secretForms(secrets: readonly string[]): string[] {
+  const forms = new Set<string>();
+  for (const secret of secrets) {
+    if (!secret) continue;
+    forms.add(secret);
+    const encoded = encodeURIComponent(secret);
+    if (encoded !== secret) forms.add(encoded);
+  }
+  // Longest first, so a secret that contains another is replaced whole
+  return [...forms].sort((a, b) => b.length - a.length);
+}
+
+/** Control characters (newlines included) as escapes, so one call is one line. */
+function oneLine(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, (ch) => (ch === '\n' ? '\\n' : ch === '\r' ? '\\r' : ch === '\t' ? '\\t' : `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`));
+}
 
 /**
  * A copy of `value` with every secret replaced: whole values of credential-named fields, and any
@@ -33,9 +69,10 @@ export function redact(value: unknown, secrets: readonly string[], depth = 0): u
   if (typeof value === 'string') {
     // Every secret is replaced in the whole string before it is cut: a cut never leaves part of one
     let out = value;
-    for (const secret of secrets) {
-      if (secret && out.includes(secret)) out = out.split(secret).join(REDACTED);
+    for (const secret of secretForms(secrets)) {
+      if (out.includes(secret)) out = out.split(secret).join(REDACTED);
     }
+    out = out.replace(AUTH_SCHEME_VALUE, (_match, scheme: string, space: string) => `${scheme}${space}${REDACTED}`);
     return out.length > 4000 ? `${out.slice(0, 4000)}…` : out;
   }
   if (value === null || typeof value !== 'object') return value;
@@ -48,7 +85,7 @@ export function redact(value: unknown, secrets: readonly string[], depth = 0): u
   }
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value).slice(0, 50)) {
-    out[key] = SECRET_FIELD.test(key) ? REDACTED : redact(item, secrets, depth + 1);
+    out[key] = isSecretField(key) ? REDACTED : redact(item, secrets, depth + 1);
   }
   return out;
 }
@@ -67,7 +104,7 @@ export function createLogger(options: LoggerOptions = {}): Logger {
   const sink = options.sink ?? ((line: string) => process.stderr.write(`${line}\n`));
   const emit = (level: LogLevel, message: string, fields?: LogFields) => {
     if (ORDER[level] < threshold) return;
-    const text = redact(message, secrets) as string;
+    const text = oneLine(redact(message, secrets) as string);
     const extra = fields ? ` ${JSON.stringify(redact(fields, secrets))}` : '';
     sink(`[hermes-sidecar] ${level} ${text}${extra}`);
   };

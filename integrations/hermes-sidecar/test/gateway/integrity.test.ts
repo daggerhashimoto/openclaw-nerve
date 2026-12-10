@@ -500,6 +500,57 @@ describe('an unused Hermes session whose removal fails', () => {
   });
 });
 
+describe('the removal of an unused Hermes session, unconfirmed or overtaken', () => {
+  const elsewhere = (id: string) => ({ key: MAIN, sessionId: id, lineageRootId: id, hermesSessionKey: null, createdBySidecar: true, lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId: null });
+
+  it('is tried again when Hermes answers without confirming it removed the session', async () => {
+    const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'elsewhere_3' }) });
+    const sessions = h.sidecar.ctx.hermes.sessions;
+    const realDelete = sessions.delete.bind(sessions);
+    let deletes = 0;
+    sessions.delete = async (id: string) => (++deletes === 1 ? false : realDelete(id));
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'unconfirmed' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    h.sidecar.ctx.state.putSession(elsewhere('elsewhere_3'));
+    made.release();
+    await send;
+    await waitUntil(() => deletes >= 1);
+    await sleep(100);
+    const listed = await c.request('sessions.list', {}) as { sessions: Array<{ sessionId?: string }> };
+    expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    await waitUntil(() => !h.fake.store.sessions.has(id), 4_000, 'the removal tried again');
+    expect(deletes).toBe(2);
+    await c.waitForRunEnd('unconfirmed');
+  });
+
+  it('is not undone by a list read that Hermes answered before the session was removed', async () => {
+    const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'elsewhere_4' }) });
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'stale-list' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    h.sidecar.ctx.state.putSession(elsewhere('elsewhere_4'));
+    // A list read whose answer, built while the session still exists, is held until after its removal
+    h.sidecar.ctx.directory.invalidate();
+    const listHeld = h.fake.holdNext('GET', '/api/sessions', { mode: 'after' });
+    const listing = c.request('sessions.list', {}) as Promise<{ sessions: Array<{ key: string; sessionId?: string }> }>;
+    await listHeld.reached;
+    made.release();
+    await send;
+    await waitUntil(() => !h.fake.store.sessions.has(id), 3_000, 'the session removed');
+    await sleep(50);
+    listHeld.release();
+    const listed = await listing;
+    expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    expect(h.sidecar.ctx.state.allSessions().filter((e) => e.sessionId === id)).toEqual([]);
+    await c.waitForRunEnd('stale-list');
+  });
+});
+
 describe('a Hermes session made for main that something else took first', () => {
   const mapping = (key: string, sessionId: string) => ({
     key, sessionId, lineageRootId: sessionId, hermesSessionKey: null, createdBySidecar: true, lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId: null,

@@ -49,6 +49,9 @@ export function isSessionGone(err: unknown): boolean {
 /** When a failed removal of an unused session is tried again (ms after the one before). */
 export const DISCARD_RETRY_MS: readonly number[] = [1_000, 5_000, 30_000];
 
+/** Removed sessions remembered, so a list Hermes answered before their removal does not show them. */
+const MAX_REMEMBERED_REMOVALS = 1_000;
+
 /** How many Hermes sessions the list shows (one Hermes call). */
 export const LISTED_SESSIONS = 200;
 /** Sessions read past LISTED_SESSIONS (one more call, only when Hermes has more), to fill in for those left out. */
@@ -87,6 +90,8 @@ export class SessionDirectory {
   private readonly exclusions: Array<(hermesId: string) => boolean> = [];
   /** Ids of Hermes sessions being made here now (`makeSession`), not bound to their key yet. */
   private readonly making = new Set<string>();
+  /** Sessions removed here (`discard`), newest last: a list Hermes answered before a removal still holds them. */
+  private readonly removed = new Set<string>();
   /** Removals of unused sessions waiting to be tried again (`discard`). */
   private readonly discarding = new Set<{ timer: ReturnType<typeof setTimeout>; release: () => void }>();
   private closed = false;
@@ -288,20 +293,22 @@ export class SessionDirectory {
    * conversation of its own.
    */
   discard(sessionId: string, release: () => void): void {
-    const finish = () => {
-      // A list read while it was being removed may hold it: read again before it can show
+    const finish = (gone: boolean) => {
+      // A list read while it was being removed may hold it: read again before it can show, and a
+      // read Hermes answered before the removal never shows it (Hermes never gives the id out again)
+      if (gone) this.noteRemoved(sessionId);
       this.invalidate();
       release();
     };
     const attempt = (tries: number): void => {
       void this.removeSession(sessionId).then((gone) => {
-        if (gone) return finish();
+        if (gone) return finish(true);
         if (this.closed || tries >= DISCARD_RETRY_MS.length) {
           this.deps.log.warn('left an unused Hermes session in Hermes', { sessionId });
-          return finish();
+          return finish(false);
         }
         const slot = {
-          release: finish,
+          release: () => finish(false),
           timer: setTimeout(() => {
             this.discarding.delete(slot);
             attempt(tries + 1);
@@ -314,16 +321,25 @@ export class SessionDirectory {
     attempt(0);
   }
 
-  /** Delete a session; true once Hermes no longer has it (a 404 says so too). */
+  /**
+   * Delete a session; true once Hermes no longer has it: it answered `deleted: true`, or 404 (it had
+   * none). An answer that does not confirm it is not taken as removal.
+   */
   private async removeSession(sessionId: string): Promise<boolean> {
     try {
-      await this.deps.hermes.sessions.delete(sessionId);
-      return true;
+      const deleted = await this.deps.hermes.sessions.delete(sessionId);
+      if (!deleted) this.deps.log.warn('Hermes did not confirm it removed an unused session', { sessionId });
+      return deleted;
     } catch (err) {
       if (err instanceof HermesError && err.status === 404) return true;
       this.deps.log.warn('could not remove an unused Hermes session', { sessionId, error: err });
       return false;
     }
+  }
+
+  private noteRemoved(sessionId: string): void {
+    this.removed.add(sessionId);
+    while (this.removed.size > MAX_REMEMBERED_REMOVALS) this.removed.delete(this.removed.values().next().value as string);
   }
 
   /** At shutdown: stop the removals still to be tried, and let their sessions go. */
@@ -537,7 +553,7 @@ export class SessionDirectory {
       // Hermes adds pinned sessions after its activity window, ordered by start (sessions.py:1436-1461):
       // they say nothing about where the window stopped
       if (typeof row.last_active === 'number' && row.pinned !== true) oldestActive = row.last_active;
-      if (row.hidden || row.archived || row.is_internal_child || this.making.has(row.id) || this.excluded(row)) continue;
+      if (row.hidden || row.archived || row.is_internal_child || this.making.has(row.id) || this.removed.has(row.id) || this.excluded(row)) continue;
       sessions.push(row);
     }
     return { sessions, truncated: page.hasMore || walked < page.rows.length, oldestActive };

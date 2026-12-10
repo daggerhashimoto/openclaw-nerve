@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { useWorkspaceFile } from '../hooks/useWorkspaceFile';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
+import { forgetGatewayRouteAnswer, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 import { createChatPathLinksTemplate, type ChatPathLinksSeedContext } from '@/features/chat/chatPathLinks';
 import { Pane } from '@/components/ui/Pane';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
@@ -130,6 +131,13 @@ export function ConfigTab({
     pendingReloadRef.current = false;
     load(selectedKey);
   }, [selectedKey, load]);
+
+  // Refresh asks again even after "not available": the workspace may be readable by now. Loads the
+  // tab makes on its own keep the per-connection answer.
+  const refreshFile = useCallback(() => {
+    forgetGatewayRouteAnswer(workspaceFilesRouteKey(agentId));
+    loadFile();
+  }, [agentId, loadFile]);
 
   useEffect(() => {
     loadFile();
@@ -282,7 +290,7 @@ export function ConfigTab({
           </button>
         )}
         <button
-          onClick={loadFile}
+          onClick={refreshFile}
           disabled={isLoading}
           className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
           title="Refresh"

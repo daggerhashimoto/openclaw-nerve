@@ -4,7 +4,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
-import { fetchGatewayRoute, useGatewayRouteEpoch, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, gatewayRouteEpochNow, useGatewayRouteEpoch, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 interface WorkspaceFileState {
   content: string | null;
@@ -45,16 +45,22 @@ export function useWorkspaceFile(agentId: string) {
     return () => abortRef.current?.abort();
   }, [agentId]);
 
-  // A refused save holds for the connection it was refused on; the next one may take it. The file
-  // and any draft stay. Nothing changes on a gateway that never refuses one.
+  // What the gateway said about this file holds for one connection. On the next: a refused save is
+  // forgotten, a file that could not be read is read again, and a read-only file is asked again
+  // whether it can be saved, keeping what is shown and any draft. Nothing happens on a gateway that
+  // never said any of it.
   const connection = useGatewayRouteEpoch();
-  const [savedOn, setSavedOn] = useState(connection);
-  if (savedOn !== connection) {
-    setSavedOn(connection);
+  const [seenOn, setSeenOn] = useState(connection);
+  const [recheck, setRecheck] = useState<{ n: number; reread: boolean }>({ n: 0, reread: false });
+  if (seenOn !== connection) {
+    setSeenOn(connection);
     if (state.writeUnavailable) setState(s => ({ ...s, writeUnavailable: false }));
+    if (state.unavailable || state.readOnly) setRecheck(r => ({ n: r.n + 1, reread: Boolean(state.unavailable) }));
   }
+  const lastKeyRef = useRef<string | null>(null);
 
   const load = useCallback(async (key: string) => {
+    lastKeyRef.current = key;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -100,9 +106,30 @@ export function useWorkspaceFile(agentId: string) {
     }
   }, [agentId]);
 
+  /** Whether the shown read-only file can be saved on this connection; only `readOnly` may change. */
+  const recheckReadOnly = useCallback(async (key: string) => {
+    const requestAgentId = agentId;
+    const params = new URLSearchParams({ agentId: requestAgentId });
+    try {
+      const res = await fetchGatewayRoute(`/api/workspace/${key}?${params.toString()}`, undefined, workspaceFilesRouteKey(requestAgentId));
+      const data = await res.json().catch(() => null) as { ok?: boolean; readOnly?: boolean } | null;
+      if (agentIdRef.current !== requestAgentId || !res.ok || !data?.ok || isGatewayUnsupported(data)) return;
+      if (data.readOnly !== true) setState(s => (s.readOnly ? { ...s, readOnly: undefined } : s));
+    } catch {
+      // Keep what is shown
+    }
+  }, [agentId]);
+
+  useEffect(() => {
+    const key = lastKeyRef.current;
+    if (recheck.n === 0 || !key) return;
+    void (recheck.reread ? load(key) : recheckReadOnly(key));
+  }, [recheck, load, recheckReadOnly]);
+
   const save = useCallback(async (key: string, content: string): Promise<WorkspaceFileSaveResult> => {
     const requestAgentId = agentId;
     const requestVersion = ++requestVersionRef.current;
+    const requestConnection = gatewayRouteEpochNow();
 
     setState(s => ({ ...s, isLoading: true, error: null }));
     try {
@@ -114,7 +141,9 @@ export function useWorkspaceFile(agentId: string) {
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       if (isGatewayUnsupported(data)) {
         if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return 'stale';
-        setState(s => ({ ...s, isLoading: false, writeUnavailable: true }));
+        // Not saved either way; but a refusal from an earlier connection does not hold on this one
+        const sameConnection = requestConnection === gatewayRouteEpochNow();
+        setState(s => ({ ...s, isLoading: false, ...(sameConnection ? { writeUnavailable: true } : {}) }));
         return 'unavailable';
       }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to save');

@@ -9,6 +9,7 @@
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import type { SidecarConfig } from './config.js';
 import { RunManager, type RunTiming } from './core/runManager.js';
@@ -64,7 +65,7 @@ export interface SidecarOptions {
   /** Method groups to run instead of METHOD_GROUPS (tests of a seam). The manifest check is skipped then. */
   groups?: readonly Group[];
   /** Hooks to use instead of protocol/hardening.ts (tests). */
-  hardening?: Partial<Hardening & HttpAuthFailureHook>;
+  hardening?: Partial<Hardening & HttpAuthFailureHook & ConnectAuthFailureHook>;
   /** Hooks to use instead of probes.ts (tests). */
   probes?: Partial<Probes>;
   /** How long startup waits for a group's `enabled` answer before taking it as disabled. */
@@ -141,6 +142,15 @@ export interface HttpAuthFailureHook {
   noteHttpAuthFailure?(req: http.IncomingMessage, ctx: SidecarContext): void;
 }
 
+/**
+ * A hook the hardening may add (src/protocol/hardening.ts): told of every `connect` refused for a
+ * wrong or missing token, once per refusal, with the peer's address and origin. The endpoint checks
+ * the token before `admitConnect`, so this is how such a refusal reaches the hardening.
+ */
+export interface ConnectAuthFailureHook {
+  noteConnectAuthFailure?(info: { remoteAddress: string | null; origin: string | null }, ctx: SidecarContext): void;
+}
+
 /** A method error for a Hermes failure: the message is already short and scrubbed. */
 export function hermesErrorShape(err: unknown): ErrorShape | null {
   if (!(err instanceof HermesError)) return null;
@@ -154,6 +164,9 @@ export function hermesErrorShape(err: unknown): ErrorShape | null {
 /** How long close waits for each kind of work still going (connections, requests, runs, checks). */
 const CLOSE_WAIT_MS = 2_000;
 
+/** How long a socket whose upgrade was refused is given to read the answer before it is cut. */
+const REFUSED_UPGRADE_MS = 1_000;
+
 /** Resolves when `work` settles or after `ms`, whichever is first; never rejects. */
 async function within(work: Promise<unknown> | null, ms: number): Promise<void> {
   if (!work) return;
@@ -165,10 +178,22 @@ async function within(work: Promise<unknown> | null, ms: number): Promise<void> 
   if (timer) clearTimeout(timer);
 }
 
+const STOPPED_WHILE_STARTING = Symbol('stopped while starting');
+
 function abortError(): Error {
   const err = new Error('the sidecar was stopped while it started');
   err.name = 'AbortError';
+  Object.defineProperty(err, STOPPED_WHILE_STARTING, { value: true });
   return err;
+}
+
+/**
+ * Whether startSidecar rejected because `options.signal` stopped it: a clean stop. Any other
+ * error, also one that comes after the stop was asked for (a state directory that cannot be
+ * opened, say), is a failure.
+ */
+export function isStartAborted(err: unknown): boolean {
+  return err instanceof Error && (err as Error & { [STOPPED_WHILE_STARTING]?: boolean })[STOPPED_WHILE_STARTING] === true;
 }
 
 /**
@@ -185,6 +210,7 @@ function abortError(): Error {
  *     is not available yet (the groups are not registered): a call throws an error that says so.
  *  5. The registry is built from the groups that run and checked against the manifest. From here
  *     `ctx.invoke` works.
+ *     The groups' session exclusions (`excludeSession`) apply from here.
  *  6. The hardening limits are read and the frame log is opened.
  *  7. The listener binds the port, so a port in use fails startup early. Until step 11 every
  *     WebSocket upgrade and HTTP request is answered 503 `starting`: no request reaches a group
@@ -202,7 +228,7 @@ function abortError(): Error {
  * Close (it also undoes a failed start; a second call returns the same promise):
  *  1. Nothing new is taken: upgrades and requests get 503 `stopping`; the listener stops accepting.
  *  2. Every client gets `shutdown` and its socket is closed (bounded). Any socket still open then,
- *     one refused at the connection limit included, is cut.
+ *     one refused at the connection limit or refused its upgrade included, is cut.
  *  3. Requests still being handled finish (bounded).
  *  4. The runs stop: nothing new is posted, event streams close, pumps and sends still being
  *     prepared finish (bounded). A send not posted yet stays on disk and is posted at the next start.
@@ -221,7 +247,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
   const scrub = (text: string) => scrubSecrets(text, secrets);
   const startedAt = Date.now();
   const groups = options.groups ?? METHOD_GROUPS;
-  const hardening: Hardening & HttpAuthFailureHook = { ...defaultHardening, ...options.hardening };
+  const hardening: Hardening & HttpAuthFailureHook & ConnectAuthFailureHook = { ...defaultHardening, ...options.hardening };
   const probes: Probes = { ...defaultProbes, ...options.probes };
   let settings = options.settings;
   if (!settings) {
@@ -254,6 +280,23 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
   let frameLog: FrameLog | null = null;
   let startupChecks: Promise<void> | null = null;
   let closing: Promise<void> | null = null;
+  /**
+   * Sockets whose upgrade was refused: answered and ended, but a client that keeps its side open
+   * would hold them (and the listener's close) for good. Each is cut after REFUSED_UPGRADE_MS, and
+   * every one left is cut at close.
+   */
+  const refused = new Set<Duplex>();
+  const refuseUpgrade = (socket: Duplex, answer: string) => {
+    refused.add(socket);
+    const timer = setTimeout(() => socket.destroy(), REFUSED_UPGRADE_MS);
+    timer.unref();
+    socket.once('close', () => {
+      clearTimeout(timer);
+      refused.delete(socket);
+    });
+    socket.on('error', () => {});
+    socket.end(answer);
+  };
   const shutdown = (): Promise<void> => {
     closing ??= (async () => {
       phase = 'stopping';
@@ -273,6 +316,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
       await step('connections', async () => {
         await endpoint?.close('sidecar stopping', CLOSE_WAIT_MS);
         for (const ws of wss?.clients ?? []) ws.terminate();
+        for (const socket of refused) socket.destroy();
         wss?.close();
       });
       // 4. Runs
@@ -406,6 +450,10 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
       }
     }
     registry = built;
+    // The sessions the groups that run keep to themselves never reach the session list
+    for (const group of enabled) {
+      if (group.excludeSession) directory.excludeSessions((id) => group.excludeSession!(id));
+    }
 
     // 6. Limits and the frame log
     const limits = hardening.limits(ctx);
@@ -427,6 +475,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
       maxInFlight: limits.maxInFlight,
       admitConnect: (conn, request) => hardening.admitConnect(conn, request, ctx),
       admitRequest: (conn, frame) => hardening.admitRequest(conn, frame, ctx),
+      onConnectAuthFailure: (conn) => hardening.noteConnectAuthFailure?.({ remoteAddress: conn.remoteAddress, origin: conn.origin }, ctx),
     });
     endpoint = gateway;
 
@@ -496,13 +545,13 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
     wss = sockets;
     httpServer.on('upgrade', (req, socket, head) => {
       if (phase !== 'serving') {
-        socket.end(`HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${notServing()}`);
+        refuseUpgrade(socket, `HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${notServing()}`);
         return;
       }
       const refusal = hardening.admitSocket(req, ctx);
       if (refusal) {
         const status = refusal.httpStatus ?? 403;
-        socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Forbidden'}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${refusal.message.replace(/[\r\n]/g, ' ')}`);
+        refuseUpgrade(socket, `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Forbidden'}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${refusal.message.replace(/[\r\n]/g, ' ')}`);
         return;
       }
       sockets.handleUpgrade(req, socket, head, (ws) => gateway.handle(ws, req));

@@ -5,7 +5,7 @@
  */
 import { ConfigError } from './config.js';
 import { createLogger, redact } from './log.js';
-import { loadConfiguration, startSidecar, type RunningSidecar } from './server.js';
+import { isStartAborted, loadConfiguration, startSidecar, type RunningSidecar } from './server.js';
 
 async function main(): Promise<void> {
   let config;
@@ -60,7 +60,8 @@ async function main(): Promise<void> {
   try {
     sidecar = await startSidecar({ config, log, settings, signal: controller.signal });
   } catch (err) {
-    if (controller.signal.aborted) {
+    // Only the start's own stop is a clean exit: a failure after the signal is still a failure
+    if (controller.signal.aborted && isStartAborted(err)) {
       log.info('stopped while starting');
       process.exit(0);
     }

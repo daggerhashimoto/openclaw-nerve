@@ -83,6 +83,8 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const agentIdRef = useRef(activeAgentId);
   const enabledRef = useRef(enabled);
   const tokenRangeRef = useRef(tokenRange);
+  /** Counts usage reads, so a late "not available" can tell a newer read was made after it. */
+  const tokenRequestRef = useRef(0);
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
     const requestAgentId = activeAgentId;
@@ -110,6 +112,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
 
   const refreshTokens = useCallback(async (signal?: AbortSignal) => {
     const requestRange = tokenRangeRef.current;
+    const request = ++tokenRequestRef.current;
     // Days start and end on the operator's calendar, so the server needs the browser's zone.
     const params = new URLSearchParams({ range: requestRange });
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -120,7 +123,8 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       // A 501 "not available on this gateway" is kept too: the panel says so instead of loading forever.
       if (!signal?.aborted && (res.ok || res.status === 501)) {
         const data = (await res.json()) as TokenData;
-        if (!res.ok && !isGatewayUnsupportedResponse(res.status, data)) return;
+        // A "not available" answer counts only as the newest: an older one never covers a newer report
+        if (!res.ok && (!isGatewayUnsupportedResponse(res.status, data) || request !== tokenRequestRef.current)) return;
         // A slower answer for the range the operator just left must not replace this one's.
         if (tokenRangeRef.current === requestRange) setTokenData(data);
       }

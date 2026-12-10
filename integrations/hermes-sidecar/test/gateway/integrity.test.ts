@@ -181,7 +181,7 @@ describe('the idempotency key is reserved before anything waits', () => {
     ]);
     expect(a).toEqual({ status: 'fulfilled', value: { runId: 'cross', status: 'started' } });
     expect(b.status).toBe('rejected');
-    expect((b as PromiseRejectedResult).reason).toMatchObject({ code: 'INVALID_REQUEST', message: 'idempotencyKey was already used for another session' });
+    expect((b as PromiseRejectedResult).reason).toMatchObject({ code: 'INVALID_REQUEST', message: 'this message was first sent before this conversation was reset; send it again as a new message' });
     await c.waitForRunEnd('cross');
     expect(runPosts()).toHaveLength(1);
     expect(h.sidecar.ctx.state.send('cross')).toMatchObject({ sessionKey: MAIN, status: 'completed' });

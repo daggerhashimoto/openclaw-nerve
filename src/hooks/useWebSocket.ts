@@ -99,6 +99,8 @@ export function useWebSocket(): UseWebSocketReturn {
   const [methods, setMethods] = useState<ReadonlySet<string> | null>(null);
   // The same list for `rpc`, which must see it the moment the connect reply lands
   const methodsRef = useRef<ReadonlySet<string> | null>(null);
+  /** A connect reply arrived on this page, so the next one starts a new connection for the route answers. */
+  const connectReplySeenRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const reqIdRef = useRef(0);
   const pendingRef = useRef<Record<string, PendingReq>>({});
@@ -204,12 +206,7 @@ export function useWebSocket(): UseWebSocketReturn {
       if (!isReconnect) {
         setConnectError('');
       }
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-        // The closed socket's onclose is ignored below (a newer generation), so its route answers go here
-        forgetGatewayRouteAnswers();
-      }
+      if (wsRef.current) { wsRef.current.close(); wsRef.current = null; }
       rejectPending(new Error('Disconnected'));
       // Settle any in-flight previous connect before installing new callbacks.
       // Without this the previous promise leaks: the prior socket's onclose
@@ -302,8 +299,12 @@ export function useWebSocket(): UseWebSocketReturn {
               hasConnectedRef.current = true;
               setReconnectAttempt(0);
               setConnectError('');
-              // The limits and the method list are a snapshot of this connection: each connect replaces them
+              // The limits and the method list are a snapshot of this connection: each connect replaces them.
+              // So do the routes' "not available" answers, from the second connect reply on: the gateway may
+              // be another one now. Answers given before the first reply belong to the first connection.
               setAttachmentPolicy(readGatewayAttachmentPolicy(response.payload));
+              if (connectReplySeenRef.current) forgetGatewayRouteAnswers();
+              connectReplySeenRef.current = true;
               methodsRef.current = readGatewayMethods(response.payload);
               publishGatewayMethods(methodsRef.current);
               setMethods(methodsRef.current);
@@ -363,8 +364,6 @@ export function useWebSocket(): UseWebSocketReturn {
 
         clearConnectTimeout();
         rejectPending(new Error('WebSocket disconnected'));
-        // What the routes said belongs to this connection: the next one may be to a gateway that has them
-        forgetGatewayRouteAnswers();
 
         if (connectRejectRef.current) {
           // The connect never completed. A reconnect stays quiet, but a first connect

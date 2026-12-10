@@ -110,7 +110,7 @@ describe('useWebSocket with a partial method list', () => {
     expect(gatewayLacksNow('cron.list')).toBe(false);
   });
 
-  it('forgets what the routes said when the socket closes, so the next connection asks again', async () => {
+  it('keeps what the routes said through a drop, and forgets it when the next connection replies', async () => {
     const { ws } = await connectWith({ type: 'hello-ok', features: { methods: ['chat.send'] } });
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: false, code: 'gateway_unsupported', missing: 'x' })));
     try {
@@ -119,6 +119,13 @@ describe('useWebSocket with a partial method list', () => {
 
       act(() => ws.close());
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(true);
+
+      // The reconnect: a new socket, then its connect reply
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      const next = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      expect(next).not.toBe(ws);
+      act(() => handshake(next, { type: 'hello-ok', features: { methods: ['chat.send', 'cron.list'] } }));
 
       expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(false);
     } finally {
@@ -127,7 +134,19 @@ describe('useWebSocket with a partial method list', () => {
     }
   });
 
-  it('forgets what the routes said when connect() replaces an open socket', async () => {
+  it('keeps answers given before the first connect reply, as the first connection\'s', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: false, code: 'gateway_unsupported', missing: 'x' })));
+    try {
+      await fetchGatewayRoute('/api/tokens');
+      await connectWith({ type: 'hello-ok', features: { methods: ['chat.send'] } });
+      expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      forgetGatewayRouteAnswers();
+    }
+  });
+
+  it('forgets what the routes said when connect() replaces an open socket and the new one replies', async () => {
     const { hook } = await connectWith({ type: 'hello-ok', features: { methods: ['chat.send'] } });
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: false, code: 'gateway_unsupported', missing: 'x' })));
     try {
@@ -136,6 +155,8 @@ describe('useWebSocket with a partial method list', () => {
 
       act(() => { void hook.result.current.connect('ws://localhost:18790', 'token').catch(() => {}); });
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      const next = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      act(() => handshake(next, { type: 'hello-ok', features: { methods: ['chat.send'] } }));
 
       expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(false);
     } finally {

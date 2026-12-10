@@ -13,7 +13,7 @@
  * It also keeps what Nerve's own routes answered with "not available on this gateway" (a typed
  * body with `code: 'gateway_unsupported'`): some of that only the server knows (no OpenClaw config,
  * transcripts or CLI on its host, a workspace that is not there). Read through `fetchGatewayRoute`,
- * such a route is asked once per connection: until the socket closes, asking again answers from
+ * such a route is asked once per connection: until the next connect reply, asking again answers from
  * memory with no request. The answer is recognised by its code, whatever the status: reads get it
  * with 200 and actions with 501 (see `isGatewayUnsupported` and `server/lib/gateway-support.ts`).
  */
@@ -65,11 +65,14 @@ const unsupportedRoutes = new Map<string, { status: number; body: unknown }>();
 const latestRequest = new Map<string, number>();
 /**
  * Which connection the answers belong to: it moves on every reset, so an answer to a request made
- * before the socket closed is never kept for the next connection.
+ * on an earlier connection is never kept for the next one.
  */
 let routeEpoch = 0;
 
-/** Forget every remembered route answer: the socket closed, and the next connection asks again. */
+/**
+ * Forget every remembered route answer: a new connection began (a connect reply after an earlier
+ * one, or the page let go of its socket), and it may be to a gateway that has what the last lacked.
+ */
 export function forgetGatewayRouteAnswers(): void {
   routeEpoch += 1;
   unsupportedRoutes.clear();
@@ -109,7 +112,7 @@ export function workspaceFilesRouteKey(agentId: string): string {
 /**
  * `fetch` for a request to a Nerve route that can answer "not available on this gateway". The
  * first such answer (a typed body, 200 for a read, 501 for an action) is remembered under `key`
- * (the path by default) until the socket closes; asking again meanwhile gets the same answer, with
+ * (the path by default) until the next connect reply; asking again meanwhile gets the same answer, with
  * the same status, back at once and without a request. Any other answer passes through untouched,
  * so on a gateway that offers the route this is plain `fetch`.
  */
@@ -126,7 +129,7 @@ export async function fetchGatewayRoute(url: string, init?: RequestInit, key = r
   const epoch = routeEpoch;
   const res = init === undefined ? await fetch(url) : await fetch(url, init);
   // Only the newest request for a key, made on this connection, speaks for it: a late answer to an
-  // older one, or to one made before the socket closed, changes nothing
+  // older one, or to one made on an earlier connection, changes nothing
   const current = () => latestRequest.get(key) === request && routeEpoch === epoch;
   const json = typeof res.clone === 'function' && res.headers?.get?.('content-type')?.includes('json');
   if (json && current()) {
@@ -137,6 +140,11 @@ export async function fetchGatewayRoute(url: string, init?: RequestInit, key = r
     }
   }
   return res;
+}
+
+/** The current connection's number, for code outside React (capture it before a request, compare after). */
+export function gatewayRouteEpochNow(): number {
+  return routeEpoch;
 }
 
 /** Changes on every new connection (every reset of the route answers); for state learned per connection. */

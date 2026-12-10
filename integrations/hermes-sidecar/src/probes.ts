@@ -297,11 +297,12 @@ async function check(ctx: SidecarContext, state: ProbeState, reported: string | 
 }
 
 /**
- * Run a check unless one is going; never rejects. With `always`, every answered read checks the
+ * Run a check unless one is going; never rejects. `serverVersion` is the server's version a
+ * `/health` request saw when it asked for this read. With `always`, every answered read checks the
  * routes again (a route can change behind the same version); otherwise only a Hermes that came
  * back, or that reports another version (none included), is checked again.
  */
-function runCheck(ctx: SidecarContext, state: ProbeState, read: () => Promise<{ reachable: boolean; version: string | null }>): Promise<void> {
+function runCheck(ctx: SidecarContext, state: ProbeState, read: () => Promise<{ reachable: boolean; version: string | null }>, serverVersion?: string | null): Promise<void> {
   if (state.running) return state.running;
   state.running = (async () => {
     const before = { reachable: state.reachable, version: state.compat.version?.reported ?? null, checked: state.compat.checkedAt !== null };
@@ -309,6 +310,9 @@ function runCheck(ctx: SidecarContext, state: ProbeState, read: () => Promise<{ 
     const now = await read();
     state.reachable = now.reachable;
     if (!now.reachable) return;
+    // The server's version this read was made under is accounted for, once the read got an answer
+    // (a read that failed leaves it to prompt another)
+    if (serverVersion !== undefined) state.promptedBy = serverVersion;
     const version = now.version === null ? null : now.version.slice(0, 64);
     const changed = !before.checked || before.reachable === false || version !== before.version;
     if (changed || ctx.settings.get(probesSettings).routes === 'always') await check(ctx, state, version);
@@ -388,11 +392,11 @@ export const probes: Probes = {
     const { version, routes } = state.compat;
     const due = intervalMs > 0 && Date.now() - state.lastReadAt >= intervalMs;
     const observed = seen === null ? null : seen.slice(0, 64);
-    // A server version that differs from the last check prompts one read; the same one again does not
+    // A server version that differs from the last check prompts one read; the same one again, once
+    // a read answered under it, does not
     const differs = observed !== null && observed !== (version?.reported ?? null) && observed !== state.promptedBy;
-    if (differs) state.promptedBy = observed;
     if (state.compat.checkedAt === null || due || differs) {
-      void runCheck(ctx, state, () => readHealth(ctx, timeoutMs));
+      void runCheck(ctx, state, () => readHealth(ctx, timeoutMs), observed);
     }
     if (state.compat.checkedAt === null) return {};
     if (version?.verdict === 'tested' && routes.at === null) return {};

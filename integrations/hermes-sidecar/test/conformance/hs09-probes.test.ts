@@ -450,7 +450,8 @@ describe('a /health request with no client connected', () => {
   });
 
   it('does not read Hermes on every request for a server version it already read for', async () => {
-    h = await startHarness({ env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '1500' } });
+    // No route probes: a check ends at once, so a running check cannot hide a read the next request makes
+    h = await startHarness({ env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '1500', HERMES_SIDECAR_PROBES_ROUTES: 'off' } });
     await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'tested', 'the startup check');
     // Hermes stops reporting a version; past the interval (and the server's own 2 s cache), a request finds it
     fakeHealth(h.fake).raw = { status: 200, body: JSON.stringify({ status: 'ok', platform: 'hermes-agent' }), contentType: 'application/json' };
@@ -466,5 +467,22 @@ describe('a /health request with no client connected', () => {
       await sleep(20);
     }
     expect(healthReads(h.fake) - reads).toBe(0);
+  });
+
+  it('reads again for a server version whose read failed', async () => {
+    // No polling and no interval reads: only the server's version can prompt a read
+    h = await startHarness({ env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '0', HERMES_SIDECAR_PROBES_ROUTES: 'off', HERMES_SIDECAR_PROBES_TIMEOUT_MS: '100' } });
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'tested', 'the startup check');
+    fakeHealth(h.fake).version = '1.7.0';
+    await sleep(2_050); // past the server's own 2 s cache of /health
+    // The server's read and the probes' read are both slow: the server's (3 s deadline) answers, the probes' (100 ms) does not
+    h.fake.delayNext('GET', '/health', 300, { times: 2 });
+    await get(h.sidecar.port, '/health');
+    expect(h.sidecar.ctx.hermesVersion()).toBe('1.7.0');
+    await sleep(400);
+    expect(compatibility(h.sidecar.ctx)!.version?.reported).toBe('1.0.0');
+    // The next request (inside the server's cache) reads again, and this time it answers
+    await get(h.sidecar.port, '/health');
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.reported === '1.7.0', 'the retried read');
   });
 });

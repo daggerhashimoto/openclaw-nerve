@@ -164,6 +164,12 @@ function hs01Payloads(frames: readonly LoggedFrame[]): { failures: string[]; che
 }
 
 /**
+ * The server scenarios that made their calls in this run (a run of some tests only makes fewer):
+ * each creates one session and sends to it, so the frame log must hold that many of both.
+ */
+let serverScenarios = 0;
+
+/**
  * Every frame of the run against the schema, once the sidecar has closed its frame log: the
  * server's calls (Kanban, subagents) included, which the browser's checks do not see.
  */
@@ -174,9 +180,9 @@ function checkFrameLog(file: string): void {
   if (failures.length > 0) throw new Error(`frames off the schema: ${JSON.stringify(failures.slice(0, 3))}`);
   const hs01 = hs01Payloads(frames);
   if (hs01.failures.length > 0) throw new Error(`HS-01 payloads off the schema: ${JSON.stringify(hs01.failures.slice(0, 3))}`);
-  // The server's calls are in the log: a Kanban run and a subagent each create a session and send to it
+  // The server's calls are in the log: each server scenario that ran created a session and sent to it
   for (const kind of ['sessions.create SessionsCreateResult', 'sessions.send SessionsSendParams']) {
-    if ((hs01.checked[kind] ?? 0) < 2) throw new Error(`the frame log holds too few ${kind} payloads: ${JSON.stringify(hs01.checked)}`);
+    if ((hs01.checked[kind] ?? 0) < serverScenarios) throw new Error(`the frame log holds too few ${kind} payloads: ${JSON.stringify(hs01.checked)}`);
   }
 }
 
@@ -413,6 +419,7 @@ describe('reset, compaction and rotation: what Nerve holds never doubles, and a 
 describe('the server: Kanban runs and subagent launches over Nerve\'s gateway RPC client', () => {
   it('launches a Kanban run (launchKanbanFallbackSubagentViaRpc) and sees it finish as server/routes/kanban.ts does', async () => {
     fake.store.scripts.push([{ delay: 50 }, { complete: 'Task done. [kanban:none]' }]);
+    serverScenarios += 1;
     const launch = await launchKanbanFallbackSubagentViaRpc({
       label: `kb-fix-login-fix-login-v1-${Date.now()}`,
       task: 'Fix the login.',
@@ -440,6 +447,7 @@ describe('the server: Kanban runs and subagent launches over Nerve\'s gateway RP
 
   it('spawns a subagent (spawnSubagent): it runs, its result goes to the parent, and the child is deleted', async () => {
     fake.store.scripts.push([{ delay: 30 }, { complete: 'Child result: 7 files.' }]);
+    serverScenarios += 1;
     const result = await spawnSubagent({ parentSessionKey: MAIN, task: 'Count the files.', label: 'Counter', cleanup: 'delete' });
     expect(result.mode).toBe('direct');
     const childId = sidecar.ctx.state.session(result.sessionKey)?.sessionId;

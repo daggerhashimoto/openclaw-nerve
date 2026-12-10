@@ -7,6 +7,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import type { LogLevel } from './log.js';
+import { isLoopbackAddress } from './protocol/peers.js';
 
 export interface SidecarConfig {
   /** Base URL of the Hermes API server (a `/p/<profile>` prefix is kept). */
@@ -52,10 +53,14 @@ const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const LOG_LEVELS = new Set<LogLevel>(['debug', 'info', 'warn', 'error']);
 const TRUE_VALUES = new Set(['1', 'true', 'yes', 'on']);
 
-/** Whether a host name or address is the local machine only. */
+/**
+ * Whether a bind host is the local machine only: `localhost`, or an address in 127.0.0.0/8 or ::1
+ * (written any valid way, IPv4-mapped included). Any other name could resolve anywhere, so it is
+ * not taken for loopback.
+ */
 export function isLoopbackHost(host: string): boolean {
   const bare = host.replace(/^\[/, '').replace(/\]$/, '').toLowerCase();
-  return bare === 'localhost' || bare === '::1' || /^127(\.\d{1,3}){3}$/.test(bare);
+  return bare === 'localhost' || isLoopbackAddress(bare);
 }
 
 function flag(value: string | undefined): boolean {
@@ -115,7 +120,7 @@ export function parseConfig(
   // An IPv6 address may come in brackets ([::1]); listen() takes it bare, the URL adds them back
   const host = (text('HERMES_SIDECAR_HOST') || DEFAULTS.host).replace(/^\[(.*)\]$/, '$1');
   if (!isLoopbackHost(host) && !flag(env.HERMES_SIDECAR_ALLOW_NON_LOOPBACK)) {
-    problems.push('HERMES_SIDECAR_HOST is not a loopback address; the sidecar fronts a key that can run shell commands, so set HERMES_SIDECAR_ALLOW_NON_LOOPBACK=1 to bind it anyway');
+    problems.push('HERMES_SIDECAR_HOST is not a loopback address; the sidecar fronts a key that can run shell commands, so set HERMES_SIDECAR_ALLOW_NON_LOOPBACK=1 to bind it anyway (and list the peers that may connect in HERMES_SIDECAR_ALLOWED_PEERS: only loopback peers are let in otherwise)');
   }
 
   let port: number = DEFAULTS.port;

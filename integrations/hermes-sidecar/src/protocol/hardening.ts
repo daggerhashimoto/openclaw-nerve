@@ -1,28 +1,48 @@
 /**
- * Protocol hardening: seam for HS-10 (security hardening).
+ * Protocol hardening (HS-10): who may reach the sidecar, with which credentials, and how much.
  *
- * The endpoint and the HTTP server ask these hooks at each door. Today every hook admits, and the
- * limits are the core's defaults. HS-10 fills this file (with `protocol/device.ts`,
- * `protocol/scopes.ts` and, for redaction, `log.ts`):
+ * The endpoint and the HTTP server ask these hooks at each door:
  *
- * - `settings`: its environment settings (allowed devices, origins, peers, limits), declared with
- *   `defineSettings` and read with `ctx.settings.get(hardening.settings)`;
- * - `admitSocket`: before a WebSocket upgrade, by the HTTP request (origin, peer address);
- * - `admitConnect`: after `connect` parsed and its token matched, before hello-ok (the device block
- *   is on `conn.device`; `verifyDeviceBlock` in device.ts fills it);
- * - `admitRequest`: before each request is dispatched (rate limits);
- * - `admitHttp`: before `GET /health` and `POST /tools/invoke`;
- * - `limits`: the connection policy (payload and buffer sizes) and endpoint caps.
+ * - `admitSocket`, before a WebSocket upgrade: the peer and origin rules (peers.ts), the connection
+ *   cap, and failed-handshake lockout per client key (throttle.ts). Every admitted socket is counted
+ *   as a failed handshake when it closes, unless its connect got through.
+ * - `admitConnect`, after the token matched: the role, the device block (device.ts) and the optional
+ *   device allow-list. The result is recorded on `conn.device`.
+ * - `admitRequest`, before each request: the request rate of the connection, and the scope of a
+ *   method OpenClaw decides per call (scopes.ts `requiredScope`).
+ * - `admitHttp`, before `GET /health` and `POST /tools/invoke`: the same peer, origin and lockout
+ *   rules, a request rate per client key, and the declared body size.
+ * - `limits`: frame size, connections and requests in flight.
  *
- * A hook refuses by returning a `Refusal`. The endpoint answers the request with its error and,
- * where the socket cannot go on (upgrade, connect), closes it.
+ * A refusal says what kind of thing was refused (`not allowed`, `device signature invalid`, ...) and
+ * never which part of a credential was wrong; the log says why. Nothing here starts a timer; what it
+ * counts is bounded, and lives with the sidecar's context.
+ *
+ * The rules, their settings and what they do not cover are in docs/hs-10.md.
  */
 import type { IncomingMessage } from 'node:http';
+import { implementedMethods, methodScope } from '../manifest.js';
 import type { SidecarContext } from '../methods/context.js';
-import { defineSettings, type SettingsSpec } from '../settings.js';
+import { defineSettings, parseSettings, type SettingsSpec } from '../settings.js';
 import type { Connection } from './connection.js';
-import type { ErrorCode, RequestFrame } from './frames.js';
+import { verifyDeviceBlock } from './device.js';
+import { ErrorCodes, type ErrorCode, type RequestFrame } from './frames.js';
 import type { ConnectRequest, ConnectionPolicy } from './handshake.js';
+import {
+  cidrContains,
+  hasForwardingHeaders,
+  hostHeaderName,
+  isBrowserRequest,
+  isLiteralOrLoopbackHost,
+  isLoopbackAddress,
+  isLoopbackHostname,
+  parseCidr,
+  parseOrigin,
+  peerBucket,
+  type Cidr,
+} from './peers.js';
+import { requiredScope, scopeAllows } from './scopes.js';
+import { AuthThrottle, KeyedBuckets, TokenBucket, type Attempt } from './throttle.js';
 
 export interface Refusal {
   code: ErrorCode;
@@ -47,13 +67,327 @@ export interface Hardening {
   limits(ctx: SidecarContext): EndpointLimits;
 }
 
-export const hardeningSettings = defineSettings('hardening', () => ({}));
+const KIB = 1024;
+const MIB = 1024 * KIB;
+
+/** Methods this sidecar implements (a disabled group's included): the ones `admitRequest` checks the dynamic scope of. */
+const IMPLEMENTED: ReadonlySet<string> = new Set(implementedMethods());
+
+/** Failed handshakes are counted over this window (OpenClaw's auth rate limiter uses 60 s too). */
+export const AUTH_WINDOW_MS = 60_000;
+/** Handshakes one client key may have open at once. */
+export const MAX_PENDING_PER_KEY = 16;
+/** Client keys tracked for lockouts and HTTP rates. */
+export const MAX_TRACKED_KEYS = 4_096;
+/** `/health` and `/tools/invoke`, per client key: a burst, then a steady rate per second. */
+export const HTTP_BURST = 60;
+export const HTTP_PER_SECOND = 10;
+/** The largest `/tools/invoke` body (tools/invoke.ts reads no more than this either). */
+export const MAX_HTTP_BODY_BYTES = 256 * KIB;
+
+export interface HardeningSettings {
+  /** Device ids (lower-case hex); when any are set, only these devices connect. */
+  allowedDevices: string[];
+  /** Peers besides loopback that may connect, as address blocks. */
+  allowedPeers: Cidr[];
+  /** Origins a browser may connect from, besides a loopback page; when set, every Origin must be one. */
+  allowedOrigins: string[];
+  maxConnections: number;
+  maxFrameBytes: number;
+  maxInFlight: number;
+  requestBurst: number;
+  requestRate: number;
+  authMaxFailures: number;
+  authLockoutMs: number;
+}
+
+export const hardeningSettings = defineSettings('hardening', (read): HardeningSettings => {
+  const allowedDevices = read.list('HERMES_SIDECAR_ALLOWED_DEVICES', {
+    maxItems: 64,
+    pattern: /^[0-9a-fA-F]{64}$/,
+    patternHint: 'must hold device ids of 64 hex characters (the deviceId in Nerve\'s device-identity.json)',
+  }).map((id) => id.toLowerCase());
+  const allowedPeers: Cidr[] = [];
+  for (const text of read.list('HERMES_SIDECAR_ALLOWED_PEERS', { maxItems: 64 })) {
+    const block = parseCidr(text);
+    if (!block) {
+      read.problem('HERMES_SIDECAR_ALLOWED_PEERS must hold IP addresses or CIDR blocks (10.0.0.5, 100.64.0.0/10, fd00::/8)');
+      allowedPeers.length = 0;
+      break;
+    }
+    allowedPeers.push(block);
+  }
+  const allowedOrigins: string[] = [];
+  for (const text of read.list('HERMES_SIDECAR_ALLOWED_ORIGINS', { maxItems: 64 })) {
+    const origin = parseOrigin(text);
+    if (!origin) {
+      read.problem('HERMES_SIDECAR_ALLOWED_ORIGINS must hold http(s) origins: scheme, host and port, no path (https://nerve.example)');
+      allowedOrigins.length = 0;
+      break;
+    }
+    allowedOrigins.push(origin.origin);
+  }
+  return {
+    allowedDevices,
+    allowedPeers,
+    allowedOrigins,
+    maxConnections: read.integer('HERMES_SIDECAR_MAX_CONNECTIONS', { default: 64, min: 1, max: 1_024 }),
+    maxFrameBytes: read.integer('HERMES_SIDECAR_MAX_FRAME_BYTES', { default: 8 * MIB, min: 64 * KIB, max: 64 * MIB }),
+    maxInFlight: read.integer('HERMES_SIDECAR_MAX_IN_FLIGHT', { default: 64, min: 1, max: 1_024 }),
+    requestBurst: read.integer('HERMES_SIDECAR_REQUEST_BURST', { default: 200, min: 1, max: 100_000 }),
+    requestRate: read.integer('HERMES_SIDECAR_REQUEST_RATE', { default: 50, min: 1, max: 10_000 }),
+    authMaxFailures: read.integer('HERMES_SIDECAR_AUTH_MAX_FAILURES', { default: 10, min: 1, max: 10_000 }),
+    authLockoutMs: read.integer('HERMES_SIDECAR_AUTH_LOCKOUT_MS', { default: 300_000, min: 1_000, max: 86_400_000 }),
+  };
+});
+
+/** What the hardening keeps for one running sidecar. */
+interface Guard {
+  settings: HardeningSettings;
+  devices: ReadonlySet<string>;
+  origins: ReadonlySet<string>;
+  /** Host names of the allowed origins: a Host header naming one is not DNS rebinding. */
+  originHosts: ReadonlySet<string>;
+  throttle: AuthThrottle;
+  http: KeyedBuckets;
+  /** Devices already named in the log, so a reconnecting device is not logged every time. */
+  devicesLogged: Set<string>;
+  /** When each kind of refusal was last logged. */
+  lastWarned: Map<string, number>;
+}
+
+const guards = new WeakMap<SidecarContext, Guard>();
+
+function readSettings(ctx: SidecarContext): HardeningSettings {
+  try {
+    return ctx.settings.get(hardeningSettings);
+  } catch {
+    // Tests that replace the hardening's settings spec still get the defaults
+    return parseSettings([hardeningSettings], {}).store.get(hardeningSettings);
+  }
+}
+
+function guardFor(ctx: SidecarContext): Guard {
+  let guard = guards.get(ctx);
+  if (!guard) {
+    const settings = readSettings(ctx);
+    guard = {
+      settings,
+      devices: new Set(settings.allowedDevices),
+      origins: new Set(settings.allowedOrigins),
+      originHosts: new Set(settings.allowedOrigins.map((origin) => parseOrigin(origin)?.hostname).filter((h): h is string => Boolean(h))),
+      throttle: new AuthThrottle({
+        maxFailures: settings.authMaxFailures,
+        windowMs: AUTH_WINDOW_MS,
+        lockoutMs: settings.authLockoutMs,
+        maxPendingPerKey: MAX_PENDING_PER_KEY,
+        maxKeys: MAX_TRACKED_KEYS,
+      }),
+      http: new KeyedBuckets(HTTP_BURST, HTTP_PER_SECOND, MAX_TRACKED_KEYS),
+      devicesLogged: new Set(),
+      lastWarned: new Map(),
+    };
+    guards.set(ctx, guard);
+  }
+  return guard;
+}
+
+/** Log a refusal of one kind at most every 10 s, so a flood does not flood the log too. */
+function warnSometimes(ctx: SidecarContext, guard: Guard, kind: string, message: string, fields: Record<string, unknown>): void {
+  const now = Date.now();
+  if (now - (guard.lastWarned.get(kind) ?? 0) < 10_000) return;
+  guard.lastWarned.set(kind, now);
+  ctx.log.warn(message, fields);
+}
+
+function headerOrigin(req: IncomingMessage): string | null {
+  const value = req.headers.origin;
+  // Cut the way the endpoint cuts it for `conn.origin`, so both doors count the same key
+  return typeof value === 'string' ? value.slice(0, 256) : null;
+}
+
+/** What failures and rates are counted under: the peer, and the Origin when one was sent. */
+export function clientKey(remoteAddress: string | null | undefined, origin: string | null): string {
+  const peer = peerBucket(remoteAddress);
+  return origin === null ? peer : `${peer} ${origin.toLowerCase()}`;
+}
+
+const NOT_ALLOWED: Refusal = { code: ErrorCodes.FORBIDDEN, message: 'not allowed', httpStatus: 403 };
+const ORIGIN_NOT_ALLOWED: Refusal = { code: ErrorCodes.FORBIDDEN, message: 'origin not allowed', httpStatus: 403 };
+
+/**
+ * The peer rule: loopback, or an address in HERMES_SIDECAR_ALLOWED_PEERS. A request that came
+ * through a reverse proxy (forwarding headers) is not loopback: its proxy's address must be listed.
+ */
+function peerAllowed(req: IncomingMessage, guard: Guard): boolean {
+  const address = req.socket.remoteAddress;
+  const listed = guard.settings.allowedPeers.some((block) => cidrContains(block, address));
+  if (hasForwardingHeaders(req)) return listed;
+  return isLoopbackAddress(address) || listed;
+}
+
+/**
+ * The origin rule.
+ *
+ * - No Origin: not a browser page (a CLI, a script), unless fetch metadata says it is one.
+ * - A browser (fetch metadata): its page must be a loopback page reached from loopback, or listed.
+ * - Not a browser but an Origin: Nerve's server sends the page's origin on its own connections and
+ *   proxied ones. Accepted, unless HERMES_SIDECAR_ALLOWED_ORIGINS is set, which makes every Origin
+ *   count, browser or not (it also covers browsers too old to send fetch metadata).
+ * - DNS rebinding: a browser, or any request whose Origin names the Host it was sent to, must have
+ *   sent an IP address or a loopback name as its Host (or an allowed origin's host).
+ */
+function originRefusal(req: IncomingMessage, guard: Guard): Refusal | null {
+  const raw = headerOrigin(req);
+  const browser = isBrowserRequest(req);
+  const parsed = raw === null ? null : parseOrigin(raw);
+  const host = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+  const sameHost = parsed !== null && host !== undefined && parsed.host === host.trim().toLowerCase();
+  if ((browser || sameHost) && !isLiteralOrLoopbackHost(host)) {
+    const name = hostHeaderName(host);
+    if (!name || !guard.originHosts.has(name)) return ORIGIN_NOT_ALLOWED;
+  }
+  if (raw === null) return null;
+  const localPage = parsed !== null && isLoopbackHostname(parsed.hostname) && isLoopbackAddress(req.socket.remoteAddress) && !hasForwardingHeaders(req);
+  const listed = parsed !== null && guard.origins.has(parsed.origin);
+  if (guard.origins.size > 0 || browser) return localPage || listed ? null : ORIGIN_NOT_ALLOWED;
+  return null;
+}
+
+function retryText(ms: number): string {
+  return `${Math.max(1, Math.ceil(ms / 1_000))} s`;
+}
 
 export const hardening: Hardening = {
   settings: hardeningSettings,
-  admitSocket: () => null,
-  admitConnect: () => null,
-  admitRequest: () => null,
-  admitHttp: () => null,
-  limits: () => ({}),
+
+  admitSocket(req, ctx) {
+    const guard = guardFor(ctx);
+    const peer = req.socket.remoteAddress ?? 'unknown';
+    if (!peerAllowed(req, guard)) {
+      warnSometimes(ctx, guard, 'peer', 'connection refused: peer not allowed; list it in HERMES_SIDECAR_ALLOWED_PEERS to let it in', { peer, forwarded: hasForwardingHeaders(req) });
+      return NOT_ALLOWED;
+    }
+    const refused = originRefusal(req, guard);
+    if (refused) {
+      warnSometimes(ctx, guard, 'origin', 'connection refused: origin not allowed', { peer, origin: headerOrigin(req), browser: isBrowserRequest(req) });
+      return refused;
+    }
+    if (ctx.hub.size >= guard.settings.maxConnections) {
+      warnSometimes(ctx, guard, 'connections', 'connection refused: too many connections', { limit: guard.settings.maxConnections });
+      return { code: ErrorCodes.UNAVAILABLE, message: 'too many connections', httpStatus: 503 };
+    }
+    const key = clientKey(req.socket.remoteAddress, headerOrigin(req));
+    const admitted = guard.throttle.begin(key);
+    if (!admitted.ok) {
+      if (admitted.reason === 'locked') {
+        warnSometimes(ctx, guard, 'locked', 'connection refused: too many failed connects from this client', { client: key, retryAfter: retryText(admitted.retryAfterMs) });
+        return { code: ErrorCodes.UNAVAILABLE, message: `too many failed attempts; try again in ${retryText(admitted.retryAfterMs)}`, httpStatus: 429 };
+      }
+      warnSometimes(ctx, guard, admitted.reason, 'connection refused: too many unfinished handshakes', { client: key });
+      return { code: ErrorCodes.UNAVAILABLE, message: 'too many connections being opened; try again shortly', httpStatus: admitted.reason === 'busy' ? 503 : 429 };
+    }
+    const attempt: Attempt = admitted.attempt;
+    req.socket.once('close', () => {
+      const outcome = guard.throttle.settle(attempt);
+      if (outcome.lockedForMs !== null) {
+        ctx.log.warn('too many failed connects; client locked out', { client: key, for: retryText(outcome.lockedForMs) });
+      }
+    });
+    return null;
+  },
+
+  admitConnect(conn, request, ctx) {
+    const guard = guardFor(ctx);
+    if (request.role !== 'operator') {
+      ctx.log.warn('connect refused: role not supported', { conn: conn.id, role: request.role });
+      return { code: ErrorCodes.FORBIDDEN, message: 'role not supported' };
+    }
+    const verdict = verifyDeviceBlock({
+      verdict: request.device,
+      challengeNonce: conn.nonce,
+      clientId: request.clientId,
+      clientMode: request.clientMode,
+      role: request.role,
+      scopes: request.scopes,
+      token: request.token,
+    });
+    conn.device = verdict;
+    if (verdict.status === 'rejected') {
+      ctx.log.warn('connect refused: device block did not verify', {
+        conn: conn.id,
+        client: request.clientId,
+        reason: verdict.reason,
+        ...(verdict.device ? { device: verdict.device.id.slice(0, 64) } : {}),
+      });
+      return { code: ErrorCodes.INVALID_REQUEST, message: 'device signature invalid' };
+    }
+    if (guard.devices.size > 0) {
+      if (verdict.status !== 'verified') {
+        ctx.log.warn('connect refused: the device allow-list is on and the client sent no device block', { conn: conn.id, client: request.clientId });
+        return { code: ErrorCodes.FORBIDDEN, message: 'device identity required' };
+      }
+      if (!guard.devices.has(verdict.device.id)) {
+        ctx.log.warn('connect refused: device not in HERMES_SIDECAR_ALLOWED_DEVICES', { conn: conn.id, client: request.clientId, device: verdict.device.id });
+        return { code: ErrorCodes.FORBIDDEN, message: 'device not allowed' };
+      }
+    } else if (verdict.status === 'verified' && !guard.devicesLogged.has(verdict.device.id) && guard.devicesLogged.size < 64) {
+      guard.devicesLogged.add(verdict.device.id);
+      ctx.log.info('client device verified; to let only known devices connect, list them in HERMES_SIDECAR_ALLOWED_DEVICES', { device: verdict.device.id });
+    }
+    guard.throttle.succeed(clientKey(conn.remoteAddress, conn.origin));
+    return null;
+  },
+
+  admitRequest(conn, frame, ctx) {
+    const guard = guardFor(ctx);
+    const own = conn.data('hardening', () => ({ requests: new TokenBucket(guard.settings.requestBurst, guard.settings.requestRate) }));
+    if (!own.requests.take()) {
+      warnSometimes(ctx, guard, 'rate', 'request refused: rate limit', { conn: conn.id, method: frame.method });
+      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly' };
+    }
+    const scope = methodScope(frame.method);
+    // Only for a method this sidecar implements, so an unadvertised one still answers `unknown method`
+    if (scope === 'dynamic' && IMPLEMENTED.has(frame.method)) {
+      const needed = requiredScope(frame.method, frame.params, scope);
+      if (!scopeAllows(conn.scopes, needed)) return { code: ErrorCodes.FORBIDDEN, message: `missing scope: ${needed}` };
+    }
+    return null;
+  },
+
+  admitHttp(req, ctx) {
+    const guard = guardFor(ctx);
+    const peer = req.socket.remoteAddress ?? 'unknown';
+    if (!peerAllowed(req, guard)) {
+      warnSometimes(ctx, guard, 'peer', 'HTTP request refused: peer not allowed; list it in HERMES_SIDECAR_ALLOWED_PEERS to let it in', { peer, forwarded: hasForwardingHeaders(req) });
+      return NOT_ALLOWED;
+    }
+    const refused = originRefusal(req, guard);
+    if (refused) {
+      warnSometimes(ctx, guard, 'origin', 'HTTP request refused: origin not allowed', { peer, origin: headerOrigin(req), browser: isBrowserRequest(req) });
+      return refused;
+    }
+    const key = clientKey(req.socket.remoteAddress, headerOrigin(req));
+    const locked = guard.throttle.lockedFor(key);
+    if (locked > 0) return { code: ErrorCodes.UNAVAILABLE, message: `too many failed attempts; try again in ${retryText(locked)}`, httpStatus: 429 };
+    if (!guard.http.take(key)) {
+      warnSometimes(ctx, guard, 'http-rate', 'HTTP request refused: rate limit', { client: key });
+      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', httpStatus: 429 };
+    }
+    const declared = Number(req.headers['content-length'] ?? 0);
+    if (!Number.isFinite(declared) || declared > MAX_HTTP_BODY_BYTES) {
+      return { code: ErrorCodes.INVALID_REQUEST, message: 'request body too large', httpStatus: 413 };
+    }
+    return null;
+  },
+
+  limits(ctx) {
+    const { settings } = guardFor(ctx);
+    return {
+      policy: { maxPayload: settings.maxFrameBytes },
+      maxConnections: settings.maxConnections,
+      maxInFlight: settings.maxInFlight,
+    };
+  },
 };
+

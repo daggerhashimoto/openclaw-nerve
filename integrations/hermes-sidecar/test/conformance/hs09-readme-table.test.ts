@@ -198,10 +198,9 @@ const CASES: Record<string, () => Promise<void>> = {
     await expect(c.request('chat.send', { sessionKey: MAIN, message: 'later', idempotencyKey: 'f1' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(h!.sidecar.ctx.state.send('f1')).toBeNull();
     await h!.fake.up();
-    // Every write that would hold it fails (the reservation's own write, and the one before the POST).
-    // It fails; the code it fails with is a defect of its own (below)
+    // Every write that would hold it fails (the reservation's own write, and the one before the POST)
     writes.failNext({ times: 10, match: (data) => data.includes('"f2"') });
-    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'unwritable', idempotencyKey: 'f2' })).rejects.toBeInstanceOf(RpcError);
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'unwritable', idempotencyKey: 'f2' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(h!.sidecar.ctx.state.send('f2')).toBeNull();
     expect(runPosts().filter((r) => r.headers['idempotency-key'] === 'f2')).toHaveLength(0);
     writes.clear();
@@ -295,17 +294,15 @@ describe('the error a send gets when the state cannot be written', () => {
     await c.request('chat.abort', { sessionKey: MAIN });
   });
 
-  // DEFECT (foundation, src/core/runManager.ts `post`): when the state write before the POST of
-  // a send to an idle session fails, the write's own error is thrown as it is, so the endpoint
-  // answers `INTERNAL: internal error` (and logs "method failed"), where a queued send that
-  // cannot be written gets `UNAVAILABLE` "the message could not be saved; try again", retryable.
-  // Nerve shows the first as a hard failure. Expected to fail until `post` maps a failed write to
-  // the same retryable error.
-  it.fails('is UNAVAILABLE, retryable, for a send to an idle session too [defect: INTERNAL]', async () => {
+  it('is UNAVAILABLE, retryable, for a send to an idle session too, and keeps nothing', async () => {
     const writes = new TestStateWriter();
     const c = await setup({ sidecar: { stateWriter: writes.write } });
     writes.failNext({ times: 10, match: (data) => data.includes('"g2"') });
     await expect(c.request('chat.send', { sessionKey: MAIN, message: 'idle', idempotencyKey: 'g2' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(h!.sidecar.ctx.state.send('g2')).toBeNull();
+    writes.clear();
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'idle', idempotencyKey: 'g2' })).toEqual({ runId: 'g2', status: 'started' });
+    await c.waitForRunEnd('g2');
   });
 });
 

@@ -51,40 +51,30 @@ describe('in-place compaction under a cursor', () => {
     return { c, tail };
   }
 
-  it('makes a cursor that ends at a Hermes page boundary after pages of hidden rows', async () => {
+  it('makes a cursor that stops at a Hermes page edge name the oldest row it walked', async () => {
     const { tail } = await boundaryCursor();
     expect(tail.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     const cursor = decodeCursor(tail.olderCursor!)!;
-    expect(cursor.before).toBeNull();
-    expect(cursor.hc).not.toBeNull();
+    // A row at or above the oldest entry handed out (hidden rows walked past count too)
+    expect(cursor.before).not.toBeNull();
+    expect(cursor.before!).toBeLessThanOrEqual(Number(tail.messages[0].__openclaw.id.slice(1)));
   });
 
-  // DEFECT (foundation, src/core/historyReader.ts readHistoryPage): a cursor that ends at a Hermes
-  // page boundary carries Hermes' own `before_cursor` and no row of its own (`before: null`; it is
-  // made after SOFT_FETCHES pages of hidden rows, as above, or when a page fills exactly at a
-  // Hermes page end). After an in-place compaction the sidecar follows that Hermes cursor as if
-  // nothing had happened: nothing checks that the conversation under it is still the one it was
-  // made for. Against the fake, whose cursor counts raw row ids, the page comes back empty and the
-  // answer says the start was reached (no `olderCursor`, no `windowReset`); against Hermes v1.0.0,
-  // whose cursor keeps a durable id that survives compaction (persistence/conversation/
-  // messages.py:884-900), it would hand out compacted rows as the page before rows the reader holds
-  // from before the compaction. Either way the reader keeps a transcript a fresh load does not
-  // show. Expected to fail until the cursor carries something the sidecar can check (the oldest
-  // row handed out) on every kind of boundary.
-  it.fails('answers that cursor with windowReset after a compaction [defect: page-boundary cursor not checked]', async () => {
+  it('follows that cursor to the older turns while the conversation is unchanged', async () => {
+    const { c, tail } = await boundaryCursor();
+    const older = await c.request('chat.history', { sessionKey: KEY, limit: 10, cursor: tail.olderCursor }) as Page;
+    expect(older.windowReset).toBeUndefined();
+    expect(older.messages).toHaveLength(10);
+    expect(older.messages.some((m) => tail.messages.some((t) => t.__openclaw.id === m.__openclaw.id))).toBe(false);
+  });
+
+  it('answers that cursor with a fresh tail and windowReset after a compaction', async () => {
     const { c, tail } = await boundaryCursor();
     h!.fake.store.compactInPlace('compacting');
     const after = await c.request('chat.history', { sessionKey: KEY, limit: 10, cursor: tail.olderCursor }) as Page;
     expect(after.windowReset).toBe(true);
-  });
-
-  it('says the start was reached when Hermes answers that cursor with an empty page after a compaction (the defect, as it shows today)', async () => {
-    const { c, tail } = await boundaryCursor();
-    h!.fake.store.compactInPlace('compacting');
-    const after = await c.request('chat.history', { sessionKey: KEY, limit: 10, cursor: tail.olderCursor }) as Page;
-    expect(after).toMatchObject({ messages: [] });
-    expect(after.olderCursor).toBeUndefined();
-    expect(after.windowReset).toBeUndefined();
+    expect(after.messages).toHaveLength(10);
+    expect(after.messages.some((m) => tail.messages.some((t) => t.__openclaw.id === m.__openclaw.id))).toBe(false);
   });
 });
 

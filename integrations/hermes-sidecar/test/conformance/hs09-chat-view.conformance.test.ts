@@ -150,15 +150,10 @@ describe('scrolling a long conversation back to its start', () => {
 });
 
 describe('the conversation changing under a reader', () => {
-  // DEFECT (foundation, src/core/historyReader.ts readHistoryPage; the same one as in
-  // hs09-compaction.test.ts): scrolled back this far, Nerve's next page is asked with a cursor that
-  // ends at the edge of a 500-row Hermes window (`before: null`, Hermes' own `before_cursor`). After
-  // Hermes' default in-place compaction the sidecar follows it unchecked: the fake answers an empty
-  // page with no cursor, Nerve marks the start reached, and keeps the rows from before the
-  // compaction (Hermes v1.0.0, whose cursor survives compaction, would hand out compacted rows
-  // above them instead). The live view then differs from a fresh load. Expected to fail until the
-  // foundation checks every cursor against the conversation it reads.
-  it.fails('opens from the newest end again, and says so, when Hermes compacted it in place [defect: page-boundary cursor not checked]', async () => {
+  // Scrolled back this far, Nerve's next page is asked with a cursor that stops at the edge of a
+  // 500-row Hermes window: it names its oldest row, so the read after Hermes' default in-place
+  // compaction sees that row gone and answers with a fresh tail
+  it('opens from the newest end again, and says so, when Hermes compacted it in place', async () => {
     await start(LONG);
     const app = await mount();
     await settle(app.gw);

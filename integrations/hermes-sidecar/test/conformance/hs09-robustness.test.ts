@@ -197,15 +197,8 @@ describe('a client that sends garbage', () => {
     expect(responses(c, 'deep')[0].ok).toBe(true);
   });
 
-  // DEFECT (foundation, src/protocol/endpoint.ts onMessage with src/protocol/frameLog.ts): with
-  // HERMES_SIDECAR_FRAME_LOG set, an inbound frame nested deeper than JSON.stringify can follow (a
-  // 40 KB frame) parses, but the frame log's redaction (`redactFrame`, JSON.stringify) throws a
-  // RangeError before the request is dispatched, so the request is never answered. Since the
-  // foundation's db28364 the throw is caught and logged ("frame handling failed") instead of
-  // escaping as an unhandled rejection; the missing answer remains. The frame log should never
-  // throw ("a debugging aid must never take the sidecar down"), or the parse should refuse such
-  // depth with an error answer. Expected to fail until the foundation fixes it.
-  it.fails('answers that request with the frame log on, and lets no rejection escape [defect: frame log throws on deep frames]', async () => {
+  // The frame log's redaction must not stop a frame it cannot follow from being answered
+  it('answers that request with the frame log on, and lets no rejection escape', async () => {
     const dir = await makeTempDir('hs09-deep');
     dirs.push(dir);
     const escaped: unknown[] = [];
@@ -217,7 +210,7 @@ describe('a client that sends garbage', () => {
       const c = await h.client();
       const depth = 20_000;
       c.ws!.send(`{"type":"req","id":"deep","method":"chat.history","params":{"sessionKey":"${SEEDED}","x":${'['.repeat(depth)}${']'.repeat(depth)}}}`);
-      await c.waitFor(() => responses(c, 'deep').length > 0, 500, 'the answer').catch(() => {});
+      await c.waitFor(() => responses(c, 'deep').length > 0, 5_000, 'the answer');
       await sleep(50);
       expect(escaped).toEqual([]);
       expect(responses(c, 'deep')).toHaveLength(1);
@@ -292,11 +285,10 @@ describe('a client that floods, stalls or vanishes', () => {
     // The staller stops reading (ws resumes a paused raw socket on its own; its own pause holds); its requests still go out
     staller.ws!.pause();
     for (let i = 0; i < 400; i++) staller.send({ type: 'req', id: `stall-${i}`, method: 'chat.history', params: { sessionKey: 'agent:hermes:direct:big_rows', limit: 60, maxChars: 500_000 } });
-    // Closed (1013): it is no longer served. Its socket goes when the close handshake times out (ws: 30 s),
-    // since a peer that does not read never answers the close; until then it holds a connection slot.
-    await until(() => h!.sidecar.ctx.hub.ready().length === 1, 'the staller closed', 20_000);
-    const stalled = h.sidecar.ctx.hub.all().find((conn) => !conn.ready);
-    expect(stalled?.phase).toBe('closed');
+    // Cut (1013) at once: a peer that does not read would never answer a close handshake, so it
+    // holds no connection slot while one times out
+    await until(() => h!.sidecar.ctx.hub.size === 1, 'the staller gone', 20_000);
+    expect(h.sidecar.ctx.hub.ready()).toHaveLength(1);
     const read = await reader.request('chat.history', { sessionKey: 'agent:hermes:direct:big_rows', limit: 2 }) as { messages: unknown[] };
     expect(read.messages.length).toBeGreaterThan(0);
   }, 30_000);

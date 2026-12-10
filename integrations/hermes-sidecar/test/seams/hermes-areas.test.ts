@@ -186,6 +186,17 @@ describe('in-place compaction in the fake', () => {
 });
 
 describe('the fake\'s generic hooks', () => {
+  it('gives each fake its own toolsets, nested lists included', async () => {
+    const other = await startFakeHermes();
+    try {
+      const withTools = fakeToolsets(fake).find((toolset) => Array.isArray(toolset.tools))!;
+      (withTools.tools as string[]).push('seam-test-tool');
+      expect(JSON.stringify(fakeToolsets(other))).not.toContain('seam-test-tool');
+    } finally {
+      await other.close();
+    }
+  });
+
   it('fails a route once on demand, keeps area state, and adds extra session fields', async () => {
     fake.failNext('GET', '/api/sessions/:id/messages', 503, { code: 'busy' });
     const session = fake.store.createSession({ id: 'extra_1' });

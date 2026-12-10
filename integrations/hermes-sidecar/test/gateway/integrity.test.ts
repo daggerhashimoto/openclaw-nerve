@@ -17,7 +17,6 @@ type History = {
 
 let h: Harness;
 afterEach(async () => {
-  if (h) await fs.chmod(h.stateDir, 0o700).catch(() => {});
   await h?.close();
 });
 
@@ -148,13 +147,13 @@ describe('a queued send', () => {
   });
 
   it('is refused, and not kept, when it cannot be written', async () => {
-    const c = await setup();
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
     h.fake.store.scripts.push([{ hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'w-a' });
-    await fs.chmod(h.stateDir, 0o500);
+    writes.failNext({ match: (data) => data.includes('"w-b"') });
     await expect(c.request('chat.send', { sessionKey: MAIN, message: 'waiting', idempotencyKey: 'w-b' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(h.sidecar.ctx.state.send('w-b')).toBeNull();
-    await fs.chmod(h.stateDir, 0o700);
     expect(await c.request('chat.abort', { sessionKey: MAIN })).toEqual({ ok: true, aborted: true, runIds: ['w-a'] });
   });
 
@@ -190,15 +189,17 @@ describe('a queued send', () => {
   });
 
   it('that fails before its POST can be sent again under the same key', async () => {
-    const c = await setup();
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
     h.fake.store.scripts.push([{ hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'f-a' });
     await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' });
-    await fs.chmod(h.stateDir, 0o500);
+    // The write before its POST fails: every write that holds it as being posted
+    writes.failNext({ times: 5, match: (data) => /"f-b":\{[^}]*"status":"posting"/.test(data) });
     await c.request('chat.abort', { sessionKey: MAIN, runId: 'f-a' });
     await c.waitForRunEnd('f-b');
     expect(c.streamKinds('f-b').at(-1)).toBe('chat:error');
-    await fs.chmod(h.stateDir, 0o700);
+    writes.clear();
     expect(h.sidecar.ctx.state.send('f-b')).toBeNull();
     expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' })).toEqual({ runId: 'f-b', status: 'started' });
     await c.waitFor(() => c.streamKinds('f-b').includes('chat:final'));
@@ -458,11 +459,21 @@ describe('a Hermes stream that lost events while the sidecar was away', () => {
     const c = await setup();
     h.fake.store.backlogLimit = 2;
     h.fake.store.scripts.push([
-      { delta: 'one ' }, { delta: 'two ' }, { dropStream: true }, { delta: 'lost ' }, { delta: 'three ' }, { delta: 'four' },
+      { delta: 'one ' }, { delta: 'two ' }, { gate: 'drop' }, { dropStream: true }, { delta: 'lost ' }, { delta: 'three ' }, { delta: 'four' },
       { gate: 'after-gap' }, { complete: 'one two lost three four' },
     ]);
+    const deltaCount = () => c.streamEvents('gap').filter((e) => (e.payload as { state?: string }).state === 'delta').length;
     await c.request('chat.send', { sessionKey: MAIN, message: 'count', idempotencyKey: 'gap' });
-    await c.waitFor(() => c.streamEvents('gap').filter((e) => (e.payload as { state?: string }).state === 'delta').length >= 4);
+    await c.waitFor(() => deltaCount() >= 2);
+    // The reconnect waits until Hermes has emitted the rest and its backlog no longer holds 'lost '
+    const reconnect = h.fake.holdNext('GET', '/v1/runs/:runId/events');
+    h.fake.store.openGate('drop');
+    await reconnect.reached;
+    const run = [...h.fake.store.runs.values()].find((r) => r.input === 'count')!;
+    const backlogText = () => run.backlog.map((item) => JSON.stringify(item.payload)).join('');
+    await c.waitFor(() => backlogText().includes('four') && !backlogText().includes('lost '));
+    reconnect.release();
+    await c.waitFor(() => deltaCount() >= 4);
     h.fake.store.openGate('after-gap');
     await c.waitForRunEnd('gap');
     const deltas = c.streamEvents('gap').filter((e) => (e.payload as { state?: string }).state === 'delta').map((e) => e.payload as { deltaText: string; replace?: boolean });

@@ -9,7 +9,7 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw, Play, Plus, Trash2, Pencil, History, Loader2, Settings2 } from 'lucide-react';
-import { CRON_RUNS_ROUTE_KEY, type CronJob, type CronRun, type CronsState } from '../hooks/useCrons';
+import { cronRunsUrl, type CronJob, type CronRun, type CronsState } from '../hooks/useCrons';
 import { CronDialog } from './CronDialog';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { Pane } from '@/components/ui/Pane';
@@ -151,7 +151,7 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
     };
   }, [actionsOpen]);
 
-  const historyUnavailable = useGatewayRouteUnsupported(CRON_RUNS_ROUTE_KEY);
+  const historyUnavailable = useGatewayRouteUnsupported(cronRunsUrl(job.id));
 
   const showRuns = useCallback(async () => {
     const r = await onFetchRuns(job.id);

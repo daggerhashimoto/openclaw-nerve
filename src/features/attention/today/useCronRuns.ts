@@ -7,7 +7,7 @@
  */
 
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
-import { CRON_RUNS_ROUTE_KEY, type CronJob } from '@/features/workspace/hooks/useCrons';
+import { cronRunsUrl, type CronJob } from '@/features/workspace/hooks/useCrons';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
@@ -54,16 +54,22 @@ export function normalizeCronRun(raw: Record<string, unknown>): CronRunEntry | n
   };
 }
 
-/** Unlike `useCrons().fetchRuns`, a failure or malformed payload throws, so the digest can say the job was not read. */
-export async function loadCronRuns(id: string, signal?: AbortSignal): Promise<CronRunEntry[]> {
-  const res = await fetchGatewayRoute(`/api/crons/${encodeURIComponent(id)}/runs`, { signal }, CRON_RUNS_ROUTE_KEY);
+/** What `loadCronRuns` gives for a job whose run history the gateway does not offer: read, with nothing to show. */
+export const CRON_RUNS_UNAVAILABLE = 'unavailable';
+
+/**
+ * Unlike `useCrons().fetchRuns`, a failure or malformed payload throws, so the digest can say the job
+ * was not read. A gateway without run history answers `CRON_RUNS_UNAVAILABLE`, which is neither.
+ */
+export async function loadCronRuns(id: string, signal?: AbortSignal): Promise<CronRunEntry[] | typeof CRON_RUNS_UNAVAILABLE> {
+  const res = await fetchGatewayRoute(cronRunsUrl(id), { signal });
   const data = await res.json().catch(() => null) as {
     ok?: boolean;
     result?: { entries?: unknown; runs?: unknown } | unknown[];
     error?: string;
   } | null;
   // No run history on this gateway: no runs to put in the day, which is not a failed read
-  if (isGatewayUnsupported(data)) return [];
+  if (isGatewayUnsupported(data)) return CRON_RUNS_UNAVAILABLE;
   if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   const result = data.result;
   const raw = Array.isArray(result)
@@ -80,7 +86,7 @@ export async function loadCronRuns(id: string, signal?: AbortSignal): Promise<Cr
 }
 
 /** Fetches one job's runs with an independent timeout linked to `parentSignal`. */
-async function loadCronRunsWithTimeout(id: string, parentSignal: AbortSignal): Promise<CronRunEntry[]> {
+async function loadCronRunsWithTimeout(id: string, parentSignal: AbortSignal): Promise<CronRunEntry[] | typeof CRON_RUNS_UNAVAILABLE> {
   const controller = new AbortController();
   const onParentAbort = () => controller.abort();
   if (parentSignal.aborted) {
@@ -188,6 +194,11 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
             const { id, name, jobSig } = batch[offset];
             if (result.status === 'rejected') {
               failures.push(name);
+              return;
+            }
+            // The gateway keeps no run history: the job is read, with no runs to add, not a failure
+            if (result.value === CRON_RUNS_UNAVAILABLE) {
+              completedJobSigRef.current.set(id, jobSig);
               return;
             }
             if (!result.value.some((entry) => entry.at >= dayStart)) {

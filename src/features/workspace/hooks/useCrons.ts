@@ -7,8 +7,13 @@ import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
 const CRONS_URL = '/api/crons';
-/** Every job's run history shares one answer: the gateway offers cron.runs, or it does not. */
-export const CRON_RUNS_ROUTE_KEY = '/api/crons/*/runs';
+/**
+ * One job's run history. Each job keeps its own answer: without cron.runs the server still returns
+ * a job's older manual runs on this host, so "not available" for one job says nothing about another.
+ */
+export function cronRunsUrl(id: string): string {
+  return `/api/crons/${encodeURIComponent(id)}/runs`;
+}
 
 export interface CronDelivery {
   mode: string;
@@ -248,7 +253,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
 
   const fetchRuns = useCallback(async (id: string): Promise<CronRun[]> => {
     try {
-      const res = await fetchGatewayRoute(`/api/crons/${encodeURIComponent(id)}/runs`, undefined, CRON_RUNS_ROUTE_KEY);
+      const res = await fetchGatewayRoute(cronRunsUrl(id));
       const data = await res.json().catch(() => null) as {
         ok?: boolean;
         result?: { entries?: unknown[]; runs?: unknown[]; details?: { entries?: unknown[] } };

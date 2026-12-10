@@ -45,11 +45,14 @@ export const PROTOCOL_EVENTS = ['connect.challenge', 'tick', 'shutdown'] as cons
 export const CONNECT_CLOSE_REASONS = ['device token mismatch', 'device signature invalid', 'unknown device', 'pairing required'] as const;
 export type ConnectCloseReason = (typeof CONNECT_CLOSE_REASONS)[number];
 
-/** A refused connect: the error `connect` is answered with, and the close reason (default `refused`). */
+/**
+ * A refused connect: the error `connect` is answered with, and the close reason. Only a
+ * `ConnectCloseReason` is sent as one; any other string, or none, closes with `refused`.
+ */
 export interface ConnectRefusal {
   code: ErrorCode;
   message: string;
-  closeReason?: ConnectCloseReason;
+  closeReason?: string;
 }
 
 /** A frame before `connect` is at most this long, as on an OpenClaw gateway: the client has not shown the token yet. */
@@ -199,7 +202,7 @@ export class GatewayEndpoint<Ctx> {
     conn.instanceId = request.instanceId;
     const refusal = this.options.admitConnect?.(conn, request) ?? null;
     if (refusal) {
-      const reason = (CONNECT_CLOSE_REASONS as readonly string[]).includes(refusal.closeReason ?? '') ? refusal.closeReason! : 'refused';
+      const reason = refusal.closeReason !== undefined && (CONNECT_CLOSE_REASONS as readonly string[]).includes(refusal.closeReason) ? refusal.closeReason : 'refused';
       this.options.log.warn('connect refused', { conn: conn.id, client: request.clientId, code: refusal.code, reason });
       fail(new MethodError(refusal.code, refusal.message), reason);
       return;

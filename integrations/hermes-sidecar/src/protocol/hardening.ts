@@ -16,7 +16,7 @@
  * - `noteConnectAuthFailure` and `noteHttpAuthFailure`, told of a wrong or missing token on
  *   `connect` and on `/tools/invoke`: count toward the client's lockout. Only these failures and the
  *   allow-list's refusals count; a socket that closes before its connect got through (a reload, a
- *   timeout) does not, and a success clears its client's count.
+ *   timeout) does not, and a completed handshake (hello-ok sent) clears its client's count.
  * - `admitRequest`, before each request: the request rate of the connection, and the scope of a
  *   method OpenClaw decides per call (scopes.ts `requiredScope`).
  * - `admitHttp`, before `GET /health` and `POST /tools/invoke`: the same peer, origin and lockout
@@ -63,7 +63,10 @@ export interface Refusal {
   httpStatus?: number;
   /** For `admitRequest`: the client may send the same request again later (a rate limit). */
   retryable?: boolean;
-  /** For a 429 of `admitHttp`: when the client may try again, sent as `Retry-After` (server.ts). */
+  /**
+   * When the client may try again: on a 429 of `admitSocket` or `admitHttp` it is sent as
+   * `Retry-After` (server.ts), on an `admitRequest` refusal as the error's `retryAfterMs`.
+   */
   retryAfterMs?: number;
 }
 
@@ -185,6 +188,11 @@ interface Guard {
   devicesLogged: Set<string>;
   /** When each kind of refusal was last logged. */
   lastWarned: Map<string, number>;
+  /**
+   * Per client key, its connections that finished the handshake and whose socket has not closed
+   * yet (a closing one included): they hold no handshake slot. At most one entry per connection.
+   */
+  connected: Map<string, number>;
 }
 
 const guards = new WeakMap<SidecarContext, Guard>();
@@ -218,10 +226,31 @@ function guardFor(ctx: SidecarContext): Guard {
       http: new KeyedBuckets(HTTP_BURST, HTTP_PER_SECOND, MAX_TRACKED_KEYS),
       devicesLogged: new Set(),
       lastWarned: new Map(),
+      connected: new Map(),
     };
     guards.set(ctx, guard);
+    watchHandshakes(ctx, guard);
   }
   return guard;
+}
+
+/**
+ * What happens once a connection's handshake is complete: hello-ok has gone out and the hub marked
+ * it ready (endpoint.ts). Only then is the client's failure count cleared and the client taken as
+ * one that got in, and only then does the connection stop holding a handshake slot, until its
+ * socket has closed. The hub lives as long as the context this guard belongs to.
+ */
+function watchHandshakes(ctx: SidecarContext, guard: Guard): void {
+  ctx.hub.onReady((conn) => {
+    const key = clientKey(conn.remoteAddress, conn.origin);
+    guard.throttle.succeed(key);
+    guard.connected.set(key, (guard.connected.get(key) ?? 0) + 1);
+    conn.ws.once('close', () => {
+      const left = (guard.connected.get(key) ?? 1) - 1;
+      if (left > 0) guard.connected.set(key, left);
+      else guard.connected.delete(key);
+    });
+  });
 }
 
 /** Log a refusal of one kind at most every 10 s, so a flood does not flood the log too. */
@@ -232,10 +261,16 @@ function warnSometimes(ctx: SidecarContext, guard: Guard, kind: string, message:
   ctx.log.warn(message, fields);
 }
 
+/** The Origin as the throttle keys and the log use it: cut the way the endpoint cuts `conn.origin`. */
 function headerOrigin(req: IncomingMessage): string | null {
   const value = req.headers.origin;
-  // Cut the way the endpoint cuts it for `conn.origin`, so both doors count the same key
   return typeof value === 'string' ? value.slice(0, 256) : null;
+}
+
+/** The whole Origin header, for the origin rule: a cut one could match an allowed origin it is not. */
+function fullOrigin(req: IncomingMessage): string | null {
+  const value = req.headers.origin;
+  return typeof value === 'string' ? value : null;
 }
 
 /** What failures and rates are counted under: the peer, and the Origin when one was sent. */
@@ -270,7 +305,7 @@ function peerAllowed(req: IncomingMessage, guard: Guard): boolean {
  *   sent an IP address or a loopback name as its Host (or an allowed origin's host).
  */
 function originRefusal(req: IncomingMessage, guard: Guard): Refusal | null {
-  const raw = headerOrigin(req);
+  const raw = fullOrigin(req);
   const browser = isBrowserRequest(req);
   const parsed = raw === null ? null : parseOrigin(raw);
   const host = typeof req.headers.host === 'string' ? req.headers.host : undefined;
@@ -324,8 +359,8 @@ export const hardening: HardeningHooks = {
     }
     const key = clientKey(req.socket.remoteAddress, headerOrigin(req));
     const group = peerBucket(req.socket.remoteAddress);
-    // Its connected sockets hold no handshake slot
-    const connected = ctx.hub.ready().filter((conn) => clientKey(conn.remoteAddress, conn.origin) === key).length;
+    // Its connections that finished the handshake hold no handshake slot, while they close too
+    const connected = guard.connected.get(key) ?? 0;
     const admitted = guard.throttle.begin(key, group, connected);
     if (!admitted.ok) {
       if (admitted.reason === 'locked' || admitted.reason === 'group-locked') {
@@ -350,16 +385,21 @@ export const hardening: HardeningHooks = {
       ctx.log.warn('connect refused: role not supported', { conn: conn.id, role: request.role });
       return { code: ErrorCodes.FORBIDDEN, message: 'role not supported' };
     }
-    const verdict = verifyDeviceBlock({
-      verdict: request.device,
-      challengeNonce: conn.nonce,
-      clientId: request.clientId,
-      clientMode: request.clientMode,
-      role: request.role,
-      // The block signs the scope list as the client sent it, not the granted one
-      scopes: signedScopesOf(request.scopes) ?? request.scopes,
-      token: request.token,
-    });
+    // The block signs the scope list as the client sent it, not the granted one. A sent list that
+    // could not be kept (too long, an entry too long or not a string) cannot be checked, so a block
+    // sent with it does not verify; with the allow-list off the client still gets in on its token
+    const signedScopes = signedScopesOf(request.scopes);
+    const verdict = signedScopes === null && request.device.status === 'unverified'
+      ? { status: 'rejected' as const, reason: 'malformed' as const, device: request.device.device }
+      : verifyDeviceBlock({
+        verdict: request.device,
+        challengeNonce: conn.nonce,
+        clientId: request.clientId,
+        clientMode: request.clientMode,
+        role: request.role,
+        scopes: signedScopes ?? [],
+        token: request.token,
+      });
     conn.device = verdict;
     const allowList = guard.devices.size > 0;
     const rejected = verdict.status === 'rejected'
@@ -387,7 +427,8 @@ export const hardening: HardeningHooks = {
       guard.devicesLogged.add(verdict.device.id);
       ctx.log.info('client device verified; to let only known devices connect, list them in HERMES_SIDECAR_ALLOWED_DEVICES', { device: verdict.device.id });
     }
-    guard.throttle.succeed(clientKey(conn.remoteAddress, conn.origin));
+    // The client's count is cleared once the handshake is complete (watchHandshakes), not here:
+    // hello-ok can still fail to go out
     return null;
   },
 
@@ -397,7 +438,7 @@ export const hardening: HardeningHooks = {
     if (!own.requests.take()) {
       warnSometimes(ctx, guard, 'rate', 'request refused: rate limit', { conn: conn.id, method: frame.method });
       // Retryable, as the core's in-flight refusal is: the same request goes through once the bucket refills
-      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', retryable: true };
+      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', retryable: true, retryAfterMs: own.requests.waitMs() };
     }
     const scope = methodScope(frame.method);
     // Only for a method this sidecar implements, so an unadvertised one still answers `unknown method`

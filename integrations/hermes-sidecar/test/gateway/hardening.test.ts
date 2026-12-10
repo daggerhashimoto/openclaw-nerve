@@ -46,6 +46,21 @@ function signedConnect(device: TestDevice | null, nonce: string, overrides: { si
 }
 
 /** The status of a WebSocket upgrade with these headers: 101 when it opened. */
+/** A refused upgrade's status and Retry-After header (101 and none when it opened). */
+function upgradeRefusal(url: string, headers: Record<string, string> = {}): Promise<{ status: number; retryAfter?: string }> {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(url, { headers });
+    ws.on('unexpected-response', (_req, res) => {
+      const retryAfter = res.headers['retry-after'];
+      resolve({ status: res.statusCode ?? 0, ...(typeof retryAfter === 'string' ? { retryAfter } : {}) });
+      res.resume();
+      ws.terminate();
+    });
+    ws.on('open', () => { resolve({ status: 101 }); ws.close(); });
+    ws.on('error', () => resolve({ status: 0 }));
+  });
+}
+
 function upgradeStatus(url: string, headers: Record<string, string> = {}): Promise<number> {
   return new Promise((resolve) => {
     const ws = new WebSocket(url, { headers });
@@ -169,6 +184,17 @@ describe('device blocks', () => {
     expect(h.sidecar.ctx.hub.ready()[0].device).toMatchObject({ status: 'verified', device: { id: device.id } });
   });
 
+  it('does not verify a block sent with a scope list it cannot keep, whatever list it signed', async () => {
+    const device = makeDevice();
+    h = await startHarness({ env: { HERMES_SIDECAR_ALLOWED_DEVICES: device.id } });
+    const c = await rawClient();
+    // Signed over the granted list, sent with a list that has an entry too long to keep
+    const params = signedConnect(device, c.nonce!, { scopes: ['operator.read'] });
+    await expect(c.request('connect', { ...params, scopes: ['operator.read', 'x'.repeat(300)] }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'device signature invalid' });
+    expect(h.sidecar.ctx.hub.ready()).toHaveLength(0);
+  });
+
   it('keeps a plain token client working when the allow-list is off', async () => {
     h = await startHarness();
     await expect(h.client()).resolves.toBeDefined();
@@ -186,7 +212,11 @@ describe('limits', () => {
   it('locks a client out after authentication failures, without locking out another origin', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
     for (let i = 0; i < 3; i++) connectAuthFailed(h, null);
-    expect(await upgradeStatus(h.sidecar.url)).toBe(429);
+    // The refused upgrade says how long the lockout has left (5 min by default)
+    const refused = await upgradeRefusal(h.sidecar.url);
+    expect(refused.status).toBe(429);
+    expect(Number(refused.retryAfter)).toBeGreaterThan(290);
+    expect(Number(refused.retryAfter)).toBeLessThanOrEqual(300);
     expect((await httpRequest(h.sidecar.port, { path: '/health' })).status).toBe(429);
     // Nerve's server sends its page's origin: another key, not locked out
     expect(await upgradeStatus(h.sidecar.url, { Origin: 'https://nerve.example' })).toBe(101);
@@ -296,6 +326,42 @@ describe('limits', () => {
     expect(await upgradeStatus(h.sidecar.url)).toBe(429);
   });
 
+  it('checks the whole Origin header against the allowed origins, not the part a log keeps', async () => {
+    const allowed = `https://${'a'.repeat(240)}.example`;
+    expect(allowed).toHaveLength(256);
+    h = await startHarness({ env: { HERMES_SIDECAR_ALLOWED_ORIGINS: allowed } });
+    expect(await upgradeStatus(h.sidecar.url, { Origin: allowed })).toBe(101);
+    expect(await upgradeStatus(h.sidecar.url, { Origin: `${allowed}x` })).toBe(403);
+    expect((await httpRequest(h.sidecar.port, { path: '/health', headers: { Origin: `${allowed}x` } })).status).toBe(403);
+  });
+
+  it('does not count a connected socket as an unfinished handshake while it closes', async () => {
+    h = await startHarness();
+    const connected = await h.client();
+    for (let i = 0; i < 15; i++) await rawClient();
+    // The connected one starts closing: it is no longer ready, but its socket is still open
+    const [conn] = h.sidecar.ctx.hub.ready();
+    conn.phase = 'closed';
+    expect(h.sidecar.ctx.hub.ready()).toHaveLength(0);
+    // 15 handshakes are unfinished, under the cap of 16
+    expect(await upgradeStatus(h.sidecar.url)).toBe(101);
+    expect(connected.closeCode).toBeNull();
+  });
+
+  it('clears a client\'s count only once hello-ok has gone out', async () => {
+    // A send budget the challenge fits in and hello-ok does not
+    h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '2' }, sidecar: { policy: { maxBufferedBytes: 520 } } });
+    connectAuthFailed(h, null);
+    const c = await rawClient();
+    await expect(c.connect(TEST_TOKEN)).rejects.toBeDefined();
+    await c.waitForClose();
+    expect(c.closeCode).toBe(1013);
+    expect(c.hello).toBeNull();
+    // The handshake never completed, so the earlier failure still counts: one more locks the client out
+    connectAuthFailed(h, null);
+    expect(await upgradeStatus(h.sidecar.url)).toBe(429);
+  });
+
   it('answers a request flood with a rate-limit error and keeps the connection', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_REQUEST_BURST: '5', HERMES_SIDECAR_REQUEST_RATE: '1' } });
     const c = await h.client();
@@ -303,6 +369,12 @@ describe('limits', () => {
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(5);
     const refused = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map((r) => r.reason as RpcError);
     expect(refused.map((e) => [e.code, e.message])).toEqual(Array(3).fill(['UNAVAILABLE', 'rate limit exceeded; retry shortly']));
+    // Each says when the bucket has a token again: at 1 a second, within a second
+    const waits = c.frames.filter((f) => f.type === 'res' && f.ok === false).map((f) => (f.error as { retryAfterMs?: number }).retryAfterMs);
+    for (const wait of waits) {
+      expect(wait).toBeGreaterThan(0);
+      expect(wait).toBeLessThanOrEqual(1_000);
+    }
     // Retryable, as the core's in-flight refusal is
     const frames = c.frames.filter((f) => f.type === 'res' && f.ok === false);
     expect(frames.map((f) => (f.error as { retryable?: boolean }).retryable)).toEqual([true, true, true]);
@@ -388,8 +460,12 @@ describe('secrets', () => {
     const answer = await fetch(`${h.fake.url}/api/sessions`, { headers: { Authorization: `Bearer ${wrongKey}` } });
     expect({ status: answer.status, body: await answer.json() }).toEqual({ status: fixture.response.status, body: fixture.response.body });
     const c = await h.client();
+    const before = h.fake.requests.length;
     const err = await c.request('sessions.list', {}).catch((e: RpcError) => e) as RpcError;
+    // The sidecar asked Hermes, Hermes refused the key, and that came back mapped
+    expect(h.fake.requests.slice(before)).toEqual(expect.arrayContaining([expect.objectContaining({ method: 'GET', path: '/api/sessions', authorized: false })]));
     expect(err).toBeInstanceOf(RpcError);
+    expect(err.code).toBe('INVALID_REQUEST');
     const seen = [err.message, ...lines, JSON.stringify(c.frames)].join('\n');
     for (const secret of [wrongKey, FAKE_API_KEY, TEST_TOKEN]) expect(seen).not.toContain(secret);
     const bad = await rawClient();

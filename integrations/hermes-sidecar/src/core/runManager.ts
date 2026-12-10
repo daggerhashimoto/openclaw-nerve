@@ -44,7 +44,7 @@ import type { Connection } from '../protocol/connection.js';
 import type { ConnectionHub } from '../protocol/hub.js';
 import { scopeAllows } from '../protocol/scopes.js';
 import { methodScope } from '../manifest.js';
-import { SETTLED_SEND_STATUSES, type SendRecord, type SendStatus, type SessionMapEntry, type SidecarState } from '../state/store.js';
+import { SETTLED_SEND_STATUSES, type PostedRun, type SendRecord, type SendStatus, type SessionMapEntry, type SidecarState } from '../state/store.js';
 import { digestText, recordRunRows } from './bindings.js';
 import { isSessionGone, type SessionDirectory } from './sessionDirectory.js';
 
@@ -326,6 +326,7 @@ export class RunManager {
       const now = this.deps.state.session(sessionKey);
       if (now?.sessionId && retired.sessionId && !sameConversation(now, retired)) throw resetSinceSent();
     }
+    const prior: Pick<SendRecord, 'floorRowId' | 'lineageRootId' | 'posted'> | null = existing ?? (retired?.unanswered ? retired : null);
     if (existing) {
       if (existing.sessionKey !== sessionKey) throw resetSinceSent();
       const unanswered = existing.status === 'lost' && existing.hermesRunId === null && existing.pendingText !== null;
@@ -359,9 +360,13 @@ export class RunManager {
       userRowId: null,
       lastRowId: null,
       terminalRowId: null,
-      // A send POSTed before (its answer lost) keeps its floor: Hermes may already hold its prompt
-      floorRowId: existing?.floorRowId ?? null,
-      postAttempted: existing?.postAttempted === true,
+      // A send POSTed before (its answer lost) keeps its floor, conversation and first request,
+      // whether its record is still here or was pruned: Hermes may already hold its prompt, and
+      // replays it only for the same request
+      floorRowId: prior?.floorRowId ?? null,
+      postAttempted: existing ? existing.postAttempted === true : prior !== null,
+      ...(prior?.lineageRootId !== undefined ? { lineageRootId: prior.lineageRootId } : {}),
+      ...(prior?.posted ? { posted: prior.posted } : {}),
     };
     // The key is reserved before anything waits: a duplicate from now on finds it, and waits for this answer
     this.deps.state.putSend(record);
@@ -507,6 +512,21 @@ export class RunManager {
     if (this.closing) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is shutting down; send it again', { retryable: true });
   }
 
+  /**
+   * Where a send posted before (its answer lost) goes again: the conversation it was posted to, as
+   * the key maps it now (compaction may have rotated the id). Null when that is not known (a send
+   * written before its first request was kept): it goes where the key maps now. A key whose
+   * conversation was deleted or reset since (a tombstone, or another lineage) refuses it: Hermes may
+   * hold it in the old one, and a new conversation must not get it.
+   */
+  private repostTarget(record: SendRecord): { sessionId: string; lineageRootId: string | null } | null {
+    if (!record.posted) return null;
+    const now = this.deps.state.session(record.sessionKey);
+    if (!now) return { sessionId: record.posted.sessionId, lineageRootId: record.lineageRootId ?? null };
+    if (!now.sessionId || !sameConversation(now, { sessionId: record.posted.sessionId, lineageRootId: record.lineageRootId })) throw resetSinceSent();
+    return { sessionId: now.sessionId, lineageRootId: now.lineageRootId ?? null };
+  }
+
   /** The newest row id in a Hermes session now (0 for an empty one): the floor of a send about to be posted. */
   private async readFloor(sessionId: string): Promise<number> {
     const page = await this.deps.hermes.sessions.messages(sessionId, { limit: 1 });
@@ -532,15 +552,26 @@ export class RunManager {
     let accepted: Awaited<ReturnType<RunManagerDeps['hermes']['runs']['start']>> | null = null;
     for (let attempt = 0; accepted === null; attempt++) {
       let posted = false;
+      let admitted = false;
       try {
-        const session = await this.deps.directory.ensureForSend(record.sessionKey);
+        // A send posted before goes to the conversation it was posted to, never to a new one, and
+        // with its first request: Hermes replays the key only for the same body
+        const again = postedBefore ? this.repostTarget(record) : null;
+        const session = again ?? await this.deps.directory.ensureForSend(record.sessionKey);
         this.stopIfClosing();
         live.sessionId = session.sessionId;
         if (floor === null) floor = await this.readFloor(session.sessionId);
         this.stopIfClosing();
-        posting = { ...record, sessionId: session.sessionId, lineageRootId: session.lineageRootId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
+        const request: PostedRun = record.posted ?? { sessionId: session.sessionId, ...(this.runOptions(record.sessionKey) ?? {}) };
+        posting = { ...record, sessionId: session.sessionId, lineageRootId: session.lineageRootId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true, posted: request };
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
+        // The place in the run registry is taken before the send is written as being posted, and
+        // becomes the run's record when Hermes takes it (synchronously after the answer): two POSTs
+        // out at once cannot both take the last place, and a refused send never reaches the state
+        // file as `posting`, for a restart to post
         this.refuseWhenRegistryFull();
+        this.admitting += 1;
+        admitted = true;
         this.deps.state.putSend(posting);
         try {
           await this.deps.state.flush();
@@ -563,25 +594,15 @@ export class RunManager {
           floor = null;
           continue;
         }
-        // The place in the run registry is taken before the POST, and becomes the run's record when
-        // Hermes takes it (synchronously after the answer): two POSTs out at once cannot both take
-        // the last place
-        this.refuseWhenRegistryFull();
-        const options = this.runOptions(record.sessionKey) ?? {};
         posted = true;
-        this.admitting += 1;
-        try {
-          accepted = await this.deps.hermes.runs.start({
-            input: text,
-            sessionId: session.sessionId,
-            idempotencyKey: hermesIdempotencyKey(record.key, digestText),
-            ...(options.model ? { model: options.model } : {}),
-            ...(options.provider ? { provider: options.provider } : {}),
-            ...(options.modelOptions ? { modelOptions: options.modelOptions } : {}),
-          });
-        } finally {
-          this.admitting -= 1;
-        }
+        accepted = await this.deps.hermes.runs.start({
+          input: text,
+          sessionId: request.sessionId,
+          idempotencyKey: hermesIdempotencyKey(record.key, digestText),
+          ...(request.model ? { model: request.model } : {}),
+          ...(request.provider ? { provider: request.provider } : {}),
+          ...(request.modelOptions ? { modelOptions: request.modelOptions } : {}),
+        });
       } catch (err) {
         if (this.closing && !posted) {
           if (!acked && !postedBefore) this.restore(record, null);
@@ -591,7 +612,8 @@ export class RunManager {
           if (live.sessionId && this.deps.directory.forget(record.sessionKey, live.sessionId)) {
             this.deps.directory.rememberGone(record.sessionKey, live.sessionId);
           }
-          if (attempt === 0 && this.deps.directory.keys.isMain(record.sessionKey)) {
+          // Main starts over in a new conversation, unless this send was posted to the one that is gone
+          if (attempt === 0 && !postedBefore && this.deps.directory.keys.isMain(record.sessionKey)) {
             floor = null;
             continue;
           }
@@ -611,6 +633,8 @@ export class RunManager {
           this.restore(record, null);
         }
         throw err;
+      } finally {
+        if (admitted) this.admitting -= 1;
       }
     }
     live.hermesRunId = accepted.runId;

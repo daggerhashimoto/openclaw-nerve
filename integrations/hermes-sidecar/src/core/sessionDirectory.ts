@@ -505,9 +505,11 @@ export class SessionDirectory {
    * Hermes' sessions, newest activity first (cached for a moment), up to LISTED_SESSIONS:
    * - `truncated`: Hermes holds more than were shown, or may: true whenever Hermes' first read said
    *   it has more, even when the backfill brought the rest (two reads are two queries);
-   * - `oldestActive`: the `last_active` of the oldest unpinned session the read went through (hidden
-   *   and excluded ones count; Hermes adds pinned ones after its window), so a session missing from
-   *   `sessions` and active after it is not in Hermes' list at all; null when there is none.
+   * - `oldestActive`: a read boundary, the `last_active` of the oldest unpinned session the read
+   *   went through (Hermes adds pinned ones after its window); null when there is none. When
+   *   `truncated` is false the list came from one query, which held every unpinned session last
+   *   active after it. It does not prove a session missing from `sessions` is absent from Hermes:
+   *   `sessions` leaves some out (below), and a list from two queries can miss one that moved.
    * Hidden, archived and delegate-child sessions are left out, as are the ones a group excludes
    * (`excludeSession`) and those being made here (`makeSession`) until they are bound; both apply to
    * a cached list too. When Hermes has more than LISTED_SESSIONS, up to LIST_BACKFILL more are read

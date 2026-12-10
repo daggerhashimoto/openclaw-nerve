@@ -44,23 +44,27 @@ describe('sessions_list', () => {
     expect(listing).toMatchObject({ count: 3, hasMore: false, limitApplied: 200 });
     expect(listing.nextOffset).toBeUndefined();
     const byKey = new Map(listing.sessions.map((row) => [row.key, row]));
+    // A Hermes session's key depends on the groups in the build (a cron run gets one of its own):
+    // find those rows by their Hermes session id
+    const byId = (rows: Listing['sessions'], id: string) => rows.find((row) => row.sessionId === id);
     expect(byKey.get(MAIN)).toEqual({
       key: MAIN, agentId: 'hermes', kind: 'main', channel: 'unknown', archived: false, pinned: false, sidebarRoot: false,
       label: 'Hermes', displayName: 'Hermes', updatedAt: expect.any(Number),
       model: 'glm-5.3', modelProvider: 'opencode-go', thinkingLevel: 'medium',
     });
-    expect(byKey.get('agent:hermes:direct:api_one')).toMatchObject({
-      sessionId: 'api_one', kind: 'other', channel: 'api_server', label: 'Recent API chat', model: 'deepseek-v4.1-flash',
+    expect(byId(listing.sessions, 'api_one')).toMatchObject({
+      key: 'agent:hermes:direct:api_one', kind: 'other', channel: 'api_server', label: 'Recent API chat', model: 'deepseek-v4.1-flash',
     });
-    expect(byKey.get('agent:hermes:direct:api_one')!.modelProvider).toBeUndefined();
-    expect(byKey.get('agent:hermes:direct:cron_run')).toMatchObject({ kind: 'cron', channel: 'internal' });
+    expect(byId(listing.sessions, 'api_one')!.modelProvider).toBeUndefined();
+    // A cron run's session is listed, as OpenClaw lists its cron sessions
+    expect(byId(listing.sessions, 'cron_run')).toMatchObject({ kind: 'cron', channel: 'internal', label: 'Nightly report' });
     // Older than a day: not in Nerve's window
-    expect(byKey.has('agent:hermes:direct:local-abc')).toBe(false);
+    expect(byId(listing.sessions, 'local-abc')).toBeUndefined();
 
     const everything = await list();
     expect(everything.count).toBe(4);
     expect(everything.limitApplied).toBe(100);
-    expect(everything.sessions.find((row) => row.key === 'agent:hermes:direct:local-abc')).toMatchObject({ model: 'deepseek-v4.1-flash', modelProvider: 'opencode-go', channel: 'local' });
+    expect(byId(everything.sessions, 'local-abc')).toMatchObject({ model: 'deepseek-v4.1-flash', modelProvider: 'opencode-go', channel: 'local' });
   });
 
   it('filters by kind, label, search, parent and run state, and pages', async () => {
@@ -71,10 +75,13 @@ describe('sessions_list', () => {
     await c.request('sessions.send', { key: 'agent:hermes:subagent:kid', message: 'go', idempotencyKey: 'kid-run' });
 
     const keys = (l: Listing) => l.sessions.map((row) => row.key);
-    expect(keys(await list({ kinds: ['cron'] }))).toEqual(['agent:hermes:direct:cron_run']);
+    // Hermes session ids, or the key for a session with none yet; a key depends on the groups in the build
+    const ids = (l: Listing) => l.sessions.map((row) => row.sessionId ?? row.key);
+    expect(ids(await list({ kinds: ['cron'] }))).toEqual(['cron_run']);
     expect(keys(await list({ kinds: 'main' }))).toEqual([MAIN]);
-    expect(keys(await list({ label: 'Nightly report' }))).toEqual(['agent:hermes:direct:cron_run']);
-    expect(keys(await list({ search: 'NIGHTLY' }))).toEqual(['agent:hermes:direct:cron_run']);
+    expect(ids(await list({ kinds: ['other'] }))).not.toContain('cron_run');
+    expect(ids(await list({ label: 'Nightly report' }))).toEqual(['cron_run']);
+    expect(ids(await list({ search: 'NIGHTLY' }))).toEqual(['cron_run']);
     expect(keys(await list({ search: 'api_one' }))).toEqual(['agent:hermes:direct:api_one']);
     expect(keys(await list({ excludeSubagents: true }))).not.toContain('agent:hermes:subagent:kid');
     const active = await list({ activeOnly: true });
@@ -107,6 +114,27 @@ describe('sessions_list', () => {
     expect(listing).toMatchObject({ hasMore: true, nextOffset: listing.count, truncationReason: 'byte-limit' });
     const next = detailsOf(await invokeTool(h.sidecar.port, { tool: 'sessions_list', args: { limit: 200, offset: listing.nextOffset } })) as unknown as Listing;
     expect(next.sessions[0].key).toBe(`agent:hermes:direct:s${listing.count}`);
+  });
+
+  it('takes a session under a cron key as a cron run, whatever its source says', async () => {
+    // The key a cron group gives a cron run's session (`agent:<agent>:cron:…`, as OpenClaw's own
+    // cron sessions are named), on a row that does not say its source
+    const rows = [
+      { key: 'agent:hermes:cron:jobs:run:20261209_213725_9f63d6', sessionId: '20261209_213725_9f63d6', label: 'Nightly report' },
+      { key: 'agent:hermes:cron:c84500f49eb2:run:cron_c84500f49eb2_1', sessionId: 'cron_c84500f49eb2_1', channel: 'cron' },
+      { key: 'agent:hermes:direct:cronish', sessionId: 'cronish', label: 'agent:hermes:cron: in a title is not a cron run' },
+      { key: 'agent:other:cron:jobs:run:x', sessionId: 'x' },
+    ];
+    const sessions = defineGroup({ name: 'sessions', handlers: { 'sessions.list': async () => ({ ts: 1, count: rows.length, sessions: rows }) } });
+    h = await startHarness({ sidecar: { groups: withGroups(sessions) } });
+    const listing = await list();
+    expect(listing.sessions.map((row) => [row.sessionId, row.kind, row.channel])).toEqual([
+      ['20261209_213725_9f63d6', 'cron', 'internal'],
+      ['cron_c84500f49eb2_1', 'cron', 'internal'],
+      ['cronish', 'other', 'unknown'],
+      ['x', 'other', 'unknown'],
+    ]);
+    expect((await list({ kinds: ['cron'] })).count).toBe(2);
   });
 
   it('reads the answer of sessions.list as data: rows without a key and odd fields are dropped', async () => {

@@ -28,11 +28,16 @@ const KINDS = ['main', 'group', 'cron', 'hook', 'node', 'other'] as const;
 /**
  * OpenClaw's list kind for a row: the agent's main conversation is `main`, a Hermes cron run's
  * session is `cron`, the rest are `other`. A cron run is an ordinary session with `source: "cron"`
- * (hermes_cli/web_routers/cron.py:528), which `sessions.list` keeps in the row's `channel`.
+ * (hermes_cli/web_routers/cron.py:528), which `sessions.list` keeps in the row's `channel`. The
+ * crons group (HS-03) also gives these sessions keys of their own, `agent:<agent>:cron:…`, as
+ * OpenClaw names its cron sessions: such a key is a cron run whatever the row says of its source.
+ * Cron runs are listed, as OpenClaw's tool lists its cron sessions.
  */
 export function kindOf(ctx: SidecarContext, row: Row): string {
-  if (ctx.keys.isMain(row.key as string)) return 'main';
-  return str(row, 'channel') === 'cron' ? 'cron' : 'other';
+  const key = row.key as string;
+  if (ctx.keys.isMain(key)) return 'main';
+  if (key.startsWith(`agent:${ctx.agentId}:cron:`) || str(row, 'channel') === 'cron') return 'cron';
+  return 'other';
 }
 
 /** The parent a row names: `parentSessionKey`, or `spawnedBy` as OpenClaw falls back to it. */

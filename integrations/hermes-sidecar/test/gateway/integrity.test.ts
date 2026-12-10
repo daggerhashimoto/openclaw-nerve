@@ -139,6 +139,24 @@ describe('the rows a send can bind', () => {
   });
 });
 
+describe('a resend whose send record was pruned', () => {
+  it('is answered as settled and posts nothing, also after a restart', async () => {
+    const c = await setup({ sidecar: { stateLimits: { maxSends: 2 } } });
+    for (const key of ['old-1', 'old-2', 'old-3']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: `msg ${key}`, idempotencyKey: key });
+      await c.waitForRunEnd(key);
+    }
+    expect(h.sidecar.ctx.state.send('old-1')).toBeNull();
+    const posts = runPosts().length;
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'msg old-1', idempotencyKey: 'old-1' })).toEqual({ runId: 'old-1', status: 'ok' });
+    await expect(c.request('chat.send', { sessionKey: 'agent:hermes:direct:elsewhere', message: 'x', idempotencyKey: 'old-1' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    await h.restart();
+    const again = await h.client();
+    expect(await again.request('chat.send', { sessionKey: MAIN, message: 'msg old-1', idempotencyKey: 'old-1' })).toEqual({ runId: 'old-1', status: 'ok' });
+    expect(runPosts()).toHaveLength(posts);
+  });
+});
+
 describe('the idempotency key is reserved before anything waits', () => {
   it('answers a duplicate sent while the first is still creating its session with in_flight, and posts once', async () => {
     const c = await setup();
@@ -163,7 +181,7 @@ describe('the idempotency key is reserved before anything waits', () => {
     ]);
     expect(a).toEqual({ status: 'fulfilled', value: { runId: 'cross', status: 'started' } });
     expect(b.status).toBe('rejected');
-    expect((b as PromiseRejectedResult).reason).toMatchObject({ code: 'INVALID_REQUEST', message: 'idempotencyKey was already used for another session' });
+    expect((b as PromiseRejectedResult).reason).toMatchObject({ code: 'INVALID_REQUEST', message: 'this message was first sent before this conversation was reset; send it again as a new message' });
     await c.waitForRunEnd('cross');
     expect(runPosts()).toHaveLength(1);
     expect(h.sidecar.ctx.state.send('cross')).toMatchObject({ sessionKey: MAIN, status: 'completed' });
@@ -385,6 +403,49 @@ describe('the Hermes session a send makes for main', () => {
     expect(holders).toEqual([MAIN]);
     const after = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
     expect(after.sessions.filter((s) => s.sessionId === id).map((s) => s.key)).toEqual([MAIN]);
+  });
+});
+
+describe('a Hermes session made for main whose create got no answer', () => {
+  it('is removed from Hermes, and never listed, rather than left behind', async () => {
+    const c = await setup();
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'lost-create' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    // Hermes made it, and the answer is lost
+    h.fake.dropConnections();
+    await expect(send).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await waitUntil(() => !h.fake.store.sessions.has(id), 3_000, 'the session removed');
+    expect(h.fake.requests.some((r) => r.method === 'DELETE' && r.path === `/api/sessions/${id}`)).toBe(true);
+    const listed = await c.request('sessions.list', {}) as { sessions: Array<{ sessionId?: string }> };
+    expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    // The next send makes main's session afresh
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'lost-create' })).toEqual({ runId: 'lost-create', status: 'started' });
+    await c.waitForRunEnd('lost-create');
+  });
+});
+
+describe('an unused Hermes session whose removal fails', () => {
+  it('stays out of the list while the removal is tried again, until Hermes has removed it', async () => {
+    const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'elsewhere_2' }) });
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'retry-remove' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    h.sidecar.ctx.state.putSession({ key: MAIN, sessionId: 'elsewhere_2', lineageRootId: 'elsewhere_2', hermesSessionKey: null, createdBySidecar: true, lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId: null });
+    h.fake.failNext('DELETE', '/api/sessions/:id', 500, { code: 'busy' });
+    made.release();
+    expect(await send).toEqual({ runId: 'retry-remove', status: 'started' });
+    await waitUntil(() => h.fake.requests.some((r) => r.method === 'DELETE' && r.path === `/api/sessions/${id}`), 3_000, 'the first removal');
+    await sleep(100);
+    expect(h.fake.store.sessions.has(id)).toBe(true);
+    const listed = await c.request('sessions.list', {}) as { sessions: Array<{ sessionId?: string }> };
+    expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    await waitUntil(() => !h.fake.store.sessions.has(id), 4_000, 'the removal tried again');
+    await c.waitForRunEnd('retry-remove');
   });
 });
 

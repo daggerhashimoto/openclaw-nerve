@@ -245,6 +245,31 @@ describe('hooks and rules a group adds from attach', () => {
     expect(await h.sidecar.ctx.directory.listHermesPage()).toMatchObject({ truncated: false, sessions: [expect.objectContaining({ id: 'few_1' })] });
   });
 
+  it('fills a full list again when a group\'s exclusions take sessions out of it, and says where Hermes\' list stopped', async () => {
+    const excluded = new Set<string>();
+    const group = defineGroup({ name: 'seam-test', handlers: {}, excludeSession: (id) => excluded.has(id) });
+    await start(withGroups(group), {
+      seed: (fake) => {
+        // 205 sessions, the newest most active; ten of the newest are a group's own
+        for (let i = 0; i < 205; i++) fake.store.createSession({ id: `s_${String(i).padStart(3, '0')}`, lastActive: 2_000_000 - i });
+        for (let i = 0; i < 10; i++) excluded.add(`s_${String(i).padStart(3, '0')}`);
+      },
+    });
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.sessions).toHaveLength(195);
+    expect(page.sessions.some((s) => excluded.has(s.id))).toBe(false);
+    expect(page.truncated).toBe(false);
+    expect(page.oldestActive).toBe(2_000_000 - 204);
+  });
+
+  it('says where Hermes\' list stopped when it cut it short', async () => {
+    await start(METHOD_GROUPS, { seed: (fake) => { for (let i = 0; i < 300; i++) fake.store.createSession({ id: `t_${i}`, lastActive: 3_000_000 - i }); } });
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page).toMatchObject({ truncated: true });
+    expect(page.sessions).toHaveLength(200);
+    expect(page.oldestActive).toBe(3_000_000 - 199);
+  });
+
   it('lists the runs Hermes holds', async () => {
     const c = await start(METHOD_GROUPS);
     h.fake.store.scripts.push([{ hang: true }]);

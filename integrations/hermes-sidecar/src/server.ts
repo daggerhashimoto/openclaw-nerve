@@ -106,10 +106,21 @@ export function loadConfiguration(env: Env, options: { homedir?: string } = {}):
   return { config, settings: parsed.store };
 }
 
-function httpRefusal(res: http.ServerResponse, refusal: Refusal): void {
-  const body = JSON.stringify({ ok: false, error: { type: refusal.code, message: refusal.message } });
-  res.writeHead(refusal.httpStatus ?? 403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-  res.end(body);
+/**
+ * Answer an HTTP request the hardening refused. 413 and 429 carry the error types an OpenClaw
+ * gateway sends for them (`invalid_request_error`, `rate_limited`), and 429 a `Retry-After` in
+ * seconds from the refusal's `retryAfterMs` (1 when it has none); other refusals carry their code.
+ */
+function httpRefusal(res: http.ServerResponse, refusal: Refusal & { retryAfterMs?: number }): void {
+  const status = refusal.httpStatus ?? 403;
+  const type = status === 413 ? 'invalid_request_error' : status === 429 ? 'rate_limited' : refusal.code;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  if (status === 429) {
+    const ms = typeof refusal.retryAfterMs === 'number' && refusal.retryAfterMs > 0 ? refusal.retryAfterMs : 1_000;
+    headers['Retry-After'] = String(Math.ceil(ms / 1_000));
+  }
+  res.writeHead(status, headers);
+  res.end(JSON.stringify({ ok: false, error: { type, message: refusal.message } }));
 }
 
 export interface RunningSidecar {
@@ -232,6 +243,7 @@ export function isStartAborted(err: unknown): boolean {
  *  3. Requests still being handled finish (bounded).
  *  4. The runs stop: nothing new is posted, event streams close, pumps and sends still being
  *     prepared finish (bounded). A send not posted yet stays on disk and is posted at the next start.
+ *     Removals of unused Hermes sessions still to be tried again stop.
  *  5. The background startup checks finish (bounded).
  *  6. The groups detach, the last attached first.
  *  7. The HTTP connections and the listener close.
@@ -321,6 +333,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
       });
       // 4. Runs
       await step('runs', () => runs.close(CLOSE_WAIT_MS));
+      directory.close();
       // 5. Startup checks
       await step('startup checks', () => within(startupChecks, CLOSE_WAIT_MS));
       // 6. Groups, last attached first

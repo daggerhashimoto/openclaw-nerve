@@ -102,7 +102,9 @@ export function snapshotOf(sessions: readonly HermesSession[], keyFor: (session:
  * On an incomplete list, a session not in it is `missing` when it was active after the window's
  * edge, and nothing otherwise (it may only have aged out). That is no proof it is gone: the list can
  * be put together from two reads (core/sessionDirectory.ts `listHermesPage`), and a session can move
- * between them. The caller asks Hermes about a missing session before it tells anyone. The edge is
+ * between them. The caller asks Hermes about a missing session before it tells anyone. A session the
+ * caller watches (`watched`) is missing whenever an incomplete list leaves it out, edge or not: its
+ * subscribers are owed an answer, and a list holding only pins has no edge at all. The edge is
  * `oldestActive`, the oldest unpinned session the read went through (pins come after Hermes' window
  * with any stamp, sessions.py:1436-1461), or the oldest unpinned session `after` shows. A session
  * with the edge's own stamp is not judged: Hermes orders such ties by start time and id
@@ -111,7 +113,7 @@ export function snapshotOf(sessions: readonly HermesSession[], keyFor: (session:
 export function diffSnapshots(
   before: ListSnapshot,
   after: ListSnapshot,
-  options: { complete: boolean; oldestActive?: number | null },
+  options: { complete: boolean; oldestActive?: number | null; watched?: (key: string) => boolean },
 ): ListChange[] {
   const changes: ListChange[] = [];
   let oldest = Number.POSITIVE_INFINITY;
@@ -126,7 +128,7 @@ export function diffSnapshots(
   for (const [rootId, was] of before) {
     if (after.has(rootId)) continue;
     if (complete) changes.push({ kind: 'deleted', key: was.key, rootId });
-    else if (was.lastActive > edge) changes.push({ kind: 'missing', key: was.key, rootId });
+    else if (was.lastActive > edge || options.watched?.(was.key) === true) changes.push({ kind: 'missing', key: was.key, rootId });
   }
   for (const [rootId, now] of after) {
     const was = before.get(rootId);

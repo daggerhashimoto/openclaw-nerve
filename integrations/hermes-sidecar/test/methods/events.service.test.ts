@@ -38,6 +38,11 @@ interface Stub {
   holdMessages(options?: { after?: boolean }): () => void;
   holdList(): () => void;
   holdResolve(): () => void;
+  /** Sessions whose own read (GET /api/sessions/{id}) fails like a dropped connection. */
+  failGet: Set<string>;
+  /** A session id whose messages Hermes answers under another (the live tip after a rotation). */
+  tips: Map<string, string>;
+  holdGet(): () => void;
   /** Fields a session's own row has (GET /api/sessions/{id}): `archived`, `hidden`. */
   flags: Map<string, Partial<HermesSession>>;
   /** Keys directory.resolve refuses as an alias of another key's session. */
@@ -79,6 +84,7 @@ function stub(): Stub {
     messages: [] as Array<{ gate: Promise<void>; after: boolean }>,
     list: [] as Array<Promise<void>>,
     resolve: [] as Array<Promise<void>>,
+    get: [] as Array<Promise<void>>,
   };
   const stored = new Map<string, number>([[MAIN, Date.now()], [OTHER, Date.now()]]);
   const maxMapped = { n: Number.POSITIVE_INFINITY };
@@ -97,6 +103,8 @@ function stub(): Stub {
   const listTruncated = { on: false };
   const refuseKeys = new Set<string>();
   const flags = new Map<string, Partial<HermesSession>>();
+  const failGet = new Set<string>();
+  const tips = new Map<string, string>();
   const sends: Stub['sends'] = [];
   const deleted = new Set<string>();
   const ctx = {
@@ -125,10 +133,14 @@ function stub(): Stub {
           if (deleted.has(sessionId)) throw new HermesError('http', 'gone', { status: 404, code: 'session_not_found' });
           const all = rows.get(sessionId) ?? [];
           const tail = all.slice(-options.limit);
-          return { sessionId, rows: tail, hasMore: all.length > tail.length, nextCursor: null };
+          // Compression moved the conversation on: Hermes answers with the live tip's id
+          return { sessionId: tips.get(sessionId) ?? sessionId, rows: tail, hasMore: all.length > tail.length, nextCursor: null };
         },
         async get(id: string) {
           calls.push(`get ${id}`);
+          const held = holds.get.shift();
+          if (held) await held;
+          if (failGet.has(id)) throw new HermesError('network', 'reset');
           if (deleted.has(id) || !rows.has(id)) throw new HermesError('http', 'not found', { status: 404, code: 'session_not_found' });
           return { id, ...flags.get(id) };
         },
@@ -181,7 +193,14 @@ function stub(): Stub {
         store(key, { sessionId: session.id, lineageRootId: root });
         return key;
       },
-      noteSessionId: () => false,
+      // Records the live tip a read answered with, as core/sessionDirectory.ts noteSessionId does
+      noteSessionId: (key: string, id: string, expected?: string | null) => {
+        const entry = mapping.get(key);
+        if (!entry || entry.sessionId === id) return false;
+        if (expected !== undefined && entry.sessionId !== expected) return false;
+        mapping.set(key, { ...entry, sessionId: id });
+        return true;
+      },
       // The sessions the list shows, read through the directory as sessions.list reads them
       listHermes: async () => {
         const { sessions: listed } = await (ctx as unknown as { hermes: { sessions: { list(): Promise<{ sessions: HermesSession[] }> } } }).hermes.sessions.list();
@@ -228,7 +247,7 @@ function stub(): Stub {
   };
   return {
     ctx, hub, calls, rows, sessions, busy, emitRun, mapping, failMessages,
-    holdMessages, holdList: hold(holds.list), holdResolve: hold(holds.resolve), failResolve, sends, deleted, mapFull, stored, maxMapped, listTruncated, refuseKeys, flags,
+    holdMessages, holdList: hold(holds.list), holdResolve: hold(holds.resolve), failResolve, sends, deleted, mapFull, stored, maxMapped, listTruncated, refuseKeys, flags, failGet, tips, holdGet: hold(holds.get),
   };
 }
 
@@ -1335,5 +1354,122 @@ describe('round 7: absence from a list that may be incomplete is asked about', (
     await vi.advanceTimersByTimeAsync(5_000);
     expect(deletes(a)).toEqual([OTHER]);
     expect(s.mapping.get(OTHER)).toEqual({ sessionId: null, lineageRootId: null });
+  });
+});
+
+describe('round 8', () => {
+  const deletes = (conn: { sent: Array<{ event: string; payload: Record<string, unknown> }> }) => noticesOf(conn).filter((n) => n.payload.reason === 'delete').map((n) => n.payload.sessionKey);
+  const phases = (conn: { sent: Array<{ event: string; payload: Record<string, unknown> }> }) => noticesOf(conn).filter((n) => n.payload.phase === 'message');
+  async function stop(x: SessionEvents): Promise<void> {
+    const closing = x.close(10);
+    await vi.advanceTimersByTimeAsync(20);
+    await closing;
+  }
+
+  it('a watched session gone from a list with no usable edge (only a pin left) is asked about', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    s.sessions.push({ id: 'pin', message_count: 1, last_active: 300, pinned: true }, { id: 's-other', message_count: 1, last_active: 200 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // Archived: only the pin is listed now
+    s.flags.set('s-other', { archived: true });
+    s.sessions.splice(1, 1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(s.calls).toContain('get s-other');
+    expect(deletes(a)).toEqual([OTHER]);
+    expect(phases(a)).toHaveLength(1);
+  });
+
+  it('an archived session stays off the clock across a rotation a run of the sidecar\'s shows', async () => {
+    const slow = new SessionEvents(s.ctx, { pollMs: 1_000, listPollMs: 5_000 });
+    slow.start();
+    try {
+      const a = connect(s.hub);
+      await slow.subscribe(a, OTHER);
+      s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      s.sessions.length = 0;
+      await vi.advanceTimersByTimeAsync(5_000);
+      // A run's read finds the conversation rotated to a new tip
+      s.tips.set('s-other', 's-tip');
+      s.emitRun({ runId: 'k8', sessionKey: OTHER, hermesRunId: 'run_8' }, { event: 'tool.completed' }, { replayed: false });
+      await vi.advanceTimersByTimeAsync(0);
+      const reads = () => s.calls.filter((c) => c.startsWith('messages ')).length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      const before = reads();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reads()).toBe(before);
+    } finally {
+      await stop(slow);
+    }
+  });
+
+  it('a prompt that may belong to a send whose POST got no answer is a read-again notice, not a row without its key', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    s.sends.push({ key: 'kL', sessionKey: MAIN, status: 'lost', hermesRunId: null, userRowId: null, floorRowId: 0, createdAt: 1, textDigest: digestText('go'), postAttempted: true } as Stub['sends'][number]);
+    add(s, 's-main', 'user', 'go');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(messagesOf(a)).toEqual([]);
+    expect(phases(a)).toHaveLength(1);
+  });
+
+  it('a run read made at once that fails is tried again for the run, on an archived session', async () => {
+    const slow = new SessionEvents(s.ctx, { pollMs: 60_000, listPollMs: 5_000 });
+    slow.start();
+    try {
+      const a = connect(s.hub);
+      await slow.subscribe(a, OTHER);
+      s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      s.sessions.length = 0;
+      await vi.advanceTimersByTimeAsync(5_000);
+      const row = add(s, 's-other', 'assistant', 'a tool call');
+      s.failMessages.next = new HermesError('network', 'reset');
+      s.emitRun({ runId: 'k9', sessionKey: OTHER, hermesRunId: 'run_9' }, { event: 'tool.completed' }, { replayed: false });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(messagesOf(a)).toEqual([`h${row.id}`]);
+    } finally {
+      await stop(slow);
+    }
+  });
+
+  it('sessions left undecided by failed requests do not keep others from being asked', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    s.listTruncated.on = true;
+    const ids = ['m1', 'm2', 'm3', 'm4', 'm5'];
+    s.sessions.push({ id: 'n', message_count: 1, last_active: 900 });
+    ids.forEach((id, i) => { s.rows.set(id, []); s.sessions.push({ id, message_count: 1, last_active: 800 - i }); });
+    s.sessions.push({ id: 'old', message_count: 1, last_active: 10 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // All five go from the list; Hermes does not answer for the first four, the fifth was archived
+    for (const id of ids.slice(0, 4)) s.failGet.add(id);
+    s.flags.set('m5', { archived: true });
+    s.sessions.splice(1, 5);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(deletes(a)).toEqual(['agent:hermes:direct:m5']);
+  });
+
+  it('a confirmation that answers after list polling stopped records nothing', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    s.listTruncated.on = true;
+    // x is listed and mapped, and nobody watches it: only the list's confirmation can record it
+    s.rows.set('x', []);
+    s.sessions.push({ id: 'n1', message_count: 1, last_active: 300 }, { id: 'x', message_count: 1, last_active: 200 }, { id: 'old', message_count: 1, last_active: 100 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(s.mapping.get('agent:hermes:direct:x')).toEqual({ sessionId: 'x', lineageRootId: 'x' });
+    const release = s.holdGet();
+    s.deleted.add('x');
+    s.sessions.splice(1, 1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(s.calls).toContain('get x');
+    // The last tab goes while Hermes is asked: the list stops
+    disconnect(s.hub, a);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.mapping.get('agent:hermes:direct:x')).toEqual({ sessionId: 'x', lineageRootId: 'x' });
   });
 });

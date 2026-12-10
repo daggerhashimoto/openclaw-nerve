@@ -89,6 +89,8 @@ export interface EventsLimits {
   runReadRetries: number;
   /** Sessions missing from one list read that Hermes is asked about (the rest wait for the next). */
   confirmsPerList: number;
+  /** A missing session Hermes said is still there is asked about again after this long. */
+  recheckMs: number;
   /** Text fields of a delivered row are cut to this many characters, as `chat.history` cuts them. */
   maxChars: number;
 }
@@ -108,6 +110,7 @@ export const DEFAULT_LIMITS: EventsLimits = {
   touchMs: 30_000,
   runReadRetries: 3,
   confirmsPerList: 4,
+  recheckMs: 5 * 60_000,
   maxChars: 8_000,
 };
 
@@ -173,6 +176,8 @@ interface Watch {
    * does).
    */
   switchPending: boolean;
+  /** A read asked for by a run of the sidecar's is waiting to start (it may read a session off the list). */
+  runNext: boolean;
   /** The directory refused the key (another key's session): the subscribe is refused with it. */
   refusal: MethodError | null;
   reading: Promise<void> | null;
@@ -209,6 +214,12 @@ export class SessionEvents {
    * one does not read it again, nor ask Hermes to find it. Cleared when the list shows it again.
    */
   private readonly gone = new Map<string, { id: string; root: string }>();
+  /**
+   * Missing sessions Hermes was asked about (lineage root → when, and whether it said the session is
+   * there; bounded): the ones asked longest ago go first, and one Hermes said is there is not asked
+   * again for a while.
+   */
+  private readonly asked = new Map<string, { at: number; there: boolean }>();
   private closed = false;
   private keyOrder = 0;
 
@@ -234,6 +245,11 @@ export class SessionEvents {
 
   get listPolling(): boolean {
     return this.listTimer !== null || this.listReading;
+  }
+
+  /** The list's first read is in: later reads are compared with it (tests). */
+  get listStarted(): boolean {
+    return this.snapshot !== null;
   }
 
   get currentListInterval(): number {
@@ -344,6 +360,7 @@ export class SessionEvents {
       urgent: [],
       listEpoch: 0,
       switchPending: false,
+      runNext: false,
       refusal: null,
       reading: null,
       again: false,
@@ -369,7 +386,9 @@ export class SessionEvents {
   }
 
   /** Read a session's head now, or once more after the read going on. Never rejects. */
-  private read(watch: Watch): Promise<void> {
+  private read(watch: Watch, forRun = false): Promise<void> {
+    // A run's read that joins one going on keeps its reason for the pass it asks for
+    if (forRun) watch.runNext = true;
     if (watch.reading) {
       watch.again = true;
       return watch.reading;
@@ -387,7 +406,8 @@ export class SessionEvents {
         const startedAt = Date.now();
         // A read queued for a run of the sidecar's keeps that reason when it is met late
         const met = watch.urgent.filter((u) => u.at <= startedAt);
-        const forRun = met.some((u) => u.forRun);
+        const forRun = met.some((u) => u.forRun) || watch.runNext;
+        watch.runNext = false;
         const tries = met.reduce((most, u) => (u.forRun ? Math.max(most, u.tries) : most), 0);
         watch.urgent = watch.urgent.filter((u) => u.at > startedAt);
         try {
@@ -418,7 +438,7 @@ export class SessionEvents {
   private readSoon(watch: Watch, delayMs: number, forRun = false, tries = 0): void {
     if (this.closed) return;
     if (delayMs <= 0) {
-      void this.read(watch);
+      void this.read(watch, forRun);
       return;
     }
     const at = Date.now() + delayMs;
@@ -503,6 +523,7 @@ export class SessionEvents {
       if (parked.unlisted) watch.unlisted = parked.sessionId;
     }
     if (watch.sessionId !== sessionId) {
+      const was = watch.sessionId;
       const rotated = watch.sessionId !== null && entry!.lineageRootId !== null && entry!.lineageRootId === watch.lineageRootId;
       // Another conversation under the key (main started over, a reset): its rows are all new
       if (watch.sessionId !== null && !rotated) {
@@ -511,7 +532,9 @@ export class SessionEvents {
       }
       watch.sessionId = sessionId;
       watch.lineageRootId = entry!.lineageRootId;
+      // A rotation is the same conversation under a new id: it stays off the list as it was
       if (!rotated) watch.unlisted = null;
+      else if (watch.unlisted !== null && watch.unlisted === was) watch.unlisted = sessionId;
     }
     // It left the list and its subscribers were told: no clock reads of it
     if (watch.unlisted === sessionId && !forRun) return false;
@@ -579,6 +602,7 @@ export class SessionEvents {
     // Compression moved the conversation to a new id: record it as a history read does
     if (page.sessionId !== sessionId) {
       this.ctx.directory.noteSessionId(watch.key, page.sessionId, sessionId);
+      if (watch.unlisted === sessionId) watch.unlisted = page.sessionId;
       watch.sessionId = page.sessionId;
     }
     if (watch.cursor === null) {
@@ -672,7 +696,9 @@ export class SessionEvents {
    * the bindings do not mark as a prompt: it may be that send's, unproven.
    */
   private unclaimedPrompt(key: string, rows: HermesMessagesPage['rows'], bindings: ReturnType<typeof bindingsFor>): boolean {
-    const open = this.ctx.state.sendsForSession(key).filter((send) => send.userRowId === null && send.hermesRunId !== null);
+    // Hermes took it, or may have: a POST that got no answer can still have stored the prompt
+    const open = this.ctx.state.sendsForSession(key).filter((send) => send.userRowId === null
+      && (send.hermesRunId !== null || (send.status === 'lost' && send.postAttempted === true)));
     if (open.length === 0) return false;
     for (const row of rows) {
       if (row.role !== 'user' || row.display_kind === 'steer' || bindings(row.id)?.promptOf) continue;
@@ -752,7 +778,7 @@ export class SessionEvents {
       this.seenRuns.add(runId);
       if (this.seenRuns.size > 256) this.seenRuns.delete(this.seenRuns.values().next().value as string);
     }
-    if (first || READ_ON_EVENTS.has(event.event) || TERMINAL_RUN_EVENTS.has(event.event)) this.readSoon(watch, 0);
+    if (first || READ_ON_EVENTS.has(event.event) || TERMINAL_RUN_EVENTS.has(event.event)) this.readSoon(watch, 0, true);
     if (TERMINAL_RUN_EVENTS.has(event.event)) this.readSoon(watch, this.limits.settleMs, true);
   }
 
@@ -821,9 +847,18 @@ export class SessionEvents {
       const previous = this.snapshot;
       const next = snapshotOf(visible, (session) => this.keyOf(session, previous, mappedAtStart));
       if (this.snapshot) {
-        const found = diffSnapshots(this.snapshot, next, { complete: !truncated, oldestActive });
-        const changes = await this.confirmMissing(found, previous!, next);
+        const watched = (key: string) => (this.watches.get(key)?.subscribers.size ?? 0) > 0;
+        const listed = new Set(next.keys());
+        const found = diffSnapshots(this.snapshot, next, { complete: !truncated, oldestActive, watched });
+        const { changes, gone } = await this.confirmMissing(found, previous!, next);
+        // Stopped or closed while Hermes was asked: nothing it said is kept or told
         if (generation !== this.listGeneration || this.closed) return;
+        this.settleAsked(listed, next);
+        for (const { key, id, rootId } of gone) {
+          // Deleted in Hermes: recorded for the key as a read's 404 is (a key mapped elsewhere keeps that)
+          this.markGone(key, id, rootId);
+          if (this.ctx.directory.forget(key, id) || !this.ctx.state.session(key)) this.ctx.directory.rememberGone(key, id);
+        }
         // Only a change a client hears of counts as one: an activity stamp alone keeps backing off
         changed = changes.some((c) => c.kind !== 'active');
         if (changes.length > 0) this.ctx.directory.invalidate();
@@ -845,44 +880,66 @@ export class SessionEvents {
   /**
    * The changes with each `missing` session settled by asking Hermes for it (`GET /api/sessions/{id}`,
    * api_server.py:2625). A missing session is not proof of anything: the list may be incomplete.
-   * - 404: deleted. Told as `deleted`, and recorded for the key as a read's 404 is.
+   * - 404: deleted. Told as `deleted`; returned in `gone`, to be recorded for the key once the
+   *   caller has checked the read still counts.
    * - archived or hidden: it left the list. Told as `deleted` (gone from the list), as before.
-   * - there: only skipped by the read. Kept in the next snapshot, so it is no news when it shows again.
+   * - there: only skipped by the read. Kept in the next snapshot, so it is no news when it shows
+   *   again, and not asked about again for `recheckMs`.
    * - no answer, or past `confirmsPerList`: undecided. Kept, and judged again on the next read.
+   * The ones asked longest ago (never asked first) are asked first, so failures cannot starve others.
+   * Nothing here changes the state: the caller does, if the read still counts.
    */
-  private async confirmMissing(changes: ListChange[], before: ListSnapshot, next: ListSnapshot): Promise<ListChange[]> {
+  private async confirmMissing(changes: ListChange[], before: ListSnapshot, next: ListSnapshot): Promise<{ changes: ListChange[]; gone: Array<{ key: string; id: string; rootId: string }> }> {
     const out: ListChange[] = [];
-    let asked = 0;
+    const gone: Array<{ key: string; id: string; rootId: string }> = [];
+    const now = Date.now();
+    const missing: ListChange[] = [];
     for (const change of changes) {
-      if (change.kind !== 'missing') {
-        out.push(change);
-        continue;
-      }
+      if (change.kind === 'missing') missing.push(change);
+      else out.push(change);
+    }
+    const lastAsked = (change: ListChange) => this.asked.get(change.rootId)?.at ?? Number.NEGATIVE_INFINITY;
+    missing.sort((x, y) => lastAsked(x) - lastAsked(y));
+    let budget = this.limits.confirmsPerList;
+    for (const change of missing) {
       const was = before.get(change.rootId);
       if (!was) continue;
-      if (asked >= this.limits.confirmsPerList || this.closed) {
+      const known = this.asked.get(change.rootId);
+      if (budget <= 0 || this.closed || (known?.there === true && now - known.at < this.limits.recheckMs)) {
         next.set(change.rootId, was);
         continue;
       }
-      asked += 1;
+      budget -= 1;
       try {
         const session = await this.ctx.hermes.sessions.get(was.id);
-        if (session.archived === true || session.hidden === true) out.push({ ...change, kind: 'deleted' });
-        else next.set(change.rootId, was);
-      } catch (err) {
-        if (!(err instanceof HermesError && err.status === 404)) {
+        if (session.archived === true || session.hidden === true) {
+          out.push({ ...change, kind: 'deleted' });
+        } else {
           next.set(change.rootId, was);
-          continue;
+          this.noteAsked(change.rootId, true);
         }
-        // Deleted in Hermes: recorded for the key as a read's 404 is (a key mapped elsewhere keeps that)
-        this.markGone(change.key, was.id, change.rootId);
-        if (this.ctx.directory.forget(change.key, was.id) || !this.ctx.state.session(change.key)) {
-          this.ctx.directory.rememberGone(change.key, was.id);
+      } catch (err) {
+        if (err instanceof HermesError && err.status === 404) {
+          gone.push({ key: change.key, id: was.id, rootId: change.rootId });
+          out.push({ ...change, kind: 'deleted' });
+        } else {
+          next.set(change.rootId, was);
+          this.noteAsked(change.rootId, false);
         }
-        out.push({ ...change, kind: 'deleted' });
       }
     }
-    return out;
+    return { changes: out, gone };
+  }
+
+  private noteAsked(rootId: string, there: boolean): void {
+    this.asked.delete(rootId);
+    this.asked.set(rootId, { at: Date.now(), there });
+    while (this.asked.size > this.limits.maxWatches * 16) this.asked.delete(this.asked.keys().next().value as string);
+  }
+
+  /** Forget what was asked about sessions the list shows again, or that are no longer kept at all. */
+  private settleAsked(listed: ReadonlySet<string>, next: ListSnapshot): void {
+    for (const rootId of [...this.asked.keys()]) if (listed.has(rootId) || !next.has(rootId)) this.asked.delete(rootId);
   }
 
   /**
@@ -960,6 +1017,7 @@ export class SessionEvents {
     this.watches.clear();
     this.seenRuns.clear();
     this.gone.clear();
+    this.asked.clear();
   }
 }
 

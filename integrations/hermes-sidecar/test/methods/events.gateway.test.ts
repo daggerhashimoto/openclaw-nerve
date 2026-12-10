@@ -276,6 +276,20 @@ describe('the session tree', () => {
   });
 });
 
+describe('a deletion the session events found', () => {
+  it('is recorded for the key, so the history read the notice brings asks Hermes nothing', async () => {
+    await start({}, { seed: seedCli });
+    const tab = await h.client();
+    await tab.request('sessions.messages.subscribe', { key: CLI_KEY });
+    h.fake.store.deleteSession(CLI_ID);
+    await tab.waitFor(() => changes(tab).some((p) => p.sessionKey === CLI_KEY && p.phase === 'message'), 4_000, 'the notice');
+    const reads = () => h.fake.requests.filter((r) => r.path.includes(CLI_ID)).length;
+    const after = reads();
+    expect(await history(tab, CLI_KEY)).toEqual([]);
+    expect(reads()).toBe(after);
+  });
+});
+
 describe('sessions the sidecar keeps out of the list', () => {
   it('a session a group excludes (its own throwaway session) is never told as created, nor given a key', async () => {
     await start();

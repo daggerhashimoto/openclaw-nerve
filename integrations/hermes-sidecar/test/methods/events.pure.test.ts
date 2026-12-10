@@ -93,6 +93,12 @@ describe('diffSnapshots', () => {
     expect(diffSnapshots(before, after, { complete: true })).toContainEqual({ kind: 'deleted', key: 'agent:hermes:direct:old', rootId: 'old' });
   });
 
+  it('takes an empty list for everything gone only when it is complete', () => {
+    const before = snap([session('a'), session('b')]);
+    expect(diffSnapshots(before, snap([]), { complete: false })).toEqual([]);
+    expect(diffSnapshots(before, snap([]), { complete: true }).map((c) => c.kind)).toEqual(['deleted', 'deleted']);
+  });
+
   it('follows a compression rotation by lineage root, as one patched session', () => {
     const before = snap([session('root')]);
     const after = snap([session('tip', { _lineage_root_id: 'root' })]);

@@ -37,6 +37,8 @@ interface Stub {
   holdMessages(options?: { after?: boolean }): () => void;
   holdList(): () => void;
   holdResolve(): () => void;
+  /** Hermes cut its list short (`has_more`). */
+  listTruncated: { on: boolean };
   /** When each mapping was last stored (fake clock), and the most the map holds besides main. */
   stored: Map<string, number>;
   maxMapped: { n: number };
@@ -87,6 +89,7 @@ function stub(): Stub {
   };
   const failResolve = { next: 0 };
   const mapFull = { on: false };
+  const listTruncated = { on: false };
   const sends: Stub['sends'] = [];
   const deleted = new Set<string>();
   const ctx = {
@@ -119,7 +122,7 @@ function stub(): Stub {
         },
         async list() {
           calls.push('list');
-          const answer = { sessions: [...sessions], hasMore: false };
+          const answer = { sessions: [...sessions], hasMore: listTruncated.on };
           const held = holds.list.shift();
           if (held) await held;
           return answer;
@@ -171,6 +174,13 @@ function stub(): Stub {
         const { sessions: listed } = await (ctx as unknown as { hermes: { sessions: { list(): Promise<{ sessions: HermesSession[] }> } } }).hermes.sessions.list();
         return listed.filter((x) => !x.hidden && !x.archived && !x.is_internal_child);
       },
+      listHermesPage: async () => {
+        const { sessions: listed, hasMore } = await (ctx as unknown as { hermes: { sessions: { list(): Promise<{ sessions: HermesSession[]; hasMore: boolean }> } } }).hermes.sessions.list();
+        return { sessions: listed.filter((x) => !x.hidden && !x.archived && !x.is_internal_child), truncated: hasMore };
+      },
+      rememberGone: (key: string) => {
+        if (key.startsWith('agent:hermes:direct:') && !mapping.has(key)) mapping.set(key, { sessionId: null, lineageRootId: null });
+      },
       forget: (key: string, expected?: string) => {
         const entry = mapping.get(key);
         if (!entry || (expected !== undefined && entry.sessionId !== expected)) return false;
@@ -202,7 +212,7 @@ function stub(): Stub {
   };
   return {
     ctx, hub, calls, rows, sessions, busy, emitRun, mapping, failMessages,
-    holdMessages, holdList: hold(holds.list), holdResolve: hold(holds.resolve), failResolve, sends, deleted, mapFull, stored, maxMapped,
+    holdMessages, holdList: hold(holds.list), holdResolve: hold(holds.resolve), failResolve, sends, deleted, mapFull, stored, maxMapped, listTruncated,
   };
 }
 
@@ -712,14 +722,14 @@ describe('a session deleted in Hermes while a tab shows it', () => {
     expect(phases(a)).toHaveLength(1);
   });
 
-  it('after its own 404 it reads the session no more, a new subscribe included, and leaves the mapping to the history read', async () => {
+  it('after its own 404 it reads the session no more, a new subscribe included, and records the deletion in the mapping', async () => {
     const a = connect(s.hub);
     await service.subscribe(a, OTHER);
     s.deleted.add('s-other');
     await vi.advanceTimersByTimeAsync(1_000);
     expect(phases(a)).toHaveLength(1);
-    // The history read the notice brings records the deletion (methods/chat.ts); until then the key maps it
-    expect(s.mapping.get(OTHER)).toEqual({ sessionId: 's-other', lineageRootId: 's-other' });
+    // Recorded through the directory's seam, so the history read the notice brings asks Hermes nothing
+    expect(s.mapping.get(OTHER)).toEqual({ sessionId: null, lineageRootId: null });
     const reads = () => s.calls.filter((c) => c === 'messages s-other').length;
     const before = reads();
     service.unsubscribe(a, OTHER);
@@ -1016,5 +1026,36 @@ describe('round 3', () => {
       await vi.advanceTimersByTimeAsync(20);
       await closing;
     }
+  });
+});
+
+describe('round 4: a list Hermes cut short', () => {
+  it('a watched session that only fell off a full page is not taken for deleted, however few sessions the page shows', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    // Hermes has more than one page of sessions; this page shows 30 of them (others filtered out)
+    s.listTruncated.on = true;
+    s.sessions.push({ id: 's-other', message_count: 1, last_active: 1 });
+    for (let i = 0; i < 29; i++) s.sessions.unshift({ id: `busy${i}`, message_count: 1, last_active: 100 + i });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // A newer session pushes s-other off the page; it is still there in Hermes
+    s.sessions.pop();
+    s.sessions.unshift({ id: 'newest', message_count: 0, last_active: 500 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(noticesOf(a).filter((n) => n.payload.sessionKey === OTHER)).toEqual([]);
+    const row = add(s, 's-other', 'user', 'still followed');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(messagesOf(a)).toEqual([`h${row.id}`]);
+  });
+
+  it('a session missing from a page Hermes cut short, newer than its oldest session, is told as deleted', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    s.listTruncated.on = true;
+    s.sessions.push({ id: 'x', message_count: 1, last_active: 300 }, { id: 'y', message_count: 1, last_active: 200 }, { id: 'z', message_count: 1, last_active: 100 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    s.sessions.splice(0, 1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(noticesOf(a).filter((n) => n.payload.reason === 'delete').map((n) => n.payload.sessionKey)).toEqual(['agent:hermes:direct:x']);
   });
 });

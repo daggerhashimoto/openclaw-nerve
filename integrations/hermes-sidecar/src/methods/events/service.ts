@@ -41,7 +41,7 @@
  * cursor needs to survive one.
  */
 import { bindingsFor, bindPrompts, digestText } from '../../core/bindings.js';
-import { isSessionGone, LISTED_SESSIONS } from '../../core/sessionDirectory.js';
+import { isSessionGone } from '../../core/sessionDirectory.js';
 import type { HermesMessagesPage, HermesRunEvent, HermesSession } from '../../hermes/types.js';
 import { TERMINAL_RUN_EVENTS } from '../../hermes/types.js';
 import { mapRow, textOf } from '../../mapping/transcript.js';
@@ -108,11 +108,6 @@ const READ_ON_EVENTS = new Set(['tool.started', 'tool.completed', 'run.steered']
 
 const OWNER = 'events';
 
-/**
- * Sessions the directory may leave out of a full page of Hermes' list (being made, excluded by a
- * group): a list this many short of a full page is taken to hold every listed session.
- */
-const LIST_MARGIN = 20;
 
 /** One connection's subscriptions. */
 interface ConnectionSubs {
@@ -500,9 +495,10 @@ export class SessionEvents {
       }
       watch.unstored = false;
       // Deleted in Hermes: say so once, and do not ask again (Hermes fences a deleted id: it never
-      // comes back, surprise 21 of the captures). The key's mapping is the history read's to change:
-      // the read the notice brings gets the 404 and records the deletion (methods/chat.ts)
+      // comes back, surprise 21 of the captures). The key's mapping records the deletion, as after a
+      // history read's 404, so the history read the notice brings answers without asking Hermes
       this.markGone(watch.key, sessionId, lineage);
+      if (this.ctx.directory.forget(watch.key, sessionId)) this.ctx.directory.rememberGone(watch.key, sessionId);
       const told = watch.unlisted === sessionId;
       watch.goneSessionId = sessionId;
       watch.sessionId = null;
@@ -762,11 +758,11 @@ export class SessionEvents {
     let changed = this.snapshot === null;
     try {
       // The sessions `sessions.list` shows: hidden, archived and delegate children left out, and the
-      // sessions the sidecar keeps out of the list (a group's throwaway sessions, one being made)
-      const visible = await this.ctx.directory.listHermes();
+      // sessions the sidecar keeps out of the list (a group's throwaway sessions, one being made).
+      // `truncated` is Hermes' own `has_more` for the LISTED_SESSIONS it was asked for
+      const { sessions: visible, truncated } = await this.ctx.directory.listHermesPage();
       if (generation !== this.listGeneration || this.closed) return;
-      // Hermes lists at most LISTED_SESSIONS; a list well short of that holds every listed session
-      const hasMore = visible.length >= LISTED_SESSIONS - LIST_MARGIN;
+      const hasMore = truncated;
       const previous = this.snapshot;
       const next = snapshotOf(visible, (session) => this.keyOf(session, previous, mappedAtStart));
       if (this.snapshot) {

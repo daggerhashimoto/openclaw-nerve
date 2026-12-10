@@ -81,7 +81,12 @@ export function snapshotOf(sessions: readonly HermesSession[], keyFor: (session:
 /**
  * The changes from `before` to `after`. `complete` says `after` holds every listed session (Hermes
  * answered `has_more: false`). When it does not, a session that left the list but was older than
- * every session still in it may only have dropped out of the window, so it is not reported.
+ * every session still in it may only have dropped out of the window, so it is not reported; and an
+ * incomplete list showing no session at all says nothing about any.
+ *
+ * The boundary is the oldest session `after` shows, which can be newer than the oldest one Hermes
+ * sent (the sidecar leaves some out: hidden, archived, delegate children, its own). A session that
+ * left the window between the two is not reported: a missed notice, never a false one.
  */
 export function diffSnapshots(before: ListSnapshot, after: ListSnapshot, options: { complete: boolean }): ListChange[] {
   const changes: ListChange[] = [];
@@ -89,7 +94,7 @@ export function diffSnapshots(before: ListSnapshot, after: ListSnapshot, options
   for (const session of after.values()) oldest = Math.min(oldest, session.lastActive);
   for (const [rootId, was] of before) {
     if (after.has(rootId)) continue;
-    if (options.complete || after.size === 0 || was.lastActive >= oldest) changes.push({ kind: 'deleted', key: was.key, rootId });
+    if (options.complete || (after.size > 0 && was.lastActive >= oldest)) changes.push({ kind: 'deleted', key: was.key, rootId });
   }
   for (const [rootId, now] of after) {
     const was = before.get(rootId);

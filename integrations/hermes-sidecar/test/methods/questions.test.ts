@@ -607,6 +607,37 @@ describe('answering once', () => {
     expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
   });
 
+  it('does not tie a question to the clarify call Hermes moved on to while its transcript was read', async () => {
+    const harness = await start({ timing: { resumeReplayMs: 100 } });
+    let c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), clarifyStep(capturedClarify('free')), { complete: 'ok' }], 'Bound while Hermes moves on.');
+    run.backlog.splice(0);
+    // The first read of the transcript at the restart fails, so the question is tied to its call on the retry
+    harness.fake.failNext('GET', '/api/sessions/:id/messages', 503, { code: 'server_error' });
+    await harness.restart();
+    c = await harness.client();
+    expect((await listed(c, 1)).map((q) => q.id)).toEqual([record.id]);
+    const bind = harness.fake.holdNext('GET', '/api/sessions/:id/messages');
+    await bind.reached;
+    // While that read waits, Hermes takes the answer (its reply held) and asks the next clarify call
+    const reply = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify', { mode: 'after' });
+    const pending = c.request('question.resolve', { id: record.id, answers: answers([GREEN]) });
+    await reply.reached;
+    const next = await requested(c, 1);
+    expect(next.questions[0].question).toBe('What is your favourite animal?');
+    // The read answers now: the newest clarify call with no result is the next one
+    bind.release();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await answer(c, { id: next.id, answers: answers(['an otter']) });
+    // The first answer's reply is lost: what Hermes took for it must not be read from the next call
+    harness.fake.dropConnections();
+    const outcome = await pending.catch((err: unknown) => err);
+    expect(JSON.stringify(outcome)).not.toContain('an otter');
+    const ended = await resolved(c, record.id);
+    expect(JSON.stringify(ended)).not.toContain('an otter');
+    reply.release();
+  });
+
   it('finds what Hermes took on a session that was rotated', async () => {
     const harness = await start();
     const c = await harness.client();

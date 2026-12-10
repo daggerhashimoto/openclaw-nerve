@@ -191,6 +191,8 @@ class QuestionDesk {
   private readonly reconciling = new Map<string, { again: boolean }>();
   /** Each run's clarify tool call going on, and how many of its questions Hermes asked so far. */
   private readonly calls = new Map<string, { id: string | null; asked: number }>();
+  /** Clarify events seen per run (a call started, a question asked or settled): a read across one is stale. */
+  private readonly clarifySteps = new Map<string, number>();
   /** Runs whose check waits for a free slot, oldest first, with the attempt it will be. */
   private readonly waitingReconciles = new Map<string, { run: RunRef; attempt: number }>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
@@ -316,6 +318,9 @@ class QuestionDesk {
 
   private onEvent(run: RunRef, event: HermesRunEvent, replayed: boolean): void {
     if (this.closed) return;
+    if ((event.event === 'tool.started' && event.tool === 'clarify') || event.event === 'clarify.request' || event.event === 'clarify.settled') {
+      this.clarifySteps.set(run.hermesRunId, (this.clarifySteps.get(run.hermesRunId) ?? 0) + 1);
+    }
     if (event.event === 'tool.started' && event.tool === 'clarify') {
       // Its questions come one at a time, in order (gateway/run_turn_runner.py:745-760)
       this.calls.set(run.hermesRunId, { id: typeof event.tool_call_id === 'string' ? event.tool_call_id : null, asked: 0 });
@@ -329,7 +334,10 @@ class QuestionDesk {
       this.onSettled(run, event);
       return;
     }
-    if (TERMINAL_RUN_EVENTS.has(event.event)) this.calls.delete(run.hermesRunId);
+    if (TERMINAL_RUN_EVENTS.has(event.event)) {
+      this.calls.delete(run.hermesRunId);
+      this.clarifySteps.delete(run.hermesRunId);
+    }
     if (this.entries.size === 0) return;
     // After a stop the run ends cancelled; after a timeout the turn goes on (hs-05-clarify-unanswered.sse)
     const stopped = event.event === 'run.cancelled' || event.event === 'run.interrupted';
@@ -671,8 +679,13 @@ class QuestionDesk {
    */
   /** Resolves false when the transcript could not be read (worth trying again), else true. */
   private async bindCall(entry: Entry, sessionId: string): Promise<boolean> {
+    const steps = this.clarifySteps.get(entry.run.hermesRunId) ?? 0;
     try {
       const { rows } = await this.ctx.hermes.sessions.messages(sessionId, { limit: VERIFY_ROWS });
+      // Hermes moved on while the transcript was read (the question was answered or settled, or
+      // another clarify call started): its newest open call may no longer be this question's
+      const moved = (this.clarifySteps.get(entry.run.hermesRunId) ?? 0) !== steps;
+      if (moved || this.closed || this.entries.get(entry.id) !== entry || entry.phase !== 'pending' || entry.unconfirmed) return true;
       const done = new Set(rows.filter((row) => row.role === 'tool' && row.tool_call_id).map((row) => row.tool_call_id));
       for (const row of [...rows].reverse()) {
         const call = (row.tool_calls ?? []).find((c) => c.function?.name === 'clarify' && typeof c.id === 'string' && !done.has(c.id));
@@ -850,6 +863,7 @@ class QuestionDesk {
     // A read of what Hermes took stops at its next step
     for (const entry of this.entries.values()) entry.wake?.();
     this.calls.clear();
+    this.clarifySteps.clear();
     this.entries.clear();
     this.reconciling.clear();
     this.waitingReconciles.clear();

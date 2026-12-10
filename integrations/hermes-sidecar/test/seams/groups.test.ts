@@ -284,6 +284,37 @@ describe('hooks and rules a group adds from attach', () => {
     expect(page.oldestActive).toBe(3_000_000 - 199);
   });
 
+  it('keeps the pinned sessions Hermes adds after its 200-session window, and still leaves out the ones a group excludes', async () => {
+    const excluded = new Set<string>(['pinned_hidden_by_group']);
+    const group = defineGroup({ name: 'seam-test', handlers: {}, excludeSession: (id) => excluded.has(id) });
+    await start(withGroups(group), {
+      seed: (fake) => {
+        for (const id of ['pinned_old', 'pinned_hidden_by_group']) fake.store.createSession({ id, lastActive: 1_000 }).extra.pinned = true;
+        for (let i = 0; i < 205; i++) fake.store.createSession({ id: `newer_${i}`, lastActive: 5_000_000 - i });
+      },
+    });
+    // Hermes answers its activity window, then the pinned sessions not in it (sessions.py:1436-1461)
+    const { hermes } = h.sidecar.ctx;
+    const windowOnly = hermes.sessions.list.bind(hermes.sessions);
+    hermes.sessions.list = async (options = {}) => {
+      const page = await windowOnly(options);
+      if ((options.offset ?? 0) !== 0) return page;
+      const shown = new Set(page.sessions.map((s) => s.id));
+      const pins = [...h.fake.store.sessions.values()].filter((s) => s.extra.pinned === true && !shown.has(s.id));
+      return { ...page, sessions: [...page.sessions, ...await Promise.all(pins.map((s) => hermes.sessions.get(s.id)))] };
+    };
+    h.sidecar.ctx.directory.invalidate();
+    const c = await h.client();
+    const listed = await c.request('sessions.list', { limit: 500 }) as { sessions: Array<{ key: string }> };
+    const keys = listed.sessions.map((s) => s.key);
+    expect(keys).toContain('agent:hermes:direct:pinned_old');
+    expect(keys).not.toContain('agent:hermes:direct:pinned_hidden_by_group');
+    expect(keys.filter((k) => k.includes(':direct:newer_'))).toHaveLength(200);
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.truncated).toBe(true);
+    expect(page.oldestActive).toBe(5_000_000 - 199);
+  });
+
   it('lists the runs Hermes holds', async () => {
     const c = await start(METHOD_GROUPS);
     h.fake.store.scripts.push([{ hang: true }]);

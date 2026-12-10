@@ -295,7 +295,11 @@ export class RunManager {
     const retired = existing ? null : this.deps.state.retiredSend(key);
     if (retired) {
       if (retired.sessionKey !== sessionKey) throw resetSinceSent();
-      return { ack: { runId: key, status: 'ok' }, begin: null };
+      if (!retired.unanswered) return { ack: { runId: key, status: 'ok' }, begin: null };
+      // Its POST got no answer, so Hermes may never have had it: it is sent again, to the
+      // conversation it was posted to, never to one the key moved to since
+      const now = this.deps.state.session(sessionKey);
+      if (retired.sessionId && now?.sessionId && now.sessionId !== retired.sessionId && now.lineageRootId !== retired.sessionId) throw resetSinceSent();
     }
     if (existing) {
       if (existing.sessionKey !== sessionKey) throw resetSinceSent();

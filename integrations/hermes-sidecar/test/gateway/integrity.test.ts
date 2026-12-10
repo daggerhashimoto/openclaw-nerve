@@ -157,6 +157,41 @@ describe('a resend whose send record was pruned', () => {
   });
 });
 
+describe('a send whose POST got no answer, pruned since', () => {
+  async function lostThenPruned(): Promise<GatewayClient> {
+    const c = await setup({ sidecar: { stateLimits: { maxSends: 2 } } });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: 'u-warm' });
+    await c.waitForRunEnd('u-warm');
+    // The POST is cut before Hermes reads it: nothing in Hermes, the send kept as lost
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'u-lost' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    for (const key of ['u-later-1', 'u-later-2', 'u-later-3']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: key, idempotencyKey: key });
+      await c.waitForRunEnd(key);
+    }
+    expect(h.sidecar.ctx.state.send('u-lost')).toBeNull();
+    return c;
+  }
+
+  it('can still be sent again, and reaches Hermes', async () => {
+    const c = await lostThenPruned();
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'u-lost' })).toEqual({ runId: 'u-lost', status: 'started' });
+    await c.waitForRunEnd('u-lost');
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toContain('never arrived');
+  });
+
+  it('is refused, not answered ok, when its conversation was reset since', async () => {
+    const c = await lostThenPruned();
+    h.fake.store.createSession({ id: 'after_reset' });
+    h.sidecar.ctx.state.putSession({ ...h.sidecar.ctx.state.session(MAIN)!, sessionId: 'after_reset', lineageRootId: 'after_reset' });
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'u-lost' }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this message was first sent before this conversation was reset; send it again as a new message' });
+  });
+});
+
 describe('the idempotency key is reserved before anything waits', () => {
   it('answers a duplicate sent while the first is still creating its session with in_flight, and posts once', async () => {
     const c = await setup();

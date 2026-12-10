@@ -6,12 +6,27 @@
  * oldest row returned while older rows exist; a cursor that does not decode, or belongs to another
  * lineage, is 400 `invalid_pagination`. Reads resolve a rotated id to the live tip and answer with
  * the tip's id.
+ *
+ * Session changes (HS-01), shaped as the captures in test/fixtures/hs-01-sessions-*.json:
+ * - POST /api/sessions (api_server.py:2572) and PATCH /api/sessions/{id} (:2633) take a title
+ *   only as Hermes keeps one: cleaned (whitespace runs collapsed, ends stripped), at most 100
+ *   characters, and held by one session; otherwise 400 `invalid_title`
+ *   (persistence/conversation/sessions.py:134, :260-276; hs-01-sessions-patch-error-title-conflict.json).
+ * - PATCH sets only `title`, `end_reason`, `pinned`, `archived`, `hidden`, `unread`: another field
+ *   is 400 `unsupported_session_field`, a flag that is not a boolean 400 `invalid_session_field`,
+ *   `title: null` clears the title, and a pin clears `hidden` (api_server.py:2643-2672).
+ * - DELETE takes the whole compression lineage with it and fences every id (api_server_store.py:56),
+ *   and is 409 `session_active_turn` while a run goes in the session (api_server.py:2697-2698).
  */
 import type { FakeHermes } from './server.js';
 import { sendError, sendJson } from './server.js';
-import type { FakeRow, FakeSession } from './store.js';
+import type { FakeRow, FakeSession, FakeStore } from './store.js';
 
 const PAGE_MAX = 500;
+/** persistence/conversation/sessions.py:134 MAX_TITLE_LENGTH */
+const TITLE_MAX = 100;
+const PATCHABLE = new Set(['title', 'end_reason', 'pinned', 'archived', 'hidden', 'unread']);
+const ACTIVE_RUN = new Set(['running', 'waiting_for_approval', 'stopping']);
 
 function sessionJson(session: FakeSession, rows: FakeRow[]): Record<string, unknown> {
   const visible = rows.filter((row) => row.role === 'user' || row.role === 'assistant');
@@ -62,6 +77,30 @@ function decodeCursor(text: string): { rootId: string; position: number } | null
   }
 }
 
+/** A title as Hermes stores it, or null for none; throws the refusal's text (sessions.py:260-276). */
+function cleanTitle(title: unknown): string | null {
+  if (title === null || title === undefined || title === '') return null;
+  const cleaned = String(title).replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+  if (cleaned.length > TITLE_MAX) throw new Error(`Title too long (${cleaned.length} chars, max ${TITLE_MAX})`);
+  return cleaned;
+}
+
+/** The title to store, or the 400 `invalid_title` to answer with: a title is held by one lineage. */
+function takeTitle(store: FakeStore, raw: unknown, owner: FakeSession | null): { title: string | null } | { error: string } {
+  let title: string | null;
+  try {
+    title = cleanTitle(raw);
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+  const holder = title
+    ? [...store.sessions.values()].find((s) => s.title === title && (!owner || s.rootId !== owner.rootId))
+    : undefined;
+  if (holder) return { error: `Title '${title}' is already in use by session ${holder.id}` };
+  return { title };
+}
+
 export function register(fake: FakeHermes): void {
   const { store } = fake;
 
@@ -96,9 +135,14 @@ export function register(fake: FakeHermes): void {
       sendError(res, 409, `Session already exists: ${body.id}`, 'session_exists');
       return;
     }
+    const taken = takeTitle(store, body.title, null);
+    if ('error' in taken) {
+      sendError(res, 400, taken.error, 'invalid_title');
+      return;
+    }
     const session = store.createSession({
       ...(typeof body.id === 'string' ? { id: body.id } : {}),
-      title: typeof body.title === 'string' ? body.title : null,
+      title: taken.title,
     });
     sendJson(res, 201, { object: 'hermes.session', session: sessionJson(session, []) });
   });
@@ -112,13 +156,67 @@ export function register(fake: FakeHermes): void {
     sendJson(res, 200, { object: 'hermes.session', session: sessionJson(session, store.rowsOf(session.id)) });
   });
 
-  // DELETE /api/sessions/{id} (api_server.py:2677; shapes as captured from Hermes v1.0.0)
-  fake.route('DELETE', '/api/sessions/:id', (req, res) => {
-    if (!store.sessions.has(req.params.id)) {
+  // PATCH /api/sessions/{id} (api_server.py:2633; hs-01-sessions-patch-*.json)
+  fake.route('PATCH', '/api/sessions/:id', (req, res) => {
+    const session = store.sessions.get(req.params.id);
+    if (!session) {
       sendError(res, 404, `Session not found: ${req.params.id}`, 'session_not_found');
       return;
     }
-    store.deleteSession(req.params.id);
+    const body = (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null) as Record<string, unknown> | null;
+    if (!body) {
+      sendError(res, 400, 'Request body must be a JSON object');
+      return;
+    }
+    const unknown = Object.keys(body).filter((name) => !PATCHABLE.has(name)).sort();
+    if (unknown.length > 0) {
+      sendError(res, 400, `Unsupported session fields: ${unknown.join(', ')}`, 'unsupported_session_field');
+      return;
+    }
+    for (const flag of ['pinned', 'archived', 'hidden', 'unread']) {
+      if (flag in body && typeof body[flag] !== 'boolean') {
+        sendError(res, 400, `'${flag}' must be a boolean`, 'invalid_session_field');
+        return;
+      }
+    }
+    if ('title' in body) {
+      const taken = takeTitle(store, body.title, session);
+      if ('error' in taken) {
+        sendError(res, 400, taken.error, 'invalid_title');
+        return;
+      }
+      session.title = taken.title;
+    }
+    if ('archived' in body) session.archived = body.archived as boolean;
+    if ('hidden' in body) session.hidden = body.hidden as boolean;
+    // A pin wins over hiding in the same request (api_server.py:2659-2662)
+    if ('pinned' in body) {
+      session.extra.pinned = body.pinned;
+      if (body.pinned === true) session.hidden = false;
+    }
+    // `unread` is stored, but no session field reports it (api_server.py:2441-2445)
+    if ('unread' in body) fake.area('session-unread', () => new Map<string, boolean>()).set(session.id, body.unread as boolean);
+    if (typeof body.end_reason === 'string' && body.end_reason) {
+      session.extra.end_reason = body.end_reason;
+      session.extra.ended_at = Date.now() / 1000;
+    }
+    sendJson(res, 200, { object: 'hermes.session', session: sessionJson(session, store.rowsOf(session.id)) });
+  });
+
+  // DELETE /api/sessions/{id} (api_server.py:2677; hs-01-sessions-delete.json, hs-01-sessions-delete-error-unknown.json)
+  fake.route('DELETE', '/api/sessions/:id', (req, res) => {
+    const session = store.sessions.get(req.params.id);
+    if (!session) {
+      sendError(res, 404, `Session not found: ${req.params.id}`, 'session_not_found');
+      return;
+    }
+    const lineage = [...store.sessions.values()].filter((s) => s.rootId === session.rootId);
+    const ids = new Set(lineage.map((s) => s.id));
+    if ([...store.runs.values()].some((run) => ids.has(run.sessionId) && ACTIVE_RUN.has(run.status))) {
+      sendError(res, 409, `Session ${req.params.id} has a turn in progress`, 'session_active_turn');
+      return;
+    }
+    for (const s of lineage) store.deleteSession(s.id);
     sendJson(res, 200, { object: 'hermes.session.deleted', id: req.params.id, deleted: true });
   });
 

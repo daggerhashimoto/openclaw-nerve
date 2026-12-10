@@ -418,14 +418,16 @@ export const hardening: HardeningHooks = {
       warnSometimes(ctx, guard, 'origin', 'HTTP request refused: origin not allowed', { peer, origin: headerOrigin(req), browser: isBrowserRequest(req) });
       return refused;
     }
-    // A client locked out on the socket is locked out here too. The rate is per peer: a client picks
-    // its own Origin, so a rate per client could be had again under another one
+    // A client locked out on the socket is locked out here too, by its own lockout or its peer's (a
+    // client picks its own Origin, so a new one must not buy more guesses at /tools/invoke). The rate
+    // is per peer for the same reason
     const key = clientKey(req.socket.remoteAddress, headerOrigin(req));
-    const locked = guard.throttle.lockedFor(key);
+    const bucket = peerBucket(req.socket.remoteAddress);
+    const locked = guard.throttle.lockedFor(key, bucket);
     if (locked > 0) return { code: ErrorCodes.UNAVAILABLE, message: `too many failed attempts; try again in ${retryText(locked)}`, httpStatus: 429, retryAfterMs: locked };
-    if (!guard.http.take(peerBucket(req.socket.remoteAddress))) {
+    if (!guard.http.take(bucket)) {
       warnSometimes(ctx, guard, 'http-rate', 'HTTP request refused: rate limit', { client: key });
-      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', httpStatus: 429, retryAfterMs: guard.http.waitMs(peerBucket(req.socket.remoteAddress)) };
+      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', httpStatus: 429, retryAfterMs: guard.http.waitMs(bucket) };
     }
     return null;
   },

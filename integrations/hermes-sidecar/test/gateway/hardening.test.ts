@@ -238,6 +238,18 @@ describe('limits', () => {
     await expect(h.client()).resolves.toBeDefined();
   });
 
+  it('holds HTTP to the peer\'s lockout too, so a new Origin buys no more guesses at /tools/invoke', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '1' } });
+    // Ten failures from ten Origins reach the peer's limit (10 x the per-client one)
+    for (let i = 0; i < 10; i++) connectAuthFailed(h, `https://guess-${i}.example`);
+    const fresh = await httpRequest(h.sidecar.port, {
+      method: 'POST', path: '/tools/invoke',
+      headers: { Origin: 'https://guess-new.example', 'Content-Type': 'application/json', Authorization: 'Bearer another-guess-0123456789' },
+      body: JSON.stringify({ tool: 'sessions_list', args: {} }),
+    });
+    expect(fresh.status).toBe(429);
+  });
+
   it('locks nobody out for a hundred reloads, or a hundred connects with a block that does not verify', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
     const device = makeDevice();

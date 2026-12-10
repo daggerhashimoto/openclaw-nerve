@@ -11,7 +11,7 @@ import WebSocket from 'ws';
 import { createLogger } from '../../src/log.js';
 import { hardening } from '../../src/protocol/hardening.js';
 import { FAKE_API_KEY } from '../fake-hermes/index.js';
-import { GatewayClient, RpcError, startHarness, TEST_TOKEN, type Harness } from '../helpers/harness.js';
+import { GatewayClient, RpcError, sleep, startHarness, TEST_TOKEN, type Harness } from '../helpers/harness.js';
 import { makeDevice, signDevice, type TestDevice } from '../unit/hardening-signer.js';
 
 const SCOPES = ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals', 'operator.pairing'];
@@ -68,6 +68,23 @@ function httpRequest(port: number, options: { method?: string; path: string; hea
 }
 
 const BROWSER = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'websocket', 'Sec-Fetch-Dest': 'websocket' };
+
+/** Connect with the right token from this Origin; resolves with the answer's type, or the error's message. */
+function connectWithOrigin(url: string, origin: string): Promise<string> {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(url, { headers: { Origin: origin } });
+    ws.on('message', (data) => {
+      const frame = JSON.parse(String(data)) as { type: string; event?: string; ok?: boolean; payload?: { type?: string }; error?: { message?: string } };
+      if (frame.event === 'connect.challenge') ws.send(JSON.stringify({ type: 'req', id: 'c', method: 'connect', params: signedConnect(null, '') }));
+      if (frame.type === 'res') {
+        resolve(frame.ok ? String(frame.payload?.type) : String(frame.error?.message));
+        ws.close();
+      }
+    });
+    ws.on('unexpected-response', (_req, res) => { resolve(`http ${res.statusCode}`); res.resume(); ws.terminate(); });
+    ws.on('error', () => resolve('error'));
+  });
+}
 
 /** What the endpoint tells the hardening of a wrong or missing token on `connect`, from loopback. */
 function connectAuthFailed(harness: Harness, origin: string | null): void {
@@ -164,6 +181,22 @@ describe('limits', () => {
     expect((await httpRequest(h.sidecar.port, { path: '/health' })).status).toBe(429);
     // Nerve's server sends its page's origin: another key, not locked out
     expect(await upgradeStatus(h.sidecar.url, { Origin: 'https://nerve.example' })).toBe(101);
+  });
+
+  it('counts wrong and missing tokens on connect, through the endpoint, and lets the lockout expire', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3', HERMES_SIDECAR_AUTH_LOCKOUT_MS: '1000' } });
+    for (const token of ['wrong-token-0123456789', null, 'another-wrong-token-0123']) {
+      const c = await rawClient();
+      await expect(c.connect(token)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+      await c.waitForClose();
+      expect(c.closeReason).toBe('unauthorized');
+    }
+    expect(await upgradeStatus(h.sidecar.url)).toBe(429);
+    // A client with the right token and another Origin (Nerve's server) is not held
+    await expect(connectWithOrigin(h.sidecar.url, 'https://nerve.example')).resolves.toBe('hello-ok');
+    // The lockout ends
+    await sleep(1_050);
+    await expect(h.client()).resolves.toBeDefined();
   });
 
   it('gives no more guesses to a client that changes its Origin each time, and keeps a client that got in before', async () => {

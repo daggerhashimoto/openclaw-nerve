@@ -33,7 +33,7 @@
 import type { IncomingMessage } from 'node:http';
 import { implementedMethods, methodScope } from '../manifest.js';
 import type { SidecarContext } from '../methods/context.js';
-import type { HttpAuthFailureHook } from '../server.js';
+import type { ConnectAuthFailureHook, HttpAuthFailureHook } from '../server.js';
 import { defineSettings, parseSettings, type SettingsSpec } from '../settings.js';
 import type { Connection } from './connection.js';
 import { verifyDeviceBlock } from './device.js';
@@ -91,9 +91,7 @@ export interface Hardening {
 }
 
 /** The hooks this file fills: the seam's, and the authentication failures it is told of. */
-export type HardeningHooks = Hardening & Required<HttpAuthFailureHook> & {
-  noteConnectAuthFailure(failure: AuthFailure, ctx: SidecarContext): void;
-};
+export type HardeningHooks = Hardening & Required<HttpAuthFailureHook> & Required<ConnectAuthFailureHook>;
 
 const KIB = 1024;
 const MIB = 1024 * KIB;

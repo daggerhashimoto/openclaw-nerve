@@ -766,6 +766,25 @@ describe('sessions made and not used', () => {
   });
 });
 
+describe('a delete and a list read at once', () => {
+  it('a list Hermes answered before a delete neither shows nor maps the deleted session', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    const key = child();
+    await c.request('sessions.create', { key, parentSessionKey: MAIN });
+    const id = hermesIdOf(key);
+    h.sidecar.ctx.directory.invalidate();
+    // The list is answered with the session in it, and held on its way back
+    const listing = h.fake.holdNext('GET', '/api/sessions', { mode: 'after' });
+    const reading = c.request('sessions.list', { limit: 200 }) as Promise<{ sessions: Row[] }>;
+    await listing.reached;
+    expect(await c.request('sessions.delete', { key })).toMatchObject({ deleted: true });
+    listing.release();
+    expect((await reading).sessions.some((r) => r.sessionId === id)).toBe(false);
+    expect(h.sidecar.ctx.state.sessionByHermesId(id)).toBeNull();
+  });
+});
+
 describe('labels Hermes cleans away', () => {
   it('a label Hermes stores as no title is no label', async () => {
     h = await startHarness();

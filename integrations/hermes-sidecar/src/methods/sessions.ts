@@ -1060,11 +1060,15 @@ const remove: Handler = async (params, ctx) => {
       throw new MethodError(ErrorCodes.UNAVAILABLE, 'a run is going in this session; stop it, then delete the session', { retryable: true });
     }
     let deleted: boolean;
+    // Hermes confirmed the session is gone: it said so, or it had none (404)
+    let gone: boolean;
     try {
       deleted = await ctx.hermes.sessions.delete(entry.sessionId);
+      gone = deleted;
     } catch (err) {
       if (err instanceof HermesError && err.status === 404) {
         deleted = false;
+        gone = true;
       } else if (err instanceof HermesError && err.status === 409 && err.code === 'session_active_turn') {
         // A turn Hermes runs for its own apps holds the session (api_server.py:2697-2699)
         throw new MethodError(ErrorCodes.UNAVAILABLE, 'Hermes is running a turn in this session; try again when it has ended', { retryable: true });
@@ -1072,6 +1076,8 @@ const remove: Handler = async (params, ctx) => {
         throw err;
       }
     }
+    // A list Hermes answered before the delete never shows it again, nor maps it to a key
+    if (gone) ctx.directory.noteDeleted(entry.sessionId, entry.lineageRootId);
     forgetIfStill(ctx, key, entry);
     forgetConversation(ctx, key);
     ctx.log.info('deleted Hermes session', { key, sessionId: entry.sessionId, deleted });

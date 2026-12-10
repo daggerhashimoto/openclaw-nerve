@@ -17,11 +17,12 @@ A group never edits a shared test (any test outside its own files). Shared tests
 Run these from the root of your Nerve checkout. Tests put their temp files under `os.tmpdir()`; where `/tmp` is held in RAM, point `TMPDIR` at a directory on disk.
 
 ```bash
-export TMPDIR=<a directory on disk> && mkdir -p "$TMPDIR"
+# A directory on disk for the tests' temp files (any path you like)
+export TMPDIR="$HOME/hermes-sidecar-tmp" && mkdir -p "$TMPDIR"
 
 # Fast: the sidecar's tests only (about 10 s), or one file
 npx vitest run --project node integrations/hermes-sidecar
-npx vitest run --project node integrations/hermes-sidecar/test/methods/<group>.test.ts   # your group's own test file
+npx vitest run --project node 'integrations/hermes-sidecar/test/methods/<group>.test.ts'   # put your group's test file in the quotes
 
 # Types and lint of the sidecar
 npm run typecheck:hermes-sidecar

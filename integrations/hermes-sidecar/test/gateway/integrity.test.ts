@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sleep, startHarness, TestStateWriter, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
+import { sleep, startHarness, TestStateWriter, waitUntil, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 
 const MAIN = 'agent:hermes:main';
 
@@ -543,7 +543,7 @@ describe('a Hermes stream that lost events while the sidecar was away', () => {
     await reconnect.reached;
     const run = [...h.fake.store.runs.values()].find((r) => r.input === 'count')!;
     const backlogText = () => run.backlog.map((item) => JSON.stringify(item.payload)).join('');
-    await c.waitFor(() => backlogText().includes('four') && !backlogText().includes('lost '));
+    await waitUntil(() => backlogText().includes('four') && !backlogText().includes('lost '), 5_000, 'the backlog without the lost event');
     reconnect.release();
     await c.waitFor(() => deltaCount() >= 4);
     h.fake.store.openGate('after-gap');

@@ -132,10 +132,10 @@ async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = fal
       maxBytes: query.maxBytes,
       maxChars: query.maxChars,
       cursor,
-      bindingsFor: (rows) => {
+      bindingsFor: (rows, page) => {
         // Rows of a session the key has left are never bound to its sends (a send in the session it
         // moved to can have the same words); the read is done again below
-        if (stillOn()) bindPrompts(ctx.state, sessionKey, rows);
+        if (stillOn()) bindPrompts(ctx.state, sessionKey, rows, { complete: page?.complete === true });
         return bindingsFor(ctx.state, sessionKey);
       },
     });

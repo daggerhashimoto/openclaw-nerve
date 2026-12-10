@@ -21,8 +21,11 @@ export interface HistoryReadInput {
   maxBytes: number;
   maxChars: number;
   cursor: PageCursor | null;
-  /** Called with each page of rows read: binds what it can and returns the bindings to map with. */
-  bindingsFor(rows: readonly HermesMessageRow[]): Bindings;
+  /**
+   * Called with each page of rows read: binds what it can and returns the bindings to map with.
+   * `complete` says the page reaches the conversation's start.
+   */
+  bindingsFor(rows: readonly HermesMessageRow[], page?: { complete: boolean }): Bindings;
   /** Fresh tails already read for this request after the conversation changed under it. */
   resets?: number;
 }
@@ -108,7 +111,7 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
       rows = rows.slice(0, at);
     }
     const above = page.rows.length - rows.length;
-    const bindings = input.bindingsFor(page.rows);
+    const bindings = input.bindingsFor(page.rows, { complete: page.nextCursor === null });
 
     let walked = 0;
     let oldest: number | null = before;

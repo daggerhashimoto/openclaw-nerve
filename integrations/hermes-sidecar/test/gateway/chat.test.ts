@@ -160,6 +160,19 @@ describe('chat.send and the run it starts', () => {
     expect(runPosts()[0].body).toEqual({ input: 'pinned', session_id: expect.any(String), model: 'deepseek-v4.1-flash', provider: 'opencode-go' });
   });
 
+  it('asks the card for the options while the send is on record as being posted, and keeps what it gave', async () => {
+    const c = await setup();
+    const seen: Array<string | undefined> = [];
+    h.sidecar.ctx.runs.setRunOptions((key) => {
+      seen.push(h.sidecar.ctx.state.sendsForSession(key).find((s) => s.key === 'asked')?.status);
+      return { model: 'deepseek-v4.1-flash', provider: 'opencode-go' };
+    });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'asked', idempotencyKey: 'asked' });
+    await c.waitForRunEnd('asked');
+    expect(seen).toEqual(['posting']);
+    expect(h.sidecar.ctx.state.send('asked')?.posted).toEqual({ sessionId: expect.any(String), model: 'deepseek-v4.1-flash', provider: 'opencode-go' });
+  });
+
   it('keeps a steer inside its run: the reply after it still ends the run', async () => {
     const c = await setup();
     script({ tool: 'terminal', preview: 'sleep 1', result: '' }, { steer: 'also say why' }, { complete: 'done, because you asked' });

@@ -115,7 +115,9 @@ export interface RunEventInfo {
 /**
  * The model a session's runs use. `/v1/runs` ignores a session's stored model lock, so the model
  * goes in every run body. HS-01 (the model picker) supplies it with `RunManager.setRunOptions`
- * from its group's `attach`; until then runs use Hermes' configured model.
+ * from its group's `attach`; until then runs use Hermes' configured model. The source is asked at a
+ * send's first POST, with the send on record as `posting`; a resend of a send whose answer was lost
+ * repeats what it gave then (`SendRecord.posted`), as Hermes replays a key only for the same body.
  */
 export interface RunOptions {
   model?: string;
@@ -562,8 +564,7 @@ export class RunManager {
         live.sessionId = session.sessionId;
         if (floor === null) floor = await this.readFloor(session.sessionId);
         this.stopIfClosing();
-        const request: PostedRun = record.posted ?? { sessionId: session.sessionId, ...(this.runOptions(record.sessionKey) ?? {}) };
-        posting = { ...record, sessionId: session.sessionId, lineageRootId: session.lineageRootId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true, posted: request };
+        posting = { ...record, sessionId: session.sessionId, lineageRootId: session.lineageRootId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
         // The place in the run registry is taken before the send is written as being posted, and
         // becomes the run's record when Hermes takes it (synchronously after the answer): two POSTs
@@ -572,6 +573,11 @@ export class RunManager {
         this.refuseWhenRegistryFull();
         this.admitting += 1;
         admitted = true;
+        this.deps.state.putSend(posting);
+        // The card's options are asked for with the send on record as being posted (HS-01 finds the
+        // send's own effort by it), and kept with it before the write: a resend repeats them
+        const request: PostedRun = posting.posted ?? { sessionId: session.sessionId, ...(this.runOptions(record.sessionKey) ?? {}) };
+        posting = { ...posting, posted: request };
         this.deps.state.putSend(posting);
         try {
           await this.deps.state.flush();

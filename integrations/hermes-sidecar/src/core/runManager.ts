@@ -137,6 +137,13 @@ interface QueuedSend {
   text: string;
 }
 
+/** Why a send stops before its POST when its reservation was undone while it waited (see `post`). */
+const WITHDRAWN = 'the send was withdrawn';
+
+function isWithdrawn(err: unknown): boolean {
+  return err instanceof MethodError && err.message === WITHDRAWN;
+}
+
 /** createdAt values are unique, so a reservation is told apart from a later one for the same key. */
 let lastCreatedAt = 0;
 function uniqueNow(): number {
@@ -343,9 +350,12 @@ export class RunManager {
         live.sessionId = session.sessionId;
         if (floor === null) floor = await this.readFloor(session.sessionId);
         posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
-        if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the send was withdrawn', { retryable: true });
+        if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
         this.deps.state.putSend(posting);
         await this.deps.state.flush();
+        // A queued send can be taken off the queue while its own first write is still out; when that
+        // write fails, its caller is told it was not taken and the reservation is undone. Never post it then.
+        if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
         posted = true;
         const options = this.runOptions(record.sessionKey) ?? {};
         accepted = await this.deps.hermes.runs.start({
@@ -652,10 +662,13 @@ export class RunManager {
       () => this.startPump(live),
       (err) => {
         this.release(live);
-        const message = err instanceof MethodError || err instanceof HermesError ? err.message : 'the queued message could not be sent';
-        this.deps.log.warn('queued send failed', { runId: record.key, error: err });
-        this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: this.deps.scrub(message) }, null));
-        this.nudge(sessionKey, record.key);
+        // A withdrawn send was already answered with an error: no frame says anything more about it
+        if (!isWithdrawn(err)) {
+          const message = err instanceof MethodError || err instanceof HermesError ? err.message : 'the queued message could not be sent';
+          this.deps.log.warn('queued send failed', { runId: record.key, error: err });
+          this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: this.deps.scrub(message) }, null));
+          this.nudge(sessionKey, record.key);
+        }
         this.drain(sessionKey);
       },
     );

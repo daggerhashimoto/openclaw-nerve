@@ -3,6 +3,7 @@
  * `ctx.invoke`, the connection a call came on, hub hooks, history hooks, session key rules, and
  * `ctx.runs.activeRuns()`.
  */
+import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { METHOD_GROUPS } from '../../src/methods/index.js';
 import { defineGroup, type Group } from '../../src/methods/context.js';
@@ -71,6 +72,26 @@ describe('enabled and attach', () => {
     expect(attached).toEqual(['usage']);
     await h.sidecar.close();
     expect(attached).toEqual(['usage', 'usage detached']);
+  });
+
+  it('closes what startup opened when a group cannot attach: the listener, and the groups attached before it', async () => {
+    // A port that was free a moment ago, so the test can tell whether the sidecar let it go
+    const probe = net.createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const port = (probe.address() as net.AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    const detached: string[] = [];
+    const first = defineGroup({ name: 'seam-test-first', handlers: {}, attach: () => () => { detached.push('first'); } });
+    const broken = defineGroup({ name: 'seam-test-broken', handlers: {}, attach: () => { throw new Error('cannot attach'); } });
+    await expect(startHarness({ env: { HERMES_SIDECAR_PORT: String(port) }, sidecar: { groups: [...METHOD_GROUPS, first, broken] } }))
+      .rejects.toThrow('cannot attach');
+    expect(detached).toEqual(['first']);
+    const again = net.createServer();
+    await new Promise<void>((resolve, reject) => {
+      again.once('error', reject);
+      again.listen(port, '127.0.0.1', () => resolve());
+    });
+    await new Promise<void>((resolve) => again.close(() => resolve()));
   });
 
   it('takes a group whose `enabled` does not answer in time as off', async () => {

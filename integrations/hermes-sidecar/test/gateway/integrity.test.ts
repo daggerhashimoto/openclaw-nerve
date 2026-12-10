@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sleep, startHarness, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
+import { sleep, startHarness, TestStateWriter, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 
 const MAIN = 'agent:hermes:main';
 
@@ -109,6 +109,37 @@ describe('a queued send', () => {
     expect(h.sidecar.ctx.state.send('w-b')).toBeNull();
     await fs.chmod(h.stateDir, 0o700);
     expect(await c.request('chat.abort', { sessionKey: MAIN })).toEqual({ ok: true, aborted: true, runIds: ['w-a'] });
+  });
+
+  it('is not posted when the run before it ends while its first write is still out, and that write fails', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
+    h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'first done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'wd-a' });
+    const sessionId = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
+    const floorReads = () => h.fake.requests.filter((r) => r.method === 'GET' && r.path === `/api/sessions/${sessionId}/messages` && r.query.limit === '1').length;
+    // The queued send's own write (the one before its ack) is held, and will fail
+    const held = writes.holdNext((data) => data.includes('"wd-b"'), { fail: true });
+    const queued = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'wd-b' });
+    await held.reached;
+    // Meanwhile the run before it ends, and the queue moves on to it: it reads its floor, then waits for its write
+    const floorsBefore = floorReads();
+    h.fake.store.openGate('first');
+    await c.waitForRunEnd('wd-a');
+    await c.waitFor(() => floorReads() > floorsBefore);
+    await sleep(30);
+    held.release();
+    await expect(queued).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await sleep(150);
+    // Its caller was told it was not taken: Hermes never gets it, and no frame says otherwise
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first']);
+    expect(h.sidecar.ctx.state.send('wd-b')).toBeNull();
+    expect(c.streamKinds('wd-b')).toEqual([]);
+    expect(h.sidecar.ctx.runs.isBusy(MAIN)).toBe(false);
+    // and it can be sent again
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'wd-b' })).toEqual({ runId: 'wd-b', status: 'started' });
+    await c.waitForRunEnd('wd-b');
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first', 'second']);
   });
 
   it('that fails before its POST can be sent again under the same key', async () => {

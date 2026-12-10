@@ -145,6 +145,42 @@ describe('SidecarState', () => {
     expect(writes).toHaveLength(2);
   });
 
+  it('writes nothing after close returns, also for a flush asked for while its last write was out', async () => {
+    let calls = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let reached = () => {};
+    const lastWriteOut = new Promise<void>((resolve) => { reached = resolve; });
+    const writer = async (file: string, data: string) => {
+      calls += 1;
+      if (calls === 1) {
+        reached();
+        await held;
+      }
+      await writeFileAtomic(file, data);
+    };
+    const state = await SidecarState.open(dir, { log: silentLogger, debounceMs: 1_000, writer });
+    state.putSend(send('before-close'));
+    const closing = state.close();
+    await lastWriteOut;
+    // A run's write that lands while close's last write is out
+    state.putSend(send('during-close'));
+    const late = state.flush();
+    release();
+    await closing;
+    await late;
+    const writesAtClose = calls;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls).toBe(writesAtClose);
+    expect(calls).toBe(1);
+    const onDisk = await readJsonFile(path.join(dir, STATE_FILE));
+    expect(Object.keys((onDisk as { value: { sends: object } }).value.sends)).toEqual(['before-close']);
+    // And after close, a flush writes nothing
+    state.putSend(send('after-close'));
+    await state.flush();
+    expect(calls).toBe(1);
+  });
+
   it('writes once for a burst of changes, and serializes writes', async () => {
     const state = await SidecarState.open(dir, { log: silentLogger, debounceMs: 20 });
     for (let i = 0; i < 50; i++) state.putSend(send(`b${i}`));

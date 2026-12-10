@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineGroup } from '../../src/methods/context.js';
 import { METHOD_GROUPS } from '../../src/methods/index.js';
-import { sleep, startHarness, waitUntil, type GatewayClient, type Harness } from '../helpers/harness.js';
+import { sleep, startHarness, TestStateWriter, waitUntil, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 
 const MAIN = 'agent:hermes:main';
 const ENDS = new Set(['run.completed', 'run.failed', 'run.cancelled', 'run.interrupted']);
@@ -15,6 +15,7 @@ const ENDS = new Set(['run.completed', 'run.failed', 'run.cancelled', 'run.inter
 interface Seen {
   process: number;
   runId: string;
+  hermesRunId: string;
   event: string;
   replayed: boolean;
   synthesized: boolean;
@@ -28,7 +29,7 @@ afterEach(async () => {
 });
 
 /** A sidecar with a test group that records what its run listener is told, in each process it runs in. */
-async function setup(options: { throwFirst?: boolean } = {}): Promise<{ c: GatewayClient; seen: Seen[] }> {
+async function setup(options: { throwFirst?: boolean; sidecar?: HarnessOptions['sidecar'] } = {}): Promise<{ c: GatewayClient; seen: Seen[] }> {
   const seen: Seen[] = [];
   let processes = 0;
   const recorder = defineGroup({
@@ -41,7 +42,7 @@ async function setup(options: { throwFirst?: boolean } = {}): Promise<{ c: Gatew
         ...(options.throwFirst ? [ctx.runs.onEvent(() => { throw new Error('a listener that throws'); })] : []),
         ctx.runs.onEvent((run, event, info) => {
           seen.push({
-            process, runId: run.runId, event: event.event, replayed: info.replayed, synthesized: info.synthesized === true,
+            process, runId: run.runId, hermesRunId: run.hermesRunId, event: event.event, replayed: info.replayed, synthesized: info.synthesized === true,
             ...(event.error !== undefined ? { error: event.error } : {}),
             ...(event.output !== undefined ? { output: event.output } : {}),
           });
@@ -50,7 +51,7 @@ async function setup(options: { throwFirst?: boolean } = {}): Promise<{ c: Gatew
       return () => { for (const off of offs) off(); };
     },
   });
-  h = await startHarness({ sidecar: { groups: [...METHOD_GROUPS, recorder] } });
+  h = await startHarness({ sidecar: { ...options.sidecar, groups: [...METHOD_GROUPS, recorder] } });
   return { c: await h.client(), seen };
 }
 
@@ -149,6 +150,18 @@ describe('the end of a run, for run listeners', () => {
     h.fake.store.openGate('restart-4');
     await settled(again, 'restart-told');
     expect(endsOf(seen, 'restart-told')).toEqual([expect.objectContaining({ process: 2, event: 'run.completed', replayed: true, synthesized: false })]);
+  });
+
+  it('is run.failed, with no Hermes run id, for an acknowledged queued send that failed before Hermes took it', async () => {
+    const writes = new TestStateWriter();
+    const { c, seen } = await setup({ sidecar: { stateWriter: writes.write } });
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'q-first' });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'q-failed' })).toEqual({ runId: 'q-failed', status: 'started' });
+    writes.failNext({ times: 5, match: (data) => /"q-failed":\{[^}]*"status":"posting"/.test(data) });
+    await c.request('chat.abort', { sessionKey: MAIN, runId: 'q-first' });
+    await settled(c, 'q-failed');
+    expect(endsOf(seen, 'q-failed')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', error: 'the message could not be saved; try again', replayed: false, synthesized: true })]);
   });
 
   it('reaches every listener and settles the run when a listener throws', async () => {

@@ -74,8 +74,8 @@ export function deletedSessionId(hermesSessionId: string): string {
 export class SessionDirectory {
   private readonly deps: DirectoryDeps;
   private readonly creating = new Map<string, Promise<BoundSession>>();
-  private listCache: { at: number; sessions: HermesSession[] } | null = null;
-  private listing: { generation: number; promise: Promise<HermesSession[]> } | null = null;
+  private listCache: { at: number; page: { sessions: HermesSession[]; truncated: boolean } } | null = null;
+  private listing: { generation: number; promise: Promise<{ sessions: HermesSession[]; truncated: boolean }> } | null = null;
   /** Bumped by `invalidate`: a list read that began before it is not cached. */
   private listGeneration = 0;
   private readonly rules: SessionKeyRule[] = [];
@@ -391,25 +391,37 @@ export class SessionDirectory {
 
   /** Hermes' sessions, newest activity first (cached for a moment). */
   async listHermes(): Promise<HermesSession[]> {
-    // A session being made here is listed once it is bound to its key, never before under another
-    const unmade = (sessions: HermesSession[]) => (this.making.size === 0 ? sessions : sessions.filter((s) => !this.making.has(s.id)));
+    return (await this.listHermesPage()).sessions;
+  }
+
+  /**
+   * Hermes' sessions, newest activity first (cached for a moment), and whether Hermes cut the list
+   * short: `truncated` is true when it holds more than the LISTED_SESSIONS read. Hidden, archived
+   * and delegate-child sessions are left out, as are the ones a group excludes (`excludeSession`) and
+   * those being made here (`makeSession`) until they are bound; both apply to a cached list too.
+   */
+  async listHermesPage(): Promise<{ sessions: HermesSession[]; truncated: boolean }> {
+    const shown = (page: { sessions: HermesSession[]; truncated: boolean }) => ({
+      sessions: page.sessions.filter((s) => !this.making.has(s.id) && !this.excluded(s)),
+      truncated: page.truncated,
+    });
     const ttl = this.deps.listTtlMs ?? 1_500;
-    if (this.listCache && Date.now() - this.listCache.at < ttl) return unmade(this.listCache.sessions);
+    if (this.listCache && Date.now() - this.listCache.at < ttl) return shown(this.listCache.page);
     const generation = this.listGeneration;
-    if (this.listing && this.listing.generation === generation) return unmade(await this.listing.promise);
+    if (this.listing && this.listing.generation === generation) return shown(await this.listing.promise);
     const promise = (async () => {
-      const { sessions } = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
-      const visible = sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child && !this.excluded(s));
+      const { sessions, hasMore } = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
+      const page = { sessions: sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child), truncated: hasMore };
       // A list read that began before a change is not kept: the next read asks again
-      if (generation === this.listGeneration) this.listCache = { at: Date.now(), sessions: visible };
-      return visible;
+      if (generation === this.listGeneration) this.listCache = { at: Date.now(), page };
+      return page;
     })();
     const listing = { generation, promise };
     this.listing = listing;
     void promise.finally(() => {
       if (this.listing === listing) this.listing = null;
     }).catch(() => {});
-    return unmade(await promise);
+    return shown(await promise);
   }
 
   /** Forget the cached list (a session was created or changed). */

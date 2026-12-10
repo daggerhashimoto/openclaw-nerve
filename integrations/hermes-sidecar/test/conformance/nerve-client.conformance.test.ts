@@ -157,7 +157,7 @@ describe('useWebSocket through Nerve\'s /ws proxy to the sidecar', () => {
 
   it('keeps exactly the methods hello-ok lists, so method-gated features stay off', () => {
     const methods = hook.result.current.methods;
-    expect(methods && [...methods].sort()).toEqual(['agents.list', 'chat.abort', 'chat.history', 'chat.message.get', 'chat.send', 'sessions.list']);
+    expect(methods && [...methods].sort()).toEqual(sidecar.registry.methods());
     expect(methods?.has('better-prompt.session.v1')).toBe(false);
   });
 

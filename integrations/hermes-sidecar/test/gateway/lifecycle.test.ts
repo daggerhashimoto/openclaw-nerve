@@ -347,6 +347,30 @@ describe('close', () => {
     expect(Date.now() - closingAt).toBeLessThan(3_000);
   });
 
+  it('cuts an upgrade it refused while starting, when its client keeps the socket open', async () => {
+    const { fake, stateDir } = await world();
+    await leaveRunGoing(fake, stateDir);
+    const port = await freePort();
+    const replay = fake.holdNext('GET', '/v1/runs/:runId/events');
+    const controller = new AbortController();
+    const starting = start(fake, stateDir, { signal: controller.signal, timing: { ...FAST_TIMING, resumeReplayMs: 10_000 } }, { HERMES_SIDECAR_PORT: String(port) });
+    await replay.reached;
+    // An upgrade while starting gets 503, and its client keeps its own side open
+    const raw = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+    raw.on('error', () => {});
+    cleanup.push(() => raw.destroy());
+    await new Promise<void>((resolve) => raw.once('connect', () => resolve()));
+    raw.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+    const answer = await new Promise<string>((resolve) => raw.once('data', (chunk: Buffer) => resolve(chunk.toString('utf8'))));
+    expect(answer).toMatch(/^HTTP\/1\.1 503/);
+    const stoppedAt = Date.now();
+    controller.abort();
+    await expect(starting).rejects.toMatchObject({ name: 'AbortError' });
+    expect(Date.now() - stoppedAt).toBeLessThan(4_000);
+    expect(await portIsFree(port)).toBe(true);
+    replay.release();
+  });
+
   it('lets a request still being handled finish before the state is closed under it', async () => {
     const { fake, stateDir } = await world();
     const slow = defineGroup({

@@ -9,6 +9,7 @@
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import type { SidecarConfig } from './config.js';
 import { RunManager, type RunTiming } from './core/runManager.js';
@@ -163,6 +164,9 @@ export function hermesErrorShape(err: unknown): ErrorShape | null {
 /** How long close waits for each kind of work still going (connections, requests, runs, checks). */
 const CLOSE_WAIT_MS = 2_000;
 
+/** How long a socket whose upgrade was refused is given to read the answer before it is cut. */
+const REFUSED_UPGRADE_MS = 1_000;
+
 /** Resolves when `work` settles or after `ms`, whichever is first; never rejects. */
 async function within(work: Promise<unknown> | null, ms: number): Promise<void> {
   if (!work) return;
@@ -224,7 +228,7 @@ export function isStartAborted(err: unknown): boolean {
  * Close (it also undoes a failed start; a second call returns the same promise):
  *  1. Nothing new is taken: upgrades and requests get 503 `stopping`; the listener stops accepting.
  *  2. Every client gets `shutdown` and its socket is closed (bounded). Any socket still open then,
- *     one refused at the connection limit included, is cut.
+ *     one refused at the connection limit or refused its upgrade included, is cut.
  *  3. Requests still being handled finish (bounded).
  *  4. The runs stop: nothing new is posted, event streams close, pumps and sends still being
  *     prepared finish (bounded). A send not posted yet stays on disk and is posted at the next start.
@@ -276,6 +280,23 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
   let frameLog: FrameLog | null = null;
   let startupChecks: Promise<void> | null = null;
   let closing: Promise<void> | null = null;
+  /**
+   * Sockets whose upgrade was refused: answered and ended, but a client that keeps its side open
+   * would hold them (and the listener's close) for good. Each is cut after REFUSED_UPGRADE_MS, and
+   * every one left is cut at close.
+   */
+  const refused = new Set<Duplex>();
+  const refuseUpgrade = (socket: Duplex, answer: string) => {
+    refused.add(socket);
+    const timer = setTimeout(() => socket.destroy(), REFUSED_UPGRADE_MS);
+    timer.unref();
+    socket.once('close', () => {
+      clearTimeout(timer);
+      refused.delete(socket);
+    });
+    socket.on('error', () => {});
+    socket.end(answer);
+  };
   const shutdown = (): Promise<void> => {
     closing ??= (async () => {
       phase = 'stopping';
@@ -295,6 +316,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
       await step('connections', async () => {
         await endpoint?.close('sidecar stopping', CLOSE_WAIT_MS);
         for (const ws of wss?.clients ?? []) ws.terminate();
+        for (const socket of refused) socket.destroy();
         wss?.close();
       });
       // 4. Runs
@@ -523,13 +545,13 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
     wss = sockets;
     httpServer.on('upgrade', (req, socket, head) => {
       if (phase !== 'serving') {
-        socket.end(`HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${notServing()}`);
+        refuseUpgrade(socket, `HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${notServing()}`);
         return;
       }
       const refusal = hardening.admitSocket(req, ctx);
       if (refusal) {
         const status = refusal.httpStatus ?? 403;
-        socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Forbidden'}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${refusal.message.replace(/[\r\n]/g, ' ')}`);
+        refuseUpgrade(socket, `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Forbidden'}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${refusal.message.replace(/[\r\n]/g, ' ')}`);
         return;
       }
       sockets.handleUpgrade(req, socket, head, (ws) => gateway.handle(ws, req));

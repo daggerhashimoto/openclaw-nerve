@@ -37,14 +37,42 @@ export const KNOWN_SCOPES = [
 
 const KNOWN = new Set<string>(KNOWN_SCOPES);
 
+/**
+ * The scope list exactly as a connect request sent it, kept for each list `grantedScopes` returns: a
+ * device block signs this list (duplicates and scopes the sidecar does not know included), not the
+ * granted one, so the signature is checked against it (`signedScopesOf`). A WeakMap: it lives as
+ * long as the granted list does.
+ */
+const SIGNED = new WeakMap<readonly string[], readonly string[]>();
+
+/** At most this many scopes, of at most this length, are kept as signed; a longer list is not taken as signed. */
+const MAX_SIGNED_SCOPES = 64;
+const MAX_SCOPE_LENGTH = 256;
+
 /** The scopes a connect request asked for that the sidecar knows, without duplicates. */
 export function grantedScopes(requested: unknown): string[] {
-  if (!Array.isArray(requested)) return [];
-  const out = new Set<string>();
-  for (const scope of requested.slice(0, 32)) {
-    if (typeof scope === 'string' && KNOWN.has(scope)) out.add(scope);
+  const granted: string[] = [];
+  if (Array.isArray(requested)) {
+    const out = new Set<string>();
+    for (const scope of requested.slice(0, 32)) {
+      if (typeof scope === 'string' && KNOWN.has(scope)) out.add(scope);
+    }
+    granted.push(...out);
   }
-  return [...out];
+  // OpenClaw signs and checks `scopes` as sent, an absent list as empty (its connect handling)
+  if (!Array.isArray(requested)) SIGNED.set(granted, []);
+  else if (requested.length <= MAX_SIGNED_SCOPES && requested.every((scope) => typeof scope === 'string' && scope.length <= MAX_SCOPE_LENGTH)) {
+    SIGNED.set(granted, [...requested as string[]]);
+  }
+  return granted;
+}
+
+/**
+ * The scope list a connect request sent, for a list `grantedScopes` returned; null when the request
+ * sent one that cannot have been signed as a list of scopes (too long, or not all strings).
+ */
+export function signedScopesOf(granted: readonly string[]): readonly string[] | null {
+  return SIGNED.get(granted) ?? null;
 }
 
 /** Scopes that `operator.write` covers besides itself. */

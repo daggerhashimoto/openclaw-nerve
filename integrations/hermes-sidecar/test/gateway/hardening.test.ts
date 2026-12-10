@@ -160,6 +160,15 @@ describe('device blocks', () => {
     expect(h.sidecar.ctx.hub.ready()).toHaveLength(1);
   });
 
+  it('verifies a block over the scope list as signed, duplicates and unknown scopes included', async () => {
+    const device = makeDevice();
+    h = await startHarness({ env: { HERMES_SIDECAR_ALLOWED_DEVICES: device.id } });
+    const c = await rawClient();
+    const hello = await c.request('connect', signedConnect(device, c.nonce!, { scopes: ['operator.read', 'operator.read', 'operator.future'] })) as { auth: { scopes: string[] } };
+    expect(hello.auth.scopes).toEqual(['operator.read']);
+    expect(h.sidecar.ctx.hub.ready()[0].device).toMatchObject({ status: 'verified', device: { id: device.id } });
+  });
+
   it('keeps a plain token client working when the allow-list is off', async () => {
     h = await startHarness();
     await expect(h.client()).resolves.toBeDefined();

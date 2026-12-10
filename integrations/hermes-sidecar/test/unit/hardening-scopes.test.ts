@@ -2,7 +2,7 @@
  * HS-10: operator scopes (src/protocol/scopes.ts), against OpenClaw 2026.12.2's rules.
  */
 import { describe, expect, it } from 'vitest';
-import { grantedScopes, KNOWN_SCOPES, requiredScope, scopeAllows } from '../../src/protocol/scopes.js';
+import { grantedScopes, KNOWN_SCOPES, requiredScope, scopeAllows, signedScopesOf } from '../../src/protocol/scopes.js';
 
 const has = (...scopes: string[]) => new Set(scopes);
 
@@ -38,6 +38,15 @@ describe('scopeAllows', () => {
     expect(grantedScopes(['operator.read', 'operator.cron', 'operator.read', 'made.up', 42, 'operator.talk.secrets'])).toEqual(['operator.read', 'operator.cron', 'operator.talk.secrets']);
     expect(grantedScopes('operator.admin')).toEqual([]);
     expect(KNOWN_SCOPES).toHaveLength(13);
+  });
+
+  it('keeps the list as sent, which a device block signs, next to the granted one', () => {
+    const granted = grantedScopes(['operator.read', 'operator.read', 'made.up']);
+    expect(granted).toEqual(['operator.read']);
+    expect(signedScopesOf(granted)).toEqual(['operator.read', 'operator.read', 'made.up']);
+    expect(signedScopesOf(grantedScopes(undefined))).toEqual([]);
+    expect(signedScopesOf(grantedScopes(['operator.read', 42]))).toBeNull();
+    expect(signedScopesOf(['operator.read'])).toBeNull();
   });
 });
 

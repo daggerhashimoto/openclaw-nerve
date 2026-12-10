@@ -52,7 +52,7 @@ import {
   peerBucket,
   type Cidr,
 } from './peers.js';
-import { requiredScope, scopeAllows } from './scopes.js';
+import { requiredScope, scopeAllows, signedScopesOf } from './scopes.js';
 import { AuthThrottle, KeyedBuckets, TokenBucket, type Attempt } from './throttle.js';
 
 export interface Refusal {
@@ -354,7 +354,8 @@ export const hardening: HardeningHooks = {
       clientId: request.clientId,
       clientMode: request.clientMode,
       role: request.role,
-      scopes: request.scopes,
+      // The block signs the scope list as the client sent it, not the granted one
+      scopes: signedScopesOf(request.scopes) ?? request.scopes,
       token: request.token,
     });
     conn.device = verdict;

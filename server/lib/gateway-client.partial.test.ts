@@ -18,16 +18,29 @@ describe('invokeGatewayTool and a tool the gateway lacks', () => {
     return vi.fn().mockResolvedValue({ ok: false, status: 404, text: async () => '{"ok":false,"error":{"type":"not_found","message":"Tool not available: memory_store"}}' });
   }
 
-  it('throws the usual message for a 404, marked with what is missing', async () => {
+  it('throws the usual message for a 404, marked with what is missing, on a gateway that lists its methods', async () => {
     globalThis.fetch = notFound();
     const { invokeGatewayTool, GatewayToolUnavailableError } = await import('./gateway-client.js');
-    const { unsupportedRequirement } = await import('./gateway-support.js');
+    const { noteGatewayConnect, unsupportedRequirement } = await import('./gateway-support.js');
+    noteGatewayConnect(true);
 
     const err = await invokeGatewayTool('memory_store', {}).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(GatewayToolUnavailableError);
     expect((err as Error).message).toMatch(/^Gateway tool invoke failed: 404 /);
     expect(unsupportedRequirement(err)).toBe('tool:memory_store');
+  });
+
+  it('fails a 404 exactly as before on a gateway that sends no method list: a plain error, not marked', async () => {
+    globalThis.fetch = notFound();
+    const { invokeGatewayTool, GatewayToolUnavailableError } = await import('./gateway-client.js');
+    const { unsupportedRequirement } = await import('./gateway-support.js');
+
+    const err = await invokeGatewayTool('memory_store', {}).catch((e: unknown) => e);
+
+    expect(err).not.toBeInstanceOf(GatewayToolUnavailableError);
+    expect((err as Error).message).toMatch(/^Gateway tool invoke failed: 404 /);
+    expect(unsupportedRequirement(err)).toBeNull();
   });
 
   it('asks again every time when the gateway sends no method list (unchanged)', async () => {

@@ -72,8 +72,9 @@ export async function invokeGatewayTool(
   if (!response.ok) {
     const text = await response.text();
     const message = `Gateway tool invoke failed: ${response.status} ${text}`;
-    if (response.status === 404) {
-      if (connection.listsMethods) absentTools.set(tool, { generation: connection.generation, message });
+    // Only a gateway that lists its methods is taken at its word; an older one fails as it always did
+    if (response.status === 404 && connection.listsMethods) {
+      absentTools.set(tool, { generation: connection.generation, message });
       throw new GatewayToolUnavailableError(tool, message);
     }
     throw new Error(message);

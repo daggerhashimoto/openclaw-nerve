@@ -224,6 +224,43 @@ describe('the fake jobs routes, against the captures', () => {
     expect((await send('POST', '/api/jobs', { name: 'leap28', schedule: '2028-02-29T09:00:00Z', prompt: 'x' })).status).toBe(200);
   });
 
+  /** The `run_at` a create stores for a one-shot, or Hermes' error. */
+  async function runAt(schedule: string, timezone?: string): Promise<unknown> {
+    const res = await send('POST', '/api/jobs', { name: schedule, schedule, prompt: 'x', ...(timezone ? { timezone } : {}) });
+    return res.status === 200 ? (jobOf(res.body).schedule as { run_at: string }).run_at : res.body.error;
+  }
+
+  it('refuses a timestamp offset of a day or more, as Python does', async () => {
+    // Python refuses an offset of a day or more, and writes `+09:60` as +10:00
+    expect(await runAt('2027-01-01T09:00:00+24:00')).toBe("Invalid timestamp '2027-01-01T09:00:00+24:00': offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not datetime.timedelta(days=1)");
+    expect(await runAt('2027-01-01T09:00:00+25:00')).toBe("Invalid timestamp '2027-01-01T09:00:00+25:00': offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not datetime.timedelta(days=1, seconds=3600)");
+    expect(await runAt('2027-01-01T09:00:00-24:00')).toMatch(/not datetime\.timedelta\(days=-1\)$/);
+    expect(await runAt('2027-01-01T09:00:00+09:00')).toBe('2027-01-01T09:00:00+09:00');
+    expect(await runAt('2027-01-01T09:00:00+09:60')).toBe('2027-01-01T09:00:00+10:00');
+    expect(await runAt('2027-01-01T09:00:00-23:30')).toBe('2027-01-01T09:00:00-23:30');
+    // A PATCH of a paused job, which computes no next run, is refused the same way
+    const paused = await send('POST', '/api/jobs', { name: 'paused', schedule: '30m', prompt: 'x', paused: true });
+    const patched = await send('PATCH', `/api/jobs/${jobOf(paused.body).id}`, { schedule: '2027-01-01T09:00:00+24:00' });
+    expect(patched.status).toBe(400);
+  });
+
+  it('reads a local time a clock change repeats or skips with Python\'s fold 0', async () => {
+    // A local time a clock change repeats is its first occurrence (fold 0); a skipped one keeps the offset before
+    expect(await runAt('2027-10-31T02:30:00', 'Europe/Berlin')).toBe('2027-10-31T02:30:00+02:00');
+    expect(await runAt('2027-10-30T02:30:00', 'Europe/Berlin')).toBe('2027-10-30T02:30:00+02:00');
+    expect(await runAt('2027-10-31T03:30:00', 'Europe/Berlin')).toBe('2027-10-31T03:30:00+01:00');
+    expect(await runAt('2027-03-28T02:30:00', 'Europe/Berlin')).toBe('2027-03-28T02:30:00+01:00');
+    expect(await runAt('2027-03-28T03:30:00', 'Europe/Berlin')).toBe('2027-03-28T03:30:00+02:00');
+  });
+
+  it('keeps every fraction digit of a timestamp, as Python does', async () => {
+    // Python keeps microseconds, six digits, even under a millisecond
+    expect(await runAt('2027-01-01T09:00:00.000001Z')).toBe('2027-01-01T09:00:00.000001+00:00');
+    expect(await runAt('2027-01-01T09:00:00.001001+05:30')).toBe('2027-01-01T09:00:00.001001+05:30');
+    expect(await runAt('2027-01-01T09:00:00.5Z')).toBe('2027-01-01T09:00:00.500000+00:00');
+    expect(await runAt('2027-01-01T09:00:00Z')).toBe('2027-01-01T09:00:00+00:00');
+  });
+
   it('keeps a delivery list as given, and takes a null delivery as Hermes does', async () => {
     expect(jobOf((await send('POST', '/api/jobs', { name: 'l', schedule: '30m', prompt: 'x', deliver: ['telegram:12345'] })).body).deliver).toEqual(['telegram:12345']);
     expect(jobOf((await send('POST', '/api/jobs', { name: 'n', schedule: '30m', prompt: 'x', deliver: null })).body).deliver).toBe('origin');

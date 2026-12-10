@@ -264,14 +264,30 @@ function zoneOffsetMinutes(ms: number, zone: string): number {
   return Math.round((wall - Math.floor(ms / 1000) * 1000) / 60_000);
 }
 
-/** Python's isoformat of an instant in a zone's offset: `2027-01-01T09:00:00+09:00`. */
-function pyIsoAt(ms: number, offsetMinutes: number): string {
-  if (offsetMinutes === 0) return pyIso(new Date(ms));
-  const wall = new Date(ms + offsetMinutes * 60_000);
-  const iso = pyIso(wall).replace(/\+00:00$/, '');
+/**
+ * The offset Python gives a wall time in a zone (`dt.replace(tzinfo=ZoneInfo(zone))`, fold 0): the
+ * offset in force before a change when the time is repeated (the first of the two) or skipped.
+ * `wall` is the wall time's fields read as UTC.
+ */
+function wallOffsetMinutes(wall: number, zone: string): number {
+  const before = zoneOffsetMinutes(wall - DAY_MS, zone);
+  const after = zoneOffsetMinutes(wall + DAY_MS, zone);
+  const fits = (offset: number) => zoneOffsetMinutes(wall - offset * 60_000, zone) === offset;
+  if (fits(before)) return before;
+  if (fits(after)) return after;
+  return before;
+}
+
+/**
+ * Python's isoformat of an aware datetime: its own fields as given, six fraction digits when it has
+ * any, and its offset (`2027-01-01T09:00:00.000001+09:00`).
+ */
+function pyIsoFields(f: { year: number; month: number; day: number; hour: number; minute: number; second: number; micros: number }, offsetMinutes: number): string {
+  const pad = (n: number, w = 2) => String(n).padStart(w, '0');
   const abs = Math.abs(offsetMinutes);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${iso}${offsetMinutes < 0 ? '-' : '+'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+  return `${pad(f.year, 4)}-${pad(f.month)}-${pad(f.day)}T${pad(f.hour)}:${pad(f.minute)}:${pad(f.second)}`
+    + (f.micros ? `.${pad(f.micros, 6)}` : '')
+    + `${offsetMinutes < 0 ? '-' : '+'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
 
 function daysIn(year: number, month: number): number {
@@ -318,14 +334,21 @@ export function parseSchedule(schedule: string, now: Date, timezone?: string | n
     const wall = Date.UTC(year, month - 1, day, hour, minute, second, Math.floor(micros / 1000));
     let offset: number;
     if (m[8] === 'Z') offset = 0;
-    else if (m[8]) offset = (m[9] === '-' ? -1 : 1) * (Number(m[10]) * 60 + Number(m[11]));
-    else if (timezone) {
-      // A naive time is the wall clock of the job's zone (cron/jobs.py:829-830)
-      offset = zoneOffsetMinutes(wall - zoneOffsetMinutes(wall, timezone) * 60_000, timezone);
+    else if (m[8]) {
+      // Python takes any two-digit minutes (`+09:60` is +10:00) but only an offset under a day
+      offset = (m[9] === '-' ? -1 : 1) * (Number(m[10]) * 60 + Number(m[11]));
+      if (Math.abs(offset) >= 1440) {
+        const total = offset * 60;
+        const days = Math.floor(total / 86_400);
+        const seconds = total - days * 86_400;
+        throw new StoreError(`Invalid timestamp '${original}': offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not datetime.timedelta(days=${days}${seconds ? `, seconds=${seconds}` : ''})`);
+      }
+    } else if (timezone) {
+      // A naive time is the wall clock of the job's zone, read with fold 0 (cron/jobs.py:829-830)
+      offset = wallOffsetMinutes(wall, timezone);
     } else offset = 0;
-    const at = wall - offset * 60_000;
-    const run = pyIsoAt(at, offset);
-    return { kind: 'once', run_at: micros % 1000 === 0 ? run : run.replace(/(\.\d{3})000/, `$1${String(micros % 1000).padStart(3, '0')}`), display: `once at ${new Date(wall).toISOString().slice(0, 16).replace('T', ' ')}` };
+    const run = pyIsoFields({ year, month, day, hour, minute, second, micros }, offset);
+    return { kind: 'once', run_at: run, display: `once at ${new Date(wall).toISOString().slice(0, 16).replace('T', ' ')}` };
   }
   if (lower.startsWith('in ')) {
     const text = original.slice(3).trim();

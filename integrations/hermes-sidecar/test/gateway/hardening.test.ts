@@ -55,12 +55,12 @@ function upgradeStatus(url: string, headers: Record<string, string> = {}): Promi
   });
 }
 
-function httpRequest(port: number, options: { method?: string; path: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; body: string }> {
+function httpRequest(port: number, options: { method?: string; path: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; body: string; retryAfter?: string }> {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, method: options.method ?? 'GET', path: options.path, headers: options.headers }, (res) => {
       let body = '';
       res.on('data', (c: Buffer) => { body += c; });
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body, ...(typeof res.headers['retry-after'] === 'string' ? { retryAfter: res.headers['retry-after'] } : {}) }));
     });
     req.on('error', reject);
     req.end(options.body);
@@ -197,6 +197,25 @@ describe('limits', () => {
     // The lockout ends
     await sleep(1_050);
     await expect(h.client()).resolves.toBeDefined();
+  });
+
+  it('tells a locked-out or rate-limited HTTP client when to come back (Retry-After)', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3', HERMES_SIDECAR_AUTH_LOCKOUT_MS: '120000' } });
+    // The HTTP rate is per peer: a burst of 60, then 10 a second, so the next one is at most 100 ms
+    // away (1 s, rounded up). Sent together, so the bucket cannot refill between them on a slow machine
+    const health = (headers: Record<string, string> = {}) => httpRequest(h.sidecar.port, { path: '/health', headers });
+    const burst = await Promise.all(Array.from({ length: 80 }, () => health()));
+    const limited = burst.find((r) => r.status === 429)!;
+    expect(burst.filter((r) => r.status === 200).length).toBeGreaterThanOrEqual(60);
+    expect(limited).toMatchObject({ status: 429, retryAfter: '1' });
+    expect(JSON.parse(limited.body)).toEqual({ ok: false, error: { type: 'rate_limited', message: 'rate limit exceeded; retry shortly' } });
+    // A locked-out client is told the lockout's remaining time
+    for (let i = 0; i < 3; i++) connectAuthFailed(h, 'https://locked.example');
+    const locked = await health({ Origin: 'https://locked.example' });
+    expect(locked.status).toBe(429);
+    expect(Number(locked.retryAfter)).toBeGreaterThan(110);
+    expect(Number(locked.retryAfter)).toBeLessThanOrEqual(120);
+    expect(JSON.parse(locked.body).error).toMatchObject({ type: 'rate_limited', message: expect.stringMatching(/^too many failed attempts; try again in 1[12]\d s$/) });
   });
 
   it('gives no more guesses to a client that changes its Origin each time, and keeps a client that got in before', async () => {

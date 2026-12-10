@@ -225,6 +225,12 @@ export class TokenBucket {
     return true;
   }
 
+  /** How long until the next token, in ms: 0 when one is there now. */
+  waitMs(): number {
+    const tokens = Math.min(this.burst, this.tokens + ((this.now() - this.at) / 1_000) * this.perSecond);
+    return tokens >= 1 ? 0 : Math.ceil(((1 - tokens) / this.perSecond) * 1_000);
+  }
+
   /** Whether the bucket is full again (an idle entry that can be dropped). */
   idle(): boolean {
     const now = this.now();
@@ -263,5 +269,11 @@ export class KeyedBuckets {
       this.buckets.set(key, bucket);
     }
     return bucket.take();
+  }
+
+  /** How long until `key` may take a token again, in ms; 1 s when the table had no room for it. */
+  waitMs(key: string): number {
+    const bucket = this.buckets.get(key);
+    return bucket ? bucket.waitMs() : 1_000;
   }
 }

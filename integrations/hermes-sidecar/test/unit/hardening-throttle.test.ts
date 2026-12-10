@@ -148,6 +148,10 @@ describe('TokenBucket and KeyedBuckets', () => {
     c.advance(500);
     expect([b.take(), b.take()]).toEqual([true, false]);
     expect(b.idle()).toBe(false);
+    // The bucket is empty: the next token is 500 ms away at 2 a second
+    expect(b.waitMs()).toBe(500);
+    c.advance(250);
+    expect(b.waitMs()).toBe(250);
     c.advance(5_000);
     expect(b.idle()).toBe(true);
   });
@@ -159,7 +163,10 @@ describe('TokenBucket and KeyedBuckets', () => {
     expect(k.take('a')).toBe(false);
     expect(k.take('b')).toBe(true);
     expect(k.take('c')).toBe(false);
+    expect(k.waitMs('a')).toBe(1_000);
+    expect(k.waitMs('c')).toBe(1_000);
     c.advance(1_000);
+    expect(k.waitMs('a')).toBe(0);
     expect(k.take('c')).toBe(true);
     expect(k.size).toBe(1);
   });

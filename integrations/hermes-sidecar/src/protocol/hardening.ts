@@ -63,6 +63,8 @@ export interface Refusal {
   httpStatus?: number;
   /** For `admitRequest`: the client may send the same request again later (a rate limit). */
   retryable?: boolean;
+  /** For a 429 of `admitHttp`: when the client may try again, sent as `Retry-After` (server.ts). */
+  retryAfterMs?: number;
 }
 
 /**
@@ -327,10 +329,10 @@ export const hardening: HardeningHooks = {
       if (admitted.reason === 'locked' || admitted.reason === 'group-locked') {
         const who = admitted.reason === 'locked' ? 'this client' : 'this peer\'s new clients';
         warnSometimes(ctx, guard, admitted.reason, `connection refused: too many failed connects from ${who}`, { client: key, retryAfter: retryText(admitted.retryAfterMs) });
-        return { code: ErrorCodes.UNAVAILABLE, message: `too many failed attempts; try again in ${retryText(admitted.retryAfterMs)}`, httpStatus: 429 };
+        return { code: ErrorCodes.UNAVAILABLE, message: `too many failed attempts; try again in ${retryText(admitted.retryAfterMs)}`, httpStatus: 429, retryAfterMs: admitted.retryAfterMs };
       }
       warnSometimes(ctx, guard, admitted.reason, 'connection refused: too many unfinished handshakes', { client: key });
-      return { code: ErrorCodes.UNAVAILABLE, message: 'too many connections being opened; try again shortly', httpStatus: admitted.reason === 'busy' ? 503 : 429 };
+      return { code: ErrorCodes.UNAVAILABLE, message: 'too many connections being opened; try again shortly', httpStatus: admitted.reason === 'busy' ? 503 : 429, retryAfterMs: admitted.retryAfterMs };
     }
     // A socket that closes before its connect got through (a reload, a timeout) is not a failure:
     // it gives its handshake slot back. Failures are counted where they happen (the note hooks,
@@ -419,10 +421,10 @@ export const hardening: HardeningHooks = {
     // its own Origin, so a rate per client could be had again under another one
     const key = clientKey(req.socket.remoteAddress, headerOrigin(req));
     const locked = guard.throttle.lockedFor(key);
-    if (locked > 0) return { code: ErrorCodes.UNAVAILABLE, message: `too many failed attempts; try again in ${retryText(locked)}`, httpStatus: 429 };
+    if (locked > 0) return { code: ErrorCodes.UNAVAILABLE, message: `too many failed attempts; try again in ${retryText(locked)}`, httpStatus: 429, retryAfterMs: locked };
     if (!guard.http.take(peerBucket(req.socket.remoteAddress))) {
       warnSometimes(ctx, guard, 'http-rate', 'HTTP request refused: rate limit', { client: key });
-      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', httpStatus: 429 };
+      return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', httpStatus: 429, retryAfterMs: guard.http.waitMs(peerBucket(req.socket.remoteAddress)) };
     }
     return null;
   },

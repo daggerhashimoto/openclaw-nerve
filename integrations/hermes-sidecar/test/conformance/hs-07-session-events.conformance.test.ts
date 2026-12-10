@@ -104,12 +104,12 @@ interface Tab {
   unmount: () => void;
 }
 
-function Probe({ tab }: { tab: Partial<Tab> }): null {
+/** Hands the tab's gateway and chat to the test after every render. */
+function Probe({ report }: { report: (gateway: Tab['gateway'], chat: Tab['chat']) => void }): null {
   const gateway = useGateway();
   const chat = useChat();
   useEffect(() => {
-    tab.gateway = gateway;
-    tab.chat = chat;
+    report(gateway, chat);
   });
   return null;
 }
@@ -119,7 +119,11 @@ async function openTab(room: string): Promise<Tab> {
   const tab: Partial<Tab> = {};
   const tree = (children: ReactNode) => createElement(RoomContext.Provider, { value: room },
     createElement(GatewayProvider, null, createElement(ChatProvider, null, children)));
-  const view = render(tree(createElement(Probe, { tab })));
+  const report = (gateway: Tab['gateway'], chat: Tab['chat']) => {
+    tab.gateway = gateway;
+    tab.chat = chat;
+  };
+  const view = render(tree(createElement(Probe, { report })));
   tab.unmount = () => view.unmount();
   await waitFor(() => expect(tab.gateway).toBeDefined());
   await act(async () => { await tab.gateway!.connect(`ws://127.0.0.1:${sidecar.port}`, ''); });

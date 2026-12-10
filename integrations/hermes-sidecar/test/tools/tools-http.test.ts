@@ -3,6 +3,7 @@
  * OpenClaw's endpoint answers with (Nerve tells "not available" from a failure by the 404), the
  * in-flight cap, and that no credential and no internal error text reaches the caller.
  */
+import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineGroup } from '../../src/methods/context.js';
 import { ErrorCodes, MethodError } from '../../src/protocol/frames.js';
@@ -80,10 +81,32 @@ describe('POST /tools/invoke', () => {
     expect(detailsOf(await invokeTool(port, { tool: 'subagents', action: 'list', args: {} }))).toMatchObject({ status: 'ok', action: 'list' });
     expect((await invokeTool(port, { tool: 'subagents', action: 'cancel', args: {} })).status).toBe(400);
     expect((await invokeTool(port, { tool: 'subagents', action: 'cancel', args: { action: 'list' } })).status).toBe(200);
-    for (const sessionKey of [undefined, null, 'main', MAIN, 'agent:hermes:direct:other']) {
+    for (const sessionKey of [undefined, null, '', ' main ', 'main', MAIN, 'agent:hermes:direct:other']) {
       expect((await invokeTool(port, { tool: 'session_status', sessionKey, args: { sessionKey: 'main' } })).status, String(sessionKey)).toBe(200);
     }
     expect((await invokeTool(port, { tool: 'session_status', agentId: 'hermes', args: {} })).status).toBe(200);
+    // The call's session is what `current` names
+    const asMain = detailsOf(await invokeTool(port, { tool: 'session_status', sessionKey: '', args: { sessionKey: 'current' } }));
+    expect(asMain.sessionKey).toBe(MAIN);
+  });
+
+  it('settles a body the caller stops sending, and goes on answering', async () => {
+    h = await startHarness();
+    const port = h.sidecar.port;
+    await new Promise<void>((resolve) => {
+      const req = http.request({
+        host: '127.0.0.1', port, method: 'POST', path: '/tools/invoke',
+        headers: { Authorization: `Bearer ${TEST_TOKEN}`, 'Content-Type': 'application/json', 'Content-Length': '1000' },
+      });
+      req.on('error', () => resolve());
+      req.write('{"tool": "sessions_li', () => setTimeout(() => {
+        req.destroy();
+        resolve();
+      }, 20));
+    });
+    expect((await invokeTool(port, { tool: 'sessions_list' })).status).toBe(200);
+    // A body that only reads like the refusal is not one
+    expect((await invokeTool(port, null, { raw: 'too_large' })).body.error?.message).toBe('body must be JSON');
   });
 
   it('answers 503 past the in-flight cap, and takes calls again once one ends', async () => {

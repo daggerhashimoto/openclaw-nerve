@@ -7,7 +7,7 @@
  * | Status | When |
  * |---|---|
  * | 200 | `{ok: true, result}`; a tool's own refusal can be in `result` (`{status: 'error', error}`) |
- * | 400 | a body that is not a JSON object, no tool name, bad `args`, `sessionKey` or `agentId` (`invalid_request`); arguments the tool cannot use (`tool_error`) |
+ * | 400 | a body that cannot be read or is not a JSON object, no tool name, bad `args`, `sessionKey` or `agentId` (`invalid_request`); arguments the tool cannot use (`tool_error`) |
  * | 401 | no sidecar token, or the wrong one (compared in constant time) |
  * | 403 | the method behind the tool refused the call (`tool_call_blocked`) |
  * | 404 | a tool the sidecar does not have (`not_found`): Nerve takes it as "not available on this gateway" |
@@ -23,8 +23,8 @@
  * a shared-secret bearer is on OpenClaw. `memory_store` stays unsupported: Hermes has no memory
  * write API (`memory_write_api: False`, gateway/platforms/api_server.py:55; test/fixtures/capabilities.json).
  *
- * The call runs as the session the body's `sessionKey` names: `main` (what Nerve sends) or absent
- * is the agent's main conversation; another key must be one of this agent's.
+ * The call runs as the session the body's `sessionKey` names: `main` (what Nerve sends), empty or
+ * absent is the agent's main conversation; another key must be one of this agent's.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { HermesError } from '../hermes/http.js';
@@ -83,12 +83,19 @@ function bearer(req: IncomingMessage): string | null {
   return header.slice(7).trim();
 }
 
-/** The body as text, or null when it is over the cap (read to its end, and dropped) or broken. */
-function readBody(req: IncomingMessage): Promise<string | null> {
+/**
+ * The body as text, or why it is refused: `too_large` over the cap (read to its end, and dropped);
+ * `broken` when it could not be read or the caller went away mid-body, so the read settles rather
+ * than waiting.
+ */
+type BodyRead = { text: string } | { refused: 'too_large' | 'broken' };
+
+function readBody(req: IncomingMessage): Promise<BodyRead> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let size = 0;
     let over = false;
+    let ended = false;
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
@@ -98,8 +105,14 @@ function readBody(req: IncomingMessage): Promise<string | null> {
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolve(over ? null : Buffer.concat(chunks).toString('utf8')));
-    req.on('error', () => resolve(null));
+    req.on('end', () => {
+      ended = true;
+      resolve(over ? { refused: 'too_large' } : { text: Buffer.concat(chunks).toString('utf8') });
+    });
+    req.on('error', () => resolve({ refused: 'broken' }));
+    req.on('close', () => {
+      if (!ended) resolve({ refused: 'broken' });
+    });
   });
 }
 
@@ -157,14 +170,15 @@ export async function handleToolsInvoke(req: IncomingMessage, res: ServerRespons
     failure(res, 401, 'unauthorized', 'gateway token missing or invalid');
     return;
   }
-  const text = await readBody(req);
-  if (text === null) {
-    failure(res, 413, 'too_large', 'request body too large');
+  const read = await readBody(req);
+  if ('refused' in read) {
+    if (read.refused === 'too_large') failure(res, 413, 'too_large', 'request body too large');
+    else failure(res, 400, 'invalid_request', 'request body could not be read');
     return;
   }
   let body: unknown;
   try {
-    body = JSON.parse(text);
+    body = JSON.parse(read.text);
   } catch {
     failure(res, 400, 'invalid_request', 'body must be JSON');
     return;
@@ -197,10 +211,12 @@ export async function handleToolsInvoke(req: IncomingMessage, res: ServerRespons
     failure(res, 400, 'invalid_request', `agent id "${agent}" does not match session agent "${ctx.agentId}"`);
     return;
   }
+  // Omitted, empty or `main`: the agent's main conversation, as on OpenClaw
   let sessionKey = ctx.keys.mainKey;
-  if (body.sessionKey !== undefined && body.sessionKey !== null && body.sessionKey !== 'main') {
+  const asked = typeof body.sessionKey === 'string' ? body.sessionKey.trim() : body.sessionKey;
+  if (asked !== undefined && asked !== null && asked !== '' && asked !== 'main') {
     try {
-      sessionKey = ctx.keys.check(typeof body.sessionKey === 'string' ? body.sessionKey.trim() : body.sessionKey);
+      sessionKey = ctx.keys.check(asked);
     } catch (err) {
       failure(res, 400, 'invalid_request', err instanceof Error ? err.message : 'sessionKey is not valid');
       return;

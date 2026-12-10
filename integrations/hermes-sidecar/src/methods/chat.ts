@@ -11,7 +11,7 @@ import { deletedSessionId, isSessionGone } from '../core/sessionDirectory.js';
 import { HermesError } from '../hermes/http.js';
 import { decodeCursor, type PageCursor } from '../mapping/paging.js';
 import { mapRow, rowIdOf } from '../mapping/transcript.js';
-import { invalidRequest } from '../protocol/frames.js';
+import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import { optionalInteger, optionalString, requiredString } from '../protocol/params.js';
 import { defineGroup, type Handler, type SidecarContext } from './context.js';
 
@@ -85,11 +85,23 @@ function hooked(ctx: SidecarContext, query: HistoryQuery, answer: Record<string,
   return out;
 }
 
+/** The key moved to another Hermes session during the read, and again during the read after it. */
+function keptMoving(): MethodError {
+  return new MethodError(ErrorCodes.UNAVAILABLE, 'the conversation moved to another Hermes session while it was read; read it again', { retryable: true });
+}
+
 async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = false): Promise<Record<string, unknown>> {
   const { sessionKey, cursor } = query;
   const entry = ctx.keys.owns(sessionKey) ? await ctx.directory.resolve(sessionKey) : null;
   if (!entry?.sessionId) return emptyHistory(ctx, query, entry?.goneSessionId ?? null);
   const startedOn = entry.sessionId;
+  const lineage = entry.lineageRootId;
+  /** The key still names the conversation the read began on (a newer live tip of it included). */
+  const stillOn = (): boolean => {
+    const now = ctx.state.session(sessionKey);
+    if (!now?.sessionId) return false;
+    return now.sessionId === startedOn || (lineage !== null && now.lineageRootId === lineage);
+  };
 
   let page: HistoryReadResult;
   try {
@@ -100,7 +112,9 @@ async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = fal
       maxChars: query.maxChars,
       cursor,
       bindingsFor: (rows) => {
-        bindPrompts(ctx.state, sessionKey, rows);
+        // Rows of a session the key has left are never bound to its sends (a send in the session it
+        // moved to can have the same words); the read is done again below
+        if (stillOn()) bindPrompts(ctx.state, sessionKey, rows);
         return bindingsFor(ctx.state, sessionKey);
       },
     });
@@ -108,12 +122,16 @@ async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = fal
     // Deleted in Hermes (its own app, its CLI): the conversation is empty now, as a reset one is.
     // Unless the key moved to another session while the read was out: then read that one.
     if (!isSessionGone(err)) throw err;
-    if (!ctx.directory.forget(sessionKey, startedOn) && !again) return readHistory(ctx, query, true);
-    return emptyHistory(ctx, query, startedOn);
+    if (ctx.directory.forget(sessionKey, startedOn)) return emptyHistory(ctx, query, startedOn);
+    if (again) throw keptMoving();
+    return readHistory(ctx, query, true);
   }
   // The key moved to another session while the read was out (a send replaced a deleted one): the
-  // answer belongs to the old one, so read the current one instead
-  if (ctx.state.session(sessionKey)?.sessionId !== startedOn && !again) return readHistory(ctx, query, true);
+  // answer belongs to the old one, so read the current one instead, once
+  if (!stillOn()) {
+    if (again) throw keptMoving();
+    return readHistory(ctx, query, true);
+  }
   ctx.directory.noteSessionId(sessionKey, page.sessionId, startedOn);
   const tail = !cursor || page.windowReset;
   return {

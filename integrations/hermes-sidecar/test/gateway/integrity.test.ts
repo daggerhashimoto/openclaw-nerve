@@ -240,6 +240,59 @@ describe('a history read that answers after main moved to a new session', () => 
     expect(read.sessionId).toBe(b);
   });
 
+  it('does not bind the prompt of a send on B to a row of A with the same words', async () => {
+    const c = await setup();
+    const a = await mainOnA(c);
+    // A turn made outside the sidecar (Hermes' own app), with the words the next send will have
+    h.fake.store.seedTurn(a, 'same words', 'answered outside');
+    const held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const late = c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as Promise<History>;
+    await held.reached;
+    // A is deleted and main moves to B, where a send with the same words is posted while A's page is out
+    h.fake.store.deleteSession(a);
+    h.fake.store.scripts.push([{ gate: 'on-b' }, { complete: 'answered on B' }]);
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'same words', idempotencyKey: 'same-b' })).toEqual({ runId: 'same-b', status: 'started' });
+    const b = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
+    expect(b).not.toBe(a);
+    await sleep(30);
+    held.release();
+    const read = await late;
+    expect(read.sessionId).toBe(b);
+    expect(read.messages.filter((m) => m.role === 'user').map((m) => m.idempotencyKey ?? null)).toEqual(['same-b:user']);
+    h.fake.store.openGate('on-b');
+    await c.waitForRunEnd('same-b');
+    expect(textOf(c.streamEvents('same-b').find((e) => (e.payload as { state?: string }).state === 'final'))).toBe('answered on B');
+  });
+
+  it('answers a retryable error, not a page of a session main has left, when main moves again during the second read', async () => {
+    const c = await setup({
+      seed: (fake) => {
+        for (const id of ['moved_b', 'moved_c']) fake.store.seedTurn(fake.store.createSession({ id }).id, `on ${id}`, 'ok');
+      },
+    });
+    await mainOnA(c);
+    const state = h.sidecar.ctx.state;
+    // As a card that resets main would: map it to another Hermes session
+    const moveMainTo = (id: string) => state.putSession({ ...state.session(MAIN)!, sessionId: id, lineageRootId: id });
+    const first = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const late = c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as Promise<History>;
+    await first.reached;
+    moveMainTo('moved_b');
+    const second = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    first.release();
+    await second.reached;
+    moveMainTo('moved_c');
+    second.release();
+    await expect(late).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    // One move during a read still answers with the session main moved to
+    const once = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const next = c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as Promise<History>;
+    await once.reached;
+    moveMainTo('moved_b');
+    once.release();
+    expect((await next).sessionId).toBe('moved_b');
+  });
+
   it('does not put A back on main when its late answer is A\'s page', async () => {
     const c = await setup();
     const a = await mainOnA(c);

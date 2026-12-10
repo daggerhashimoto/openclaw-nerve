@@ -8,7 +8,7 @@
 
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { cronRunsUrl, type CronJob } from '@/features/workspace/hooks/useCrons';
-import { fetchGatewayRoute } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, gatewayRouteEpochNow, useGatewayRouteEpoch } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { SourceStatus } from '../types';
@@ -131,6 +131,12 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
   const [answered, setAnswered] = useState<string | null>(null);
   const liveSignatureRef = useRef<string | null>(null);
   const completedJobSigRef = useRef<Map<string, string>>(new Map());
+  // Jobs read as "no run history on this gateway", by the connection that said so. That answer holds
+  // for one connection: on the next they are read again. Only a gateway that gave it reruns anything.
+  const unavailableOnRef = useRef<Map<string, number>>(new Map());
+  const [unavailableSeen, setUnavailableSeen] = useState(false);
+  const connection = useGatewayRouteEpoch();
+  const unavailableConnection = unavailableSeen ? connection : -1;
   const prevSignalRef = useRef(signal);
 
   const jobs = useMemo(
@@ -144,6 +150,12 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
     prevSignalRef.current = signal;
     if (forceAll) {
       completedJobSigRef.current.clear();
+      liveSignatureRef.current = null;
+    }
+    for (const [id, on] of unavailableOnRef.current) {
+      if (on === unavailableConnection) continue;
+      unavailableOnRef.current.delete(id);
+      completedJobSigRef.current.delete(id);
       liveSignatureRef.current = null;
     }
     if (!active || !signature) return;
@@ -199,6 +211,8 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
             // The gateway keeps no run history: the job is read, with no runs to add, not a failure
             if (result.value === CRON_RUNS_UNAVAILABLE) {
               completedJobSigRef.current.set(id, jobSig);
+              unavailableOnRef.current.set(id, gatewayRouteEpochNow());
+              setUnavailableSeen(true);
               return;
             }
             if (!result.value.some((entry) => entry.at >= dayStart)) {
@@ -282,7 +296,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
       document.removeEventListener('visibilitychange', onVisibility);
       unsubscribeOnline();
     };
-  }, [active, signature, dayStart, signal]);
+  }, [active, signature, dayStart, signal, unavailableConnection]);
 
   // Only the jobs still in today's list count.
   const todays = useMemo(() => {

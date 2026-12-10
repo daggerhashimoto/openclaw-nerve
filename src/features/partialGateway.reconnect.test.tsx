@@ -249,6 +249,35 @@ describe('a catalog in the new-session dialog (review thread 3)', () => {
   });
 });
 
+describe('the Desk\'s run history across a reconnect (review round 6)', () => {
+  it('reads a job again on the next connection after "no run history", and keeps it read within one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      const dayStart = new Date(2026, 11, 10).getTime();
+      let answer: () => Response = () => Response.json({ result: { entries: [] }, ...UNSUPPORTED, missing: 'cron.runs' });
+      routes['/api/crons/j1/runs'] = () => answer();
+      const { useCronRuns } = await import('@/features/attention/today/useCronRuns');
+      const job = { id: 'j1', name: 'Morning', enabled: true, lastRun: new Date(dayStart + 3_600_000).toISOString() };
+      const { result } = renderHook(() => useCronRuns({
+        active: true, crons: [job] as never, cronsStatus: { state: 'live', checkedAt: dayStart }, dayStart,
+      }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(asked('/api/crons/j1/runs')).toBe(1);
+      expect(result.current.status.state).toBe('live');
+
+      answer = () => Response.json({ ok: true, result: { entries: [{ ts: dayStart + 3_600_000, status: 'ok' }] } });
+      startNewConnection(FULL);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(asked('/api/crons/j1/runs')).toBe(2);
+      expect(result.current.runs.j1).toHaveLength(1);
+      expect(result.current.status.state).toBe('live');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('pending answers across a reconnect (review round 5)', () => {
   it('reads a file again when a read pending at the reconnect comes back "not available" (thread 3)', async () => {
     let release!: () => void;

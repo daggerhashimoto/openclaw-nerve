@@ -4,14 +4,15 @@
  * The endpoint and the HTTP server ask these hooks at each door:
  *
  * - `admitSocket`, before a WebSocket upgrade: the peer and origin rules (peers.ts), the connection
- *   cap, and failed-handshake lockout per client key (throttle.ts). Every admitted socket is counted
- *   as a failed handshake when it closes, unless its connect got through.
+ *   cap, and failed-handshake lockout per client and per peer (throttle.ts). Every admitted socket
+ *   is counted as a failed handshake when it closes, unless its connect got through.
  * - `admitConnect`, after the token matched: the role, the device block (device.ts) and the optional
  *   device allow-list. The result is recorded on `conn.device`.
  * - `admitRequest`, before each request: the request rate of the connection, and the scope of a
  *   method OpenClaw decides per call (scopes.ts `requiredScope`).
  * - `admitHttp`, before `GET /health` and `POST /tools/invoke`: the same peer, origin and lockout
- *   rules, a request rate per client key, and the declared body size.
+ *   rules, a request rate per peer, and the declared body size. `/tools/invoke` checks the token
+ *   itself (tools/invoke.ts), and its failures do not reach this file: they are held to the rate.
  * - `limits`: frame size, connections and requests in flight.
  *
  * A refusal says what kind of thing was refused (`not allowed`, `device signature invalid`, ...) and
@@ -75,11 +76,16 @@ const IMPLEMENTED: ReadonlySet<string> = new Set(implementedMethods());
 
 /** Failed handshakes are counted over this window (OpenClaw's auth rate limiter uses 60 s too). */
 export const AUTH_WINDOW_MS = 60_000;
+/**
+ * Failed connects of a peer's clients that never got in, as a multiple of the per-client limit, that
+ * lock all such clients of the peer out (throttle.ts): rotating Origins buys no more guesses.
+ */
+export const GROUP_FAILURE_FACTOR = 10;
 /** Handshakes one client key may have open at once. */
 export const MAX_PENDING_PER_KEY = 16;
 /** Client keys tracked for lockouts and HTTP rates. */
 export const MAX_TRACKED_KEYS = 4_096;
-/** `/health` and `/tools/invoke`, per client key: a burst, then a steady rate per second. */
+/** `/health` and `/tools/invoke`, per peer: a burst, then a steady rate per second. */
 export const HTTP_BURST = 60;
 export const HTTP_PER_SECOND = 10;
 /** The largest `/tools/invoke` body (tools/invoke.ts reads no more than this either). */
@@ -178,6 +184,7 @@ function guardFor(ctx: SidecarContext): Guard {
       originHosts: new Set(settings.allowedOrigins.map((origin) => parseOrigin(origin)?.hostname).filter((h): h is string => Boolean(h))),
       throttle: new AuthThrottle({
         maxFailures: settings.authMaxFailures,
+        maxGroupFailures: settings.authMaxFailures * GROUP_FAILURE_FACTOR,
         windowMs: AUTH_WINDOW_MS,
         lockoutMs: settings.authLockoutMs,
         maxPendingPerKey: MAX_PENDING_PER_KEY,
@@ -278,10 +285,12 @@ export const hardening: Hardening = {
       return { code: ErrorCodes.UNAVAILABLE, message: 'too many connections', httpStatus: 503 };
     }
     const key = clientKey(req.socket.remoteAddress, headerOrigin(req));
-    const admitted = guard.throttle.begin(key);
+    const group = peerBucket(req.socket.remoteAddress);
+    const admitted = guard.throttle.begin(key, group);
     if (!admitted.ok) {
-      if (admitted.reason === 'locked') {
-        warnSometimes(ctx, guard, 'locked', 'connection refused: too many failed connects from this client', { client: key, retryAfter: retryText(admitted.retryAfterMs) });
+      if (admitted.reason === 'locked' || admitted.reason === 'group-locked') {
+        const who = admitted.reason === 'locked' ? 'this client' : 'this peer\'s new clients';
+        warnSometimes(ctx, guard, admitted.reason, `connection refused: too many failed connects from ${who}`, { client: key, retryAfter: retryText(admitted.retryAfterMs) });
         return { code: ErrorCodes.UNAVAILABLE, message: `too many failed attempts; try again in ${retryText(admitted.retryAfterMs)}`, httpStatus: 429 };
       }
       warnSometimes(ctx, guard, admitted.reason, 'connection refused: too many unfinished handshakes', { client: key });
@@ -292,6 +301,9 @@ export const hardening: Hardening = {
       const outcome = guard.throttle.settle(attempt);
       if (outcome.lockedForMs !== null) {
         ctx.log.warn('too many failed connects; client locked out', { client: key, for: retryText(outcome.lockedForMs) });
+      }
+      if (outcome.groupLockedForMs !== null) {
+        ctx.log.warn('too many failed connects from one peer\'s clients; clients of it that never got in are locked out', { peer: group, for: retryText(outcome.groupLockedForMs) });
       }
     });
     return null;
@@ -367,10 +379,12 @@ export const hardening: Hardening = {
       warnSometimes(ctx, guard, 'origin', 'HTTP request refused: origin not allowed', { peer, origin: headerOrigin(req), browser: isBrowserRequest(req) });
       return refused;
     }
+    // A client locked out on the socket is locked out here too. The rate is per peer: a client picks
+    // its own Origin, so a rate per client could be had again under another one
     const key = clientKey(req.socket.remoteAddress, headerOrigin(req));
     const locked = guard.throttle.lockedFor(key);
     if (locked > 0) return { code: ErrorCodes.UNAVAILABLE, message: `too many failed attempts; try again in ${retryText(locked)}`, httpStatus: 429 };
-    if (!guard.http.take(key)) {
+    if (!guard.http.take(peerBucket(req.socket.remoteAddress))) {
       warnSometimes(ctx, guard, 'http-rate', 'HTTP request refused: rate limit', { client: key });
       return { code: ErrorCodes.UNAVAILABLE, message: 'rate limit exceeded; retry shortly', httpStatus: 429 };
     }

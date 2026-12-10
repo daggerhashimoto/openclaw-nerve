@@ -1,22 +1,30 @@
 /**
- * Counting at the sidecar's doors (HS-10): failed handshakes per peer key, with a lockout, the
- * handshakes a key has open, and token buckets for request rates.
+ * Counting at the sidecar's doors (HS-10): failed handshakes per client, with a lockout, the
+ * handshakes a client has open, and token buckets for request rates.
  *
- * Nothing here starts a timer: entries expire when they are next looked at, and the table of keys
- * is bounded. A key is what `hardening.ts` counts a client under: its peer (an address, or an IPv6
- * /64) and, when it sent one, its Origin. A web page in the operator's browser that guesses tokens
- * therefore locks out only its own origin, never Nerve's.
+ * Nothing here starts a timer: entries expire when they are next looked at, and the tables are
+ * bounded. `hardening.ts` counts failures at two levels:
+ *
+ * - a *key*, what one client is counted under: its peer and the Origin it sent. A web page in the
+ *   operator's browser that guesses tokens locks out only its own origin, never Nerve's;
+ * - a *group*, the peer alone. A key is the client's own choice (any process may send any Origin,
+ *   and a local one may connect from any 127/8 address, which is why loopback is one peer), so
+ *   rotating keys must not buy more guesses: failures of keys that never got in are also counted
+ *   per group, and past a larger limit every such key of the group is refused for a while. A key
+ *   that has got in before (Nerve's) is not held by its group's lockout, only by its own.
  */
 
 export interface AuthThrottleOptions {
-  /** Failed handshakes within `windowMs` that lock a key out. */
+  /** Failed handshakes of one key within `windowMs` that lock the key out. */
   maxFailures: number;
+  /** Failed handshakes of a group's unproven keys within `windowMs` that lock those keys out. */
+  maxGroupFailures: number;
   windowMs: number;
-  /** The first lockout; each further one within the same key's life doubles, up to 8 times as long. */
+  /** The first lockout; each further one of the same key or group doubles, up to 8 times as long. */
   lockoutMs: number;
   /** Handshakes one key may have open at once. */
   maxPendingPerKey: number;
-  /** Keys tracked at once; past this, keys with nothing to remember are dropped first. */
+  /** Keys (and groups) tracked at once; past this, those with nothing to remember are dropped first. */
   maxKeys: number;
   now?: () => number;
 }
@@ -24,26 +32,36 @@ export interface AuthThrottleOptions {
 /** One admitted socket that has not finished its handshake. */
 export interface Attempt {
   readonly key: string;
+  readonly group: string;
   settled: boolean;
 }
 
-interface KeyState {
+interface Counter {
   failures: number[];
   lockedUntil: number;
   /** Lockouts so far; the next one lasts `lockoutMs * 2^min(trips, 3)`. */
   trips: number;
+}
+
+interface KeyState extends Counter {
   /** Open handshakes, oldest first. */
   pending: Set<Attempt>;
+  /** A connect of this key has got through: its group's lockout does not hold it. */
+  proven: boolean;
 }
 
 export type AdmitAttempt =
   | { ok: true; attempt: Attempt }
-  | { ok: false; reason: 'locked' | 'pending' | 'busy'; retryAfterMs: number };
+  | { ok: false; reason: 'locked' | 'group-locked' | 'pending' | 'busy'; retryAfterMs: number };
 
 export interface FailureOutcome {
   /** This failure started a lockout of the key, for so long. */
   lockedForMs: number | null;
+  /** This failure started a lockout of the group's unproven keys, for so long. */
+  groupLockedForMs: number | null;
 }
+
+const NO_OUTCOME: FailureOutcome = { lockedForMs: null, groupLockedForMs: null };
 
 /**
  * Failed-handshake accounting. A socket is admitted with `begin`; a connect that passes every check
@@ -58,6 +76,7 @@ export interface FailureOutcome {
 export class AuthThrottle {
   private readonly options: Required<AuthThrottleOptions>;
   private readonly keys = new Map<string, KeyState>();
+  private readonly groups = new Map<string, Counter>();
 
   constructor(options: AuthThrottleOptions) {
     this.options = { now: Date.now, ...options };
@@ -67,25 +86,32 @@ export class AuthThrottle {
     return this.keys.size;
   }
 
-  /** Whether a key is locked out now, and for how much longer. */
-  lockedFor(key: string): number {
+  /**
+   * How much longer a key is locked out by its own lockout; with `group`, also by its group's while
+   * the key is unproven.
+   */
+  lockedFor(key: string, group?: string): number {
+    const now = this.options.now();
     const state = this.keys.get(key);
-    if (!state) return 0;
-    return Math.max(0, state.lockedUntil - this.options.now());
+    const own = state ? state.lockedUntil - now : 0;
+    const shared = group === undefined || state?.proven ? 0 : (this.groups.get(group)?.lockedUntil ?? 0) - now;
+    return Math.max(0, own, shared);
   }
 
-  /** Admit a new socket for `key`, or say why not. */
-  begin(key: string): AdmitAttempt {
+  /** Admit a new socket for `key` of `group`, or say why not. */
+  begin(key: string, group: string): AdmitAttempt {
     const now = this.options.now();
     let state = this.keys.get(key);
     if (state && state.lockedUntil > now) return { ok: false, reason: 'locked', retryAfterMs: state.lockedUntil - now };
+    const shared = this.groups.get(group);
+    if (!state?.proven && shared && shared.lockedUntil > now) return { ok: false, reason: 'group-locked', retryAfterMs: shared.lockedUntil - now };
     if (state && state.pending.size >= this.options.maxPendingPerKey) return { ok: false, reason: 'pending', retryAfterMs: 1_000 };
     if (!state) {
       if (this.keys.size >= this.options.maxKeys && !this.evict(now)) return { ok: false, reason: 'busy', retryAfterMs: 1_000 };
-      state = { failures: [], lockedUntil: 0, trips: 0, pending: new Set() };
+      state = { failures: [], lockedUntil: 0, trips: 0, pending: new Set(), proven: false };
       this.keys.set(key, state);
     }
-    const attempt: Attempt = { key, settled: false };
+    const attempt: Attempt = { key, group, settled: false };
     state.pending.add(attempt);
     return { ok: true, attempt };
   }
@@ -99,40 +125,67 @@ export class AuthThrottle {
       state.pending.delete(attempt);
       break;
     }
-    // A client that gets in has shown the token: further lockouts of the key start short again
+    // A client that gets in has shown the token: further lockouts of the key start short again,
+    // and its group's lockout no longer holds it
     state.trips = 0;
+    state.proven = true;
   }
 
-  /** A socket closed. Unless a success settled it, that is a failed handshake of its key. */
+  /** A socket closed. Unless a success settled it, that is a failed handshake of its key (and group). */
   settle(attempt: Attempt): FailureOutcome {
-    if (attempt.settled) return { lockedForMs: null };
+    if (attempt.settled) return NO_OUTCOME;
     attempt.settled = true;
     const state = this.keys.get(attempt.key);
-    if (!state) return { lockedForMs: null };
+    if (!state) return NO_OUTCOME;
     state.pending.delete(attempt);
-    return this.fail(state);
+    const lockedForMs = this.fail(state, this.options.maxFailures);
+    if (state.proven) return { lockedForMs, groupLockedForMs: null };
+    let group = this.groups.get(attempt.group);
+    if (!group) {
+      if (this.groups.size >= this.options.maxKeys) this.evictGroups();
+      group = { failures: [], lockedUntil: 0, trips: 0 };
+      this.groups.set(attempt.group, group);
+    }
+    return { lockedForMs, groupLockedForMs: this.fail(group, this.options.maxGroupFailures) };
   }
 
-  private fail(state: KeyState): FailureOutcome {
+  private fail(counter: Counter, limit: number): number | null {
     const now = this.options.now();
     const since = now - this.options.windowMs;
-    state.failures = state.failures.filter((at) => at > since);
-    state.failures.push(now);
-    if (state.failures.length < this.options.maxFailures) return { lockedForMs: null };
-    const lockedForMs = this.options.lockoutMs * 2 ** Math.min(state.trips, 3);
-    state.lockedUntil = now + lockedForMs;
-    state.trips += 1;
-    state.failures = [];
-    return { lockedForMs };
+    counter.failures = counter.failures.filter((at) => at > since);
+    counter.failures.push(now);
+    if (counter.failures.length < limit) return null;
+    const lockedForMs = this.options.lockoutMs * 2 ** Math.min(counter.trips, 3);
+    counter.lockedUntil = now + lockedForMs;
+    counter.trips += 1;
+    counter.failures = [];
+    return lockedForMs;
   }
 
-  /** Drop the keys with nothing left to remember; true when room was made. */
-  private evict(now: number): boolean {
+  private idle(counter: Counter, now: number): boolean {
     const since = now - this.options.windowMs;
-    for (const [key, state] of this.keys) {
-      if (state.pending.size === 0 && state.lockedUntil <= now && state.failures.every((at) => at <= since)) this.keys.delete(key);
+    return counter.lockedUntil <= now && counter.failures.every((at) => at <= since);
+  }
+
+  /** Drop the keys with nothing left to remember, unproven ones first; true when room was made. */
+  private evict(now: number): boolean {
+    for (const proven of [false, true]) {
+      for (const [key, state] of this.keys) {
+        if (state.proven === proven && state.pending.size === 0 && this.idle(state, now)) this.keys.delete(key);
+      }
+      if (this.keys.size < this.options.maxKeys) return true;
     }
-    return this.keys.size < this.options.maxKeys;
+    return false;
+  }
+
+  /** Drop idle groups; a group table that stays full forgets its oldest entry (it holds no socket). */
+  private evictGroups(): void {
+    const now = this.options.now();
+    for (const [group, counter] of this.groups) if (this.idle(counter, now)) this.groups.delete(group);
+    if (this.groups.size >= this.options.maxKeys) {
+      const oldest = this.groups.keys().next();
+      if (!oldest.done) this.groups.delete(oldest.value);
+    }
   }
 }
 

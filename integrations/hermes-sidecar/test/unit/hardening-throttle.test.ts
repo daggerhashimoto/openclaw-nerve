@@ -10,11 +10,11 @@ function clock(start = 1_000_000) {
 }
 
 function throttle(c: ReturnType<typeof clock>, overrides: Partial<ConstructorParameters<typeof AuthThrottle>[0]> = {}) {
-  return new AuthThrottle({ maxFailures: 3, windowMs: 60_000, lockoutMs: 10_000, maxPendingPerKey: 4, maxKeys: 8, now: c.now, ...overrides });
+  return new AuthThrottle({ maxFailures: 3, maxGroupFailures: 1_000, windowMs: 60_000, lockoutMs: 10_000, maxPendingPerKey: 4, maxKeys: 8, now: c.now, ...overrides });
 }
 
-function begin(t: AuthThrottle, key: string): Attempt {
-  const r = t.begin(key);
+function begin(t: AuthThrottle, key: string, group = 'peer'): Attempt {
+  const r = t.begin(key, group);
   if (!r.ok) throw new Error(`refused: ${r.reason}`);
   return r.attempt;
 }
@@ -26,12 +26,13 @@ describe('AuthThrottle', () => {
     expect(t.settle(begin(t, 'a')).lockedForMs).toBeNull();
     expect(t.settle(begin(t, 'a')).lockedForMs).toBeNull();
     expect(t.settle(begin(t, 'a')).lockedForMs).toBe(10_000);
-    expect(t.begin('a')).toMatchObject({ ok: false, reason: 'locked', retryAfterMs: 10_000 });
+    expect(t.begin('a', 'peer')).toMatchObject({ ok: false, reason: 'locked', retryAfterMs: 10_000 });
     expect(t.lockedFor('a')).toBe(10_000);
+    expect(t.settle(begin(t, 'b'))).toEqual({ lockedForMs: null, groupLockedForMs: null });
     // Another key is not affected
-    expect(t.begin('b').ok).toBe(true);
+    expect(t.begin('c', 'peer').ok).toBe(true);
     c.advance(10_000);
-    expect(t.begin('a').ok).toBe(true);
+    expect(t.begin('a', 'peer').ok).toBe(true);
   });
 
   it('forgets failures older than the window', () => {
@@ -82,13 +83,37 @@ describe('AuthThrottle', () => {
     expect(t.settle(begin(t, 'a')).lockedForMs).toBe(10_000);
   });
 
+  it('locks a peer\'s unproven keys out when rotating keys runs up its failures, and not a proven key', () => {
+    const c = clock();
+    const t = throttle(c, { maxFailures: 3, maxGroupFailures: 5, maxKeys: 64 });
+    // Nerve's key got in once
+    const nerve = begin(t, 'loopback https://nerve.example', 'loopback');
+    t.succeed('loopback https://nerve.example');
+    t.settle(nerve);
+    // Another client tries a new Origin each time: no key reaches its own limit
+    const outcomes = [1, 2, 3, 4, 5].map((i) => t.settle(begin(t, `loopback http://localhost:${i}`, 'loopback')));
+    expect(outcomes.map((o) => o.lockedForMs)).toEqual([null, null, null, null, null]);
+    expect(outcomes.map((o) => o.groupLockedForMs)).toEqual([null, null, null, null, 10_000]);
+    expect(t.begin('loopback http://localhost:6', 'loopback')).toMatchObject({ ok: false, reason: 'group-locked', retryAfterMs: 10_000 });
+    expect(t.begin('loopback', 'loopback')).toMatchObject({ ok: false, reason: 'group-locked' });
+    expect(t.lockedFor('loopback', 'loopback')).toBe(10_000);
+    expect(t.lockedFor('loopback')).toBe(0);
+    // The proven key, and another peer, still get in
+    expect(t.begin('loopback https://nerve.example', 'loopback').ok).toBe(true);
+    expect(t.begin('10.0.0.5', '10.0.0.5').ok).toBe(true);
+    // A proven key's failures are its own, not its group's
+    t.settle(begin(t, 'loopback https://nerve.example', 'loopback'));
+    c.advance(10_000);
+    expect(t.begin('loopback http://localhost:7', 'loopback').ok).toBe(true);
+  });
+
   it('caps the handshakes a key has open', () => {
     const c = clock();
     const t = throttle(c);
     const open = [0, 1, 2, 3].map(() => begin(t, 'a'));
-    expect(t.begin('a')).toMatchObject({ ok: false, reason: 'pending' });
+    expect(t.begin('a', 'peer')).toMatchObject({ ok: false, reason: 'pending' });
     t.succeed('a');
-    expect(t.begin('a').ok).toBe(true);
+    expect(t.begin('a', 'peer').ok).toBe(true);
     expect(open).toHaveLength(4);
   });
 
@@ -101,12 +126,12 @@ describe('AuthThrottle', () => {
     t.succeed('quiet');
     t.settle(quiet);
     // Full: `quiet` has nothing left and goes; `held` is open and `failed` is in its window
-    expect(t.begin('new').ok).toBe(true);
+    expect(t.begin('new', 'peer').ok).toBe(true);
     expect(t.size).toBe(3);
-    expect(t.begin('another')).toMatchObject({ ok: false, reason: 'busy' });
+    expect(t.begin('another', 'peer')).toMatchObject({ ok: false, reason: 'busy' });
     c.advance(60_001);
     t.settle(held);
-    expect(t.begin('another').ok).toBe(true);
+    expect(t.begin('another', 'peer').ok).toBe(true);
   });
 });
 

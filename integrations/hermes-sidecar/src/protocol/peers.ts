@@ -4,8 +4,9 @@
  * Pure functions over what an HTTP request or WebSocket upgrade carries. `hardening.ts` applies them
  * at each door; the rules themselves are described in docs/hs-10.md.
  *
- * - A peer is its socket's remote address. An IPv4-mapped IPv6 address is the IPv4 address, and an
- *   IPv6 peer is counted by its /64, the block one host usually holds.
+ * - A peer is its socket's remote address. An IPv4-mapped IPv6 address is the IPv4 address, an
+ *   IPv6 peer is counted by its /64, the block one host usually holds, and every loopback address
+ *   is one peer: a local process can connect from any address in 127.0.0.0/8.
  * - A request that carries `Forwarded`, `X-Forwarded-*` or `X-Real-IP` came through a reverse proxy:
  *   its socket peer is the proxy, not the client, so it is not taken as a loopback peer.
  * - A browser is told apart by fetch metadata: browsers send `Sec-Fetch-Site` and `Sec-Fetch-Dest` on
@@ -61,12 +62,14 @@ export function isLoopbackAddress(address: string | null | undefined): boolean {
 }
 
 /**
- * The key failed attempts and rates are counted under for a peer: the address, or for IPv6 its /64
- * (a host gets a whole /64 and can rotate within it).
+ * The key failed attempts and rates are counted under for a peer: `loopback` for every loopback
+ * address (a local process can pick any of 127.0.0.0/8), the address, or for IPv6 its /64 (a host
+ * gets a whole /64 and can rotate within it).
  */
 export function peerBucket(address: string | null | undefined): string {
   const normal = normalizeAddress(address);
   if (!normal) return 'unknown';
+  if (isLoopbackAddress(normal)) return 'loopback';
   if (!normal.includes(':')) return normal;
   return `${normal.split(':').slice(0, 4).join(':')}::/64`;
 }

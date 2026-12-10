@@ -36,10 +36,11 @@ describe('addresses', () => {
     for (const a of ['0.0.0.0', '::', '10.0.0.1', '128.0.0.1', '::ffff:10.0.0.1', '::2', 'localhost', null]) expect(isLoopbackAddress(a)).toBe(false);
   });
 
-  it('counts an IPv6 peer by its /64 and an IPv4 peer by its address', () => {
+  it('counts an IPv6 peer by its /64, an IPv4 peer by its address, and loopback as one peer', () => {
     expect(peerBucket('2001:db8:1:2:aaaa::1')).toBe('2001:db8:1:2::/64');
     expect(peerBucket('2001:db8:1:2:bbbb::9')).toBe('2001:db8:1:2::/64');
     expect(peerBucket('::ffff:10.1.2.3')).toBe('10.1.2.3');
+    for (const a of ['127.0.0.1', '127.9.8.7', '::1', '::ffff:127.0.0.2']) expect(peerBucket(a)).toBe('loopback');
     expect(peerBucket(undefined)).toBe('unknown');
   });
 

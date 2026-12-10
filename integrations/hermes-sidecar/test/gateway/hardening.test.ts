@@ -68,6 +68,20 @@ function httpRequest(port: number, options: { method?: string; path: string; hea
 
 const BROWSER = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'websocket', 'Sec-Fetch-Dest': 'websocket' };
 
+/** Open a socket with this Origin, send connect with a wrong token, and wait for the close. */
+function wrongTokenFrom(url: string, origin: string): Promise<void> {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(url, { headers: { Origin: origin } });
+    ws.on('message', (data) => {
+      const frame = JSON.parse(String(data)) as { event?: string };
+      if (frame.event !== 'connect.challenge') return;
+      ws.send(JSON.stringify({ type: 'req', id: 'c', method: 'connect', params: { minProtocol: 4, maxProtocol: 4, client: CLIENT, role: 'operator', auth: { token: 'wrong-token-0123456789' } } }));
+    });
+    ws.on('close', () => resolve());
+    ws.on('error', () => resolve());
+  });
+}
+
 describe('device blocks', () => {
   it('verifies the block a client signed for this connection', async () => {
     h = await startHarness();
@@ -154,6 +168,19 @@ describe('limits', () => {
     expect((await httpRequest(h.sidecar.port, { path: '/health' })).status).toBe(429);
     // Nerve's server sends its page's origin: another key, not locked out
     expect(await upgradeStatus(h.sidecar.url, { Origin: 'https://nerve.example' })).toBe(101);
+  });
+
+  it('gives no more guesses to a client that changes its Origin each time, and keeps a client that got in before', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '1' } });
+    // Got in once (no Origin): its key is proven
+    const known = await h.client();
+    known.close();
+    // Ten failures from ten Origins reach the peer's limit (10 x the per-client one)
+    for (let i = 0; i < 10; i++) {
+      await wrongTokenFrom(h.sidecar.url, `https://guess-${i}.example`);
+    }
+    await expect.poll(() => upgradeStatus(h.sidecar.url, { Origin: 'https://guess-new.example' }), { timeout: 2_000 }).toBe(429);
+    await expect(h.client()).resolves.toBeDefined();
   });
 
   it('answers a request flood with a rate-limit error and keeps the connection', async () => {

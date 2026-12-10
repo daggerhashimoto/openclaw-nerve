@@ -21,7 +21,7 @@
 import path from 'node:path';
 import type { Logger } from '../log.js';
 import { ErrorCodes, MethodError } from '../protocol/frames.js';
-import { ensurePrivateDir, readJsonFile, removeStaleTemps, writeFileAtomic } from './atomic.js';
+import { ensurePrivateDir, ensurePrivateFile, readJsonFile, removeStaleTemps, writeFileAtomic } from './atomic.js';
 
 export const STATE_VERSION = 1;
 export const STATE_FILE = 'state.json';
@@ -236,10 +236,15 @@ export class SidecarState {
     this.writer = writer;
   }
 
-  /** Open (or create) the state under `dir`. A corrupt file is moved aside and the state starts empty. */
+  /**
+   * Open (or create) the state under `dir`. A corrupt file is moved aside and the state starts
+   * empty. The directory is set to 0700 and the file to 0600, also when they existed with wider
+   * modes; when that fails, opening fails (PrivacyError).
+   */
   static async open(dir: string, options: { log: Logger; limits?: Partial<StateLimits>; debounceMs?: number; writer?: StateWriter }): Promise<SidecarState> {
     await ensurePrivateDir(dir);
     const file = path.join(dir, STATE_FILE);
+    await ensurePrivateFile(file);
     await removeStaleTemps(file);
     const state = new SidecarState(file, options.log, { ...DEFAULT_LIMITS, ...options.limits }, options.debounceMs ?? 250, options.writer ?? writeFileAtomic);
     const read = await readJsonFile(file);

@@ -33,7 +33,16 @@ export function redactFrame(frame: unknown, secrets: readonly string[]): unknown
 
 export function openFrameLog(file: string, secrets: readonly string[], maxBytes = 64 * 1024 * 1024): FrameLog {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const stream = fs.createWriteStream(file, { flags: 'a', mode: 0o600 });
+  // Opened here, and set to 0600 also when it existed with a wider mode: a failure stops startup
+  const fd = fs.openSync(file, 'a', 0o600);
+  try {
+    fs.fchmodSync(fd, 0o600);
+  } catch (err) {
+    fs.closeSync(fd);
+    const code = (err as NodeJS.ErrnoException | null)?.code ?? 'error';
+    throw new Error(`cannot make the frame log private (chmod 600 ${file}): ${code}`);
+  }
+  const stream = fs.createWriteStream(file, { fd, flags: 'a' });
   stream.on('error', () => { /* a debugging aid must never take the sidecar down */ });
   let written = 0;
   try {

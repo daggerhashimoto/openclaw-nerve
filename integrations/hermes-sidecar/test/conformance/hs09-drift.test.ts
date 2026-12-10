@@ -182,6 +182,18 @@ describe('planted drift in Nerve\'s code', () => {
     expect([...scan.events.keys()].sort()).toEqual(['device.pair.requested', 'heartbeat', 'node.pair.requested', 'presence']);
   });
 
+  it('a check of the advertised list names a method too, and a predicate over a method name is no RPC', () => {
+    const scan = plant({
+      ...senders,
+      'src/features/settings/x.tsx': 'export function X() { const restartAbsent = useGatewayLacks("gateway.restart.request"); return restartAbsent; }',
+      'server/lib/support.ts': 'interface Probe { known: (method: string) => boolean } let probe: Probe | null = null; export function knownToLack(method: string) { return probe ? probe.known(method) : false; }\nexport const x = knownToLack("tools.invoke");',
+    });
+    expect(scan.methods.size).toBe(0);
+    expect(scan.methodHelpers.has('knownToLack')).toBe(false);
+    expect(scan.unresolvedMethods).toEqual([]);
+    expect([...scan.methodLiterals.keys()].sort()).toEqual(['gateway.restart.request', 'tools.invoke']);
+  });
+
   it('a call of a non-gateway function that happens to be named `call` is not taken for one', () => {
     const scan = plant({ ...senders, 'src/features/calls/api.ts': 'async function call<T>(method: \'GET\' | \'POST\', path: string): Promise<T> { return fetch(path, { method }) as never; }\nexport const list = () => call(\'GET\', \'\');' });
     expect(scan.methods.size).toBe(0);

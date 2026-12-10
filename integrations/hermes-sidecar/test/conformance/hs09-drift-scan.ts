@@ -6,13 +6,15 @@
  * - **methods**: calls of every function that sends a gateway request. The functions are found,
  *   not listed: one that builds a request frame (`{type: 'req', method}`) from a parameter, one
  *   that passes a parameter on as the method of another such call, a value typed as an RPC function
- *   (a type whose first parameter is `method`), a name taken from `useGateway()`, an alias of any
+ *   (`(method, params, …) => …`), a name taken from `useGateway()`, an alias of any
  *   of these (`const call = rpcRef.current`), and any callee whose name says `rpc`. The method of a
  *   call is read from a literal, a constant (in the file, or exported by another), an object of
  *   constants, a `for … of` over an array of literals, or either side of a `?:`. A call whose method
  *   cannot be read that way is reported as unresolved, so nothing slips by as a variable.
  * - **every string literal that names a published method** (one with a dot in its name), wherever it
- *   is: the backstop for a call through a helper this scan cannot see.
+ *   is: the backstop for a call through a helper this scan cannot see, and the way a check of the
+ *   advertised list (`useGatewayLacks('cron.list')`) shows up: Nerve's behaviour depends on whether
+ *   the sidecar advertises that method, so the manifest has to say.
  * - **tools**: the same, for functions that post `/tools/invoke` (`invokeGatewayTool`).
  * - **events**: names compared with an event (`msg.event === 'chat'`, `switch (frame.event)`,
  *   `['chat', 'agent'].includes(event.event)`).
@@ -159,10 +161,13 @@ function add(map: Map<string, Site[]>, key: string, site: Site): void {
   map.set(key, list);
 }
 
-/** A function type whose first parameter is named `method` (or `tool`): an RPC function's type. */
+/**
+ * An RPC function's type: `(method, params, …)` (or `(tool, args, …)`), as every one in Nerve is
+ * declared. A predicate over a method name (`(method: string) => boolean`) is not one.
+ */
 function rpcFunctionType(type: ts.TypeNode | undefined, param: 'method' | 'tool'): boolean {
-  if (!type) return false;
-  return ts.isFunctionTypeNode(type) && type.parameters.length > 0 && nameOf(type.parameters[0].name) === param;
+  if (!type || !ts.isFunctionTypeNode(type) || type.parameters.length < 2) return false;
+  return nameOf(type.parameters[0].name) === param && nameOf(type.parameters[1].name) === (param === 'method' ? 'params' : 'args');
 }
 
 // ─── The scan ─────────────────────────────────────────────────────────────────

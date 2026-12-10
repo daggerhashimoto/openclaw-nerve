@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
+import { digestText } from '../../src/core/bindings.js';
 import type { RunEventListener } from '../../src/core/runManager.js';
 import { HermesError } from '../../src/hermes/http.js';
 import type { HermesMessageRow, HermesSession } from '../../src/hermes/types.js';
@@ -46,7 +47,7 @@ interface Stub {
   /** Sessions Hermes deleted: a head read of one answers 404 `session_not_found`. */
   deleted: Set<string>;
   /** The sends the state holds for every key. */
-  sends: Array<{ key: string; sessionKey: string; status: string; hermesRunId: string | null; userRowId: number | null; floorRowId: number | null; createdAt: number }>;
+  sends: Array<{ key: string; sessionKey: string; status: string; hermesRunId: string | null; userRowId: number | null; floorRowId: number | null; createdAt: number; textDigest?: string }>;
 }
 
 function deferred(): { promise: Promise<void>; release: () => void } {
@@ -833,9 +834,10 @@ describe('round 2: reads and state overtaken by a change', () => {
     const seen = [add(s, 's-other', 'user', 'one'), add(s, 's-other', 'assistant', 'two')];
     const a = connect(s.hub);
     await service.subscribe(a, OTHER);
-    // Evicted, then found again by a history read (directory.resolve maps it again)
+    // Evicted; two reads go by while it is gone; then a history read finds it again (directory.resolve)
     s.mapping.delete(OTHER);
     await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(2_500);
     s.mapping.set(OTHER, { sessionId: 's-other', lineageRootId: 's-other' });
     await vi.advanceTimersByTimeAsync(2_000);
     expect(messagesOf(a)).toEqual([]);
@@ -898,5 +900,121 @@ describe('round 2: reads and state overtaken by a change', () => {
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(s.mapping.has('agent:hermes:direct:x')).toBe(false);
+  });
+});
+
+describe('round 3', () => {
+  const phases = (conn: { sent: Array<{ event: string; payload: Record<string, unknown> }> }) => noticesOf(conn).filter((n) => n.payload.phase === 'message');
+  const run = { runId: 'k3', sessionKey: OTHER, hermesRunId: 'run_3' };
+
+  /** A service with a slow clock, OTHER subscribed and then gone from the list (archived). */
+  async function archived(): Promise<{ slow: SessionEvents; a: ReturnType<typeof connect> }> {
+    const slow = new SessionEvents(s.ctx, { pollMs: 60_000, listPollMs: 5_000 });
+    slow.start();
+    const a = connect(s.hub);
+    await slow.subscribe(a, OTHER);
+    s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    s.sessions.length = 0;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(phases(a)).toHaveLength(1);
+    return { slow, a };
+  }
+  async function stop(slow: SessionEvents): Promise<void> {
+    const closing = slow.close(10);
+    await vi.advanceTimersByTimeAsync(20);
+    await closing;
+  }
+
+  it('a settle read that falls due while the end read is out still reads an archived session', async () => {
+    const { slow, a } = await archived();
+    try {
+      // The end-of-run read takes its page at once and answers 3 s later
+      const release = s.holdMessages({ after: true });
+      s.emitRun(run, { event: 'run.completed' }, { replayed: false });
+      await vi.advanceTimersByTimeAsync(3_000);
+      const late = add(s, 's-other', 'assistant', 'committed after the end');
+      release();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(messagesOf(a)).toEqual([`h${late.id}`]);
+    } finally {
+      await stop(slow);
+    }
+  });
+
+  it('an archived session whose mapping is evicted is not taken for deleted: a run of the sidecar\'s there is still read', async () => {
+    const { slow, a } = await archived();
+    try {
+      s.mapping.delete(OTHER);
+      await vi.advanceTimersByTimeAsync(250);
+      // A history read finds it again: Hermes still serves it by id
+      s.mapping.set(OTHER, { sessionId: 's-other', lineageRootId: 's-other' });
+      const row = add(s, 's-other', 'user', 'a turn sent through the sidecar');
+      s.emitRun(run, { event: 'message.delta' }, { replayed: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(messagesOf(a)).toEqual([`h${row.id}`]);
+      expect(phases(a)).toHaveLength(1);
+    } finally {
+      await stop(slow);
+    }
+  });
+
+  it('a list answer taken before a deletion does not undo the deletion its 404 showed', async () => {
+    const keep = connect(s.hub);
+    await service.subscribe(keep, MAIN);
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    s.sessions.push({ id: 's-other', message_count: 0, last_active: 1 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The next list answer is taken now, with a row stored in s-other, and comes late
+    s.sessions[0] = { id: 's-other', message_count: 1, last_active: 2 };
+    const release = s.holdList();
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Meanwhile Hermes deletes it, a head read gets the 404, and the tab leaves
+    s.deleted.add('s-other');
+    s.emitRun(run, { event: 'tool.completed' }, { replayed: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(phases(a)).toHaveLength(1);
+    service.unsubscribe(a, OTHER);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    // A new tab on it, before any history read: the deletion holds, nothing is read
+    const reads = () => s.calls.filter((c) => c === 'messages s-other').length;
+    const before = reads();
+    const b = connect(s.hub);
+    await service.subscribe(b, OTHER);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads()).toBe(before);
+    expect(phases(b)).toEqual([]);
+  });
+
+  it('a prompt that may be a send of the sidecar\'s but cannot be bound from the page is a read-again notice, not a row without its key', async () => {
+    const small = new SessionEvents(s.ctx, SETTINGS, { headRows: 3 });
+    small.start();
+    try {
+      const older = [add(s, 's-main', 'user', 'old'), add(s, 's-main', 'assistant', 'old reply'), add(s, 's-main', 'user', 'older still')];
+      const a = connect(s.hub);
+      await small.subscribe(a, MAIN);
+      // Two sends with the same words, both posted (their POST answers came late), neither bound,
+      // with floors the page does not reach
+      const floor = older[0].id;
+      const digest = digestText('go');
+      s.sends.push(
+        { key: 'kA', sessionKey: MAIN, status: 'running', hermesRunId: 'run_a', userRowId: null, floorRowId: floor, createdAt: 1, textDigest: digest },
+        { key: 'kB', sessionKey: MAIN, status: 'running', hermesRunId: 'run_b', userRowId: null, floorRowId: floor, createdAt: 2, textDigest: digest },
+      );
+      add(s, 's-main', 'user', 'go');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(messagesOf(a)).toEqual([]);
+      expect(phases(a)).toHaveLength(1);
+      // A row nobody's send could be goes out as before
+      const other = add(s, 's-main', 'assistant', 'an answer');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(messagesOf(a)).toEqual([`h${other.id}`]);
+    } finally {
+      const closing = small.close(10);
+      await vi.advanceTimersByTimeAsync(20);
+      await closing;
+    }
   });
 });

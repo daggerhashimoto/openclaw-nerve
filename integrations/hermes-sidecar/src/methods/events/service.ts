@@ -40,11 +40,11 @@
  * client connects again, subscribes again and reads history after its subscribe answer, so no
  * cursor needs to survive one.
  */
-import { bindingsFor, bindPrompts } from '../../core/bindings.js';
+import { bindingsFor, bindPrompts, digestText } from '../../core/bindings.js';
 import { isSessionGone, LISTED_SESSIONS } from '../../core/sessionDirectory.js';
 import type { HermesMessagesPage, HermesRunEvent, HermesSession } from '../../hermes/types.js';
 import { TERMINAL_RUN_EVENTS } from '../../hermes/types.js';
-import { mapRow } from '../../mapping/transcript.js';
+import { mapRow, textOf } from '../../mapping/transcript.js';
 import type { Connection } from '../../protocol/connection.js';
 import { ErrorCodes, MethodError } from '../../protocol/frames.js';
 import { scopeAllows } from '../../protocol/scopes.js';
@@ -154,13 +154,13 @@ interface Watch {
    * may come back for the same conversation (the state evicted it, a history read found it again),
    * and the watch then goes on from its cursor rather than taking every row for new.
    */
-  parked: { sessionId: string; lineageRootId: string | null; cursor: number } | null;
+  parked: { sessionId: string; lineageRootId: string | null; cursor: number; unlisted: boolean } | null;
   /** When the watch last stored its mapping again. */
   touchedAt: number;
   interval: number;
   dueAt: number;
   /** Extra read times, soonest first. */
-  urgent: number[];
+  urgent: Array<{ at: number; forRun: boolean }>;
   reading: Promise<void> | null;
   again: boolean;
   /** A run of the sidecar's was going at the last tick. */
@@ -194,7 +194,7 @@ export class SessionEvents {
    * Keys whose session this module saw go (key → Hermes id; bounded, oldest out): a new watch on
    * one does not read it again, nor ask Hermes to find it. Cleared when the list shows it again.
    */
-  private readonly gone = new Map<string, string>();
+  private readonly gone = new Map<string, { id: string; root: string }>();
   private closed = false;
   private keyOrder = 0;
 
@@ -362,9 +362,11 @@ export class SessionEvents {
         // The extra reads due by now are met by this one; one due later is kept for a later read,
         // even if it falls due while this one is out (a settle read after a slow answer)
         const startedAt = Date.now();
-        watch.urgent = watch.urgent.filter((at) => at > startedAt);
+        // A read queued for a run of the sidecar's keeps that reason when it is met late
+        const forRun = watch.urgent.some((u) => u.at <= startedAt && u.forRun);
+        watch.urgent = watch.urgent.filter((u) => u.at > startedAt);
         try {
-          if (await this.readOnce(watch)) changed = true;
+          if (await this.readOnce(watch, forRun)) changed = true;
         } catch (err) {
           this.ctx.log.debug('session head read failed', { sessionKey: watch.key, error: err });
         }
@@ -379,8 +381,11 @@ export class SessionEvents {
     return watch.reading;
   }
 
-  /** Ask for a read `delayMs` from now (at once when it is 0 and no read is going on). */
-  private readSoon(watch: Watch, delayMs: number): void {
+  /**
+   * Ask for a read `delayMs` from now (at once when it is 0 and no read is going on). `forRun`: the
+   * read is for a run of the sidecar's, which may read a session that left the list.
+   */
+  private readSoon(watch: Watch, delayMs: number, forRun = false): void {
     if (this.closed) return;
     if (delayMs <= 0) {
       void this.read(watch);
@@ -388,8 +393,8 @@ export class SessionEvents {
     }
     const at = Date.now() + delayMs;
     if (watch.urgent.length >= this.limits.maxUrgent) return;
-    watch.urgent.push(at);
-    watch.urgent.sort((a, b) => a - b);
+    watch.urgent.push({ at, forRun });
+    watch.urgent.sort((a, b) => a.at - b.at);
   }
 
   /** Send to the watch's subscribers. */
@@ -428,8 +433,8 @@ export class SessionEvents {
   }
 
   /** One head read; true when it found a change (or took the start, which keeps the base interval). */
-  private async readOnce(watch: Watch): Promise<boolean> {
-    const forRun = Date.now() <= watch.runUntil;
+  private async readOnce(watch: Watch, queuedForRun = false): Promise<boolean> {
+    const forRun = queuedForRun || Date.now() <= watch.runUntil;
     let entry: { sessionId: string | null; lineageRootId: string | null } | null = this.ctx.state.session(watch.key);
     if (entry) {
       watch.unstored = false;
@@ -445,7 +450,7 @@ export class SessionEvents {
     const sessionId = entry?.sessionId ?? null;
     // A key whose mapping records the deletion (a history read's 404, methods/chat.ts rememberGone)
     const tombstoned = entry !== null && !sessionId;
-    if (!sessionId || sessionId === watch.goneSessionId || sessionId === this.gone.get(watch.key)) {
+    if (!sessionId || sessionId === watch.goneSessionId || sessionId === this.gone.get(watch.key)?.id) {
       return this.noSession(watch, sessionId, tombstoned);
     }
     let switched = false;
@@ -456,6 +461,7 @@ export class SessionEvents {
       watch.sessionId = parked.sessionId;
       watch.lineageRootId = parked.lineageRootId;
       watch.cursor = parked.cursor;
+      if (parked.unlisted) watch.unlisted = parked.sessionId;
     }
     if (watch.sessionId !== sessionId) {
       const rotated = watch.sessionId !== null && entry!.lineageRootId !== null && entry!.lineageRootId === watch.lineageRootId;
@@ -496,7 +502,7 @@ export class SessionEvents {
       // Deleted in Hermes: say so once, and do not ask again (Hermes fences a deleted id: it never
       // comes back, surprise 21 of the captures). The key's mapping is the history read's to change:
       // the read the notice brings gets the 404 and records the deletion (methods/chat.ts)
-      this.markGone(watch.key, sessionId);
+      this.markGone(watch.key, sessionId, lineage);
       const told = watch.unlisted === sessionId;
       watch.goneSessionId = sessionId;
       watch.sessionId = null;
@@ -542,7 +548,18 @@ export class SessionEvents {
     }
     if (switched) this.notice(watch);
     if (outcome.rows.length === 0) return switched;
-    this.deliver(watch, page, outcome.rows);
+    // Bind prompts of the sidecar's own sends first, so a row carries what chat.history would show:
+    // only with evidence it is the send's own, a page that reaches the conversation's start counting
+    // as such (core/bindings.ts bindPrompts)
+    bindPrompts(this.ctx.state, watch.key, page.rows, { complete: !page.hasMore });
+    const bindings = bindingsFor(this.ctx.state, watch.key);
+    if (this.unclaimedPrompt(watch.key, outcome.rows, bindings)) {
+      // A prompt that may be a send's but could not be bound from this page would go out without its
+      // idempotency key, and Nerve would show it twice: a history read binds it with more rows
+      if (!switched) this.notice(watch);
+      return true;
+    }
+    this.deliver(watch, outcome.rows, bindings);
     return true;
   }
 
@@ -555,13 +572,15 @@ export class SessionEvents {
     const had = watch.sessionId;
     const starting = watch.cursor === null;
     const unlisted = had !== null && watch.unlisted === had;
-    // The mapping records the deletion, or it left the list and then its mapping went: deleted
-    if (had !== null && (tombstoned || unlisted)) this.markGone(watch.key, had);
-    // The mapping went with no deletion seen (the state evicted it): keep where the watch was, in
-    // case it comes back for the same conversation
-    watch.parked = had !== null && !sessionId && !tombstoned && !unlisted && watch.cursor !== null
-      ? { sessionId: had, lineageRootId: watch.lineageRootId, cursor: watch.cursor }
-      : null;
+    // The mapping records the deletion (a history read's 404): deleted
+    if (had !== null && tombstoned) this.markGone(watch.key, had, watch.lineageRootId);
+    // The mapping went with no deletion recorded (the state evicted it; an archived session's too):
+    // keep where the watch was, and whether the session had left the list, until it comes back for
+    // the same conversation. Reads while it is still gone keep it; a recorded deletion drops it
+    if (tombstoned || sessionId) watch.parked = null;
+    else if (had !== null && watch.cursor !== null) {
+      watch.parked = { sessionId: had, lineageRootId: watch.lineageRootId, cursor: watch.cursor, unlisted };
+    }
     if (had !== null && !unlisted) this.notice(watch);
     if (!sessionId) watch.goneSessionId = null;
     watch.sessionId = null;
@@ -591,18 +610,29 @@ export class SessionEvents {
     }
   }
 
-  private markGone(key: string, sessionId: string): void {
+  private markGone(key: string, sessionId: string, lineageRootId: string | null): void {
     this.gone.delete(key);
-    this.gone.set(key, sessionId);
+    this.gone.set(key, { id: sessionId, root: lineageRootId ?? sessionId });
     if (this.gone.size > this.limits.maxWatches * 4) this.gone.delete(this.gone.keys().next().value as string);
   }
 
-  private deliver(watch: Watch, page: HermesMessagesPage, rows: HermesMessagesPage['rows']): void {
-    // Bind prompts of the sidecar's own sends first, so a row carries what chat.history would show
-    // Only with evidence the prompt is the send's own: a page that reaches the conversation's start
-    // counts as complete (core/bindings.ts bindPrompts)
-    bindPrompts(this.ctx.state, watch.key, page.rows, { complete: !page.hasMore });
-    const bindings = bindingsFor(this.ctx.state, watch.key);
+  /**
+   * Whether one of `rows` is a prompt (a user row, not a steer) with the words of a send of the
+   * sidecar's that Hermes took and that is not bound to a row yet, above that send's floor, and that
+   * the bindings do not mark as a prompt: it may be that send's, unproven.
+   */
+  private unclaimedPrompt(key: string, rows: HermesMessagesPage['rows'], bindings: ReturnType<typeof bindingsFor>): boolean {
+    const open = this.ctx.state.sendsForSession(key).filter((send) => send.userRowId === null && send.hermesRunId !== null);
+    if (open.length === 0) return false;
+    for (const row of rows) {
+      if (row.role !== 'user' || row.display_kind === 'steer' || bindings(row.id)?.promptOf) continue;
+      const digest = digestText(textOf(row.content));
+      if (open.some((send) => send.textDigest === digest && row.id > (send.floorRowId ?? 0))) return true;
+    }
+    return false;
+  }
+
+  private deliver(watch: Watch, rows: HermesMessagesPage['rows'], bindings: ReturnType<typeof bindingsFor>): void {
     for (const row of rows) {
       const message = mapRow(row, { maxChars: this.limits.maxChars, bindings });
       if (!message) continue;
@@ -640,7 +670,7 @@ export class SessionEvents {
       const busy = this.ctx.runs.isBusy(watch.key);
       if (busy && !watch.busy) {
         // A send of the sidecar's was taken in this session: chase its prompt
-        for (const ms of this.limits.promptChaseMs) this.readSoon(watch, Math.max(1, ms));
+        for (const ms of this.limits.promptChaseMs) this.readSoon(watch, Math.max(1, ms), true);
       }
       if (busy) this.forRun(watch);
       watch.busy = busy;
@@ -649,7 +679,7 @@ export class SessionEvents {
       const mapped = this.ctx.state.session(watch.key)?.sessionId ?? null;
       const moved = watch.sessionId !== null && !watch.unstored && mapped !== watch.sessionId;
       if (watch.reading || started >= this.limits.readsPerTick) continue;
-      const due = moved ? now : Math.min(watch.dueAt, watch.urgent[0] ?? Number.POSITIVE_INFINITY);
+      const due = moved ? now : Math.min(watch.dueAt, watch.urgent[0]?.at ?? Number.POSITIVE_INFINITY);
       if (due > now) continue;
       started += 1;
       void this.read(watch);
@@ -672,7 +702,7 @@ export class SessionEvents {
       if (this.seenRuns.size > 256) this.seenRuns.delete(this.seenRuns.values().next().value as string);
     }
     if (first || READ_ON_EVENTS.has(event.event) || TERMINAL_RUN_EVENTS.has(event.event)) this.readSoon(watch, 0);
-    if (TERMINAL_RUN_EVENTS.has(event.event)) this.readSoon(watch, this.limits.settleMs);
+    if (TERMINAL_RUN_EVENTS.has(event.event)) this.readSoon(watch, this.limits.settleMs, true);
   }
 
   // ─── The session list ──────────────────────────────────────────────────────
@@ -780,7 +810,13 @@ export class SessionEvents {
   }
 
   private applyListChange(change: ListChange): void {
-    if (change.kind !== 'deleted') this.gone.delete(change.key);
+    // A deletion Hermes confirmed stays: it fences a deleted id, so a list showing that session is
+    // an answer taken before the deletion, and nothing in it is acted on. Another session under the
+    // key clears it
+    const gone = this.gone.get(change.key);
+    const sameAsGone = gone !== undefined && (gone.root === change.rootId || gone.id === change.rootId);
+    if (change.kind !== 'deleted' && sameAsGone) return;
+    if (change.kind !== 'deleted' && gone) this.gone.delete(change.key);
     const watch = this.watches.get(change.key);
     if (change.kind === 'created' || change.kind === 'patched' || change.kind === 'deleted') {
       const reason = change.kind === 'created' ? 'create' : change.kind === 'patched' ? 'patch' : 'delete';

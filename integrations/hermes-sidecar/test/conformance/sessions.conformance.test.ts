@@ -59,7 +59,7 @@ import { silentLogger } from '../../src/log.js';
 import { startSidecar, type RunningSidecar } from '../../src/server.js';
 import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
-import { expectValidPayload, readFrameLog, validateFrames } from '../helpers/schema.js';
+import { expectValidPayload, readFrameLog, validateFrames, validatePayload, type LoggedFrame } from '../helpers/schema.js';
 
 const MAIN = 'agent:hermes:main';
 const COMPACTED = 'agent:hermes:direct:conf_compact';
@@ -129,6 +129,41 @@ async function readTailAsNerve(sessionKey: string, held: ReturnType<typeof start
 }
 
 /**
+ * HS-01's payloads in a frame log against its schema: the params of each call in SCHEMAS, its
+ * result, and every row it answers. The shared checker (validateFrames) knows only the chat
+ * core's payloads; this sees the server's calls (Kanban, subagents) too, which `rpc` does not.
+ * Answers the failures and how many payloads of each kind were checked.
+ */
+function hs01Payloads(frames: readonly LoggedFrame[]): { failures: string[]; checked: Record<string, number> } {
+  const failures: string[] = [];
+  const checked: Record<string, number> = {};
+  const check = (definition: string, value: unknown, method: string) => {
+    checked[`${method} ${definition}`] = (checked[`${method} ${definition}`] ?? 0) + 1;
+    const errors = validatePayload('hs-01', definition, value);
+    if (errors.length > 0) failures.push(`${method} ${definition}: ${errors.slice(0, 3).join('; ')}`);
+  };
+  const methodOf = new Map<string, string>();
+  for (const { dir, conn, frame } of frames) {
+    if (dir === 'in') {
+      if (frame.type !== 'req' || typeof frame.id !== 'string' || typeof frame.method !== 'string') continue;
+      methodOf.set(`${conn}:${frame.id}`, frame.method);
+      const schemas = SCHEMAS[frame.method];
+      if (schemas) check(schemas[0], frame.params ?? {}, frame.method);
+      continue;
+    }
+    if (frame.type !== 'res' || frame.ok !== true || typeof frame.id !== 'string') continue;
+    const method = methodOf.get(`${conn}:${frame.id}`);
+    if (!method?.startsWith('sessions.')) continue;
+    const payload = frame.payload as { sessions?: unknown[]; entry?: unknown } | null | undefined;
+    const result = SCHEMAS[method]?.[1];
+    if (result) check(result, payload, method);
+    if (method === 'sessions.list') for (const row of payload?.sessions ?? []) check('SessionRow', row, method);
+    if (payload?.entry) check('SessionRow', payload.entry, method);
+  }
+  return { failures, checked };
+}
+
+/**
  * Every frame of the run against the schema, once the sidecar has closed its frame log: the
  * server's calls (Kanban, subagents) included, which the browser's checks do not see.
  */
@@ -137,6 +172,12 @@ function checkFrameLog(file: string): void {
   const frames = readFrameLog(file);
   const failures = validateFrames(frames).failures;
   if (failures.length > 0) throw new Error(`frames off the schema: ${JSON.stringify(failures.slice(0, 3))}`);
+  const hs01 = hs01Payloads(frames);
+  if (hs01.failures.length > 0) throw new Error(`HS-01 payloads off the schema: ${JSON.stringify(hs01.failures.slice(0, 3))}`);
+  // The server's calls are in the log: a Kanban run and a subagent each create a session and send to it
+  for (const kind of ['sessions.create SessionsCreateResult', 'sessions.send SessionsSendParams']) {
+    if ((hs01.checked[kind] ?? 0) < 2) throw new Error(`the frame log holds too few ${kind} payloads: ${JSON.stringify(hs01.checked)}`);
+  }
 }
 
 beforeAll(async () => {
@@ -198,6 +239,23 @@ afterAll(async () => {
     }
   }
   if (failure) throw failure;
+});
+
+describe('the frame check', () => {
+  it('checks the HS-01 payloads of every connection, which the shared checker does not', () => {
+    // A create answered without `ok` on a connection the browser's rpc never sees (Nerve's server)
+    const frames: LoggedFrame[] = [
+      { dir: 'in', conn: 'server', frame: { type: 'req', id: '1', method: 'sessions.create', params: { key: 'agent:hermes:subagent:x', label: 'Task' } } },
+      { dir: 'out', conn: 'server', frame: { type: 'res', id: '1', ok: true, payload: { key: 'agent:hermes:subagent:x', sessionId: 'x' } } },
+      { dir: 'in', conn: 'server', frame: { type: 'req', id: '2', method: 'sessions.send', params: { message: 'go' } } },
+    ];
+    expect(validateFrames(frames).failures).toEqual([]);
+    const { failures } = hs01Payloads(frames);
+    expect(failures).toEqual([
+      expect.stringMatching(/^sessions\.create SessionsCreateResult: .*ok/),
+      expect.stringMatching(/^sessions\.send SessionsSendParams: .*key/),
+    ]);
+  });
 });
 
 describe('the browser: new chats, model and effort, rename, delete', () => {

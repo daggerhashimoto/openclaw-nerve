@@ -183,10 +183,15 @@ describe('a send during a reset', () => {
 describe('a session made here has one key', () => {
   /** The id of the session Hermes made since `before` was taken. */
   const madeSince = (before: Set<string>) => [...h.fake.store.sessions.keys()].find((id) => !before.has(id))!;
-  /** What another listing does with Hermes' sessions meanwhile (another group's poll, say). */
+  /**
+   * A listing that reads Hermes itself, not through the directory's list (which leaves a session
+   * being made out, core/sessionDirectory.ts listHermes), and maps what it finds.
+   */
   const anotherListing = async () => {
     h.sidecar.ctx.directory.invalidate();
-    for (const session of await h.sidecar.ctx.directory.listHermes()) h.sidecar.ctx.directory.keyFor(session);
+    expect((await h.sidecar.ctx.directory.listHermes()).some((s) => !h.sidecar.ctx.state.sessionByHermesId(s.id) && s.title === null && s.id.startsWith('api_'))).toBe(false);
+    const { sessions } = await h.sidecar.ctx.hermes.sessions.list({ limit: 200 });
+    for (const session of sessions) h.sidecar.ctx.directory.keyFor(session);
   };
 
   it('a child Hermes made but has not answered for is not listed, and keeps the key it was made for', async () => {
@@ -343,6 +348,24 @@ describe('a send\'s outcome belongs to its conversation', () => {
     listing.release();
     const row = (await reading).sessions.find((r) => r.key === key);
     expect(row).toMatchObject({ status: 'done', hasActiveRun: false });
+  });
+
+  it('a queued send that failed before Hermes took it is the conversation\'s outcome, with its error', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    const key = child();
+    await c.request('sessions.create', { key, parentSessionKey: MAIN });
+    h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'done' }]);
+    await c.request('sessions.send', { key, message: 'first', idempotencyKey: 'qf-1' });
+    expect(await c.request('sessions.send', { key, message: 'second', idempotencyKey: 'qf-2' })).toEqual({ runId: 'qf-2', status: 'started' });
+    // Hermes refuses the queued one when its turn comes
+    h.fake.failNext('POST', '/v1/runs', 400, { code: 'invalid_request' });
+    h.fake.store.openGate('first');
+    await c.waitForRunEnd('qf-2');
+    await until(() => !h.sidecar.ctx.runs.isBusy(key), 'the queue to empty');
+    expect(h.sidecar.ctx.state.send('qf-2')).toMatchObject({ status: 'failed' });
+    const row = await rowOf(c, key);
+    expect(row).toMatchObject({ status: 'failed', lastRunError: expect.stringMatching(/failed \(400\)/) });
   });
 
   it('a run whose end was learned by polling reports Hermes\' error', async () => {

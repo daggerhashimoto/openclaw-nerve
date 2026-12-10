@@ -34,7 +34,7 @@
  * shares no entry with what Nerve holds and Nerve replaces it, and a cursor from before gets
  * `windowReset` (core/historyReader.ts); a rotation changes the session id `chat.history` reports.
  */
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { RunOptions } from '../core/runManager.js';
 import { isSessionGone } from '../core/sessionDirectory.js';
 import { HermesError } from '../hermes/http.js';
@@ -304,7 +304,9 @@ export function runOutcome(send: SendRecord | null, life: SessionLife | null): R
       return { status: 'interrupted', ...ended };
     case 'failed':
     case 'lost': {
-      const error = life?.failure?.runId === send.key ? life.failure.error : send.status === 'lost' ? LOST_RUN : undefined;
+      // The error the run failed with, else the one the run manager kept on the send (a queued send
+      // that failed before Hermes took it, runManager.ts `fail`)
+      const error = life?.failure?.runId === send.key ? life.failure.error : send.error ?? (send.status === 'lost' ? LOST_RUN : undefined);
       return { status: 'failed', ...ended, ...(error ? { lastRunError: error, error } : {}) };
     }
     default:
@@ -407,7 +409,8 @@ const list: Handler = async (params, ctx) => {
   const activeMinutes = optionalInteger(params, 'activeMinutes', { min: 1 });
   if (agentId && agentId !== ctx.agentId) return { ts, count: 0, sessions: [] };
 
-  const listed = await ctx.directory.listHermes();
+  // A session being made here is not listed until it is bound to its key (core/sessionDirectory.ts listHermes)
+  const hermesSessions = await ctx.directory.listHermes();
   // Read after the await, with the rows built in the same step: a run that ended while Hermes was
   // asked shows its outcome, not neither `running` nor an end
   const t = tables(ctx);
@@ -417,9 +420,6 @@ const list: Handler = async (params, ctx) => {
   const created = new Set([...lives].filter(([, l]) => l.created).map(([key]) => key));
   const latest = latestSends(ctx.state, created);
   const facts = (key: string): RowFacts => ({ choices: t.choices.get(key), life: lives.get(key) ?? null, latest: latest.get(key) ?? null });
-  // A session being made here is listed once it is bound to its key, never before under another
-  const making = pendingIds(ctx);
-  const hermesSessions = making.size > 0 ? listed.filter((s) => !making.has(s.id)) : listed;
   const mainEntry = ctx.state.session(ctx.keys.mainKey);
   const mainSession = mainEntry?.sessionId
     ? hermesSessions.find((s) => s.id === mainEntry.sessionId || (s._lineage_root_id ?? s.id) === mainEntry.lineageRootId) ?? null
@@ -547,9 +547,9 @@ function changed(key: string): MethodError {
 // - a send whose POST got no answer belongs to the conversation it was posted to: when the key
 //   moves to a new conversation, a resend of it under the key is refused, not sent there
 //   (`retireUnanswered`).
-// - a Hermes session made here has its id chosen here (`newSessionId`) and is bound to one key:
-//   the list does not show it while it is being made, and a key another listing gave it meanwhile
-//   is taken back (`claim`).
+// - a Hermes session made here has its id chosen here and is bound to one key: the list does not
+//   show it while it is being made, and a key another listing gave it meanwhile is taken back
+//   (core/sessionDirectory.ts `makeSession`, `bindMade`).
 
 const queues = new WeakMap<SidecarContext, Map<string, Promise<void>>>();
 /** Contexts whose group was detached (shutdown): a reset waiting for a run to end stops waiting. */
@@ -574,75 +574,10 @@ function exclusive<T>(ctx: SidecarContext, key: string, work: () => Promise<T>):
 }
 
 // ─── New Hermes sessions ──────────────────────────────────────────────────────
-
-const making = new WeakMap<SidecarContext, Set<string>>();
-
-/** Ids of Hermes sessions being made here now, not bound to their key yet. */
-function pendingIds(ctx: SidecarContext): Set<string> {
-  let set = making.get(ctx);
-  if (!set) {
-    set = new Set();
-    making.set(ctx, set);
-  }
-  return set;
-}
-
-/** An id in Hermes' own form for the sessions it names itself (api_server.py:2585). */
-function newSessionId(): string {
-  return `api_${Math.floor(Date.now() / 1000)}_${randomBytes(4).toString('hex')}`;
-}
-
-/**
- * Make a Hermes session with an id chosen here (and a title, if any), retried once with another id
- * when Hermes has that id already. The id is pending from before the POST until `done` is called:
- * this group's list leaves it out meanwhile.
- */
-async function makeSession(ctx: SidecarContext, title: string | null): Promise<{ session: HermesSession; done: () => void }> {
-  const pending = pendingIds(ctx);
-  for (let attempt = 0; ; attempt++) {
-    const id = newSessionId();
-    pending.add(id);
-    try {
-      const session = await ctx.hermes.sessions.create({ id, ...(title ? { title } : {}) });
-      return { session, done: () => pending.delete(id) };
-    } catch (err) {
-      pending.delete(id);
-      const taken = err instanceof HermesError && err.status === 409 && (err.code === 'session_exists' || err.code === 'session_deleted');
-      if (!taken || attempt > 0) throw err;
-    }
-  }
-}
-
-/**
- * Bind `key` to a Hermes session made here. A key another listing gave the session while it was
- * being made (an untouched direct mapping) is taken back first, so the session has one key; one
- * that has been used meanwhile keeps the session, and this answers UNAVAILABLE. Also UNAVAILABLE
- * when the session map would not keep the mapping (state/store.ts `putSession` skips a direct key
- * when the map is full). The caller removes the session when this throws.
- */
-function claim(ctx: SidecarContext, key: string, session: HermesSession): void {
-  const holder = ctx.state.sessionByHermesId(session.id);
-  if (holder && holder.key !== key) {
-    const untouched = !holder.createdBySidecar && !ctx.runs.isBusy(holder.key) && ctx.state.sendsForSession(holder.key).length === 0;
-    if (!untouched) {
-      throw new MethodError(ErrorCodes.UNAVAILABLE, 'the new Hermes session was taken up under another key; try again', { retryable: true });
-    }
-    ctx.state.deleteSession(holder.key);
-  }
-  ctx.state.putSession({
-    key,
-    sessionId: session.id,
-    lineageRootId: session._lineage_root_id ?? session.id,
-    hermesSessionKey: null,
-    createdBySidecar: true,
-    lastBoundRowId: 0,
-    updatedAt: Date.now(),
-    goneSessionId: null,
-  });
-  if (ctx.state.session(key)?.sessionId !== session.id) {
-    throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar\'s session map is full; remove sessions you no longer need', { retryable: true });
-  }
-}
+//
+// Made with the directory's `makeSession` (the id chosen here, left out of `listHermes` until it is
+// bound) and bound with its `bindMade` (one key per session; UNAVAILABLE when the session map would
+// not keep the mapping, and the caller then removes the session): core/sessionDirectory.ts.
 
 /**
  * The key moved to a new conversation: a send of it whose POST got no answer stays with the
@@ -761,7 +696,7 @@ function resetFence(ctx: SidecarContext, key: string, mark: number, watch: Reset
     throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar tracks too many conversations; delete some you no longer need', { retryable: true });
   }
   const before = ctx.state.session(key);
-  claim(ctx, key, created);
+  ctx.directory.bindMade(key, created);
   retireUnanswered(ctx, key, before?.lineageRootId ?? before?.sessionId ?? null);
   // Outcomes, efforts and errors of the conversation left behind do not carry over
   for (const [runId, entry] of t.efforts.entries()) if (entry.key === key) t.efforts.delete(runId);
@@ -791,9 +726,9 @@ async function mainWithTitle(ctx: SidecarContext, title: string): Promise<{ entr
   const key = ctx.keys.mainKey;
   const entry = await ctx.directory.resolve(key);
   if (entry?.sessionId) return { entry, titled: false, session: null };
-  let made: Awaited<ReturnType<typeof makeSession>>;
+  let made: Awaited<ReturnType<SidecarContext['directory']['makeSession']>>;
   try {
-    made = await makeSession(ctx, title);
+    made = await ctx.directory.makeSession({ title });
   } catch (err) {
     throw refusal(ctx, err);
   }
@@ -803,7 +738,7 @@ async function mainWithTitle(ctx: SidecarContext, title: string): Promise<{ entr
       await discard(ctx, made.session.id);
       return { entry: since, titled: false, session: null };
     }
-    claim(ctx, key, made.session);
+    ctx.directory.bindMade(key, made.session);
     ctx.directory.invalidate();
     return { entry: ctx.state.session(key)!, titled: true, session: made.session };
   } catch (err) {
@@ -874,9 +809,9 @@ const create: Handler = async (params, ctx) => {
       }
     }
 
-    let made: Awaited<ReturnType<typeof makeSession>>;
+    let made: Awaited<ReturnType<SidecarContext['directory']['makeSession']>>;
     try {
-      made = await makeSession(ctx, label ?? null);
+      made = await ctx.directory.makeSession({ title: label ?? null });
     } catch (err) {
       throw refusal(ctx, err);
     }
@@ -884,7 +819,7 @@ const create: Handler = async (params, ctx) => {
     let key: string;
     try {
       key = requested ?? ctx.keys.directKeyFor(session.id);
-      claim(ctx, key, session);
+      ctx.directory.bindMade(key, session);
       // A new conversation: what an earlier one under this key left does not carry over, nor do
       // the outcomes of its sends, nor its sends that got no answer (a key deleted and created again)
       forgetConversation(ctx, key);
@@ -1121,7 +1056,7 @@ const reset: Handler = async (params, ctx) => {
     watching.set(key, watch);
     try {
       await quiesce(ctx, key, mark, watch);
-      const made = await makeSession(ctx, null);
+      const made = await ctx.directory.makeSession();
       try {
         resetFence(ctx, key, mark, watch, made.session);
       } catch (err) {

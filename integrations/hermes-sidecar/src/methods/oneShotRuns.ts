@@ -451,7 +451,9 @@ export class OneShotRunner {
     const digest = promptDigest(request);
     const refused = this.refusedTools(digest);
     if (refused) return Promise.resolve({ ...toolUseOutcome(refused, { refusedEarlier: true }), durationMs: 0 });
-    if (this.inFlight.size >= this.deps.concurrency + MAX_WAITING) {
+    // Counted on the slots and the queue themselves: a slot a stopped run still holds after its
+    // answer is no longer in `inFlight`, but it is still taken
+    if (this.active >= this.deps.concurrency && this.waiting.length >= MAX_WAITING) {
       return Promise.reject(new MethodError(ErrorCodes.UNAVAILABLE, 'too many one-shot runs at once', { retryable: true }));
     }
     // Every run admitted may add one record before it is deleted: the records held and the runs
@@ -734,16 +736,19 @@ export class OneShotRunner {
       if (outcome.status !== 'ok') return outcome;
       return { status: 'error', error: 'The run\'s transcript could not be read to check that it used no tools, so its reply is not returned.' };
     }
+    // The tools the rows that were read show come first: they make the answer the tool-use error
+    // (and get the prompt remembered), however much of the page could not be read
+    const used = [...(outcome.toolUse ?? []), ...transcriptTools(page.rows)];
+    if (page.hasMore) used.push('more steps than a reply takes');
+    // A named tool says more than the "a tool" a sign or a row without a plain name gave
+    const named = used.some((u) => u !== 'a tool') ? used.filter((u) => u !== 'a tool') : used;
+    if (named.length > 0) return toolUseOutcome(named);
     if (!page.complete) {
       // A row the reader could not take, or a page without its pagination, might hold a tool
       this.deps.log.debug('one-shot transcript read incompletely', { sessionId });
       if (outcome.status === 'ok') return { status: 'error', error: 'The run\'s transcript could not be read whole to check that it used no tools, so its reply is not returned.' };
     }
-    const used = [...(outcome.toolUse ?? []), ...transcriptTools(page.rows)];
-    if (page.hasMore) used.push('more steps than a reply takes');
-    // A named tool says more than the "a tool" a sign or a row without a plain name gave
-    const named = used.some((u) => u !== 'a tool') ? used.filter((u) => u !== 'a tool') : used;
-    return named.length > 0 ? toolUseOutcome(named) : outcome;
+    return outcome;
   }
 
   /** After `step` settles, stop the run if asked and delete the session (one cleanup per session at a time). */

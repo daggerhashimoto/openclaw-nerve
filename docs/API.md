@@ -4076,6 +4076,22 @@ Other errors you may see on any route:
 | 413 | plain text `Request body too large` | Body larger than the global limit (about 13 MB) |
 | 429 | plain text `Too many requests. Please try again later.` | Rate limit exceeded (see below) |
 
+### Not available on this gateway
+
+A gateway lists the methods it takes in its connect reply. When a route needs a gateway method or tool that the connected gateway listed itself without, or a local OpenClaw file or CLI that is not on the Nerve host, it gives one typed answer: the route's usual fields (an empty list, a `source`), then
+
+```json
+{ "ok": false, "code": "gateway_unsupported", "error": "Not available on this gateway.", "missing": "cron.list" }
+```
+
+`missing` names what is not there: a gateway method, `tool:<name>`, or `openclaw-cli`. Tell this answer apart by `code`, not by the status, because the status depends on the request:
+
+- **200** for a read the page makes on its own: `GET /api/crons`, `GET /api/crons/:id/runs`, `GET /api/gateway/models`, `GET /api/tokens`, `GET /api/workspace/:key`, `GET /api/skills`, `POST /api/attention/summaries` and `POST /api/attention/day-summary`. "This gateway does not offer that" is a complete answer to a read, and a browser logs every non-2xx response as a console error.
+- **501** for a request that carries out something the operator asked for: cron changes and runs, `POST /api/gateway/session-patch`, `POST /api/gateway/restart`, `PUT /api/workspace/:key`, `POST /api/memories`, `POST /api/kanban/tasks/:id/execute` and the voice-call routes. The action did not happen, and a client must not read that as success.
+- `GET /api/sessions/media` also answers **501**, though the page reads it on its own: a 200 from it is image bytes.
+
+A gateway that lists every method, or sends no list (an older OpenClaw), never gets this answer.
+
 ---
 
 ## Rate limiting

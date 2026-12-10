@@ -309,6 +309,23 @@ describe('a queued send', () => {
   });
 });
 
+describe('the run registry, full', () => {
+  it('refuses a new run, retryable, before its POST, and keeps every run it holds', async () => {
+    const c = await setup({ sidecar: { stateLimits: { maxRuns: 1 } }, seed: (fake) => fake.store.createSession({ id: 'second_conv' }) });
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'full-a' });
+    const err = await c.request('chat.send', { sessionKey: 'agent:hermes:direct:second_conv', message: 'another', idempotencyKey: 'full-b' }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'UNAVAILABLE' });
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['long']);
+    expect(h.sidecar.ctx.state.allRuns().map((r) => r.runId)).toEqual(['full-a']);
+    expect(h.sidecar.ctx.state.send('full-b')).toBeNull();
+    await c.request('chat.abort', { sessionKey: MAIN });
+    await c.waitForRunEnd('full-a');
+    expect(await c.request('chat.send', { sessionKey: 'agent:hermes:direct:second_conv', message: 'another', idempotencyKey: 'full-b' })).toEqual({ runId: 'full-b', status: 'started' });
+    await c.waitForRunEnd('full-b');
+  });
+});
+
 describe('a restart mid-run', () => {
   it('restores the streamed text and the frame numbering, so the live view goes on where it was', async () => {
     const c = await setup();

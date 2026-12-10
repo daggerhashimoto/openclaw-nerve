@@ -485,6 +485,10 @@ export class RunManager {
         this.stopIfClosing();
         posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
+        // Every run Hermes holds keeps its record, for a restart to find it: a full registry takes no more
+        if (!this.deps.state.hasRoomForRun()) {
+          throw new MethodError(ErrorCodes.UNAVAILABLE, 'too many runs are going; send it again when one has ended', { retryable: true });
+        }
         this.deps.state.putSend(posting);
         try {
           await this.deps.state.flush();

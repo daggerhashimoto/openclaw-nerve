@@ -20,6 +20,9 @@ import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { isGatewayRefusal } from '@/lib/gatewayRequestError';
 import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 
+/** The model catalog; its "not available" answer holds for every agent on one connection. */
+const MODELS_URL = '/api/gateway/models';
+
 /** The HTTP fallback for a model change; it answers "not available" when the gateway has no way to change it. */
 const SESSION_PATCH_URL = '/api/gateway/session-patch';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
@@ -317,6 +320,10 @@ export function useModelEffort(): UseModelEffortReturn {
   const catalogAgentId = currentSession ? getSessionAgentId(currentSession) : null;
   // Agents whose catalog this page has asked for, so the follow-up requests happen once per agent.
   const requestedCatalogAgentsRef = useRef(new Set<string>());
+  // Set while the catalog answered "not available" on this connection. The load below runs again
+  // when it clears (a new connection), so a catalog that came back is read; on a gateway that has
+  // one this never changes.
+  const catalogUnsupported = useGatewayRouteUnsupported(MODELS_URL);
 
   // Fix 1: Optimistic lock: timestamp until which we ignore sync-back updates
   const modelLockUntilRef = useRef<number>(0);
@@ -598,7 +605,7 @@ export function useModelEffort(): UseModelEffortReturn {
       // Follow-ups that never ran are owed to the next visit (and to React's dev-mode remount).
       if (followsUp && followUpsLeft > 0) requestedAgents.delete(agentKey);
     };
-  }, [catalogAgentId]);
+  }, [catalogAgentId, catalogUnsupported]);
 
   // Fetch per-session info when session changes
   useEffect(() => {

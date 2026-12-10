@@ -6,6 +6,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { QUESTION_ID } from '../../src/methods/clarifyPrompts.js';
+import type { Logger } from '../../src/log.js';
 import { MAX_RECONCILES } from '../../src/methods/questions.js';
 import type { FakeRun, Step } from '../fake-hermes/store.js';
 import { capturedClarify, clarifyStep, enableClarify, multiSelectClarify } from '../fake-hermes/clarify.js';
@@ -80,6 +81,13 @@ const GREEN = 'clarify-choice:2';
 const BLUE = 'clarify-choice:3';
 const STAGING = 'clarify-choice:1';
 const PREVIEW = 'clarify-choice:3';
+
+/** A logger that keeps what it is told, so a test can wait for a step the sidecar logs. */
+function capturingLog(): { log: Logger; lines: string[] } {
+  const lines: string[] = [];
+  const keep = (message: string) => { lines.push(message); };
+  return { log: { debug: keep, info: keep, warn: keep, error: keep }, lines };
+}
 
 /**
  * An answer whose reply is lost before Hermes reads it, which Hermes then takes (Hermes frozen
@@ -435,16 +443,25 @@ describe('answering once', () => {
   });
 
   it('tells a retry after a lost reply what Hermes took, and reports it once', async () => {
-    const harness = await start();
-    const c = await harness.client();
-    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { gate: 'retry' }, { complete: 'green' }], 'Retry after a lost reply.');
-    await lostThenTaken(c, harness, run, { id: record.id, answers: answers([GREEN]) });
+    const { log, lines } = capturingLog();
+    h = await startHarness({ log, seed: enableClarify });
+    const c = await h.client();
+    const { record, run } = await ask(c, h, [clarifyStep(capturedClarify('choice')), { gate: 'retry' }, { complete: 'green' }], 'Retry after a lost reply.');
+    // What Hermes took is read while the retry comes: the read waits until the retry waits on it
+    const read = h.fake.holdNext('GET', '/api/sessions/:id/messages');
+    await lostThenTaken(c, h, run, { id: record.id, answers: answers([GREEN]) });
+    await read.reached;
     // The operator tries again (another choice, even): Hermes already took the first
-    await expect(answer(c, { id: record.id, answers: answers([BLUE]) })).resolves.toEqual({ status: 'answered', answers: answers([GREEN]) });
+    const retry = answer(c, { id: record.id, answers: answers([BLUE]) });
+    await waitUntil(() => lines.includes('an answer waits for what Hermes took'), 5_000, 'the retry to wait for the read');
+    read.release();
+    await expect(retry).resolves.toEqual({ status: 'answered', answers: answers([GREEN]) });
     expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
     expect(questionEvents(c, 'question.resolved')).toHaveLength(1);
     expect(run.answers.map((a) => a.value)).toEqual(['green']);
-    harness.fake.store.openGate('retry');
+    // Once it ended, another answer is told it is gone
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([BLUE]) })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    h.fake.store.openGate('retry');
   });
 
   it('reports a skip Hermes took although its reply was lost as skipped', async () => {
@@ -530,6 +547,62 @@ describe('answering once', () => {
     await read.reached;
     // The next clarify call asks (this tab saw the first question through the list, not an event)
     expect((await requested(c, 1)).questions[0].question).toBe('What is your favourite animal?');
+    read.release();
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
+  });
+
+  it('answers within one budget from the start of the request, its wait for Hermes included', async () => {
+    const harness = await start({ env: { HERMES_SIDECAR_QUESTIONS_TIMEOUT_S: '60' } });
+    const c = await harness.client();
+    const ask1 = { kind: 'clarify', prompt_id: 'pa', execution_generation: 1, question: 'First?', choices: ['green', 'blue'], multi_select: false };
+    harness.fake.store.scripts.push([
+      { emit: 'tool.started', fields: { tool: 'clarify', preview: 'First?', tool_call_id: 'call_slow' } },
+      { emit: 'clarify.request', fields: ask1 },
+      { gate: 'taken' },
+      { emit: 'clarify.settled', fields: { prompt_id: 'pa', execution_generation: 1 } },
+      { emit: 'clarify.request', fields: { ...ask1, prompt_id: 'pb', question: 'Second?' } },
+      { gate: 'second' },
+      { complete: 'done' },
+    ]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'Slow reply.', idempotencyKey: 'q-slow' });
+    const first = await requested(c);
+    // The answer's reply stalls while Hermes settles the question and asks the next one of the call
+    const held = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify');
+    const started = Date.now();
+    const pending = c.request('question.resolve', { id: first.id, answers: answers(['clarify-choice:1']) });
+    await held.reached;
+    harness.fake.store.openGate('taken');
+    await requested(c, 2);
+    // Most of the budget goes to the stalled request; then its connection breaks
+    await new Promise((resolve) => setTimeout(resolve, 8_500));
+    harness.fake.dropConnections();
+    // The call goes on, so what Hermes took is not known yet: the request says the outcome follows,
+    // within the budget counted from its start (Nerve gives up on a request after 30 s)
+    await expect(pending).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringContaining('the outcome will follow') });
+    expect(Date.now() - started).toBeLessThan(11_500);
+    held.release();
+    harness.fake.store.openGate('second');
+  }, 30_000);
+
+  it('tries again to tie a question found after a restart to its clarify call when the transcript could not be read', async () => {
+    const harness = await start({ timing: { resumeReplayMs: 100 } });
+    let c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), clarifyStep(capturedClarify('free')), { complete: 'ok' }], 'Recovered, transcript stumbles.');
+    run.backlog.splice(0);
+    // The first read of the transcript at the restart fails
+    harness.fake.failNext('GET', '/api/sessions/:id/messages', 503, { code: 'server_error' });
+    const reads = () => harness.fake.requests.filter((r) => r.method === 'GET' && /\/messages$/.test(r.path)).length;
+    const before = reads();
+    await harness.restart();
+    c = await harness.client();
+    expect((await listed(c, 1)).map((q) => q.id)).toEqual([record.id]);
+    // The failed read, then the check's retry reads it again
+    await waitUntil(() => reads() >= before + 2, 5_000, 'a second read of the transcript');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const read = harness.fake.holdNext('GET', '/api/sessions/:id/messages');
+    await lostThenTaken(c, harness, run, { id: record.id, answers: answers([GREEN]) });
+    await read.reached;
+    await requested(c, 1);
     read.release();
     expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
   });

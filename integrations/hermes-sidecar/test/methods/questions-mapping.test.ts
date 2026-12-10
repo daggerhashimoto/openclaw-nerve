@@ -17,6 +17,7 @@ import {
   MAX_ANSWER_CHARS,
   QUESTION_ID,
   questionIdFor,
+  questionIndexInCall,
   readAnswerValues,
   readClarifyPrompt,
   readClarifyResult,
@@ -270,6 +271,24 @@ describe('the clarify tool\'s result', () => {
     expect(readClarifyResult(two, choice, null, 'Which colour do you prefer?\nReply "skip" to skip this question.', same)).toEqual({ status: 'answered', values: ['clarify-choice:3'] });
     expect(readClarifyResult(two, choice, null, 'Something else?', same)).toBeNull();
     expect(readClarifyResult(two, choice, 5, 'q', same)).toBeNull();
+  });
+
+  it('does not pick a response by its text when two questions of the call read the same', () => {
+    const twin = result([
+      { question: 'Target?', choices_offered: null, status: 'answered', user_response: 'green' },
+      { question: 'Target?', choices_offered: null, status: 'answered', user_response: 'blue' },
+    ]);
+    expect(readClarifyResult(twin, choice, null, 'Target?', same)).toBeNull();
+    expect(readClarifyResult(twin, choice, 1, 'Target?', same)).toEqual({ status: 'answered', values: ['blue'] });
+  });
+
+  it('places a question in its clarify call by its text only when no other question there reads the same', () => {
+    const args = (...questions: string[]) => JSON.stringify({ questions: questions.map((question) => ({ question })) });
+    expect(questionIndexInCall(args('Only?'), 'Anything')).toBe(0);
+    expect(questionIndexInCall(args('First?', 'Second?'), 'Second?\nReply "skip" to skip this question.')).toBe(1);
+    expect(questionIndexInCall(args('Target?', 'Target?'), 'Target?')).toBeNull();
+    expect(questionIndexInCall(args('First?', 'Second?'), 'Third?')).toBeNull();
+    expect(questionIndexInCall('not json', 'First?')).toBeNull();
   });
 
   it('is null for a row that is not a clarify result', () => {

@@ -273,8 +273,10 @@ export function readClarifyResult(
   if (responses.length !== parsed.responses.length) return null;
   let at = index;
   if (at === null) {
+    // By its text only when no other question of the call reads the same (Hermes takes twins, tools/clarify_tool.py:50-84)
     const asked = stripSkipHint(question);
-    at = responses.length === 1 ? 0 : responses.findIndex((r) => r.question === asked);
+    const matching = responses.flatMap((r, i) => (r.question === asked ? [i] : []));
+    at = responses.length === 1 ? 0 : matching.length === 1 ? matching[0] : null;
   }
   const response = at !== null && at >= 0 ? responses[at] : undefined;
   if (!response) return null;
@@ -291,6 +293,28 @@ export function readClarifyResult(
     if (!values.includes(value)) values.push(value);
   }
   return values.length > 0 ? { status: 'answered', values } : { status: 'skipped' };
+}
+
+/**
+ * Which question of a clarify call's arguments (`{questions: [{question}]}`, as the transcript holds
+ * the call) a prompt asks: the only one, or the one whose text it is when no other reads the same.
+ * Null when that cannot be told.
+ */
+export function questionIndexInCall(args: unknown, rawQuestion: string): number | null {
+  let parsed: unknown = args;
+  if (typeof args === 'string') {
+    try {
+      parsed = JSON.parse(args);
+    } catch {
+      return null;
+    }
+  }
+  const questions = isRecord(parsed) ? parsed.questions : undefined;
+  if (!Array.isArray(questions)) return null;
+  if (questions.length === 1) return 0;
+  const asked = stripSkipHint(rawQuestion);
+  const matching = questions.flatMap((q, i) => (isRecord(q) && q.question === asked ? [i] : []));
+  return matching.length === 1 ? matching[0] : null;
 }
 
 /** A stable id for a prompt of a run, opaque to clients: the same after a restart of the sidecar. */

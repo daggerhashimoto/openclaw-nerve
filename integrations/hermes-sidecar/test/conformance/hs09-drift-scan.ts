@@ -1,20 +1,24 @@
 /**
  * HS-09 drift guard: what Nerve's code asks of a gateway, read from its source with the TypeScript
- * parser (no type checking, so it takes about a second for the whole tree).
+ * parser and binder (names are resolved to their declarations, imports included; there is no type
+ * checking, so it takes about two seconds for the whole tree).
  *
  * It finds:
  * - **methods**: calls of every function that sends a gateway request. The functions are found,
  *   not listed: one that builds a request frame (`{type: 'req', method}`) from a parameter, one
- *   that passes a parameter on as the method of another such call, a value typed as an RPC function
+ *   that passes any of its parameters on as the method of another such call (every such parameter
+ *   is followed, through wrappers of any depth), a value typed as an RPC function
  *   (`(method, params, …) => …`), a name taken from `useGateway()`, an alias of any
  *   of these (`const call = rpcRef.current`), and any callee whose name says `rpc`. The method of a
- *   call is read from a literal, a constant (in the file, or exported by another), an object of
- *   constants, a `for … of` over an array of literals, or either side of a `?:`. A call whose method
- *   cannot be read that way is reported as unresolved, so nothing slips by as a variable.
+ *   call is read through the binding its argument names: a literal, a `const` (in the file, or
+ *   imported), a property of a `const` object, a `for … of` over an array of literals, or either side
+ *   of a `?:`. A call whose method cannot be read that way (a parameter, a destructured value, a
+ *   `let`) is reported as unresolved, so nothing slips by as a variable.
  * - **every string literal that names a published method** (one with a dot in its name), wherever it
- *   is: the backstop for a call through a helper this scan cannot see, and the way a check of the
- *   advertised list (`useGatewayLacks('cron.list')`) shows up: Nerve's behaviour depends on whether
- *   the sidecar advertises that method, so the manifest has to say.
+ *   is: the backstop for a call through a helper this scan cannot see; and **every published method
+ *   named in a check of the advertised list** (`useGatewayLacks('cron.list')`,
+ *   `gatewayKnownToLack('health')`, `methods.has('status')`), dotted or not: Nerve's behaviour
+ *   depends on whether the sidecar advertises that method, so the manifest has to say.
  * - **tools**: the same, for functions that post `/tools/invoke` (`invokeGatewayTool`).
  * - **events**: names compared with an event (`msg.event === 'chat'`, `switch (frame.event)`,
  *   `['chat', 'agent'].includes(event.event)`).
@@ -45,15 +49,15 @@ export interface ScanResult {
   methods: Map<string, Site[]>;
   tools: Map<string, Site[]>;
   events: Map<string, Site[]>;
-  /** Literals anywhere that name a published method (dotted names only). */
+  /** Literals that name a published method: dotted ones anywhere, any in a check of the advertised list. */
   methodLiterals: Map<string, Site[]>;
   /** Method calls whose method the scan could not read. */
   unresolvedMethods: Site[];
   /** Tool calls whose tool the scan could not read. */
   unresolvedTools: Site[];
-  /** The functions found to send a request: name → index of the method argument. */
-  methodHelpers: Map<string, number>;
-  toolHelpers: Map<string, number>;
+  /** The functions found to send a request: name → the indices of the arguments that become its method. */
+  methodHelpers: Map<string, number[]>;
+  toolHelpers: Map<string, number[]>;
 }
 
 export interface ScanOptions {
@@ -189,59 +193,114 @@ function collect(sf: ts.SourceFile): ts.Node[] {
   return nodes;
 }
 
+/** Where the sources sit for the binder (never read from disk). */
+const ROOT = '/nerve';
+const MODULE_SUFFIXES = ['.ts', '.tsx', '.mts', '.js', '.mjs', '/index.ts', '/index.tsx'];
+
+/**
+ * A program over the sources alone, for name resolution: imports between them resolve (relative
+ * and `@/`), anything else (packages, the standard library) is left out.
+ */
+function bindSources(files: ReadonlyMap<string, ts.SourceFile>): ts.TypeChecker {
+  const options: ts.CompilerOptions = { noEmit: true, allowJs: true, jsx: ts.JsxEmit.Preserve, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, noLib: true, types: [] };
+  const host = ts.createCompilerHost(options);
+  host.fileExists = (file) => files.has(file);
+  host.readFile = (file) => files.get(file)?.text;
+  host.getSourceFile = (file) => files.get(file);
+  host.getCurrentDirectory = () => ROOT;
+  host.getDefaultLibFileName = () => `${ROOT}/__no_lib__.d.ts`;
+  host.resolveModuleNames = (names, containing) => names.map((name) => {
+    const base = name.startsWith('.') ? path.posix.resolve(path.posix.dirname(containing), name)
+      : name.startsWith('@/') ? `${ROOT}/src/${name.slice(2)}` : null;
+    if (!base) return undefined;
+    const stem = base.replace(/\.(js|mjs|ts|tsx)$/, '');
+    for (const suffix of MODULE_SUFFIXES) {
+      const file = stem + suffix;
+      if (files.has(file)) return { resolvedFileName: file, extension: file.endsWith('.tsx') ? ts.Extension.Tsx : /\.m?js$/.test(file) ? ts.Extension.Js : ts.Extension.Ts, isExternalLibraryImport: false };
+    }
+    return undefined;
+  });
+  return ts.createProgram([...files.keys()], options, host).getTypeChecker();
+}
+
+/** A callee that checks the advertised method list: `gatewayLacks`, `useGatewayLacks`, `gatewayKnownToLack`, `gatewayLacksMethodNow`. */
+const ADVERTISED_CHECK = /^(use)?[gG]ateway(Known)?(To)?Lacks?(Method)?(Now)?$/;
+/** A receiver holding the advertised method list: `methods.has(…)`, `advertisedMethods.includes(…)`. */
+const ADVERTISED_LIST = /methods$/i;
+
 export function scanNerve(sources: readonly Source[], options: ScanOptions): ScanResult {
   const parsed: Parsed[] = sources.map(({ file, text }) => {
-    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.(js|mjs)$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+    const sf = ts.createSourceFile(`${ROOT}/${file}`, text, ts.ScriptTarget.Latest, true, /\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.(js|mjs)$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
     return { file, sf, nodes: collect(sf) };
   });
   const nodesOf = new Map(parsed.map((p) => [p.sf, p.nodes]));
   const visit = (sf: ts.SourceFile, fn: (node: ts.Node) => void): void => {
     for (const node of nodesOf.get(sf)!) fn(node);
   };
-
-  // String constants and objects of string constants, by name, across every file (imports are by
-  // name); and every name each file declares, so a file's own variable is never read as another's constant
-  const constants = new Map<string, Set<string>>();
-  const objects = new Map<string, Map<string, Set<string>>>();
-  const arrays = new Map<string, Set<string>>();
-  const declared = new Map<ts.SourceFile, Map<string, Set<string> | null>>();
+  const checker = bindSources(new Map(parsed.map((p) => [p.sf.fileName, p.sf])));
   const literalOf = (expr: ts.Expression): string | null => {
     const value = unwrap(expr);
     return ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value) ? value.text : null;
   };
-  for (const { sf } of parsed) {
-    const own = new Map<string, Set<string> | null>();
-    declared.set(sf, own);
-    visit(sf, (node) => {
-      if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name)) return;
-      const name = node.name.text;
-      const list = node.parent;
-      const isConst = ts.isVariableDeclarationList(list) && Boolean(list.flags & ts.NodeFlags.Const);
-      const local = node.initializer && isConst ? literalOf(node.initializer) : null;
-      // A name declared twice in a file, once not as a literal, cannot be read from its declaration
-      if (local !== null && own.get(name) !== null) own.set(name, new Set([...(own.get(name) ?? []), local]));
-      else own.set(name, null);
-      if (!node.initializer || !isConst) return;
-      const init = unwrap(node.initializer);
-      const literal = literalOf(init);
-      if (literal !== null) {
-        const set = constants.get(name) ?? new Set();
-        set.add(literal);
-        constants.set(name, set);
-      } else if (ts.isObjectLiteralExpression(init)) {
-        const props = objects.get(name) ?? new Map<string, Set<string>>();
-        for (const prop of init.properties) {
-          if (!ts.isPropertyAssignment(prop)) continue;
-          const key = nameOf(prop.name);
-          const value = literalOf(prop.initializer);
-          if (key && value !== null) props.set(key, new Set([...(props.get(key) ?? []), value]));
-        }
-        objects.set(name, props);
-      } else if (ts.isArrayLiteralExpression(init) && init.elements.every((el) => literalOf(el as ts.Expression) !== null)) {
-        arrays.set(name, new Set(init.elements.map((el) => literalOf(el as ts.Expression)!)));
+
+  // ─── Values, through bindings ──────────────────────────────────────────────
+
+  const declarationOf = (expr: ts.Expression): ts.Declaration | null => {
+    let symbol = checker.getSymbolAtLocation(expr);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+    const declarations = symbol?.declarations ?? [];
+    return declarations.length === 1 ? declarations[0] : null;
+  };
+
+  const isConstDeclaration = (decl: ts.VariableDeclaration) => ts.isVariableDeclarationList(decl.parent) && Boolean(decl.parent.flags & ts.NodeFlags.Const);
+
+  /** The strings an array can hold: an array literal of readable values, or a `const` set to one. */
+  const arrayValues = (node: ts.Expression, depth: number): string[] | null => {
+    const expr = unwrap(node);
+    if (ts.isArrayLiteralExpression(expr)) {
+      const out: string[] = [];
+      for (const el of expr.elements) {
+        const values = ts.isSpreadElement(el) ? arrayValues(el.expression, depth + 1) : resolve(el as ts.Expression, depth + 1);
+        if (!values) return null;
+        out.push(...values);
       }
-    });
+      return out;
+    }
+    if (depth > 8 || !(ts.isIdentifier(expr) || ts.isPropertyAccessExpression(expr))) return null;
+    const decl = declarationOf(expr);
+    if (decl && ts.isVariableDeclaration(decl) && isConstDeclaration(decl) && decl.initializer) return arrayValues(decl.initializer, depth + 1);
+    if (decl && ts.isPropertyAssignment(decl)) return arrayValues(decl.initializer, depth + 1);
+    return null;
+  };
+
+  /** The values an argument can take, or null when the scan cannot tell. */
+  function resolve(node: ts.Expression, depth = 0): string[] | null {
+    if (depth > 8) return null;
+    const expr = unwrap(node);
+    const literal = literalOf(expr);
+    if (literal !== null) return [literal];
+    if (ts.isConditionalExpression(expr)) {
+      const a = resolve(expr.whenTrue, depth + 1);
+      const b = resolve(expr.whenFalse, depth + 1);
+      return a && b ? [...a, ...b] : null;
+    }
+    if (!ts.isIdentifier(expr) && !ts.isPropertyAccessExpression(expr)) return null;
+    const decl = declarationOf(expr);
+    if (!decl) return null;
+    if (ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name)) {
+      // The variable of a `for (const x of LIST)`
+      if (ts.isVariableDeclarationList(decl.parent) && ts.isForOfStatement(decl.parent.parent) && decl.parent.parent.initializer === decl.parent) {
+        return arrayValues(decl.parent.parent.expression, depth + 1);
+      }
+      return isConstDeclaration(decl) && decl.initializer ? resolve(decl.initializer, depth + 1) : null;
+    }
+    if (ts.isPropertyAssignment(decl)) return resolve(decl.initializer, depth + 1);
+    if (ts.isEnumMember(decl) && decl.initializer) return resolve(decl.initializer, depth + 1);
+    // A parameter, a destructured value, a `let`, a function: not readable here
+    return null;
   }
+
+  // ─── The functions that send a request ─────────────────────────────────────
 
   // RPC function types (type aliases whose function type's first parameter is `method` / `tool`)
   const rpcTypes = { method: new Set<string>(), tool: new Set<string>() };
@@ -253,7 +312,16 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
     });
   }
 
-  const helpers = { method: new Map<string, number>(), tool: new Map<string, number>() };
+  /** Helper name → the indices of its parameters that become the method (or tool) of a request. */
+  const helpers = { method: new Map<string, Set<number>>(), tool: new Map<string, Set<number>>() };
+  const helperSize = (kind: 'method' | 'tool') => [...helpers[kind].values()].reduce((n, set) => n + set.size, 0);
+  const addHelper = (kind: 'method' | 'tool', name: string, index: number): boolean => {
+    const set = helpers[kind].get(name) ?? new Set<number>();
+    if (set.has(index)) return false;
+    set.add(index);
+    helpers[kind].set(name, set);
+    return true;
+  };
 
   // Sinks: a function that builds a request frame from its parameter, or posts /tools/invoke with one
   for (const { sf } of parsed) {
@@ -265,16 +333,14 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
         if (key) props.set(key, prop);
       }
       const typeProp = props.get('type');
-      const isReq = typeProp && ts.isPropertyAssignment(typeProp) && literalOf(typeProp.initializer) === 'req';
-      const field = isReq ? 'method' : null;
-      if (!field) return;
-      const prop = props.get(field)!;
+      if (!(typeProp && ts.isPropertyAssignment(typeProp) && literalOf(typeProp.initializer) === 'req')) return;
+      const prop = props.get('method');
       const valueName = prop && ts.isShorthandPropertyAssignment(prop) ? prop.name.text
         : prop && ts.isPropertyAssignment(prop) && ts.isIdentifier(unwrap(prop.initializer)) ? (unwrap(prop.initializer) as ts.Identifier).text : null;
       if (!valueName) return;
       const owner = ownerOfParam(node, valueName);
       const name = owner ? fnName(owner.fn) : null;
-      if (owner && name) helpers.method.set(name, owner.index);
+      if (owner && name) addHelper('method', name, owner.index);
     });
     // /tools/invoke: a fetch to a URL ending in /tools/invoke whose body carries a `tool` parameter
     visit(sf, (node) => {
@@ -284,29 +350,30 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
         if (!isFnLike(current)) continue;
         const index = paramIndex(current, 'tool');
         const name = fnName(current);
-        if (index >= 0 && name) helpers.tool.set(name, index);
+        if (index >= 0 && name) addHelper('tool', name, index);
         break;
       }
     });
   }
 
   /** Names bound to an RPC function in one file: typed as one, taken from useGateway(), or aliases. */
-  const boundCache = new Map<string, { size: number; bound: Map<string, number> }>();
-  const boundNames = (sf: ts.SourceFile, kind: 'method' | 'tool'): Map<string, number> => {
+  const boundCache = new Map<string, { size: number; bound: Map<string, Set<number>> }>();
+  const boundNames = (sf: ts.SourceFile, kind: 'method' | 'tool'): Map<string, Set<number>> => {
     const cacheKey = `${kind}:${sf.fileName}`;
+    const size = helperSize(kind);
     const cached = boundCache.get(cacheKey);
-    if (cached && cached.size === helpers[kind].size) return cached.bound;
-    const bound = new Map<string, number>(helpers[kind]);
-    boundCache.set(cacheKey, { size: helpers[kind].size, bound });
+    if (cached && cached.size === size) return cached.bound;
+    const bound = new Map<string, Set<number>>([...helpers[kind]].map(([name, set]) => [name, new Set(set)]));
+    boundCache.set(cacheKey, { size, bound });
     const isRpcType = (type: ts.TypeNode | undefined) => Boolean(type) && (
       rpcFunctionType(type, kind)
       || (ts.isTypeReferenceNode(type!) && ts.isIdentifier(type!.typeName) && rpcTypes[kind].has(type!.typeName.text)));
     let grew = true;
     while (grew) {
       grew = false;
-      const bind = (name: string | null, index = 0) => {
+      const bind = (name: string | null, indices: ReadonlySet<number> = new Set([0])) => {
         if (name && !bound.has(name)) {
-          bound.set(name, index);
+          bound.set(name, new Set(indices));
           grew = true;
         }
       };
@@ -337,9 +404,13 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
   };
 
   const isRpcName = (name: string, kind: 'method' | 'tool') => kind === 'method' && /rpc/i.test(name.replace(/\.current$/, ''));
+  const indicesOf = (bound: Map<string, Set<number>>, callee: string, kind: 'method' | 'tool'): ReadonlySet<number> | null =>
+    bound.get(callee) ?? (isRpcName(callee, kind) ? new Set([0]) : null);
 
-  // A function that passes its own parameter on as the method of a call becomes a helper too
-  for (let round = 0, grew = true; grew && round < 10; round++) {
+  // A function that passes any of its own parameters on as the method of a call becomes a helper
+  // too, for that parameter. Repeated until nothing is added: the set of (helper, index) pairs is
+  // finite, so a wrapper chain of any depth is followed to its end.
+  for (let grew = true; grew;) {
     grew = false;
     for (const { sf } of parsed) {
       for (const kind of ['method', 'tool'] as const) {
@@ -347,16 +418,16 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
         visit(sf, (node) => {
           if (!ts.isCallExpression(node)) return;
           const callee = calleeName(node.expression);
-          if (!callee) return;
-          const index = bound.get(callee) ?? (isRpcName(callee, kind) ? 0 : undefined);
-          if (index === undefined || !node.arguments[index]) return;
-          const arg = unwrap(node.arguments[index]);
-          if (!ts.isIdentifier(arg)) return;
-          const owner = ownerOfParam(node, arg.text);
-          const name = owner ? fnName(owner.fn) : null;
-          if (owner && name && !helpers[kind].has(name)) {
-            helpers[kind].set(name, owner.index);
-            grew = true;
+          const indices = callee ? indicesOf(bound, callee, kind) : null;
+          if (!indices) return;
+          for (const index of indices) {
+            const argument = node.arguments[index];
+            if (!argument) continue;
+            const arg = unwrap(argument);
+            if (!ts.isIdentifier(arg)) continue;
+            const owner = ownerOfParam(node, arg.text);
+            const name = owner ? fnName(owner.fn) : null;
+            if (owner && name && addHelper(kind, name, owner.index)) grew = true;
           }
         });
       }
@@ -370,47 +441,22 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
     methodLiterals: new Map(),
     unresolvedMethods: [],
     unresolvedTools: [],
-    methodHelpers: helpers.method,
-    toolHelpers: helpers.tool,
+    methodHelpers: new Map([...helpers.method].map(([name, set]) => [name, [...set].sort((a, b) => a - b)])),
+    toolHelpers: new Map([...helpers.tool].map(([name, set]) => [name, [...set].sort((a, b) => a - b)])),
   };
 
-  /** The values an argument can take, or null when the scan cannot tell. */
-  const resolve = (sf: ts.SourceFile, node: ts.Expression): string[] | null => {
-    const expr = unwrap(node);
-    const literal = literalOf(expr);
-    if (literal !== null) return [literal];
-    if (ts.isConditionalExpression(expr)) {
-      const a = resolve(sf, expr.whenTrue);
-      const b = resolve(sf, expr.whenFalse);
-      return a && b ? [...a, ...b] : null;
-    }
-    if (ts.isIdentifier(expr)) {
-      // A parameter: what the caller passes cannot be read here
-      if (ownerOfParam(expr, expr.text)) return null;
-      // The variable of a `for (const x of LIST)` over literals
-      for (let current: ts.Node | undefined = expr.parent; current; current = current.parent) {
-        if (!ts.isForOfStatement(current)) continue;
-        const decl = current.initializer;
-        if (ts.isVariableDeclarationList(decl) && decl.declarations.some((d) => nameOf(d.name) === expr.text)) {
-          const iterable = unwrap(current.expression);
-          if (ts.isArrayLiteralExpression(iterable)) {
-            const values = iterable.elements.map((el) => literalOf(el as ts.Expression));
-            return values.every((v) => v !== null) ? values as string[] : null;
-          }
-          if (ts.isIdentifier(iterable) && arrays.has(iterable.text)) return [...arrays.get(iterable.text)!];
-          return null;
-        }
+  /** A published method named in a check of the advertised method list (any name, dotted or not). */
+  const advertisedCheck = (node: ts.CallExpression, sf: ts.SourceFile, file: string) => {
+    const callee = unwrap(node.expression);
+    const name = calleeName(callee);
+    const listCheck = ts.isPropertyAccessExpression(callee) && (callee.name.text === 'has' || callee.name.text === 'includes')
+      && ADVERTISED_LIST.test(calleeName(callee.expression) ?? '');
+    if (!listCheck && !(name && ADVERTISED_CHECK.test(name))) return;
+    for (const arg of node.arguments) {
+      for (const value of resolve(arg) ?? []) {
+        if (options.publishedMethods.has(value)) add(result.methodLiterals, value, { file, line: lineOf(sf, node), via: name ?? 'check' });
       }
-      const own = declared.get(sf)?.get(expr.text);
-      if (own !== undefined) return own ? [...own] : null;
-      const values = constants.get(expr.text);
-      return values ? [...values] : null;
     }
-    if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.expression)) {
-      const values = objects.get(expr.expression.text)?.get(expr.name.text);
-      return values ? [...values] : null;
-    }
-    return null;
   };
 
   for (const { file, sf } of parsed) {
@@ -419,24 +465,27 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
       // Calls
       if (ts.isCallExpression(node)) {
         const callee = calleeName(node.expression);
+        advertisedCheck(node, sf, file);
         for (const kind of ['method', 'tool'] as const) {
-          if (!callee) continue;
-          const index = bound[kind].get(callee) ?? (isRpcName(callee, kind) ? 0 : undefined);
-          if (index === undefined) continue;
-          const arg = node.arguments[index];
-          if (!arg) continue;
-          const site: Site = { file, line: lineOf(sf, node), via: callee };
-          const plain = unwrap(arg);
-          // A callee taken for an RPC function by its name only, called with what is no method (a timeout, options)
-          if (!bound[kind].has(callee) && !(ts.isIdentifier(plain) || ts.isStringLiteral(plain) || ts.isTemplateLiteral(plain)
-            || ts.isPropertyAccessExpression(plain) || ts.isConditionalExpression(plain) || ts.isElementAccessExpression(plain))) continue;
-          // The helper's own parameter: its callers are read instead
-          if (ts.isIdentifier(plain) && ownerOfParam(node, plain.text) && helpers[kind].has(fnName(ownerOfParam(node, plain.text)!.fn) ?? '')) continue;
-          const values = resolve(sf, arg);
-          if (values === null) {
-            (kind === 'method' ? result.unresolvedMethods : result.unresolvedTools).push({ ...site, arg: arg.getText(sf).slice(0, 120) });
-          } else {
-            for (const value of values) add(kind === 'method' ? result.methods : result.tools, value, site);
+          const indices = callee ? indicesOf(bound[kind], callee, kind) : null;
+          if (!callee || !indices) continue;
+          for (const index of indices) {
+            const arg = node.arguments[index];
+            if (!arg) continue;
+            const site: Site = { file, line: lineOf(sf, node), via: callee };
+            const plain = unwrap(arg);
+            // A callee taken for an RPC function by its name only, called with what is no method (a timeout, options)
+            if (!bound[kind].has(callee) && !(ts.isIdentifier(plain) || ts.isStringLiteral(plain) || ts.isTemplateLiteral(plain)
+              || ts.isPropertyAccessExpression(plain) || ts.isConditionalExpression(plain) || ts.isElementAccessExpression(plain))) continue;
+            // A parameter the enclosing helper forwards as a method: its callers are read instead
+            const owner = ts.isIdentifier(plain) ? ownerOfParam(node, plain.text) : null;
+            if (owner && helpers[kind].get(fnName(owner.fn) ?? '')?.has(owner.index)) continue;
+            const values = resolve(arg);
+            if (values === null) {
+              (kind === 'method' ? result.unresolvedMethods : result.unresolvedTools).push({ ...site, arg: arg.getText(sf).slice(0, 120) });
+            } else {
+              for (const value of values) add(kind === 'method' ? result.methods : result.tools, value, site);
+            }
           }
         }
         // ['chat', 'agent'].includes(msg.event)

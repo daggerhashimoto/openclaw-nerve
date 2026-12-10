@@ -295,7 +295,9 @@ export function createJobsApi(transport: HermesTransport): JobsApi {
     async remove(jobId) {
       const res = await transport.request({ method: 'DELETE', path: jobPath(jobId) });
       // `{ok: true}` (api_server.py:3363) confirms it; a missing job is a 404, which the transport
-      // throws. Any other answer says nothing about whether the job is gone.
+      // throws. Any other answer says nothing about whether the job is gone. The answer names no job
+      // (`remove_job` returns only a boolean, cron/jobs.py:2302), so unlike pause, resume and run it
+      // cannot show which job Hermes removed.
       if (!isRecord(res.body) || res.body.ok !== true) throw new HermesError('protocol', 'Hermes answered the removal without confirming it');
     },
 

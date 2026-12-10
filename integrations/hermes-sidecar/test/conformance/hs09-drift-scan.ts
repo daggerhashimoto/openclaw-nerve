@@ -133,17 +133,6 @@ function paramIndex(fn: FnLike, name: string): number {
   });
 }
 
-/** The innermost enclosing function that has a parameter named `name`. */
-function ownerOfParam(node: ts.Node, name: string): { fn: FnLike; index: number } | null {
-  for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
-    if (isFnLike(current)) {
-      const index = paramIndex(current, name);
-      if (index >= 0) return { fn: current, index };
-    }
-  }
-  return null;
-}
-
 /** `rpc`, `deps.rpc`, `this.rpc`, `rpcRef.current` → the name a callee goes by; null for others. */
 function calleeName(expr: ts.Expression): string | null {
   const callee = unwrap(expr);
@@ -254,6 +243,46 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
 
   const isConstDeclaration = (decl: ts.VariableDeclaration) => ts.isVariableDeclarationList(decl.parent) && Boolean(decl.parent.flags & ts.NodeFlags.Const);
 
+  /** Declarations of properties some code assigns to (`cfg.name = …`, `delete cfg.name`): their initializer is no constant. */
+  let written: Set<ts.Declaration> | null = null;
+  const writtenProperties = (): Set<ts.Declaration> => {
+    if (written) return written;
+    written = new Set();
+    const note = (target: ts.Expression) => {
+      const left = unwrap(target);
+      if (!ts.isPropertyAccessExpression(left) && !ts.isElementAccessExpression(left)) return;
+      for (const decl of checker.getSymbolAtLocation(left)?.declarations ?? []) written!.add(decl);
+    };
+    for (const { sf } of parsed) {
+      visit(sf, (node) => {
+        if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) note(node.left);
+        else if (ts.isDeleteExpression(node)) note(node.expression);
+      });
+    }
+    return written;
+  };
+
+  /**
+   * Whether a property's initializer is its value: the object literal holding it is a `const`'s
+   * value (or a property of one that is), and no code writes the property.
+   */
+  const constantProperty = (decl: ts.PropertyAssignment): boolean => {
+    if (writtenProperties().has(decl)) return false;
+    let object: ts.Node = decl.parent;
+    for (let hops = 0; hops < 8; hops++) {
+      let holder: ts.Node = object.parent;
+      while (ts.isAsExpression(holder) || ts.isSatisfiesExpression(holder) || ts.isParenthesizedExpression(holder) || ts.isTypeAssertionExpression(holder)) holder = holder.parent;
+      if (ts.isVariableDeclaration(holder)) return isConstDeclaration(holder);
+      if (!ts.isPropertyAssignment(holder) || writtenProperties().has(holder)) return false;
+      object = holder.parent;
+    }
+    return false;
+  };
+
+  /** What an expression can be: the strings read, and whether every branch of it was read. */
+  interface Read { values: string[]; complete: boolean }
+  const UNREADABLE: Read = { values: [], complete: false };
+
   /** The strings an array can hold: an array literal of readable values, or a `const` set to one. */
   const arrayValues = (node: ts.Expression, depth: number): string[] | null => {
     const expr = unwrap(node);
@@ -269,36 +298,53 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
     if (depth > 8 || !(ts.isIdentifier(expr) || ts.isPropertyAccessExpression(expr))) return null;
     const decl = declarationOf(expr);
     if (decl && ts.isVariableDeclaration(decl) && isConstDeclaration(decl) && decl.initializer) return arrayValues(decl.initializer, depth + 1);
-    if (decl && ts.isPropertyAssignment(decl)) return arrayValues(decl.initializer, depth + 1);
+    if (decl && ts.isPropertyAssignment(decl) && constantProperty(decl)) return arrayValues(decl.initializer, depth + 1);
     return null;
   };
 
-  /** The values an argument can take, or null when the scan cannot tell. */
-  function resolve(node: ts.Expression, depth = 0): string[] | null {
-    if (depth > 8) return null;
+  /** Every value an expression can be read to have, keeping the readable branches of one partly unreadable. */
+  function read(node: ts.Expression, depth = 0): Read {
+    if (depth > 8) return UNREADABLE;
     const expr = unwrap(node);
     const literal = literalOf(expr);
-    if (literal !== null) return [literal];
+    if (literal !== null) return { values: [literal], complete: true };
     if (ts.isConditionalExpression(expr)) {
-      const a = resolve(expr.whenTrue, depth + 1);
-      const b = resolve(expr.whenFalse, depth + 1);
-      return a && b ? [...a, ...b] : null;
+      const a = read(expr.whenTrue, depth + 1);
+      const b = read(expr.whenFalse, depth + 1);
+      return { values: [...a.values, ...b.values], complete: a.complete && b.complete };
     }
-    if (!ts.isIdentifier(expr) && !ts.isPropertyAccessExpression(expr)) return null;
+    if (!ts.isIdentifier(expr) && !ts.isPropertyAccessExpression(expr)) return UNREADABLE;
     const decl = declarationOf(expr);
-    if (!decl) return null;
+    if (!decl) return UNREADABLE;
     if (ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name)) {
       // The variable of a `for (const x of LIST)`
       if (ts.isVariableDeclarationList(decl.parent) && ts.isForOfStatement(decl.parent.parent) && decl.parent.parent.initializer === decl.parent) {
-        return arrayValues(decl.parent.parent.expression, depth + 1);
+        const values = arrayValues(decl.parent.parent.expression, depth + 1);
+        return values ? { values, complete: true } : UNREADABLE;
       }
-      return isConstDeclaration(decl) && decl.initializer ? resolve(decl.initializer, depth + 1) : null;
+      return isConstDeclaration(decl) && decl.initializer ? read(decl.initializer, depth + 1) : UNREADABLE;
     }
-    if (ts.isPropertyAssignment(decl)) return resolve(decl.initializer, depth + 1);
-    if (ts.isEnumMember(decl) && decl.initializer) return resolve(decl.initializer, depth + 1);
+    // A property is read from its initializer only while nothing can have changed it
+    if (ts.isPropertyAssignment(decl)) return constantProperty(decl) ? read(decl.initializer, depth + 1) : UNREADABLE;
+    if (ts.isEnumMember(decl) && decl.initializer) return read(decl.initializer, depth + 1);
     // A parameter, a destructured value, a `let`, a function: not readable here
-    return null;
+    return UNREADABLE;
   }
+
+  /** The values an argument can take, or null when the scan cannot tell. */
+  function resolve(node: ts.Expression, depth = 0): string[] | null {
+    const r = read(node, depth);
+    return r.complete ? r.values : null;
+  }
+
+  /** The function and parameter index an identifier is bound to, when it names a parameter (destructured ones included). */
+  const parameterOf = (decl: ts.Declaration | null): { fn: FnLike; index: number } | null => {
+    let node: ts.Node | undefined = decl ?? undefined;
+    while (node && ts.isBindingElement(node)) node = node.parent.parent;
+    if (!node || !ts.isParameter(node) || !isFnLike(node.parent)) return null;
+    return { fn: node.parent, index: node.parent.parameters.indexOf(node) };
+  };
+  const parameterBoundTo = (identifier: ts.Identifier) => parameterOf(declarationOf(identifier));
 
   // ─── The functions that send a request ─────────────────────────────────────
 
@@ -335,10 +381,9 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
       const typeProp = props.get('type');
       if (!(typeProp && ts.isPropertyAssignment(typeProp) && literalOf(typeProp.initializer) === 'req')) return;
       const prop = props.get('method');
-      const valueName = prop && ts.isShorthandPropertyAssignment(prop) ? prop.name.text
-        : prop && ts.isPropertyAssignment(prop) && ts.isIdentifier(unwrap(prop.initializer)) ? (unwrap(prop.initializer) as ts.Identifier).text : null;
-      if (!valueName) return;
-      const owner = ownerOfParam(node, valueName);
+      const valueDecl = prop && ts.isShorthandPropertyAssignment(prop) ? (checker.getShorthandAssignmentValueSymbol(prop)?.declarations?.[0] ?? null)
+        : prop && ts.isPropertyAssignment(prop) && ts.isIdentifier(unwrap(prop.initializer)) ? declarationOf(unwrap(prop.initializer)) : null;
+      const owner = parameterOf(valueDecl);
       const name = owner ? fnName(owner.fn) : null;
       if (owner && name) addHelper('method', name, owner.index);
     });
@@ -404,8 +449,30 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
   };
 
   const isRpcName = (name: string, kind: 'method' | 'tool') => kind === 'method' && /rpc/i.test(name.replace(/\.current$/, ''));
-  const indicesOf = (bound: Map<string, Set<number>>, callee: string, kind: 'method' | 'tool'): ReadonlySet<number> | null =>
-    bound.get(callee) ?? (isRpcName(callee, kind) ? new Set([0]) : null);
+
+  /** A helper reached under another name (`import { send as dispatch }`): found by the declaration the callee binds to. */
+  const helperByDeclaration = (calleeExpr: ts.Expression, kind: 'method' | 'tool'): ReadonlySet<number> | null => {
+    const expr = unwrap(calleeExpr);
+    if (!ts.isIdentifier(expr)) return null;
+    const decl = declarationOf(expr);
+    const name = decl && (ts.isFunctionDeclaration(decl) || ts.isVariableDeclaration(decl)) && decl.name && ts.isIdentifier(decl.name) ? decl.name.text : null;
+    return name ? helpers[kind].get(name) ?? null : null;
+  };
+
+  /** How a call sends a request: its indices, and whether it was recognised by name alone (`…rpc…`). */
+  const callOf = (bound: Map<string, Set<number>>, node: ts.CallExpression, kind: 'method' | 'tool'): { callee: string; indices: ReadonlySet<number>; byName: boolean } | null => {
+    const callee = calleeName(node.expression);
+    if (!callee) return null;
+    const known = bound.get(callee) ?? helperByDeclaration(node.expression, kind);
+    if (known) return { callee, indices: known, byName: false };
+    return isRpcName(callee, kind) ? { callee, indices: new Set([0]), byName: true } : null;
+  };
+
+  /** An argument that cannot be a method name: a number, an object, a list, a function, a keyword value. */
+  const plainlyNoMethod = (arg: ts.Expression) => ts.isNumericLiteral(arg) || ts.isObjectLiteralExpression(arg) || ts.isArrayLiteralExpression(arg)
+    || ts.isArrowFunction(arg) || ts.isFunctionExpression(arg) || ts.isPrefixUnaryExpression(arg)
+    || arg.kind === ts.SyntaxKind.TrueKeyword || arg.kind === ts.SyntaxKind.FalseKeyword || arg.kind === ts.SyntaxKind.NullKeyword
+    || (ts.isIdentifier(arg) && arg.text === 'undefined');
 
   // A function that passes any of its own parameters on as the method of a call becomes a helper
   // too, for that parameter. Repeated until nothing is added: the set of (helper, index) pairs is
@@ -417,15 +484,15 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
         const bound = boundNames(sf, kind);
         visit(sf, (node) => {
           if (!ts.isCallExpression(node)) return;
-          const callee = calleeName(node.expression);
-          const indices = callee ? indicesOf(bound, callee, kind) : null;
-          if (!indices) return;
-          for (const index of indices) {
+          const call = callOf(bound, node, kind);
+          if (!call) return;
+          for (const index of call.indices) {
             const argument = node.arguments[index];
             if (!argument) continue;
             const arg = unwrap(argument);
             if (!ts.isIdentifier(arg)) continue;
-            const owner = ownerOfParam(node, arg.text);
+            // The parameter this identifier is bound to, not one that happens to share its name
+            const owner = parameterBoundTo(arg);
             const name = owner ? fnName(owner.fn) : null;
             if (owner && name && addHelper(kind, name, owner.index)) grew = true;
           }
@@ -453,7 +520,8 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
       && ADVERTISED_LIST.test(calleeName(callee.expression) ?? '');
     if (!listCheck && !(name && ADVERTISED_CHECK.test(name))) return;
     for (const arg of node.arguments) {
-      for (const value of resolve(arg) ?? []) {
+      // The readable branches count even when another branch cannot be read
+      for (const value of read(arg).values) {
         if (options.publishedMethods.has(value)) add(result.methodLiterals, value, { file, line: lineOf(sf, node), via: name ?? 'check' });
       }
     }
@@ -464,21 +532,19 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
     visit(sf, (node) => {
       // Calls
       if (ts.isCallExpression(node)) {
-        const callee = calleeName(node.expression);
         advertisedCheck(node, sf, file);
         for (const kind of ['method', 'tool'] as const) {
-          const indices = callee ? indicesOf(bound[kind], callee, kind) : null;
-          if (!callee || !indices) continue;
-          for (const index of indices) {
+          const call = callOf(bound[kind], node, kind);
+          if (!call) continue;
+          for (const index of call.indices) {
             const arg = node.arguments[index];
             if (!arg) continue;
-            const site: Site = { file, line: lineOf(sf, node), via: callee };
+            const site: Site = { file, line: lineOf(sf, node), via: call.callee };
             const plain = unwrap(arg);
-            // A callee taken for an RPC function by its name only, called with what is no method (a timeout, options)
-            if (!bound[kind].has(callee) && !(ts.isIdentifier(plain) || ts.isStringLiteral(plain) || ts.isTemplateLiteral(plain)
-              || ts.isPropertyAccessExpression(plain) || ts.isConditionalExpression(plain) || ts.isElementAccessExpression(plain))) continue;
-            // A parameter the enclosing helper forwards as a method: its callers are read instead
-            const owner = ts.isIdentifier(plain) ? ownerOfParam(node, plain.text) : null;
+            // A callee taken for an RPC function by its name only, called with what cannot be a method (a timeout, options)
+            if (call.byName && plainlyNoMethod(plain)) continue;
+            // A parameter the enclosing helper forwards as a method (bound to it, not a local of the same name): its callers are read instead
+            const owner = ts.isIdentifier(plain) ? parameterBoundTo(plain) : null;
             if (owner && helpers[kind].get(fnName(owner.fn) ?? '')?.has(owner.index)) continue;
             const values = resolve(arg);
             if (values === null) {

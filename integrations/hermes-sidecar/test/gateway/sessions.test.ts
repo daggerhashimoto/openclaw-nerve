@@ -78,6 +78,23 @@ describe('sessions.list', () => {
   });
 });
 
+describe('a session row\'s token counts', () => {
+  it('carry input and output, and no totalTokens: Nerve reads that as how full the context is', async () => {
+    h = await startHarness({
+      seed: (fake) => {
+        const session = fake.store.createSession({ id: 'counted' });
+        session.inputTokens = 1_200;
+        session.outputTokens = 300;
+      },
+    });
+    const c = await h.client();
+    const list = await c.request('sessions.list', {}) as { sessions: Array<Record<string, unknown>> };
+    const row = list.sessions.find((s) => s.key === 'agent:hermes:direct:counted')!;
+    expect(row).toMatchObject({ inputTokens: 1_200, outputTokens: 300 });
+    expect(row).not.toHaveProperty('totalTokens');
+  });
+});
+
 describe('agents.list', () => {
   it('answers with the one agent this sidecar fronts', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_AGENT_ID: 'nous' } });

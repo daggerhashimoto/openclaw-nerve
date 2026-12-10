@@ -11,9 +11,9 @@
  *    (Hermes' own, or `sessions.list` here) shows it;
  * 3. the prompt is run on it with `POST /v1/runs` (hermes/runs.ts), and the reply is read from the
  *    run's event stream: `run.completed` carries the whole reply as `output`, `run.failed` its
- *    `error` (gateway/platforms/api_server_runs.py:1104-1250; test/fixtures/runs-events-tool-single.sse,
- *    runs-events-failed.sse). If the stream breaks, the run's status is polled; a failed run's
- *    status holds its error in `output` (`_set_run_status`, api_server_runs.py:349);
+ *    `error` (gateway/platforms/api_server_runs.py:1133-1137 `_finish`, the reply at :1206;
+ *    test/fixtures/runs-events-tool-single.sse, runs-events-failed.sse). If the stream breaks, the
+ *    run's status is polled: `_finish` stores the same fields on it (`_set_run_status`, :349);
  * 4. the session is deleted, whatever happened. A run that did not end is stopped first
  *    (`POST /v1/runs/{id}/stop`, idempotent, api_server_runs.py:1546). Hermes refuses to delete a
  *    session while a turn writes to it (409 `session_active_turn`, api_server.py:2677
@@ -406,6 +406,8 @@ export class OneShotRunner {
     const fromStatus = (status: HermesRunStatus): Omit<OneShotOutcome, 'durationMs'> => {
       if (status.status === 'completed') return { status: 'ok', text: scrub(cut(typeof status.output === 'string' ? status.output : '', MAX_TEXT_CHARS)) };
       if (status.status === 'failed') {
+        // `_finish("failed", error=...)` (api_server_runs.py:1197, :1213, :1223); a captured failed
+        // status also showed the message as `output`, so either is taken
         const error = (typeof status.error === 'string' && status.error) || (typeof status.output === 'string' && status.output) || 'The model run failed';
         return { status: 'error', error: scrub(cut(error, MAX_ERROR_CHARS)) };
       }

@@ -92,7 +92,6 @@ export function modelOptionsFor(level: EffortLevel): Record<string, unknown> {
 // - `sessions-efforts`: the effort given with one send, by run id, until that run ends. Written
 //   before the run manager takes the send, so it is on disk with it; never into a full table, and
 //   taken out again for a duplicate or a refused send.
-// - `sessions-retired`: resends refused after a reset (`retireUnanswered`), for RETIRED_HOLD_MS.
 
 /** A session's choices. */
 export interface SessionChoices {
@@ -197,35 +196,10 @@ export function parseSendEffort(value: unknown): { key: string; level: EffortLev
   return typeof v.key === 'string' && KEY_RE.test(v.key) && level ? { key: v.key, level } : null;
 }
 
-/** A resend that `retireUnanswered` took off its key: refused under that key until `until` (ms). */
-export interface RetiredSend {
-  key: string;
-  until: number;
-}
-
-/** A retired-send entry read back from the state file. */
-export function parseRetired(value: unknown): RetiredSend | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const v = value as Record<string, unknown>;
-  return typeof v.key === 'string' && KEY_RE.test(v.key) && typeof v.until === 'number' && Number.isFinite(v.until)
-    ? { key: v.key, until: v.until }
-    : null;
-}
-
-/**
- * How long a retired send stays refused: as long as Hermes keeps an Idempotency-Key and would
- * take a resend with it for the same run (gateway/platforms/api_server_run_idempotency.py:62-63,
- * 24 hours).
- */
-export const RETIRED_HOLD_MS = 24 * 60 * 60 * 1000;
-/** Retired sends kept; past it the oldest marker goes. One arises only from a POST with no answer, then a reset. */
-export const MAX_RETIRED = 2_000;
-
 interface Tables {
   choices: ExtensionTable<SessionChoices>;
   life: ExtensionTable<SessionLife>;
   efforts: ExtensionTable<{ key: string; level: EffortLevel }>;
-  retired: ExtensionTable<RetiredSend>;
 }
 
 const tableSets = new WeakMap<SidecarState, Tables>();
@@ -237,7 +211,6 @@ function tables(ctx: SidecarContext): Tables {
       choices: ctx.state.extension<SessionChoices>('sessions', { maxEntries: MAX_PREFS, parse: parseChoices }),
       life: ctx.state.extension<SessionLife>('sessions-life', { maxEntries: MAX_LIFE, parse: parseLife }),
       efforts: ctx.state.extension<{ key: string; level: EffortLevel }>('sessions-efforts', { maxEntries: MAX_SEND_EFFORTS, parse: parseSendEffort }),
-      retired: ctx.state.extension<RetiredSend>('sessions-retired', { maxEntries: MAX_RETIRED, parse: parseRetired }),
     };
     tableSets.set(ctx.state, found);
   }
@@ -646,118 +619,34 @@ function exclusive<T>(ctx: SidecarContext, key: string, work: () => Promise<T>):
 //
 // Made with the directory's `makeSession` (the id chosen here, left out of `listHermes` until it is
 // bound) and bound with its `bindMade` (one key per session; UNAVAILABLE when the session map would
-// not keep the mapping, and the caller then removes the session): core/sessionDirectory.ts.
+// not keep the mapping). One that no key will use (a refused create or reset) goes to its `discard`,
+// which keeps it out of the list until Hermes confirms it is removed: core/sessionDirectory.ts.
+
+type Made = Awaited<ReturnType<SidecarContext['directory']['makeSession']>>;
 
 /**
  * The key moved to a new conversation: a send of it whose POST got no answer stays with the
  * conversation it was posted to, which may hold it. Sent again under the key, it would go to the
  * new one (runManager.ts `send` and `post` post a resend to the key's session now), with the old
  * Idempotency-Key and another body. So its prompt is dropped and it moves to the key the old
- * conversation is listed under (`agent:<id>:direct:<old root>`, core/sessionDirectory.ts keyFor):
- * a resend under the moved key is then refused, typed and not retryable (runManager.ts `send`,
- * "idempotencyKey was already used for another session"; sessions.send says it in its own words).
- * Nerve marks such a refused message "Not sent" and the operator sends it again as a new message
- * (docs/hs-01.md, "Sends and lifecycle changes").
- *
- * The send map prunes settled sends (state/store.ts pruneSends), so the refusal is also kept apart
- * for RETIRED_HOLD_MS (`sessions-retired`), which sessions.send reads. A chat.send resend after the
- * record was pruned is the chat core's: it goes to the run manager as a new send, and Hermes, which
- * keeps the Idempotency-Key as long, refuses it (409 `idempotency_key_conflict`) when it holds the
- * first one, so the message never reaches two conversations.
+ * conversation is listed under (`agent:<id>:direct:<old root>`, core/sessionDirectory.ts keyFor).
+ * A resend under the moved key, by chat.send or sessions.send, is then refused by the run manager
+ * (runManager.ts `send`, resetSinceSent), also once the send map has pruned the send: the store
+ * remembers a pruned send's key with its session key for Hermes' idempotency window
+ * (state/store.ts retiredSend). Nerve marks such a refused message "Not sent" and the operator
+ * sends it again as a new message (docs/hs-01.md, "Sends and lifecycle changes").
  */
 function retireUnanswered(ctx: SidecarContext, key: string, oldRoot: string | null): void {
-  const { retired } = tables(ctx);
   for (const send of ctx.state.sendsForSession(key)) {
     if (!isUnanswered(send)) continue;
     const from = oldRoot ?? send.sessionId;
     ctx.state.putSend({ ...send, pendingText: null, ...(from ? { sessionKey: ctx.keys.directKeyFor(from) } : {}) });
-    retired.set(send.key, { key, until: Date.now() + RETIRED_HOLD_MS });
   }
 }
 
 /** A send whose POST got no answer: the run manager posts it again under its key (runManager.ts `send`). */
 function isUnanswered(send: SendRecord): boolean {
   return send.status === 'lost' && send.hermesRunId === null && send.pendingText !== null;
-}
-
-/** A send `retireUnanswered` moved off `key` to the conversation it was posted to. */
-function wasRetired(ctx: SidecarContext, idempotencyKey: string, key: string): boolean {
-  const { retired } = tables(ctx);
-  const marker = retired.get(idempotencyKey);
-  if (marker && marker.until <= Date.now()) retired.delete(idempotencyKey);
-  else if (marker?.key === key) return true;
-  const send = ctx.state.send(idempotencyKey);
-  return send !== null && send.sessionKey !== key && ctx.keys.isDirect(send.sessionKey)
-    && send.status === 'lost' && send.hermesRunId === null && send.pendingText === null;
-}
-
-type Made = Awaited<ReturnType<SidecarContext['directory']['makeSession']>>;
-
-/** When a failed removal of an unused session is tried again (ms after the one before). */
-export const DISCARD_RETRY_MS: readonly number[] = [1_000, 5_000, 30_000];
-
-const discards = new WeakMap<SidecarContext, Set<{ timer: ReturnType<typeof setTimeout>; made: Made }>>();
-
-/** Delete a session; true once Hermes no longer has it (a 404 says so too). */
-async function removed(ctx: SidecarContext, sessionId: string): Promise<boolean> {
-  try {
-    await ctx.hermes.sessions.delete(sessionId);
-    return true;
-  } catch (err) {
-    if (err instanceof HermesError && err.status === 404) return true;
-    ctx.log.warn('could not remove an unused Hermes session', { sessionId, error: err });
-    return false;
-  }
-}
-
-/**
- * Remove a Hermes session the sidecar made and will not use (a reset or create that was refused).
- * It stays out of the session list (it is still being made, core/sessionDirectory.ts listHermes)
- * until Hermes confirms it is gone; a failed removal is tried again (DISCARD_RETRY_MS), and after
- * the last try, or at shutdown, it is let go and shows as a conversation of its own.
- */
-async function discard(ctx: SidecarContext, made: Made): Promise<void> {
-  if (await removed(ctx, made.session.id)) {
-    made.done();
-    return;
-  }
-  let pending = discards.get(ctx);
-  if (!pending) {
-    pending = new Set();
-    discards.set(ctx, pending);
-  }
-  const set = pending;
-  const retry = (attempt: number): void => {
-    if (detached.has(ctx) || attempt >= DISCARD_RETRY_MS.length) {
-      ctx.log.warn('left an unused Hermes session in Hermes', { sessionId: made.session.id });
-      made.done();
-      return;
-    }
-    const slot = {
-      made,
-      timer: setTimeout(() => {
-        set.delete(slot);
-        void removed(ctx, made.session.id).then((gone) => {
-          if (gone) made.done();
-          else retry(attempt + 1);
-        });
-      }, DISCARD_RETRY_MS[attempt]),
-    };
-    slot.timer.unref();
-    set.add(slot);
-  };
-  retry(0);
-}
-
-/** At shutdown: stop the removals still to be tried, and let their sessions go. */
-function dropDiscards(ctx: SidecarContext): void {
-  const pending = discards.get(ctx);
-  if (!pending) return;
-  for (const slot of pending) {
-    clearTimeout(slot.timer);
-    slot.made.done();
-  }
-  pending.clear();
 }
 
 // ─── Reset ───────────────────────────────────────────────────────────────────
@@ -886,7 +775,7 @@ async function mainWithTitle(ctx: SidecarContext, title: string): Promise<{ entr
     return { entry: ctx.state.session(key)!, titled: true, session: made.session };
   } finally {
     if (bound) made.done();
-    else await discard(ctx, made);
+    else ctx.directory.discard(made.session.id, made.done);
   }
 }
 
@@ -986,7 +875,7 @@ const create: Handler = async (params, ctx) => {
       throw err;
     } finally {
       if (kept) made.done();
-      else await discard(ctx, made);
+      else ctx.directory.discard(made.session.id, made.done);
     }
     updateChoices(ctx, key, choose);
     ctx.directory.invalidate();
@@ -1215,7 +1104,7 @@ const reset: Handler = async (params, ctx) => {
         bound = true;
       } finally {
         if (bound) made.done();
-        else await discard(ctx, made);
+        else ctx.directory.discard(made.session.id, made.done);
       }
       ctx.directory.invalidate();
       const created = made.session;
@@ -1291,10 +1180,13 @@ function roomForEffort(ctx: SidecarContext): boolean {
   return efforts.size < MAX_SEND_EFFORTS;
 }
 
-/** Whether a send under this idempotency key starts a run rather than answering as a duplicate (runManager.ts `send`). */
+/**
+ * Whether a send under this idempotency key starts a run rather than answering as a duplicate or
+ * as a send pruned since (runManager.ts `send`).
+ */
 function startsRun(state: SidecarState, idempotencyKey: string): boolean {
   const existing = state.send(idempotencyKey);
-  return !existing || isUnanswered(existing);
+  return existing ? isUnanswered(existing) : state.retiredSend(idempotencyKey) === null;
 }
 
 const send: Handler = async (params, ctx, call) => {
@@ -1320,13 +1212,6 @@ const send: Handler = async (params, ctx, call) => {
       // Only the main conversation gets a Hermes session made on send (core/sessionDirectory.ts)
       const entry = await ctx.directory.resolve(key);
       if (!entry?.sessionId) throw notFound(key, entry);
-    }
-    // A resend of a message whose POST got no answer before the conversation was reset goes nowhere
-    if (wasRetired(ctx, idempotencyKey, key)) {
-      throw new MethodError(ErrorCodes.INVALID_REQUEST, 'this message was sent to the conversation before it was reset, and Hermes may hold it there; it was not sent again. Send it again as a new message.', {
-        retryable: false,
-        details: { reason: 'conversation-reset' },
-      });
     }
     // The effort goes into the state before the run manager takes the send: the manager writes the
     // state file (the same one) before it acknowledges a queued send or posts one (runManager.ts
@@ -1402,7 +1287,6 @@ export const group = defineGroup({
     });
     return () => {
       detached.add(ctx);
-      dropDiscards(ctx);
       off();
       ctx.runs.setRunOptions(() => null);
     };

@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { EFFORT_LEVELS, MAX_LIFE, MAX_PREFS, modelOptionsFor, parseChoices, parseLife, parseRetired, parseSendEffort, runOptionsFor, runOutcome, type RunEnd } from '../../src/methods/sessions.js';
+import { EFFORT_LEVELS, MAX_LIFE, MAX_PREFS, modelOptionsFor, parseChoices, parseLife, parseSendEffort, runOptionsFor, runOutcome, type RunEnd } from '../../src/methods/sessions.js';
 import type { SendRecord } from '../../src/state/store.js';
 import { autoTitles } from '../fake-hermes/sessions.js';
 import { startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
@@ -556,8 +556,6 @@ describe('pure parts', () => {
       created: true, fence: 7, label: 'Ops', outcome: { runId: 'r', at: 8, status: 'failed', endedAt: 9, error: 'e'.repeat(500) },
     });
     expect(parseLife({ created: true, outcome: { runId: 'r', at: 8, status: 'weird', endedAt: 9 } })).toEqual({ created: true });
-    expect(parseRetired({ key: 'agent:hermes:main', until: 5 })).toEqual({ key: 'agent:hermes:main', until: 5 });
-    expect(parseRetired({ key: 'agent:hermes:main' })).toBeNull();
     expect(parseSendEffort({ key: 'agent:hermes:main', level: 'max' })).toEqual({ key: 'agent:hermes:main', level: 'max' });
     expect(parseSendEffort({ key: 'x', level: 'max' })).toBeNull();
     // The conversations made here are tracked beyond what the session map holds (state/store.ts)

@@ -5,7 +5,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DISCARD_RETRY_MS, MAX_LIFE, MAX_PREFS } from '../../src/methods/sessions.js';
+import { DISCARD_RETRY_MS } from '../../src/core/sessionDirectory.js';
+import { MAX_LIFE, MAX_PREFS } from '../../src/methods/sessions.js';
 import { writeFileAtomic } from '../../src/state/atomic.js';
 import { sleep, startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
 
@@ -16,6 +17,8 @@ afterEach(async () => {
 
 const MAIN = 'agent:hermes:main';
 const child = () => `agent:hermes:subagent:${randomUUID()}`;
+/** The run manager's refusal of a message sent before its conversation was reset (runManager.ts resetSinceSent). */
+const RESET_SINCE_SENT = 'this message was first sent before this conversation was reset; send it again as a new message';
 
 type Row = Record<string, unknown> & { key: string };
 
@@ -134,13 +137,14 @@ describe('a send during a reset', () => {
     const posted = runBodies().length;
     // The same message again under the reset key: refused, typed and not retryable, nothing posted.
     // Nerve marks a refused send "Not sent" and the operator sends it again under a new key.
-    const viaChat = await c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'u-1' }).catch((err: unknown) => err);
-    expect(viaChat).toMatchObject({ code: 'INVALID_REQUEST', message: 'idempotencyKey was already used for another session' });
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'u-1' })).rejects.toMatchObject({
+      code: 'INVALID_REQUEST', message: RESET_SINCE_SENT,
+    });
     await expect(c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'u-1' })).rejects.toMatchObject({
-      code: 'INVALID_REQUEST', message: expect.stringMatching(/before it was reset, and Hermes may hold it there; it was not sent again/),
+      code: 'INVALID_REQUEST', message: RESET_SINCE_SENT,
     });
     const retryableOf = (frames: typeof c.frames) => frames.filter((f) => f.type === 'res' && f.ok === false).map((f) => (f.error as { retryable?: boolean } | undefined)?.retryable);
-    expect(retryableOf(c.frames).slice(-2)).toEqual([undefined, false]);
+    expect(retryableOf(c.frames).slice(-2)).toEqual([undefined, undefined]);
     expect(runBodies()).toHaveLength(posted);
     // It belongs to the conversation it was posted to, under that conversation's own key
     expect(h.sidecar.ctx.state.send('u-1')).toMatchObject({ sessionKey: `agent:hermes:direct:${old}`, sessionId: old, pendingText: null });
@@ -173,15 +177,18 @@ describe('a send during a reset', () => {
     await c.request('chat.send', { sessionKey: other, message: 'elsewhere', idempotencyKey: 'pr-u2' });
     await c.waitForRunEnd('pr-u2');
     expect(h.sidecar.ctx.state.send('pr-u1')).toBeNull();
-    // Still refused, in sessions.send's own words, and nothing is posted
+    // Still refused by both, from the pruned key the store remembers (state/store.ts retiredSend),
+    // and nothing is posted: the message never reaches the new conversation
     const posted = runBodies().length;
-    await expect(c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'pr-u1' })).rejects.toMatchObject({
-      code: 'INVALID_REQUEST', message: expect.stringMatching(/before it was reset/),
+    const efforts = h.sidecar.ctx.state.extension('sessions-efforts').size;
+    await expect(c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'pr-u1', thinking: 'high' })).rejects.toMatchObject({
+      code: 'INVALID_REQUEST', message: RESET_SINCE_SENT,
+    });
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'pr-u1' })).rejects.toMatchObject({
+      code: 'INVALID_REQUEST', message: RESET_SINCE_SENT,
     });
     expect(runBodies()).toHaveLength(posted);
-    // A chat.send resend is a new send to the run manager now; Hermes, which holds the first one
-    // under that Idempotency-Key, refuses it: the message never reaches the new conversation
-    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'pr-u1' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(h.sidecar.ctx.state.extension('sessions-efforts').size).toBe(efforts);
     expect([...h.fake.store.runs.values()].filter((r) => r.input === 'slow one').map((r) => r.sessionId)).not.toContain(fresh);
     // A new key is a new message, as ever
     expect(await c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'pr-u3' })).toMatchObject({ status: 'started' });
@@ -544,6 +551,9 @@ describe('sessions made and not used', () => {
     await expect(resetting).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     const made = [...h.fake.store.sessions.keys()].find((id) => !before.has(id))!;
     expect(made).toBeDefined();
+    // The first removal failed (the directory's discard tries again later)
+    await until(() => h.fake.requests.some((r) => r.method === 'DELETE' && r.path === `/api/sessions/${made}`), 'the first removal');
+    expect(h.fake.store.sessions.has(made)).toBe(true);
     h.sidecar.ctx.directory.invalidate();
     const listed = await c.request('sessions.list', { limit: 200 }) as { sessions: Row[] };
     expect(listed.sessions.some((r) => r.sessionId === made)).toBe(false);
@@ -623,7 +633,10 @@ describe('refusals that make nothing', () => {
     await c.request('sessions.create', { key: child() });
     await expect(c.request('sessions.create', { key: child(), label: 'No room' })).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/map is full/) });
     expect(sessionsMade()).toBe(2);
-    expect([...h.fake.store.sessions.values()].some((s) => s.title === 'No room')).toBe(false);
+    // Removed after the refusal went out (core/sessionDirectory.ts discard), and never listed meanwhile
+    const listed = await c.request('sessions.list', { limit: 200 }) as { sessions: Row[] };
+    expect(listed.sessions.some((r) => r.label === 'No room' || r.displayName === 'No room')).toBe(false);
+    await until(() => ![...h.fake.store.sessions.values()].some((s) => s.title === 'No room'), 'the removal');
   });
 });
 

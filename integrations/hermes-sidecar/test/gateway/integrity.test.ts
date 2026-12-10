@@ -57,6 +57,53 @@ describe('binding a send to its own prompt', () => {
   });
 });
 
+describe('the rows a send can bind', () => {
+  type Row = History['messages'][number] & { idempotencyKey?: string };
+  const marks = (read: History) => read.messages.map((m: Row) => [m.role, m.idempotencyKey ?? null, m.__openclaw.runId ?? null, m.__openclaw.runTerminal ?? false]);
+
+  it('are not capped by the sends of a main session Hermes deleted', async () => {
+    const c = await setup();
+    // Two turns in A: the second send's floor is above the first's
+    for (const word of ['one', 'two']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: word, idempotencyKey: `old-${word}` });
+      await c.waitForRunEnd(`old-${word}`);
+    }
+    h.fake.store.deleteSession(h.sidecar.ctx.state.session(MAIN)!.sessionId!);
+    // The send that makes main's new session has the floor of an empty session
+    h.fake.store.scripts.push([{ complete: 'three done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'three', idempotencyKey: 'new-three' });
+    await c.waitForRunEnd('new-three');
+    expect(textOf(c.streamEvents('new-three').find((e) => (e.payload as { state?: string }).state === 'final'))).toBe('three done');
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as History;
+    expect(marks(read)).toEqual([['user', 'new-three:user', 'new-three', false], ['assistant', null, 'new-three', true]]);
+  });
+
+  it('reach past the sends posted while a send whose POST got no answer waited to be sent again', async () => {
+    const c = await setup();
+    await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: 'warm-r' });
+    await c.waitForRunEnd('warm-r');
+    // A's POST is cut before Hermes reads it: no run, and the sidecar keeps A (with its floor) to send again
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'retry-a' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(h.sidecar.ctx.state.send('retry-a')).toMatchObject({ status: 'lost', hermesRunId: null });
+    // B and C go first, each with a floor above the last
+    for (const word of ['beta', 'gamma']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: word, idempotencyKey: `then-${word}` });
+      await c.waitForRunEnd(`then-${word}`);
+    }
+    h.fake.store.scripts.push([{ complete: 'alpha done' }]);
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'retry-a' })).toEqual({ runId: 'retry-a', status: 'started' });
+    await c.waitForRunEnd('retry-a');
+    expect(textOf(c.streamEvents('retry-a').find((e) => (e.payload as { state?: string }).state === 'final'))).toBe('alpha done');
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as History;
+    expect(marks(read).slice(-2)).toEqual([['user', 'retry-a:user', 'retry-a', false], ['assistant', null, 'retry-a', true]]);
+    expect(marks(read).filter(([role]) => role === 'user').map(([, key]) => key)).toEqual(['warm-r:user', 'then-beta:user', 'then-gamma:user', 'retry-a:user']);
+  });
+});
+
 describe('the idempotency key is reserved before anything waits', () => {
   it('answers a duplicate sent while the first is still creating its session with in_flight, and posts once', async () => {
     const c = await setup();

@@ -93,19 +93,16 @@ describe('diffSnapshots', () => {
     expect(diffSnapshots(before, after, { complete: true })).toContainEqual({ kind: 'deleted', key: 'agent:hermes:direct:old', rootId: 'old' });
   });
 
-  it('on an incomplete list, an edge it is given only raises the one the unpinned sessions shown set', () => {
+  it('on an incomplete list, a session gone from within the window is only missing (to be asked about), and the edge is the one given', () => {
     const before = snap([session('a', { last_active: 300 }), session('b', { last_active: 100 })]);
     const after = snap([session('a', { last_active: 300 })]);
-    // Without a boundary, the oldest session shown (300): b may only have aged out
+    // Without an edge, the oldest unpinned session shown (300): b may only have aged out
     expect(diffSnapshots(before, after, { complete: false })).toEqual([]);
-    // An edge below the oldest unpinned session shown does not lower it: Hermes' oldest row can be a
-    // pin it appended past its window, with any stamp (sessions.py:1436-1461)
-    expect(diffSnapshots(before, after, { complete: false, oldestActive: 50 })).toEqual([]);
-    // One above it raises it
-    const was = snap([session('a', { last_active: 300 }), session('b', { last_active: 200 }), session('c', { last_active: 120 })]);
-    const later = snap([session('a', { last_active: 300 }), session('c', { last_active: 120 })]);
-    expect(diffSnapshots(was, later, { complete: false })).toEqual([{ kind: 'deleted', key: 'agent:hermes:direct:b', rootId: 'b' }]);
-    expect(diffSnapshots(was, later, { complete: false, oldestActive: 250 })).toEqual([]);
+    // The read went through sessions as old as 50: b may be gone, which only Hermes can say
+    expect(diffSnapshots(before, after, { complete: false, oldestActive: 50 })).toEqual([{ kind: 'missing', key: 'agent:hermes:direct:b', rootId: 'b' }]);
+    expect(diffSnapshots(before, after, { complete: false, oldestActive: 150 })).toEqual([]);
+    // A complete list is its own proof
+    expect(diffSnapshots(before, after, { complete: true })).toEqual([{ kind: 'deleted', key: 'agent:hermes:direct:b', rootId: 'b' }]);
   });
 
   it('on an incomplete list, takes a stamp equal to the edge as inconclusive, and leaves pins out of the edge', () => {
@@ -114,6 +111,8 @@ describe('diffSnapshots', () => {
     const after = snap([session('a', { last_active: 300 }), session('c', { last_active: 200 }), session('p', { last_active: 10, pinned: true })]);
     expect(diffSnapshots(before, after, { complete: false })).toEqual([{ kind: 'created', key: 'agent:hermes:direct:p', rootId: 'p' }]);
     expect(diffSnapshots(before, after, { complete: false, oldestActive: 200 })).toEqual([{ kind: 'created', key: 'agent:hermes:direct:p', rootId: 'p' }]);
+    // A list holding a pin is not complete, whatever it says: Hermes' has_more counts only unpinned rows
+    expect(diffSnapshots(before, after, { complete: true, oldestActive: 200 })).toEqual([{ kind: 'created', key: 'agent:hermes:direct:p', rootId: 'p' }]);
   });
 
   it('takes an empty list for everything gone only when it is complete', () => {

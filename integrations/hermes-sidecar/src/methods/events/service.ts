@@ -43,6 +43,7 @@
  */
 import { bindingsFor, bindPrompts, digestText } from '../../core/bindings.js';
 import { isSessionGone } from '../../core/sessionDirectory.js';
+import { HermesError } from '../../hermes/http.js';
 import type { HermesMessagesPage, HermesRunEvent, HermesSession } from '../../hermes/types.js';
 import { TERMINAL_RUN_EVENTS } from '../../hermes/types.js';
 import { mapRow, textOf } from '../../mapping/transcript.js';
@@ -86,6 +87,8 @@ export interface EventsLimits {
   touchMs: number;
   /** How often a failed read for a run of the sidecar's is tried again. */
   runReadRetries: number;
+  /** Sessions missing from one list read that Hermes is asked about (the rest wait for the next). */
+  confirmsPerList: number;
   /** Text fields of a delivered row are cut to this many characters, as `chat.history` cuts them. */
   maxChars: number;
 }
@@ -104,6 +107,7 @@ export const DEFAULT_LIMITS: EventsLimits = {
   postingWaitMs: 100,
   touchMs: 30_000,
   runReadRetries: 3,
+  confirmsPerList: 4,
   maxChars: 8_000,
 };
 
@@ -810,14 +814,16 @@ export class SessionEvents {
     try {
       // The sessions `sessions.list` shows: hidden, archived and delegate children left out, and the
       // sessions the sidecar keeps out of the list (a group's throwaway sessions, one being made).
-      // `truncated`: Hermes holds more than were shown; `oldestActive`: the activity stamp of the
-      // oldest session the read went through, the sessions left out included
+      // `truncated`: Hermes holds more than were shown, or may; `oldestActive`: the activity stamp of
+      // the oldest unpinned session the read went through, the sessions left out included
       const { sessions: visible, truncated, oldestActive } = await this.ctx.directory.listHermesPage();
       if (generation !== this.listGeneration || this.closed) return;
       const previous = this.snapshot;
       const next = snapshotOf(visible, (session) => this.keyOf(session, previous, mappedAtStart));
       if (this.snapshot) {
-        const changes = diffSnapshots(this.snapshot, next, { complete: !truncated, oldestActive });
+        const found = diffSnapshots(this.snapshot, next, { complete: !truncated, oldestActive });
+        const changes = await this.confirmMissing(found, previous!, next);
+        if (generation !== this.listGeneration || this.closed) return;
         // Only a change a client hears of counts as one: an activity stamp alone keeps backing off
         changed = changes.some((c) => c.kind !== 'active');
         if (changes.length > 0) this.ctx.directory.invalidate();
@@ -834,6 +840,49 @@ export class SessionEvents {
         else this.stopList();
       }
     }
+  }
+
+  /**
+   * The changes with each `missing` session settled by asking Hermes for it (`GET /api/sessions/{id}`,
+   * api_server.py:2625). A missing session is not proof of anything: the list may be incomplete.
+   * - 404: deleted. Told as `deleted`, and recorded for the key as a read's 404 is.
+   * - archived or hidden: it left the list. Told as `deleted` (gone from the list), as before.
+   * - there: only skipped by the read. Kept in the next snapshot, so it is no news when it shows again.
+   * - no answer, or past `confirmsPerList`: undecided. Kept, and judged again on the next read.
+   */
+  private async confirmMissing(changes: ListChange[], before: ListSnapshot, next: ListSnapshot): Promise<ListChange[]> {
+    const out: ListChange[] = [];
+    let asked = 0;
+    for (const change of changes) {
+      if (change.kind !== 'missing') {
+        out.push(change);
+        continue;
+      }
+      const was = before.get(change.rootId);
+      if (!was) continue;
+      if (asked >= this.limits.confirmsPerList || this.closed) {
+        next.set(change.rootId, was);
+        continue;
+      }
+      asked += 1;
+      try {
+        const session = await this.ctx.hermes.sessions.get(was.id);
+        if (session.archived === true || session.hidden === true) out.push({ ...change, kind: 'deleted' });
+        else next.set(change.rootId, was);
+      } catch (err) {
+        if (!(err instanceof HermesError && err.status === 404)) {
+          next.set(change.rootId, was);
+          continue;
+        }
+        // Deleted in Hermes: recorded for the key as a read's 404 is (a key mapped elsewhere keeps that)
+        this.markGone(change.key, was.id, change.rootId);
+        if (this.ctx.directory.forget(change.key, was.id) || !this.ctx.state.session(change.key)) {
+          this.ctx.directory.rememberGone(change.key, was.id);
+        }
+        out.push({ ...change, kind: 'deleted' });
+      }
+    }
+    return out;
   }
 
   /**

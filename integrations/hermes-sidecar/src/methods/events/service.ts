@@ -8,8 +8,10 @@
  * WebSocket change feed needs a single-use ticket minted through the gateway's local control socket
  * (gateway/run_api.py:603-622), which the API key cannot get. So the sidecar polls, within bounds:
  *
- * - Nothing at all while no client is connected (`hub.readyCount` 0): no timer, no request.
- * - The session list, while clients are connected, every `listPollMs`, twice as long after each
+ * - Nothing at all while no connection is subscribed to a session: no timer, no request. Every
+ *   Nerve chat tab subscribes to the session it shows; Nerve's server keeps a connection of its own
+ *   open for its RPC calls (server/lib/gateway-rpc.ts) but never subscribes, so it costs nothing.
+ * - The session list, while some connection is subscribed, every `listPollMs`, twice as long after each
  *   read that found no change (up to 4x), and back to `listPollMs` after a change. Created,
  *   renamed and deleted sessions go to every client as `sessions.changed` with `reason`.
  * - The newest rows of a session only while some connection is subscribed to it, every `pollMs`,
@@ -153,10 +155,8 @@ export class SessionEvents {
 
   /** Start listening to the hub and the run manager; returns nothing, `close` undoes it. */
   start(): void {
-    this.offs.push(this.ctx.hub.onReady(() => this.startList()));
     this.offs.push(this.ctx.hub.onClose((conn) => this.dropConnection(conn)));
     this.offs.push(this.ctx.runs.onEvent((run, event, info) => this.onRunEvent(run.runId, run.sessionKey, event, info.replayed)));
-    if (this.ctx.hub.readyCount > 0) this.startList();
   }
 
   // ─── Queries (tests and diagnostics) ───────────────────────────────────────
@@ -216,6 +216,7 @@ export class SessionEvents {
       const oldest = keys.keys().next().value as string;
       this.unsubscribe(conn, oldest);
     }
+    this.startList();
     return { subscribed: true, key, agentId: this.ctx.agentId };
   }
 
@@ -234,7 +235,6 @@ export class SessionEvents {
 
   private dropConnection(conn: Connection): void {
     for (const key of [...this.keysOf(conn).keys()]) this.unsubscribe(conn, key);
-    if (this.ctx.hub.readyCount === 0) this.stopList();
   }
 
   private newWatch(key: string): Watch {
@@ -259,7 +259,10 @@ export class SessionEvents {
   private dropIfUnwatched(watch: Watch): void {
     if (watch.subscribers.size > 0 || watch.joining > 0) return;
     if (this.watches.get(watch.key) === watch) this.watches.delete(watch.key);
-    if (this.watches.size === 0) this.stopTicker();
+    if (this.watches.size === 0) {
+      this.stopTicker();
+      this.stopList();
+    }
   }
 
   // ─── Head reads ────────────────────────────────────────────────────────────
@@ -482,8 +485,14 @@ export class SessionEvents {
 
   // ─── The session list ──────────────────────────────────────────────────────
 
+  /** Whether some connection is subscribed: the only time anything is read. */
+  private get watching(): boolean {
+    for (const watch of this.watches.values()) if (watch.subscribers.size > 0) return true;
+    return false;
+  }
+
   private startList(): void {
-    if (this.closed || this.listTimer || this.listReading || this.ctx.hub.readyCount === 0) return;
+    if (this.closed || this.listTimer || this.listReading || !this.watching) return;
     // The first read is the start the next ones are compared with. Nerve lists sessions itself
     // when it connects, so it is not needed at once.
     this.scheduleList(Math.min(1_000, this.settings.listPollMs));
@@ -511,7 +520,7 @@ export class SessionEvents {
   }
 
   private async pollList(): Promise<void> {
-    if (this.closed || this.ctx.hub.readyCount === 0) {
+    if (this.closed || !this.watching) {
       this.stopList();
       return;
     }
@@ -538,7 +547,7 @@ export class SessionEvents {
       if (generation === this.listGeneration) {
         this.listReading = false;
         this.listInterval = nextInterval(this.listInterval, this.settings.listPollMs, this.settings.listPollMs * this.limits.listIdleFactor, changed);
-        if (this.ctx.hub.readyCount > 0) this.scheduleList(this.listInterval);
+        if (this.watching) this.scheduleList(this.listInterval);
         else this.stopList();
       }
     }

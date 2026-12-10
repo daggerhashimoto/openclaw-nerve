@@ -1,6 +1,6 @@
 /**
- * HS-07's polling, on fake timers against a stub Hermes: nothing is asked of Hermes while no client
- * is connected, intervals back off and come back, subscriptions are per connection, capped and
+ * HS-07's polling, on fake timers against a stub Hermes: nothing is asked of Hermes while no
+ * connection is subscribed, intervals back off and come back, subscriptions are per connection, capped and
  * dropped with it, and runs of the sidecar's are followed by their events.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -151,14 +151,22 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-describe('with no client connected', () => {
+describe('with no tab open', () => {
   it('asks Hermes nothing, however long it waits', async () => {
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(s.calls).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('stops asking once the last client goes, and starts again with the next', async () => {
+  it('asks nothing for a connection that never subscribes (Nerve\'s server keeps one open)', async () => {
+    connect(s.hub, ['operator.read', 'operator.write', 'operator.admin']);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(s.calls).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stops asking once the last subscriber goes, and starts again with the next', async () => {
+    const server = connect(s.hub);
     const a = connect(s.hub);
     await service.subscribe(a, MAIN);
     await vi.advanceTimersByTimeAsync(20_000);
@@ -171,24 +179,32 @@ describe('with no client connected', () => {
     expect(service.listPolling).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
 
-    connect(s.hub);
+    expect(s.hub.readyCount).toBe(1);
+    void server;
+
+    const b = connect(s.hub);
+    await service.subscribe(b, MAIN);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(s.calls.slice(before)).toEqual(['list']);
+    // The start read on subscribe, then the list and the next head read at the base interval
+    expect(s.calls.slice(before)[0]).toBe('messages s-main');
+    expect(s.calls.slice(before).filter((c) => c === 'list')).toEqual(['list']);
   });
 });
 
 describe('the session list', () => {
   it('backs off while nothing changes, to four times the base, and comes back after a change', async () => {
     const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
+    const lists = () => s.calls.filter((c) => c === 'list').length;
     s.sessions.push({ id: 'one', message_count: 1, last_active: 1 });
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(s.calls).toEqual(['list']);
+    expect(lists()).toBe(1);
     const intervals: number[] = [];
     for (let i = 0; i < 4; i++) {
       intervals.push(service.currentListInterval);
-      const n = s.calls.length;
+      const n = lists();
       await vi.advanceTimersByTimeAsync(service.currentListInterval);
-      expect(s.calls.length).toBe(n + 1);
+      expect(lists()).toBe(n + 1);
     }
     expect(intervals).toEqual([5_000, 10_000, 20_000, 20_000]);
     s.sessions.unshift({ id: 'two', message_count: 0, last_active: 2 });
@@ -199,6 +215,7 @@ describe('the session list', () => {
 
   it('tells every reading client of created, renamed and deleted sessions; not one without the read scope', async () => {
     const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
     const blind = connect(s.hub, ['operator.approvals']);
     s.sessions.push({ id: 'x', title: 'X', message_count: 1, last_active: 5 }, { id: 'y', message_count: 1, last_active: 4 });
     await vi.advanceTimersByTimeAsync(1_000);
@@ -214,6 +231,7 @@ describe('the session list', () => {
 
   it('says nothing for the first read, which is only the start', async () => {
     const a = connect(s.hub);
+    await service.subscribe(a, MAIN);
     s.sessions.push({ id: 'x', message_count: 1, last_active: 5 });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(a.sent).toEqual([]);

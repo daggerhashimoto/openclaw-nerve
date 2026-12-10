@@ -230,6 +230,7 @@ describe('the session tree', () => {
   it('hears of created, renamed and deleted sessions, a cron run\'s among them; sessions.list shows the same', async () => {
     await start();
     const c = await h.client();
+    await c.request('sessions.messages.subscribe', { key: MAIN });
     await sleep(1_200);
     const keys = async () => ((await c.request('sessions.list', {})) as { sessions: Array<{ key: string; displayName: string }> }).sessions;
 
@@ -253,8 +254,13 @@ describe('the session tree', () => {
 });
 
 describe('cost', () => {
-  it('asks Hermes nothing while no client is connected', async () => {
+  it('asks Hermes nothing while no connection is subscribed, a connection that never subscribes included', async () => {
     await start({}, { seed: seedCli });
+    // Nerve's server keeps a connection of its own open and never subscribes
+    const server = await h.client({ scopes: ['operator.read', 'operator.write', 'operator.admin'] });
+    const quiet = h.fake.requests.length;
+    await sleep(1_500);
+    expect(h.fake.requests.length).toBe(quiet);
     const c = await h.client();
     await c.request('sessions.messages.subscribe', { key: CLI_KEY });
     await sleep(1_300);
@@ -264,9 +270,11 @@ describe('cost', () => {
     const service = sessionEventsOf(h.sidecar.ctx)!;
     expect(service.watched()).toEqual([]);
     expect(service.listPolling).toBe(false);
+    expect(h.sidecar.ctx.hub.readyCount).toBe(1);
     const before = h.fake.requests.length;
     await sleep(2_500);
     expect(h.fake.requests.length).toBe(before);
+    void server;
   });
 });
 

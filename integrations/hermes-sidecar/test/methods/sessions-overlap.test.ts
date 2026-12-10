@@ -221,6 +221,29 @@ describe('a send during a reset', () => {
     expect(runBodies().filter((b) => b.session_id === fresh)).toEqual([]);
   });
 
+  it('a pruned message that got no answer, sent again with its own effort, runs with that effort', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '300' }, sidecar: { stateLimits: { maxSends: 1 } } });
+    const c = await h.client();
+    const key = child();
+    const other = child();
+    await c.request('sessions.create', { key });
+    await c.request('sessions.create', { key: other });
+    // The first POST is cut before Hermes reads it, so the resend is sent again (runManager.ts `send`)
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('sessions.send', { key, message: 'task', thinking: 'high', idempotencyKey: 'pe-1' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(h.sidecar.ctx.state.send('pe-1')).toMatchObject({ status: 'lost', hermesRunId: null });
+    await c.request('chat.send', { sessionKey: other, message: 'elsewhere', idempotencyKey: 'pe-2' });
+    await c.waitForRunEnd('pe-2');
+    expect(h.sidecar.ctx.state.send('pe-1')).toBeNull();
+    expect(await c.request('sessions.send', { key, message: 'task', thinking: 'high', idempotencyKey: 'pe-1' })).toMatchObject({ runId: 'pe-1', status: 'started' });
+    await c.waitForRunEnd('pe-1');
+    expect(runBodies().at(-1)).toMatchObject({ input: 'task', model_options: { reasoning: { effort: 'high' } } });
+    expect((await rowOf(c, key))?.thinkingLevel).toBe('high');
+  });
+
   it('a reset that would be done after the client stopped waiting is refused and changes nothing', async () => {
     h = await startHarness();
     const c = await h.client();

@@ -1251,11 +1251,14 @@ function roomForEffort(ctx: SidecarContext): boolean {
 
 /**
  * Whether a send under this idempotency key starts a run rather than answering as a duplicate or
- * as a send pruned since (runManager.ts `send`).
+ * as a settled send pruned since; a pruned one whose POST got no answer is sent again
+ * (runManager.ts `send`).
  */
 function startsRun(state: SidecarState, idempotencyKey: string): boolean {
   const existing = state.send(idempotencyKey);
-  return existing ? isUnanswered(existing) : state.retiredSend(idempotencyKey) === null;
+  if (existing) return isUnanswered(existing);
+  const retired = state.retiredSend(idempotencyKey);
+  return retired === null || retired.unanswered === true;
 }
 
 const send: Handler = async (params, ctx, call) => {

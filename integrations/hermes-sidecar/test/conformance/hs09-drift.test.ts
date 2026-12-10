@@ -22,7 +22,7 @@ import { EVENTS, METHODS, TOOLS } from '../../src/manifest.js';
 import { makeTempDir, removeDir, startHarness } from '../helpers/harness.js';
 import { readFrameLog, type LoggedFrame } from '../helpers/schema.js';
 import { readNerveSources, scanNerve, type ScanResult, type Source } from './hs09-drift-scan.js';
-import { describeDiff, diffMatters, diffProtocol, readVendored, type ProtocolSchema } from './hs09-protocol-diff.js';
+import { describeDiff, diffMatters, diffProtocol, readVendored, releaseProblems, SUBSET_FILE, vendoredReleases, type ProtocolSchema } from './hs09-protocol-diff.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const vendored = readVendored();
@@ -42,6 +42,9 @@ const NOT_GATEWAY_EVENTS: Record<string, string> = {
   rename: 'a file watcher event (node:fs watch), not the gateway',
 };
 
+/** Whether an event name is one of the declared exceptions (own keys only: `constructor` is not one). */
+const notGatewayEvent = (name: string) => Object.hasOwn(NOT_GATEWAY_EVENTS, name);
+
 /** Call sites whose method or tool the scan cannot read, each with why it is fine. Empty today. */
 const UNRESOLVED_OK: Array<{ file: string; via: string; why: string }> = [];
 
@@ -59,9 +62,9 @@ describe('what Nerve\'s code asks of the gateway', () => {
 
   it('finds the functions that send a request, rather than relying on a list of names', () => {
     // useWebSocket's rpc builds the frame in the browser, gatewayRpcCall on the server
-    expect(scan.methodHelpers.get('rpc')).toBe(0);
-    expect(scan.methodHelpers.get('gatewayRpcCall')).toBe(0);
-    expect(scan.toolHelpers.get('invokeGatewayTool')).toBe(0);
+    expect(scan.methodHelpers.get('rpc')).toEqual([0]);
+    expect(scan.methodHelpers.get('gatewayRpcCall')).toEqual([0]);
+    expect(scan.toolHelpers.get('invokeGatewayTool')).toEqual([0]);
   });
 
   it('calls only methods the manifest lists', () => {
@@ -91,7 +94,7 @@ describe('what Nerve\'s code asks of the gateway', () => {
   });
 
   it('listens only for events the manifest lists, or that are not the gateway\'s', () => {
-    const unknown = [...scan.events.keys()].filter((name) => !manifestEvents.has(name) && !(name in NOT_GATEWAY_EVENTS)).sort();
+    const unknown = [...scan.events.keys()].filter((name) => !manifestEvents.has(name) && !notGatewayEvent(name)).sort();
     expect(unknown.map((name) => `${name} (${where(scan.events.get(name))})`)).toEqual([]);
     // The allow-list holds no name Nerve stopped using, and no gateway event
     for (const name of Object.keys(NOT_GATEWAY_EVENTS)) {
@@ -117,9 +120,11 @@ describe('what Nerve\'s code asks of the gateway', () => {
 });
 
 describe('planted drift in Nerve\'s code', () => {
+  /** The published methods the plants name: their own list, so a new release cannot change what they expect. */
+  const PLANT_PUBLISHED = new Set(['doctor.memory.status', 'gateway.restart.request', 'tools.invoke', 'health', 'status', 'skills.status']);
   const plant = (files: Record<string, string>): ScanResult => scanNerve(
     Object.entries(files).map(([file, text]): Source => ({ file, text })),
-    { publishedMethods: published },
+    { publishedMethods: PLANT_PUBLISHED },
   );
   // Nerve's two senders, as they build their frames
   const senders = {
@@ -145,9 +150,55 @@ describe('planted drift in Nerve\'s code', () => {
       'server/lib/skills.ts': 'export async function askGateway(name: string, params = {}) { return gatewayRpcCall(name, params); }\nexport const loadSkills = (what: string) => askGateway(what);',
       'server/routes/skills.ts': 'import { loadSkills } from \'../lib/skills.js\'; export const route = () => loadSkills(\'skills.status\');',
     });
-    expect(scan.methodHelpers.get('askGateway')).toBe(0);
-    expect(scan.methodHelpers.get('loadSkills')).toBe(0);
+    expect(scan.methodHelpers.get('askGateway')).toEqual([0]);
+    expect(scan.methodHelpers.get('loadSkills')).toEqual([0]);
     expect([...scan.methods.keys()]).toEqual(['skills.status']);
+  });
+
+  it('a chain of wrappers of any depth, each found from the one inside it', () => {
+    const chain = Array.from({ length: 14 }, (_, i) => `function w${i + 1}(m: string) { return ${i === 0 ? 'gatewayRpcCall' : `w${i}`}(m, {}); }`).join('\n');
+    const scan = plant({ ...senders, 'server/lib/chain.ts': `${chain}\nexport const x = w14('logs.tail');` });
+    expect(scan.methodHelpers.get('w14')).toEqual([0]);
+    expect([...scan.methods.keys()]).toEqual(['logs.tail']);
+    expect(scan.unresolvedMethods).toEqual([]);
+  });
+
+  it('every argument a wrapper forwards, not only the first', () => {
+    const scan = plant({
+      ...senders,
+      'server/lib/both.ts': 'async function both(a: string, b: string) { await invokeGatewayTool(a, {}); await invokeGatewayTool(b, {}); }\nexport const x = both(\'session_status\', \'cron_status\');',
+    });
+    expect(scan.toolHelpers.get('both')).toEqual([0, 1]);
+    expect([...scan.tools.keys()].sort()).toEqual(['cron_status', 'session_status']);
+  });
+
+  it('a name read through its own binding: imported, shadowed, or destructured', () => {
+    const scan = plant({
+      ...senders,
+      'src/lib/names.ts': 'export const ROUTE = \'node.list\'; export const route = \'chat.history\';',
+      // Imported under another name: the exporting module's constant
+      'src/a.ts': 'import { ROUTE as R } from \'@/lib/names\'; export function a() { const { rpc } = useGateway(); return rpc(R, {}); }',
+      // Same name as an unrelated constant elsewhere, but destructured here: cannot be read
+      'src/b.ts': 'export function b(options: { route: string }) { const { route } = options; const { rpc } = useGateway(); return rpc(route, {}); }',
+      // A local constant that shadows the imported one
+      'src/c.ts': 'import { route } from \'./lib/names.js\'; export function c() { const route2 = route; { const route = \'logs.tail\'; const { rpc } = useGateway(); return rpc(route, { route2 }); } }',
+      // A `let` cannot be read either
+      'src/d.ts': 'let method = \'wizard.start\'; export function d() { method = \'x\'; const { rpc } = useGateway(); return rpc(method, {}); }',
+    });
+    expect([...scan.methods.keys()].sort()).toEqual(['logs.tail', 'node.list']);
+    expect(scan.unresolvedMethods.map((site) => `${site.file} ${site.arg}`).sort()).toEqual(['src/b.ts route', 'src/d.ts method']);
+  });
+
+  it('a published method without a dot, named in a check of the advertised list', () => {
+    const scan = plant({
+      'src/x.tsx': 'export function X() { return useGatewayLacks(\'health\'); }',
+      'server/y.ts': 'export function y(advertisedMethods: Set<string>) { return advertisedMethods.has(\'status\') || gatewayKnownToLack(\'skills.status\'); }',
+      // The same words elsewhere are no check
+      'src/z.ts': 'export const label = \'health\'; export const s = new Set([\'status\']).has(\'status\');',
+    });
+    expect([...scan.methodLiterals.keys()].sort()).toEqual(['health', 'skills.status', 'status']);
+    expect(scan.methodLiterals.get('health')!.map((site) => site.file)).toEqual(['src/x.tsx']);
+    expect(scan.methodLiterals.get('status')!.map((site) => site.file)).toEqual(['server/y.ts']);
   });
 
   it('an alias of the client\'s rpc, through a ref, under another name', () => {
@@ -196,6 +247,12 @@ describe('planted drift in Nerve\'s code', () => {
     expect([...scan.methodLiterals.keys()].sort()).toEqual(['gateway.restart.request', 'tools.invoke']);
   });
 
+  it('an event name only the prototype has is no declared exception', () => {
+    expect(notGatewayEvent('constructor')).toBe(false);
+    expect(notGatewayEvent('toString')).toBe(false);
+    expect(notGatewayEvent('ping')).toBe(true);
+  });
+
   it('a call of a non-gateway function that happens to be named `call` is not taken for one', () => {
     const scan = plant({ ...senders, 'src/features/calls/api.ts': 'async function call<T>(method: \'GET\' | \'POST\', path: string): Promise<T> { return fetch(path, { method }) as never; }\nexport const list = () => call(\'GET\', \'\');' });
     expect(scan.methods.size).toBe(0);
@@ -206,9 +263,20 @@ describe('planted drift in Nerve\'s code', () => {
 // ─── The OpenClaw side ────────────────────────────────────────────────────────
 
 describe('the published protocol', () => {
-  it('is the release the vendored files came from, and they agree with each other', () => {
-    expect(vendored.names.version).toBe('2026.12.2');
+  it('is one release in every vendored file, and they agree with each other', () => {
+    // Regenerating them all from a new release passes; a file left behind is named
+    const releases = vendoredReleases(vendored);
+    const first = releases[0].release;
+    expect(first).not.toBeNull();
+    expect(releases.filter((entry) => entry.release !== first)).toEqual([]);
     for (const [name, entry] of Object.entries(vendored.subset.methods)) expect(vendored.names.methods[name], name).toBe(entry.scope ?? null);
+  });
+
+  it('names a vendored file left on another release', () => {
+    const behind = structuredClone(vendored);
+    behind.cards[3].schema['x-provenance'] = String(behind.cards[3].schema['x-provenance']).replace(/gateway-protocol \S+?([,\s])/, 'gateway-protocol 2026.11.0$1');
+    const releases = vendoredReleases(behind);
+    expect(releases.filter((entry) => entry.release !== releases[0].release)).toEqual([{ file: behind.cards[3].file, release: '2026.11.0' }]);
   });
 
   it.runIf(Boolean(process.env.HERMES_SIDECAR_PROTOCOL_SCHEMA))('has not changed what the sidecar relies on (HERMES_SIDECAR_PROTOCOL_SCHEMA)', async () => {
@@ -265,7 +333,7 @@ describe('planted drift in a protocol release', () => {
   /** What is vendored, as one release: the subset, every card's definitions, every method name. */
   const whole = (): ProtocolSchema => {
     const copy = structuredClone(vendored.subset) as ProtocolSchema;
-    copy.definitions = { ...Object.fromEntries(vendored.cards.flatMap((file) => Object.entries(structuredClone(file.definitions ?? {})))), ...copy.definitions };
+    copy.definitions = { ...Object.fromEntries(vendored.cards.flatMap(({ schema }) => Object.entries(structuredClone(schema.definitions ?? {})))), ...copy.definitions };
     copy.methods = Object.fromEntries(Object.entries(vendored.names.methods).map(([name, scope]) => [name, scope === null ? {} : { scope }]));
     return copy;
   };
@@ -313,11 +381,55 @@ describe('planted drift in a protocol release', () => {
   });
 
   it('a definition of another card\'s payloads changed', () => {
-    const card = vendored.cards.find((file) => 'CronJob' in (file.definitions ?? {}));
+    const card = vendored.cards.find(({ schema }) => 'CronJob' in (schema.definitions ?? {}));
     expect(card).toBeDefined();
     const planted = release((s) => {
       s.definitions.CronJob = { type: 'object', required: ['id', 'region'], properties: { id: { type: 'string' }, region: { type: 'string' } } };
     });
     expect(diffProtocol(vendored, planted).changedDefinitions).toEqual(['CronJob']);
   });
+
+  it('one vendored copy of a shared definition that differs, though another matches the release', () => {
+    // HelloOk is vendored in the core subset and in card files: the subset's copy is the one frames are checked with
+    const files = [SUBSET_FILE, ...vendored.cards.filter(({ schema }) => 'HelloOk' in (schema.definitions ?? {})).map(({ file }) => file)];
+    expect(files.length).toBeGreaterThan(1);
+    const stale = structuredClone(vendored);
+    (stale.subset.definitions.HelloOk as { required: string[] }).required.push('region');
+    const diff = diffProtocol(stale, whole());
+    expect(diff.changedDefinitions).toEqual(['HelloOk']);
+    expect(diff.changedCopies).toEqual([`${SUBSET_FILE}: HelloOk`]);
+    expect(describeDiff(diff)).toContain(`definition changed: HelloOk (in ${SUBSET_FILE})`);
+  });
+
+  it('the frame union with a branch taken out, the named definitions all unchanged', () => {
+    const planted = release((s) => {
+      s.oneOf = (s.oneOf as Array<{ $ref?: string }>).filter((branch) => branch.$ref !== '#/definitions/EventFrame');
+    });
+    expect((planted.oneOf as unknown[]).length).toBe((vendored.subset.oneOf as unknown[]).length - 1);
+    const diff = diffProtocol(vendored, planted);
+    expect(diff.changedDefinitions).toEqual([]);
+    expect(diff.rootChanged).toBe(true);
+    expect(diffMatters(diff)).toBe(true);
+    expect(describeDiff(diff)[0]).toMatch(/^frame union changed/);
+  });
+
+  it('a file that is not a release\'s schema is refused before it is compared or written', () => {
+    expect(releaseProblems(whole())).toEqual([]);
+    expect(releaseProblems({})).toEqual(['no `methods` map', 'no `definitions` map', 'no root frame union (`oneOf`)']);
+    expect(releaseProblems([])).toEqual(['not a JSON object']);
+    expect(releaseProblems({ ...whole(), methods: { 'chat.send': 'operator.write' } })).toEqual(['a `methods` entry is not an object']);
+  });
+
+  it('leaves the names file as it was when told to write it from a file that is not a release', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const { readFileSync, writeFileSync } = await import('node:fs');
+    const file = path.join(dir, 'empty.schema.json');
+    writeFileSync(file, '{}');
+    const namesFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/protocol/hs-09.method-names.json');
+    const before = readFileSync(namesFile, 'utf8');
+    const run = spawnSync(process.execPath, ['--import', 'tsx', path.join(path.dirname(fileURLToPath(import.meta.url)), 'hs09-protocol-release.ts'), file, '--write-names'], { encoding: 'utf8', cwd: REPO });
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('not a usable protocol.schema.json');
+    expect(readFileSync(namesFile, 'utf8')).toBe(before);
+  }, 30_000);
 });

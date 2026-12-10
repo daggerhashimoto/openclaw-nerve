@@ -17,6 +17,7 @@
  * `_resolve_live_session_id`). The map keeps the root and the latest id seen; `noteSessionId`
  * records a rotation.
  */
+import { randomBytes } from 'node:crypto';
 import { HermesError } from '../hermes/http.js';
 import type { HermesClient } from '../hermes/client.js';
 import type { HermesSession } from '../hermes/types.js';
@@ -60,6 +61,11 @@ export interface SessionKeyRule {
   sessionIdFor(key: string): string | null;
 }
 
+/** An id in Hermes' own form for the sessions it names itself (api_server.py:2585). */
+export function newHermesSessionId(): string {
+  return `api_${Math.floor(Date.now() / 1000)}_${randomBytes(4).toString('hex')}`;
+}
+
 /** What `chat.history` reports as the session of a conversation Hermes deleted. */
 export function deletedSessionId(hermesSessionId: string): string {
   return `hermes-deleted:${hermesSessionId}`;
@@ -73,6 +79,9 @@ export class SessionDirectory {
   /** Bumped by `invalidate`: a list read that began before it is not cached. */
   private listGeneration = 0;
   private readonly rules: SessionKeyRule[] = [];
+  private readonly exclusions: Array<(hermesId: string) => boolean> = [];
+  /** Ids of Hermes sessions being made here now (`makeSession`), not bound to their key yet. */
+  private readonly making = new Set<string>();
 
   constructor(deps: DirectoryDeps) {
     this.deps = deps;
@@ -80,6 +89,32 @@ export class SessionDirectory {
 
   get keys(): SessionKeys {
     return this.deps.keys;
+  }
+
+  /**
+   * Leave the Hermes sessions `exclude` says yes to (by id or lineage root id) out of `listHermes`,
+   * so they never reach the session list: a group's own throwaway sessions. Returns its removal. The
+   * server adds each enabled group's `excludeSession`.
+   */
+  excludeSessions(exclude: (hermesId: string) => boolean): () => void {
+    this.exclusions.push(exclude);
+    this.invalidate();
+    return () => {
+      const at = this.exclusions.indexOf(exclude);
+      if (at >= 0) this.exclusions.splice(at, 1);
+      this.invalidate();
+    };
+  }
+
+  private excluded(session: HermesSession): boolean {
+    for (const exclude of this.exclusions) {
+      try {
+        if (exclude(session.id) || (session._lineage_root_id && exclude(session._lineage_root_id))) return true;
+      } catch (err) {
+        this.deps.log.warn('a session exclusion failed; the session is listed', { error: err });
+      }
+    }
+    return false;
   }
 
   /** Add a naming rule (see SessionKeyRule); returns its removal. */
@@ -187,34 +222,93 @@ export class SessionDirectory {
       if (!this.deps.keys.isMain(key)) {
         throw new MethodError(ErrorCodes.NOT_FOUND, entry?.goneSessionId ? 'this Hermes session was deleted' : 'this conversation has no Hermes session');
       }
-      const created = await this.deps.hermes.sessions.create({});
-      // Mapped to a session while this one was made (a card reset the conversation, say): send
-      // there, and remove the empty session made here so it does not show up as a conversation
-      const since = this.deps.state.session(key);
-      if (since?.sessionId) {
-        void this.deps.hermes.sessions.delete(created.id).catch((err: unknown) => {
-          this.deps.log.warn('could not remove an unused Hermes session', { sessionId: created.id, error: err });
-        });
-        return since as BoundSession;
+      const { session: created, done } = await this.makeSession();
+      try {
+        // Mapped to a session while this one was made (a card reset the conversation, say): send
+        // there, and remove the empty session made here so it does not show up as a conversation
+        const since = this.deps.state.session(key);
+        if (since?.sessionId) {
+          this.removeUnused(created.id);
+          return since as BoundSession;
+        }
+        const bound = this.bindMade(key, created, { lastBoundRowId: entry?.lastBoundRowId ?? 0 });
+        this.deps.log.info('created Hermes session', { key, sessionId: created.id });
+        return bound;
+      } catch (err) {
+        this.removeUnused(created.id);
+        throw err;
+      } finally {
+        done();
       }
-      const bound: BoundSession = {
-        key,
-        sessionId: created.id,
-        lineageRootId: created._lineage_root_id ?? created.id,
-        hermesSessionKey: null,
-        createdBySidecar: true,
-        lastBoundRowId: entry?.lastBoundRowId ?? 0,
-        updatedAt: Date.now(),
-        goneSessionId: null,
-      };
-      this.deps.state.putSession(bound);
-      this.invalidate();
-      this.deps.log.info('created Hermes session', { key, sessionId: created.id });
-      return bound;
     })();
     this.creating.set(key, work);
     void work.finally(() => this.creating.delete(key)).catch(() => {});
     return work;
+  }
+
+  /**
+   * Make a Hermes session with an id chosen here (`newHermesSessionId`), retried once with another
+   * id when Hermes has that one already. From before the POST until `done()` the id is left out of
+   * `listHermes`, so a listing while it is being made cannot give it a key of its own: bind it with
+   * `bindMade`, then call `done`. For every session the sidecar makes for a conversation (a send to
+   * main, sessions.create, a reset).
+   */
+  async makeSession(options: { title?: string | null } = {}): Promise<{ session: HermesSession; done: () => void }> {
+    for (let attempt = 0; ; attempt++) {
+      const id = newHermesSessionId();
+      this.making.add(id);
+      try {
+        const session = await this.deps.hermes.sessions.create({ id, ...(options.title ? { title: options.title } : {}) });
+        return { session, done: () => this.making.delete(id) };
+      } catch (err) {
+        this.making.delete(id);
+        const taken = err instanceof HermesError && err.status === 409 && (err.code === 'session_exists' || err.code === 'session_deleted');
+        if (!taken || attempt > 0) throw err;
+      }
+    }
+  }
+
+  /**
+   * Bind `key` to a Hermes session made here (`makeSession`). A key that something else gave the
+   * session while it was being made (an untouched direct mapping: not made here, no send under it)
+   * is taken back first, so the session has one key; one that has been used meanwhile keeps it, and
+   * this throws UNAVAILABLE (retryable). Also UNAVAILABLE when the session map would not keep the
+   * mapping. The caller removes the session when this throws.
+   */
+  bindMade(key: string, session: HermesSession, init: { lastBoundRowId?: number } = {}): BoundSession {
+    const { state } = this.deps;
+    for (const id of new Set([session.id, session._lineage_root_id ?? session.id])) {
+      const holder = state.sessionByHermesId(id);
+      if (!holder || holder.key === key) continue;
+      const untouched = !holder.createdBySidecar && state.sendsForSession(holder.key).length === 0;
+      if (!untouched) {
+        throw new MethodError(ErrorCodes.UNAVAILABLE, 'the new Hermes session was taken up under another key; try again', { retryable: true });
+      }
+      state.deleteSession(holder.key);
+    }
+    const bound: BoundSession = {
+      key,
+      sessionId: session.id,
+      lineageRootId: session._lineage_root_id ?? session.id,
+      hermesSessionKey: null,
+      createdBySidecar: true,
+      lastBoundRowId: init.lastBoundRowId ?? 0,
+      goneSessionId: null,
+      updatedAt: Date.now(),
+    };
+    state.putSession(bound);
+    if (state.session(key)?.sessionId !== session.id) {
+      throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar\'s session map is full; remove sessions you no longer need', { retryable: true });
+    }
+    this.invalidate();
+    return bound;
+  }
+
+  /** Delete a session made here that no key took. */
+  private removeUnused(sessionId: string): void {
+    void this.deps.hermes.sessions.delete(sessionId).catch((err: unknown) => {
+      this.deps.log.warn('could not remove an unused Hermes session', { sessionId, error: err });
+    });
   }
 
   private adopt(key: string, session: HermesSession): SessionMapEntry {
@@ -297,13 +391,15 @@ export class SessionDirectory {
 
   /** Hermes' sessions, newest activity first (cached for a moment). */
   async listHermes(): Promise<HermesSession[]> {
+    // A session being made here is listed once it is bound to its key, never before under another
+    const unmade = (sessions: HermesSession[]) => (this.making.size === 0 ? sessions : sessions.filter((s) => !this.making.has(s.id)));
     const ttl = this.deps.listTtlMs ?? 1_500;
-    if (this.listCache && Date.now() - this.listCache.at < ttl) return this.listCache.sessions;
+    if (this.listCache && Date.now() - this.listCache.at < ttl) return unmade(this.listCache.sessions);
     const generation = this.listGeneration;
-    if (this.listing && this.listing.generation === generation) return this.listing.promise;
+    if (this.listing && this.listing.generation === generation) return unmade(await this.listing.promise);
     const promise = (async () => {
       const { sessions } = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
-      const visible = sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child);
+      const visible = sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child && !this.excluded(s));
       // A list read that began before a change is not kept: the next read asks again
       if (generation === this.listGeneration) this.listCache = { at: Date.now(), sessions: visible };
       return visible;
@@ -313,7 +409,7 @@ export class SessionDirectory {
     void promise.finally(() => {
       if (this.listing === listing) this.listing = null;
     }).catch(() => {});
-    return promise;
+    return unmade(await promise);
   }
 
   /** Forget the cached list (a session was created or changed). */

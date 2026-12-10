@@ -4,7 +4,8 @@
  * Event frames are numbered per connection from 1, after hello-ok, the way an OpenClaw gateway
  * numbers them (Nerve's ChatContext treats a gap in `seq` as lost frames and reads history again).
  * A client that stops reading is not buffered for without bound: once more than
- * `maxBufferedBytes` would be queued on its socket, the connection is closed (1013), and Nerve
+ * `maxBufferedBytes` would be queued on its socket, the connection is closed (1013) and its socket
+ * cut at once (a peer that does not read never answers a close), and Nerve
  * reconnects and reads history.
  */
 import type { WebSocket } from 'ws';
@@ -87,7 +88,10 @@ export class Connection {
       return false;
     }
     if (this.ws.bufferedAmount + Buffer.byteLength(data) > this.options.maxBufferedBytes) {
+      // A peer that does not read never answers the close handshake either: cut the socket, so its
+      // hub slot frees now rather than when the handshake times out
       this.close(1013, 'backlog exceeded');
+      this.ws.terminate();
       return false;
     }
     this.options.frameLog?.write('out', this.id, frame);

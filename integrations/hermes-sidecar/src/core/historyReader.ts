@@ -3,9 +3,11 @@
  * and the byte budget, walking back through as many Hermes pages as that takes (bounded), with
  * the cursor to the page before them. See mapping/paging.ts for the cursor.
  *
- * A cursor that no longer fits the conversation (another session id, a row it names is gone, or
- * Hermes refuses its cursor) gets a fresh tail with `windowReset`, which Nerve takes as "the
- * conversation changed under a cursor read" (src/types.ts ChatHistoryResponse).
+ * Every cursor names the oldest row it handed out (`before`), with the Hermes page that holds it, so
+ * the read that follows it can check that row is still there. A cursor that no longer fits the
+ * conversation (another session id, a row it names is gone, or Hermes refuses its cursor) gets a
+ * fresh tail with `windowReset`, which Nerve takes as "the conversation changed under a cursor
+ * read" (src/types.ts ChatHistoryResponse).
  */
 import { HermesError } from '../hermes/http.js';
 import { HERMES_PAGE_MAX, type SessionsApi } from '../hermes/sessions.js';
@@ -19,8 +21,11 @@ export interface HistoryReadInput {
   maxBytes: number;
   maxChars: number;
   cursor: PageCursor | null;
-  /** Called with each page of rows read: binds what it can and returns the bindings to map with. */
-  bindingsFor(rows: readonly HermesMessageRow[]): Bindings;
+  /**
+   * Called with each page of rows read: binds what it can and returns the bindings to map with.
+   * `complete` says the page reaches the conversation's start.
+   */
+  bindingsFor(rows: readonly HermesMessageRow[], page?: { complete: boolean }): Bindings;
   /** Fresh tails already read for this request after the conversation changed under it. */
   resets?: number;
 }
@@ -106,7 +111,7 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
       rows = rows.slice(0, at);
     }
     const above = page.rows.length - rows.length;
-    const bindings = input.bindingsFor(page.rows);
+    const bindings = input.bindingsFor(page.rows, { complete: page.nextCursor === null });
 
     let walked = 0;
     let oldest: number | null = before;
@@ -121,12 +126,18 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
 
     // The window is walked to its oldest row
     if (page.nextCursor === null) return done(null);
+    const pageHc = hc;
     hc = page.nextCursor;
     before = null;
     skip = 0;
     const enough = budget.full || fetches >= SOFT_FETCHES;
     if ((enough && budget.count > 0) || fetches >= HARD_FETCHES) {
-      return done({ sid: resolvedId!, hc, before: null, skip: 0 });
+      // Stopped at a Hermes page edge. The cursor still names the oldest row handed out, with the
+      // Hermes page that holds it, so the read that follows it checks that row is still there (an
+      // in-place compaction rewrites every row): Hermes' own cursor alone checks nothing
+      return done(oldest !== null
+        ? { sid: resolvedId!, hc: pageHc, before: oldest, skip: above + walked }
+        : { sid: resolvedId!, hc, before: null, skip: 0 });
     }
   }
 }

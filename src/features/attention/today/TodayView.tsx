@@ -614,7 +614,9 @@ export const TodayView = memo(function TodayView({
   );
 
   if (render) {
+    // A gateway without `agent` writes no day brief: no slot for it, and no control to show it
     const noParagraph = Boolean(
+      agentAbsent ||
       (offline && !summary?.text) ||
       (summary && !summary.text && summary.status !== 'pending'),
     );

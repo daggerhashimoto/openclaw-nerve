@@ -33,7 +33,7 @@
 import type { HermesClient } from '../hermes/client.js';
 import { HermesError } from '../hermes/http.js';
 import { hermesIdempotencyKey, type RunEventStream } from '../hermes/runs.js';
-import { TERMINAL_RUN_STATUSES, type HermesRunEvent, type HermesRunStatus } from '../hermes/types.js';
+import { TERMINAL_RUN_EVENTS, TERMINAL_RUN_STATUSES, type HermesRunEvent, type HermesRunStatus } from '../hermes/types.js';
 import type { Logger } from '../log.js';
 import { RunTranslator, type InFlightSnapshot, type OutboundEvent, type TerminalInfo } from '../mapping/events.js';
 import { textOf } from '../mapping/transcript.js';
@@ -81,8 +81,23 @@ export interface RunRef {
  * A listener for raw Hermes run events: how HS-04 (approvals) and HS-05 (clarify) see a run.
  * After a restart, a resumed run's earlier events are delivered again with `replayed: true`, so a
  * listener can rebuild what it held (a pending approval, say).
+ *
+ * Every run `activeRuns()` lists ends with exactly one end-of-run event for listeners
+ * (`run.completed`, `run.failed` with its `error`, `run.cancelled` or `run.interrupted`), whatever
+ * ended it: Hermes' own when it came on the stream; otherwise one the sidecar makes from the outcome
+ * it learned (the run's status after its stream was swept, a run Hermes no longer knows, a run that
+ * ended across a restart), with `synthesized: true` and no `seq`. When a previous process already
+ * told its listeners the run ended, the end comes again with `replayed: true`.
  */
-export type RunEventListener = (run: RunRef, event: HermesRunEvent, info: { replayed: boolean }) => void;
+export type RunEventListener = (run: RunRef, event: HermesRunEvent, info: RunEventInfo) => void;
+
+export interface RunEventInfo {
+  /** The event was handled before a restart and comes again so a listener can rebuild its state. */
+  replayed: boolean;
+  /** The sidecar made this end-of-run event: Hermes' own did not come on the stream. */
+  synthesized?: boolean;
+}
+
 
 /**
  * The model a session's runs use. `/v1/runs` ignores a session's stored model lock, so the model
@@ -130,11 +145,22 @@ interface LiveRun {
   /** Resolves once the replay is done (at once for a run that is not resumed). */
   replayed: Promise<void>;
   finishReplay: () => void;
+  /** Run listeners in this process were told the run ended. */
+  endSeen: boolean;
+  /** A previous process told its listeners the run ended (RunRecord.endNotified). */
+  endNotifiedBefore: boolean;
 }
 
 interface QueuedSend {
   key: string;
   text: string;
+}
+
+/** Why a send stops before its POST when its reservation was undone while it waited (see `post`). */
+const WITHDRAWN = 'the send was withdrawn';
+
+function isWithdrawn(err: unknown): boolean {
+  return err instanceof MethodError && err.message === WITHDRAWN;
 }
 
 /** createdAt values are unique, so a reservation is told apart from a later one for the same key. */
@@ -284,7 +310,7 @@ export class RunManager {
     else this.queues.delete(sessionKey);
   }
 
-  private claim(record: SendRecord, init: { hermesRunId?: string; replayUntil?: number; frameSeq?: number; startedAt?: number } = {}): LiveRun {
+  private claim(record: SendRecord, init: { hermesRunId?: string; replayUntil?: number; frameSeq?: number; startedAt?: number; endNotified?: boolean } = {}): LiveRun {
     let finishReplay = () => {};
     const replayed = new Promise<void>((resolve) => { finishReplay = resolve; });
     const replayUntil = init.replayUntil ?? -1;
@@ -308,6 +334,8 @@ export class RunManager {
       frameSeqFloor: init.frameSeq ?? 0,
       replayed,
       finishReplay,
+      endSeen: false,
+      endNotifiedBefore: init.endNotified === true,
     };
     this.active.set(record.sessionKey, live);
     return live;
@@ -343,9 +371,20 @@ export class RunManager {
         live.sessionId = session.sessionId;
         if (floor === null) floor = await this.readFloor(session.sessionId);
         posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
-        if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the send was withdrawn', { retryable: true });
+        if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
         this.deps.state.putSend(posting);
         await this.deps.state.flush();
+        // A queued send can be taken off the queue while its own first write is still out; when that
+        // write fails, its caller is told it was not taken and the reservation is undone. Never post it then.
+        if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
+        // The key was mapped to another conversation while this waited (a card reset it, say): post
+        // there instead, with that session's floor. A send posted before stays where Hermes may hold it.
+        const now = this.deps.state.session(record.sessionKey);
+        const moved = now?.sessionId && now.sessionId !== session.sessionId && now.lineageRootId !== session.lineageRootId;
+        if (moved && !postedBefore && attempt < 3) {
+          floor = null;
+          continue;
+        }
         posted = true;
         const options = this.runOptions(record.sessionKey) ?? {};
         accepted = await this.deps.hermes.runs.start({
@@ -448,16 +487,39 @@ export class RunManager {
     for (const frame of frames) this.deps.hub.broadcast(frame.event, frame.payload);
   }
 
-  private notify(live: LiveRun, event: HermesRunEvent, replayed: boolean): void {
+  private notify(live: LiveRun, event: HermesRunEvent, replayed: boolean, synthesized = false): void {
     if (!live.hermesRunId) return;
     const ref: RunRef = { runId: live.runId, sessionKey: live.sessionKey, hermesRunId: live.hermesRunId };
+    const end = TERMINAL_RUN_EVENTS.has(event.event);
+    // An end a previous process already told its listeners about comes again as a replay
+    const info: RunEventInfo = { replayed: replayed || (end && live.endNotifiedBefore), ...(synthesized ? { synthesized: true } : {}) };
     for (const listener of this.listeners) {
       try {
-        listener(ref, event, { replayed });
+        listener(ref, event, info);
       } catch (err) {
         this.deps.log.error('run event listener failed', { error: err });
       }
     }
+    if (end && !live.endSeen) {
+      live.endSeen = true;
+      // Written at once: a process that stops before settling tells the next one it was said
+      const run = this.deps.state.run(live.runId);
+      if (run && !run.endNotified) {
+        this.deps.state.putRun({ ...run, endNotified: true });
+        void this.deps.state.flush().catch((err) => this.deps.log.error('state write failed', { error: err }));
+      }
+    }
+  }
+
+  /** The end-of-run event for listeners when Hermes' own did not come on the stream (see RunEventListener). */
+  private notifyEnd(live: LiveRun, terminal: TerminalInfo): void {
+    if (live.endSeen || !live.hermesRunId) return;
+    const base = { run_id: live.hermesRunId, timestamp: Date.now() / 1000 };
+    let event: HermesRunEvent;
+    if (terminal.kind === 'completed') event = { event: 'run.completed', ...base, ...(terminal.output !== undefined ? { output: terminal.output } : {}) };
+    else if (terminal.kind === 'cancelled') event = { event: terminal.status === 'interrupted' ? 'run.interrupted' : 'run.cancelled', ...base, ...(terminal.error ? { error: terminal.error } : {}) };
+    else event = { event: 'run.failed', ...base, error: terminal.error ?? 'Hermes run failed' };
+    this.notify(live, event, false, true);
   }
 
   private async pump(live: LiveRun): Promise<void> {
@@ -588,6 +650,8 @@ export class RunManager {
     const replyText = await this.readBack(live);
     live.translator.advanceSeqTo(live.frameSeqFloor);
     this.emit(live.translator.finish(terminal, replyText ?? null));
+    // Listeners hear of the end whatever ended the run (a swept stream, a lost run): see RunEventListener
+    this.notifyEnd(live, terminal);
     this.deps.state.deleteRun(live.runId);
     this.release(live);
     void this.deps.state.flush().catch((err) => this.deps.log.error('state write failed', { error: err }));
@@ -652,10 +716,13 @@ export class RunManager {
       () => this.startPump(live),
       (err) => {
         this.release(live);
-        const message = err instanceof MethodError || err instanceof HermesError ? err.message : 'the queued message could not be sent';
-        this.deps.log.warn('queued send failed', { runId: record.key, error: err });
-        this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: this.deps.scrub(message) }, null));
-        this.nudge(sessionKey, record.key);
+        // A withdrawn send was already answered with an error: no frame says anything more about it
+        if (!isWithdrawn(err)) {
+          const message = err instanceof MethodError || err instanceof HermesError ? err.message : 'the queued message could not be sent';
+          this.deps.log.warn('queued send failed', { runId: record.key, error: err });
+          this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: this.deps.scrub(message) }, null));
+          this.nudge(sessionKey, record.key);
+        }
         this.drain(sessionKey);
       },
     );
@@ -674,7 +741,7 @@ export class RunManager {
         continue;
       }
       // Hermes replays its backlog from the start: events up to lastSeq rebuild what was streamed
-      const live = this.claim(send, { hermesRunId: run.hermesRunId, replayUntil: run.lastSeq, frameSeq: run.frameSeq ?? 0, startedAt: run.startedAt });
+      const live = this.claim(send, { hermesRunId: run.hermesRunId, replayUntil: run.lastSeq, frameSeq: run.frameSeq ?? 0, startedAt: run.startedAt, endNotified: run.endNotified });
       log.info('resuming run after restart', { runId: run.runId, lastSeq: run.lastSeq });
       this.startPump(live);
       replays.push(live.replayed);

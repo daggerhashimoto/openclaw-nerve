@@ -19,10 +19,32 @@ import { schema } from './helpers/schema.js';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 /**
- * Gateway methods named as the first argument of an RPC call in Nerve's browser and server code:
- * a string literal, or a constant set to one (`rpc(BETTER_METHOD, …)`).
+ * Gateway methods named as the first argument of an RPC call in some source text: a string literal,
+ * or a constant set to one (`rpc(BETTER_METHOD, …)`, with or without a type annotation). A call
+ * whose constant the scan cannot resolve is reported, so the completeness check cannot pass by
+ * missing it.
  */
-function methodsNerveCalls(): Set<string> {
+export function scanRpcCalls(sources: readonly string[]): { found: Set<string>; unresolved: Set<string> } {
+  const constants = new Map<string, string>();
+  for (const source of sources) {
+    for (const match of source.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*(?::\s*[^=;\n]+?)?\s*=\s*['"`]([a-z][\w.-]*)['"`]/g)) constants.set(match[1], match[2]);
+  }
+  const found = new Set<string>();
+  const unresolved = new Set<string>();
+  // `call` only as a function of its own: `Object.prototype.hasOwnProperty.call(X, …)` is not an RPC
+  const call = /(?:\b(?:rpc|gatewayRpcCall|currentRpc)|(?<![\w.])call|\brpcRef\.current)\(\s*(?:['"`]([a-z][\w.-]*)['"`]|([A-Z][A-Z0-9_]*)\b)/g;
+  for (const source of sources) {
+    for (const match of source.matchAll(call)) {
+      const method = match[1] ?? constants.get(match[2]);
+      if (method) found.add(method);
+      else unresolved.add(match[2]);
+    }
+  }
+  return { found, unresolved };
+}
+
+/** The RPC calls in Nerve's browser and server code. */
+function nerveRpcCalls(): { found: Set<string>; unresolved: Set<string> } {
   const files: string[] = [];
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -36,20 +58,7 @@ function methodsNerveCalls(): Set<string> {
   };
   walk(path.join(repo, 'src'));
   walk(path.join(repo, 'server'));
-  const sources = files.map((file) => fs.readFileSync(file, 'utf8'));
-  const constants = new Map<string, string>();
-  for (const source of sources) {
-    for (const match of source.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*['"`]([a-z][\w.-]*)['"`]/g)) constants.set(match[1], match[2]);
-  }
-  const found = new Set<string>();
-  const call = /\b(?:rpc|gatewayRpcCall|currentRpc|call|rpcRef\.current)\(\s*(?:['"`]([a-z][\w.-]*)['"`]|([A-Z][A-Z0-9_]*)\b)/g;
-  for (const source of sources) {
-    for (const match of source.matchAll(call)) {
-      const method = match[1] ?? constants.get(match[2]);
-      if (method) found.add(method);
-    }
-  }
-  return found;
+  return scanRpcCalls(files.map((file) => fs.readFileSync(file, 'utf8')));
 }
 
 describe('manifest', () => {
@@ -89,11 +98,19 @@ describe('manifest', () => {
   });
 
   it('covers every gateway method Nerve\'s code calls', () => {
-    const called = methodsNerveCalls();
+    const { found, unresolved } = nerveRpcCalls();
     // Better calls its method through a constant (src/features/chat/better/contract.ts BETTER_METHOD)
-    expect(called.has('better-prompt.session.v1')).toBe(true);
+    expect(found.has('better-prompt.session.v1')).toBe(true);
+    expect([...unresolved]).toEqual([]);
     const listed = new Set(METHODS.map((m) => m.name));
-    const missing = [...called].filter((name) => !listed.has(name)).sort();
+    const missing = [...found].filter((name) => !listed.has(name)).sort();
     expect(missing).toEqual([]);
+  });
+
+  it('finds a call through a typed constant, and reports one it cannot resolve', () => {
+    expect(scanRpcCalls(["const METHOD = 'models.get'; rpc(METHOD, {})"]).found).toEqual(new Set(['models.get']));
+    expect(scanRpcCalls(["const METHOD: string = 'models.get'; rpc(METHOD, {})"]).found).toEqual(new Set(['models.get']));
+    expect(scanRpcCalls(["import { METHOD } from './x'; gatewayRpcCall(METHOD, {})"]).unresolved).toEqual(new Set(['METHOD']));
+    expect(scanRpcCalls(['Object.prototype.hasOwnProperty.call(RANKS, key)'])).toEqual({ found: new Set(), unresolved: new Set() });
   });
 });

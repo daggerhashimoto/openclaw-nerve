@@ -23,14 +23,14 @@ const parseChoice = (value: unknown): ModelChoice | null => {
 describe('SidecarState.extension', () => {
   it('keeps an owner\'s table across a restart, checking what it reads back', async () => {
     const state = await SidecarState.open(dir, { log: silentLogger });
-    const models = state.extension<ModelChoice>('sessions', { parse: parseChoice });
+    const models = state.extension<ModelChoice>('seam-test-models', { parse: parseChoice });
     models.set('agent:hermes:main', { provider: 'opencode-go', model: 'deepseek-v4.1-flash' });
     models.set('agent:hermes:direct:x', { provider: 'opencode-go', model: 'glm-5.3' });
-    state.extension<number>('events').set('agent:hermes:main', 42);
+    state.extension<number>('seam-test-cursors').set('agent:hermes:main', 42);
     await state.close();
 
     const again = await SidecarState.open(dir, { log: silentLogger });
-    const back = again.extension<ModelChoice>('sessions', { parse: parseChoice });
+    const back = again.extension<ModelChoice>('seam-test-models', { parse: parseChoice });
     expect(back.get('agent:hermes:main')).toEqual({ provider: 'opencode-go', model: 'deepseek-v4.1-flash' });
     expect(back.keys()).toEqual(['agent:hermes:main', 'agent:hermes:direct:x']);
     back.delete('agent:hermes:direct:x');
@@ -38,18 +38,18 @@ describe('SidecarState.extension', () => {
     // A table not opened in this process is kept as it was
     await again.close();
     const third = await SidecarState.open(dir, { log: silentLogger });
-    expect(third.extension<number>('events').get('agent:hermes:main')).toBe(42);
-    expect(third.extension<ModelChoice>('sessions', { parse: parseChoice }).entries()).toEqual([['agent:hermes:main', { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }]]);
+    expect(third.extension<number>('seam-test-cursors').get('agent:hermes:main')).toBe(42);
+    expect(third.extension<ModelChoice>('seam-test-models', { parse: parseChoice }).entries()).toEqual([['agent:hermes:main', { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }]]);
     await third.close();
   });
 
   it('drops values that do not check out, and keeps every table bounded', async () => {
     const state = await SidecarState.open(dir, { log: silentLogger });
-    state.extension<unknown>('sessions').set('bad', { provider: 3 });
+    state.extension<unknown>('seam-test-models').set('bad', { provider: 3 });
     await state.close();
     const again = await SidecarState.open(dir, { log: silentLogger });
-    expect(again.extension<ModelChoice>('sessions', { parse: parseChoice }).get('bad')).toBeNull();
-    const small = again.extension<number>('events', { maxEntries: 2 });
+    expect(again.extension<ModelChoice>('seam-test-models', { parse: parseChoice }).get('bad')).toBeNull();
+    const small = again.extension<number>('seam-test-cursors', { maxEntries: 2 });
     small.set('a', 1);
     small.set('b', 2);
     small.set('a', 3);

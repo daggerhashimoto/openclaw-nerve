@@ -1,0 +1,163 @@
+/**
+ * `ctx.runs.onEvent`: every run a listener can see ends with exactly one end-of-run event, whatever
+ * ended it. Hermes' own when it came on the stream; otherwise one the sidecar makes from the outcome
+ * it learned (the run's status after the stream was swept, a run Hermes forgot, a restart), marked
+ * `synthesized`. One the previous process already delivered comes again marked `replayed`.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { defineGroup } from '../../src/methods/context.js';
+import { METHOD_GROUPS } from '../../src/methods/index.js';
+import { sleep, startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
+
+const MAIN = 'agent:hermes:main';
+const ENDS = new Set(['run.completed', 'run.failed', 'run.cancelled', 'run.interrupted']);
+
+interface Seen {
+  process: number;
+  runId: string;
+  event: string;
+  replayed: boolean;
+  synthesized: boolean;
+  error?: unknown;
+  output?: unknown;
+}
+
+let h: Harness;
+afterEach(async () => {
+  await h?.close();
+});
+
+/** A sidecar with a test group that records what its run listener is told, in each process it runs in. */
+async function setup(options: { throwFirst?: boolean } = {}): Promise<{ c: GatewayClient; seen: Seen[] }> {
+  const seen: Seen[] = [];
+  let processes = 0;
+  const recorder = defineGroup({
+    name: 'seam-test-runs',
+    handlers: {},
+    attach: (ctx) => {
+      processes += 1;
+      const process = processes;
+      const offs = [
+        ...(options.throwFirst ? [ctx.runs.onEvent(() => { throw new Error('a listener that throws'); })] : []),
+        ctx.runs.onEvent((run, event, info) => {
+          seen.push({
+            process, runId: run.runId, event: event.event, replayed: info.replayed, synthesized: info.synthesized === true,
+            ...(event.error !== undefined ? { error: event.error } : {}),
+            ...(event.output !== undefined ? { output: event.output } : {}),
+          });
+        }),
+      ];
+      return () => { for (const off of offs) off(); };
+    },
+  });
+  h = await startHarness({ sidecar: { groups: [...METHOD_GROUPS, recorder] } });
+  return { c: await h.client(), seen };
+}
+
+const endsOf = (seen: Seen[], runId: string) => seen.filter((s) => s.runId === runId && ENDS.has(s.event));
+
+async function settled(c: GatewayClient, runId: string): Promise<void> {
+  await c.waitForRunEnd(runId);
+  await sleep(30);
+}
+
+describe('the end of a run, for run listeners', () => {
+  it('is Hermes\' own terminal event when it came on the stream, once, not synthesized', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ delta: 'hi' }, { complete: 'hi' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'say hi', idempotencyKey: 'own-end' });
+    await settled(c, 'own-end');
+    expect(endsOf(seen, 'own-end')).toEqual([expect.objectContaining({ event: 'run.completed', replayed: false, synthesized: false })]);
+  });
+
+  it('is made from the run\'s status when Hermes swept its stream', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { delay: 60 }, { complete: 'from status' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'sweep it', idempotencyKey: 'swept-end' });
+    await settled(c, 'swept-end');
+    expect(endsOf(seen, 'swept-end')).toEqual([expect.objectContaining({ event: 'run.completed', output: 'from status', replayed: false, synthesized: true })]);
+  });
+
+  it('is run.failed with the error when the status says the run failed', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { delay: 60 }, { fail: 'model said no' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'fail it', idempotencyKey: 'failed-end' });
+    await settled(c, 'failed-end');
+    expect(endsOf(seen, 'failed-end')).toEqual([expect.objectContaining({ event: 'run.failed', error: 'model said no', synthesized: true })]);
+  });
+
+  it('is run.cancelled when a run whose stream was swept is stopped', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'stop it', idempotencyKey: 'stopped-end' });
+    // The sidecar is polling the run's status now
+    for (let i = 0; i < 200 && !h.fake.requests.some((r) => r.method === 'GET' && /^\/v1\/runs\/[^/]+$/.test(r.path)); i++) await sleep(10);
+    await c.request('chat.abort', { sessionKey: MAIN });
+    await settled(c, 'stopped-end');
+    expect(endsOf(seen, 'stopped-end')).toEqual([expect.objectContaining({ event: 'run.cancelled', synthesized: true })]);
+  });
+
+  it('is run.failed for a run Hermes no longer knows', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ delta: 'x' }, { gate: 'never' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'forget it', idempotencyKey: 'lost-end' });
+    await c.waitFor(() => c.runKinds('lost-end').includes('chat:delta'));
+    const run = [...h.fake.store.runs.values()].find((r) => r.input === 'forget it')!;
+    h.fake.store.runs.delete(run.id);
+    h.fake.dropConnections();
+    await settled(c, 'lost-end');
+    expect(endsOf(seen, 'lost-end')).toEqual([expect.objectContaining({ event: 'run.failed', error: expect.stringMatching(/no longer knows this run/), synthesized: true })]);
+  });
+
+  it('comes once, in the process that saw the run end, when the sidecar restarted during the run', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ delta: 'before ' }, { gate: 'restart-1' }, { delta: 'after' }, { complete: 'before after' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'one', idempotencyKey: 'restart-own' });
+    await c.waitFor(() => c.runKinds('restart-own').includes('chat:delta'));
+    await h.restart();
+    const again = await h.client();
+    // What the first process saw comes again, replayed, in the second
+    const replayedDeltas = seen.filter((s) => s.runId === 'restart-own' && s.process === 2 && s.event === 'message.delta');
+    expect(replayedDeltas.map((s) => s.replayed)).toEqual([true]);
+    h.fake.store.openGate('restart-1');
+    await settled(again, 'restart-own');
+    expect(endsOf(seen, 'restart-own')).toEqual([expect.objectContaining({ process: 2, event: 'run.completed', replayed: false, synthesized: false })]);
+  });
+
+  it('is made once after a restart when the run ends while its stream is gone', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ delta: 'x' }, { gate: 'restart-3' }, { forgetStream: true }, { delay: 60 }, { complete: 'from status' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'three', idempotencyKey: 'restart-poll' });
+    await c.waitFor(() => c.runKinds('restart-poll').includes('chat:delta'));
+    await h.restart();
+    const again = await h.client();
+    h.fake.store.openGate('restart-3');
+    await settled(again, 'restart-poll');
+    expect(endsOf(seen, 'restart-poll')).toEqual([expect.objectContaining({ process: 2, event: 'run.completed', replayed: false, synthesized: true })]);
+  });
+
+  it('comes again marked replayed when the process before had delivered it', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ delta: 'x' }, { gate: 'restart-4' }, { complete: 'done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'four', idempotencyKey: 'restart-told' });
+    await c.waitFor(() => c.runKinds('restart-told').includes('chat:delta'));
+    // As if the first process had told its listeners the run ended, and stopped before settling it
+    const { state } = h.sidecar.ctx;
+    state.putRun({ ...state.run('restart-told')!, endNotified: true });
+    await h.restart();
+    const again = await h.client();
+    h.fake.store.openGate('restart-4');
+    await settled(again, 'restart-told');
+    expect(endsOf(seen, 'restart-told')).toEqual([expect.objectContaining({ process: 2, event: 'run.completed', replayed: true, synthesized: false })]);
+  });
+
+  it('reaches every listener and settles the run when a listener throws', async () => {
+    const { c, seen } = await setup({ throwFirst: true });
+    h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { delay: 60 }, { complete: 'from status' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'throw', idempotencyKey: 'throwing' });
+    await settled(c, 'throwing');
+    expect(c.streamKinds('throwing').at(-1)).toBe('chat:final');
+    expect(endsOf(seen, 'throwing')).toEqual([expect.objectContaining({ event: 'run.completed', synthesized: true })]);
+    expect(h.sidecar.ctx.runs.activeRuns()).toEqual([]);
+  });
+});

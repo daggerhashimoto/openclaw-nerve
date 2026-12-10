@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineGroup } from '../../src/methods/context.js';
 import { METHOD_GROUPS } from '../../src/methods/index.js';
-import { sleep, startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
+import { sleep, startHarness, waitUntil, type GatewayClient, type Harness } from '../helpers/harness.js';
 
 const MAIN = 'agent:hermes:main';
 const ENDS = new Set(['run.completed', 'run.failed', 'run.cancelled', 'run.interrupted']);
@@ -91,7 +91,7 @@ describe('the end of a run, for run listeners', () => {
     h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'stop it', idempotencyKey: 'stopped-end' });
     // The sidecar is polling the run's status now
-    for (let i = 0; i < 200 && !h.fake.requests.some((r) => r.method === 'GET' && /^\/v1\/runs\/[^/]+$/.test(r.path)); i++) await sleep(10);
+    await waitUntil(() => h.fake.requests.some((r) => r.method === 'GET' && /^\/v1\/runs\/[^/]+$/.test(r.path)), 5_000, 'a status poll');
     await c.request('chat.abort', { sessionKey: MAIN });
     await settled(c, 'stopped-end');
     expect(endsOf(seen, 'stopped-end')).toEqual([expect.objectContaining({ event: 'run.cancelled', synthesized: true })]);

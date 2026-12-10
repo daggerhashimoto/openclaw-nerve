@@ -8,12 +8,14 @@
  * the run's status to `waiting_for_approval`, and waits. This route answers it through
  * `store.answerControl`, which checks the body exactly as Hermes does, and adds what Hermes does
  * besides:
- * - a choice the prompt did not offer is 400 `invalid_params` (gateway/session_pending_controls.py:112);
+ * - a choice the prompt did not offer is 400 `invalid_params` (gateway/session_pending_controls.py:106-107);
  * - `always` adds the prompt's pattern to the durable allow-list Hermes writes to config.yaml
  *   (approval/gate.py:492-503 `_persist_choice`), kept here in `approvalsArea(fake).allowlist`;
  * - `approvalsArea(fake).answeredElsewhere` makes the next answers lose a race with another
  *   responder: the prompt is settled with that responder's choice and the answer gets 200
- *   `{status: "already_resolved"}` (session_pending_controls.py:76-78).
+ *   `{status: "already_resolved"}` (session_pending_controls.py:78-81). The other responder's choice
+ *   is checked as Hermes checks any (:106-107): one the prompt does not offer is refused, settles
+ *   nothing, and the answer goes on as if no one else had answered.
  *
  * `approvalStep()` builds a tool step that asks as the capture test/fixtures/hs-04-approvals-once.sse
  * does, with the fields of the prompt in test/fixtures/hs-04-approvals-once-run-waiting.json.
@@ -83,9 +85,12 @@ export function register(fake: FakeHermes): void {
       }
       if (area.answeredElsewhere > 0) {
         area.answeredElsewhere -= 1;
-        fake.store.answerControl(run.id, 'approval', { ...body, choice: area.elsewhereChoice });
-        sendJson(res, 200, { run_id: run.id, status: 'already_resolved', prompt_id: prompt.prompt_id });
-        return;
+        const offered = !Array.isArray(prompt.choices) || prompt.choices.includes(area.elsewhereChoice);
+        const other = offered ? fake.store.answerControl(run.id, 'approval', { ...body, choice: area.elsewhereChoice }) : null;
+        if (other?.status === 200) {
+          sendJson(res, 200, { run_id: run.id, status: 'already_resolved', prompt_id: prompt.prompt_id });
+          return;
+        }
       }
     }
     const { status, body: answer } = fake.store.answerControl(req.params.runId, 'approval', req.body);

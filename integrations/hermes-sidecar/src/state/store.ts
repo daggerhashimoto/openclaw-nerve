@@ -83,6 +83,12 @@ export interface SendRecord {
   floorRowId?: number | null;
   /** A POST for this send was made at least once: Hermes may hold it, whatever came back. */
   postAttempted?: boolean;
+  /**
+   * The lineage root of the conversation the send was posted to (SessionMapEntry.lineageRootId):
+   * compaction can rotate the session id, never the root, so this tells the same conversation from
+   * a new one after a reset.
+   */
+  lineageRootId?: string | null;
   /** Why a send acknowledged as queued failed before Hermes took it (scrubbed, short). */
   error?: string | null;
 }
@@ -104,9 +110,29 @@ export interface StateLimits {
   maxSessions: number;
   maxSends: number;
   maxRuns: number;
+  /** Keys of pruned sends remembered (`retiredSend`), oldest dropped first. */
+  maxRetired: number;
 }
 
-export const DEFAULT_LIMITS: StateLimits = { maxSessions: 2_000, maxSends: 5_000, maxRuns: 256 };
+export const DEFAULT_LIMITS: StateLimits = { maxSessions: 2_000, maxSends: 5_000, maxRuns: 256, maxRetired: 20_000 };
+
+/**
+ * How long the key of a pruned send is remembered: Hermes' own idempotency window
+ * (gateway/platforms/api_server_run_idempotency.py:62-63). A resend within it is answered here as
+ * settled, without a POST.
+ */
+export const RETIRED_KEY_MS = 24 * 60 * 60 * 1000;
+
+/** What is remembered of a pruned send (`SidecarState.retiredSend`). */
+export interface RetiredSend {
+  sessionKey: string;
+  /** Its POST got no answer: Hermes may never have had it, so a resend must reach Hermes. */
+  unanswered?: boolean;
+  /** For an unanswered send: the Hermes session it was posted to. */
+  sessionId?: string | null;
+  /** For an unanswered send: that session's lineage root (SendRecord.lineageRootId), when known. */
+  lineageRootId?: string | null;
+}
 
 const SEND_STATUSES = new Set<SendStatus>(['queued', 'posting', 'running', 'completed', 'cancelled', 'failed', 'interrupted', 'lost']);
 
@@ -160,6 +186,7 @@ function loadSend(key: string, value: unknown): SendRecord | null {
     terminalRowId: rowId(v.terminalRowId),
     floorRowId: typeof v.floorRowId === 'number' && Number.isSafeInteger(v.floorRowId) && v.floorRowId >= 0 ? v.floorRowId : null,
     postAttempted: v.postAttempted === true,
+    ...(typeof v.lineageRootId === 'string' ? { lineageRootId: nullableString(v.lineageRootId) } : {}),
     ...(typeof v.error === 'string' ? { error: v.error.slice(0, 2_000) } : {}),
   };
 }
@@ -218,6 +245,11 @@ export class SidecarState {
   private readonly sessions = new Map<string, SessionMapEntry>();
   private readonly sends = new Map<string, SendRecord>();
   private readonly runs = new Map<string, RunRecord>();
+  /**
+   * Idempotency keys of pruned sends: key → its session key, when it was pruned, and for a send whose
+   * POST got no answer (`unanswered`) the Hermes session it was posted to.
+   */
+  private readonly retired = new Map<string, RetiredSend & { at: number }>();
   /** Extension tables opened in this process, and ones read from the file but not opened yet. */
   private readonly extensions = new Map<string, { table: Map<string, unknown>; max: number }>();
   private readonly extensionsRaw = new Map<string, Record<string, unknown>>();
@@ -278,6 +310,15 @@ export class SidecarState {
     for (const [key, entry] of Object.entries(asRecord(root.runs) ?? {})) {
       const loaded = loadRun(key, entry);
       if (loaded) this.runs.set(key, loaded);
+    }
+    const now = Date.now();
+    for (const [key, value] of Object.entries(asRecord(root.retired) ?? {})) {
+      const v = asRecord(value);
+      if (!v || !isString(key, 512) || !isString(v.sessionKey, 512) || typeof v.at !== 'number' || now - v.at > RETIRED_KEY_MS) continue;
+      this.retired.set(key, {
+        sessionKey: v.sessionKey, at: v.at,
+        ...(v.unanswered === true ? { unanswered: true, sessionId: nullableString(v.sessionId), lineageRootId: nullableString(v.lineageRootId) } : {}),
+      });
     }
     for (const [owner, table] of Object.entries(asRecord(root.ext) ?? {})) {
       const entries = asRecord(table);
@@ -409,9 +450,9 @@ export class SidecarState {
     this.changed();
   }
 
-  /** Whether the registry holds fewer than `maxRuns` runs: room for one more. */
-  hasRoomForRun(): boolean {
-    return this.runs.size < this.limits.maxRuns;
+  /** Whether the registry has room for one more run, with `pending` runs being posted counted as held. */
+  hasRoomForRun(pending = 0): boolean {
+    return this.runs.size + pending < this.limits.maxRuns;
   }
 
   deleteRun(runId: string): void {
@@ -426,7 +467,46 @@ export class SidecarState {
     const settled = [...this.sends.values()]
       .filter((send) => SETTLED_SEND_STATUSES.has(send.status))
       .sort((a, b) => (a.endedAt ?? a.createdAt) - (b.endedAt ?? b.createdAt));
-    for (const send of settled.slice(0, over)) this.sends.delete(send.key);
+    for (const send of settled.slice(0, over)) {
+      this.sends.delete(send.key);
+      this.retire(send);
+    }
+  }
+
+  /**
+   * Remember a pruned send's key for Hermes' idempotency window. A send whose POST got no answer
+   * (Hermes may never have had it) is remembered as `unanswered`, with the session it was posted to:
+   * a resend of it must reach Hermes, not be answered as settled.
+   */
+  private retire(send: SendRecord): void {
+    const now = Date.now();
+    const unanswered = send.status === 'lost' && send.hermesRunId === null;
+    this.retired.delete(send.key);
+    this.retired.set(send.key, {
+      sessionKey: send.sessionKey, at: now,
+      ...(unanswered ? { unanswered: true, sessionId: send.sessionId, lineageRootId: send.lineageRootId ?? null } : {}),
+    });
+    for (const [key, value] of this.retired) {
+      if (this.retired.size <= this.limits.maxRetired && now - value.at <= RETIRED_KEY_MS) break;
+      this.retired.delete(key);
+    }
+  }
+
+  /**
+   * A send pruned from the send map within Hermes' idempotency window (24 h, while the table has
+   * room): its session key. A resend under its key is answered as settled, as the send itself would
+   * have been, unless its POST got no answer (`unanswered`): that one is sent again.
+   */
+  retiredSend(key: string): RetiredSend | null {
+    const entry = this.retired.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.at > RETIRED_KEY_MS) {
+      this.retired.delete(key);
+      return null;
+    }
+    const { at: _at, ...retired } = entry;
+    void _at;
+    return retired;
   }
 
   /** Mappings that count against the limit: every one but the main conversations. */
@@ -458,6 +538,7 @@ export class SidecarState {
       sessions: Object.fromEntries(this.sessions),
       sends: Object.fromEntries(this.sends),
       runs: Object.fromEntries(this.runs),
+      ...(this.retired.size > 0 ? { retired: Object.fromEntries(this.retired) } : {}),
       ...(this.extensions.size + this.extensionsRaw.size > 0 ? {
         ext: {
           ...Object.fromEntries(this.extensionsRaw),

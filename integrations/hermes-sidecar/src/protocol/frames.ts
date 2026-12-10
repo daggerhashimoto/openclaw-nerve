@@ -54,12 +54,15 @@ export class MethodError extends Error {
   readonly code: ErrorCode;
   readonly details?: unknown;
   readonly retryable?: boolean;
-  constructor(code: ErrorCode, message: string, options: { details?: unknown; retryable?: boolean } = {}) {
+  /** How long to wait before sending the request again (ErrorShape.retryAfterMs). */
+  readonly retryAfterMs?: number;
+  constructor(code: ErrorCode, message: string, options: { details?: unknown; retryable?: boolean; retryAfterMs?: number } = {}) {
     super(message);
     this.name = 'MethodError';
     this.code = code;
     this.details = options.details;
     this.retryable = options.retryable;
+    this.retryAfterMs = options.retryAfterMs;
   }
 
   toShape(): ErrorShape {
@@ -68,6 +71,7 @@ export class MethodError extends Error {
       message: this.message || this.code,
       ...(this.details !== undefined ? { details: this.details } : {}),
       ...(this.retryable !== undefined ? { retryable: this.retryable } : {}),
+      ...(this.retryAfterMs !== undefined ? { retryAfterMs: this.retryAfterMs } : {}),
     };
   }
 }

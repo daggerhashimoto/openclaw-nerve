@@ -178,6 +178,18 @@ describe('the end of a run, for run listeners', () => {
     await c.request('chat.abort', { sessionKey: MAIN });
   });
 
+  it('is run.failed for such a send whatever was thrown, a string included', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 's-first' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 's-failed' });
+    // A run-options source that throws something other than an Error
+    h.sidecar.ctx.runs.setRunOptions(() => { throw 'no options for this one'; });
+    await c.request('chat.abort', { sessionKey: MAIN, runId: 's-first' });
+    await settled(c, 's-failed');
+    expect(endsOf(seen, 's-failed')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', synthesized: true })]);
+  });
+
   it('reaches every listener and settles the run when a listener throws', async () => {
     const { c, seen } = await setup({ throwFirst: true });
     h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { delay: 60 }, { complete: 'from status' }]);

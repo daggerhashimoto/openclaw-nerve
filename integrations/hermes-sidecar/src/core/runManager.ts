@@ -189,9 +189,6 @@ function resetSinceSent(): MethodError {
   return invalidRequest('this message was first sent before this conversation was reset; send it again as a new message');
 }
 
-/** Errors of sends `fail` kept as failed (a WeakSet: nothing to clean up). */
-const keptFailed = new WeakSet<object>();
-
 /** createdAt values are unique, so a reservation is told apart from a later one for the same key. */
 let lastCreatedAt = 0;
 function uniqueNow(): number {
@@ -213,6 +210,11 @@ export class RunManager {
    * duplicate waits for it and shares its outcome, and the queue does not take the send before.
    */
   private readonly acking = new Map<string, { createdAt: number; done: Promise<void> }>();
+  /**
+   * Reservations (`createdAt`) of queued sends `fail` kept as failed, until the queue has told the
+   * listeners: the send map may prune the record first. Each is removed as soon as it is read.
+   */
+  private readonly keptFailed = new Set<number>();
   /** Sessions whose queue head waits for its own first write before the queue takes it. */
   private readonly waitingOnWrite = new Set<string>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
@@ -405,14 +407,15 @@ export class RunManager {
 
   /**
    * A send acknowledged as queued that failed before Hermes took it: kept as `failed`, with its error.
-   * The outcome is noted on the error too, for the queue to tell listeners: the send map may prune the
-   * record at once.
+   * The outcome is noted by the send's reservation, for the queue to tell listeners: the send map
+   * may prune the record at once.
    */
   private fail(record: SendRecord, err: unknown): void {
     if (!this.holds(record)) return;
     const current = this.deps.state.send(record.key) ?? record;
     this.deps.state.putSend({ ...current, status: 'failed', endedAt: Date.now(), pendingText: null, error: failureText(err, this.deps.scrub) });
-    if (err && typeof err === 'object') keptFailed.add(err);
+    // Noted by the send's reservation, whatever was thrown: the queue tells listeners from this
+    this.keptFailed.add(record.createdAt);
   }
 
   private unqueue(sessionKey: string, key: string): void {
@@ -925,7 +928,7 @@ export class RunManager {
           this.deps.log.warn('queued send failed', { runId: record.key, error: err });
           this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: message }, null));
           // Kept as failed: run listeners hear it ended, as they hear of every run's end
-          if (err && typeof err === 'object' && keptFailed.has(err)) this.notifyNeverPosted(record, message);
+          if (this.keptFailed.delete(record.createdAt)) this.notifyNeverPosted(record, message);
           this.nudge(sessionKey, record.key);
         }
         this.drain(sessionKey);

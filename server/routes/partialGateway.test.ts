@@ -17,27 +17,34 @@ beforeEach(() => {
   vi.resetModules();
   vi.doMock('../middleware/rate-limit.js', () => {
     const pass = vi.fn((_c: unknown, next: () => Promise<void>) => next());
-    return { rateLimitGeneral: pass, rateLimitRestart: pass };
+    return { rateLimitGeneral: pass, rateLimitRestart: pass, rateLimitPolling: pass };
   });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.doUnmock('node:child_process');
   vi.doUnmock('../lib/gateway-rpc.js');
   vi.doUnmock('../lib/gateway-client.js');
   vi.doUnmock('../lib/openclaw-bin.js');
+  vi.doUnmock('../lib/kanban-subagent-fallback.js');
   vi.doUnmock('../middleware/rate-limit.js');
 });
 
 /** Mount a route module with the gateway client answering through `rpc`; `lacking` is what a listing gateway left out. */
-async function mount(route: string, rpc: (method: string) => unknown, lacking: string[] | null) {
+async function mount(
+  route: string,
+  rpc: (method: string) => unknown,
+  lacking: string[] | null,
+  tool: (name: string) => unknown = () => ({}),
+) {
   vi.doMock('../lib/gateway-rpc.js', () => ({
     gatewayRpcCall: vi.fn(async (method: string) => rpc(method)),
     gatewayFilesList: vi.fn(),
     gatewayFilesGet: vi.fn(),
     gatewayFilesSet: vi.fn(),
   }));
-  vi.doMock('../lib/gateway-client.js', () => ({ invokeGatewayTool: vi.fn(async () => ({})) }));
+  vi.doMock('../lib/gateway-client.js', () => ({ invokeGatewayTool: vi.fn(async (name: string) => tool(name)) }));
   const support = await import('../lib/gateway-support.js');
   support.setGatewayMethodProbe(lacking ? { known: (m) => lacking.includes(m), afterConnect: async (m) => lacking.includes(m) } : null);
   const mod = await import(route);
@@ -71,12 +78,29 @@ describe('crons on a partial gateway', () => {
 });
 
 describe('skills on a partial gateway', () => {
-  it('answers 501 without running the CLI when the gateway lists no skills.status', async () => {
+  it('answers 501 when this host has no OpenClaw CLI and the gateway lists no skills.status', async () => {
     vi.doMock('../lib/openclaw-bin.js', () => ({ resolveOpenclawBin: () => '/nonexistent/openclaw' }));
     const app = await mount('./skills.js', () => ({}), ['skills.status']);
     const res = await app.request('/api/skills');
     expect(res.status).toBe(501);
-    expect(await res.json()).toEqual({ skills: [], ...TYPED, missing: 'skills.status' });
+    expect(await res.json()).toEqual({ skills: [], ...TYPED, missing: 'openclaw-cli' });
+  });
+
+  it('lists this host\'s skills through its CLI even when the gateway lists no skills.status', async () => {
+    vi.doMock('../lib/openclaw-bin.js', () => ({ resolveOpenclawBin: () => '/usr/local/bin/openclaw' }));
+    vi.doMock('node:child_process', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('node:child_process')>();
+      const execFile = (_bin: string, _args: string[], _opts: unknown, cb: (err: null, stdout: string, stderr: string) => void) => {
+        cb(null, JSON.stringify({ skills: [{ name: 'weather', eligible: true }] }), '');
+      };
+      return { ...actual, execFile, default: { ...actual, execFile } };
+    });
+    const app = await mount('./skills.js', () => ({}), ['skills.status']);
+    const res = await app.request('/api/skills');
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; skills: Array<{ name: string }> };
+    expect(body.ok).toBe(true);
+    expect(body.skills.map((skill) => skill.name)).toEqual(['weather']);
   });
 
   it('goes on to the CLI as before when nothing is known', async () => {
@@ -115,6 +139,30 @@ describe('gateway routes on a partial gateway', () => {
     expect(await res.json()).toEqual({ models: [], error: 'Could not read OpenClaw config.', source: 'config' });
   });
 
+  it('answers 501 for a model change when the gateway has no session_status tool', async () => {
+    const noTool = (name: string) => { throw Object.assign(new Error('Gateway tool invoke failed: 404 {}'), { gatewayUnsupported: `tool:${name}` }); };
+    const app = await mount('./gateway.js', () => ({}), ['sessions.patch'], noTool);
+    const res = await app.request('/api/gateway/session-patch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionKey: 'agent:ops:main', model: 'stub/model-2' }),
+    });
+    expect(res.status).toBe(501);
+    expect(await res.json()).toEqual({ ...TYPED, missing: 'tool:session_status' });
+  });
+
+  it('keeps a failed model change a 502 when the tool fails for another reason', async () => {
+    const broken = () => { throw new Error('Gateway tool invoke failed: 500 boom'); };
+    const app = await mount('./gateway.js', () => ({}), null, broken);
+    const res = await app.request('/api/gateway/session-patch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionKey: 'agent:ops:main', model: 'stub/model-2' }),
+    });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ ok: false, error: 'Model change failed: Gateway tool invoke failed: 500 boom' });
+  });
+
   it('refuses a restart when the connected gateway lists no gateway.restart.request', async () => {
     const app = await mount('./gateway.js', () => ({}), ['gateway.restart.request']);
     const res = await app.request('/api/gateway/restart', { method: 'POST' });
@@ -146,5 +194,69 @@ describe('usage on a partial gateway', () => {
     const res = await app.request('/api/tokens?range=7d&tz=UTC');
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ source: 'files', entries: [] });
+  });
+});
+
+describe('Kanban execute on a partial gateway (review thread 1)', () => {
+  let tmpDir: string;
+  beforeEach(async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kanban-partial-test-'));
+  });
+  afterEach(async () => {
+    const mod = await import('./kanban.js').catch(() => null);
+    await mod?.cleanupKanbanPollers();
+    const fs = await import('node:fs');
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  async function mountKanban(lacking: string[] | null) {
+    const path = await import('node:path');
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+      buildKanbanFallbackRunKey: (label: string) => `kanban-root:${label}`,
+      resolveKanbanFallbackParentSessionKey: () => null,
+      launchKanbanFallbackSubagentViaRpc: vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
+        sessionKey: `kanban-root:${label}`, parentSessionKey, knownSessionKeysBefore: [parentSessionKey], runId: undefined,
+      })),
+    }));
+    const rpc = (method: string) => {
+      if (lacking?.includes(method)) throw absent(method);
+      if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:main:main' }] };
+      return {};
+    };
+    vi.doMock('../lib/gateway-rpc.js', () => ({ gatewayRpcCall: vi.fn(async (method: string) => rpc(method)) }));
+    vi.doMock('../lib/gateway-client.js', () => ({ invokeGatewayTool: vi.fn(async () => ({})) }));
+    const support = await import('../lib/gateway-support.js');
+    support.setGatewayMethodProbe(lacking ? { known: (m) => lacking.includes(m), afterConnect: async (m) => lacking.includes(m) } : null);
+    const storeModule = await import('../lib/kanban-store.js');
+    const store = new storeModule.KanbanStore(path.join(tmpDir, 'tasks.json'));
+    await store.init();
+    storeModule.setKanbanStore(store);
+    const mod = await import('./kanban.js');
+    const app = new Hono();
+    app.route('/', mod.default);
+    const created = await app.request('/api/kanban/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'A task', createdBy: 'operator' }),
+    });
+    const task = await created.json() as { id: string };
+    return { app, task };
+  }
+
+  it('answers the typed 501 up front when the gateway lists sessions.create and sessions.send but not sessions.list', async () => {
+    const { app, task } = await mountKanban(['sessions.list']);
+    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, { method: 'POST', body: '{}' });
+    expect(res.status).toBe(501);
+    expect(await res.json()).toEqual({ ...TYPED, missing: 'sessions.list' });
+  });
+
+  it('starts the run as before when nothing is known', async () => {
+    const { app, task } = await mountKanban(null);
+    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, { method: 'POST', body: '{}' });
+    expect(res.status).toBe(200);
+    expect((await res.json() as { status: string }).status).toBe('in-progress');
   });
 });

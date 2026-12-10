@@ -29,7 +29,7 @@ describe('parseInboundFrame', () => {
 
 describe('errors and responses', () => {
   it('words an unknown method exactly as Nerve matches it', () => {
-    expect(unknownMethodError('cron.list').toShape()).toEqual({ code: 'INVALID_REQUEST', message: 'unknown method: cron.list' });
+    expect(unknownMethodError('agents.create').toShape()).toEqual({ code: 'INVALID_REQUEST', message: 'unknown method: agents.create' });
     expect(new MethodError('UNAVAILABLE', 'x', { retryable: true, details: { a: 1 } }).toShape()).toEqual({ code: 'UNAVAILABLE', message: 'x', retryable: true, details: { a: 1 } });
     expect(okResponse('1', undefined)).toEqual({ type: 'res', id: '1', ok: true });
   });

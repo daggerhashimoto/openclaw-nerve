@@ -82,11 +82,9 @@ describe('agents.list', () => {
   it('answers with the one agent this sidecar fronts', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_AGENT_ID: 'nous' } });
     const c = await h.client();
-    expect(await c.request('agents.list', {})).toEqual({
-      defaultId: 'nous',
-      mainKey: 'main',
-      scope: 'per-sender',
-      agents: [{ id: 'nous', name: 'Hermes', identity: { name: 'Hermes', emoji: '☤' } }],
-    });
+    // What session keys depend on; the agent's name and identity are the roster's (HS-02) to fill
+    const answer = await c.request('agents.list', {}) as { defaultId: string; mainKey: string; agents: Array<{ id: string }> };
+    expect(answer).toMatchObject({ defaultId: 'nous', mainKey: 'main' });
+    expect(answer.agents.map((agent) => agent.id)).toEqual(['nous']);
   });
 });

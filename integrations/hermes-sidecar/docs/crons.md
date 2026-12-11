@@ -1,6 +1,6 @@
-# HS-03: Crons
+# Crons
 
-Written by HS-03, which owns this file (see [extending.md](extending.md)). HS-11 folds the card files into the README later.
+Written by the crons group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 ## What it adds
 

@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ArrowLeft, ArrowRight, Bot, GitBranch } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported, useSubagentSpawnAbsent } from '@/lib/gatewayMethods';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { Pane } from '@/components/ui/Pane';
 import {
   Dialog,
@@ -81,6 +83,11 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
   const [spawning, setSpawning] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<ModelEntry[]>([]);
   const [modelLoadError, setModelLoadError] = useState('');
+  // The gateway has no catalog to give ("not available"): the session starts on its default model
+  const [catalogUnavailable, setCatalogUnavailable] = useState(false);
+  // That answer holds for one connection; when it clears, an open dialog reads its catalog again.
+  // On a gateway with a catalog it never changes, so nothing is read again there.
+  const catalogRouteUnsupported = useGatewayRouteUnsupported('/api/gateway/models');
   const [spawnError, setSpawnError] = useState('');
 
   const rootSessions = useMemo(
@@ -88,6 +95,9 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     [sessions],
   );
   const hasRootAgents = rootSessions.length > 0;
+  // A new top-level agent needs agents.create; a gateway that lists its methods without it offers none.
+  const createAgentAbsent = useGatewayLacks('agents.create');
+  const subagentAbsent = useSubagentSpawnAbsent();
   const currentRootKey = getRootAgentSessionKey(currentSession)
     || (rootSessions[0] ? getSessionKey(rootSessions[0]) : '');
 
@@ -104,16 +114,22 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     let cancelled = false;
     setFetchedModels([]);
     setModelLoadError('');
+    setCatalogUnavailable(false);
 
     (async () => {
       try {
-        const res = await fetch(modelCatalogUrl);
+        const res = await fetchGatewayRoute(modelCatalogUrl);
         if (!res.ok) {
           if (!cancelled) setModelLoadError('Could not load configured models');
           return;
         }
         const data = await res.json() as ModelCatalogResponse;
         if (cancelled) return;
+        // No catalog on this gateway: the dialog offers the default model, with no error
+        if (isGatewayUnsupported(data)) {
+          setCatalogUnavailable(true);
+          return;
+        }
         const models = Array.isArray(data.models)
           ? data.models.map((entry) => ({
               id: entry.id,
@@ -136,7 +152,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     })();
 
     return () => { cancelled = true; };
-  }, [open, modelCatalogUrl]);
+  }, [open, modelCatalogUrl, catalogRouteUnsupported]);
 
   // The inherited option names the primary model when the catalog says which it is, as the chat
   // header does: its own text on the closed select, "<text> (primary)" in the list.
@@ -147,7 +163,9 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
 
   // Every option reads `<Harness> - <Model>`, the same text as the chat header's list.
   const modelOptions = useMemo<InlineSelectOption[]>(() => {
-    if (fetchedModels.length === 0) return [];
+    if (fetchedModels.length === 0) {
+      return catalogUnavailable ? [{ value: INHERITED_MODEL_VALUE, label: inheritedModel.option }] : [];
+    }
     const labels = modelOptionLabels(fetchedModels, [inheritedModel.option]);
     return [
       { value: INHERITED_MODEL_VALUE, label: inheritedModel.option },
@@ -156,7 +174,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
         label: labels.get(entry.id) ?? entry.label,
       })),
     ];
-  }, [fetchedModels, inheritedModel]);
+  }, [catalogUnavailable, fetchedModels, inheritedModel]);
 
   const visibleModelOptions = useMemo<InlineSelectOption[]>(() => {
     if (modelOptions.length > 0) return modelOptions;
@@ -198,13 +216,14 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
       : undefined);
 
   const defaultModelId = useMemo(
-    () => (fetchedModels.length > 0 ? INHERITED_MODEL_VALUE : ''),
-    [fetchedModels],
+    () => (fetchedModels.length > 0 || catalogUnavailable ? INHERITED_MODEL_VALUE : ''),
+    [catalogUnavailable, fetchedModels],
   );
 
   useEffect(() => {
     if (fetchedModels.length === 0) {
-      if (model !== '') setModel('');
+      const only = catalogUnavailable ? INHERITED_MODEL_VALUE : '';
+      if (model !== only) setModel(only);
       return;
     }
 
@@ -212,7 +231,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     if (!hasValidSelection) {
       setModel(defaultModelId);
     }
-  }, [defaultModelId, fetchedModels, model]);
+  }, [catalogUnavailable, defaultModelId, fetchedModels, model]);
 
   // A level the newly selected model does not offer must not leak into the spawn payload.
   useEffect(() => {
@@ -334,7 +353,9 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
               <button
                 type="button"
                 onClick={() => setMode('root')}
-                className={CHOICE_CARD}
+                disabled={createAgentAbsent}
+                title={createAgentAbsent ? 'Not available on this gateway' : undefined}
+                className={cn(CHOICE_CARD, 'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-card')}
               >
                 <div className="flex items-center gap-3">
                   <span className={CHOICE_ICON}>
@@ -369,10 +390,11 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
               <button
                 type="button"
                 onClick={() => {
-                  if (!hasRootAgents) return;
+                  if (!hasRootAgents || subagentAbsent) return;
                   setMode('subagent');
                 }}
-                disabled={!hasRootAgents}
+                disabled={!hasRootAgents || subagentAbsent}
+                title={subagentAbsent ? 'Not available on this gateway' : undefined}
                 className={cn(CHOICE_CARD, 'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-card')}
               >
                 <div className="flex items-center gap-3">

@@ -792,7 +792,7 @@ export function flattenChats(rows: ChatRow[]): ChatRow[] {
  * Today's chats as the desktop board shows them, where Failing and Waiting on you already hold the
  * chats that fail or wait (each item appears once on the page). Those rows leave; their working
  * or quiet subagents move up into their place. What is left splits by turn: families with work
- * in them go to Working, the rest to Earlier today, each in Today's order.
+ * in them go to Working, the rest to Chats today, each in Today's order.
  */
 export function splitDeskChats(chats: readonly ChatRow[]): { working: ChatRow[]; earlier: ChatRow[] } {
   const prune = (row: ChatRow): ChatRow[] => {

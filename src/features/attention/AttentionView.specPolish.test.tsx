@@ -661,8 +661,8 @@ describe('Desk DESIGN.md spec polish (PR 7)', () => {
         onOpen={vi.fn()}
       />,
     );
-    const listBtn2 = screen.getByRole('button', { name: 'Detailed slot list' });
-    const gridBtn2 = screen.getByRole('button', { name: 'Compact two-column slot grid' });
+    const listBtn2 = screen.getByRole('button', { name: 'Detailed list' });
+    const gridBtn2 = screen.getByRole('button', { name: 'Compact two-column grid' });
     expect(listBtn2.textContent?.trim()).toBe('List');
     expect(gridBtn2.textContent?.trim()).toBe('Grid');
     expect(listBtn2.getAttribute('aria-pressed')).toBe('true');
@@ -698,8 +698,8 @@ describe('Desk DESIGN.md spec polish (PR 7)', () => {
         onOpen={vi.fn()}
       />,
     );
-    const listBtn4 = screen.getByRole('button', { name: 'Detailed slot list' });
-    const gridBtn4 = screen.getByRole('button', { name: 'Compact two-column slot grid' });
+    const listBtn4 = screen.getByRole('button', { name: 'Detailed list' });
+    const gridBtn4 = screen.getByRole('button', { name: 'Compact two-column grid' });
     expect(listBtn4.getAttribute('aria-pressed')).toBe('false');
     expect(listBtn4.getAttribute('data-active')).toBe('false');
     expect(gridBtn4.getAttribute('aria-pressed')).toBe('true');

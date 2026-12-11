@@ -8,6 +8,8 @@ import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Button } from '@/components/ui/button';
 import { useWorkspaceFile } from '../hooks/useWorkspaceFile';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { GatewayUnavailable } from '@/components/GatewayUnavailable';
+import { forgetGatewayRouteAnswer, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 import { createChatPathLinksTemplate, type ChatPathLinksSeedContext } from '@/features/chat/chatPathLinks';
 import { Pane } from '@/components/ui/Pane';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
@@ -81,11 +83,13 @@ export function ConfigTab({
   onViewChange,
 }: ConfigTabProps) {
   const [selectedKey, setSelectedKey] = useState(() => getInitialSelectedKey(agentId));
-  const { content, isLoading, error, exists, load, save } = useWorkspaceFile(agentId);
+  const { content, isLoading, error, exists, load, save, unavailable, readOnly, writeUnavailable } = useWorkspaceFile(agentId);
+  // A file the server says cannot be saved, or whose save was refused, can be shown but not edited
+  const writeAbsent = Boolean(writeUnavailable) || Boolean(readOnly);
   const initialDraft = readPersistedDraft<string>(getConfigDraftKind(getInitialSelectedKey(agentId)), agentId);
   const [editing, setEditing] = useState(() => initialDraft !== null);
   const [editContent, setEditContent] = useState(() => initialDraft ?? '');
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'unavailable'; message: string } | null>(null);
   const [pendingSwitchKey, setPendingSwitchKey] = useState<string | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -128,6 +132,13 @@ export function ConfigTab({
     load(selectedKey);
   }, [selectedKey, load]);
 
+  // Refresh asks again even after "not available": the workspace may be readable by now. Loads the
+  // tab makes on its own keep the per-connection answer.
+  const refreshFile = useCallback(() => {
+    forgetGatewayRouteAnswer(workspaceFilesRouteKey(agentId));
+    loadFile();
+  }, [agentId, loadFile]);
+
   useEffect(() => {
     loadFile();
   }, [loadFile]);
@@ -146,7 +157,7 @@ export function ConfigTab({
     writePersistedDraft(draftKind, agentId, editContent);
   }, [agentId, clearDraft, content, draftKind, editContent, editing]);
 
-  const showFeedback = useCallback((type: 'success' | 'error', message: string) => {
+  const showFeedback = useCallback((type: 'success' | 'error' | 'unavailable', message: string) => {
     clearTimeout(feedbackTimer.current);
     setFeedback({ type, message });
     feedbackTimer.current = setTimeout(() => setFeedback(null), 3000);
@@ -172,6 +183,10 @@ export function ConfigTab({
     if (result === 'error') {
       showFeedback('error', 'Failed to save');
     }
+    // The draft stays in the editor and in storage: nothing was written
+    if (result === 'unavailable') {
+      showFeedback('unavailable', 'Not available on this gateway. The file was not saved.');
+    }
   }, [clearDraft, selectedKey, editContent, save, showFeedback]);
 
   const handleCancel = useCallback(() => {
@@ -192,13 +207,13 @@ export function ConfigTab({
   const handleEditorKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      if (!isLoading) void handleSave();
+      if (!isLoading && !writeAbsent) void handleSave();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       // Escape closes a clean editor; with unsaved edits it leaves them in place for Cancel or Save.
       if (editContent === (content ?? '')) handleCancel();
     }
-  }, [content, editContent, handleCancel, handleSave, isLoading]);
+  }, [content, editContent, handleCancel, handleSave, isLoading, writeAbsent]);
 
   const handleCreate = useCallback(async () => {
     const label = FILE_OPTIONS.find(f => f.key === selectedKey)?.label || selectedKey;
@@ -263,7 +278,7 @@ export function ConfigTab({
           />
         </div>
         {/* Off while a load runs, and while a failed load stands: the text shown may be an old copy */}
-        {exists && !editing && content !== null && (
+        {exists && !editing && content !== null && !writeAbsent && (
           <button
             onClick={handleEdit}
             disabled={isLoading || error !== null}
@@ -275,7 +290,7 @@ export function ConfigTab({
           </button>
         )}
         <button
-          onClick={loadFile}
+          onClick={refreshFile}
           disabled={isLoading}
           className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
           title="Refresh"
@@ -290,11 +305,15 @@ export function ConfigTab({
         <div className={`flex min-h-[var(--row-unit)] items-center gap-1.5 border-b border-border px-3 text-[0.8rem] ${
           feedback.type === 'success'
             ? 'text-foreground'
-            : 'bg-destructive/10 text-destructive'
+            : feedback.type === 'unavailable'
+              ? 'text-muted-foreground'
+              : 'bg-destructive/10 text-destructive'
         }`}>
           {feedback.type === 'success'
             ? <CheckCircle size={14} className="shrink-0 text-muted-foreground" />
-            : <AlertCircle size={14} className="shrink-0" />}
+            : feedback.type === 'unavailable'
+              ? null
+              : <AlertCircle size={14} className="shrink-0" />}
           {feedback.message}
         </div>
       )}
@@ -304,7 +323,8 @@ export function ConfigTab({
       )}
 
       <div className="flex-1 overflow-y-auto">
-        {!exists && !isLoading && !error && (
+        {unavailable && <GatewayUnavailable what="workspace files" />}
+        {!exists && !isLoading && !error && !unavailable && (
           <div className="px-3 py-4 text-center text-[0.8rem] text-muted-foreground">
             <p>File does not exist yet</p>
             <button
@@ -355,7 +375,7 @@ export function ConfigTab({
                 </Button>
                 <Button
                   onClick={handleSave}
-                  disabled={isLoading}
+                  disabled={isLoading || writeAbsent}
                   size="sm"
                   title="Ctrl+S"
                   className="text-[0.8rem] sm:h-6 sm:px-2"

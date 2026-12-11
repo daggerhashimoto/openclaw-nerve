@@ -242,7 +242,8 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => loadExpandedPaths(scopedAgentId));
   const [selectedPath, setSelectedPathState] = useState<string | null>(() => loadSelectedPath(scopedAgentId));
   const [loadingPaths, setLoadingPaths] = useState<Set<string>>(new Set());
-  const [workspaceInfo, setWorkspaceInfo] = useState<{ isCustomWorkspace: boolean; rootPath: string } | null>(null);
+  // `remoteWorkspace` is set when the root listing came from the gateway (the workspace is not on this host).
+  const [workspaceInfo, setWorkspaceInfo] = useState<{ isCustomWorkspace: boolean; rootPath: string; remoteWorkspace?: true } | null>(null);
   const entryIndexRef = useRef<Map<string, TreeEntry>>(new Map());
   const mountedRef = useRef(true);
   const agentIdRef = useRef(scopedAgentId);
@@ -300,6 +301,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
         ok?: boolean;
         entries?: TreeEntry[];
         workspaceInfo?: { isCustomWorkspace: boolean; rootPath: string };
+        remoteWorkspace?: boolean;
       }>(buildTreeUrl(dirPath, requestAgentId, showHiddenEntries));
       if (isCurrent && !isCurrent()) return null;
       if (!res.ok) {
@@ -325,7 +327,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
       }
 
       if (data?.ok && data.workspaceInfo && mountedRef.current && agentIdRef.current === requestAgentId) {
-        setWorkspaceInfo(data.workspaceInfo);
+        setWorkspaceInfo(data.remoteWorkspace === true ? { ...data.workspaceInfo, remoteWorkspace: true } : data.workspaceInfo);
       }
       return data?.ok ? data.entries ?? null : null;
     } catch {

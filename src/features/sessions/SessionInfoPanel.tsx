@@ -7,6 +7,7 @@ import { Pane } from '@/components/ui/Pane';
 import { isSessionLive, paneStateFor, paneStateLabel } from '@/lib/paneState';
 import { getRootAgentId } from './sessionKeys';
 import { getSessionType } from './sessionTree';
+import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 
 /* ─── Helpers ────────────────────────────────────────────────────── */
 
@@ -99,7 +100,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
       // Cron parent: extract jobId from key, look up cron job for payload.model
       const jobIdMatch = sessionKey.match(/:cron:([^:]+)$/);
       if (jobIdMatch) {
-        fetch('/api/crons')
+        fetchGatewayRoute('/api/crons')
           .then(r => r.json())
           .then((data: { ok: boolean; result?: { jobs?: Array<{ id: string; payload?: { model?: string } }>; details?: { jobs?: Array<{ id: string; payload?: { model?: string } }> } } }) => {
             if (cancelled || !data.ok) return;

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import {
@@ -118,8 +118,12 @@ const FLEET: Session[] = [
 ];
 
 /** A questions API over the given prompts; options toggle for real, routing is a spy. */
-function questionsWith(prompts: QuestionPrompt[], route = vi.fn<(key: string, text: string) => boolean>(() => true)) {
-  let qState: QuestionsState = { ...EMPTY_QUESTIONS_STATE, prompts: Object.fromEntries(prompts.map((p) => [p.id, p])) };
+function questionsWith(
+  prompts: QuestionPrompt[],
+  route = vi.fn<(key: string, text: string) => boolean>(() => true),
+  steps: Record<string, number> = {},
+) {
+  let qState: QuestionsState = { ...EMPTY_QUESTIONS_STATE, prompts: Object.fromEntries(prompts.map((p) => [p.id, p])), steps };
   const toggle = vi.fn((promptId: string, questionId: string, value: string) => {
     const q = qState.prompts[promptId]?.questions.find((item) => item.questionId === questionId);
     if (!q) return;
@@ -242,14 +246,19 @@ describe('Attention Switchboard features', () => {
 
     renderSwitchboard();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('4 working slots');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('4 working');
     const group = screen.getByTestId('slot-agent-group');
     expect(within(group).getAllByTestId('working-slot')).toHaveLength(4);
+    // The panel is titled Working with what runs; the agent says how many it runs.
+    expect(screen.getByRole('heading', { level: 2, name: 'Working' })).toBeInTheDocument();
+    expect(screen.getByTestId('attention-slots-count')).toHaveTextContent(/^4$/);
+    expect(group).toHaveTextContent('4 running');
+    expect(group).not.toHaveTextContent(/slots?\b/);
     const slotContainer = within(group).getAllByTestId('working-slot')[0].parentElement!;
     expect(slotContainer.className).toContain('@[28rem]:grid-cols-2');
 
-    // Operator switches to Detailed slot list -> persists in localStorage and switches to 1-column list.
-    const listBtn = screen.getByRole('button', { name: 'Detailed slot list' });
+    // Operator switches to the detailed list -> persists in localStorage and switches to 1-column list.
+    const listBtn = screen.getByRole('button', { name: 'Detailed list' });
     fireEvent.click(listBtn);
     expect(localStorage.getItem('nerve:attention:slotDensity')).toBe('list');
     expect(within(screen.getByTestId('slot-agent-group')).getAllByTestId('working-slot')[0].parentElement!.className).toContain('divide-y');
@@ -276,6 +285,8 @@ describe('Attention Switchboard features', () => {
 
     // Clicking Steer on Kim's active slot card switches AskBox to Kim and focuses the input.
     const kimGroup = screen.getByTestId('slot-agent-group');
+    // Beside Steer, the agent's chat opens from "Open chat", in the words the rest of the UI uses.
+    expect(within(kimGroup).getByRole('button', { name: "Open Kim's chat" })).toHaveTextContent(/^Open chat$/);
     fireEvent.click(within(kimGroup).getByRole('button', { name: 'Steer' }));
     act(() => {
       vi.advanceTimersByTime(20);
@@ -469,7 +480,7 @@ describe('Attention Switchboard features', () => {
     } as never);
     renderSwitchboard();
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
-    expect(screen.getByTestId('attention-slots-count')).toHaveTextContent('0 active');
+    expect(screen.getByTestId('attention-slots-count')).toHaveTextContent(/^0$/);
     // Not free either: the idle roster offers work to the other two only.
     expect(screen.getByTestId('slot-idle-roster')).not.toHaveTextContent('Linus');
   });
@@ -600,6 +611,34 @@ describe('Attention Switchboard features', () => {
     const group = screen.getByTestId('slot-agent-group');
     expect(group).toHaveTextContent('Compare gyms');
     expect(within(group).queryByRole('button', { name: 'Steer' })).toBeNull();
+  });
+
+  it('beside Submit: nothing for a single question, "N still to answer" for several, and the key hint sits just before Submit', () => {
+    questionsWith([makePrompt()]);
+    const single = renderSwitchboard();
+    const submit = within(screen.getByTestId('attention-question-card')).getByRole('button', { name: /^Submit/ });
+    expect(submit.parentElement).not.toHaveTextContent(/left|still to answer/);
+    // The hint reads as Submit's shortcut, not Skip's.
+    expect(submit.previousElementSibling).toHaveTextContent(/Enter submit$/);
+    single.unmount();
+
+    const two = makePrompt({
+      questions: [
+        makePrompt().questions[0],
+        { questionId: 'when', header: 'When', question: 'When should it ship?', options: [{ label: 'Today' }, { label: 'Monday' }] },
+      ],
+    });
+    questionsWith([two], undefined, { q1: 1 });
+    const several = renderSwitchboard();
+    const lastStep = within(screen.getByTestId('attention-question-card')).getByRole('button', { name: /^Submit/ });
+    expect(lastStep.parentElement).toHaveTextContent('2 still to answer');
+    expect(lastStep.parentElement).not.toHaveTextContent(/\d left/);
+    several.unmount();
+
+    // The phone card says it the same way.
+    questionsWith([two], undefined, { q1: 1 });
+    renderSwitchboard(true);
+    expect(screen.getByTestId('attention-question-card')).toHaveTextContent('2 still to answer');
   });
 
   it('the arrows move a single-select choice without stepping on, and the group is one Tab stop', () => {
@@ -769,5 +808,145 @@ describe('Attention Switchboard features', () => {
     fireEvent.click(screen.getByTestId('attention-brief-toggle'));
     expect(localStorage.getItem('nerve:attention:briefHidden')).toBeNull();
     expect(screen.getByTestId('attention-day-slot')).toBeInTheDocument();
+  });
+});
+
+describe('the quiet desktop', () => {
+  /** Every chat read and none asks, so nothing waits on the operator. */
+  function quiet() {
+    questionsWith([]);
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [key, { status: 'empty' }])));
+  }
+  const askBoxes = () => screen.getAllByRole('textbox', { name: /^(Ask|Reply to) / });
+
+  it('shows the phone\'s card in Needs you, with its Ask box and Give work, and no dock at the foot', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'requestAnimationFrame'] });
+    vi.setSystemTime(NOW);
+    quiet();
+    renderSwitchboard();
+
+    const clear = await screen.findByTestId('attention-clear');
+    expect(within(screen.getByRole('region', { name: /^Needs you/ })).getByTestId('attention-clear')).toBe(clear);
+    expect(within(clear).getByRole('heading', { level: 3 })).toHaveTextContent('Nothing needs you right now.');
+    expect(clear).toHaveTextContent('Forge, Kim and Linus are idle.');
+    expect(clear).toHaveTextContent('What should happen next?');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    expect(askBoxes()).toEqual([box]);
+    expect(screen.queryByTestId('attention-ask-dock')).toBeNull();
+    // Send is the one warm control; Give work is an outline button at the desktop row height.
+    expect(within(clear).getByRole('button', { name: 'Send' })).toHaveAttribute('data-warm', 'true');
+    const give = within(clear).getByRole('button', { name: 'Give Linus work' });
+    expect(give.className).toContain('min-h-[var(--row-unit)]');
+    expect(give.className).not.toContain('min-h-[44px]');
+    expect(within(clear).getAllByRole('button', { name: /^Give .* work$/ }).map((button) => button.textContent)).toEqual([
+      'Give Forge work',
+      'Give Kim work',
+      'Give Linus work',
+    ]);
+
+    fireEvent.click(give);
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    expect(document.activeElement).toBe(within(clear).getByRole('textbox', { name: 'Ask Linus' }));
+
+    // `/` focuses the same box, wherever it stands.
+    give.focus();
+    fireEvent.keyDown(window, { key: '/' });
+    expect(document.activeElement).toBe(within(clear).getByRole('textbox', { name: 'Ask Linus' }));
+  });
+
+  it('keeps the card while an agent works, and names who works and who is idle', async () => {
+    quiet();
+    sessionMock.mockReturnValue({
+      sessions: [...FLEET, { key: 'agent:kim:subagent:sync', label: 'Sync webhooks', spawnedBy: 'agent:kim:main', updatedAt: NOW - MINUTE } as Session],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: { 'agent:kim:subagent:sync': true },
+    });
+    renderSwitchboard();
+
+    const clear = await screen.findByTestId('attention-clear');
+    expect(clear).toHaveTextContent('Kim is working. Forge and Linus are idle.');
+    expect(within(clear).queryByRole('button', { name: 'Give Kim work' })).toBeNull();
+    expect(askBoxes()).toHaveLength(1);
+    expect(screen.queryByTestId('attention-ask-dock')).toBeNull();
+    // The working slot stays on the right as before.
+    expect(within(screen.getByTestId('slot-agent-group')).getByText('Sync webhooks')).toBeInTheDocument();
+  });
+
+  it('keeps the dock at the foot, and no card, while something needs you', () => {
+    quiet();
+    setSources([reviewTask()]);
+    renderSwitchboard();
+
+    expect(screen.queryByTestId('attention-clear')).toBeNull();
+    const dock = screen.getByTestId('attention-ask-dock');
+    expect(askBoxes()).toEqual([within(dock).getByRole('textbox', { name: 'Ask Forge' })]);
+  });
+
+  it('a question that arrives while the card\'s box is in use moves it to the dock with its text and focus', async () => {
+    quiet();
+    const { rerender } = renderSwitchboard();
+    const clear = await screen.findByTestId('attention-clear');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    box.focus();
+    fireEvent.change(box, { target: { value: 'Plan the 1.8 release' } });
+
+    questionsWith([makePrompt()]);
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.queryByTestId('attention-clear')).toBeNull();
+    const docked = within(screen.getByTestId('attention-ask-dock')).getByRole('textbox', { name: 'Ask Forge' });
+    expect(docked).toHaveValue('Plan the 1.8 release');
+    expect(docked).toHaveFocus();
+    expect(askBoxes()).toEqual([docked]);
+  });
+
+  it('a send answered after the box has moved to the dock leaves what was typed there since', async () => {
+    quiet();
+    let answer: (value: { status: string }) => void = () => {};
+    // Only the send is held open; every other call answers at once, as the gateway would.
+    const rpc = vi.fn((method: string) => (method === 'chat.send'
+      ? new Promise<{ status: string }>((resolve) => { answer = resolve; })
+      : Promise.resolve({})));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: vi.fn(() => () => {}) } as never);
+    const { rerender } = renderSwitchboard();
+    const clear = await screen.findByTestId('attention-clear');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    fireEvent.change(box, { target: { value: 'Plan the 1.8 release' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('chat.send', expect.objectContaining({ message: 'Plan the 1.8 release' })));
+
+    // A question arrives before the gateway answers: the box moves to the dock, and more is typed.
+    questionsWith([makePrompt()]);
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    const docked = within(screen.getByTestId('attention-ask-dock')).getByRole('textbox', { name: 'Ask Forge' });
+    fireEvent.change(docked, { target: { value: 'Plan the 1.8 release, and list what slipped' } });
+
+    await act(async () => { answer({ status: 'started' }); });
+    expect(docked).toHaveValue('Plan the 1.8 release, and list what slipped');
+  });
+
+  it('a send answered after the box has moved still clears text that was not changed', async () => {
+    quiet();
+    let answer: (value: { status: string }) => void = () => {};
+    // Only the send is held open; every other call answers at once, as the gateway would.
+    const rpc = vi.fn((method: string) => (method === 'chat.send'
+      ? new Promise<{ status: string }>((resolve) => { answer = resolve; })
+      : Promise.resolve({})));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: vi.fn(() => () => {}) } as never);
+    const { rerender } = renderSwitchboard();
+    const clear = await screen.findByTestId('attention-clear');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    fireEvent.change(box, { target: { value: 'Plan the 1.8 release' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(rpc).toHaveBeenCalled());
+
+    questionsWith([makePrompt()]);
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    const docked = within(screen.getByTestId('attention-ask-dock')).getByRole('textbox', { name: 'Ask Forge' });
+    expect(docked).toHaveValue('Plan the 1.8 release');
+    await act(async () => { answer({ status: 'started' }); });
+    await waitFor(() => expect(docked).toHaveValue(''));
   });
 });

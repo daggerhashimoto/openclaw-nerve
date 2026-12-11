@@ -29,6 +29,8 @@ import {
 } from '../lib/token-usage.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { config } from '../lib/config.js';
+import { gatewayLacks, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
+import fs from 'node:fs/promises';
 
 const app = new Hono();
 
@@ -53,11 +55,30 @@ async function scanTranscriptReport(): Promise<UsageReport> {
   return assembleReport(rows, new Set(), { source: 'files', range: 'all' });
 }
 
+/** Whether this host has OpenClaw session transcripts to scan at all. */
+async function hasTranscriptDirs(): Promise<boolean> {
+  for (const dir of await resolveSessionTranscriptDirs(config.sessionsDir)) {
+    try {
+      if ((await fs.stat(dir)).isDirectory()) return true;
+    } catch {
+      // not there
+    }
+  }
+  return false;
+}
+
 async function loadReport(range: UsageRange, tz: string): Promise<UsageReport> {
   try {
     return await fetchUsageReport(range, tz);
   } catch (err) {
-    if (isUnsupportedMethodError(err)) return scanTranscriptReport();
+    if (isUnsupportedMethodError(err)) {
+      // A gateway that lists its methods and refused sessions.usage, on a host with no transcripts
+      // to fall back on, has no usage to show: say so rather than report nothing spent.
+      if (await gatewayLacks('sessions.usage') && !(await hasTranscriptDirs())) {
+        throw Object.assign(new Error('unknown method: sessions.usage'), { gatewayUnsupported: 'sessions.usage' });
+      }
+      return scanTranscriptReport();
+    }
     throw err;
   }
 }
@@ -117,6 +138,13 @@ app.get('/api/tokens', rateLimitGeneral, async (c) => {
   try {
     return c.json({ ...(await view.fetch()), updatedAt: Date.now() });
   } catch (err) {
+    const missing = unsupportedRequirement(err);
+    if (missing) {
+      return gatewayUnsupportedRead(c, missing, {
+        ...assembleReport([], new Set(), { source: 'gateway', range: rangeParam }),
+        updatedAt: Date.now(),
+      });
+    }
     const error = err instanceof Error ? err.message : 'Usage is unavailable';
     console.warn('[tokens] usage report failed:', error);
     if (view.lastGood) {

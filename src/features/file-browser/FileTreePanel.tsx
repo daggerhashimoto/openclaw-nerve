@@ -15,6 +15,8 @@ import {
   flattenVisibleFileTree,
 } from './fileTreeRows';
 import { useFileTree } from './hooks/useFileTree';
+import { GatewayUnavailable } from '@/components/GatewayUnavailable';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useSettings } from '@/contexts/SettingsContext';
 import type { TreeEntry } from './types';
@@ -142,6 +144,8 @@ export function FileTreePanel({
     entries, loading, error, expandedPaths, selectedPath,
     loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, applyPathChange, handleFileChange, refreshOpenDirectories, revealPath,
   } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries);
+  // A workspace that lives on the gateway, on a gateway without agents.files.list, cannot be listed at all.
+  const filesAbsent = useGatewayLacks('agents.files.list');
 
   // React to external file changes. Every change newer than the last one handled counts, so changes that land
   // together (a new folder and its first file) all refresh; sequence keeps repeated same-path events distinct,
@@ -974,6 +978,8 @@ export function FileTreePanel({
                 Retry
               </button>
             </div>
+          ) : entries.length === 0 && workspaceInfo?.remoteWorkspace && filesAbsent ? (
+            <GatewayUnavailable what="workspace files" />
           ) : entries.length === 0 ? (
             <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">
               Empty workspace

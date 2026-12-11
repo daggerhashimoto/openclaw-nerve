@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import type { HiddenRows } from './hiddenRows';
+import { fetchGatewayRoute, gatewayLacksNow } from '@/lib/gatewayMethods';
 
 /** A cron row the agents column lists, for the dialog's own switch. */
 export interface CronRowOption {
@@ -51,9 +52,10 @@ function jobIdOf(sessionKey: string): string {
 function useCronJobNames(open: boolean): ReadonlyMap<string, string> {
   const [names, setNames] = useState<ReadonlyMap<string, string>>(() => new Map());
   useEffect(() => {
-    if (!open) return;
+    // A gateway without cron.list has no job names to give
+    if (!open || gatewayLacksNow('cron.list')) return;
     const controller = new AbortController();
-    fetch('/api/crons', { signal: controller.signal })
+    fetchGatewayRoute('/api/crons', { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { result?: { jobs?: unknown[]; details?: { jobs?: unknown[] } } } | null) => {
         const jobs = data?.result?.jobs ?? data?.result?.details?.jobs ?? [];

@@ -9,35 +9,164 @@ browser ── Nerve (/ws proxy) ──ws── nerve-hermes-sidecar ──http�
                  GATEWAY_TOKEN            HERMES_API_KEY (stays here)
 ```
 
+With it, Nerve's chat, sessions, model picker, Crons tab, Attention queue (command approvals), question forms, usage panel, Kanban runs and subagents work against Hermes, and turns made in Hermes' own CLI or apps show up in an open Nerve tab without a reload. [What it does](#what-it-does) lists each feature and [Known limits](#known-limits) what is left out.
+
 > **Trust boundary.** The Hermes API key is all-powerful: anyone holding it can run shell commands as the user Hermes runs as, and create, read and delete sessions and cron jobs. Hermes has no scopes and no device pairing. The sidecar keeps the key inside its own process. It is never sent to a client, never logged, and never written to the state directory. Nerve and its browser hold only the sidecar token, which works only against the sidecar's protocol surface.
 >
 > - Keep the sidecar on loopback (the default). It refuses another bind address unless you set `HERMES_SIDECAR_ALLOW_NON_LOOPBACK=1`.
 > - Keep Hermes on loopback too. Plain `http://` to a remote Hermes is refused unless you set `HERMES_SIDECAR_ALLOW_INSECURE_HERMES=1`.
 > - Anyone who can use your Nerve can drive Hermes through it. Put Nerve behind its own authentication (`NERVE_AUTH`) if anyone else can reach it.
-> - Run Hermes with a sandboxed terminal backend if you can. Ordinary commands (`ls`, `uname`, `sleep`) run without an approval prompt, and approvals do not show in Nerve until HS-04 lands.
+> - Set Hermes' `approvals.mode` to `manual` (step 1). Then Hermes asks before running a command it flags as dangerous, and the request shows in Nerve's Attention queue. Ordinary commands (`ls`, `uname`, `sleep`) still run without asking, and most other tools (web, memory, skills, cron) never ask, so run Hermes with a sandboxed terminal backend if you can.
+> - To make a leaked token alone not enough to open the WebSocket, turn on the device allow-list (`HERMES_SIDECAR_ALLOWED_DEVICES`, see [Optional features](#optional-features)).
 
 ## Run it from a Nerve checkout
 
-1. Run Hermes Agent v1.0.0 with its API server on, and give it an `API_SERVER_KEY`. It listens on `127.0.0.1:8642` by default.
-2. Start the sidecar from the root of the Nerve checkout:
+You need Hermes Agent v1.0.0 (the version the sidecar is tested against; at startup it warns about another version and checks the routes it uses) and a Nerve checkout. Hermes' home is `~/.hermes` by default (`HERMES_HOME`, or a profile's own directory, when you use profiles).
 
-   ```bash
-   export HERMES_API_KEY='<the Hermes API_SERVER_KEY>'
-   export HERMES_SIDECAR_TOKEN="$(openssl rand -hex 32)"
-   npm run hermes-sidecar
-   # [hermes-sidecar] info listening on ws://127.0.0.1:18791
-   ```
+### 1. Turn on Hermes' API server, with manual approvals
 
-3. Point Nerve at the sidecar in Nerve's `.env`, then restart Nerve:
+Add these lines to Hermes' `.env` (`~/.hermes/.env`):
 
-   ```bash
-   GATEWAY_URL=http://127.0.0.1:18791
-   GATEWAY_TOKEN=<the same value as HERMES_SIDECAR_TOKEN>
-   ```
+```bash
+API_SERVER_ENABLED=true
+API_SERVER_KEY=<a long random key, for example from: openssl rand -hex 32>
+# Optional; these are the defaults
+API_SERVER_HOST=127.0.0.1
+API_SERVER_PORT=8642
+```
 
-4. Stop the sidecar with Ctrl-C or `SIGTERM`. A run that is still going stays in its state and resumes on the next start.
+Hermes refuses to start its API server without `API_SERVER_KEY`, also on loopback. Two profiles on one host need different `API_SERVER_PORT`s.
+
+Set approvals to manual in Hermes' `config.yaml` (`~/.hermes/config.yaml`):
+
+```yaml
+approvals:
+  mode: manual
+  timeout: 300        # seconds Hermes waits for an answer (Hermes' default)
+```
+
+or run `hermes config set approvals.mode manual`. **Do this before you rely on Nerve's Attention queue.** Hermes' default is `smart`: an auxiliary model decides on dangerous commands itself, and approves many with no prompt at all, so they never reach Nerve. With `off`, Hermes runs every command without asking. If you change `approvals.timeout`, set `HERMES_SIDECAR_APPROVALS_TIMEOUT_S` to the same number, so the deadline Nerve shows is Hermes' own.
+
+Then start (or restart) Hermes' gateway, which runs the API server and the cron scheduler:
+
+```bash
+hermes gateway run        # in the foreground; `hermes gateway install` sets it up as a background service
+```
+
+Check it: `curl -s http://127.0.0.1:8642/health` answers without a key.
+
+### 2. Start the sidecar
+
+From the root of the Nerve checkout:
+
+```bash
+export HERMES_API_KEY='<the Hermes API_SERVER_KEY>'
+export HERMES_SIDECAR_TOKEN="$(openssl rand -hex 32)"
+npm run hermes-sidecar
+# [hermes-sidecar] info listening on ws://127.0.0.1:18791
+```
+
+Set `HERMES_URL` if Hermes is not on `http://127.0.0.1:8642`. The startup log says which optional features are off and how to turn them on. Stop the sidecar with Ctrl-C or `SIGTERM`. A run that is still going stays in its state and resumes on the next start.
+
+### 3. Point Nerve at the sidecar
+
+In Nerve's `.env`, then restart Nerve:
+
+```bash
+GATEWAY_URL=http://127.0.0.1:18791
+GATEWAY_TOKEN=<the same value as HERMES_SIDECAR_TOKEN>
+```
+
+Nerve treats the sidecar as its gateway: nothing else in Nerve is configured for Hermes. Nerve names the agent from the sidecar (`Hermes` by default, `HERMES_SIDECAR_AGENT_NAME`), so its own `AGENT_NAME` does not matter here.
+
+**Nerve's setup wizard** (`npm run setup`) checks that the gateway answers and takes the token (it prints "Gateway reachable and token validated"). It is written for OpenClaw, so some of what it prints does not apply to the sidecar. Skip these:
+
+- adding origins to `gateway.controlUi.allowedOrigins` in `~/.openclaw/openclaw.json`, and `openclaw gateway restart`. Nerve on the same host works from any origin with no setting; for Nerve on another host see [Nerve on another host](#nerve-on-another-host);
+- `openclaw devices list` and `openclaw devices approve`. The sidecar has no pairing; use the device allow-list instead;
+- "Remote gateway detected: run `npm run skills:install` on the gateway host", and the bundled skills it installs into `~/.openclaw/skills`. Hermes does not read OpenClaw skills; it keeps its own;
+- "the gateway at 127.0.0.1 is forwarded from elsewhere (an SSH tunnel or a container)": the sidecar is simply not OpenClaw;
+- finding the token in `~/.openclaw/openclaw.json` or with `openclaw gateway status`. The token is your `HERMES_SIDECAR_TOKEN`.
+
+The wizard keeps `GATEWAY_TOKEN` in Nerve's `.env` (and a `.env.backup`), both mode 0600.
+
+## Optional features
+
+Each is off, or set to its safe choice, until you change it. The sidecar's startup log names what is off.
+
+### Questions (Hermes' clarify tool)
+
+When a run asks the operator something with Hermes' `clarify` tool, Nerve shows the question in its form above the composer and the answer goes back to the run. Hermes leaves `clarify` out of API runs by default, so turn it on in Hermes' `config.yaml`:
+
+```yaml
+platform_toolsets:
+  api_server: [hermes-api-server, clarify]
+```
+
+Hermes picks the change up at its next run; restart the sidecar, which decides at startup whether questions are on (`HERMES_SIDECAR_QUESTIONS=auto` reads Hermes' toolsets; `on` or `off` decide without asking). If you changed Hermes' `agent.clarify_timeout` (90 s by default), set `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` to the same value. Details: [questions](docs/questions.md).
+
+### Desk summaries and the day brief (one-shot runs)
+
+Nerve's Desk asks the gateway for short summaries of threads and for a day brief with a bare model call. Hermes has no bare model call: every run through its API is a full agent turn with every tool Hermes enables for API runs (terminal, files, web, browser, memory, skills, cron, delegation and any MCP servers). So these are off by default, and Nerve shows no new summaries. Turn them on with:
+
+```bash
+export HERMES_SIDECAR_ALLOW_ONESHOT_RUNS=1
+```
+
+With it on, the sidecar tells the model to use no tools, stops a run at the first sign of a tool, and fails a summary whose run used one. That cannot undo what the first batch of tool calls did before the stop, and text in a summarised thread (from a web page or a file, say) could ask for tools. Before you turn it on, narrow `platform_toolsets.api_server` in Hermes to what your chats need and use a sandboxed terminal backend; `approvals.mode: manual` does not cover most other tools (web, memory, skills, cron, session search). At startup the sidecar warns about each toolset these runs can reach. `HERMES_SIDECAR_ONESHOT_TIMEOUT_MS` and `HERMES_SIDECAR_ONESHOT_CONCURRENCY` tune them. Details, and why it is off: [roster, models and status](docs/models-and-status.md#why-agent-is-off-by-default).
+
+### Device allow-list
+
+Nerve's server signs every connect with its ed25519 device identity, and the sidecar verifies the signature the way an OpenClaw gateway does. To let only your Nerve connect, list its device id:
+
+```bash
+export HERMES_SIDECAR_ALLOWED_DEVICES=<64 hex characters>
+```
+
+The id is `deviceId` in `device-identity.json` in Nerve's data directory (`~/.nerve` unless `NERVE_DATA_DIR` says otherwise), and the sidecar logs it (`client device verified`). Several ids are comma-separated. With the list set, the token alone no longer opens the WebSocket; keep Nerve's and the sidecar's clocks within 2 minutes of each other. `POST /tools/invoke` still takes the token alone, because Nerve's server calls it with nothing else. Details: [security](docs/security.md).
+
+### Nerve on another host
+
+The sidecar takes connections from loopback only. For a Nerve on another machine, bind the sidecar to an address that machine reaches and allow it:
+
+```bash
+export HERMES_SIDECAR_HOST=<an address on a private network>
+export HERMES_SIDECAR_ALLOW_NON_LOOPBACK=1
+export HERMES_SIDECAR_ALLOWED_PEERS=<Nerve's address, or a CIDR block>
+```
+
+The sidecar has no TLS: put it on a private network (a VPN, a tailnet) or behind a TLS reverse proxy, and list the proxy in `HERMES_SIDECAR_ALLOWED_PEERS`. A browser page that talks to the sidecar directly, not through Nerve's `/ws` proxy, also needs its origin in `HERMES_SIDECAR_ALLOWED_ORIGINS`. Turn on the device allow-list too.
+
+### Allow always
+
+Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking about commands of that kind in that Hermes session until Hermes restarts. `HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS=always` makes it Hermes' permanent allow-list instead (`command_allowlist` in its `config.yaml`, for every session and client until you remove the entry), and `off` stops offering it. Details: [approvals](docs/approvals.md).
+
+## What it does
+
+`hello-ok` advertises exactly what is implemented. Everything else answers `INVALID_REQUEST` with `unknown method: <name>`, and Nerve's fallbacks already handle that text. `src/manifest.ts` lists every gateway method, tool and event Nerve uses, marked implemented or unsupported, with the reason when it is left out.
+
+| Feature in Nerve | Methods and events | Hermes behind it | More |
+|---|---|---|---|
+| Chat: send, stream, stop, history | `chat.send`, `chat.history`, `chat.abort`, `chat.message.get`; events `chat`, `agent` | `POST /v1/runs` with `Idempotency-Key`, `GET /v1/runs/{id}/events`, `POST /v1/runs/{id}/stop`, `GET /api/sessions/{id}/messages` | [Sessions](#sessions), [Turns](#turns), [History](#history) |
+| The agent | `agents.list` | (the one agent this sidecar fronts, named by `HERMES_SIDECAR_AGENT_NAME`) | |
+| Sessions: list, new chat, rename, pin, archive, delete, reset, subagents and Kanban runs | `sessions.list`, `sessions.create`, `sessions.patch`, `sessions.delete`, `sessions.reset`, `sessions.get`, `sessions.send`; event `sessions.changed` | `/api/sessions` | [sessions lifecycle](docs/sessions.md) |
+| Model picker and effort, per session | `models.list`, `status`, `sessions.patch` (`model`, `thinkingLevel`) | `GET /api/model/options`; the model goes in each run body | [sessions lifecycle](docs/sessions.md), [roster, models and status](docs/models-and-status.md) |
+| Desk summaries and day brief (opt-in) | `agent` | one-shot `POST /v1/runs` in a throwaway session | [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) |
+| Crons tab | `cron.list`, `cron.runs`, `cron.add`, `cron.update`, `cron.remove`, `cron.run` | Hermes' own scheduler, `/api/jobs` | [crons](docs/crons.md) |
+| Attention queue: command approvals | `exec.approval.list`, `exec.approval.resolve`; events `exec.approval.requested`, `exec.approval.resolved` | `approval.request` on the run's stream, `POST /v1/runs/{id}/approval` | [approvals](docs/approvals.md) |
+| Question forms (opt-in in Hermes) | `question.list`, `question.resolve`; events `question.requested`, `question.resolved` | `clarify.request` on the run's stream, `POST /v1/runs/{id}/clarify` | [questions](docs/questions.md) |
+| Usage panel and the Desk's activity | `sessions.usage`, `sessions.usage.logs`, `usage.status` | token and cost columns of `GET /api/sessions`, message pages | [usage](docs/usage.md) |
+| Turns from Hermes' CLI, apps and crons in an open tab | `sessions.messages.subscribe`, `sessions.messages.unsubscribe`; event `session.message` | polling the session's newest rows and the session list | [session events](docs/session-events.md) |
+| Nerve's server: Kanban results, session info | `POST /tools/invoke` with `sessions_history`, `subagents`, `sessions_list`, `session_status` | the same methods, inside the sidecar | [tools](docs/tools.md) |
+| Health and compatibility | `GET /health` (with `checks`) | Hermes' `/health`, and route probes when the version is in doubt | [conformance](docs/conformance.md) |
+| Access control | token, device signatures and allow-list, peers, origins, rate limits, lockout | | [security](docs/security.md) |
+
+It also sends `tick` and `shutdown`. `GET /health` answers 200 while Hermes answers, otherwise 503; also 503, with `status` `starting` or `stopping`, while the sidecar starts or stops, when it refuses WebSocket upgrades too. A frame before `connect` is at most 64 KiB (the socket closes with 1009); an event larger than a quarter of a client's buffer (at most 4 MiB) is not sent to it, and the gap it leaves in `seq` makes Nerve read history again; a run's `chat`, `agent` and `sessions.changed` frames go only to connections with the scope to read a chat.
 
 ## Configuration
+
+Every setting is an environment variable of the sidecar's process. Startup errors list every problem at once, name the variable, and never print a value.
+
+### Settings you may change
 
 | Variable | Default | What it is |
 |---|---|---|
@@ -48,36 +177,60 @@ browser ── Nerve (/ws proxy) ──ws── nerve-hermes-sidecar ──http�
 | `HERMES_SIDECAR_PORT` | `18791` | Port for the WebSocket, `/health` and `/tools/invoke`. |
 | `HERMES_SIDECAR_STATE_DIR` | `~/.nerve/hermes-sidecar` | Where `state.json` lives. The directory is set to `0700` and the file to `0600` at every start, also when they existed with wider modes; when that fails, the sidecar does not start. |
 | `HERMES_SIDECAR_AGENT_ID` | `hermes` | The agent id Nerve sees. Sessions are `agent:<id>:…`. |
+| `HERMES_SIDECAR_AGENT_NAME` | `Hermes` | The agent's name in Nerve (at most 64 printable characters). |
 | `HERMES_SIDECAR_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs go to stderr, with credentials scrubbed. |
-| `HERMES_SIDECAR_FRAME_LOG` | (off) | Path of a JSONL log of every protocol frame, for debugging. Credentials are blanked, but conversation text is not: keep the file private. It is set to `0600` at every start (the sidecar does not start when that fails), and stops at 64 MB. |
-| `HERMES_SIDECAR_HERMES_TIMEOUT_MS` | `15000` | Deadline for one Hermes HTTP request. Event streams use an idle timeout instead. |
 | `HERMES_SIDECAR_ALLOW_NON_LOOPBACK` | off | Allow a non-loopback bind. |
 | `HERMES_SIDECAR_ALLOW_INSECURE_HERMES` | off | Allow `http://` to a non-loopback Hermes. |
+| `HERMES_SIDECAR_ALLOWED_DEVICES` | empty (off) | Comma-separated device ids (64 hex characters). When set, only these devices connect, each with a verified signature. |
+| `HERMES_SIDECAR_ALLOWED_PEERS` | empty | Comma-separated addresses or CIDR blocks (`10.0.0.5`, `100.64.0.0/10`, `fd00::/8`) that may connect besides loopback, and the reverse proxies whose forwarded requests are let in. |
+| `HERMES_SIDECAR_ALLOWED_ORIGINS` | empty | Comma-separated origins (`https://nerve.example`) whose browser pages may connect directly; once set, every request that sends an Origin must send a listed or loopback one. |
+| `HERMES_SIDECAR_APPROVALS_TIMEOUT_S` | `300` | Hermes' `approvals.timeout`, in seconds (0 to 31536000): the deadline Nerve shows for each approval. Keep it equal to Hermes'. `0` shows no deadline. |
+| `HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS` | `session` | What Nerve's "Allow always" sends: `session`, `always` (Hermes' permanent allow-list) or `off` (not offered). |
+| `HERMES_SIDECAR_QUESTIONS` | `auto` | Question forms: `auto` (on when Hermes offers `clarify` to API runs, or when the sidecar cannot tell), `on` or `off`. |
+| `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` | `90` | Hermes' `agent.clarify_timeout`, in seconds (0 to 86400), for the countdown Nerve shows. `0`: Hermes waits without limit. |
+| `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` | off | Desk summaries and the day brief. Read [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) first. |
+| `HERMES_SIDECAR_EVENTS` | on | `0` turns off live updates of turns made outside the sidecar; Nerve then shows them at its next history read. |
 
-Startup errors list every problem at once, name the variable, and never print a value.
+### Tuning and debugging
 
-## What v1 (HS-00) does
+The defaults suit a Nerve with a few tabs; change these only for a reason.
 
-`hello-ok` advertises exactly what is implemented. Everything else answers `INVALID_REQUEST` with `unknown method: <name>`, and Nerve's fallbacks already handle that text. `src/manifest.ts` lists every gateway method, tool and event Nerve uses, marked implemented or unsupported, with the card that will implement it or the reason v1 leaves it out.
+| Variable | Default | What it is |
+|---|---|---|
+| `HERMES_SIDECAR_FRAME_LOG` | (off) | Path of a JSONL log of every protocol frame, for debugging. Credentials are blanked, but conversation text is not: keep the file private. It is set to `0600` at every start (the sidecar does not start when that fails), and stops at 64 MB. |
+| `HERMES_SIDECAR_HERMES_TIMEOUT_MS` | `15000` | Deadline for one Hermes HTTP request (100 to 600000). Event streams use an idle timeout instead. |
+| `HERMES_SIDECAR_MODELS_CACHE_MS` | `30000` | How long Hermes' model options are kept (0 to 600000; 0 reads them on every call). |
+| `HERMES_SIDECAR_ONESHOT_TIMEOUT_MS` | `90000` | The longest one Desk summary run may take, waiting included (5000 to 600000). |
+| `HERMES_SIDECAR_ONESHOT_CONCURRENCY` | `2` | Desk summary runs at once in Hermes (1 to 8). |
+| `HERMES_SIDECAR_CRON_RUN_SESSIONS` | `600` | The most cron-run sessions one `cron.runs` reads from Hermes (50 to 5000). |
+| `HERMES_SIDECAR_CRON_QUEUE_WAIT_MS` | `4000` | How long a change to a job waits for the change before it on the same job before it is refused (100 to 60000). Keep it below Nerve's 10 s gateway timeout. |
+| `HERMES_SIDECAR_APPROVALS_RECONCILE_MS` | `15000` | How often pending approvals are checked against Hermes while a tab is connected (1000 to 600000). |
+| `HERMES_SIDECAR_USAGE_CACHE_MS` | `30000` | How long one read of Hermes' session list answers usage requests (0 to 600000). |
+| `HERMES_SIDECAR_USAGE_MAX_SESSIONS` | `5000` | The most sessions one usage read takes in (200 to 50000); past it the panel says the total may be short. |
+| `HERMES_SIDECAR_EVENTS_POLL_MS` | `2000` | How often a session open in a tab is read for turns made elsewhere (250 to 60000). Quiet sessions are read up to 8 times less often. |
+| `HERMES_SIDECAR_EVENTS_LIST_POLL_MS` | `15000` | How often the session list is read while a tab is subscribed (1000 to 600000). Up to 4 times less often while nothing changes. |
+| `HERMES_SIDECAR_TOOLS_MAX_IN_FLIGHT` | `8` | Calls to `/tools/invoke` answered at once (1 to 64); more get 503 with `Retry-After: 1`. |
+| `HERMES_SIDECAR_PROBES_INTERVAL_MS` | `60000` | How often Hermes' `/health` is read again while a client is connected (0 to 3600000; 0 turns the re-check off). |
+| `HERMES_SIDECAR_PROBES_ROUTES` | `auto` | When the routes are probed: `auto` (when the Hermes version is outside the tested range or unknown), `always` (for a Hermes built from a source checkout) or `off`. |
+| `HERMES_SIDECAR_PROBES_TIMEOUT_MS` | `5000` | Deadline of one probe request (100 to 60000). |
+| `HERMES_SIDECAR_MAX_CONNECTIONS` | `64` | Open connections (1 to 1024). |
+| `HERMES_SIDECAR_MAX_FRAME_BYTES` | `8388608` | Largest inbound frame (64 KiB to 64 MiB), advertised in `hello-ok`. |
+| `HERMES_SIDECAR_MAX_IN_FLIGHT` | `64` | Requests one connection may have open (1 to 1024). |
+| `HERMES_SIDECAR_REQUEST_BURST` | `200` | Requests one connection may send at once (1 to 100000). |
+| `HERMES_SIDECAR_REQUEST_RATE` | `50` | Requests per second one connection may keep up after the burst (1 to 10000). |
+| `HERMES_SIDECAR_AUTH_MAX_FAILURES` | `10` | Authentication failures of one client within 60 s that lock it out (1 to 10000). |
+| `HERMES_SIDECAR_AUTH_LOCKOUT_MS` | `300000` | The first lockout (1000 to 86400000); a repeated one doubles, up to 8 times as long. |
 
-| Method | Hermes behind it |
-|---|---|
-| `chat.send` | `POST /v1/runs` with `Idempotency-Key`, then `GET /v1/runs/{id}/events` |
-| `chat.history` | `GET /api/sessions/{id}/messages` (`order=latest`, `before_cursor`) |
-| `chat.abort` | `POST /v1/runs/{id}/stop` |
-| `chat.message.get` | `GET /api/sessions/{id}/messages/{message_id}` |
-| `sessions.list` | `GET /api/sessions` |
-| `agents.list` | (the one agent this sidecar fronts) |
-
-It also sends the events `chat`, `agent`, `sessions.changed`, `tick` and `shutdown`, serves `GET /health` (200 while Hermes answers, otherwise 503; also 503, with `status` `starting` or `stopping`, while the sidecar starts or stops, when it refuses WebSocket upgrades too), and mounts `POST /tools/invoke`, which answers 404 `unsupported tool` for every tool until HS-08. A frame before `connect` is at most 64 KiB (the socket closes with 1009); an event larger than a quarter of a client's buffer (at most 4 MiB) is not sent to it, and the gap it leaves in `seq` makes Nerve read history again, and a run's `chat`, `agent` and `sessions.changed` frames go only to connections with the scope to read a chat.
+## How it works
 
 ### Sessions
 
 - `agent:hermes:main` is the default conversation. The sidecar creates its Hermes session on the first send.
 - Every other Hermes session appears in the list as `agent:hermes:direct:<id>`, including ones created in Hermes' own apps or CLI before the sidecar existed. An id with characters outside `A-Za-z0-9._-` gets a hashed slug (`h~…`) instead. Keys stay stable across calls and restarts. If the state is lost, a plain direct key is found again by asking Hermes for that id, and a hashed one among the sessions Hermes lists.
 - **One key per Hermes session.** A direct key naming a session that another key already maps (for example `agent:hermes:direct:<the main conversation's session id>`) is refused with `INVALID_REQUEST`, so two run queues never drive one Hermes session.
-- **Only `main` gets a session made for it.** A send to any other key that has no Hermes session is `NOT_FOUND`. A card that creates conversations (HS-01) maps the new key before sending to it.
-- The list shows up to 200 sessions, newest activity first. Hidden, archived and delegate-child sessions are left out. There is no subagent tree in v1, so a `spawnedBy` list is empty.
+- **Only `main` gets a session made on send.** A send to any other key that has no Hermes session is `NOT_FOUND`. `sessions.create` (a new chat, a subagent, a Kanban run) makes the Hermes session and maps its key before anything is sent to it.
+- The list shows up to 200 sessions, newest activity first, plus the pinned ones. When Hermes holds more, up to 50 more are read to fill in for sessions left out; if that second read fails, the first page is shown and the list is marked as cut short. Hidden, archived and delegate-child sessions are left out. A session made with `sessions.create` under a parent carries `parentSessionKey` and `spawnedBy`, so Nerve's subagent lists find it.
+- Sessions that Hermes' cron runs make are listed under keys of their own, `agent:hermes:cron:jobs:run:<id>`, which Nerve files as cron runs.
 - **Compaction.** Hermes v1.0.0 compacts in place by default: the active transcript is rewritten as new rows with new ids under the same session id, and the old rows are archived. `chat.history` reads the active view, which is what the model sees. A cursor whose row was archived gets a fresh tail with `windowReset: true`, and a tail read that shares no id with what Nerve holds makes Nerve replace it. The `include_compacted=true` view would show every turn twice (archived originals and their compacted copies), so it is not used.
 - **Rotation.** With `compression.in_place: false`, compaction gives the session a new id. The sidecar follows the live id Hermes returns, and a cursor from before the rotation gets a fresh tail with `windowReset: true`.
 - **Deleted sessions.** A session deleted in Hermes' own apps or CLI reads as empty, under the session id `hermes-deleted:<old id>`, so a tab still holding its transcript sees another conversation and lets it go. The next send to `agent:hermes:main` starts the conversation over in a new Hermes session. A send to any other deleted conversation fails with `NOT_FOUND`, every time, because Hermes fences deleted ids. A history read that answers after `main` already moved to a new session is read again on the new one.
@@ -85,7 +238,7 @@ It also sends the events `chat`, `agent`, `sessions.changed`, `tick` and `shutdo
 ### Turns
 
 - **Run ids.** The run id Nerve sees is the send's idempotency key. The key also goes to Hermes as `Idempotency-Key`; a key Hermes would refuse, because it is not 1-255 visible ASCII characters, is sent as a digest.
-- **Model.** Runs use Hermes' configured model. `/v1/runs` ignores a session's stored model lock, so a model has to go in each run body; `RunManager.setRunOptions` is the seam HS-01's model picker fills.
+- **Model.** `/v1/runs` ignores a session's stored model lock, so the model and effort Nerve's picker set for the session go in each run body. A session with none uses Hermes' configured model (`model.default`).
 - **Frames.** A run streams `agent` lifecycle start, a `chat` status frame, `agent` tool start/result with Hermes' `tool_call_id`, and `chat` deltas with v4 `deltaText`. It ends with the `agent` lifecycle end (or error), then `chat` `final`, `aborted` or `error`, in the order OpenClaw 2026.9 uses. The first text after a tool call starts a new text baseline, so narration before a tool call is not glued to the answer after it.
 - **After every run end** (completed, cancelled, failed, interrupted, or the stream lost), the sidecar:
   - reads back what Hermes stored and binds those rows to the send;
@@ -108,7 +261,7 @@ What each awkward case does:
 | Hermes unreachable mid-run | Retried. After 2 minutes without an answer the run ends with an error: "Lost contact with Hermes; the run may still be going." |
 | A send that fails before its POST (Hermes unreachable, the state cannot be written) | It fails (UNAVAILABLE, retryable, when the state cannot be written), and nothing is kept, so a resend under the same key posts it. A queued send that fails this way was already acknowledged: it ends with an `error` frame and is kept as failed, with its error, so a resend under its key answers `ok` and posts nothing. A duplicate of a send whose answer is still being prepared gets that answer: `in_flight` once the first is on disk, or the first one's refusal. |
 | Hermes refuses a send (4xx/5xx) | The send fails with the reason, and nothing is kept, so a resend posts again. |
-| A send whose POST got no answer (network, timeout) | It fails as `UNAVAILABLE`, but the prompt and the first request are kept. A resend with the same key posts the same request again, to the same conversation (a compacted session id is resolved by Hermes), and Hermes replays the run if it had taken it; it replays only for the same body, and answers a different one with 409. When that conversation was deleted or reset since, the resend is refused (`INVALID_REQUEST`): send it again as a new message. |
+| A send whose POST got no answer (network, timeout) | It fails as `UNAVAILABLE`, but the prompt and the first request are kept. A resend with the same key posts the same request again, to the same conversation (a compacted session id is resolved by Hermes), and Hermes replays the run if it had taken it; it replays only for the same body, and answers a different one with 409. When that conversation was deleted or reset since, the resend is refused (`INVALID_REQUEST`): send it again as a new message. A resend under that key with other words is refused too (`INVALID_REQUEST`), so Hermes never gets them under the first message's key. A queued send was already acknowledged, so it ends with an `error` frame; it can be sent again in the same way. |
 | A sidecar restart mid-run | Each unsettled run replays its stream from Hermes' backlog: events streamed before the restart rebuild the text, tool calls and frame numbering without being sent again, so `chat.history` reports the run as it was and the next frame continues it. When Hermes no longer holds the events streamed before the restart (it truncated the replay), `chat.history` reports the run as going without its in-flight text, and the last frame carries the reply Hermes stored. Queued sends start, and a send whose POST was in flight is posted again under the same key. |
 | Hermes no longer holds every event since the stream's cursor (`replay.truncated`) | The next text starts a new baseline (`replace`) rather than being glued to text it does not follow. The final frame carries the reply Hermes stored. |
 | Attachments on `chat.send` | Refused with `INVALID_REQUEST`. The sidecar advertises no attachment policy, so Nerve treats it as an older gateway. |
@@ -134,12 +287,24 @@ One exception: a send whose POST got no answer keeps its first floor when it is 
 
 Writes are atomic (temp file, fsync, rename) and debounced; a failed write leaves no temp file. A send is written before it is acknowledged or posted. A corrupt file is moved aside, not overwritten. Every table is bounded. Settled sends are pruned oldest first; a pruned send's key is remembered for up to 24 hours (Hermes' own idempotency window), within a table of 20,000 keys whose oldest go first when it is full, so a resend under it is answered as settled and not posted again; a key that has left the table reaches Hermes, which replays or refuses it within its own window. A pruned send whose POST got no answer is sent again, to the conversation it was posted to, with its first floor and request. The run registry is never pruned (a restart finds a run Hermes holds through it): when it holds 256 runs, a new send is refused with `UNAVAILABLE`, retryable, before it is written as being posted. Session mappings are evicted only when Hermes can give them back (`direct:` keys); the `main` mapping is always kept, and when the map is full of mappings that cannot be rebuilt, a new one of that kind is refused with `UNAVAILABLE` rather than evicting a conversation. The file never holds the Hermes key or the sidecar token.
 
-## Layout, and where later cards go
+## Known limits
+
+- **Not supported:** voice (Hermes reports no audio or realtime voice), Better (an OpenClaw plugin; Nerve hides it), Nerve's remote workspace file editor (Hermes has no file API), creating and deleting agents (Hermes profiles are made with its CLI; one sidecar fronts one profile), artifact downloads, OpenClaw skill status (Hermes keeps its own skills), the `memory_store` tool (Hermes has no memory write API), and restarting the gateway from a client. Nerve hides or falls back for each.
+- **No attachments on `chat.send`.**
+- **Turns made outside the sidecar** (Hermes' CLI, its apps, its crons) appear in an open tab row by row as Hermes stores them, within a few seconds, not streamed word by word, and with no "running" indicator: nothing in Hermes' HTTP API says such a turn is going.
+- **Approvals and questions only for runs the sidecar started.** A dangerous command or a clarify question in a turn started in Hermes' own apps, its CLI or a cron does not reach Nerve; Hermes has no HTTP feed of other runs' prompts.
+- **Usage by model.** Hermes keeps one model per session and reports no per-call model, so the usage panel files a session's whole usage under the model it has now; a conversation that switched models shows all of it under the last one. The totals are right.
+- **Desk summaries are off by default**, and when on they are full agent turns (see [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs)).
+- **Nerve's context meter** reads 0% for Hermes sessions.
+- `reasoning.available` events are not streamed live; thinking shows from history.
+- After an in-place compaction, the turns Hermes summarised leave the open chat (Hermes rewrites the transcript), and prompts sent before it lose their `idempotencyKey` and `runId` marks, because Hermes rewrote those rows under new ids.
+
+## Layout
 
 ```
 src/
   index.ts  config.ts  server.ts  manifest.ts  log.ts  settings.ts  probes.ts
-  protocol/   frames, handshake, scopes, device-block seam, hardening hooks, registry, connection, hub, endpoint, frame log
+  protocol/   frames, handshake, scopes, device signatures, hardening, registry, connection, hub, endpoint, frame log
   hermes/     transport (node:http, typed errors), SSE parser, types, one API per area
   state/      atomic files, the state store
   mapping/    session keys, transcript rows, run events → frames, paging cursors
@@ -148,28 +313,26 @@ src/
   tools/      /tools/invoke
 test/
   fake-hermes/  in-process fake of Hermes v1.0.0, one file per API area
-  fixtures/     live captures from Hermes v1.0.0 (with provenance), the schema subset, protocol/<card> schema files
-  unit/ gateway/ schema/ conformance/ seams/   tests; helpers/ for the harness and schema validation
-docs/           extending.md, and one file per method-group card
+  fixtures/     live captures from Hermes v1.0.0 (with provenance), the schema subset, one protocol schema file per method group
+  unit/ gateway/ schema/ conformance/ seams/ methods/   tests; helpers/ for the harness and schema validation
+docs/           extending.md, and one file per method group
 scripts/extract-protocol-subset.mjs  extract-card-schemas.mjs
 ```
 
-A method group is advertised only when its module exports handlers (and it is enabled). Each card fills its own files and flips its entries in `src/manifest.ts`, the one shared change it needs; [docs/extending.md](docs/extending.md) lists, card by card, the files it owns and the seams it uses (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each card's own schema file).
-
 ## Extending it
 
-Each method group builds on the seams described in [docs/extending.md](docs/extending.md) and writes up what it adds in its own file:
+A method group is advertised only when its module exports handlers (and it is enabled). [docs/extending.md](docs/extending.md) is the contributor guide: the seams a group builds on (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each group's own schema file), and which files each group owns. Each group writes up what it adds, its settings and its limits in its own file:
 
-- [HS-01 sessions lifecycle](docs/hs-01.md)
-- [HS-02 roster, models and status](docs/hs-02.md)
-- [HS-03 crons](docs/hs-03.md)
-- [HS-04 approvals](docs/hs-04.md)
-- [HS-05 questions](docs/hs-05.md)
-- [HS-06 usage](docs/hs-06.md)
-- [HS-07 session events](docs/hs-07.md)
-- [HS-08 tools facade](docs/hs-08.md)
-- [HS-09 conformance and drift guard](docs/hs-09.md)
-- [HS-10 security hardening](docs/hs-10.md)
+- [Sessions lifecycle](docs/sessions.md): new chats, rename, delete, reset, models and effort, subagents and Kanban runs
+- [Roster, models and status](docs/models-and-status.md): the model catalog, status, the agent's name, Desk summaries
+- [Crons](docs/crons.md)
+- [Approvals](docs/approvals.md)
+- [Questions](docs/questions.md)
+- [Usage](docs/usage.md)
+- [Session events](docs/session-events.md): turns made outside the sidecar
+- [Tools facade](docs/tools.md): `POST /tools/invoke`
+- [Conformance and drift guard](docs/conformance.md): startup checks, `/health` checks, and what to do when a guard fires
+- [Security hardening](docs/security.md): the threat model, devices, peers, origins and limits
 
 ## Tests
 
@@ -187,12 +350,3 @@ Temp files go under `os.tmpdir()`. Where `/tmp` is RAM-backed, point `TMPDIR` at
 - `test/schema/` validates every frame of a busy scripted session against `@openclaw/gateway-protocol` 2026.12.2. The schema is a vendored subset in `test/fixtures/protocol-subset.schema.json`, regenerated with `scripts/extract-protocol-subset.mjs`; vendoring keeps the 10 MB package out of Nerve's dependencies. To check another release, set `HERMES_SIDECAR_PROTOCOL_SCHEMA` to its full `protocol.schema.json`.
 - **The one schema exception.** The published `AgentEvent` forbids `sessionKey` and `agentId`, but Nerve requires `sessionKey` on agent events, and Nerve's own gateway simulator sends both. Agent events are validated with those two fields taken out.
 - `test/manifest.test.ts` checks that hello-ok advertises exactly the manifest's implemented methods and events, that every scope matches the published schema, and that every gateway method Nerve's code calls is listed.
-
-## Known gaps in v1
-
-- Everything the manifest marks unsupported: session lifecycle, models, status, crons, approvals, questions, usage, session subscriptions, the tools facade, voice, Better, remote workspace files, and agents create/delete.
-- No attachments on `chat.send`.
-- Turns started outside the sidecar (Hermes' own apps, its CLI, its crons) show up on the next history read, not live. That is HS-07.
-- The device block is parsed and kept, not verified. That is HS-10.
-- `reasoning.available` events are not streamed live; thinking shows from history.
-- After an in-place compaction, prompts sent before it lose their `idempotencyKey` and `runId` marks, because Hermes rewrote those rows under new ids.

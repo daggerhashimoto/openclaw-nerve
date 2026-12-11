@@ -368,6 +368,36 @@ describe('hooks and rules a group adds from attach', () => {
     expect(page.truncated).toBe(true);
   });
 
+  it('leaves a session a group deleted out of a list Hermes answered before the delete, by id or by lineage', async () => {
+    let tip = '';
+    const c = await start(METHOD_GROUPS, {
+      seed: (fake) => {
+        fake.store.createSession({ id: 'deleted_root' });
+        // Compressed since the group last read it: the list holds the tip, under the root it knows
+        tip = fake.store.rotate('deleted_root').id;
+        fake.store.createSession({ id: 'deleted_plain' });
+        fake.store.createSession({ id: 'still_here' });
+      },
+    });
+    const { directory, hermes } = h.sidecar.ctx;
+    // Hermes answers the list with all three, and the answer is held on its way back
+    const listing = h.fake.holdNext('GET', '/api/sessions', { mode: 'after' });
+    const reading = c.request('sessions.list', { limit: 200 }) as Promise<{ sessions: Array<{ key: string; sessionId?: string }> }>;
+    await listing.reached;
+    // A group deletes two of them meanwhile, knowing one only by the id and root it mapped before the rotation
+    expect(await hermes.sessions.delete('deleted_root')).toBe(true);
+    directory.noteDeleted('deleted_root', 'deleted_root');
+    expect(await hermes.sessions.delete('deleted_plain')).toBe(true);
+    directory.noteDeleted('deleted_plain');
+    listing.release();
+    const listed = (await reading).sessions.map((s) => s.key);
+    expect(listed).toContain('agent:hermes:direct:still_here');
+    expect(listed.some((key) => key.includes('deleted_') || key.includes(tip))).toBe(false);
+    // Nor did the late answer map them to keys
+    expect(h.sidecar.ctx.state.sessionByHermesId(tip)).toBeNull();
+    expect(h.sidecar.ctx.state.sessionByHermesId('deleted_plain')).toBeNull();
+  });
+
   it('lists the runs Hermes holds', async () => {
     const c = await start(METHOD_GROUPS);
     h.fake.store.scripts.push([{ hang: true }]);

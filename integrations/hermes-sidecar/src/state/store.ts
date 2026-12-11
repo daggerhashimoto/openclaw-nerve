@@ -153,6 +153,8 @@ export interface RetiredSend {
   floorRowId?: number | null;
   /** For an unanswered send: what its first POST asked for (SendRecord.posted), to repeat it as it was. */
   posted?: PostedRun | null;
+  /** For an unanswered send: the digest of its prompt (SendRecord.textDigest): a resend must send the same words. */
+  textDigest?: string | null;
 }
 
 const SEND_STATUSES = new Set<SendStatus>(['queued', 'posting', 'running', 'completed', 'cancelled', 'failed', 'interrupted', 'lost']);
@@ -288,6 +290,8 @@ export class SidecarState {
    * POST got no answer (`unanswered`) the Hermes session it was posted to.
    */
   private readonly retired = new Map<string, RetiredSend & { at: number }>();
+  /** The last reservation order handed out (`nextCreatedAt`), kept on disk so it never goes back. */
+  private lastCreatedAt = 0;
   /** Extension tables opened in this process, and ones read from the file but not opened yet. */
   private readonly extensions = new Map<string, { table: Map<string, unknown>; max: number }>();
   private readonly extensionsRaw = new Map<string, Record<string, unknown>>();
@@ -343,8 +347,12 @@ export class SidecarState {
     }
     for (const [key, entry] of Object.entries(asRecord(root.sends) ?? {})) {
       const loaded = loadSend(key, entry);
-      if (loaded) this.sends.set(key, loaded);
+      if (loaded) {
+        this.sends.set(key, loaded);
+        this.lastCreatedAt = Math.max(this.lastCreatedAt, loaded.createdAt);
+      }
     }
+    if (typeof root.lastCreatedAt === 'number' && Number.isFinite(root.lastCreatedAt)) this.lastCreatedAt = Math.max(this.lastCreatedAt, root.lastCreatedAt);
     for (const [key, entry] of Object.entries(asRecord(root.runs) ?? {})) {
       const loaded = loadRun(key, entry);
       if (loaded) this.runs.set(key, loaded);
@@ -358,6 +366,7 @@ export class SidecarState {
         ...(v.unanswered === true ? {
           unanswered: true, sessionId: nullableString(v.sessionId), lineageRootId: nullableString(v.lineageRootId),
           floorRowId: floorRowId(v.floorRowId), posted: loadPosted(v.posted),
+          textDigest: nullableString(v.textDigest),
         } : {}),
       });
     }
@@ -500,6 +509,17 @@ export class SidecarState {
     if (this.runs.delete(runId)) this.changed();
   }
 
+  /**
+   * The reservation order of a new send (`SendRecord.createdAt`, `RunRef.createdAt`): the time now,
+   * or one more than the last one handed out when that is later. The last one is kept on disk, so
+   * the order never goes back, also across a restart after the clock moved back.
+   */
+  nextCreatedAt(): number {
+    this.lastCreatedAt = Math.max(Date.now(), this.lastCreatedAt + 1);
+    this.changed();
+    return this.lastCreatedAt;
+  }
+
   // ─── Bounds ────────────────────────────────────────────────────────────────
 
   private pruneSends(): void {
@@ -527,7 +547,7 @@ export class SidecarState {
       sessionKey: send.sessionKey, at: now,
       ...(unanswered ? {
         unanswered: true, sessionId: send.sessionId, lineageRootId: send.lineageRootId ?? null,
-        floorRowId: send.floorRowId ?? null, posted: send.posted ?? null,
+        floorRowId: send.floorRowId ?? null, posted: send.posted ?? null, textDigest: send.textDigest,
       } : {}),
     });
     for (const [key, value] of this.retired) {
@@ -579,6 +599,7 @@ export class SidecarState {
   serialize(): string {
     return JSON.stringify({
       version: STATE_VERSION,
+      lastCreatedAt: this.lastCreatedAt,
       sessions: Object.fromEntries(this.sessions),
       sends: Object.fromEntries(this.sends),
       runs: Object.fromEntries(this.runs),

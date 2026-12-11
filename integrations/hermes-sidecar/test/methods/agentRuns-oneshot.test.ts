@@ -312,6 +312,29 @@ describe('OneShotRunner', () => {
     expect([...fake.store.runs.values()][0].status).toBe('cancelled');
   });
 
+  it('keeps the slot of a run whose start answer was lost until Hermes deletes its session', async () => {
+    // Hermes takes the first run, but its answer never reaches the sidecar, so the run id is unknown
+    const runs = hermes.runs;
+    let starts = 0;
+    const lost = { ...runs, start: async (body: Parameters<typeof runs.start>[0]) => {
+      const started = await runs.start(body);
+      if (starts++ === 0) throw new Error('the answer was lost');
+      return started;
+    } };
+    runner = new OneShotRunner({ hermes: { ...hermes, runs: lost } as HermesClient, table, flush: () => state.flush(), log, scrub: (t) => t, concurrency: 1, timing: { answerWaitMs: 50, deleteRetryMs: 20, deleteAttempts: 1_000 } });
+    fake.store.scripts.push([{ hang: true }]);
+    await expect(runner.run({ runId: 'a', message: 'one', timeoutMs: 5_000 })).rejects.toThrow();
+    expect(fake.store.runs.size).toBe(1);
+    // The turn still goes in Hermes: the next request waits instead of starting a second
+    const second = runner.run({ runId: 'b', message: 'two', timeoutMs: 5_000 }).catch((err: unknown) => err);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(fake.store.runs.size).toBe(1);
+    const [first] = [...fake.store.runs.keys()];
+    await runs.stop(first);
+    await waitUntil(() => fake.store.runs.size === 2, 'the second run');
+    expect(await second).toMatchObject({ status: 'ok', text: 'Echo: two' });
+  });
+
   it('frees the slot at once after a run that ended, without waiting for a slow delete', async () => {
     const r = make({ answerWaitMs: 50 }, 1);
     const del = fake.holdNext('DELETE', '/api/sessions/:id');

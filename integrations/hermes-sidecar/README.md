@@ -104,6 +104,17 @@ platform_toolsets:
 
 Hermes picks the change up at its next run; restart the sidecar, which decides at startup whether questions are on (`HERMES_SIDECAR_QUESTIONS=auto` reads Hermes' toolsets; `on` or `off` decide without asking). If you changed Hermes' `agent.clarify_timeout` (90 s by default), set `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` to the same value. Details: [questions](docs/hs-05.md).
 
+### SOUL.md and memory in Nerve (sidecar on Hermes' machine)
+
+Nerve's config panel, Memory panel and file browser can show and edit Hermes' persona (`SOUL.md`) and its memory (`memories/MEMORY.md`, `memories/USER.md`). Hermes' API has no route for these files, so the sidecar reads and writes them on disk: this works only when the sidecar runs on the same machine as Hermes, as an OS user that can read and write Hermes' home.
+
+1. Set `HERMES_SIDECAR_HERMES_HOME` to Hermes' home (its `HERMES_HOME`, `~/.hermes` by default, or a profile's own directory), as an absolute path.
+2. Make sure `python3` with its `fcntl` module runs for the sidecar's user, or set `HERMES_SIDECAR_WORKSPACE_PYTHON`. The sidecar takes Hermes' own memory lock through it; without it, memory writes are refused (the startup log warns).
+3. If you changed `memory.memory_char_limit` or `memory.user_char_limit` in Hermes' `config.yaml`, set `HERMES_SIDECAR_WORKSPACE_MEMORY_CHAR_LIMIT` and `HERMES_SIDECAR_WORKSPACE_USER_CHAR_LIMIT` to the same numbers.
+4. Start Nerve with `NERVE_WORKSPACE_REMOTE=true`, so it reads and writes the agent's files through the sidecar rather than a local OpenClaw workspace.
+
+Unset or unreadable, the three `agents.files.*` methods are not advertised and the startup log says why. Hermes reads `SOUL.md` and the memory snapshot when a session starts, so an edit reaches the model in the next new chat. Details: [workspace files and memory](docs/hs-13.md).
+
 ### Desk summaries and the day brief (one-shot runs)
 
 Nerve's Desk asks the gateway for short summaries of threads and for a day brief with a bare model call. Hermes has no bare model call: every run through its API is a full agent turn with every tool Hermes enables for API runs (terminal, files, web, browser, memory, skills, cron, delegation and any MCP servers). So these are off by default, and Nerve shows no new summaries. Turn them on with:
@@ -156,6 +167,7 @@ Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking ab
 | Question forms (opt-in in Hermes) | `question.list`, `question.resolve`; events `question.requested`, `question.resolved` | `clarify.request` on the run's stream, `POST /v1/runs/{id}/clarify` | [questions](docs/hs-05.md) |
 | Usage panel and the Desk's activity | `sessions.usage`, `sessions.usage.logs`, `usage.status` | token and cost columns of `GET /api/sessions`, message pages | [usage](docs/hs-06.md) |
 | Turns from Hermes' CLI, apps and crons in an open tab | `sessions.messages.subscribe`, `sessions.messages.unsubscribe`; event `session.message` | polling the session's newest rows and the session list | [session events](docs/hs-07.md) |
+| Config panel, Memory panel and file browser: `SOUL.md`, `MEMORY.md`, `USER.md` (sidecar on Hermes' machine) | `agents.files.list`, `agents.files.get`, `agents.files.set` | Hermes' files under its home, memory changed under Hermes' own lock | [workspace files and memory](docs/hs-13.md) |
 | Nerve's server: Kanban results, session info | `POST /tools/invoke` with `sessions_history`, `subagents`, `sessions_list`, `session_status` | the same methods, inside the sidecar | [tools](docs/hs-08.md) |
 | Health and compatibility | `GET /health` (with `checks`) | Hermes' `/health`, and route probes when the version is in doubt | [conformance](docs/hs-09.md) |
 | Access control | token, device signatures and allow-list, peers, origins, rate limits, lockout | | [security](docs/hs-10.md) |
@@ -188,6 +200,10 @@ Every setting is an environment variable of the sidecar's process. Startup error
 | `HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS` | `session` | What Nerve's "Allow always" sends: `session`, `always` (Hermes' permanent allow-list) or `off` (not offered). |
 | `HERMES_SIDECAR_QUESTIONS` | `auto` | Question forms: `auto` (on when Hermes offers `clarify` to API runs, or when the sidecar cannot tell), `on` or `off`. |
 | `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` | `90` | Hermes' `agent.clarify_timeout`, in seconds (0 to 86400), for the countdown Nerve shows. `0`: Hermes waits without limit. |
+| `HERMES_SIDECAR_HERMES_HOME` | unset (off) | Hermes' home on this machine (an absolute path). Turns on `SOUL.md` and memory in Nerve. Read [Optional features](#soulmd-and-memory-in-nerve-sidecar-on-hermes-machine) first. |
+| `HERMES_SIDECAR_WORKSPACE_PYTHON` | `python3` | The Python (with `fcntl`) that holds Hermes' memory lock: a program name on `PATH` or an absolute path. |
+| `HERMES_SIDECAR_WORKSPACE_MEMORY_CHAR_LIMIT` | `2200` | Hermes' `memory.memory_char_limit` (1 to 1000000). Keep it equal to Hermes'. |
+| `HERMES_SIDECAR_WORKSPACE_USER_CHAR_LIMIT` | `1375` | Hermes' `memory.user_char_limit` (1 to 1000000). Keep it equal to Hermes'. |
 | `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` | off | Desk summaries and the day brief. Read [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) first. |
 | `HERMES_SIDECAR_EVENTS` | on | `0` turns off live updates of turns made outside the sidecar; Nerve then shows them at its next history read. |
 
@@ -207,6 +223,7 @@ The defaults suit a Nerve with a few tabs; change these only for a reason.
 | `HERMES_SIDECAR_APPROVALS_RECONCILE_MS` | `15000` | How often pending approvals are checked against Hermes while a tab is connected (1000 to 600000). |
 | `HERMES_SIDECAR_USAGE_CACHE_MS` | `30000` | How long one read of Hermes' session list answers usage requests (0 to 600000). |
 | `HERMES_SIDECAR_USAGE_MAX_SESSIONS` | `5000` | The most sessions one usage read takes in (200 to 50000); past it the panel says the total may be short. |
+| `HERMES_SIDECAR_WORKSPACE_LOCK_TIMEOUT_MS` | `10000` | How long a memory write from Nerve waits for Hermes' memory lock before it answers "try again" (100 to 120000). |
 | `HERMES_SIDECAR_EVENTS_POLL_MS` | `2000` | How often a session open in a tab is read for turns made elsewhere (250 to 60000). Quiet sessions are read up to 8 times less often. |
 | `HERMES_SIDECAR_EVENTS_LIST_POLL_MS` | `15000` | How often the session list is read while a tab is subscribed (1000 to 600000). Up to 4 times less often while nothing changes. |
 | `HERMES_SIDECAR_TOOLS_MAX_IN_FLIGHT` | `8` | Calls to `/tools/invoke` answered at once (1 to 64); more get 503 with `Retry-After: 1`. |
@@ -310,6 +327,7 @@ src/
   mapping/    session keys, transcript rows, run events → frames, paging cursors
   core/       session directory, history reader, prompt/row bindings, run manager
   methods/    one file per method group; index.ts is the only place they are wired
+  workspace/  Hermes' files on disk for agents.files.*: allow-list, memory format, lock, content scan
   tools/      /tools/invoke
 test/
   fake-hermes/  in-process fake of Hermes v1.0.0, one file per API area
@@ -331,6 +349,7 @@ A method group is advertised only when its module exports handlers (and it is en
 - [Usage](docs/hs-06.md)
 - [Session events](docs/hs-07.md): turns made outside the sidecar
 - [Tools facade](docs/hs-08.md): `POST /tools/invoke`
+- [Workspace files and memory](docs/hs-13.md): Hermes' `SOUL.md`, `MEMORY.md` and `USER.md` in Nerve, on Hermes' machine
 - [Conformance and drift guard](docs/hs-09.md): startup checks, `/health` checks, and what to do when a guard fires
 - [Security hardening](docs/hs-10.md): the threat model, devices, peers, origins and limits
 

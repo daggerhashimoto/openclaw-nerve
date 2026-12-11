@@ -12,6 +12,7 @@
 
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { GatewayEvent } from '@/types';
 import type { SourceStatus } from './types';
@@ -179,7 +180,10 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
     });
   }, []);
 
-  const hasRpc = Boolean(rpc);
+  // A gateway that listed its methods without exec.approval.list has no approvals: the source is
+  // off from the start and nothing is polled, as when the list is refused.
+  const listAbsent = useGatewayLacks('exec.approval.list');
+  const hasRpc = Boolean(rpc) && !listAbsent;
   useEffect(() => {
     if (!active || !connected || !hasRpc) {
       readRef.current = null;
@@ -325,5 +329,5 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
     });
   }, [subscribe]);
 
-  return { approvals, status: rpc ? status : OFF_STATUS, reload, forget };
+  return { approvals, status: hasRpc ? status : OFF_STATUS, reload, forget };
 }

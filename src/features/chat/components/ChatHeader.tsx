@@ -6,6 +6,7 @@ import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Pane } from '@/components/ui/Pane';
 import { formatClock, runStateLabel } from '../utils';
 import { useModelEffort } from './useModelEffort';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 
 interface ChatHeaderProps {
   onReset?: () => void;
@@ -68,6 +69,9 @@ export function ChatHeader({
   isMobileTopBarHidden = false,
   onCall,
 }: ChatHeaderProps) {
+  // Optional buttons whose gateway method is known to be absent are not offered at all.
+  const resetAbsent = useGatewayLacks('sessions.reset');
+  const callAbsent = useGatewayLacks('talk.catalog', 'talk.client.create');
   const {
     modelOptions,
     effortOptions,
@@ -81,6 +85,8 @@ export function ChatHeader({
     handleModelChange,
     handleEffortChange,
     controlsDisabled,
+    modelChangeUnavailable = false,
+    effortChangeUnavailable = false,
     uiError,
     nativePermissionsPrompt,
     confirmNativePermissions,
@@ -89,7 +95,7 @@ export function ChatHeader({
     startNewChatOnModel,
   } = useModelEffort();
 
-  const modelSelectorDisabled = controlsDisabled || modelOptions.length === 0;
+  const modelSelectorDisabled = controlsDisabled || modelChangeUnavailable || modelOptions.length === 0;
   const visibleModelOptions = modelOptions.length > 0
     ? modelOptions
     : [{ value: '', label: 'No configured models' }];
@@ -178,7 +184,7 @@ export function ChatHeader({
               onChange={handleModelChange}
               ariaLabel="Model"
               disabled={modelSelectorDisabled}
-              title={controlsDisabled ? 'Connect to gateway to change model' : uiError || selectedModelTitle || undefined}
+              title={controlsDisabled ? 'Connect to gateway to change model' : modelChangeUnavailable ? 'Not available on this gateway' : uiError || selectedModelTitle || undefined}
               triggerClassName={`max-w-full sm:max-w-[15rem] ${selectTriggerClass}`}
               menuClassName="min-w-[180px] sm:min-w-[220px]"
               displayLabel={modelButtonLabel}
@@ -190,8 +196,8 @@ export function ChatHeader({
               value={selectedEffort}
               onChange={handleEffortChange}
               ariaLabel="Effort"
-              disabled={controlsDisabled || Boolean(effortUnavailableReason)}
-              title={controlsDisabled ? 'Connect to gateway to change effort' : effortUnavailableReason ?? undefined}
+              disabled={controlsDisabled || effortChangeUnavailable || Boolean(effortUnavailableReason)}
+              title={controlsDisabled ? 'Connect to gateway to change effort' : effortChangeUnavailable ? 'Not available on this gateway' : effortUnavailableReason ?? undefined}
               triggerClassName={`max-w-full sm:max-w-none ${selectTriggerClass}`}
               displayLabel={selectedEffortLabel}
               options={effortOptions}
@@ -262,7 +268,7 @@ export function ChatHeader({
           )}
         </div>
 
-        {onCall && (
+        {onCall && !callAbsent && (
           <button
             type="button"
             onClick={onCall}
@@ -276,7 +282,7 @@ export function ChatHeader({
           </button>
         )}
 
-        {onReset && (
+        {onReset && !resetAbsent && (
           <button
             type="button"
             onClick={() => onReset()}

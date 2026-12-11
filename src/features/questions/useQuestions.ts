@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GatewayEvent } from '@/types';
+import { gatewayLacksNow, useGatewayLacks } from '@/lib/gatewayMethods';
 import {
   EMPTY_QUESTIONS_STATE,
   applyPendingList,
@@ -105,6 +106,8 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
 
   // Recovery: question.list
   const refresh = useCallback(async () => {
+    // A gateway that listed its methods without question.list has no list to recover from.
+    if (gatewayLacksNow('question.list')) return;
     const seq = ++listSeqRef.current;
     listInFlightRef.current += 1;
     if (listInFlightRef.current === 1) arrivedDuringListRef.current = new Set();
@@ -125,10 +128,11 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     }
   }, [update]);
 
+  const listAbsent = useGatewayLacks('question.list');
   useEffect(() => {
-    if (connectionState !== 'connected') return;
+    if (connectionState !== 'connected' || listAbsent) return;
     void refresh();
-  }, [connectionState, currentSessionKey, refresh]);
+  }, [connectionState, currentSessionKey, listAbsent, refresh]);
 
   // ── Expiry ──
   const nextExpiry = nextExpiryMs(state);

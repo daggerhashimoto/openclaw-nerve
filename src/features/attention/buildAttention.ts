@@ -7,7 +7,7 @@ import type { KanbanTask, TaskActor, TaskPriority } from '@/features/kanban/type
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
-import { getSessionAgentId, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
+import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 import { getSessionKey, type Session } from '@/types';
 import type { CronRunEntry } from './today/buildDay';
 import { prMentions, sessionEnd, startOfWorkingDay } from './today/buildDay';
@@ -125,6 +125,30 @@ function proposalChanges(payload: Record<string, unknown>, target: KanbanTask | 
 }
 
 /** An errored source still contributes the data the hook kept, shown as stale; only off does not. */
+/**
+ * When the cron run now going was due: its job's next run time, once that has passed. The gateway
+ * moves that time on only when the run ends, and gives a cron's session no start of its own: the
+ * session is reused from run to run, and its `updatedAt` can be days old.
+ */
+function cronRunDue(key: string, crons: CronJob[], now: number): number | undefined {
+  const jobId = key.split(':')[3];
+  const job = crons.find((candidate) => candidate.id === jobId || candidate.sessionKey === key);
+  if (!job?.enabled) return undefined;
+  const due = isoToMs(job.nextRun);
+  return due !== undefined && due <= now ? due : undefined;
+}
+
+/**
+ * When the cron run now going began, as far as it is known. A time counts only if no run of the
+ * session ended at or after it: the session list or the cron list can be a read behind, still
+ * holding the run before (its start and end, or its due time), while a new run is already live.
+ */
+function cronRunSince(session: Session, key: string, input: AttentionInput, liveSince: number | undefined): number | undefined {
+  const ended = session.endedAt;
+  const ofThisRun = (at: number | undefined) => (at !== undefined && (ended === undefined || ended < at) ? at : undefined);
+  return ofThisRun(session.startedAt) ?? ofThisRun(cronRunDue(key, input.crons, input.now)) ?? liveSince;
+}
+
 function contributes(status: SourceStatus): boolean {
   return status.state !== 'off';
 }
@@ -471,13 +495,19 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
       });
     } else if (!isTopLevelAgentSessionKey(key) && isSessionWorking(session, input.busyState, input.agentStatus)) {
       // An agent's main chat that works is already the agent's line; only its failure is listed.
+      // A cron's run is timed by its own start or by when it was due, never by its session, whose
+      // times belong to earlier runs ("10d" on a run that began a minute ago).
+      const cron = isCronSessionKey(key) || isCronRunSessionKey(key);
+      const cronSince = cron ? cronRunSince(session, key, input, granular?.since) : undefined;
       items.push({
         ...base,
         key: `sessions:${key}:session-running`,
         kind: 'session-running',
         section: 'progress',
-        updatedAt: granular?.since ?? session.startedAt ?? sessionActivity(session) ?? input.now,
-        detail: { sessionKey: key },
+        updatedAt: cron
+          ? cronSince ?? input.now
+          : granular?.since ?? session.startedAt ?? sessionActivity(session) ?? input.now,
+        detail: { sessionKey: key, ...(cron && cronSince === undefined ? { startUnknown: true } : {}) },
       });
     }
   }

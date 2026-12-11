@@ -221,7 +221,7 @@ describe('a send during a reset', () => {
     expect(runBodies().filter((b) => b.session_id === fresh)).toEqual([]);
   });
 
-  it('a pruned message that got no answer, sent again with its own effort, runs with that effort', async () => {
+  it('a pruned message whose POST got no answer is sent again as it was, whatever effort comes with the resend', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '300' }, sidecar: { stateLimits: { maxSends: 1 } } });
     const c = await h.client();
     const key = child();
@@ -238,10 +238,32 @@ describe('a send during a reset', () => {
     await c.request('chat.send', { sessionKey: other, message: 'elsewhere', idempotencyKey: 'pe-2' });
     await c.waitForRunEnd('pe-2');
     expect(h.sidecar.ctx.state.send('pe-1')).toBeNull();
-    expect(await c.request('sessions.send', { key, message: 'task', thinking: 'high', idempotencyKey: 'pe-1' })).toMatchObject({ runId: 'pe-1', status: 'started' });
+    // Its first request is repeated as it was (runManager.ts `post`, SendRecord.posted): the effort
+    // given again is neither its run's nor the session's
+    expect(await c.request('sessions.send', { key, message: 'task', thinking: 'low', idempotencyKey: 'pe-1' })).toMatchObject({ runId: 'pe-1', status: 'started' });
     await c.waitForRunEnd('pe-1');
     expect(runBodies().at(-1)).toMatchObject({ input: 'task', model_options: { reasoning: { effort: 'high' } } });
-    expect((await rowOf(c, key))?.thinkingLevel).toBe('high');
+    expect((await rowOf(c, key))?.thinkingLevel).toBeUndefined();
+    expect(h.sidecar.ctx.state.extension('sessions-efforts').get('pe-1')).toBeNull();
+  });
+
+  it('a message whose POST got no answer is sent again as it was, and a new message takes its own effort', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '300' } });
+    const c = await h.client();
+    const key = child();
+    await c.request('sessions.create', { key });
+    h.fake.delayNext('POST', '/v1/runs', 900);
+    await expect(c.request('sessions.send', { key, message: 'slow', thinking: 'high', idempotencyKey: 'rp-1' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await until(() => [...h.fake.store.runs.values()].some((r) => r.input === 'slow' && r.status === 'completed'), 'the late run');
+    expect(await c.request('sessions.send', { key, message: 'slow', thinking: 'low', idempotencyKey: 'rp-1' })).toMatchObject({ runId: 'rp-1', status: 'started' });
+    await c.waitForRunEnd('rp-1');
+    expect(runBodies().filter((b) => b.input === 'slow').map((b) => (b.model_options as { reasoning?: { effort?: string } } | undefined)?.reasoning?.effort)).toEqual(['high', 'high']);
+    expect((await rowOf(c, key))?.thinkingLevel).toBeUndefined();
+    // A new message with its own effort uses it, and makes it the session's
+    expect(await c.request('sessions.send', { key, message: 'next', thinking: 'low', idempotencyKey: 'rp-2' })).toMatchObject({ status: 'started' });
+    await c.waitForRunEnd('rp-2');
+    expect(runBodies().at(-1)).toMatchObject({ input: 'next', model_options: { reasoning: { effort: 'low' } } });
+    expect((await rowOf(c, key))?.thinkingLevel).toBe('low');
   });
 
   it('a reset that would be done after the client stopped waiting is refused and changes nothing', async () => {

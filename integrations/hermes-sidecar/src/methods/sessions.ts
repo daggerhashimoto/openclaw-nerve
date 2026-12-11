@@ -1314,15 +1314,17 @@ function roomForEffort(ctx: SidecarContext): boolean {
 }
 
 /**
- * Whether a send under this idempotency key starts a run rather than answering as a duplicate or
- * as a settled send pruned since; a pruned one whose POST got no answer is sent again
- * (runManager.ts `send`).
+ * Whether this send's own options go with the run it starts: a new send, or one sent again whose
+ * first POST never went out. A duplicate, or a settled send pruned since, starts no run; one whose
+ * first POST went out (its answer lost) is sent again as that request was, options included
+ * (runManager.ts `post`, SendRecord.posted), so an effort given again changes neither its run
+ * nor the session's effort.
  */
-function startsRun(state: SidecarState, idempotencyKey: string): boolean {
+function takesOwnOptions(state: SidecarState, idempotencyKey: string): boolean {
   const existing = state.send(idempotencyKey);
-  if (existing) return isUnanswered(existing);
+  if (existing) return isUnanswered(existing) && !existing.posted;
   const retired = state.retiredSend(idempotencyKey);
-  return retired === null || retired.unanswered === true;
+  return retired === null || (retired.unanswered === true && !retired.posted);
 }
 
 const send: Handler = async (params, ctx, call) => {
@@ -1355,7 +1357,7 @@ const send: Handler = async (params, ctx, call) => {
     // restart is posted with it. Only into room the table has: a send never pushes another's effort
     // out, and a duplicate or a refused send takes its entry back out
     const t = tables(ctx);
-    const own = effort !== undefined && startsRun(ctx.state, idempotencyKey);
+    const own = effort !== undefined && takesOwnOptions(ctx.state, idempotencyKey);
     if (own) {
       if (!roomForEffort(ctx)) {
         throw new MethodError(ErrorCodes.UNAVAILABLE, 'too many messages with their own effort are waiting; try again when some have run', { retryable: true });

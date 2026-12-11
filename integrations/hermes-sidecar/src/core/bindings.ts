@@ -73,6 +73,9 @@ function promptsOfOthers(state: SidecarState, send: SendRecord): Set<number> {
 function contested(state: SidecarState, send: SendRecord, row: HermesMessageRow): boolean {
   for (const other of state.sendsForSession(send.sessionKey)) {
     if (other.key === send.key || other.userRowId !== null || !POSTED.has(other.status)) continue;
+    // A send known never to have reached Hermes owns no row (one that failed before its POST); a
+    // POST with no answer, or one being posted, may
+    if (other.hermesRunId === null && other.status !== 'lost' && other.status !== 'posting') continue;
     if (other.textDigest !== send.textDigest || (other.floorRowId ?? null) === null) continue;
     const { low, high } = windowOf(state, other);
     if (row.id > low && row.id <= high) return true;

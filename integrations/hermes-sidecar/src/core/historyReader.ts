@@ -45,6 +45,9 @@ const HARD_FETCHES = 12;
 /** Extra rows fetched with the tail, for rows appended since the cursor was made. */
 const TAIL_MARGIN = 50;
 
+/** Hermes pages before the tail searched for a tail cursor's row that rows landing since pushed out. */
+const TAIL_SEARCH_PAGES = 2;
+
 /** How many times one request starts over on a conversation that keeps changing under it. */
 const MAX_RESETS = 2;
 
@@ -106,6 +109,17 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
         if (!page || moved(page)) return reset();
         rows = page.rows;
         at = rows.findIndex((row) => row.id === before);
+      }
+      // A cursor made in the tail: rows that landed since push its row out of a tail fetch. Look for it
+      // in the Hermes pages before (a few at most); an in-place compaction rewrote it, and it is not there
+      for (let searched = 0; at < 0 && hc === null && page.nextCursor !== null && searched < TAIL_SEARCH_PAGES; searched++) {
+        hc = page.nextCursor;
+        fetchLimit = HERMES_PAGE_MAX;
+        page = await fetch(fetchLimit);
+        if (!page || moved(page)) return reset();
+        rows = page.rows;
+        at = rows.findIndex((row) => row.id === before);
+        if (at < 0) hc = null;
       }
       if (at < 0) return reset();
       rows = rows.slice(0, at);

@@ -23,6 +23,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { HermesToolset } from '../hermes/skills.js';
+import type { HermesMessageRow } from '../hermes/types.js';
 
 /** The one question of a clarify prompt, by the id Nerve keys its answer with. */
 export const QUESTION_ID = 'clarify';
@@ -227,19 +228,23 @@ export function readAnswerValues(answers: unknown): { values: string[] } | { err
  * a multi-select question a JSON array of them. Empty answers are refused: Hermes reads an empty
  * answer as a skip (session_pending_controls.py:102-103), and a skip is its own action in Nerve.
  */
-export function hermesAnswer(mapped: MappedQuestion, values: readonly string[]): { answer: string } | { error: string } {
+export function hermesAnswer(mapped: MappedQuestion, values: readonly string[]): { answer: string; values: string[] } | { error: string } {
   const given = values.filter((v) => v.trim().length > 0);
   if (given.length === 0) return { error: 'the answer is empty; skip the question instead' };
   const multi = mapped.question.multiSelect === true;
   if (!multi && given.length > 1) return { error: 'this question takes one answer' };
   const picked: string[] = [];
+  // The values the answer is made of, one per choice it holds: what the outcome reports
+  const kept: string[] = [];
   for (const value of given) {
     const choice = choiceFor(mapped, value) ?? value;
-    if (!picked.includes(choice)) picked.push(choice);
+    if (picked.includes(choice)) continue;
+    picked.push(choice);
+    kept.push(value);
   }
   const answer = multi ? JSON.stringify(picked) : picked[0];
   if (answer.length > MAX_ANSWER_CHARS) return { error: `the answer is longer than ${MAX_ANSWER_CHARS} characters` };
-  return { answer };
+  return { answer, values: kept };
 }
 
 /**
@@ -315,6 +320,33 @@ export function questionIndexInCall(args: unknown, rawQuestion: string): number 
   const asked = stripSkipHint(rawQuestion);
   const matching = questions.flatMap((q, i) => (isRecord(q) && q.question === asked ? [i] : []));
   return matching.length === 1 ? matching[0] : null;
+}
+
+/**
+ * The clarify call in a transcript that asks a prompt Hermes waits on, and which of its questions
+ * it is: the newest clarify call with no result yet, when one of its questions (only one) is this
+ * prompt's question. Hermes writes a call before it runs it and its result when it ends
+ * (agent/turn_tool_round.py:139-142, agent/tool_executor.py:205-218), and runs one call at a time,
+ * so a call that is open but asks something else means Hermes moved on: null, and nothing is read
+ * for the prompt later. A question whose text Hermes redacted in the prompt does not match either.
+ */
+export function openClarifyCallFor(rows: readonly HermesMessageRow[], rawQuestion: string): { id: string; index: number } | null {
+  const done = new Set(rows.filter((row) => row.role === 'tool' && row.tool_call_id).map((row) => row.tool_call_id));
+  for (const row of [...rows].reverse()) {
+    const call = (row.tool_calls ?? []).find((c) => c.function?.name === 'clarify' && typeof c.id === 'string' && !done.has(c.id));
+    if (!call?.id) continue;
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(call.function?.arguments ?? '');
+    } catch {
+      return null;
+    }
+    const questions = isRecord(parsed) && Array.isArray(parsed.questions) ? parsed.questions : [];
+    const asked = stripSkipHint(rawQuestion);
+    const matching = questions.flatMap((q, i) => (isRecord(q) && q.question === asked ? [i] : []));
+    return matching.length === 1 ? { id: call.id, index: matching[0] } : null;
+  }
+  return null;
 }
 
 /** A stable id for a prompt of a run, opaque to clients: the same after a restart of the sidecar. */

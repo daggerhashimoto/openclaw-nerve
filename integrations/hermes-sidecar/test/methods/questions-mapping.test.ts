@@ -17,6 +17,7 @@ import {
   MAX_ANSWER_CHARS,
   QUESTION_ID,
   questionIdFor,
+  openClarifyCallFor,
   questionIndexInCall,
   readAnswerValues,
   readClarifyPrompt,
@@ -145,7 +146,7 @@ describe('undoing the decoration', () => {
     const mapped = mapClarifyPrompt(prompt, (t) => t.replaceAll('SECRET', '***'));
     expect(mapped.question.question).toBe('Use ***?');
     expect(mapped.question.options[0]).toEqual({ label: '*** (Recommended)', value: 'clarify-choice:1' });
-    expect(hermesAnswer(mapped, ['clarify-choice:1'])).toEqual({ answer: 'SECRET' });
+    expect(hermesAnswer(mapped, ['clarify-choice:1'])).toMatchObject({ answer: 'SECRET' });
   });
 
   it('sends typed text as typed even when it reads like an option, and an option as its own choice', () => {
@@ -154,17 +155,17 @@ describe('undoing the decoration', () => {
     const [shown] = parseQuestionRecord({ id: 'hq_1', questions: [mapped.question], createdAtMs: 1, expiresAtMs: 2, status: 'pending' })!.questions;
     expect(shown.options.map((o) => o.label)).toEqual(['token [redacted]', 'plain']);
     // Nerve sends a picked option's identity, and "Other" text as typed (questionModel.ts answersForQuestion)
-    expect(hermesAnswer(mapped, [shown.options[0].value ?? shown.options[0].label])).toEqual({ answer: 'token SECRET' });
-    expect(hermesAnswer(mapped, ['token [redacted]'])).toEqual({ answer: 'token [redacted]' });
-    expect(hermesAnswer(mapped, [shown.options[1].value ?? shown.options[1].label])).toEqual({ answer: 'plain' });
+    expect(hermesAnswer(mapped, [shown.options[0].value ?? shown.options[0].label])).toMatchObject({ answer: 'token SECRET' });
+    expect(hermesAnswer(mapped, ['token [redacted]'])).toMatchObject({ answer: 'token [redacted]' });
+    expect(hermesAnswer(mapped, [shown.options[1].value ?? shown.options[1].label])).toMatchObject({ answer: 'plain' });
   });
 
   it('keeps two choices that read alike once scrubbed apart, each answering with its own choice', () => {
     const scrub = (t: string) => t.replaceAll('SECRET', '***');
     const plain = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, question: 'Which token?', choices: ['token SECRET', 'token ***'] })!, scrub);
     expect(plain.question.options).toEqual([{ label: 'token ***', value: 'clarify-choice:1' }, { label: 'token *** (2)', value: 'clarify-choice:2' }]);
-    expect(hermesAnswer(plain, ['clarify-choice:1'])).toEqual({ answer: 'token SECRET' });
-    expect(hermesAnswer(plain, ['clarify-choice:2'])).toEqual({ answer: 'token ***' });
+    expect(hermesAnswer(plain, ['clarify-choice:1'])).toMatchObject({ answer: 'token SECRET' });
+    expect(hermesAnswer(plain, ['clarify-choice:2'])).toMatchObject({ answer: 'token ***' });
 
     const recommended = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, question: 'Which?', choices: ['use SECRET (Recommended)', 'use ***', 'use *** (2)'] })!, scrub);
     expect(recommended.question.options).toEqual([
@@ -172,9 +173,9 @@ describe('undoing the decoration', () => {
       { label: 'use *** (2)', value: 'clarify-choice:2' },
       { label: 'use *** (2) (2)', value: 'clarify-choice:3' },
     ]);
-    expect(hermesAnswer(recommended, ['clarify-choice:1'])).toEqual({ answer: 'use SECRET' });
-    expect(hermesAnswer(recommended, ['clarify-choice:2'])).toEqual({ answer: 'use ***' });
-    expect(hermesAnswer(recommended, ['clarify-choice:3'])).toEqual({ answer: 'use *** (2)' });
+    expect(hermesAnswer(recommended, ['clarify-choice:1'])).toMatchObject({ answer: 'use SECRET' });
+    expect(hermesAnswer(recommended, ['clarify-choice:2'])).toMatchObject({ answer: 'use ***' });
+    expect(hermesAnswer(recommended, ['clarify-choice:3'])).toMatchObject({ answer: 'use *** (2)' });
     expectValidPayload('hs-05', 'QuestionRequestQuestion', recommended.question);
     // Nerve shows them apart and answers each with its own value
     const shown = parseQuestionRecord({ id: 'hq_1', questions: [recommended.question], createdAtMs: 1, expiresAtMs: 2, status: 'pending' })!.questions[0].options;
@@ -187,7 +188,7 @@ describe('undoing the decoration', () => {
     expect(mapped.question.question.length).toBe(20_000);
     expect(mapped.question.options[0]).toEqual({ label: `${long} (Recommended)`, value: 'clarify-choice:1' });
     expectValidPayload('hs-05', 'QuestionRequestQuestion', mapped.question);
-    expect(hermesAnswer(mapped, ['clarify-choice:1'])).toEqual({ answer: long });
+    expect(hermesAnswer(mapped, ['clarify-choice:1'])).toMatchObject({ answer: long });
   });
 });
 
@@ -197,23 +198,26 @@ describe('answers', () => {
   const multi = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, ...multiSelectClarify() })!, same);
 
   it('sends a picked choice as the bare choice', () => {
-    expect(hermesAnswer(choice, ['clarify-choice:2'])).toEqual({ answer: 'green' });
-    expect(hermesAnswer(choice, ['clarify-choice:1'])).toEqual({ answer: 'red' });
+    expect(hermesAnswer(choice, ['clarify-choice:2'])).toMatchObject({ answer: 'green' });
+    expect(hermesAnswer(choice, ['clarify-choice:1'])).toMatchObject({ answer: 'red' });
     // Text is sent as typed, a label included
-    expect(hermesAnswer(choice, ['red (Recommended)'])).toEqual({ answer: 'red (Recommended)' });
+    expect(hermesAnswer(choice, ['red (Recommended)'])).toMatchObject({ answer: 'red (Recommended)' });
   });
 
   it('sends typed text as it is, on a free-form question or as "Other" on a choice question', () => {
     // As captured: hs-05-clarify-free-respond... answer 'a capybara'
-    expect(hermesAnswer(free, ['a capybara'])).toEqual({ answer: 'a capybara' });
-    expect(hermesAnswer(choice, ['purple'])).toEqual({ answer: 'purple' });
+    expect(hermesAnswer(free, ['a capybara'])).toMatchObject({ answer: 'a capybara' });
+    expect(hermesAnswer(choice, ['purple'])).toMatchObject({ answer: 'purple' });
   });
 
   it('sends several choices of a multi-select question as a JSON array, typed text included', () => {
-    expect(hermesAnswer(multi, ['clarify-choice:1', 'clarify-choice:3'])).toEqual({ answer: '["staging","preview"]' });
-    expect(hermesAnswer(multi, ['clarify-choice:2'])).toEqual({ answer: '["production"]' });
-    expect(hermesAnswer(multi, ['clarify-choice:1', 'my laptop, too'])).toEqual({ answer: '["staging","my laptop, too"]' });
-    expect(hermesAnswer(multi, ['clarify-choice:1', 'clarify-choice:1'])).toEqual({ answer: '["staging"]' });
+    expect(hermesAnswer(multi, ['clarify-choice:1', 'clarify-choice:3'])).toMatchObject({ answer: '["staging","preview"]' });
+    expect(hermesAnswer(multi, ['clarify-choice:2'])).toMatchObject({ answer: '["production"]' });
+    expect(hermesAnswer(multi, ['clarify-choice:1', 'my laptop, too'])).toMatchObject({ answer: '["staging","my laptop, too"]' });
+    expect(hermesAnswer(multi, ['clarify-choice:1', 'clarify-choice:1'])).toMatchObject({ answer: '["staging"]' });
+    // The values the answer is made of, as the outcome reports them: empty and repeated ones left out
+    expect(hermesAnswer(multi, ['', 'clarify-choice:1', 'clarify-choice:1', 'my laptop'])).toEqual({ answer: '["staging","my laptop"]', values: ['clarify-choice:1', 'my laptop'] });
+    expect(hermesAnswer(choice, ['  ', 'clarify-choice:2'])).toEqual({ answer: 'green', values: ['clarify-choice:2'] });
   });
 
   it('refuses an empty answer, several answers to a single-choice question, and an oversized one', () => {
@@ -221,7 +225,7 @@ describe('answers', () => {
     expect(hermesAnswer(choice, ['  '])).toEqual({ error: expect.stringContaining('empty') });
     expect(hermesAnswer(choice, ['clarify-choice:1', 'clarify-choice:2'])).toEqual({ error: 'this question takes one answer' });
     expect(hermesAnswer(free, ['x'.repeat(MAX_ANSWER_CHARS + 1)])).toEqual({ error: expect.stringContaining('longer') });
-    expect(hermesAnswer(free, ['x'.repeat(MAX_ANSWER_CHARS)])).toEqual({ answer: 'x'.repeat(MAX_ANSWER_CHARS) });
+    expect(hermesAnswer(free, ['x'.repeat(MAX_ANSWER_CHARS)])).toMatchObject({ answer: 'x'.repeat(MAX_ANSWER_CHARS) });
   });
 
   it('reads the answer map of question.resolve', () => {
@@ -280,6 +284,20 @@ describe('the clarify tool\'s result', () => {
     ]);
     expect(readClarifyResult(twin, choice, null, 'Target?', same)).toBeNull();
     expect(readClarifyResult(twin, choice, 1, 'Target?', same)).toEqual({ status: 'answered', values: ['blue'] });
+  });
+
+  it('ties a question only to an open clarify call that asks it', () => {
+    const call = (id: string, ...questions: string[]) => ({ id: 1, role: 'assistant', tool_calls: [{ id, function: { name: 'clarify', arguments: JSON.stringify({ questions: questions.map((question) => ({ question })) }) } }] });
+    const done = (id: string) => ({ id: 2, role: 'tool', tool_call_id: id, content: '{}' });
+    const asked = 'Which colour do you prefer?\nReply "skip" to skip this question.';
+    expect(openClarifyCallFor([call('call_a', 'Which colour do you prefer?')], asked)).toEqual({ id: 'call_a', index: 0 });
+    expect(openClarifyCallFor([call('call_a', 'Name?', 'Which colour do you prefer?')], asked)).toEqual({ id: 'call_a', index: 1 });
+    // Hermes moved on to another call before the sidecar heard: the newest open call asks something else
+    expect(openClarifyCallFor([call('call_a', 'Which colour do you prefer?'), done('call_a'), call('call_b', 'What is your favourite animal?')], asked)).toBeNull();
+    // Its own call is done: nothing open asks it
+    expect(openClarifyCallFor([call('call_a', 'Which colour do you prefer?'), done('call_a')], asked)).toBeNull();
+    // Two questions of the call read the same: which one is not known
+    expect(openClarifyCallFor([call('call_a', 'Which colour do you prefer?', 'Which colour do you prefer?')], asked)).toBeNull();
   });
 
   it('places a question in its clarify call by its text only when no other question there reads the same', () => {

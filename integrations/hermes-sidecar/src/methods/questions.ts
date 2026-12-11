@@ -23,9 +23,9 @@
  *   (or skipped) only when Hermes says it took the answer: its 200 `resolved` reply, or, after an
  *   answer it did not reply to, what it recorded (`verify`). `clarify.settled` carries only
  *   `{prompt_id, execution_generation}` whether the prompt was answered or timed out
- *   (test/fixtures/hs-05-clarify-choice.sse, hs-05-clarify-unanswered.sse), so a settle after such
- *   an answer is told apart by the next question of the same call, or the clarify tool's result in
- *   the transcript.
+ *   (test/fixtures/hs-05-clarify-choice.sse, hs-05-clarify-unanswered.sse), so after such an answer
+ *   only the clarify tool's result in the transcript tells what Hermes took. The next question of
+ *   the same call does not: Hermes asks it after any answer or skip, from any client.
  * - After a restart the sidecar resumes its runs, and Hermes replays their events (runManager.ts):
  *   replayed prompts are taken back silently, then checked against the run's `pending_controls`
  *   (GET /v1/runs/{id}, test/fixtures/hs-05-clarify-choice-run-waiting.json), which is what Hermes
@@ -58,7 +58,7 @@ import {
   questionIdFor,
   readAnswerValues,
   readClarifyPrompt,
-  questionIndexInCall,
+  openClarifyCallFor,
   readClarifyResult,
   waitMs,
   type ClarifyPrompt,
@@ -258,16 +258,33 @@ class QuestionDesk {
       throw gone();
     }
     let answer = '';
+    let sent: string[] = [];
     if (!skip) {
       const built = hermesAnswer(entry.mapped, values);
       if ('error' in built) throw invalidRequest(built.error);
       answer = built.answer;
+      sent = built.values;
     }
-    // Hermes gets the answer as given; clients get it scrubbed (an option's value is unchanged)
-    const outcome: Outcome = skip ? { status: 'cancelled' } : { status: 'answered', answers: { [QUESTION_ID]: values.map((v) => this.ctx.scrub(v)) } };
+    // The values the answer Hermes gets is made of (empty ones left out); Hermes gets the answer as
+    // given, clients get it scrubbed (an option's value is unchanged)
+    const outcome: Outcome = skip ? { status: 'cancelled' } : { status: 'answered', answers: { [QUESTION_ID]: sent.map((v) => this.ctx.scrub(v)) } };
     entry.phase = 'answering';
     entry.settledWhileAnswering = false;
     entry.runEndWhileAnswering = null;
+    // The answer's request owns the question until Hermes replies; this request answers within its
+    // budget either way, and the outcome follows as question.resolved
+    const work = this.send(entry, answer, outcome, startedAt);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.max(0, startedAt + ANSWER_BUDGET_MS - Date.now())); });
+    const done = await Promise.race([work.then((result) => ({ result })), late]);
+    if (timer) clearTimeout(timer);
+    if (done) return done.result;
+    work.catch(() => {});
+    throw new MethodError(ErrorCodes.UNAVAILABLE, 'Hermes has not said yet whether it took the answer; the outcome will follow', { retryable: true });
+  }
+
+  /** Send an answer to Hermes and end the question by its reply: the rest of `resolve`. */
+  private async send(entry: Entry, answer: string, outcome: Outcome, startedAt: number): Promise<Record<string, unknown>> {
     let status: string;
     try {
       ({ status } = await this.ctx.hermes.runs.clarify(entry.run.hermesRunId, {
@@ -671,13 +688,11 @@ class QuestionDesk {
 
   /**
    * Tie a question the run's events did not place (found in `pending_controls`, its call's start not
-   * replayed) to its clarify call: the newest clarify call in the transcript that has no result yet.
-   * Hermes writes a tool call before it runs it and its result when it ends
-   * (agent/turn_tool_round.py:139-142, agent/tool_executor.py:205-218), and asks one call's
-   * questions at a time, so while Hermes waits on this question, that call is its own. Which of the
-   * call's questions it is: the one whose text it is (or the only one).
+   * replayed) to its clarify call: the newest clarify call in the transcript with no result yet,
+   * when it asks this question (openClarifyCallFor). A read across a clarify event of the run is
+   * not kept. Resolves false when it is worth trying again (the transcript could not be read, or the
+   * read went stale while the question still waits), else true.
    */
-  /** Resolves false when the transcript could not be read (worth trying again), else true. */
   private async bindCall(entry: Entry, sessionId: string): Promise<boolean> {
     const steps = this.clarifySteps.get(entry.run.hermesRunId) ?? 0;
     try {
@@ -685,15 +700,16 @@ class QuestionDesk {
       // Hermes moved on while the transcript was read (the question was answered or settled, or
       // another clarify call started): its newest open call may no longer be this question's
       const moved = (this.clarifySteps.get(entry.run.hermesRunId) ?? 0) !== steps;
-      if (moved || this.closed || this.entries.get(entry.id) !== entry || entry.phase !== 'pending' || entry.unconfirmed) return true;
-      const done = new Set(rows.filter((row) => row.role === 'tool' && row.tool_call_id).map((row) => row.tool_call_id));
-      for (const row of [...rows].reverse()) {
-        const call = (row.tool_calls ?? []).find((c) => c.function?.name === 'clarify' && typeof c.id === 'string' && !done.has(c.id));
-        if (!call?.id) continue;
-        if (entry.toolCallId !== null) return true;
+      const current = !this.closed && this.entries.get(entry.id) === entry && entry.toolCallId === null;
+      if (!current || entry.phase !== 'pending' || entry.unconfirmed) return true;
+      // A stale read whose question still waits, unbound: the check reads pending_controls and the
+      // transcript again (a replayed event, say, came during the read)
+      if (moved) return false;
+      // Only a call that asks this question: one asking something else means Hermes moved on
+      const call = openClarifyCallFor(rows, entry.rawQuestion);
+      if (call) {
         entry.toolCallId = call.id;
-        entry.questionIndex = questionIndexInCall(call.function?.arguments, entry.rawQuestion);
-        return true;
+        entry.questionIndex = call.index;
       }
       return true;
     } catch (err) {

@@ -929,18 +929,39 @@ describe('labels Hermes cleans away', () => {
 
 describe('a queued send\'s own effort', () => {
   it('is on disk with the send when the send is acknowledged', async () => {
-    const written: string[] = [];
-    h = await startHarness({ sidecar: { stateWriter: async (file, data) => { written.push(data); await writeFileAtomic(file, data); } } });
+    type Written = { sends: Record<string, { status: string }>; ext?: Record<string, Record<string, unknown>> };
+    let holding: Written | null = null;
+    let reached!: () => void;
+    const reachedWrite = new Promise<void>((resolve) => { reached = resolve; });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    // The writer stops at the first write that holds the queued send, before it is on disk
+    h = await startHarness({ sidecar: { stateWriter: async (file, data) => {
+      const state = JSON.parse(data) as Written;
+      if (!holding && state.sends['ef-2']?.status === 'queued') {
+        holding = state;
+        reached();
+        await released;
+      }
+      await writeFileAtomic(file, data);
+    } } });
     const c = await h.client();
     const key = child();
     await c.request('sessions.create', { key });
     h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'a' }]);
     await c.request('sessions.send', { key, message: 'first', idempotencyKey: 'ef-1' });
-    expect(await c.request('sessions.send', { key, message: 'queued', thinking: 'high', idempotencyKey: 'ef-2' })).toEqual({ runId: 'ef-2', status: 'started' });
-    // The first write that holds the queued send (the run manager's, before it acknowledged it) holds its effort too
-    const first = written.map((data) => JSON.parse(data) as { sends: Record<string, { status: string }>; ext?: Record<string, Record<string, unknown>> })
-      .find((state) => state.sends['ef-2']?.status === 'queued');
-    expect(first?.ext?.['sessions-efforts']?.['ef-2']).toEqual({ key, level: 'high' });
+    let acked = false;
+    const sending = c.request('sessions.send', { key, message: 'queued', thinking: 'high', idempotencyKey: 'ef-2' }).then((ack) => {
+      acked = true;
+      return ack;
+    });
+    await reachedWrite;
+    // That write holds the effort too, and the send is not acknowledged until it is done
+    expect(holding!.ext?.['sessions-efforts']?.['ef-2']).toEqual({ key, level: 'high' });
+    await c.request('agents.list', {});
+    expect(acked).toBe(false);
+    release();
+    expect(await sending).toEqual({ runId: 'ef-2', status: 'started' });
     h.fake.store.openGate('first');
     await c.waitForRunEnd('ef-2');
     expect(runBodies().find((b) => b.input === 'queued')).toMatchObject({ model_options: { reasoning: { effort: 'high' } } });

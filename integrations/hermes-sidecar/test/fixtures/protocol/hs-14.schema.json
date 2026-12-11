@@ -1,0 +1,33 @@
+{
+ "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for hs-14, written by scripts/extract-card-schemas.mjs from test/fixtures/protocol/hs-14.roots.json: 1 definitions named there and what they reference, and the methods map entries of the manifest methods owned by HS-14. Definitions are copied unchanged.",
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$id": "https://openclaw.ai/protocol.schema.json#hs-14",
+ "methods": {
+  "skills.status": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  }
+ },
+ "roots": [
+  "SkillsStatusParams"
+ ],
+ "definitions": {
+  "SkillsStatusParams": {
+   "type": "object",
+   "properties": {
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "sessionKey": {
+     "type": "string",
+     "minLength": 1
+    },
+    "refresh": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": false
+  }
+ }
+}

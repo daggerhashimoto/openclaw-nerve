@@ -21,6 +21,7 @@
 export type ManifestStatus = 'implemented' | 'unsupported';
 export type ManifestOwner =
   | 'HS-00' | 'HS-01' | 'HS-02' | 'HS-03' | 'HS-04' | 'HS-05' | 'HS-06' | 'HS-07' | 'HS-08' | 'HS-10'
+  | 'HS-14'
   | 'v1-out';
 
 export interface MethodEntry {
@@ -118,7 +119,8 @@ export const METHODS: readonly MethodEntry[] = [
   m('agent.wait', 'operator.write', 'unsupported', 'v1-out', 'voice calls only'),
   // Read from the method list by Nerve's partial-gateway support (#584): left out, and said so
   m('gateway.restart.request', 'operator.admin', 'unsupported', 'v1-out', 'restarting is for the service manager that runs the sidecar and Hermes, not for a client'),
-  m('skills.status', 'operator.read', 'unsupported', 'v1-out', 'Hermes keeps its own skills (GET /v1/skills); v1 does not map them to OpenClaw skill status'),
+  // HS-14: skills (off unless the sidecar runs on Hermes' machine with HERMES_SIDECAR_HERMES_HOME set)
+  m('skills.status', 'operator.read', 'implemented', 'HS-14'),
   m('tools.invoke', 'operator.write', 'unsupported', 'v1-out', 'the gateway method; Nerve calls tools over POST /tools/invoke, which the tools facade serves'),
 ];
 

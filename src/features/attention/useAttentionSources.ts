@@ -1,7 +1,7 @@
 /**
  * Read-only polling of the three HTTP sources behind the Attention brief.
- * While the view is active, visible and online: tasks and proposals every 5 s, crons every 60 s,
- * all fetched at once on activation. A tick is skipped while that source's
+ * While the view is active, visible and online: tasks and proposals every 5 s (or `kanbanPollMs`,
+ * which the background count sets slower), crons every 60 s, all fetched at once on activation. A tick is skipped while that source's
  * previous request is still pending. Requests time out cleanly via AbortController.
  * While inactive, hidden or offline nothing is requested; returning to visible or online
  * performs one coalesced catch-up refresh per enabled source.
@@ -135,7 +135,7 @@ async function loadCrons(signal: AbortSignal): Promise<CronJob[]> {
 }
 
 export function useAttentionSources(
-  { active, kanbanEnabled }: { active: boolean; kanbanEnabled: boolean },
+  { active, kanbanEnabled, kanbanPollMs = KANBAN_POLL_MS }: { active: boolean; kanbanEnabled: boolean; kanbanPollMs?: number },
 ): AttentionSources {
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [proposals, setProposals] = useState<KanbanProposal[]>([]);
@@ -279,7 +279,7 @@ export function useAttentionSources(
       id = setInterval(() => {
         void fetchTasks(true, false);
         void fetchProposals(true, false);
-      }, KANBAN_POLL_MS);
+      }, kanbanPollMs);
     };
 
     if (canPoll()) start(false);
@@ -307,7 +307,7 @@ export function useAttentionSources(
       abort('tasks');
       abort('proposals');
     };
-  }, [active, kanbanEnabled, fetchTasks, fetchProposals, abort]);
+  }, [active, kanbanEnabled, kanbanPollMs, fetchTasks, fetchProposals, abort]);
 
   useEffect(() => {
     if (!active || cronsOff) return;

@@ -45,7 +45,7 @@ const FIELD_MAX_PX = 128;
 function useComposer(
   maxPx: number,
   onSubmit: (text: string) => false | Promise<boolean>,
-  controlled?: { draft: string; setDraft: (text: string) => void },
+  controlled?: { draft: string; setDraft: (text: string) => void; read?: () => string },
   /** After an accepted send whose text is still the draft (a field closes then). */
   onAccepted?: () => void,
 ) {
@@ -81,7 +81,10 @@ function useComposer(
     const sending = onSubmit(text);
     if (!sending) return;
     void sending.then((accepted) => {
-      if (!accepted || draftRef.current !== text) return;
+      // The caller's own copy says what the draft is now: this box may be gone by then (the board
+      // moves it between the quiet card and the dock), and what it last held would be the sent text.
+      const current = controlled?.read ? controlled.read() : draftRef.current;
+      if (!accepted || current !== text) return;
       setDraft('');
       onAccepted?.();
     });
@@ -136,6 +139,7 @@ export const AskBox = memo(function AskBox({
   warm = false,
   replying = false,
   draft: heldDraft,
+  readDraft,
   onDraftChange,
 }: {
   config: ReplyConfig;
@@ -158,6 +162,8 @@ export const AskBox = memo(function AskBox({
   /** The text, when the caller keeps it (the board moves the box between places and keeps it). */
   draft?: string;
   onDraftChange?: (text: string) => void;
+  /** The caller's text as it is now, for a send that is answered after this box has moved. */
+  readDraft?: () => string;
 }) {
   const sessionKey = target?.sessionKey;
   const busy = useReplyBusy(config.store, sessionKey);
@@ -170,7 +176,7 @@ export const AskBox = memo(function AskBox({
       }
       return startSend(config, sessionKey, busy, text, 'board');
     },
-    heldDraft !== undefined && onDraftChange ? { draft: heldDraft, setDraft: onDraftChange } : undefined,
+    heldDraft !== undefined && onDraftChange ? { draft: heldDraft, setDraft: onDraftChange, read: readDraft } : undefined,
   );
   // Send does what Enter does: text for a waiting question goes into its answer even while a reply
   // to this agent is still out; a second plain send waits for the first.

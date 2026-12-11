@@ -29,6 +29,7 @@ import { useDashboardData } from '@/hooks/useDashboardData';
 import { useGatewayRestart } from '@/hooks/useGatewayRestart';
 import { BootMark } from '@/components/BootMark';
 import { TopBar } from '@/components/TopBar';
+import { SilentBoundary } from '@/components/SilentBoundary';
 import { StatusBar } from '@/components/StatusBar';
 const ConfirmDialog = lazy(() => import('@/components/ConfirmDialog').then(m => ({ default: m.ConfirmDialog })));
 import type { ChatPanelHandle } from '@/features/chat/ChatPanel';
@@ -90,6 +91,7 @@ const WorkspacePanel = lazy(() => import('@/features/workspace/WorkspacePanel').
 // Lazy-loaded view modes & heavy surfaces (keeps Desk boot bundle small)
 const loadAttentionView = () => import('@/features/attention').then(m => ({ default: m.AttentionView }));
 const AttentionView = lazy(loadAttentionView);
+const BoardFleetReader = lazy(() => import('@/features/attention').then(m => ({ default: m.BoardFleetReader })));
 const ChatPanel = lazy(() => import('@/features/chat/ChatPanel').then(m => ({ default: m.ChatPanel })));
 const FileTreePanel = lazy(() => import('@/features/file-browser/FileTreePanel').then(m => ({ default: m.FileTreePanel })));
 const TabbedContentArea = lazy(() => import('@/features/file-browser/TabbedContentArea').then(m => ({ default: m.TabbedContentArea })));
@@ -215,8 +217,9 @@ export default function App({ onLogout }: AppProps) {
     return handleSend(text, images, uploadPayload);
   }, [routeComposerMessage, currentSession, handleSend]);
 
-  // The fleet by agent for the top bar's words and its pane; while the Attention view is on
-  // screen it gives the counts its heading shows, so the two read the same.
+  // The top bar's words and its pane count what the Desk's heading counts, on every view: the
+  // Desk publishes its counts while it is on screen and BoardFleetReader keeps them current
+  // while it is not. The fleet by agent stands in until the first of them has answered.
   const agentFleet = useMemo(
     () => fleetCounts({ sessions, busyState, unreadSessions, agentStatus, awaitingSessions, generating: isGenerating, currentSessionKey: currentSession }),
     [sessions, busyState, unreadSessions, agentStatus, awaitingSessions, isGenerating, currentSession],
@@ -1809,6 +1812,12 @@ export default function App({ onLogout }: AppProps) {
          * in-progress voice recording / STT transcription survives tab switches.
          * See: https://github.com/.../issues/64
          */}
+        {/* While another view is open, the board is read in the background so the top bar keeps the Desk's counts */}
+        <SilentBoundary name="BoardFleetReader">
+          <Suspense fallback={null}>
+            <BoardFleetReader active={viewMode !== 'attention'} kanbanEnabled={kanbanVisible} />
+          </Suspense>
+        </SilentBoundary>
         {/* Attention stays mounted after its first showing and is only hidden while another view is open */}
         {attentionMounted && (
           <div
@@ -1866,26 +1875,29 @@ export default function App({ onLogout }: AppProps) {
         ))}
       </main>
 
-      {/* Status Bar */}
-      <div className="nerve-statusbar-slot boot-panel" style={{ transitionDelay: '200ms' }}>
-        <StatusBar
-          connectionState={connectionState}
-          sessionCount={sessions.length}
-          sessions={sessions}
-          busyState={busyState}
-          unreadSessions={unreadSessions}
-          agentStatus={agentStatus}
-          awaitingSessions={awaitingSessions}
-          generating={isGenerating}
-          currentSessionKey={currentSession}
-          contextTokens={contextTokens}
-          contextLimit={contextLimit}
-          lastHeartbeatAt={lastHeartbeatAt}
-          performanceMode={performanceMode}
-          showResources={showSystemResources}
-          onOpenResources={openHostSettings}
-        />
-      </div>
+      {/* Status Bar. Not on a phone's Desk: its heading already gives the counts, and the room is
+          short. The shell's own padding keeps the Desk clear of the home indicator. */}
+      {!(isCompactLayout && viewMode === 'attention') && (
+        <div data-testid="statusbar-slot" className="nerve-statusbar-slot boot-panel" style={{ transitionDelay: '200ms' }}>
+          <StatusBar
+            connectionState={connectionState}
+            sessionCount={sessions.length}
+            sessions={sessions}
+            busyState={busyState}
+            unreadSessions={unreadSessions}
+            agentStatus={agentStatus}
+            awaitingSessions={awaitingSessions}
+            generating={isGenerating}
+            currentSessionKey={currentSession}
+            contextTokens={contextTokens}
+            contextLimit={contextLimit}
+            lastHeartbeatAt={lastHeartbeatAt}
+            performanceMode={performanceMode}
+            showResources={showSystemResources}
+            onOpenResources={openHostSettings}
+          />
+        </div>
+      )}
 
       {/* Command Palette */}
       {(paletteOpen || paletteMounted) && (

@@ -187,7 +187,12 @@ export function kindWord(item: AttentionItem): string {
   }
 }
 
-/** When and why an item is here, in words; the plate prints it after the kind. */
+/** A failure's reason already starts with its kind ("Cron failed 9m ago"), so no kind word goes before it. */
+export function reasonNamesKind(item: AttentionItem): boolean {
+  return item.kind === 'task-failed' || item.kind === 'session-failed' || item.kind === 'cron-failed';
+}
+
+/** When and why an item is here, in words; the plate prints it after the kind, unless {@link reasonNamesKind}. */
 export function reasonFor(item: AttentionItem, now: number): string {
   switch (item.kind) {
     case 'approval': {
@@ -208,13 +213,14 @@ export function reasonFor(item: AttentionItem, now: number): string {
       return `Quiet for ${timeAgo(item.detail.quietSince ?? item.updatedAt, now)}`;
     case 'cron-failed': {
       const nextRun = item.detail.nextRun;
-      const failed = `Failed ${ago(item.updatedAt, now)}`;
+      const failed = `Cron failed ${ago(item.updatedAt, now)}`;
       return nextRun !== undefined && nextRun > now
-        ? `${failed} · fails again ${atDayClock(nextRun, now)}`
+        ? `${failed} · next run ${formatDayClock(nextRun, now)}`
         : failed;
     }
     case 'task-running':
     case 'session-running': {
+      if (item.detail.startUnknown) return 'Running';
       const age = timeAgo(item.updatedAt, now);
       return age === 'now' ? 'Just started' : `Running for ${age}`;
     }

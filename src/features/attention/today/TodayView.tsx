@@ -95,7 +95,7 @@ export type TodayFilter = 'done' | 'merged' | null;
 
 /**
  * Today's parts for the desktop board, which lays them out among Now's sections: the day paragraph
- * under the heading, Working and Earlier today in the work column, Done today in the rail.
+ * under the heading, Working and Chats today in the work column, Done today in the rail.
  */
 export interface TodayParts {
   paragraph: ReactNode;
@@ -473,7 +473,7 @@ export const TodayView = memo(function TodayView({
   );
 
   // The desktop board: Failing and Waiting on you hold what fails or waits, so the chats split into
-  // Working and Earlier today without them.
+  // Working and Chats today without them.
   const deskChats = useMemo(() => (render ? splitDeskChats(chats.items) : { working: [], earlier: [] }), [render, chats.items]);
   const earlierCount = useMemo(() => (render ? flattenChats(deskChats.earlier).length : 0), [render, deskChats.earlier]);
   const earlierSection = useMemo(
@@ -481,7 +481,7 @@ export const TodayView = memo(function TodayView({
       render && earlierCount > 0 ? (
         <DaySection
           id="today-earlier"
-          title={`Earlier ${word.lower}`}
+          title={`Chats ${word.lower}`}
           count={earlierCount}
           open={sections.open.earlier}
           onToggle={() => toggleSection('earlier')}
@@ -511,12 +511,14 @@ export const TodayView = memo(function TodayView({
 
   const doneCount = day.done.length;
   const nothingDone = doneCount === 0 && day.cronsOk.length === 0;
+  // With only the cron line under it, a 0 beside "42+ cron runs ok" reads as a bug: no count then.
+  const shownDoneCount = doneCount === 0 && day.cronsOk.length > 0 ? undefined : doneCount;
   const doneSection = useMemo(
     () => (
       <DaySection
         id="today-done"
         title={`Done ${word.lower}`}
-        count={doneCount}
+        count={shownDoneCount}
         open={sections.open.done}
         onToggle={() => toggleSection('done')}
         compact={compact}
@@ -546,6 +548,7 @@ export const TodayView = memo(function TodayView({
                 rows={day.cronsOk}
                 runs={stats.cronOk}
                 partial={stats.cronPartial}
+                alone={shownDone.length === 0}
                 open={okOpen}
                 onToggle={() => setOkOpen((prev) => !prev)}
                 expanded={expanded}
@@ -564,7 +567,7 @@ export const TodayView = memo(function TodayView({
         ) : null}
       </DaySection>
     ),
-    [compact, word.lower, doneCount, sections.open.done, toggleSection, filter, clearFilter, daySources, hiddenNote, offline, onOpen, nothingDone, gateHidden, yet, shownDone, done.newKeys, expanded, toggle, threadSummaries, rowProps, showOk, day.cronsOk, stats.cronOk, stats.cronPartial, okOpen],
+    [compact, word.lower, shownDoneCount, sections.open.done, toggleSection, filter, clearFilter, daySources, hiddenNote, offline, onOpen, nothingDone, gateHidden, yet, shownDone, done.newKeys, expanded, toggle, threadSummaries, rowProps, showOk, day.cronsOk, stats.cronOk, stats.cronPartial, okOpen],
   );
 
   // While a new paragraph is written the last one stands in, muted and dated, so it reads as the
@@ -805,7 +808,8 @@ function DaySection({
 }: {
   id: string;
   title: string;
-  count: number;
+  /** Left out when a number would mislead; the heading then stands alone. */
+  count?: number;
   open: boolean;
   onToggle: () => void;
   compact: boolean;
@@ -835,12 +839,14 @@ function DaySection({
               />
             )}
             <span id={`${id}-title`}>{title}</span>
-            <span
-              data-testid={`${id}-count`}
-              className={cn('font-mono tabular', compact ? 'font-medium text-foreground' : 'text-[0.8rem] font-normal text-muted-foreground')}
-            >
-              {count}
-            </span>
+            {count !== undefined && (
+              <span
+                data-testid={`${id}-count`}
+                className={cn('font-mono tabular', compact ? 'font-medium text-foreground' : 'text-[0.8rem] font-normal text-muted-foreground')}
+              >
+                {count}
+              </span>
+            )}
             {compact && (
               <ChevronRight
                 size={14}
@@ -1290,11 +1296,15 @@ function DoneRowView({
   );
 }
 
-/** Every successful cron run in one quiet line; it opens to a row per job. */
+/**
+ * Every successful cron run in one quiet line; it opens to a row per job. Under done rows its text
+ * starts where their titles do (after the time); alone, where the chats' titles start.
+ */
 function CronsOk({
   rows,
   runs,
   partial,
+  alone,
   open,
   onToggle,
   expanded,
@@ -1304,6 +1314,7 @@ function CronsOk({
   rows: DayRow[];
   runs: number;
   partial: boolean;
+  alone: boolean;
   open: boolean;
   onToggle: () => void;
   expanded: ReadonlySet<string>;
@@ -1319,7 +1330,7 @@ function CronsOk({
         aria-expanded={open}
         onClick={onToggle}
         className={cn(ROW_BUTTON, 'items-center text-[0.8rem] text-muted-foreground', compact ? 'min-h-[2.933rem] gap-3 pr-4' : 'min-h-7 gap-2.5 rounded-[3px] pr-1')}
-        style={{ paddingLeft: `${titleInset(compact, { time: true })}rem` }}
+        style={{ paddingLeft: `${titleInset(compact, { time: !alone })}rem` }}
       >
         <span className="min-w-0 flex-1">{label}</span>
         <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms] ease-[var(--switch-ease)]', open && 'rotate-90')} />

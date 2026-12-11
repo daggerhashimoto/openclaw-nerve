@@ -1,0 +1,49 @@
+{
+  "capture": "runs-start-error-deleted-session",
+  "area": "runs",
+  "captured_at": "2026-12-09T21:40:07.452055Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server_runs.py:805",
+  "note": "A run addressed to a deleted (fenced) session id.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/runs",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "input": "hi",
+      "session_id": "hsr0-clarify-choice"
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "104",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 9,
+    "body": {
+      "error": {
+        "message": "not_found",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "not_found"
+      }
+    }
+  }
+}

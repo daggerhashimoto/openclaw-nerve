@@ -1,0 +1,8 @@
+{
+ "card": "hs-07",
+ "what": "session events: sessions.messages.subscribe/unsubscribe",
+ "patterns": [
+  "^Sessions(Messages)?(Subscribe|Unsubscribe)Params$"
+ ],
+ "note": "Owned by HS-07: add a pattern here and regenerate only hs-07.schema.json (scripts/extract-card-schemas.mjs ... hs-07)."
+}

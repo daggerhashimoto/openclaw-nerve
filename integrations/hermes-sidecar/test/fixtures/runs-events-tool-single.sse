@@ -1,0 +1,23 @@
+: provenance: Hermes Agent v1.0.0 (commit 2e0157dd930767521e3f9ed1a7f61a7b59a0576d), GET /v1/runs/{id}/events
+: (gateway/platforms/api_server_runs.py:1294), captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09,
+: model opencode-go/deepseek-v4.1-flash. The stream below is unchanged.
+
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_8eb93e595dd44e498d205f0febcb8ac1", "timestamp": 1796851701.2292907, "tool": "terminal", "preview": "uname -sr", "tool_call_id": "call_c26e5dba2c5b416b95dca8f4", "seq": 0}
+
+id: 1
+data: {"event": "tool.completed", "run_id": "run_8eb93e595dd44e498d205f0febcb8ac1", "timestamp": 1796851701.6906414, "tool": "terminal", "duration": 0, "error": false, "tool_call_id": "call_c26e5dba2c5b416b95dca8f4", "preview": "", "seq": 1}
+
+id: 2
+data: {"event": "message.delta", "run_id": "run_8eb93e595dd44e498d205f0febcb8ac1", "timestamp": 1796851702.6217003, "delta": "\n\nLinux 7.0.", "seq": 2}
+
+id: 3
+data: {"event": "message.delta", "run_id": "run_8eb93e595dd44e498d205f0febcb8ac1", "timestamp": 1796851702.6256564, "delta": "0-44-generic", "seq": 3}
+
+id: 4
+data: {"event": "run.completed", "run_id": "run_8eb93e595dd44e498d205f0febcb8ac1", "timestamp": 1796851702.8164315, "output": "Linux 7.0.0-44-generic", "usage": {"input_tokens": 22456, "output_tokens": 54, "total_tokens": 22510}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 4}
+
+: stream closed
+

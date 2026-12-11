@@ -1,0 +1,1324 @@
+{
+ "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for hs-04, written by scripts/extract-card-schemas.mjs from test/fixtures/protocol/hs-04.roots.json: 7 definitions named there and what they reference, and the methods map entries of the manifest methods owned by HS-04. Definitions are copied unchanged.",
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$id": "https://openclaw.ai/protocol.schema.json#hs-04",
+ "methods": {
+  "exec.approval.list": {
+   "since": "<=2026.7",
+   "scope": "operator.approvals"
+  },
+  "exec.approval.resolve": {
+   "since": "<=2026.7",
+   "scope": "operator.approvals"
+  }
+ },
+ "roots": [
+  "ExecApprovalGetParams",
+  "ExecApprovalPresentation",
+  "ExecApprovalRequestParams",
+  "ExecApprovalResolveParams",
+  "ExecApprovalsGetParams",
+  "ExecApprovalsSetParams",
+  "ExecApprovalsSnapshot"
+ ],
+ "definitions": {
+  "ExecApprovalGetParams": {
+   "type": "object",
+   "required": [
+    "id"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "additionalProperties": false
+  },
+  "ExecApprovalPresentation": {
+   "type": "object",
+   "required": [
+    "kind",
+    "commandText",
+    "allowedDecisions"
+   ],
+   "properties": {
+    "kind": {
+     "type": "string",
+     "const": "exec"
+    },
+    "commandText": {
+     "type": "string",
+     "minLength": 1
+    },
+    "commandPreview": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "warningText": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "streamProposal": {
+     "type": "object",
+     "required": [
+      "jobId",
+      "name",
+      "operation"
+     ],
+     "properties": {
+      "jobId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "name": {
+       "type": "string",
+       "minLength": 1
+      },
+      "operation": {
+       "anyOf": [
+        {
+         "type": "string",
+         "const": "add"
+        },
+        {
+         "type": "string",
+         "const": "update"
+        }
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "host": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "nodeId": {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 1
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "agentId": {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 1
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "scope": {
+     "anyOf": [
+      {
+       "type": "object",
+       "required": [
+        "kind",
+        "target",
+        "recipientCount"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "message-send"
+        },
+        "target": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128
+        },
+        "recipientCount": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 1000000
+        },
+        "recipients": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+         },
+         "maxItems": 5
+        },
+        "audience": {
+         "anyOf": [
+          {
+           "type": "string",
+           "const": "internal"
+          },
+          {
+           "type": "string",
+           "const": "external"
+          }
+         ]
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "required": [
+        "kind",
+        "amount",
+        "currency",
+        "target"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "payment"
+        },
+        "amount": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 40
+        },
+        "currency": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 12
+        },
+        "target": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "required": [
+        "kind",
+        "target",
+        "visibility"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "external-post"
+        },
+        "target": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128
+        },
+        "visibility": {
+         "anyOf": [
+          {
+           "type": "string",
+           "const": "public"
+          },
+          {
+           "type": "string",
+           "const": "restricted"
+          }
+         ]
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "required": [
+        "kind",
+        "automation",
+        "command"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "standing-grant"
+        },
+        "automation": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128
+        },
+        "command": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 256
+        },
+        "expiresInDays": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 3650
+        }
+       },
+       "additionalProperties": false
+      }
+     ]
+    },
+    "allowedDecisions": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "allow-once"
+       },
+       {
+        "type": "string",
+        "const": "allow-always"
+       },
+       {
+        "type": "string",
+        "const": "deny"
+       }
+      ]
+     },
+     "minItems": 1,
+     "maxItems": 3,
+     "uniqueItems": true,
+     "contains": {
+      "type": "string",
+      "const": "deny"
+     },
+     "description": "Available reviewer decisions. Deny is always available so malformed or unsafe input can be rejected."
+    }
+   },
+   "additionalProperties": false,
+   "description": "Reviewer-safe exec presentation. Runtime cwd, environment, system-run binding, and execution plan are intentionally excluded."
+  },
+  "ExecApprovalRequestParams": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "minLength": 1
+    },
+    "command": {
+     "type": "string",
+     "minLength": 1
+    },
+    "commandArgv": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "systemRunPlan": {
+     "type": "object",
+     "required": [
+      "argv",
+      "cwd",
+      "commandText",
+      "agentId",
+      "sessionKey"
+     ],
+     "properties": {
+      "argv": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "cwd": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "commandText": {
+       "type": "string"
+      },
+      "commandPreview": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "agentId": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "sessionKey": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "policySnapshot": {
+       "type": "object",
+       "required": [
+        "security",
+        "ask",
+        "askFallback",
+        "autoAllowSkills",
+        "allowlistRules"
+       ],
+       "properties": {
+        "security": {
+         "anyOf": [
+          {
+           "type": "string",
+           "const": "deny"
+          },
+          {
+           "type": "string",
+           "const": "allowlist"
+          },
+          {
+           "type": "string",
+           "const": "full"
+          }
+         ]
+        },
+        "ask": {
+         "anyOf": [
+          {
+           "type": "string",
+           "const": "off"
+          },
+          {
+           "type": "string",
+           "const": "on-miss"
+          },
+          {
+           "type": "string",
+           "const": "always"
+          }
+         ]
+        },
+        "askFallback": {
+         "anyOf": [
+          {
+           "type": "string",
+           "const": "deny"
+          },
+          {
+           "type": "string",
+           "const": "allowlist"
+          },
+          {
+           "type": "string",
+           "const": "full"
+          }
+         ]
+        },
+        "autoAllowSkills": {
+         "type": "boolean"
+        },
+        "allowlistRules": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "required": [
+           "pattern"
+          ],
+          "properties": {
+           "pattern": {
+            "type": "string"
+           },
+           "argPattern": {
+            "type": "string"
+           },
+           "source": {
+            "type": "string",
+            "const": "allow-always"
+           }
+          },
+          "additionalProperties": false
+         }
+        }
+       },
+       "additionalProperties": false
+      },
+      "mutableFileOperand": {
+       "anyOf": [
+        {
+         "type": "object",
+         "required": [
+          "argvIndex",
+          "path",
+          "sha256"
+         ],
+         "properties": {
+          "argvIndex": {
+           "type": "integer",
+           "minimum": 0
+          },
+          "path": {
+           "type": "string"
+          },
+          "sha256": {
+           "type": "string"
+          }
+         },
+         "additionalProperties": false
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "env": {
+     "type": "object",
+     "patternProperties": {
+      "^.*$": {
+       "type": "string"
+      }
+     }
+    },
+    "cwd": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "nodeId": {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 1
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "host": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "security": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "ask": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "warningText": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "scope": {
+     "anyOf": [
+      {
+       "type": "object",
+       "required": [
+        "kind",
+        "target",
+        "recipientCount"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "message-send"
+        },
+        "target": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128
+        },
+        "recipientCount": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 1000000
+        },
+        "recipients": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+         },
+         "maxItems": 5
+        },
+        "audience": {
+         "anyOf": [
+          {
+           "type": "string",
+           "const": "internal"
+          },
+          {
+           "type": "string",
+           "const": "external"
+          }
+         ]
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "required": [
+        "kind",
+        "amount",
+        "currency",
+        "target"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "payment"
+        },
+        "amount": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 40
+        },
+        "currency": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 12
+        },
+        "target": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "required": [
+        "kind",
+        "target",
+        "visibility"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "external-post"
+        },
+        "target": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128
+        },
+        "visibility": {
+         "anyOf": [
+          {
+           "type": "string",
+           "const": "public"
+          },
+          {
+           "type": "string",
+           "const": "restricted"
+          }
+         ]
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "required": [
+        "kind",
+        "automation",
+        "command"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "standing-grant"
+        },
+        "automation": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128
+        },
+        "command": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 256
+        },
+        "expiresInDays": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 3650
+        }
+       },
+       "additionalProperties": false
+      }
+     ]
+    },
+    "unavailableDecisions": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "allow-always"
+      ]
+     },
+     "minItems": 1,
+     "maxItems": 1
+    },
+    "commandSpans": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "startIndex",
+       "endIndex"
+      ],
+      "properties": {
+       "startIndex": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Inclusive UTF-16 code unit offset into command."
+       },
+       "endIndex": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Exclusive UTF-16 code unit offset into command; must be greater than startIndex and no greater than command.length."
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "agentId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "resolvedPath": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "sessionKey": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "sessionId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "runId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "toolCallId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "turnSourceChannel": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "turnSourceTo": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "turnSourceAccountId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "turnSourceThreadId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "approvalReviewerDeviceIds": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "description": "Trusted approval-runtime metadata naming operator devices that may review this approval; ordinary Gateway clients may send the field, but the Gateway only binds it for internal approval-runtime requests."
+    },
+    "requireDeliveryRoute": {
+     "type": "boolean"
+    },
+    "suppressDelivery": {
+     "type": "boolean"
+    },
+    "deliverToApprovalClientsOnly": {
+     "type": "boolean"
+    },
+    "timeoutMs": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "twoPhase": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": false
+  },
+  "ExecApprovalResolveParams": {
+   "type": "object",
+   "required": [
+    "id",
+    "decision"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "minLength": 1
+    },
+    "decision": {
+     "type": "string",
+     "minLength": 1
+    },
+    "reviewer": {
+     "type": "object",
+     "required": [
+      "channel",
+      "accountId",
+      "senderId"
+     ],
+     "properties": {
+      "channel": {
+       "type": "string",
+       "minLength": 1
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "senderId": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false
+    },
+    "grantExpiresInDays": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 3650
+    }
+   },
+   "additionalProperties": false
+  },
+  "ExecApprovalsGetParams": {
+   "type": "object",
+   "properties": {
+    "expectedOwnerId": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "additionalProperties": false
+  },
+  "ExecApprovalsSetParams": {
+   "type": "object",
+   "required": [
+    "file"
+   ],
+   "properties": {
+    "file": {
+     "type": "object",
+     "required": [
+      "version"
+     ],
+     "properties": {
+      "version": {
+       "type": "number",
+       "const": 1
+      },
+      "socket": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "token": {
+         "type": "string"
+        }
+       },
+       "additionalProperties": false
+      },
+      "defaults": {
+       "type": "object",
+       "properties": {
+        "security": {
+         "type": "string"
+        },
+        "ask": {
+         "type": "string"
+        },
+        "askFallback": {
+         "type": "string"
+        },
+        "autoAllowSkills": {
+         "type": "boolean"
+        }
+       },
+       "additionalProperties": false
+      },
+      "agents": {
+       "type": "object",
+       "patternProperties": {
+        "^.*$": {
+         "type": "object",
+         "properties": {
+          "security": {
+           "type": "string"
+          },
+          "ask": {
+           "type": "string"
+          },
+          "askFallback": {
+           "type": "string"
+          },
+          "autoAllowSkills": {
+           "type": "boolean"
+          },
+          "allowlist": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "pattern"
+            ],
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1
+             },
+             "pattern": {
+              "type": "string"
+             },
+             "source": {
+              "type": "string",
+              "const": "allow-always"
+             },
+             "commandText": {
+              "type": "string"
+             },
+             "argPattern": {
+              "type": "string"
+             },
+             "lastUsedAt": {
+              "type": "number",
+              "minimum": 0
+             },
+             "lastUsedCommand": {
+              "type": "string"
+             },
+             "lastResolvedPath": {
+              "type": "string"
+             }
+            },
+            "additionalProperties": false
+           }
+          },
+          "mcpTools": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "server",
+             "tool",
+             "source",
+             "addedAt"
+            ],
+            "properties": {
+             "server": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+             },
+             "tool": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+             },
+             "source": {
+              "type": "string",
+              "const": "allow-always"
+             },
+             "addedAt": {
+              "type": "number",
+              "minimum": 0
+             },
+             "lastUsedAt": {
+              "type": "number",
+              "minimum": 0
+             }
+            },
+            "additionalProperties": false
+           }
+          }
+         },
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "additionalProperties": false
+    },
+    "baseHash": {
+     "type": "string",
+     "minLength": 1
+    },
+    "expectedOwnerId": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "additionalProperties": false
+  },
+  "ExecApprovalsSnapshot": {
+   "type": "object",
+   "required": [
+    "path",
+    "exists",
+    "hash",
+    "file"
+   ],
+   "properties": {
+    "path": {
+     "type": "string",
+     "minLength": 1
+    },
+    "exists": {
+     "type": "boolean"
+    },
+    "hash": {
+     "type": "string",
+     "minLength": 1
+    },
+    "file": {
+     "type": "object",
+     "required": [
+      "version"
+     ],
+     "properties": {
+      "version": {
+       "type": "number",
+       "const": 1
+      },
+      "socket": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "token": {
+         "type": "string"
+        }
+       },
+       "additionalProperties": false
+      },
+      "defaults": {
+       "type": "object",
+       "properties": {
+        "security": {
+         "type": "string"
+        },
+        "ask": {
+         "type": "string"
+        },
+        "askFallback": {
+         "type": "string"
+        },
+        "autoAllowSkills": {
+         "type": "boolean"
+        }
+       },
+       "additionalProperties": false
+      },
+      "agents": {
+       "type": "object",
+       "patternProperties": {
+        "^.*$": {
+         "type": "object",
+         "properties": {
+          "security": {
+           "type": "string"
+          },
+          "ask": {
+           "type": "string"
+          },
+          "askFallback": {
+           "type": "string"
+          },
+          "autoAllowSkills": {
+           "type": "boolean"
+          },
+          "allowlist": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "pattern"
+            ],
+            "properties": {
+             "id": {
+              "type": "string",
+              "minLength": 1
+             },
+             "pattern": {
+              "type": "string"
+             },
+             "source": {
+              "type": "string",
+              "const": "allow-always"
+             },
+             "commandText": {
+              "type": "string"
+             },
+             "argPattern": {
+              "type": "string"
+             },
+             "lastUsedAt": {
+              "type": "number",
+              "minimum": 0
+             },
+             "lastUsedCommand": {
+              "type": "string"
+             },
+             "lastResolvedPath": {
+              "type": "string"
+             }
+            },
+            "additionalProperties": false
+           }
+          },
+          "mcpTools": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "server",
+             "tool",
+             "source",
+             "addedAt"
+            ],
+            "properties": {
+             "server": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+             },
+             "tool": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+             },
+             "source": {
+              "type": "string",
+              "const": "allow-always"
+             },
+             "addedAt": {
+              "type": "number",
+              "minimum": 0
+             },
+             "lastUsedAt": {
+              "type": "number",
+              "minimum": 0
+             }
+            },
+            "additionalProperties": false
+           }
+          }
+         },
+         "additionalProperties": false
+        }
+       }
+      }
+     },
+     "additionalProperties": false
+    },
+    "resolvedDefaults": {
+     "type": "object",
+     "required": [
+      "security",
+      "ask",
+      "askFallback",
+      "autoAllowSkills"
+     ],
+     "properties": {
+      "security": {
+       "anyOf": [
+        {
+         "type": "string",
+         "const": "deny"
+        },
+        {
+         "type": "string",
+         "const": "allowlist"
+        },
+        {
+         "type": "string",
+         "const": "full"
+        }
+       ]
+      },
+      "ask": {
+       "anyOf": [
+        {
+         "type": "string",
+         "const": "off"
+        },
+        {
+         "type": "string",
+         "const": "on-miss"
+        },
+        {
+         "type": "string",
+         "const": "always"
+        }
+       ]
+      },
+      "askFallback": {
+       "anyOf": [
+        {
+         "type": "string",
+         "const": "deny"
+        },
+        {
+         "type": "string",
+         "const": "allowlist"
+        },
+        {
+         "type": "string",
+         "const": "full"
+        }
+       ]
+      },
+      "autoAllowSkills": {
+       "type": "boolean"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "additionalProperties": false
+  }
+ }
+}

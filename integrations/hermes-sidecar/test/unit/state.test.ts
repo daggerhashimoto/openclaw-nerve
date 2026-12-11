@@ -95,6 +95,39 @@ describe('SidecarState', () => {
     await state.close();
   });
 
+  it('keeps the floor, the first request and the prompt digest of a pruned unanswered send through a restart', async () => {
+    const posted = { sessionId: 's1', model: 'm1', provider: 'p1', modelOptions: { effort: 'low' } };
+    const state = await SidecarState.open(dir, { log: silentLogger, limits: { maxSends: 1 } });
+    state.putSend(send('lost', { status: 'lost', lineageRootId: 'root1', floorRowId: 7, postAttempted: true, posted, pendingText: 'hi', endedAt: 1 }));
+    state.putSend(send('later', { endedAt: 5 }));
+    expect(state.send('lost')).toBeNull();
+    const expected = { sessionKey: 'agent:hermes:main', unanswered: true, sessionId: 's1', lineageRootId: 'root1', floorRowId: 7, posted, textDigest: 'd'.repeat(32) };
+    expect(state.retiredSend('lost')).toEqual(expected);
+    await state.close();
+    const again = await SidecarState.open(dir, { log: silentLogger, limits: { maxSends: 1 } });
+    expect(again.retiredSend('lost')).toEqual(expected);
+    await again.close();
+  });
+
+  it('never hands out a reservation order below one it gave before, also after a restart with the clock moved back', async () => {
+    const realNow = Date.now;
+    try {
+      Date.now = () => 2_000_000_000_000;
+      const first = await SidecarState.open(dir, { log: silentLogger, debounceMs: 0 });
+      const given = first.nextCreatedAt();
+      first.putSend(send('k1', { createdAt: given }));
+      // Every send gone (pruned or deleted): the order is still kept
+      first.deleteSend('k1');
+      await first.close();
+      Date.now = () => 1_000_000_000_000;
+      const second = await SidecarState.open(dir, { log: silentLogger, debounceMs: 0 });
+      expect(second.nextCreatedAt()).toBeGreaterThan(given);
+      await second.close();
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   it('evicts only mappings it can rebuild from Hermes, and refuses a new one it cannot when full', async () => {
     const state = await SidecarState.open(dir, { log: silentLogger, limits: { maxSessions: 3 } });
     const put = (key: string) => state.putSession({ key, sessionId: key, lineageRootId: key, hermesSessionKey: null, createdBySidecar: false, lastBoundRowId: 0, updatedAt: 0 });

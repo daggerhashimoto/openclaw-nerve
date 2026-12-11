@@ -40,7 +40,7 @@
  *
  * The group runs only when clarify can happen (`enabled`): Hermes' API platform leaves the clarify
  * tool out unless its config adds it (tools/toolsets.py:210-213; without it no `clarify.request`
- * ever comes, test/fixtures/hs-05-clarify-default-off-api-server.sse). See docs/hs-05.md.
+ * ever comes, test/fixtures/hs-05-clarify-default-off-api-server.sse). See docs/questions.md.
  */
 import { HermesError } from '../hermes/http.js';
 import { TERMINAL_RUN_EVENTS, TERMINAL_RUN_STATUSES, type HermesRunEvent } from '../hermes/types.js';

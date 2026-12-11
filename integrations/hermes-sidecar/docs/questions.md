@@ -1,6 +1,6 @@
-# HS-05: Questions
+# Questions
 
-Written by HS-05, which owns this file (see [extending.md](extending.md)). The README links every card's file.
+Written by the questions group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 ## What it adds
 

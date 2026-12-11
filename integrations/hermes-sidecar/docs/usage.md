@@ -1,6 +1,6 @@
-# HS-06: Usage
+# Usage
 
-Written by HS-06, which owns this file (see [extending.md](extending.md)). The README links every card's file.
+Written by the usage group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 ## What it adds
 

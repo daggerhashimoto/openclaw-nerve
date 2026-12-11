@@ -1,0 +1,26 @@
+: provenance: Hermes Agent v1.0.0 (commit 2e0157dd930767521e3f9ed1a7f61a7b59a0576d), GET /v1/runs/{id}/events
+: (gateway/platforms/api_server_runs.py:1294), captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09,
+: model opencode-go/deepseek-v4.1-flash. Run events: clarify answered in mode free. The stream below is unchanged.
+
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_1be5241664dd41a9b33585a77c334173", "timestamp": 1796852414.798131, "tool": "clarify", "preview": "What is your favourite animal?", "tool_call_id": "call_85b1a7bc657e491996051d6c", "seq": 0}
+
+id: 1
+data: {"event": "clarify.request", "run_id": "run_1be5241664dd41a9b33585a77c334173", "timestamp": 1796852414.821511, "kind": "clarify", "prompt_id": "75f8396cf1", "execution_generation": 1, "question": "What is your favourite animal?\nReply \"skip\" to skip this question.", "choices": [], "multi_select": false, "seq": 1}
+
+id: 2
+data: {"event": "clarify.settled", "run_id": "run_1be5241664dd41a9b33585a77c334173", "timestamp": 1796852414.831603, "prompt_id": "75f8396cf1", "execution_generation": 1, "seq": 2}
+
+id: 3
+data: {"event": "tool.completed", "run_id": "run_1be5241664dd41a9b33585a77c334173", "timestamp": 1796852414.8460176, "tool": "clarify", "duration": 0, "error": false, "tool_call_id": "call_85b1a7bc657e491996051d6c", "preview": "", "seq": 3}
+
+id: 4
+data: {"event": "message.delta", "run_id": "run_1be5241664dd41a9b33585a77c334173", "timestamp": 1796852415.774744, "delta": "\n\nCapybara.", "seq": 4}
+
+id: 5
+data: {"event": "run.completed", "run_id": "run_1be5241664dd41a9b33585a77c334173", "timestamp": 1796852415.8943381, "output": "Capybara.", "usage": {"input_tokens": 23337, "output_tokens": 98, "total_tokens": 23435}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 5}
+
+: stream closed
+

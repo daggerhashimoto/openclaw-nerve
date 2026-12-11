@@ -772,8 +772,10 @@ export class OneShotRunner {
       this.confirmEnded(sessionId);
       return true;
     }
-    // No run (it never started), or one already over, or a stop Hermes confirms: the turn is over
-    if (!stopRun || !record.runId || await this.stopAndSettle(sessionId, record.runId)) this.confirmEnded(sessionId);
+    // A run already over, or a stop Hermes confirms: the turn is over. Without a run id the start
+    // may have reached Hermes with its answer lost, so only the delete below (which Hermes refuses
+    // while a turn writes to the session) says the turn is over; a session with no run deletes at once
+    if (!stopRun || (record.runId && await this.stopAndSettle(sessionId, record.runId))) this.confirmEnded(sessionId);
     for (let attempt = 0; attempt < this.timing.deleteAttempts; attempt++) {
       try {
         // Only a confirmed delete drops the record (api_server.py:2677 answers `deleted`); an

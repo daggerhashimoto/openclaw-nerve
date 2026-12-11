@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DISCARD_RETRY_MS } from '../../src/core/sessionDirectory.js';
-import { LIFE_RECHECK, MAX_LIFE, MAX_PREFS, RESET_DEADLINE_MS } from '../../src/methods/sessions.js';
+import { LIFE_RECHECK, MAX_LIFE, MAX_PREFS, RESET_DEADLINE_MS, resetLimits } from '../../src/methods/sessions.js';
 import { writeFileAtomic } from '../../src/state/atomic.js';
 import { sleep, startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
 
@@ -328,6 +328,62 @@ describe('a send during a reset', () => {
     await c.waitForRunEnd('dq-1');
     expect(sessionsMade()).toBe(madeBefore);
     expect(hermesIdOf(MAIN)).toBe(old);
+  });
+
+  /** How a request ended, or that it had not within `ms`. */
+  const within = (request: Promise<unknown>, ms: number) => Promise.race([request.then(() => 'answered', (err: unknown) => err), sleep(ms).then(() => 'still waiting')]);
+
+  it('a reset whose new session Hermes is slow to make is answered at its deadline, and that session removed', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN });
+    const old = hermesIdOf(MAIN);
+    const before = new Set(h.fake.store.sessions.keys());
+    resetLimits.deadlineMs = 300;
+    try {
+      // Hermes makes the session, and its answer is held past the deadline
+      const making = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+      const resetting = c.request('sessions.reset', { key: MAIN });
+      await making.reached;
+      expect(await within(resetting, 2_000)).toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/took too long/) });
+      const made = [...h.fake.store.sessions.keys()].find((id) => !before.has(id))!;
+      making.release();
+      // The session made after the client stopped waiting is removed, and the key keeps its conversation
+      await until(() => h.fake.store.fenced.has(made), 'the removal');
+      expect(hermesIdOf(MAIN)).toBe(old);
+    } finally {
+      resetLimits.deadlineMs = RESET_DEADLINE_MS;
+    }
+  });
+
+  it('a reset waiting in its key\'s queue is answered at its deadline, and does nothing when its turn comes', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN });
+    const old = hermesIdOf(MAIN);
+    h.fake.store.scripts.push([{ gate: 'going' }, { complete: 'done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'going', idempotencyKey: 'dw-1' });
+    resetLimits.deadlineMs = 300;
+    try {
+      const renaming = h.fake.holdNext('PATCH', '/api/sessions/:id');
+      const patching = c.request('sessions.patch', { key: MAIN, label: 'Ops' });
+      await renaming.reached;
+      const madeBefore = sessionsMade();
+      const resetting = c.request('sessions.reset', { key: MAIN });
+      expect(await within(resetting, 2_000)).toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/took too long/) });
+      renaming.release();
+      await patching;
+      // Its turn came after the rename: nothing stopped, nothing made
+      await c.request('sessions.patch', { key: MAIN });
+      expect(sessionsMade()).toBe(madeBefore);
+      expect(hermesIdOf(MAIN)).toBe(old);
+    } finally {
+      resetLimits.deadlineMs = RESET_DEADLINE_MS;
+    }
+    h.fake.store.openGate('going');
+    await c.waitForRunEnd('dw-1');
+    expect(c.runKinds('dw-1')).toContain('chat:final');
+    expect(c.runKinds('dw-1')).not.toContain('chat:aborted');
   });
 
   it('a rename asked during a reset wins over the label the reset moves after it', async () => {

@@ -696,6 +696,8 @@ export const RESET_SETTLE_MS = 15_000;
  * retryable, and changes nothing.
  */
 export const RESET_DEADLINE_MS = 25_000;
+/** The reset's limits as used (RESET_DEADLINE_MS); tests shorten them. */
+export const resetLimits = { deadlineMs: RESET_DEADLINE_MS };
 const RESET_POLL_MS = 25;
 
 /**
@@ -720,9 +722,32 @@ function watchesOf(ctx: SidecarContext): Map<string, ResetWatch> {
   return map;
 }
 
-/** The reset was asked more than RESET_DEADLINE_MS ago. */
-function pastDeadline(asked: number): boolean {
-  return Date.now() - asked > RESET_DEADLINE_MS;
+/** When a reset was asked, and whether its answer already went out as a refusal for the deadline. */
+interface ResetDeadline {
+  asked: number;
+  expired: boolean;
+}
+
+/** The reset was asked RESET_DEADLINE_MS ago or more (or was answered so). */
+function pastDeadline(deadline: ResetDeadline): boolean {
+  return deadline.expired || Date.now() - deadline.asked >= resetLimits.deadlineMs;
+}
+
+/**
+ * The reset's answer by its deadline at the latest: the refusal then, while the reset still waits
+ * in its key's queue or for Hermes. What it goes on to do cannot bind the key any more (the checks
+ * against the deadline, last in resetFence), and a session it made then is removed, so the client
+ * that heard "not done" is right.
+ */
+function byDeadline<T>(work: Promise<T>, deadline: ResetDeadline): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      deadline.expired = true;
+      reject(resetTooSlow());
+    }, Math.max(0, resetLimits.deadlineMs - (Date.now() - deadline.asked)));
+  });
+  return Promise.race([work, expired]).finally(() => clearTimeout(timer));
 }
 
 function resetTooSlow(): MethodError {
@@ -751,7 +776,7 @@ function sentSince(ctx: SidecarContext, key: string, mark: number, watch: ResetW
  * send is taken under the key meanwhile (it stays in the conversation it was sent to) or the run
  * does not end in time.
  */
-async function quiesce(ctx: SidecarContext, key: string, mark: number, watch: ResetWatch, asked: number): Promise<void> {
+async function quiesce(ctx: SidecarContext, key: string, mark: number, watch: ResetWatch, deadline: ResetDeadline): Promise<void> {
   if (ctx.runs.isBusy(key)) {
     // A stop Hermes did not take shows below as a run that does not end
     await ctx.runs.abort({ sessionKey: key }).catch((err: unknown) => ctx.log.warn('reset: the run going could not be stopped', { key, error: err }));
@@ -762,7 +787,7 @@ async function quiesce(ctx: SidecarContext, key: string, mark: number, watch: Re
   while (ctx.runs.isBusy(key)) {
     if (sentSince(ctx, key, mark, watch)) throw sentDuringReset();
     if (detached.has(ctx)) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is shutting down', { retryable: true });
-    if (pastDeadline(asked)) throw resetTooSlow();
+    if (pastDeadline(deadline)) throw resetTooSlow();
     if (Date.now() > settleBy) {
       throw new MethodError(ErrorCodes.UNAVAILABLE, 'the run going in this conversation did not stop in time; reset again', { retryable: true });
     }
@@ -774,17 +799,17 @@ async function quiesce(ctx: SidecarContext, key: string, mark: number, watch: Re
 /**
  * The second half of a reset, with no await in it: bind the key to the new Hermes session, if
  * nothing was sent since the reset began, nothing is going, and the reset was asked less than
- * RESET_DEADLINE_MS ago (`asked`). Throws, retryable, otherwise; the caller then removes the new
+ * RESET_DEADLINE_MS ago (`deadline`). Throws, retryable, otherwise; the caller then removes the new
  * session.
  */
-function resetFence(ctx: SidecarContext, key: string, mark: number, watch: ResetWatch, created: HermesSession, asked: number): void {
+function resetFence(ctx: SidecarContext, key: string, mark: number, watch: ResetWatch, created: HermesSession, deadline: ResetDeadline): void {
   if (ctx.runs.isBusy(key) || sentSince(ctx, key, mark, watch)) throw sentDuringReset();
   const t = tables(ctx);
   // Everything that can refuse is asked before the key moves
   if (t.life.get(key) === null && !roomForLife(ctx, ctx.keys.isMain(key))) {
     throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar tracks too many conversations; delete some you no longer need', { retryable: true });
   }
-  if (pastDeadline(asked)) throw resetTooSlow();
+  if (pastDeadline(deadline)) throw resetTooSlow();
   const before = ctx.state.session(key);
   ctx.directory.bindMade(key, created);
   retireUnanswered(ctx, key, before?.lineageRootId ?? before?.sessionId ?? null);
@@ -1151,7 +1176,7 @@ function moveLabelLater(ctx: SidecarContext, key: string, label: string, holder:
 }
 
 const reset: Handler = async (params, ctx) => {
-  const asked = Date.now();
+  const deadline: ResetDeadline = { asked: Date.now(), expired: false };
   refuseUnsupported('sessions.reset', params, RESET_PARAMS);
   checkAgent(ctx, params);
   const key = ownedKey(ctx, params.key);
@@ -1159,7 +1184,9 @@ const reset: Handler = async (params, ctx) => {
   if (reason !== undefined && reason !== 'new' && reason !== 'reset') throw invalidRequest('reason must be "new" or "reset"');
   const expected = optionalString(params, 'expectedSessionId', { maxLength: 512 });
 
-  return exclusive(ctx, key, async () => {
+  // Answered by its deadline, also while it waits in the key's queue or for Hermes
+  return byDeadline(exclusive(ctx, key, async () => {
+    if (pastDeadline(deadline)) throw resetTooSlow();
     const entry = await ctx.directory.resolve(key);
     if (!entry?.sessionId && !ctx.keys.isMain(key)) throw notFound(key, entry);
     if (expected && entry?.sessionId !== expected) throw changed(key);
@@ -1181,13 +1208,13 @@ const reset: Handler = async (params, ctx) => {
     try {
       // A reset that waited past its deadline (in the key's queue, say) stops nothing and makes
       // nothing: it would be refused at the end, and what it stopped would stay stopped
-      if (pastDeadline(asked)) throw resetTooSlow();
-      await quiesce(ctx, key, mark, watch, asked);
-      if (pastDeadline(asked)) throw resetTooSlow();
+      if (pastDeadline(deadline)) throw resetTooSlow();
+      await quiesce(ctx, key, mark, watch, deadline);
+      if (pastDeadline(deadline)) throw resetTooSlow();
       const made = await ctx.directory.makeSession();
       let bound = false;
       try {
-        resetFence(ctx, key, mark, watch, made.session, asked);
+        resetFence(ctx, key, mark, watch, made.session, deadline);
         bound = true;
       } finally {
         if (bound) made.done();
@@ -1208,7 +1235,7 @@ const reset: Handler = async (params, ctx) => {
     } finally {
       if (watching.get(key) === watch) watching.delete(key);
     }
-  });
+  }), deadline);
 };
 
 // ─── sessions.get ────────────────────────────────────────────────────────────

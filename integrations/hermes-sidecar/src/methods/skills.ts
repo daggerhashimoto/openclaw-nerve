@@ -1,12 +1,19 @@
 /**
  * Skills (HS-14): `skills.status`, Hermes' skills in the shape of OpenClaw's skill status.
  *
- * Read-only. The list of skills Hermes offers comes from its API (GET /v1/skills,
- * src/hermes/skills.ts). The rest (the skills it does not offer, where each came from, what the
- * config turns off) comes from Hermes' home directory, so the method is there only when the
- * sidecar runs on Hermes' machine and `HERMES_SIDECAR_HERMES_HOME` names that directory
- * (skillsHome.ts says what is read and how). How the two are put together, and what is reported
- * as unknown, is skillsCatalog.ts `buildSkillsReport`.
+ * Read-only, in one of two modes, chosen once at startup:
+ *
+ * - **Home** (the sidecar runs on Hermes' machine and `HERMES_SIDECAR_HERMES_HOME` names a
+ *   readable Hermes home): the skills Hermes offers come from its API (GET /v1/skills,
+ *   src/hermes/skills.ts); the rest (the skills it does not offer, where each came from, what the
+ *   config turns off) from Hermes' home directory (skillsHome.ts says what is read and how). How
+ *   the two are put together, and what is reported as unknown, is skillsCatalog.ts
+ *   `buildSkillsReport`.
+ * - **API only** (the home is unset, or set but not usable, which is logged): GET /v1/skills alone,
+ *   each skill eligible and on, its source `hermes` (not known), and nothing about the skills
+ *   Hermes does not offer (skillsCatalog.ts `buildOfferedReport`). The route is in Hermes v1.0.0's
+ *   capabilities (test/fixtures/capabilities.json `endpoints.skills`); a failed read answers
+ *   UNAVAILABLE.
  *
  * Nothing else of OpenClaw's skills API is offered. Nerve's Skills tab only shows the list
  * (src/features/workspace/tabs/SkillsTab.tsx: no enable, install or key actions), and Hermes turns
@@ -19,15 +26,15 @@ import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import { optionalBoolean, optionalString } from '../protocol/params.js';
 import { defineSettings } from '../settings.js';
 import { defineGroup, type Handler, type SidecarContext } from './context.js';
-import { buildSkillsReport, type SkillStatus } from './skillsCatalog.js';
+import { buildOfferedReport, buildSkillsReport, type SkillStatus } from './skillsCatalog.js';
 import { DEFAULT_HOME_LIMITS, notAHermesHome, readSkillsHome } from './skillsHome.js';
 
 /**
  * Hermes' home is the shared setting `HERMES_SIDECAR_HERMES_HOME` (hermes/home.ts, also read by the
- * workspace files). This group's own setting turns `skills.status` off while the home is set.
+ * workspace files). This group's own setting turns `skills.status` off.
  */
 export const settings = defineSettings('skills', (read) => ({
-  /** Whether `skills.status` is offered when the home is set (docs/hs-14.md says why it can be turned off). */
+  /** Whether `skills.status` is offered at all (docs/hs-14.md says why it can be turned off). */
   skillsStatus: read.boolean('HERMES_SIDECAR_SKILLS_STATUS', { default: true }),
 }));
 
@@ -37,6 +44,8 @@ const MAX_REPORTED = 1_000;
 const KNOWN_PARAMS = new Set(['agentId', 'sessionKey', 'refresh']);
 
 interface SkillsState {
+  /** The Hermes home read in home mode, null in API-only mode; undefined until `enabled` decided. */
+  home?: string | null;
   /** One read at a time: requests that come while one is going share its answer. */
   reading: Promise<SkillStatus[]> | null;
   /** A cut or a refused link is logged once, not on every request. */
@@ -98,13 +107,22 @@ async function readReport(ctx: SidecarContext, home: string): Promise<SkillStatu
   });
 }
 
+async function readOffered(ctx: SidecarContext): Promise<SkillStatus[]> {
+  const offered = await ctx.hermes.skills.list();
+  const state = stateOf(ctx);
+  if (!state.warned && offered.truncated) {
+    state.warned = true;
+    ctx.log.warn('skills.status reports less than Hermes has', { listCut: true });
+  }
+  return buildOfferedReport(offered.skills, MAX_REPORTED);
+}
+
 const status: Handler = async (params, ctx) => {
   checkParams(params, ctx);
-  const hermesHome = ctx.settings.get(hermesHomeSettings).home;
-  if (!hermesHome) throw new MethodError(ErrorCodes.UNAVAILABLE, 'skills.status needs HERMES_SIDECAR_HERMES_HOME');
   const state = stateOf(ctx);
+  const home = state.home === undefined ? ctx.settings.get(hermesHomeSettings).home ?? null : state.home;
   if (!state.reading) {
-    state.reading = readReport(ctx, hermesHome).finally(() => {
+    state.reading = (home ? readReport(ctx, home) : readOffered(ctx)).finally(() => {
       state.reading = null;
     });
   }
@@ -118,21 +136,25 @@ export const group = defineGroup({
   handlers: { 'skills.status': status },
   events: [],
   enabled: async (ctx) => {
-    const hermesHome = ctx.settings.get(hermesHomeSettings).home;
-    if (!hermesHome) {
-      ctx.log.info("skills.status is off: HERMES_SIDECAR_HERMES_HOME is not set (it needs the sidecar on Hermes' machine)");
-      return false;
-    }
     if (!ctx.settings.get(settings).skillsStatus) {
       ctx.log.info('skills.status is off: HERMES_SIDECAR_SKILLS_STATUS is false');
       return false;
     }
+    const state = stateOf(ctx);
+    const hermesHome = ctx.settings.get(hermesHomeSettings).home;
+    if (!hermesHome) {
+      state.home = null;
+      ctx.log.info("skills.status lists only the skills Hermes offers: HERMES_SIDECAR_HERMES_HOME is not set (the full list needs the sidecar on Hermes' machine)");
+      return true;
+    }
     const checked = await checkHermesHome(hermesHome);
     const why = checked.ok ? await notAHermesHome(checked.root) : checked.reason;
     if (why) {
-      ctx.log.warn(`skills.status is off: ${why}`);
-      return false;
+      state.home = null;
+      ctx.log.warn(`skills.status lists only the skills Hermes offers: ${why}`);
+      return true;
     }
+    state.home = hermesHome;
     return true;
   },
 });

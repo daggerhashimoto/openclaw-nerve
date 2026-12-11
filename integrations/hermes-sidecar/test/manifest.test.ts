@@ -110,7 +110,7 @@ describe('manifest', () => {
   it('lists the methods Nerve\'s partial-gateway support reads from the method list, as left out', () => {
     // Nerve checks these in hello-ok's method list without calling them (#584: ConnectionSettings.tsx,
     // routes/gateway.ts, routes/skills.ts, lib/gateway-client.ts)
-    // skills.status is implemented by HS-14 (off unless HERMES_SIDECAR_HERMES_HOME is set)
+    // skills.status is implemented by HS-14
     for (const name of ['gateway.restart.request', 'tools.invoke']) {
       expect(METHODS.find((m) => m.name === name), name).toMatchObject({ status: 'unsupported', owner: 'v1-out', reason: expect.any(String) });
     }

@@ -9,7 +9,8 @@
  * sidecar for `skills.status` through Nerve's real server RPC client (server/lib/gateway-rpc.ts,
  * with its device block, identity in a temp NERVE_DATA_DIR) and prints the answer. What comes out
  * of the route is what the tab would show once Nerve reads `skills.status` from a gateway that
- * lists it. Only Nerve's config module, its rate limiter and its CLI lookup are mocked.
+ * lists it. Only Nerve's config module, its rate limiter and its CLI lookup are mocked. Both modes
+ * are driven: with Hermes' home (the full picture), and from Hermes' listing alone.
  */
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -162,5 +163,37 @@ describe('Nerve\'s skills route, reading skills.status', () => {
     const body = await res.json() as { ok: boolean; error: string };
     expect(body.ok).toBe(false);
     expect(body.error).toContain('unknown agent id');
+  });
+});
+
+describe('Nerve\'s skills route, reading skills.status from Hermes\' listing alone', () => {
+  let apiOnly: RunningSidecar;
+  let apiOnlyState: string;
+
+  beforeAll(async () => {
+    apiOnlyState = path.join(base, 'state-api-only');
+    await fs.mkdir(apiOnlyState);
+    apiOnly = await startSidecar({ config: testConfig(fake, apiOnlyState), env: {}, log: silentLogger, timing: FAST_TIMING });
+    // Nerve's RPC client keeps one connection: drop it, and the next call connects to this sidecar
+    closeGatewayRpc();
+    (nerveConfig as { gatewayUrl: string }).gatewayUrl = `http://127.0.0.1:${apiOnly.port}`;
+  });
+
+  afterAll(async () => {
+    closeGatewayRpc();
+    await apiOnly?.close();
+  });
+
+  it('lists the skills Hermes offers, all active, and no Unavailable section', async () => {
+    const res = await skillsRoutes.request('/api/skills?agentId=hermes');
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; skills: Skill[] };
+    expect(body.ok).toBe(true);
+    expect(body.skills.map((s) => [s.name, s.eligible, s.disabled, s.source, s.bundled])).toEqual([
+      ['hermes-agent', true, false, 'hermes', false],
+      ['humanizer', true, false, 'hermes', false],
+      ['spike', true, false, 'hermes', false],
+    ]);
+    expect(body.skills.filter((s) => !s.eligible)).toEqual([]);
   });
 });

@@ -513,3 +513,33 @@ export function buildSkillsReport(input: ReportInput): SkillStatus[] {
   }
   return out;
 }
+
+/**
+ * The report from Hermes' listing alone, for a sidecar that cannot read Hermes' home: each skill
+ * Hermes offers, eligible and on, with source `hermes` (where it came from is not known) and
+ * `bundled` false. Skills Hermes does not offer are not known, so not reported. A skill turned off
+ * only for the API server (`skills.platform_disabled.api_server`) shows as on: Hermes' listing
+ * leaves that list out (agent/skill_utils.py:288), and only its config says so.
+ */
+export function buildOfferedReport(offered: readonly OfferedSkill[], maxSkills: number): SkillStatus[] {
+  const out: SkillStatus[] = [];
+  const used = new Set<string>();
+  for (const skill of offered) {
+    if (out.length >= maxSkills) break;
+    if (used.has(skill.name)) continue;
+    used.add(skill.name);
+    out.push({
+      name: skill.name,
+      skillKey: skill.name,
+      description: skill.description,
+      emoji: '',
+      source: 'hermes',
+      bundled: false,
+      eligible: true,
+      disabled: false,
+      blockedByAllowlist: false,
+      missing: noneMissing(),
+    });
+  }
+  return out;
+}

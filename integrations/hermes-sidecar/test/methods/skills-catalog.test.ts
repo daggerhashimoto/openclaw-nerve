@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseSkillsList } from '../../src/hermes/skills.js';
 import {
+  buildOfferedReport,
   buildSkillsReport,
   parseBundledManifest,
   parseHubLock,
@@ -235,5 +236,21 @@ describe('the report', () => {
     expect(many).toHaveLength(3);
     const twice = buildSkillsReport(input({ offered: [{ name: 'x', description: '', category: null }, { name: 'x', description: '', category: null }], disk: [] }));
     expect(twice.map((s) => s.name)).toEqual(['x']);
+  });
+});
+
+describe('the report from Hermes\' listing alone', () => {
+  it('reports each offered skill eligible and on, with nothing claimed about where it came from', () => {
+    const report = buildOfferedReport([
+      { name: 'spike', description: 'Throwaway experiments.', category: 'software-development' },
+      { name: 'spike', description: 'again', category: null },
+      { name: 'mine', description: '', category: null },
+    ], 100);
+    expect(report).toEqual([
+      { name: 'spike', skillKey: 'spike', description: 'Throwaway experiments.', emoji: '', source: 'hermes', bundled: false,
+        eligible: true, disabled: false, blockedByAllowlist: false, missing: { bins: [], anyBins: [], env: [], config: [], os: [] } },
+      expect.objectContaining({ name: 'mine', source: 'hermes', eligible: true }),
+    ]);
+    expect(buildOfferedReport(Array.from({ length: 5 }, (_, i) => ({ name: `s${i}`, description: '', category: null })), 3)).toHaveLength(3);
   });
 });

@@ -153,21 +153,14 @@ describe('skills.status', () => {
     await expect(writer.request('skills.status', {})).resolves.toBeTruthy();
   });
 
-  it('is not advertised without the setting, turned off, or with a home that is not one, and says why', async () => {
-    for (const [env, why] of [
-      [{}, /HERMES_SIDECAR_HERMES_HOME is not set/],
-      [{ HERMES_SIDECAR_HERMES_HOME: home, HERMES_SIDECAR_SKILLS_STATUS: 'false' }, /HERMES_SIDECAR_SKILLS_STATUS is false/],
-      [{ HERMES_SIDECAR_HERMES_HOME: path.join(base, 'missing') }, /does not exist or cannot be reached/],
-      [{ HERMES_SIDECAR_HERMES_HOME: base }, /not a Hermes home/],
-    ] as const) {
+  it('is not advertised when turned off, and says why', async () => {
+    for (const env of [{ HERMES_SIDECAR_SKILLS_STATUS: 'false' }, { HERMES_SIDECAR_HERMES_HOME: home, HERMES_SIDECAR_SKILLS_STATUS: 'false' }] as Array<Record<string, string>>) {
       const { log, lines } = captureLog();
       await start({ ...env }, log);
       const client = await h!.client();
       expect((client.hello!.features as { methods: string[] }).methods).not.toContain('skills.status');
       await expect(client.request('skills.status', {})).rejects.toMatchObject({ message: 'unknown method: skills.status' });
-      expect(lines.join('\n')).toMatch(why);
-      // The setting's value is never logged
-      if ('HERMES_SIDECAR_HERMES_HOME' in env) expect(lines.join('\n')).not.toContain(base);
+      expect(lines.join('\n')).toMatch(/HERMES_SIDECAR_SKILLS_STATUS is false/);
       await h!.close();
       h = null;
     }
@@ -182,5 +175,66 @@ describe('skills.status', () => {
     const client = await h!.client();
     await fs.rm(home, { recursive: true });
     await expect(client.request('skills.status', {})).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+});
+
+describe('skills.status from Hermes\' listing alone', () => {
+  it('without HERMES_SIDECAR_HERMES_HOME lists the skills Hermes offers, all on, and nothing from the home', async () => {
+    const { log, lines } = captureLog();
+    await start({}, log);
+    expect(lines.join('\n')).toMatch(/lists only the skills Hermes offers: HERMES_SIDECAR_HERMES_HOME is not set/);
+    const client = await h!.client();
+    expect((client.hello!.features as { methods: string[] }).methods).toContain('skills.status');
+    // A user skill in the home is not seen: the sidecar does not know where the home is
+    await fs.mkdir(path.join(home, 'skills/mine'));
+    await fs.writeFile(path.join(home, 'skills/mine/SKILL.md'), '---\nname: mine\n---\n');
+    const result = await client.request('skills.status', { agentId: 'hermes' }) as { agentId: string; skills: Array<Record<string, unknown>> };
+    for (const skill of result.skills) expectNerveSkill(skill);
+    expect(result.skills.map((s) => [s.name, s.eligible, s.disabled, s.source, s.bundled])).toEqual(
+      OFFERED.map((name) => [name, true, false, 'hermes', false]),
+    );
+    expect(result.skills[3].description).toBe('Throwaway experiments to validate an idea before build.');
+  });
+
+  it('lists the full capture: every skill Hermes offers, in its order', async () => {
+    h = await startHarness({ env: {} });
+    const client = await h.client();
+    const { skills } = await client.request('skills.status', {}) as { skills: Array<{ name: string; eligible: boolean }> };
+    expect(skills.map((s) => s.name)).toEqual(fakeSkills(h.fake).map((row) => row.name));
+    expect(skills).toHaveLength(39);
+    expect(skills.every((s) => s.eligible)).toBe(true);
+  });
+
+  it('falls back to the listing alone when the home is set but not usable, and says why without the path', async () => {
+    for (const [env, why] of [
+      [{ HERMES_SIDECAR_HERMES_HOME: path.join(base, 'missing') }, /does not exist or cannot be reached/],
+      [{ HERMES_SIDECAR_HERMES_HOME: base }, /not a Hermes home/],
+    ] as const) {
+      const { log, lines } = captureLog();
+      await start({ ...env }, log);
+      expect(lines.join('\n')).toMatch(why);
+      expect(lines.join('\n')).toMatch(/lists only the skills Hermes offers/);
+      expect(lines.join('\n')).not.toContain(base);
+      const client = await h!.client();
+      const { skills } = await client.request('skills.status', {}) as { skills: Array<{ name: string; source: string }> };
+      expect(skills.map((s) => s.name)).toEqual(OFFERED);
+      expect(skills.every((s) => s.source === 'hermes')).toBe(true);
+      await h!.close();
+      h = null;
+    }
+  });
+
+  it('answers UNAVAILABLE when Hermes cannot list its skills', async () => {
+    await start({});
+    const client = await h!.client();
+    h!.fake.failNext('GET', '/v1/skills', 503, { code: 'server_error' });
+    await expect(client.request('skills.status', {})).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(client.request('skills.status', {})).resolves.toMatchObject({ agentId: 'hermes' });
+  });
+
+  it('refuses another agent in this mode too', async () => {
+    await start({});
+    const client = await h!.client();
+    await expect(client.request('skills.status', { agentId: 'main' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'unknown agent id "main"' });
   });
 });

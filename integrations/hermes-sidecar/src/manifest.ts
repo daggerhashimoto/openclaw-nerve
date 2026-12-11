@@ -119,7 +119,7 @@ export const METHODS: readonly MethodEntry[] = [
   m('agent.wait', 'operator.write', 'unsupported', 'v1-out', 'voice calls only'),
   // Read from the method list by Nerve's partial-gateway support (#584): left out, and said so
   m('gateway.restart.request', 'operator.admin', 'unsupported', 'v1-out', 'restarting is for the service manager that runs the sidecar and Hermes, not for a client'),
-  // HS-14: skills (off unless the sidecar runs on Hermes' machine with HERMES_SIDECAR_HERMES_HOME set)
+  // HS-14: skills (Hermes' listing alone, or the full picture with HERMES_SIDECAR_HERMES_HOME on Hermes' machine)
   m('skills.status', 'operator.read', 'implemented', 'HS-14'),
   m('tools.invoke', 'operator.write', 'unsupported', 'v1-out', 'the gateway method; Nerve calls tools over POST /tools/invoke, which the tools facade serves'),
 ];

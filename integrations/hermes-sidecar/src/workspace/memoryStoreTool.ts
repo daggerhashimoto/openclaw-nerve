@@ -10,8 +10,8 @@
  * memory added from Nerve is stored once. Like OpenClaw's memory-lancedb, an exact duplicate is
  * skipped. `category` and `importance` have no place in Hermes' memory and are not kept.
  *
- * Not wired yet: `TOOL_HANDLERS` in src/tools/invoke.ts (the tools facade's file) has to list
- * `WORKSPACE_TOOL_HANDLERS`, and the manifest's `memory_store` line be flipped with it.
+ * `TOOL_HANDLERS` in src/tools/invoke.ts lists `WORKSPACE_TOOL_HANDLERS`. An input error answers
+ * 400 and a workspace that is off or busy 503, through the facade's mapping of `MethodError`.
  */
 import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import type { SidecarContext } from '../methods/context.js';

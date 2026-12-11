@@ -130,7 +130,7 @@ export const TOOLS: readonly ToolEntry[] = [
   { kind: 'tool', name: 'subagents', status: 'implemented', owner: 'HS-08' },
   { kind: 'tool', name: 'sessions_list', status: 'implemented', owner: 'HS-08' },
   { kind: 'tool', name: 'session_status', status: 'implemented', owner: 'HS-08' },
-  { kind: 'tool', name: 'memory_store', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no memory write API (memory_write_api:false)' },
+  { kind: 'tool', name: 'memory_store', status: 'implemented', owner: 'HS-13', reason: 'adds to Hermes\' MEMORY.md on disk, as its memory tool does; answers 503 unless HERMES_SIDECAR_HERMES_HOME is set' },
 ];
 
 export const EVENTS: readonly EventEntry[] = [

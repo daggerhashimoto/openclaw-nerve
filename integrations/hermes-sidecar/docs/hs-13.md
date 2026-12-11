@@ -22,7 +22,7 @@ The names map to Hermes' files, the ones Hermes reads into its prompt from its h
 
 Hermes' API has no route for these files, so the sidecar reads and writes them on disk. **This works only when the sidecar runs on the same machine as Hermes**, as an OS user that can read and write Hermes' home (normally the same user Hermes runs as).
 
-The `memory_store` tool Nerve calls after adding a memory is written (`src/workspace/memoryStoreTool.ts`) but not wired into `POST /tools/invoke` yet: see "Left out".
+`POST /tools/invoke` also takes `memory_store`, which Nerve calls after it adds a memory: Hermes' own memory `add` on `MEMORY.md` (stripped, scanned, a duplicate left alone, refused over the char limit, under Hermes' lock). After Nerve's own write the entry is already there, so it answers `duplicate`. `category` and `importance` have no place in Hermes' memory and are dropped. Without the home it answers 503, which Nerve treats as a skipped extra.
 
 ## Turning it on
 
@@ -74,7 +74,6 @@ Hermes builds a session's system prompt (persona, memory snapshot, user profile)
 
 ## Left out
 
-- **`memory_store` on `POST /tools/invoke`.** The handler exists and is tested (`WORKSPACE_TOOL_HANDLERS` in `src/workspace/memoryStoreTool.ts`: Hermes' memory `add`, a duplicate left alone), but listing it needs a line in `TOOL_HANDLERS` in `src/tools/invoke.ts`, which belongs to the tools facade, and the manifest's `memory_store` line flipped with it. Until then Nerve's call gets "unsupported tool", which it already treats as a skipped extra: the memory itself is written through `agents.files.set`, and the tool would only find it there already.
 - **OpenClaw's other workspace files** (`TOOLS.md`, `IDENTITY.md`, `AGENTS.md`, `HEARTBEAT.md`, `CHAT_PATH_LINKS.json`): Hermes does not read them from its home. They show as missing; creating one fails.
 - **Project context files** (`AGENTS.md`, `.hermes.md`, `CLAUDE.md`, `.cursorrules`): Hermes reads them from the session's working directory, not from its home (`agent/prompt_builder.py:1777-1800`).
 - **Daily memory files** (`memory/YYYY-MM-DD.md`): Hermes has none, and Nerve reads them only from a local workspace.

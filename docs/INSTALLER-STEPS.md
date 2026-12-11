@@ -367,7 +367,7 @@ Current OpenClaw keeps paired devices in its own database instead of `devices/pa
 - Unless the installer ran it already (`NERVE_INSTALLER=1`), it installs the bundled agent skills the same way as step 3.6.
 - With `NERVE_INSTALLER=1` (set by the installer) it skips the banner and the "next steps" text, and draws its summary inside the installer's rail.
 - `npm run setup -- --check` validates an existing `.env` and tests the gateway without changing anything.
-- `--access-mode` implies `--defaults`. Without `--defaults`, `--check` or `--access-mode`, setup is the interactive wizard, which needs a terminal: with no TTY on stdin it exits 1 with `The setup wizard needs an interactive terminal` and prints the `--defaults` command instead of waiting on a prompt.
+- `--access-mode` implies `--defaults`. Without a value it exits 1 with `--access-mode needs a value.` and changes nothing. Without `--defaults`, `--check` or `--access-mode`, setup is the interactive wizard, which needs a terminal: with no TTY on stdin it exits 1 with `The setup wizard needs an interactive terminal` and prints the `--defaults` command instead of waiting on a prompt.
 
 ---
 

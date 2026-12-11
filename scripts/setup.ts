@@ -63,7 +63,7 @@ import { detectAgentDisplayNameDefault } from './lib/agent-name-default.js';
 import { printDeploymentGuides, shouldPrintDeploymentGuides } from './lib/deployment-guides.js';
 import { printNextSteps } from './lib/next-steps.js';
 import { installBundledSkills } from './lib/openclaw-skills.js';
-import { NO_TTY_LINES, resolveSetupMode } from './lib/setup-mode.js';
+import { MISSING_ACCESS_MODE_LINES, NO_TTY_LINES, resolveSetupMode } from './lib/setup-mode.js';
 
 const PROJECT_ROOT = resolve(process.cwd());
 const ENV_PATH = resolve(PROJECT_ROOT, '.env');
@@ -78,6 +78,12 @@ const isHelp = setupMode === 'help';
 const isCheck = setupMode === 'check';
 // --access-mode implies --defaults: it is the non-interactive access choice.
 const isDefaults = setupMode === 'defaults';
+
+if (setupMode === 'missing-access-mode') {
+  fail(MISSING_ACCESS_MODE_LINES[0]);
+  for (const line of MISSING_ACCESS_MODE_LINES.slice(1)) console.log(`  ${line}`);
+  process.exit(1);
+}
 
 type AccessMode = 'local' | 'network' | 'custom' | 'tailscale-ip' | 'tailscale-serve';
 

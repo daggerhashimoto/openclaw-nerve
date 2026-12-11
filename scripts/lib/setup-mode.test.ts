@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_TTY_LINES, resolveSetupMode } from './setup-mode.js';
+import { MISSING_ACCESS_MODE_LINES, NO_TTY_LINES, resolveSetupMode } from './setup-mode.js';
 
 describe('resolveSetupMode', () => {
   it('runs the wizard on a terminal with no flags', () => {
@@ -18,6 +18,20 @@ describe('resolveSetupMode', () => {
   it('treats --access-mode as non-interactive even without --defaults', () => {
     expect(resolveSetupMode(['--access-mode', 'local'], true)).toBe('defaults');
     expect(resolveSetupMode(['--access-mode', 'tailscale-serve'], false)).toBe('defaults');
+  });
+
+  it('rejects --access-mode without a value instead of running defaults', () => {
+    expect(resolveSetupMode(['--access-mode'], true)).toBe('missing-access-mode');
+    expect(resolveSetupMode(['--access-mode'], false)).toBe('missing-access-mode');
+    expect(resolveSetupMode(['--defaults', '--access-mode'], false)).toBe('missing-access-mode');
+    expect(resolveSetupMode(['--access-mode', ''], false)).toBe('missing-access-mode');
+    expect(resolveSetupMode(['--access-mode', '  '], false)).toBe('missing-access-mode');
+    expect(resolveSetupMode(['--access-mode', '--defaults'], false)).toBe('missing-access-mode');
+    expect(MISSING_ACCESS_MODE_LINES.join('\n')).toContain('--access-mode local');
+  });
+
+  it('keeps plain --defaults working', () => {
+    expect(resolveSetupMode(['--defaults'], false)).toBe('defaults');
   });
 
   it('keeps --check and --help ahead of everything else, without a terminal too', () => {

@@ -1,6 +1,6 @@
-# HS-01: Sessions lifecycle
+# Sessions lifecycle
 
-Written by HS-01, which owns this file (see [extending.md](extending.md)). HS-11 folds the card files into the README later.
+Written by the sessions group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 ## What it adds
 
@@ -34,7 +34,7 @@ None.
 
 ### Model and effort
 
-- A model is the reference Nerve shows, `<provider>/<model>` (HS-02 lists them that way). The sidecar sends it as separate `provider` and `model` in the body of every run of that session: `/v1/runs` takes the model from the run body only and ignores a model stored on the session. `model: null` goes back to Hermes' configured model.
+- A model is the reference Nerve shows, `<provider>/<model>` ([models and status](models-and-status.md) lists them that way). The sidecar sends it as separate `provider` and `model` in the body of every run of that session: `/v1/runs` takes the model from the run body only and ignores a model stored on the session. `model: null` goes back to Hermes' configured model.
 - The effort picker offers Hermes' own levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. The chosen level goes in each run body as `model_options.reasoning` (`off` turns reasoning off). Hermes passes it to the provider, which uses it when the model reasons. `thinkingLevel: null` goes back to Hermes' own default, which the sidecar cannot read, so Nerve shows its plain "Default".
 - `sessions.send` with `thinking` gives that send's run its effort, also when the send waits in the queue behind another run, and makes it the session's effort from then on. A duplicate of a send (the same idempotency key) and a send that is refused change nothing. Nor does the effort given with a message sent again after its first answer was lost: it runs as it was first sent, with the effort it had then. Nerve sends `thinking` only with a new child's first task.
 - A queued send otherwise uses the session's model and effort as they are when it is posted: a patch in between applies to it.
@@ -106,7 +106,7 @@ What Hermes v1.0.0 does (captures in `test/fixtures/hs-01-compression-*.json`):
 - **In place, the default.** The session keeps its id, and the whole active transcript is written again under new row ids (the old rows are archived, shown only with `include_compacted=true`).
 - **Rotation** (`compression.in_place: false`). The conversation moves to a new session id, possibly twice in one turn; the messages endpoint answers with the live id and reads the whole lineage, old rows under their old ids.
 
-How Nerve's view stays right, with no signal of HS-01's own:
+How Nerve's view stays right, with no signal of the sidecar's own:
 
 - In place: a tail read shares no entry with what Nerve holds, so Nerve walks back until it joins or reaches the start, then replaces what it held (`absorbTail` in `src/features/chat/operations/historyPaging.ts`). A cursor from before the compaction gets `windowReset`.
 - Rotation: `chat.history` reports the new session id, so Nerve replaces what it held, and a cursor from before gets `windowReset`.

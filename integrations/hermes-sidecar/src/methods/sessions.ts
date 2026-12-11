@@ -29,7 +29,7 @@
  * `/v1/runs` ignores a session's stored model lock (api_server_runs.py:843-846). The sidecar does
  * not write a Hermes model lock: see hermes/sessions.ts.
  *
- * Compaction needs no signal of its own here (docs/hs-01.md, "Compaction and rotation"): Hermes
+ * Compaction needs no signal of its own here (docs/sessions.md, "Compaction and rotation"): Hermes
  * rewrites the whole active transcript under new row ids when it compacts in place, so a tail read
  * shares no entry with what Nerve holds and Nerve replaces it, and a cursor from before gets
  * `windowReset` (core/historyReader.ts); a rotation changes the session id `chat.history` reports.
@@ -611,7 +611,7 @@ function changed(key: string): MethodError {
 
 // ─── Sends and lifecycle changes on one key ──────────────────────────────────
 //
-// The rules, all enforced here (docs/hs-01.md, "Sends and lifecycle changes"):
+// The rules, all enforced here (docs/sessions.md, "Sends and lifecycle changes"):
 //
 // - create, patch, reset, delete and sessions.send on one key run one at a time (`exclusive`):
 //   a sessions.send that comes during a reset or a delete waits for it, then goes to what the key
@@ -680,7 +680,7 @@ type Made = Awaited<ReturnType<SidecarContext['directory']['makeSession']>>;
  * (state/store.ts retiredSend). One pruned before the reset is not here to move; the store keeps
  * the Hermes session it was posted to, and the run manager refuses it once the key names another
  * conversation. Nerve marks such a refused message "Not sent" and the operator
- * sends it again as a new message (docs/hs-01.md, "Sends and lifecycle changes").
+ * sends it again as a new message (docs/sessions.md, "Sends and lifecycle changes").
  */
 function retireUnanswered(ctx: SidecarContext, key: string, oldRoot: string | null): void {
   for (const send of ctx.state.sendsForSession(key)) {

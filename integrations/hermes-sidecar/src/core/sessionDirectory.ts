@@ -49,6 +49,9 @@ export function isSessionGone(err: unknown): boolean {
 /** When a failed removal of an unused session is tried again (ms after the one before). */
 export const DISCARD_RETRY_MS: readonly number[] = [1_000, 5_000, 30_000];
 
+/** Removed sessions remembered, so a list Hermes answered before their removal does not show them. */
+const MAX_REMEMBERED_REMOVALS = 1_000;
+
 /** How many Hermes sessions the list shows (one Hermes call). */
 export const LISTED_SESSIONS = 200;
 /** Sessions read past LISTED_SESSIONS (one more call, only when Hermes has more), to fill in for those left out. */
@@ -87,6 +90,11 @@ export class SessionDirectory {
   private readonly exclusions: Array<(hermesId: string) => boolean> = [];
   /** Ids of Hermes sessions being made here now (`makeSession`), not bound to their key yet. */
   private readonly making = new Set<string>();
+  /**
+   * Sessions removed here (`discard`) or deleted by a group (`noteDeleted`), by id and lineage root,
+   * newest last: a list Hermes answered before a removal still holds them.
+   */
+  private readonly removed = new Set<string>();
   /** Removals of unused sessions waiting to be tried again (`discard`). */
   private readonly discarding = new Set<{ timer: ReturnType<typeof setTimeout>; release: () => void }>();
   private closed = false;
@@ -288,20 +296,22 @@ export class SessionDirectory {
    * conversation of its own.
    */
   discard(sessionId: string, release: () => void): void {
-    const finish = () => {
-      // A list read while it was being removed may hold it: read again before it can show
+    const finish = (gone: boolean) => {
+      // A list read while it was being removed may hold it: read again before it can show, and a
+      // read Hermes answered before the removal never shows it (Hermes never gives the id out again)
+      if (gone) this.noteRemoved(sessionId);
       this.invalidate();
       release();
     };
     const attempt = (tries: number): void => {
       void this.removeSession(sessionId).then((gone) => {
-        if (gone) return finish();
+        if (gone) return finish(true);
         if (this.closed || tries >= DISCARD_RETRY_MS.length) {
           this.deps.log.warn('left an unused Hermes session in Hermes', { sessionId });
-          return finish();
+          return finish(false);
         }
         const slot = {
-          release: finish,
+          release: () => finish(false),
           timer: setTimeout(() => {
             this.discarding.delete(slot);
             attempt(tries + 1);
@@ -314,16 +324,45 @@ export class SessionDirectory {
     attempt(0);
   }
 
-  /** Delete a session; true once Hermes no longer has it (a 404 says so too). */
+  /**
+   * Delete a session; true once Hermes no longer has it: it answered `deleted: true`, or 404 (it had
+   * none). An answer that does not confirm it is not taken as removal.
+   */
   private async removeSession(sessionId: string): Promise<boolean> {
     try {
-      await this.deps.hermes.sessions.delete(sessionId);
-      return true;
+      const deleted = await this.deps.hermes.sessions.delete(sessionId);
+      if (!deleted) this.deps.log.warn('Hermes did not confirm it removed an unused session', { sessionId });
+      return deleted;
     } catch (err) {
       if (err instanceof HermesError && err.status === 404) return true;
       this.deps.log.warn('could not remove an unused Hermes session', { sessionId, error: err });
       return false;
     }
+  }
+
+  private noteRemoved(sessionId: string): void {
+    this.removed.add(sessionId);
+    while (this.removed.size > MAX_REMEMBERED_REMOVALS) this.removed.delete(this.removed.values().next().value as string);
+  }
+
+  /**
+   * A group deleted a Hermes session (Hermes answered `deleted: true`, or 404: it had none): a list
+   * Hermes answered before the delete never shows it, nor maps it to a key. Hermes deletes a session
+   * with its whole compression lineage (gateway/platforms/api_server_store.py:56-57), so pass the
+   * lineage root too when it is known: a list can hold a tip the group never saw. Call it only for
+   * a deletion Hermes confirmed: Hermes never gives a deleted id out again, so the note stays true.
+   * Drop the key's mapping with `forget` as well.
+   */
+  noteDeleted(sessionId: string, lineageRootId?: string | null): void {
+    this.noteRemoved(sessionId);
+    if (lineageRootId && lineageRootId !== sessionId) this.noteRemoved(lineageRootId);
+    this.invalidate();
+  }
+
+  /** Whether a listed session was removed here or deleted by a group, by its id or its lineage root. */
+  private isRemoved(session: HermesSession): boolean {
+    const root = session._lineage_root_id;
+    return this.removed.has(session.id) || (typeof root === 'string' && this.removed.has(root));
   }
 
   /** At shutdown: stop the removals still to be tried, and let their sessions go. */
@@ -488,14 +527,19 @@ export class SessionDirectory {
   /**
    * Hermes' sessions, newest activity first (cached for a moment), up to LISTED_SESSIONS:
    * - `truncated`: Hermes holds more than were shown, or may: true whenever Hermes' first read said
-   *   it has more, even when the backfill brought the rest (two reads are two queries);
-   * - `oldestActive`: the `last_active` of the oldest unpinned session the read went through (hidden
-   *   and excluded ones count; Hermes adds pinned ones after its window), so a session missing from
-   *   `sessions` and active after it is not in Hermes' list at all; null when there is none.
+   *   it has more or filled its window, even when the backfill brought the rest (two reads are two
+   *   queries);
+   * - `oldestActive`: a read boundary, the `last_active` of the oldest unpinned session the read
+   *   went through (Hermes adds pinned ones after its window); null when there is none. When
+   *   `truncated` is false the list came from one query, which held every unpinned session last
+   *   active after it. It does not prove a session missing from `sessions` is absent from Hermes:
+   *   `sessions` leaves some out (below), and a list from two queries can miss one that moved.
    * Hidden, archived and delegate-child sessions are left out, as are the ones a group excludes
-   * (`excludeSession`) and those being made here (`makeSession`) until they are bound; both apply to
-   * a cached list too. When Hermes has more than LISTED_SESSIONS, up to LIST_BACKFILL more are read
-   * once (one more request), so the sessions left out do not shrink the list.
+   * (`excludeSession`), those being made here (`makeSession`) until they are bound, and those removed
+   * here (`discard`) or deleted by a group (`noteDeleted`), by id or lineage root; all apply to a
+   * cached list too. When Hermes has more than LISTED_SESSIONS, up to LIST_BACKFILL more are read
+   * once (one more request), so the sessions left out do not shrink the list. Pinned sessions Hermes
+   * adds after its window are kept on top of the LISTED_SESSIONS shown.
    */
   async listHermesPage(): Promise<{ sessions: HermesSession[]; truncated: boolean; oldestActive: number | null }> {
     const ttl = this.deps.listTtlMs ?? 1_500;
@@ -506,16 +550,29 @@ export class SessionDirectory {
       const first = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
       let rows = first.sessions;
       // Each Hermes page is its own LIMIT/OFFSET query (persistence/sqlite/conversation/_store/
-      // sessions.py:1411-1412): a session can move between two of them. The backfill only adds
-      // sessions; whether the list is complete is the first read's to say
-      if (first.hasMore) {
-        const more = await this.deps.hermes.sessions.list({ limit: LIST_BACKFILL, offset: first.sessions.length });
-        const seen = new Set(rows.map((s) => s.id));
-        rows = [...rows, ...more.sessions.filter((s) => !seen.has(s.id))];
+      // sessions.py:1411-1412): a session can move between two of them. Hermes' window is the first
+      // LISTED_SESSIONS rows by activity, pinned ones included, with the pinned sessions outside it
+      // appended after (sessions.py:1436-1461), and its has_more counts unpinned rows only: a full
+      // window can hold more than it says. So the backfill reads on from the window's end (not from
+      // the end of an answer with pins appended) whenever the answer fills the window, and a list
+      // made from two reads is never complete
+      let backfilled = false;
+      let backfillFailed = false;
+      if (first.hasMore || first.sessions.length >= LISTED_SESSIONS) {
+        try {
+          const more = await this.deps.hermes.sessions.list({ limit: LIST_BACKFILL, offset: LISTED_SESSIONS });
+          const seen = new Set(rows.map((s) => s.id));
+          rows = [...rows, ...more.sessions.filter((s) => !seen.has(s.id))];
+        } catch (err) {
+          // The first page Hermes gave is still the list: shown as cut short, and read again next time
+          this.deps.log.warn('could not read more of the session list; showing the first page', { error: err });
+          backfillFailed = true;
+        }
+        backfilled = true;
       }
-      const page = { rows, hasMore: first.hasMore };
-      // A list read that began before a change is not kept: the next read asks again
-      if (generation === this.listGeneration) this.listCache = { at: Date.now(), page };
+      const page = { rows, hasMore: first.hasMore || backfilled };
+      // A list read that began before a change, or whose backfill failed, is not kept: the next read asks again
+      if (generation === this.listGeneration && !backfillFailed) this.listCache = { at: Date.now(), page };
       return page;
     })();
     const listing = { generation, promise };
@@ -529,18 +586,24 @@ export class SessionDirectory {
   /** Hermes' rows as the list shows them, applying what changes between reads (exclusions, sessions being made). */
   private shown(page: { rows: HermesSession[]; hasMore: boolean }): { sessions: HermesSession[]; truncated: boolean; oldestActive: number | null } {
     const sessions: HermesSession[] = [];
+    let windowed = 0;
     let oldestActive: number | null = null;
-    let walked = 0;
+    let cut = false;
     for (const row of page.rows) {
-      if (sessions.length >= LISTED_SESSIONS) break;
-      walked += 1;
-      // Hermes adds pinned sessions after its activity window, ordered by start (sessions.py:1436-1461):
-      // they say nothing about where the window stopped
-      if (typeof row.last_active === 'number' && row.pinned !== true) oldestActive = row.last_active;
-      if (row.hidden || row.archived || row.is_internal_child || this.making.has(row.id) || this.excluded(row)) continue;
+      // Hermes adds its pinned sessions after the activity window (sessions.py:1436-1461): they are
+      // part of its answer, not overflow, so they are kept on top of the LISTED_SESSIONS shown, and
+      // say nothing about where the window stopped
+      const pinned = row.pinned === true;
+      if (!pinned && windowed >= LISTED_SESSIONS) {
+        cut = true;
+        continue;
+      }
+      if (!pinned && typeof row.last_active === 'number') oldestActive = row.last_active;
+      if (row.hidden || row.archived || row.is_internal_child || this.making.has(row.id) || this.isRemoved(row) || this.excluded(row)) continue;
       sessions.push(row);
+      if (!pinned) windowed += 1;
     }
-    return { sessions, truncated: page.hasMore || walked < page.rows.length, oldestActive };
+    return { sessions, truncated: page.hasMore || cut, oldestActive };
   }
 
   /** Forget the cached list (a session was created or changed). */

@@ -16,9 +16,11 @@ interface Seen {
   process: number;
   runId: string;
   hermesRunId: string;
+  createdAt: number | undefined;
   event: string;
   replayed: boolean;
   synthesized: boolean;
+  resendable: boolean;
   error?: unknown;
   output?: unknown;
 }
@@ -29,7 +31,7 @@ afterEach(async () => {
 });
 
 /** A sidecar with a test group that records what its run listener is told, in each process it runs in. */
-async function setup(options: { throwFirst?: boolean; sidecar?: HarnessOptions['sidecar'] } = {}): Promise<{ c: GatewayClient; seen: Seen[] }> {
+async function setup(options: { throwFirst?: boolean; env?: Record<string, string>; sidecar?: HarnessOptions['sidecar'] } = {}): Promise<{ c: GatewayClient; seen: Seen[] }> {
   const seen: Seen[] = [];
   let processes = 0;
   const recorder = defineGroup({
@@ -42,7 +44,7 @@ async function setup(options: { throwFirst?: boolean; sidecar?: HarnessOptions['
         ...(options.throwFirst ? [ctx.runs.onEvent(() => { throw new Error('a listener that throws'); })] : []),
         ctx.runs.onEvent((run, event, info) => {
           seen.push({
-            process, runId: run.runId, hermesRunId: run.hermesRunId, event: event.event, replayed: info.replayed, synthesized: info.synthesized === true,
+            process, runId: run.runId, hermesRunId: run.hermesRunId, createdAt: run.createdAt, event: event.event, replayed: info.replayed, synthesized: info.synthesized === true, resendable: info.resendable === true,
             ...(event.error !== undefined ? { error: event.error } : {}),
             ...(event.output !== undefined ? { output: event.output } : {}),
           });
@@ -51,10 +53,11 @@ async function setup(options: { throwFirst?: boolean; sidecar?: HarnessOptions['
       return () => { for (const off of offs) off(); };
     },
   });
-  h = await startHarness({ sidecar: { ...options.sidecar, groups: [...METHOD_GROUPS, recorder] } });
+  h = await startHarness({ ...(options.env ? { env: options.env } : {}), sidecar: { ...options.sidecar, groups: [...METHOD_GROUPS, recorder] } });
   return { c: await h.client(), seen };
 }
 
+const runPosts = () => h.fake.requests.filter((r) => r.method === 'POST' && r.path === '/v1/runs');
 const endsOf = (seen: Seen[], runId: string) => seen.filter((s) => s.runId === runId && ENDS.has(s.event));
 
 async function settled(c: GatewayClient, runId: string): Promise<void> {
@@ -161,7 +164,32 @@ describe('the end of a run, for run listeners', () => {
     writes.failNext({ times: 5, match: (data) => /"q-failed":\{[^}]*"status":"posting"/.test(data) });
     await c.request('chat.abort', { sessionKey: MAIN, runId: 'q-first' });
     await settled(c, 'q-failed');
-    expect(endsOf(seen, 'q-failed')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', error: 'the message could not be saved; try again', replayed: false, synthesized: true })]);
+    expect(endsOf(seen, 'q-failed')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', error: 'the message could not be saved; try again', replayed: false, synthesized: true, resendable: false })]);
+  });
+
+  it('is run.failed, resendable, for an acknowledged queued send whose POST got no answer, and a resend is a run of its own', async () => {
+    const { c, seen } = await setup({ env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '300' }, sidecar: { stateLimits: { maxSends: 1 } } });
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'u-first' });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'u-lost' })).toEqual({ runId: 'u-lost', status: 'started' });
+    // Its POST, when its turn comes, reaches Hermes only after the sidecar stopped waiting
+    h.fake.delayNext('POST', '/v1/runs', 900);
+    h.fake.store.scripts.push([{ complete: 'answered late' }]);
+    await c.request('chat.abort', { sessionKey: MAIN, runId: 'u-first' });
+    await waitUntil(() => endsOf(seen, 'u-lost').length > 0, 5_000, 'the lost send to end');
+    expect(h.sidecar.ctx.state.send('u-lost')).toMatchObject({ status: 'lost' });
+    const [lost] = endsOf(seen, 'u-lost');
+    expect(lost).toMatchObject({ hermesRunId: '', event: 'run.failed', replayed: false, synthesized: true, resendable: true });
+    // Hermes took it after all; a resend under the same key posts it again and Hermes replays it
+    await waitUntil(() => [...h.fake.store.runs.values()].some((r) => r.status === 'completed'), 5_000, 'Hermes to run it');
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'u-lost' })).toEqual({ runId: 'u-lost', status: 'started' });
+    await waitUntil(() => endsOf(seen, 'u-lost').length > 1, 5_000, 'the resend to end');
+    await sleep(30);
+    const ends = endsOf(seen, 'u-lost');
+    expect(ends).toHaveLength(2);
+    expect(ends[1]).toMatchObject({ event: 'run.completed', synthesized: false, resendable: false });
+    expect(ends[1]!.hermesRunId).not.toBe('');
+    expect(ends[1]!.createdAt!).toBeGreaterThan(lost!.createdAt!);
   });
 
   it('is run.failed for such a send even when the send map prunes it at once', async () => {
@@ -176,6 +204,106 @@ describe('the end of a run, for run listeners', () => {
     await settled(c, 'p-failed');
     expect(endsOf(seen, 'p-failed')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', synthesized: true })]);
     await c.request('chat.abort', { sessionKey: MAIN });
+  });
+
+  it('is run.failed for such a send whatever was thrown, a string included', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 's-first' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 's-failed' });
+    // A run-options source that throws something other than an Error
+    h.sidecar.ctx.runs.setRunOptions(() => { throw 'no options for this one'; });
+    await c.request('chat.abort', { sessionKey: MAIN, runId: 's-first' });
+    await settled(c, 's-failed');
+    expect(endsOf(seen, 's-failed')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', synthesized: true })]);
+  });
+
+  it('is run.cancelled, final, for an acknowledged queued send dropped by chat.abort, so the run before it cannot stand for it', async () => {
+    const { c, seen } = await setup({ sidecar: { stateLimits: { maxSends: 1 } } });
+    h.fake.store.scripts.push([{ gate: 'ab' }, { complete: 'a done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'ab-a' });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'ab-b' })).toEqual({ runId: 'ab-b', status: 'started' });
+    await c.request('chat.abort', { sessionKey: MAIN, runId: 'ab-b' });
+    h.fake.store.openGate('ab');
+    await settled(c, 'ab-a');
+    expect(endsOf(seen, 'ab-b')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.cancelled', replayed: false, synthesized: true, resendable: false })]);
+    // A listener that keeps a conversation's newest end by reservation order (as a row's outcome
+    // does) keeps B's, though A ended later and the send map has pruned B by now
+    const [a] = endsOf(seen, 'ab-a');
+    const [b] = endsOf(seen, 'ab-b');
+    expect(a).toMatchObject({ event: 'run.completed' });
+    expect(b!.createdAt!).toBeGreaterThan(a!.createdAt!);
+    expect(h.sidecar.ctx.state.send('ab-b')).toBeNull();
+  });
+
+  it('is final, not resendable, when a resend of a lost send queued behind a run finds the conversation reset', async () => {
+    const { c, seen } = await setup();
+    // The POST is cut before Hermes reads it: kept as lost
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'rs-lost' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    h.fake.store.scripts.push([{ gate: 'rs' }, { complete: 'a done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'busy', idempotencyKey: 'rs-a' });
+    // Queued behind the run in the same conversation: acknowledged
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'rs-lost' })).toEqual({ runId: 'rs-lost', status: 'started' });
+    // The conversation is reset before its turn comes
+    h.sidecar.ctx.directory.forget(MAIN);
+    h.fake.store.openGate('rs');
+    await waitUntil(() => endsOf(seen, 'rs-lost').length > 0, 5_000, 'the resend to end');
+    expect(endsOf(seen, 'rs-lost')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', synthesized: true, resendable: false })]);
+    expect(runPosts().filter((r) => (r.body as { input?: string }).input === 'never arrived')).toHaveLength(1);
+    // Sent again, it is refused at once, as the end said
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'rs-lost' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('reset') });
+  });
+
+  it('refuses a resend of a lost send at once, not after queueing it, when the conversation was reset and the new one is busy', async () => {
+    const { c } = await setup();
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'rq-lost' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    h.sidecar.ctx.directory.forget(MAIN);
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'new conversation', idempotencyKey: 'rq-new' });
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'rq-lost' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('reset') });
+    expect(h.sidecar.ctx.state.send('rq-lost')).toMatchObject({ status: 'lost' });
+    await c.request('chat.abort', { sessionKey: MAIN });
+  });
+
+  it('is told for an acknowledged queued send whose POST loses its answer while the sidecar closes', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ gate: 'cl' }, { complete: 'a done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'cl-a' });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'cl-b' })).toEqual({ runId: 'cl-b', status: 'started' });
+    const post = h.fake.holdNext('POST', '/v1/runs');
+    h.fake.store.openGate('cl');
+    await post.reached;
+    const closing = h.sidecar.close();
+    // The answer is lost once the run manager is closing (it waits for the POST before the groups detach)
+    await waitUntil(() => (h.sidecar.ctx.runs as unknown as { closing: boolean }).closing, 5_000, 'the run manager to close');
+    h.fake.dropConnections();
+    await closing;
+    expect(endsOf(seen, 'cl-b')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', synthesized: true, resendable: true })]);
+  });
+
+  it('names the send\'s reservation order, also when the send map pruned the record during the read after the run', async () => {
+    const { c, seen } = await setup({ sidecar: { stateLimits: { maxSends: 1 } } });
+    h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { delay: 60 }, { complete: 'from status' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'polled', idempotencyKey: 'order-a' });
+    const createdAt = h.sidecar.ctx.state.send('order-a')!.createdAt;
+    // While the run's end is read back, another send reserves a key and the map prunes the first
+    const readBack = h.fake.holdNext('GET', '/api/sessions/:id/messages', { match: (q) => q.get('limit') === '100' });
+    await readBack.reached;
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: 'agent:hermes:direct:other', message: 'other', idempotencyKey: 'order-b' }).catch(() => null);
+    readBack.release();
+    await settled(c, 'order-a');
+    const [end] = endsOf(seen, 'order-a');
+    expect(end).toMatchObject({ event: 'run.completed', createdAt });
+    expect(seen.filter((e) => e.runId === 'order-a').every((e) => e.createdAt === createdAt)).toBe(true);
   });
 
   it('reaches every listener and settles the run when a listener throws', async () => {

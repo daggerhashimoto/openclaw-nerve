@@ -1,6 +1,6 @@
-# HS-02: Roster, models and status
+# Roster, models and status
 
-Written by HS-02, which owns this file (see [extending.md](extending.md)). The README links every card's file.
+Written by the roster and models group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 ## What it adds
 
@@ -11,7 +11,7 @@ Written by HS-02, which owns this file (see [extending.md](extending.md)). The R
 | `agent` (off by default) | Desk thread summaries and the day brief (one-shot model runs) | `POST /api/sessions`, `PATCH /api/sessions/{id}`, `POST /v1/runs`, `GET /v1/runs/{id}/events`, `GET /v1/runs/{id}`, `GET /api/sessions/{id}/messages`, `POST /v1/runs/{id}/stop`, `DELETE /api/sessions/{id}` |
 | `agents.list` | The agent roster and the agent's name | Nothing: the configured id and name |
 
-`models.list`, `status` and `agents.list` are always advertised in `hello-ok`. `agent` is advertised only when `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` is on; see [Why `agent` is off by default](#why-agent-is-off-by-default). Every model reference is `<provider>/<model>`, split at the first `/`; that is what HS-01 sends back to Hermes as separate `provider` and `model` fields.
+`models.list`, `status` and `agents.list` are always advertised in `hello-ok`. `agent` is advertised only when `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` is on; see [Why `agent` is off by default](#why-agent-is-off-by-default). Every model reference is `<provider>/<model>`, split at the first `/`; that is what the [sessions lifecycle](sessions.md) sends back to Hermes as separate `provider` and `model` fields.
 
 ## Settings
 

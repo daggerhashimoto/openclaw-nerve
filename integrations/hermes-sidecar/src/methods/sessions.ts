@@ -850,7 +850,16 @@ async function mainWithTitle(ctx: SidecarContext, title: string): Promise<{ entr
   let bound = false;
   try {
     const since = ctx.state.session(key);
-    if (since?.sessionId) return { entry: since, titled: false, session: null };
+    if (since?.sessionId) {
+      // A send made main's session meanwhile, and the title goes to that one: the session made
+      // here lets it go first (Hermes holds a title on one session only), before it is removed
+      if (made.session.title) {
+        await ctx.hermes.sessions.patch(made.session.id, { title: null }).catch((err: unknown) => {
+          ctx.log.warn('could not clear the title of an unused session; the title may be refused', { error: err });
+        });
+      }
+      return { entry: since, titled: false, session: null };
+    }
     ctx.directory.bindMade(key, made.session);
     bound = true;
     ctx.directory.invalidate();

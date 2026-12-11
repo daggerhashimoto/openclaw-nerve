@@ -902,6 +902,31 @@ describe('a queued send\'s own effort', () => {
   });
 });
 
+describe('a first title for main while a send makes main\'s session', () => {
+  it('the title goes to the session the send made, once the unused one let it go', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    // Hermes makes the titled session; its answer is held while a send makes main's session
+    const making = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const creating = c.request('sessions.create', { key: MAIN, label: 'Ops desk' });
+    await making.reached;
+    const titled = [...h.fake.store.sessions.values()].find((s) => s.title === 'Ops desk')!.id;
+    await c.request('chat.send', { sessionKey: MAIN, message: 'hello', idempotencyKey: 'mt-1' });
+    await c.waitForRunEnd('mt-1');
+    const winner = hermesIdOf(MAIN);
+    expect(winner).not.toBe(titled);
+    // The unused session's removal is held: it still exists when the title moves
+    const removing = h.fake.holdNext('DELETE', '/api/sessions/:id');
+    making.release();
+    expect(await creating).toMatchObject({ ok: true, key: MAIN, sessionId: winner });
+    expect(h.fake.store.sessions.get(winner)?.title).toBe('Ops desk');
+    expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk' });
+    await removing.reached;
+    removing.release();
+    await until(() => h.fake.store.fenced.has(titled), 'the removal');
+  });
+});
+
 describe('refusals that make nothing', () => {
   it('a first title Hermes refuses for the main conversation makes and binds nothing', async () => {
     h = await startHarness({ seed: (fake) => { fake.store.createSession({ id: 'holder', title: 'Taken' }); } });

@@ -681,6 +681,30 @@ describe('a send\'s outcome belongs to its conversation', () => {
     expect(await rowOf(c, key)).toMatchObject({ status: 'failed', endedAt: expect.any(Number) });
   });
 
+  it('a queued send stopped before it ran is the conversation\'s outcome, also after its send is pruned', async () => {
+    h = await startHarness({ sidecar: { stateLimits: { maxSends: 1 } } });
+    const c = await h.client();
+    const key = child();
+    const other = child();
+    await c.request('sessions.create', { key, parentSessionKey: MAIN });
+    await c.request('sessions.create', { key: other });
+    h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'a done' }]);
+    await c.request('sessions.send', { key, message: 'first', idempotencyKey: 'qa-a' });
+    expect(await c.request('sessions.send', { key, message: 'second', idempotencyKey: 'qa-b' })).toEqual({ runId: 'qa-b', status: 'started' });
+    // The queued one is stopped before it runs; the one going then completes
+    await c.request('chat.abort', { sessionKey: key, runId: 'qa-b' });
+    await c.waitForRunEnd('qa-b');
+    expect(c.runKinds('qa-b')).toContain('chat:aborted');
+    h.fake.store.openGate('first');
+    await c.waitForRunEnd('qa-a');
+    await until(() => !h.sidecar.ctx.runs.isBusy(key), 'the run to settle');
+    // Pruned: the row keeps the stopped send's end, not the completed run before it
+    await c.request('chat.send', { sessionKey: other, message: 'elsewhere', idempotencyKey: 'qa-c' });
+    await c.waitForRunEnd('qa-c');
+    expect(h.sidecar.ctx.state.send('qa-b')).toBeNull();
+    expect(await rowOf(c, key)).toMatchObject({ status: 'killed', abortedLastRun: true, endedAt: expect.any(Number) });
+  });
+
   it('keeps the outcome of a run whose end was learned by polling when its send is pruned as it settles', async () => {
     h = await startHarness({ sidecar: { stateLimits: { maxSends: 1 } } });
     const c = await h.client();

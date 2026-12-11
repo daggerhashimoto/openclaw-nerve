@@ -240,7 +240,7 @@ Then check that the gateway's agent answers. On a local gateway, run this once; 
 ```bash
 # timeout bounds the wait; macOS has it only as gtimeout (Homebrew coreutils), if at all
 bounded() { if command -v timeout >/dev/null; then timeout 210 "$@"; elif command -v gtimeout >/dev/null; then gtimeout 210 "$@"; else "$@"; fi; }
-openclaw sessions --json | grep -q '"key": *"agent:main:main"' \
+openclaw sessions --json --limit all | grep -q '"key": *"agent:main:main"' \
   || bounded openclaw agent --agent main --timeout 180 --message "Nerve setup check. Reply with OK."
 ```
 
@@ -350,7 +350,7 @@ Setup printed the gateway-side steps after the line `Make these changes on <host
 1. add `http://localhost:3080` and `http://127.0.0.1:3080` to `gateway.controlUi.allowedOrigins` in the gateway's `~/.openclaw/openclaw.json` (some releases also list a `gateway.tools.allow` entry). `openclaw config set gateway.controlUi.allowedOrigins '["http://localhost:3080","http://127.0.0.1:3080"]' --strict-json` does it, but it replaces the list, so merge in any origins already there.
 2. run `openclaw gateway restart` there (current OpenClaw applies the origin change without one, and says so)
 3. after that, run `curl -sS http://127.0.0.1:3080/api/crons` here once more so Nerve asks for pairing, then on the gateway host `openclaw devices list --json` and `openclaw devices approve <requestId>` for the request whose `deviceId` is Nerve's (step 6 shows how to read it). Give the user that device id.
-4. on the gateway host, the agent check from [step 8](#8-validate) (`openclaw sessions --json ...`, then `openclaw agent ...`). It is required, not optional: Nerve 1.6.0 cannot send its first message to a gateway that has no session yet.
+4. on the gateway host, the agent check from [step 8](#8-validate) (`openclaw sessions --json --limit all ...`, then `openclaw agent ...`). It is required, not optional: Nerve 1.6.0 cannot send its first message to a gateway that has no session yet.
 
 Until step 1 is done, `/api/crons` answers `origin not allowed`, and the gateway shows no pending request.
 
@@ -433,14 +433,15 @@ Restart Nerve and use the new port in every URL above.
 
 ## Log in from the shell
 
-With `NERVE_AUTH=true`, log in once and reuse the cookie. When `.env` has no `NERVE_PASSWORD_HASH`, the password is the gateway token. When it has one, the password is the one the user chose, and only they know it: ask them to write it to `~/.nerve-pw` themselves (`umask 077; cat > ~/.nerve-pw`, so it never appears in your output). If they would rather not, skip the authenticated `/api/crons` check and say so in your report.
+With `NERVE_AUTH=true`, log in once and reuse the cookie. When `.env` has no `NERVE_PASSWORD_HASH`, the password is the gateway token. When it has one, the password is the one the user chose, and only they know it: ask them to write it to `~/.nerve-pw` themselves, as a new file only they can read: `rm -f ~/.nerve-pw; (umask 077; cat > ~/.nerve-pw)`. It never appears in your output. If they would rather not, skip the authenticated `/api/crons` check and say so in your report.
 
 ```bash
 cd ~/nerve
-if grep -q '^NERVE_PASSWORD_HASH=' .env; then PW="$(cat ~/.nerve-pw)"; else PW="$(grep '^GATEWAY_TOKEN=' .env | cut -d= -f2-)"; fi
-curl -sS -c ~/.nerve-cookie -H 'content-type: application/json' \
-  -d "$(node -e 'console.log(JSON.stringify({password:process.argv[1]}))' "$PW")" \
-  http://127.0.0.1:3080/api/auth/login; echo
+# reads .env with the server's own parser (dotenv); the password goes through stdin, never onto a command line
+node -e 'const fs=require("fs"),env=require("dotenv").parse(fs.readFileSync(".env"));
+const pw=env.NERVE_PASSWORD_HASH ? fs.readFileSync(require("os").homedir()+"/.nerve-pw","utf8").replace(/\r?\n$/,"") : (env.GATEWAY_TOKEN||"");
+process.stdout.write(JSON.stringify({password:pw}))' \
+  | curl -sS -c ~/.nerve-cookie -H 'content-type: application/json' --data-binary @- http://127.0.0.1:3080/api/auth/login; echo
 curl -sS -b ~/.nerve-cookie http://127.0.0.1:3080/api/crons | head -c 120; echo
 ```
 

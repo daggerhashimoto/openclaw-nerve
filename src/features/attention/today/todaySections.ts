@@ -2,7 +2,7 @@
  * Which Today sections are open, remembered per browser and per layout (desktop or phone). Only a
  * section the operator toggled is stored; the rest follow the defaults: Failing, Chats and Done
  * open everywhere (on phones Done is what landed today, at the foot of the one scroll), and
- * Earlier today folded. Storage that cannot be read or written leaves the defaults in place.
+ * the earlier chats (Chats today) folded. Storage that cannot be read or written leaves the defaults in place.
  */
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';

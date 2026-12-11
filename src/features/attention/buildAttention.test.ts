@@ -441,6 +441,67 @@ describe('buildAttention', () => {
     expect(brief.progress[0].title).toBe('Renew the certificates');
   });
 
+  describe('a running cron', () => {
+    const KEY = 'agent:linus:cron:job-1';
+    // What the gateway lists mid-run: no start of its own, and an updatedAt from ten days ago.
+    const reused = session({ key: KEY, label: 'Automation: nerve-pr-review-fix', updatedAt: NOW - 10 * 24 * HOUR, status: 'running' });
+    const job = cron({ id: 'job-1', name: 'nerve-pr-review-fix', lastRun: new Date(NOW - 30 * 60_000).toISOString() });
+
+    it('is timed by when its run was due, not by its reused session', () => {
+      const brief = buildAttention(input({
+        sessions: [reused],
+        crons: [{ ...job, nextRun: new Date(NOW - 7_000).toISOString() }],
+      }));
+      expect(brief.progress[0].updatedAt).toBe(NOW - 7_000);
+      expect(brief.progress[0].detail.startUnknown).toBeUndefined();
+    });
+
+    it('takes its own start when the gateway gives one', () => {
+      const brief = buildAttention(input({
+        sessions: [{ ...reused, startedAt: NOW - 90_000 }],
+        crons: [{ ...job, nextRun: new Date(NOW - 7_000).toISOString() }],
+      }));
+      expect(brief.progress[0].updatedAt).toBe(NOW - 90_000);
+    });
+
+    it('does not time a new run by the run before it, when a list is a read behind', () => {
+      const live = { [KEY]: { status: 'THINKING' as const, since: NOW - 20_000 } };
+      // The session list still holds the last run's start and end.
+      const stale = buildAttention(input({
+        sessions: [{ ...reused, startedAt: NOW - 30 * 60_000, endedAt: NOW - 26 * 60_000 }],
+        crons: [{ ...job, nextRun: new Date(NOW + 20 * 60_000).toISOString() }],
+        agentStatus: live,
+      }));
+      expect(stale.progress[0].updatedAt).toBe(NOW - 20_000);
+      // The cron list still holds the due time of a run that has since ended.
+      const behind = buildAttention(input({
+        sessions: [{ ...reused, endedAt: NOW - 60_000 }],
+        crons: [{ ...job, nextRun: new Date(NOW - 5 * 60_000).toISOString() }],
+        agentStatus: live,
+      }));
+      expect(behind.progress[0].updatedAt).toBe(NOW - 20_000);
+    });
+
+    it('says its start is unknown when the run began outside its schedule', () => {
+      const brief = buildAttention(input({
+        sessions: [reused],
+        crons: [{ ...job, nextRun: new Date(NOW + 20 * 60_000).toISOString() }],
+      }));
+      expect(brief.progress[0].detail.startUnknown).toBe(true);
+      expect(brief.progress[0].updatedAt).toBe(NOW);
+    });
+
+    it('then counts from the first live event this page saw', () => {
+      const brief = buildAttention(input({
+        sessions: [reused],
+        crons: [{ ...job, nextRun: new Date(NOW + 20 * 60_000).toISOString() }],
+        agentStatus: { [KEY]: { status: 'THINKING', since: NOW - 40_000 } },
+      }));
+      expect(brief.progress[0].updatedAt).toBe(NOW - 40_000);
+      expect(brief.progress[0].detail.startUnknown).toBeUndefined();
+    });
+  });
+
   it('review task is not also finished', () => {
     const t = task({ status: 'review', run: run({ status: 'done', endedAt: NOW - HOUR }) });
     const brief = buildAttention(input({ tasks: [t] }));

@@ -127,6 +127,27 @@ describe('LaterGroup count separation (F19)', () => {
     rerender(<LaterGroup items={parkedItems.slice(1)} now={NOW} compact={false} onBringBack={vi.fn()} />);
     expect(screen.getByRole('button')).toHaveTextContent('Dismissed (3)');
   });
+
+  it('a parked chat question shows its question after the agent name; other kinds keep their title', () => {
+    const ask: AttentionItem = {
+      ...itemOf('q1'),
+      key: 'asks:agent:gizmo:main',
+      source: 'asks',
+      kind: 'ask',
+      title: 'Gizmo',
+      detail: { ask: 'Tag v1.7.0 tonight or tomorrow?', sessionKey: 'agent:gizmo:main' },
+    };
+    const parkedItems: ParkedItem[] = [
+      { item: ask, entry: { key: ask.key, wake: 'change', stamp: DISMISS_STAMP, parkedAt: NOW - 60_000 }, lane: 'waiting' },
+      { item: itemOf('r1'), entry: { key: 'tasks:r1:review', wake: 'change', stamp: DISMISS_STAMP, parkedAt: NOW - 60_000 }, lane: 'waiting' },
+    ];
+    render(<LaterGroup items={parkedItems} now={NOW} compact={false} onBringBack={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Dismissed/ }));
+    const lines = screen.getAllByTestId('later-line');
+    expect(lines[0]).toHaveTextContent('Gizmo · Tag v1.7.0 tonight or tomorrow?');
+    expect(lines[1]).toHaveTextContent('Item r1');
+    expect(lines[1]).not.toHaveTextContent('·');
+  });
 });
 
 describe('LaterMenu phone sheet clearance above docked AskBox (D-33 / UX-17a)', () => {

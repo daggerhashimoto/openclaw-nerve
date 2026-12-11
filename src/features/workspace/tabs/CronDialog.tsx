@@ -11,6 +11,7 @@ import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
 import { modelOptionLabels, modelRefDisplay, modelRefSource, type ModelLabelSource } from '@/lib/modelLabels';
 import { carryModelPin, splitModelPin } from '@/lib/modelRef';
+import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 
 interface CronDialogProps {
   open: boolean;
@@ -211,7 +212,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       { value: '', label: 'Default model' },
       ...(savedModel.model ? [{ value: savedModel.model, label: modelRefDisplay(savedModel.model).full }] : []),
     ];
-    fetch('/api/gateway/models')
+    fetchGatewayRoute('/api/gateway/models')
       .then(r => (r.ok ? r.json().catch(() => null) : null))
       .then((data: { models?: ModelInfo[] } | null) => {
         if (Array.isArray(data?.models)) {

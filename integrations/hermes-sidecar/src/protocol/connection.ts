@@ -20,6 +20,9 @@ export interface ConnectionOptions {
   frameLog?: FrameLog | null;
 }
 
+/** The largest single event frame sent to a client (see `Connection.maxEventBytes`). */
+export const MAX_EVENT_BYTES = 4 * 1024 * 1024;
+
 export class Connection {
   readonly id: string;
   readonly ws: WebSocket;
@@ -73,9 +76,30 @@ export class Connection {
     const frame: EventFrame = this.ready
       ? { type: 'event', event, payload, seq: this.seq + 1 }
       : { type: 'event', event, payload };
-    const sent = this.send(frame);
+    if (this.phase === 'closed' || this.ws.readyState !== 1 /* OPEN */) return false;
+    let data: string;
+    try {
+      data = JSON.stringify(frame);
+    } catch {
+      return false;
+    }
+    // One event larger than a quarter of the client's buffer is not sent: a few of them would close
+    // the connection. Its seq is used all the same, so the client sees a gap and reads history
+    // again, as after a lost frame (Nerve's ChatContext does).
+    const bytes = Buffer.byteLength(data);
+    if (bytes > this.maxEventBytes) {
+      this.options.frameLog?.write('out', this.id, { dropped: event, bytes });
+      if (this.ready) this.seq += 1;
+      return false;
+    }
+    const sent = this.write(frame, data);
     if (sent && this.ready) this.seq += 1;
     return sent;
+  }
+
+  /** The largest event frame sent: a quarter of the client's buffer, at most 4 MiB. */
+  get maxEventBytes(): number {
+    return Math.min(MAX_EVENT_BYTES, Math.floor(this.options.maxBufferedBytes / 4));
   }
 
   /** Send a frame, or close the connection when its socket is backed up past the limit. */
@@ -87,6 +111,10 @@ export class Connection {
     } catch {
       return false;
     }
+    return this.write(frame, data);
+  }
+
+  private write(frame: OutboundFrame, data: string): boolean {
     if (this.ws.bufferedAmount + Buffer.byteLength(data) > this.options.maxBufferedBytes) {
       // A peer that does not read never answers the close handshake either: cut the socket, so its
       // hub slot frees now rather than when the handshake times out

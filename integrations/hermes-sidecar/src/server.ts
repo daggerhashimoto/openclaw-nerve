@@ -106,10 +106,23 @@ export function loadConfiguration(env: Env, options: { homedir?: string } = {}):
   return { config, settings: parsed.store };
 }
 
-function httpRefusal(res: http.ServerResponse, refusal: Refusal): void {
-  const body = JSON.stringify({ ok: false, error: { type: refusal.code, message: refusal.message } });
-  res.writeHead(refusal.httpStatus ?? 403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-  res.end(body);
+/** A refusal's `retryAfterMs` as a Retry-After header value: whole seconds, 1 when it names no wait. */
+function retryAfterSeconds(ms: unknown): string {
+  return String(typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? Math.ceil(ms / 1_000) : 1);
+}
+
+/**
+ * Answer an HTTP request the hardening refused. 413 and 429 carry the error types an OpenClaw
+ * gateway sends for them (`invalid_request_error`, `rate_limited`), and 429 a `Retry-After` in
+ * seconds from the refusal's `retryAfterMs` (1 when it has none); other refusals carry their code.
+ */
+function httpRefusal(res: http.ServerResponse, refusal: Refusal & { retryAfterMs?: number }): void {
+  const status = refusal.httpStatus ?? 403;
+  const type = status === 413 ? 'invalid_request_error' : status === 429 ? 'rate_limited' : refusal.code;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  if (status === 429) headers['Retry-After'] = retryAfterSeconds(refusal.retryAfterMs);
+  res.writeHead(status, headers);
+  res.end(JSON.stringify({ ok: false, error: { type, message: refusal.message } }));
 }
 
 export interface RunningSidecar {
@@ -232,6 +245,7 @@ export function isStartAborted(err: unknown): boolean {
  *  3. Requests still being handled finish (bounded).
  *  4. The runs stop: nothing new is posted, event streams close, pumps and sends still being
  *     prepared finish (bounded). A send not posted yet stays on disk and is posted at the next start.
+ *     Removals of unused Hermes sessions still to be tried again stop.
  *  5. The background startup checks finish (bounded).
  *  6. The groups detach, the last attached first.
  *  7. The HTTP connections and the listener close.
@@ -321,6 +335,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
       });
       // 4. Runs
       await step('runs', () => runs.close(CLOSE_WAIT_MS));
+      directory.close();
       // 5. Startup checks
       await step('startup checks', () => within(startupChecks, CLOSE_WAIT_MS));
       // 6. Groups, last attached first
@@ -548,10 +563,12 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
         refuseUpgrade(socket, `HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${notServing()}`);
         return;
       }
-      const refusal = hardening.admitSocket(req, ctx);
+      const refusal: (Refusal & { retryAfterMs?: number }) | null = hardening.admitSocket(req, ctx);
       if (refusal) {
         const status = refusal.httpStatus ?? 403;
-        refuseUpgrade(socket, `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Forbidden'}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${refusal.message.replace(/[\r\n]/g, ' ')}`);
+        // A 429 says when to try again, as the HTTP path does (`httpRefusal`)
+        const wait = status === 429 ? `Retry-After: ${retryAfterSeconds(refusal.retryAfterMs)}\r\n` : '';
+        refuseUpgrade(socket, `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Forbidden'}\r\n${wait}Content-Type: text/plain\r\nConnection: close\r\n\r\n${refusal.message.replace(/[\r\n]/g, ' ')}`);
         return;
       }
       sockets.handleUpgrade(req, socket, head, (ws) => gateway.handle(ws, req));

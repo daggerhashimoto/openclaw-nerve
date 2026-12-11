@@ -350,7 +350,9 @@ Install Nerve localhost-only first (steps 1 to 8). Then check Tailscale:
 command -v tailscale && tailscale status --json 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const s=JSON.parse(d);console.log(s.BackendState, s.Self && s.Self.DNSName)})'
 ```
 
-`Running <name>.ts.net.` means the machine is on a tailnet. Anything else (`NeedsLogin`, `Stopped`, no output) means the user has to install Tailscale or log in first. `tailscale up` prints a login URL that only the user can open.
+`Running <name>.ts.net.` means the machine is on a tailnet. Anything else (`NeedsLogin`, `Stopped`, no output) means Tailscale has to be installed or logged in first, both approval points:
+- install: `curl -fsSL https://tailscale.com/install.sh | sh` on Linux; on macOS the user installs the Tailscale app
+- log in: do not run plain `tailscale up` yourself. It waits until someone opens the login URL it prints, so your command hangs. Ask the user to run `sudo tailscale up` in a terminal, or, if they give you an auth key, run `sudo -n tailscale up --auth-key="$(cat <key-file>)"`. Check again with the command above.
 
 Everything from here is an approval point. Ask once, with this plan, and recommend Tailscale Serve:
 - **Tailscale Serve** (HTTPS on `https://<name>.ts.net`, Nerve stays on `127.0.0.1`): `tailscale serve --bg http://127.0.0.1:3080`, then `npm run setup -- --defaults --access-mode tailscale-serve`.

@@ -76,9 +76,9 @@ function sourcesIn(brief: AttentionBrief, state: SourceState, among = SOURCE_ORD
   return among.filter((source) => stateOf(brief, source) === state);
 }
 
-/** Off sources worth naming: proposals fold into "Tasks are turned off", and approvals a gateway lacks are not news. */
+/** Off sources worth naming: proposals fold into "Tasks are turned off", and approvals, asks or crons a gateway lacks are not news. */
 function offSources(brief: AttentionBrief): AttentionSource[] {
-  const off = sourcesIn(brief, 'off').filter((source) => source !== 'approvals' && source !== 'asks');
+  const off = sourcesIn(brief, 'off').filter((source) => source !== 'approvals' && source !== 'asks' && source !== 'crons');
   return brief.sources.tasks.state === 'off' ? off.filter((source) => source !== 'proposals') : off;
 }
 

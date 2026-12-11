@@ -1,0 +1,1336 @@
+{
+  "capture": "models-options",
+  "area": "models",
+  "captured_at": "2026-12-09T21:20:32.556365Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server.py:2335",
+  "note": null,
+  "request": {
+    "method": "GET",
+    "path": "/api/model/options",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "23256",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 309,
+    "body": {
+      "providers": [
+        {
+          "slug": "nous",
+          "name": "Nous Portal",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "oauth_device_code",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (oauth_device_code)",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "nous-portal",
+            "nousresearch"
+          ]
+        },
+        {
+          "slug": "fireworks",
+          "name": "Fireworks AI",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "FIREWORKS_API_KEY",
+          "warning": "paste FIREWORKS_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "fireworks-ai",
+            "fw"
+          ]
+        },
+        {
+          "slug": "openrouter",
+          "name": "OpenRouter",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (api_key)",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "or"
+          ]
+        },
+        {
+          "slug": "novita",
+          "name": "NovitaAI",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "NOVITA_API_KEY",
+          "warning": "paste NOVITA_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "novita-ai",
+            "novitaai"
+          ]
+        },
+        {
+          "slug": "lmstudio",
+          "name": "LM Studio",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "LM_API_KEY",
+          "warning": "paste LM_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": []
+        },
+        {
+          "slug": "anthropic",
+          "name": "Anthropic",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "ANTHROPIC_API_KEY",
+          "warning": "paste ANTHROPIC_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "claude",
+            "claude-code",
+            "claude-oauth"
+          ]
+        },
+        {
+          "slug": "openai-codex",
+          "name": "ChatGPT or Codex Subscription",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "oauth_external",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (oauth_external)",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "codex",
+            "openai_codex"
+          ]
+        },
+        {
+          "slug": "openai-api",
+          "name": "OpenAI API",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "OPENAI_API_KEY",
+          "warning": "paste OPENAI_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": []
+        },
+        {
+          "slug": "alibaba",
+          "name": "Qwen Cloud",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "DASHSCOPE_API_KEY",
+          "warning": "paste DASHSCOPE_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "alibaba-cloud",
+            "aliyun",
+            "dashscope",
+            "qwen-dashscope"
+          ]
+        },
+        {
+          "slug": "xai-oauth",
+          "name": "xAI Grok OAuth (SuperGrok / Premium+)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "oauth_external",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (oauth_external)",
+          "capabilities": {},
+          "featured_models": []
+        },
+        {
+          "slug": "xiaomi",
+          "name": "Xiaomi MiMo",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "XIAOMI_API_KEY",
+          "warning": "paste XIAOMI_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "mimo",
+            "xiaomi-mimo"
+          ]
+        },
+        {
+          "slug": "tencent-tokenhub",
+          "name": "Tencent TokenHub",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "TOKENHUB_API_KEY",
+          "warning": "paste TOKENHUB_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": []
+        },
+        {
+          "slug": "tencent-tokenplan",
+          "name": "Tencent TokenPlan",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "TOKENPLAN_API_KEY",
+          "warning": "paste TOKENPLAN_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": []
+        },
+        {
+          "slug": "nvidia",
+          "name": "NVIDIA NIM",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "NVIDIA_API_KEY",
+          "warning": "paste NVIDIA_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "build-nvidia",
+            "nemotron",
+            "nim",
+            "nvidia-nim"
+          ]
+        },
+        {
+          "slug": "huggingface",
+          "name": "Hugging Face",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "HF_TOKEN",
+          "warning": "paste HF_TOKEN to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "hf",
+            "hugging-face",
+            "huggingface-hub"
+          ]
+        },
+        {
+          "slug": "google-ai-ultra",
+          "name": "Google AI Ultra plan",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "oauth_external",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (oauth_external)",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "google-account",
+            "solstice",
+            "solstice-oauth"
+          ]
+        },
+        {
+          "slug": "gemini",
+          "name": "Gemini API key",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "GOOGLE_API_KEY",
+          "warning": "paste GOOGLE_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "google",
+            "google-ai-studio",
+            "google-gemini"
+          ]
+        },
+        {
+          "slug": "vertex",
+          "name": "Google Vertex AI",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "vertex",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (vertex)",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "gcp-vertex",
+            "google-vertex",
+            "vertex-ai",
+            "vertexai"
+          ]
+        },
+        {
+          "slug": "deepseek",
+          "name": "DeepSeek",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "DEEPSEEK_API_KEY",
+          "warning": "paste DEEPSEEK_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "deep-seek",
+            "deepseek-chat"
+          ]
+        },
+        {
+          "slug": "xai",
+          "name": "xAI",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "XAI_API_KEY",
+          "warning": "paste XAI_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "grok",
+            "x-ai",
+            "x.ai"
+          ]
+        },
+        {
+          "slug": "zai",
+          "name": "Z.AI / GLM",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "GLM_API_KEY",
+          "warning": "paste GLM_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "glm",
+            "z-ai",
+            "z.ai",
+            "zhipu"
+          ]
+        },
+        {
+          "slug": "kimi-coding",
+          "name": "Kimi / Kimi Coding Plan",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "KIMI_API_KEY",
+          "warning": "paste KIMI_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "kimi",
+            "kimi-for-coding",
+            "moonshot"
+          ]
+        },
+        {
+          "slug": "kimi-coding-cn",
+          "name": "Kimi / Moonshot (China)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "KIMI_CN_API_KEY",
+          "warning": "paste KIMI_CN_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "kimi-cn",
+            "moonshot-cn"
+          ]
+        },
+        {
+          "slug": "stepfun",
+          "name": "StepFun Step Plan",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "STEPFUN_API_KEY",
+          "warning": "paste STEPFUN_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "step",
+            "stepfun-coding-plan"
+          ]
+        },
+        {
+          "slug": "minimax",
+          "name": "MiniMax",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "MINIMAX_API_KEY",
+          "warning": "paste MINIMAX_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "mini-max"
+          ]
+        },
+        {
+          "slug": "minimax-oauth",
+          "name": "MiniMax (OAuth)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "oauth_minimax",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (oauth_minimax)",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "minimax-global",
+            "minimax-oauth-io",
+            "minimax-portal",
+            "minimax_oauth"
+          ]
+        },
+        {
+          "slug": "minimax-cn",
+          "name": "MiniMax (China)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "MINIMAX_CN_API_KEY",
+          "warning": "paste MINIMAX_CN_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "minimax-china",
+            "minimax_cn"
+          ]
+        },
+        {
+          "slug": "ollama-cloud",
+          "name": "Ollama Cloud",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "OLLAMA_API_KEY",
+          "warning": "paste OLLAMA_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "ollama_cloud"
+          ]
+        },
+        {
+          "slug": "arcee",
+          "name": "Arcee AI",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "ARCEEAI_API_KEY",
+          "warning": "paste ARCEEAI_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "arcee-ai",
+            "arceeai"
+          ]
+        },
+        {
+          "slug": "gmi",
+          "name": "GMI Cloud",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "GMI_API_KEY",
+          "warning": "paste GMI_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "gmi-cloud",
+            "gmicloud"
+          ]
+        },
+        {
+          "slug": "kilocode",
+          "name": "Kilo Code",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "KILOCODE_API_KEY",
+          "warning": "paste KILOCODE_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "kilo",
+            "kilo-code",
+            "kilo-gateway"
+          ]
+        },
+        {
+          "slug": "opencode-zen",
+          "name": "OpenCode Zen",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "OPENCODE_ZEN_API_KEY",
+          "warning": "paste OPENCODE_ZEN_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "opencode",
+            "opencode_zen",
+            "zen"
+          ]
+        },
+        {
+          "slug": "opencode-go",
+          "name": "OpenCode Go",
+          "is_current": true,
+          "is_user_defined": false,
+          "models": [
+            "hy3",
+            "qwen4-max",
+            "space-bunny",
+            "muse-spark-1.3-contributor",
+            "minimax-m4",
+            "crouton-alpha-free",
+            "gemini-4-argon-contributor",
+            "glm-5.4",
+            "step-5-preview",
+            "hungerg-free",
+            "glm-5.3",
+            "qwen3.7-plus",
+            "hy4-preview",
+            "mimo-v2.5-pro",
+            "kimi-k3",
+            "longcat-2.5-preview-free",
+            "minimax-m3.1-flash",
+            "gemini-4-argon",
+            "grok-4.7",
+            "mimo-v2.5",
+            "minimax-m3.1-flash-free",
+            "hy4-flash",
+            "glm-5.2",
+            "cat-jam-free",
+            "glm-5.3-flash",
+            "hy4",
+            "deepseek-v4.1-flash",
+            "minimax-m2.7",
+            "qwen3.8-flash",
+            "kimi-k3.1-pro",
+            "gpt-5.6-luna",
+            "deepseek-v4-pro",
+            "longcat-2.0",
+            "iceman-contributor-free",
+            "qwen3.8-max",
+            "subq-savant-1.4-free",
+            "longcat-2.5-free",
+            "minimax-m3",
+            "muse-ember-1.1-free",
+            "beam-contributor",
+            "step-5-preview-free",
+            "longcat-2.5",
+            "muse-spark-1.2-contributor",
+            "gpt-6-luna",
+            "mimo-v2.6-pro",
+            "beam-free",
+            "claude-haiku-5-5",
+            "step-5",
+            "mimo-v2.6-flash",
+            "kimi-k2.7-code",
+            "kimi-k2.6",
+            "kimi-k2.5",
+            "grok-4.5",
+            "glm-5.1",
+            "glm-5",
+            "mimo-v2-pro",
+            "mimo-v2-omni",
+            "minimax-m2.5",
+            "deepseek-v4-flash",
+            "qwen3.7-max",
+            "qwen3.6-plus",
+            "qwen3.5-plus",
+            "hy3-preview"
+          ],
+          "total_models": 63,
+          "source": "built-in",
+          "authenticated": true,
+          "capabilities": {
+            "hy3": {
+              "fast": false,
+              "reasoning": true
+            },
+            "qwen4-max": {
+              "fast": false,
+              "reasoning": true
+            },
+            "space-bunny": {
+              "fast": false,
+              "reasoning": true
+            },
+            "muse-spark-1.3-contributor": {
+              "fast": false,
+              "reasoning": true
+            },
+            "minimax-m4": {
+              "fast": false,
+              "reasoning": true
+            },
+            "crouton-alpha-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "gemini-4-argon-contributor": {
+              "fast": false,
+              "reasoning": true
+            },
+            "glm-5.4": {
+              "fast": false,
+              "reasoning": true
+            },
+            "step-5-preview": {
+              "fast": false,
+              "reasoning": true
+            },
+            "hungerg-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "glm-5.3": {
+              "fast": false,
+              "reasoning": true
+            },
+            "qwen3.7-plus": {
+              "fast": false,
+              "reasoning": true
+            },
+            "hy4-preview": {
+              "fast": false,
+              "reasoning": true
+            },
+            "mimo-v2.5-pro": {
+              "fast": false,
+              "reasoning": true
+            },
+            "kimi-k3": {
+              "fast": false,
+              "reasoning": true
+            },
+            "longcat-2.5-preview-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "minimax-m3.1-flash": {
+              "fast": false,
+              "reasoning": true
+            },
+            "gemini-4-argon": {
+              "fast": false,
+              "reasoning": true
+            },
+            "grok-4.7": {
+              "fast": false,
+              "reasoning": true
+            },
+            "mimo-v2.5": {
+              "fast": false,
+              "reasoning": true
+            },
+            "minimax-m3.1-flash-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "hy4-flash": {
+              "fast": false,
+              "reasoning": true
+            },
+            "glm-5.2": {
+              "fast": false,
+              "reasoning": true
+            },
+            "cat-jam-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "glm-5.3-flash": {
+              "fast": false,
+              "reasoning": true
+            },
+            "hy4": {
+              "fast": false,
+              "reasoning": true
+            },
+            "deepseek-v4.1-flash": {
+              "fast": false,
+              "reasoning": true
+            },
+            "minimax-m2.7": {
+              "fast": false,
+              "reasoning": true
+            },
+            "qwen3.8-flash": {
+              "fast": false,
+              "reasoning": true
+            },
+            "kimi-k3.1-pro": {
+              "fast": false,
+              "reasoning": true
+            },
+            "gpt-5.6-luna": {
+              "fast": false,
+              "reasoning": true
+            },
+            "deepseek-v4-pro": {
+              "fast": false,
+              "reasoning": true
+            },
+            "longcat-2.0": {
+              "fast": false,
+              "reasoning": true
+            },
+            "iceman-contributor-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "qwen3.8-max": {
+              "fast": false,
+              "reasoning": true
+            },
+            "subq-savant-1.4-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "longcat-2.5-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "minimax-m3": {
+              "fast": false,
+              "reasoning": true
+            },
+            "muse-ember-1.1-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "beam-contributor": {
+              "fast": false,
+              "reasoning": true
+            },
+            "step-5-preview-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "longcat-2.5": {
+              "fast": false,
+              "reasoning": true
+            },
+            "muse-spark-1.2-contributor": {
+              "fast": false,
+              "reasoning": true
+            },
+            "gpt-6-luna": {
+              "fast": false,
+              "reasoning": true
+            },
+            "mimo-v2.6-pro": {
+              "fast": false,
+              "reasoning": true
+            },
+            "beam-free": {
+              "fast": false,
+              "reasoning": true
+            },
+            "claude-haiku-5-5": {
+              "fast": false,
+              "reasoning": true
+            },
+            "step-5": {
+              "fast": false,
+              "reasoning": true
+            },
+            "mimo-v2.6-flash": {
+              "fast": false,
+              "reasoning": true
+            },
+            "kimi-k2.7-code": {
+              "fast": false,
+              "reasoning": true
+            },
+            "kimi-k2.6": {
+              "fast": false,
+              "reasoning": true
+            },
+            "kimi-k2.5": {
+              "fast": false,
+              "reasoning": true
+            },
+            "grok-4.5": {
+              "fast": false,
+              "reasoning": true
+            },
+            "glm-5.1": {
+              "fast": false,
+              "reasoning": true
+            },
+            "glm-5": {
+              "fast": false,
+              "reasoning": true
+            },
+            "mimo-v2-pro": {
+              "fast": false,
+              "reasoning": true
+            },
+            "mimo-v2-omni": {
+              "fast": false,
+              "reasoning": true
+            },
+            "minimax-m2.5": {
+              "fast": false,
+              "reasoning": true
+            },
+            "deepseek-v4-flash": {
+              "fast": false,
+              "reasoning": true
+            },
+            "qwen3.7-max": {
+              "fast": false,
+              "reasoning": true
+            },
+            "qwen3.6-plus": {
+              "fast": false,
+              "reasoning": true
+            },
+            "qwen3.5-plus": {
+              "fast": false,
+              "reasoning": true
+            },
+            "hy3-preview": {
+              "fast": false,
+              "reasoning": true
+            }
+          },
+          "featured_models": [],
+          "aliases": [
+            "go",
+            "opencode-go-sub",
+            "opencode_go"
+          ]
+        },
+        {
+          "slug": "bedrock",
+          "name": "AWS Bedrock",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "aws_sdk",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (aws_sdk)",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "amazon",
+            "amazon-bedrock",
+            "aws",
+            "aws-bedrock"
+          ]
+        },
+        {
+          "slug": "azure-foundry",
+          "name": "Azure Foundry",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "AZURE_FOUNDRY_API_KEY",
+          "warning": "paste AZURE_FOUNDRY_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "azure",
+            "azure-ai",
+            "azure-ai-foundry"
+          ]
+        },
+        {
+          "slug": "ai-gateway",
+          "name": "Vercel AI Gateway",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "AI_GATEWAY_API_KEY",
+          "warning": "paste AI_GATEWAY_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "ai_gateway",
+            "aigateway",
+            "vercel",
+            "vercel-ai-gateway"
+          ]
+        },
+        {
+          "slug": "qwen-oauth",
+          "name": "Qwen OAuth (Portal)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "oauth_external",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (oauth_external)",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "qwen",
+            "qwen-cli",
+            "qwen-portal"
+          ]
+        },
+        {
+          "slug": "actual",
+          "name": "Actual Computer",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "ACTUAL_API_KEY",
+          "warning": "paste ACTUAL_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "aci",
+            "actual-computer",
+            "actualcomputer"
+          ]
+        },
+        {
+          "slug": "alibaba-cn",
+          "name": "Alibaba Cloud DashScope (China)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "DASHSCOPE_API_KEY",
+          "warning": "paste DASHSCOPE_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "alibaba-cloud-cn",
+            "dashscope-cn"
+          ]
+        },
+        {
+          "slug": "alibaba-token-plan",
+          "name": "Alibaba Cloud (Token Plan)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "ALIBABA_TOKEN_PLAN_API_KEY",
+          "warning": "paste ALIBABA_TOKEN_PLAN_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "dashscope-token-plan"
+          ]
+        },
+        {
+          "slug": "alibaba-token-plan-cn",
+          "name": "Alibaba Cloud (Token Plan, China)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "ALIBABA_TOKEN_PLAN_CN_API_KEY",
+          "warning": "paste ALIBABA_TOKEN_PLAN_CN_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "dashscope-token-plan-cn"
+          ]
+        },
+        {
+          "slug": "alibaba-coding-plan",
+          "name": "Alibaba Cloud (Coding Plan)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "ALIBABA_CODING_PLAN_API_KEY",
+          "warning": "paste ALIBABA_CODING_PLAN_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "alibaba-coding",
+            "alibaba_coding",
+            "dashscope-coding"
+          ]
+        },
+        {
+          "slug": "alibaba-coding-plan-cn",
+          "name": "Alibaba Cloud (Coding Plan, China)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "ALIBABA_CODING_PLAN_CN_API_KEY",
+          "warning": "paste ALIBABA_CODING_PLAN_CN_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "alibaba-coding-cn",
+            "dashscope-coding-cn"
+          ]
+        },
+        {
+          "slug": "commandcode",
+          "name": "CommandCode",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "COMMANDCODE_API_KEY",
+          "warning": "paste COMMANDCODE_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "commandcode-chat"
+          ]
+        },
+        {
+          "slug": "commandcode-anthropic",
+          "name": "CommandCode (Anthropic)",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "COMMANDCODE_API_KEY",
+          "warning": "paste COMMANDCODE_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "commandcode-claude"
+          ]
+        },
+        {
+          "slug": "custom",
+          "name": "custom",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "",
+          "warning": "run `hermes model` to configure (api_key)",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "llama-cpp",
+            "llama.cpp",
+            "llamacpp",
+            "local",
+            "ollama",
+            "vllm"
+          ]
+        },
+        {
+          "slug": "deepinfra",
+          "name": "DeepInfra",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "DEEPINFRA_API_KEY",
+          "warning": "paste DEEPINFRA_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "deep-infra",
+            "deepinfra-ai"
+          ]
+        },
+        {
+          "slug": "meta-ai",
+          "name": "Meta Model API",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "MODEL_API_KEY",
+          "warning": "paste MODEL_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "meta",
+            "model-api",
+            "msl",
+            "muse",
+            "muse-spark"
+          ]
+        },
+        {
+          "slug": "nebius-token-factory",
+          "name": "Nebius Token Factory",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "NEBIUS_API_KEY",
+          "warning": "paste NEBIUS_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "nebius",
+            "nebius-tf",
+            "nebius-tokenfactory",
+            "token-factory",
+            "tokenfactory"
+          ]
+        },
+        {
+          "slug": "router",
+          "name": "Ramp Router",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "RAMP_ROUTER_API_KEY",
+          "warning": "paste RAMP_ROUTER_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "ramp",
+            "ramp-router",
+            "router.com"
+          ]
+        },
+        {
+          "slug": "upstage",
+          "name": "Upstage Solar",
+          "is_current": false,
+          "is_user_defined": false,
+          "models": [],
+          "total_models": 0,
+          "source": "canonical",
+          "authenticated": false,
+          "auth_type": "api_key",
+          "key_env": "UPSTAGE_API_KEY",
+          "warning": "paste UPSTAGE_API_KEY to activate",
+          "capabilities": {},
+          "featured_models": [],
+          "aliases": [
+            "solar"
+          ]
+        }
+      ],
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go"
+    }
+  }
+}

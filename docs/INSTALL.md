@@ -136,7 +136,7 @@ Useful flags: `--dir <path>` (default `~/nerve`), `--version vX.Y.Z`, `--dry-run
 Setup may restart the local gateway so it loads Nerve's pairing. A gateway that runs as a service comes back by itself. One started by hand (`openclaw gateway run`) is only stopped: setup prints `Gateway configuration updated` (Nerve 1.6.0) or `Stopped the gateway process because openclaw gateway restart failed` (later releases), and nothing starts it again. Check:
 
 ```bash
-for i in $(seq 1 30); do curl -fsS --max-time 3 http://127.0.0.1:18789/health && break; sleep 2; done
+for i in $(seq 1 15); do curl -fsS --max-time 3 http://127.0.0.1:18789/health && break; sleep 2; done   # up to 30 s
 ```
 
 If it never answers:

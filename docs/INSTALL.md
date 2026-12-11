@@ -168,7 +168,15 @@ NODE_ENV=production setsid -f sh -c 'echo $$ > nerve.pid; exec node server-dist/
 for i in $(seq 1 30); do curl -fsS --max-time 5 http://127.0.0.1:3080/health && break; sleep 1; done
 ```
 
-The command returns at once. Stop Nerve with `kill "$(cat ~/nerve/nerve.pid)"`. This process does not survive a reboot. Tell the user so, and that the installer sets up a service on a host where systemd or launchd runs. (On macOS the installer always sets up the launchd agent, so this step is for Linux.)
+macOS has no `setsid`. There, or anywhere `setsid` is missing, let Node detach the server (the same effect: a new session, no terminal, output to `nerve.log`):
+
+```bash
+cd ~/nerve
+NODE_ENV=production node -e 'const fs=require("fs"),out=fs.openSync("nerve.log","a");const c=require("child_process").spawn(process.execPath,["server-dist/index.js"],{detached:true,stdio:["ignore",out,out]});fs.writeFileSync("nerve.pid",String(c.pid));c.unref()'
+for i in $(seq 1 30); do curl -fsS --max-time 5 http://127.0.0.1:3080/health && break; sleep 1; done
+```
+
+Either command returns at once. Stop Nerve with `kill "$(cat ~/nerve/nerve.pid)"`. This process does not survive a reboot. Tell the user so, and that the installer sets up a service on a host where systemd or launchd runs. (On macOS the installer always sets up the launchd agent, so there this step is only for a [manual install](#manual-install).)
 
 Restart Nerve after any change to `.env`:
 
@@ -230,9 +238,15 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3080/   # 200: the w
 Then check that the gateway's agent answers. On a local gateway, run this once; it creates the main chat session if the gateway has none yet:
 
 ```bash
+# timeout bounds the wait; macOS has it only as gtimeout (Homebrew coreutils), if at all
+bounded() { if command -v timeout >/dev/null; then timeout 210 "$@"; elif command -v gtimeout >/dev/null; then gtimeout 210 "$@"; else "$@"; fi; }
 openclaw sessions --json | grep -q '"key": *"agent:main:main"' \
-  || openclaw agent --agent main --timeout 180 --message "Nerve setup check. Reply with OK."
+  || bounded openclaw agent --agent main --timeout 180 --message "Nerve setup check. Reply with OK."
 ```
+
+`--timeout 180` is the gateway's budget for the turn; `timeout 210` also bounds your wait for it. Ending the wait does not stop a run the gateway accepted.
+
+When the main session already exists, the command sends nothing: that session shows the agent has worked before, and a test message would land in the user's own chat. Say in your report that the model check was skipped for that reason.
 
 A reply (usually `OK`) means the gateway's model works. An error names what is missing, usually the model provider or its key: report it, since Nerve can chat only through a working agent. The session matters for Nerve 1.6.0, the latest release when this was written: on a gateway with no session yet, its first message fails with `Send error: session mutation target is unavailable`. For a remote gateway, give the user the same command to run on the gateway host.
 
@@ -360,11 +374,12 @@ Everything from here is an approval point. Ask once, with this plan, and recomme
   ```bash
   cd ~/nerve
   grep -q '^NERVE_AUTH=' .env && sed -i.bak 's/^NERVE_AUTH=.*/NERVE_AUTH=true/' .env || echo 'NERVE_AUTH=true' >> .env
-  # restart Nerve (step 5 table), then check that the API is closed:
-  curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3080/api/crons   # 401
-  tailscale serve --bg http://127.0.0.1:3080
-  npm run setup -- --defaults --access-mode tailscale-serve
+  # restart Nerve (step 5 table), then go on only if the API is closed:
+  code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/api/crons)"; echo "api=$code"
+  [ "$code" = 401 ] && tailscale serve --bg http://127.0.0.1:3080 && npm run setup -- --defaults --access-mode tailscale-serve
   ```
+
+  Anything but `api=401` means Nerve is not enforcing authentication: the restart failed, or the service sets `NERVE_AUTH=false` in its own environment (for example an `Environment=` line in the systemd unit), which wins over `.env`. Stop, fix that, restart and check again. Do not start Serve before you see `api=401`.
 
   If setup fails, turn Serve off again (`tailscale serve --https=443 off`) rather than leave it published.
 - **Tailnet IP** (`http://<100.x.y.z>:3080`, Nerve listens on all interfaces): `npm run setup -- --defaults --access-mode tailscale-ip`.
@@ -418,18 +433,18 @@ Restart Nerve and use the new port in every URL above.
 
 ## Log in from the shell
 
-With `NERVE_AUTH=true`, log in once and reuse the cookie. When `.env` has no `NERVE_PASSWORD_HASH`, the password is the gateway token:
+With `NERVE_AUTH=true`, log in once and reuse the cookie. When `.env` has no `NERVE_PASSWORD_HASH`, the password is the gateway token. When it has one, the password is the one the user chose, and only they know it: ask them to write it to `~/.nerve-pw` themselves (`umask 077; cat > ~/.nerve-pw`, so it never appears in your output). If they would rather not, skip the authenticated `/api/crons` check and say so in your report.
 
 ```bash
 cd ~/nerve
-PW="$(grep '^GATEWAY_TOKEN=' .env | cut -d= -f2-)"
+if grep -q '^NERVE_PASSWORD_HASH=' .env; then PW="$(cat ~/.nerve-pw)"; else PW="$(grep '^GATEWAY_TOKEN=' .env | cut -d= -f2-)"; fi
 curl -sS -c ~/.nerve-cookie -H 'content-type: application/json' \
   -d "$(node -e 'console.log(JSON.stringify({password:process.argv[1]}))' "$PW")" \
   http://127.0.0.1:3080/api/auth/login; echo
 curl -sS -b ~/.nerve-cookie http://127.0.0.1:3080/api/crons | head -c 120; echo
 ```
 
-`{"ok":true}` from the login means it works. Delete `~/.nerve-cookie` when you are done.
+`{"ok":true}` from the login means it works. With another `PORT` in `.env`, use it in both URLs. Delete `~/.nerve-cookie` (and `~/.nerve-pw`) when you are done.
 
 ## Reference
 

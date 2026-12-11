@@ -61,7 +61,7 @@ The agent reports success only when all of these pass, and its report lists each
 - `npm run setup -- --check` ends with `Configuration looks good!`
 - `curl http://127.0.0.1:3080/api/crons` returns `{"ok":true,...}`, so Nerve's own gateway connection is paired. With authentication on (Tailscale, LAN), the agent logs in from the shell first and sends the session cookie
 - the web UI answers on its URL
-- the gateway's agent answers one message (`openclaw agent`), on a local gateway
+- the gateway's agent answers one message (`openclaw agent`), on a local gateway with no main chat session yet. When that session exists the agent skips this check, so nothing lands in your chat, and says so
 
 Then check the part the agent cannot see: open the URL, wait for **Connected**, and send a message. If a step fails, the report names it, what the agent checked and changed, and what still needs you.
 

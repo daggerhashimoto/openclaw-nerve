@@ -28,7 +28,7 @@ Common problems and fixes for Nerve.
 
 1. Add the listed origins to `gateway.controlUi.allowedOrigins` in `~/.openclaw/openclaw.json`.
 2. Run `openclaw gateway restart`.
-3. Start Nerve and open it in a browser, then run `openclaw devices list` and `openclaw devices approve <requestId>` for Nerve's request. Without a browser, `curl -sS http://127.0.0.1:3080/api/crons` on the Nerve host makes Nerve ask for pairing too. With `NERVE_AUTH=true` it needs a session cookie, or it gets a 401: log in first ([Log in from the shell](INSTALL.md#log-in-from-the-shell)) and add `-b ~/.nerve-cookie`.
+3. Start Nerve and open it in a browser, then run `openclaw devices list` and `openclaw devices approve <requestId>` for Nerve's request. Without a browser, `curl -sS http://127.0.0.1:3080/api/crons` on the Nerve host makes Nerve ask for pairing too (use Nerve's `PORT` from `.env` if it is not 3080, here and in the login). With `NERVE_AUTH=true` it needs a session cookie, or it gets a 401: log in first ([Log in from the shell](INSTALL.md#log-in-from-the-shell)) and add `-b ~/.nerve-cookie`.
 
 If setup guessed wrong, override it: `NERVE_GATEWAY_LOCATION=remote npm run setup` for a tunnel on a machine that also runs OpenClaw, or `NERVE_GATEWAY_LOCATION=local npm run setup` for a DNS alias of this machine. See [Configuration](CONFIGURATION.md#gateway-config-changes).
 

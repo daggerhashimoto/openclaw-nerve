@@ -182,7 +182,7 @@ launchctl kickstart -k gui/$(id -u)/com.nerve.server
 npm run prod
 ```
 
-Open Nerve once so it connects, then approve its device on the gateway host. Without a browser, `curl -sS http://127.0.0.1:3080/api/crons` on the Nerve host makes Nerve request pairing too. With `NERVE_AUTH=true` that request needs a session cookie, or it gets a 401 and never reaches the gateway: log in first, as in [Log in from the shell](INSTALL.md#log-in-from-the-shell), and add `-b ~/.nerve-cookie`.
+Open Nerve once so it connects, then approve its device on the gateway host. Without a browser, `curl -sS http://127.0.0.1:3080/api/crons` on the Nerve host makes Nerve request pairing too (use Nerve's `PORT` from `.env` if it is not 3080, here and in the login). With `NERVE_AUTH=true` that request needs a session cookie, or it gets a 401 and never reaches the gateway: log in first, as in [Log in from the shell](INSTALL.md#log-in-from-the-shell), and add `-b ~/.nerve-cookie`.
 
 ```bash
 openclaw devices list

@@ -1,10 +1,10 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
-import { gatewayLacks, readGatewayAttachmentPolicy, readGatewayMethods, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
+import { gatewayLacks, readGatewayAnnouncesCapabilities, readGatewayAttachmentPolicy, readGatewayMethods, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
-import { forgetGatewayRouteAnswers, publishGatewayMethods } from '@/lib/gatewayMethods';
+import { forgetGatewayRouteAnswers, publishGatewayAnnouncesCapabilities, publishGatewayMethods } from '@/lib/gatewayMethods';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -306,6 +306,7 @@ export function useWebSocket(): UseWebSocketReturn {
               if (connectReplySeenRef.current) forgetGatewayRouteAnswers();
               connectReplySeenRef.current = true;
               methodsRef.current = readGatewayMethods(response.payload);
+              publishGatewayAnnouncesCapabilities(readGatewayAnnouncesCapabilities(response.payload));
               publishGatewayMethods(methodsRef.current);
               setMethods(methodsRef.current);
               setConnectionState('connected');
@@ -422,6 +423,7 @@ export function useWebSocket(): UseWebSocketReturn {
         wsRef.current = null;
       }
       if (methodsRef.current) publishGatewayMethods(null);
+      publishGatewayAnnouncesCapabilities(false);
       forgetGatewayRouteAnswers();
       rejectPending(new Error('Component unmounted'));
     };
@@ -443,6 +445,7 @@ export function useWebSocket(): UseWebSocketReturn {
     setAttachmentPolicy(null);
     methodsRef.current = null;
     publishGatewayMethods(null);
+    publishGatewayAnnouncesCapabilities(false);
     forgetGatewayRouteAnswers();
     setMethods(null);
     setConnectionState('disconnected');

@@ -15,6 +15,15 @@ const IMAGE_HYDRATION_CAP_BYTES = 6 * 1024 * 1024;
  * `hello-ok`. A talkative Gateway lists them on every connect; an older one omits the
  * field. Null means "no list": feature detection then stays off rather than guessing.
  */
+/**
+ * Whether a connect reply announces the gateway's server capabilities (`features.capabilities`).
+ * OpenClaw's gateway does on every operator connect; the field is optional in the protocol.
+ */
+export function readGatewayAnnouncesCapabilities(hello: unknown): boolean {
+  const features = hello && typeof hello === 'object' ? (hello as { features?: unknown }).features : null;
+  return !!features && typeof features === 'object' && Array.isArray((features as { capabilities?: unknown }).capabilities);
+}
+
 export function readGatewayMethods(hello: unknown): ReadonlySet<string> | null {
   if (!hello || typeof hello !== 'object') return null;
   const features = (hello as { features?: unknown }).features;

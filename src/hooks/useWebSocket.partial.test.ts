@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useWebSocket } from './useWebSocket';
-import { fetchGatewayRoute, forgetGatewayRouteAnswers, gatewayLacksNow, gatewayRouteUnsupportedNow, publishGatewayMethods } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, forgetGatewayRouteAnswers, gatewayLacksNow, gatewayRouteUnsupportedNow, publishGatewayMethods, useGatewayServesMemoryFiles } from '@/lib/gatewayMethods';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
 class MockWebSocket {
@@ -163,6 +163,21 @@ describe('useWebSocket with a partial method list', () => {
       vi.unstubAllGlobals();
       forgetGatewayRouteAnswers();
     }
+  });
+
+  it('tells the app whether the connect reply announced server capabilities, and forgets it on disconnect', async () => {
+    const files = ['chat.send', 'agents.files.get', 'agents.files.set'];
+    const memory = renderHook(() => useGatewayServesMemoryFiles());
+    const { hook } = await connectWith({ type: 'hello-ok', features: { methods: files, capabilities: ['some.capability'] } });
+    expect(memory.result.current).toBe(false);
+
+    act(() => { void hook.result.current.connect('ws://localhost:18790', 'token').catch(() => {}); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    act(() => handshake(MockWebSocket.instances[MockWebSocket.instances.length - 1], { type: 'hello-ok', features: { methods: files } }));
+    expect(memory.result.current).toBe(true);
+
+    act(() => hook.result.current.disconnect());
+    expect(memory.result.current).toBe(false);
   });
 
   it('publishes the list for the rest of the app, and clears it on disconnect', async () => {

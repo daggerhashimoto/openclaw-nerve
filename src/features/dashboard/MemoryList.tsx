@@ -12,7 +12,7 @@ import { MemorySkeletonGroup } from '@/components/skeletons';
 import { clearPersistedDraft, readPersistedDraft, writePersistedDraft } from '@/features/workspace/persistedDrafts';
 import type { Memory } from '@/types';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
-import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { useGatewayLacks, useGatewayServesMemoryFiles } from '@/lib/gatewayMethods';
 
 interface MemoryListProps {
   agentId: string;
@@ -57,6 +57,10 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
   // useMemories provides optimistic state that reflects pending operations
   const { memories, addMemory, deleteMemory, error, clearError, isLoading } = useMemories(initialMemories, agentId);
   const filesAbsent = useGatewayLacks('agents.files.get');
+  // A workspace that is not on this host is still managed here when the gateway serves its memory
+  // files itself; otherwise (an OpenClaw sandbox, or a gateway without them) the notice stays.
+  const gatewayServesMemory = useGatewayServesMemoryFiles();
+  const sandboxed = remoteWorkspace && !gatewayServesMemory;
   
   // Dialog states
   const [addDialogOpen, setAddDialogOpen] = useState(false);
@@ -298,11 +302,11 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
       )}
 
       {/* Remote workspace notice: on a gateway without agents.files.get there is nothing to read at all */}
-      {remoteWorkspace && filesAbsent ? (
+      {sandboxed && filesAbsent ? (
         <div className="flex-1">
           <GatewayUnavailable what="memory" />
         </div>
-      ) : remoteWorkspace ? (
+      ) : sandboxed ? (
         <div className="flex-1 flex items-center justify-center px-4">
           <div className="text-muted-foreground text-[0.8rem] text-center max-w-[260px]">
             <p className="font-medium text-foreground mb-1">Sandboxed workspace</p>
@@ -391,7 +395,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
       </div>
       )}
 
-      {!remoteWorkspace && (<>
+      {!sandboxed && (<>
       {/* Add Memory Dialog */}
       <AddMemoryDialog
         open={addDialogOpen}

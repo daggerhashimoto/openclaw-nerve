@@ -30,6 +30,16 @@ export function publishGatewayMethods(methods: ReadonlySet<string> | null): void
   for (const listener of listeners) listener();
 }
 
+/** Whether this connection's connect reply announced server capabilities (OpenClaw's does). */
+let announcesCapabilities = false;
+
+/** Set with each connect reply (`readGatewayAnnouncesCapabilities`); false when disconnected. */
+export function publishGatewayAnnouncesCapabilities(announces: boolean): void {
+  if (announcesCapabilities === announces) return;
+  announcesCapabilities = announces;
+  for (const listener of listeners) listener();
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -150,4 +160,18 @@ export function gatewayRouteEpochNow(): number {
 /** Changes on every new connection (every reset of the route answers); for state learned per connection. */
 export function useGatewayRouteEpoch(): number {
   return useSyncExternalStore(subscribe, () => routeEpoch, () => routeEpoch);
+}
+
+/**
+ * Whether the connected gateway serves the agent's memory through its own agent files, so a
+ * workspace that is not on this host can still be managed in the Memory panel: it lists
+ * `agents.files.get` and `agents.files.set`, and it is not OpenClaw, whose remote (sandboxed)
+ * workspace keeps the sandbox notice as before. OpenClaw announces its server capabilities in
+ * every operator connect reply; a gateway that lists the file methods and announces none keeps
+ * those files itself. False with no method list, so an older gateway changes nothing.
+ */
+export function useGatewayServesMemoryFiles(): boolean {
+  const methods = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const announces = useSyncExternalStore(subscribe, () => announcesCapabilities, () => announcesCapabilities);
+  return !!methods && methods.has('agents.files.get') && methods.has('agents.files.set') && !announces;
 }

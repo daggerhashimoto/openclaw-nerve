@@ -101,7 +101,8 @@ export interface RunRef {
  * told its listeners the run ended, the end comes again with `replayed: true`. A send acknowledged
  * as queued that fails before Hermes took it ends with a synthesized `run.failed` too; Hermes never
  * had it, so its `RunRef.hermesRunId` is ''. When its POST got no answer, that end is marked
- * `resendable` (see RunEventInfo).
+ * `resendable` (see RunEventInfo). One dropped from its queue by `abort` ends with a synthesized
+ * `run.cancelled`, with `hermesRunId` '' too.
  */
 export type RunEventListener = (run: RunRef, event: HermesRunEvent, info: RunEventInfo) => void;
 
@@ -115,7 +116,8 @@ export interface RunEventInfo {
    * have the run, and the client may send it again under the same key. That resend posts the first
    * request again (Hermes replays it) and is a run of its own: the same `runId`, a later
    * `RunRef.createdAt`, and its own end. After the conversation was reset, the resend is refused
-   * and this end is the last. Absent on every other end, which is final for its send.
+   * and this end is the last; a resend queued before the reset and refused when its turn came ends
+   * without this mark. Absent on every other end, which is final for its send.
    */
   resendable?: boolean;
 }
@@ -217,8 +219,13 @@ function sameConversation(now: SessionMapEntry, sent: { sessionId?: string | nul
   return now.sessionId === sent.sessionId || now.lineageRootId === sent.sessionId;
 }
 
+/** Refusals of a resend because the conversation was reset since: final, never another unanswered POST. */
+const resetRefusals = new WeakSet<object>();
+
 function resetSinceSent(): MethodError {
-  return invalidRequest('this message was first sent before this conversation was reset; send it again as a new message');
+  const err = invalidRequest('this message was first sent before this conversation was reset; send it again as a new message');
+  resetRefusals.add(err);
+  return err;
 }
 
 /** createdAt values are unique, so a reservation is told apart from a later one for the same key. */
@@ -341,6 +348,8 @@ export class RunManager {
     if (existing) {
       if (existing.sessionKey !== sessionKey) throw resetSinceSent();
       const unanswered = existing.status === 'lost' && existing.hermesRunId === null && existing.pendingText !== null;
+      // Sent again after a reset: refused now, not acknowledged and queued to be refused later
+      if (unanswered) this.repostTarget(existing);
       if (!unanswered) {
         // Still being saved or posted for the first caller: answer only once that is done, and with
         // its refusal when it fails (the reservation is undone then)
@@ -647,8 +656,9 @@ export class RunManager {
         if ((unanswered || postedBefore) && this.holds(record)) {
           // Hermes may hold it: keep the prompt, so a resend under the same key replays it
           this.deps.state.putSend({ ...posting, status: 'lost', endedAt: Date.now() });
-          // Its caller was told it started: listeners hear it ended, as one a resend may post again
-          if (acked) this.keptFailed.set(record.createdAt, { resendable: true });
+          // Its caller was told it started: listeners hear it ended, as one a resend may post again,
+          // unless the conversation was reset since (a resend is refused then)
+          if (acked) this.keptFailed.set(record.createdAt, { resendable: !resetRefusals.has(err as object) });
         } else if (acked) {
           // Its caller was told it started: keep it, as a run that failed, with what went wrong
           this.fail(record, err);
@@ -694,6 +704,9 @@ export class RunManager {
         if (record) this.deps.state.putSend({ ...record, status: 'cancelled', endedAt: Date.now(), pendingText: null });
         const translator = new RunTranslator({ runId: q.key, sessionKey, agentId: this.deps.agentId, scrub: this.deps.scrub });
         this.emit(translator.finish({ kind: 'cancelled', status: 'cancelled' }, null));
+        // Its caller was told it started: listeners hear it ended, in its own place in the order, so
+        // the run before it cannot stand for it
+        if (record) this.notifyNeverPosted(record, { event: 'run.cancelled' }, false);
         runIds.push(q.key);
       }
     }
@@ -764,12 +777,13 @@ export class RunManager {
 
   /**
    * The end of a send acknowledged as queued that failed before Hermes took it, or whose POST got no
-   * answer (`resendable`): a synthesized `run.failed` with its error. Hermes never had it, or the
-   * sidecar never learned its run, so its `hermesRunId` is ''.
+   * answer (`resendable`): a synthesized `run.failed` with its error; or that `abort` dropped from its
+   * queue: a synthesized `run.cancelled`. Hermes never had it, or the sidecar never learned its run,
+   * so its `hermesRunId` is ''.
    */
-  private notifyNeverPosted(record: SendRecord, error: string, resendable: boolean): void {
+  private notifyNeverPosted(record: SendRecord, end: { event: 'run.failed'; error: string } | { event: 'run.cancelled' }, resendable: boolean): void {
     const ref: RunRef = { runId: record.key, sessionKey: record.sessionKey, hermesRunId: '', createdAt: record.createdAt };
-    const event: HermesRunEvent = { event: 'run.failed', run_id: '', timestamp: Date.now() / 1000, error };
+    const event: HermesRunEvent = { run_id: '', timestamp: Date.now() / 1000, ...end };
     for (const listener of this.listeners) {
       try {
         listener(ref, event, { replayed: false, synthesized: true, ...(resendable ? { resendable: true } : {}) });
@@ -1019,7 +1033,7 @@ export class RunManager {
           const kept = this.keptFailed.get(record.createdAt);
           if (kept) {
             this.keptFailed.delete(record.createdAt);
-            this.notifyNeverPosted(record, message, kept.resendable);
+            this.notifyNeverPosted(record, { event: 'run.failed', error: message }, kept.resendable);
           }
           this.nudge(sessionKey, record.key);
         }

@@ -128,7 +128,8 @@ Useful flags: `--dir <path>` (default `~/nerve`), `--version vX.Y.Z`, `--dry-run
 | `Setup failed for --access-mode local` | Setup could not verify the gateway token, so it wrote no `.env`. The lines above it say why (`Refusing to write .env because gateway auth could not be verified`) | Make sure the gateway answers `/health` ([step 4](#4-check-the-gateway-after-setup)), then run `cd ~/nerve && npm run setup -- --defaults --access-mode local`. Do not rerun the installer: the build is done. |
 | `Port 3080 is already in use` | Another program listens on 3080 | See which (`ss -ltnp 'sport = :3080'` or `lsof -iTCP:3080 -sTCP:LISTEN`). If it is an old Nerve, stop it. Otherwise ask the user which port to use, then rerun with that port (see [Change the port](#change-the-port)). |
 | `Refusing to overwrite a dirty install in non-interactive mode` | `~/nerve` has local changes | This is an existing install: go to [Existing install](#existing-install-repair-or-re-run). |
-| `npm ci failed` or `Build failed` | Shown in the last 10 log lines | Fix what the log names (usually build tools or disk space), then rerun step 3. |
+| `npm ci failed` or `Build failed` with `Killed` (exit 137) in the log | Out of memory. The install and build need about 2 GB free, and a running gateway takes about 1 GB | Free memory or add swap, then rerun step 3. On a small machine, stop a hand-started gateway for the build and start it again before setup (see [step 4](#4-check-the-gateway-after-setup)). |
+| `npm ci failed` or `Build failed`, other causes | Shown in the last 10 log lines | Fix what the log names (usually build tools or disk space), then rerun step 3. |
 
 ## 4. Check the gateway after setup
 

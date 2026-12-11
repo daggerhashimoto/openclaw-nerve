@@ -159,7 +159,7 @@ The fake's shapes follow responses captured from Hermes v1.0.0 at commit 2e0157d
 
 ### Docs
 
-Write what your card adds in `docs/<card>.md` (it exists): settings, behaviour, the cases a reader would ask about, and what is left out. Do not edit `README.md`; it already links every card's file.
+Write what your card adds in `docs/<card>.md` (it exists): settings, behaviour, the cases a reader would ask about, and what is left out. Do not edit `README.md`; it already links every card's file. The README is the operator's guide: it names no card ids, lists every setting (the ones an operator may change, and a tuning table), and says what each feature needs in Hermes' own config. When your card adds a setting, a Hermes config step or a limit an operator should know, say so in your report, so the README is updated with it.
 
 ### Hardening additions
 

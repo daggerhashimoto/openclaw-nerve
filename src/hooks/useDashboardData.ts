@@ -19,6 +19,10 @@ import {
   MEMORIES_SYNC_EVENT,
 } from '@/features/memory/useMemories';
 import type { Memory, TokenData, TokenRange, GatewayEvent } from '@/types';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
+import { fetchGatewayRoute, gatewayRouteUnsupportedNow } from '@/lib/gatewayMethods';
+
+const TOKENS_URL = '/api/tokens';
 
 // Polling intervals - much longer now since SSE/WS provide real-time updates
 // These are just safety nets for edge cases
@@ -79,6 +83,8 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const agentIdRef = useRef(activeAgentId);
   const enabledRef = useRef(enabled);
   const tokenRangeRef = useRef(tokenRange);
+  /** Counts usage reads, so a late "not available" can tell a newer read was made after it. */
+  const tokenRequestRef = useRef(0);
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
     const requestAgentId = activeAgentId;
@@ -106,15 +112,19 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
 
   const refreshTokens = useCallback(async (signal?: AbortSignal) => {
     const requestRange = tokenRangeRef.current;
+    const request = ++tokenRequestRef.current;
     // Days start and end on the operator's calendar, so the server needs the browser's zone.
     const params = new URLSearchParams({ range: requestRange });
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (timeZone) params.set('tz', timeZone);
 
     try {
-      const res = await fetch(`/api/tokens?${params.toString()}`, { signal });
+      const res = await fetchGatewayRoute(`${TOKENS_URL}?${params.toString()}`, { signal });
       if (!signal?.aborted && res.ok) {
         const data = (await res.json()) as TokenData;
+        // "Not available on this gateway" (kept, so the panel says so) counts only as the newest
+        // answer: an older one never covers a newer report.
+        if (isGatewayUnsupported(data) && request !== tokenRequestRef.current) return;
         // A slower answer for the range the operator just left must not replace this one's.
         if (tokenRangeRef.current === requestRange) setTokenData(data);
       }
@@ -246,7 +256,10 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     if (!enabled) return;
     const controller = new AbortController();
     refreshTokens(controller.signal);
-    const tokIv = setInterval(() => refreshTokens(controller.signal), TOKEN_POLL_INTERVAL);
+    // A gateway without usage, as the route said on this connection, is not asked again until the next one
+    const tokIv = setInterval(() => {
+      if (!gatewayRouteUnsupportedNow(TOKENS_URL)) void refreshTokens(controller.signal);
+    }, TOKEN_POLL_INTERVAL);
 
     return () => {
       controller.abort();

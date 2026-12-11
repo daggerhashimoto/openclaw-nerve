@@ -28,6 +28,7 @@ import {
 import { InvalidKanbanAssigneeError, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { gatewayLacks, gatewayUnsupportedAction } from '../lib/gateway-support.js';
 import { withMutex } from '../lib/mutex.js';
 import { parseKanbanMarkers, stripKanbanMarkers } from '../lib/parseMarkers.js';
 import {
@@ -1509,6 +1510,12 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
       error: 'validation_error',
       details: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
     }, 400);
+  }
+
+  // A run is a session the gateway creates under the parent it lists, and sends the task to; without
+  // those methods there is none.
+  for (const method of ['sessions.list', 'sessions.create', 'sessions.send']) {
+    if (await gatewayLacks(method)) return gatewayUnsupportedAction(c, method);
   }
 
   try {

@@ -13,7 +13,8 @@ Do not claim success without the checks in [step 8](#8-validate).
 ## Rules for agents
 
 - **Never start a command that asks questions.** Run the installer with `--non-interactive`. Run setup only as `npm run setup -- --defaults ...` or `npm run setup -- --check`. Plain `npm run setup` is the interactive wizard: it is for people at a terminal, and without one it stops with `The setup wizard needs an interactive terminal`.
-- **Never run a server in the foreground.** `npm start`, `npm run prod` and `openclaw gateway run` never return. Start them in the background with a log file, as shown below.
+- **Never run a server in the foreground.** `npm start`, `npm run prod` and `openclaw gateway run` never return. Start them fully detached with `setsid -f`, as shown in steps 4 and 5. A plain `nohup ... &` or `( ... &)` keeps your shell call open until your tool's timeout, and some tools kill the process then.
+- **Never `pkill -f` a pattern that appears in your own command line**, such as `pkill -f 'node server-dist/index.js'` in a one-line command: it matches the shell running that command and kills it. Stop processes by the PID files written below.
 - **Give long steps time.** The installer takes 3 to 10 minutes (`npm ci` and the build print a dot per second). Allow it at least 20 minutes before you treat it as stuck.
 - **Never print secrets.** The gateway token is in `~/.openclaw/openclaw.json` and in Nerve's `.env`. Read it into a variable when you need it; do not echo it or paste it into your report.
 - **Ask only at the approval points below.** Do everything else without asking.
@@ -141,9 +142,15 @@ If it never answers:
 ```bash
 openclaw gateway status            # "No supported service manager detected" means it is not a service
 openclaw gateway start             # a service: start it and wait for it
-# not a service: start it in the background
-mkdir -p ~/.openclaw/logs && nohup openclaw gateway run >> ~/.openclaw/logs/gateway-run.log 2>&1 &
 ```
+
+Not a service: start it detached, in your home directory, with a log and a PID file:
+
+```bash
+mkdir -p ~/.openclaw/logs && cd ~ && setsid -f sh -c 'echo $$ > ~/.openclaw/logs/gateway-run.pid; exec openclaw gateway run' >> ~/.openclaw/logs/gateway-run.log 2>&1 < /dev/null
+```
+
+On macOS, which has no `setsid`, the gateway normally runs as a LaunchAgent: use `openclaw gateway start`.
 
 Then rerun the loop above. If it still does not answer, read the last 40 lines of the log and report them.
 
@@ -153,12 +160,11 @@ Only when the installer said `systemd is not running on this host`, or after a m
 
 ```bash
 cd ~/nerve
-NODE_ENV=production nohup node server-dist/index.js >> ~/nerve/nerve.log 2>&1 &
-echo $! > ~/nerve/nerve.pid
+NODE_ENV=production setsid -f sh -c 'echo $$ > nerve.pid; exec node server-dist/index.js' >> nerve.log 2>&1 < /dev/null
 for i in $(seq 1 30); do curl -fsS --max-time 5 http://127.0.0.1:3080/health && break; sleep 1; done
 ```
 
-Stop it with `kill "$(cat ~/nerve/nerve.pid)"`. This process does not survive a reboot. Tell the user so, and that the installer sets up a service on a host where systemd or launchd runs.
+The command returns at once. Stop Nerve with `kill "$(cat ~/nerve/nerve.pid)"`. This process does not survive a reboot. Tell the user so, and that the installer sets up a service on a host where systemd or launchd runs. (On macOS the installer always sets up the launchd agent, so this step is for Linux.)
 
 Restart Nerve after any change to `.env`:
 
@@ -170,21 +176,29 @@ Restart Nerve after any change to `.env`:
 
 ## 6. Pair Nerve with the gateway
 
-Setup pre-pairs Nerve's device with a local gateway. Check that it worked:
+Nerve's server connects to the gateway with its own device identity. A local gateway pairs it without help: current OpenClaw approves a local Nerve by itself, and for older OpenClaw setup pre-pairs it. Check:
 
 ```bash
 curl -sS http://127.0.0.1:3080/api/crons | head -c 300; echo
 ```
 
 - `{"ok":true,...}`: paired. Go on.
-- `{"ok":false,...}` with HTTP 502, mentioning pairing or scopes: the device waits for approval. On the gateway host:
+- `{"ok":false,"error":"pairing required: ..."}` (HTTP 502): the device waits for approval. Nerve's device id is on the Nerve host:
+
+```bash
+node -p 'require(require("os").homedir() + "/.nerve/device-identity.json").deviceId'
+```
+
+On the gateway host, find the pending request with that `deviceId` (Nerve shows up as platform `web`, mode `webchat`) and approve it by its `requestId`:
 
 ```bash
 openclaw devices list --json
-openclaw devices approve <requestId>    # the pending request whose client is Nerve (webchat-ui, "Nerve UI")
+openclaw devices approve <requestId>
 ```
 
-Approve without asking on this machine's own gateway. For a gateway on another machine, give these commands to the user. Then call `/api/crons` again.
+- `{"ok":false,"error":"origin not allowed ..."}`: the gateway does not allow Nerve's origin yet. It sends no pairing request until it does. On a local gateway, rerun `npm run setup -- --defaults`; for a remote one, see [Remote gateway](#remote-gateway).
+
+Approve without asking on this machine's own gateway. For a gateway on another machine, give the user the device id and these commands. Then call `/api/crons` again.
 
 With authentication on (`NERVE_AUTH=true` in `.env`), `/api/*` answers 401 until you log in. See [Log in from the shell](#log-in-from-the-shell).
 
@@ -208,6 +222,15 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3080/   # 200: the w
 ```
 
 `"gateway":"unreachable"` in `/health` means Nerve cannot reach `GATEWAY_URL`: go back to [step 4](#4-check-the-gateway-after-setup). A `--check` failure names the bad setting. `/health` and `--check` pass even while the device waits for approval, which is why `/api/crons` is on the list.
+
+Then check that the gateway's agent answers. On a local gateway, run this once; it creates the main chat session if the gateway has none yet:
+
+```bash
+openclaw sessions --json | grep -q '"key": *"agent:main:main"' \
+  || timeout 180 openclaw agent --agent main --message "Nerve setup check. Reply with OK."
+```
+
+A reply (usually `OK`) means the gateway's model works. An error names what is missing, usually the model provider or its key: report it, since Nerve can chat only through a working agent. The session matters for Nerve 1.6.0, the latest release when this was written: on a gateway with no session yet, its first message fails with `Send error: session mutation target is unavailable`. For a remote gateway, give the user the same command to run on the gateway host.
 
 You cannot open a browser, so the last check is the user's: open the URL, see **Connected**, and send one message. Say so in your report.
 
@@ -266,9 +289,16 @@ openclaw onboard --non-interactive --accept-risk --mode local --skip-health \
   --skip-daemon --skip-channels --skip-search --skip-skills --skip-ui --skip-hooks
 ```
 
-Pass the provider key through the environment variable or flag that OpenClaw's [non-interactive onboarding](https://docs.openclaw.ai/cli/onboard) names for that provider, read from a file or the environment, never typed into the command. Then start the gateway:
+`<provider-choice>` and the key flag depend on the provider. Find them with `openclaw onboard --help | grep -i <provider>`, and see OpenClaw's [non-interactive onboarding](https://docs.openclaw.ai/cli/onboard). For OpenCode Go with the key in a file, add `--auth-choice opencode-go --opencode-go-api-key "$(cat <key-file>)"`. Never paste a key into your report. Then set the model the user named and check it:
+
+```bash
+openclaw models set <provider>/<model>
+openclaw models status | head -5     # "Default" shows the model
+```
+
+Then start the gateway:
 - systemd or launchd present: `openclaw gateway install && openclaw gateway start`
-- otherwise: `mkdir -p ~/.openclaw/logs && nohup openclaw gateway run >> ~/.openclaw/logs/gateway-run.log 2>&1 &`
+- otherwise: the detached start in [step 4](#4-check-the-gateway-after-setup)
 
 Wait for `curl -fsS http://127.0.0.1:18789/health`, then continue with [step 3](#3-install-nerve).
 
@@ -294,12 +324,14 @@ echo 'NERVE_WORKSPACE_REMOTE=true' >> ~/nerve/.env
 - The installer needs the `openclaw` CLI even here. Without it, use the [manual install](#manual-install) instead of asking to install OpenClaw.
 - `NERVE_WORKSPACE_REMOTE=true` keeps Nerve's file browser on the gateway's workspace.
 
-Start or restart Nerve ([step 5](#5-start-nerve-without-a-service-manager)), then trigger Nerve's pairing request with `curl -sS http://127.0.0.1:3080/api/crons`. It answers 502 until the gateway side is done.
+Start or restart Nerve ([step 5](#5-start-nerve-without-a-service-manager)), check `curl -fsS http://127.0.0.1:3080/health` shows `"gateway":"ok"`, and read Nerve's device id ([step 6](#6-pair-nerve-with-the-gateway)). `/api/crons` answers 502 until the gateway side is done.
 
 Setup printed the gateway-side steps after the line `Make these changes on <host>:` (or `... where the gateway runs:`). They are an approval point: give them to the user exactly as printed, and do not try to apply them yourself. They are:
-1. add `http://localhost:3080` and `http://127.0.0.1:3080` to `gateway.controlUi.allowedOrigins` in the gateway's `~/.openclaw/openclaw.json` (some releases also list a `gateway.tools.allow` entry)
-2. run `openclaw gateway restart` there
-3. run `openclaw devices list` there and `openclaw devices approve <requestId>` for the Nerve request
+1. add `http://localhost:3080` and `http://127.0.0.1:3080` to `gateway.controlUi.allowedOrigins` in the gateway's `~/.openclaw/openclaw.json` (some releases also list a `gateway.tools.allow` entry). `openclaw config set gateway.controlUi.allowedOrigins '["http://localhost:3080","http://127.0.0.1:3080"]' --strict-json` does it, but it replaces the list, so merge in any origins already there.
+2. run `openclaw gateway restart` there (current OpenClaw applies the origin change without one, and says so)
+3. after that, run `curl -sS http://127.0.0.1:3080/api/crons` here once more so Nerve asks for pairing, then on the gateway host `openclaw devices list --json` and `openclaw devices approve <requestId>` for the request whose `deviceId` is Nerve's (step 6 shows how to read it). Give the user that device id.
+
+Until step 1 is done, `/api/crons` answers `origin not allowed`, and the gateway shows no pending request.
 
 When the user says it is done, run [step 8](#8-validate). Details and limits of this topology: [DEPLOYMENT-B.md](https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/DEPLOYMENT-B.md).
 

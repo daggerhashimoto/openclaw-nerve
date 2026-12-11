@@ -334,6 +334,8 @@ A detection layer (`detectNeededConfigChanges`) lists what needs changing withou
 
 If nothing needs changing, the step ends silently.
 
+Current OpenClaw keeps paired devices in its own database instead of `devices/paired.json`, and pairs a Nerve that connects from the same machine by itself. There the device scope and pre-pair checks find nothing to do. They apply to OpenClaw versions that keep `devices/paired.json`.
+
 #### Interactive mode
 
 - Shows a numbered list of the pending changes and asks one question, `Apply these changes?` (default yes).

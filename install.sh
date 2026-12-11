@@ -1108,7 +1108,10 @@ else
   # ── Install the bundled agent skills ───────────────────────────────
   # Into OpenClaw's shared skills directory, so every agent has them. A step of its
   # own, because a rerun with an existing .env never reaches the setup wizard.
-  if ! npm run --silent skills:install; then
+  # Releases before the skills:install script copy the skills in their own setup step.
+  if ! node -e 'process.exit(require("./package.json").scripts?.["skills:install"] ? 0 : 1)' 2>/dev/null; then
+    info "This release installs the bundled agent skills during setup"
+  elif ! npm run --silent skills:install; then
     warn "Could not install the bundled agent skills. Run: npm run skills:install"
   fi
 fi

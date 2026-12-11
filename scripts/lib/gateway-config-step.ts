@@ -141,7 +141,7 @@ export function detectedTokenNotice(
 /** Where to find the token by hand when setup could not detect one. */
 export function manualTokenHint(location: GatewayLocation, tokenIsSecretRef: boolean | undefined): string[] {
   if (location.locality === 'remote') {
-    return [`Find the token on ${gatewayHostLabel(location)} in ~/.openclaw/openclaw.json, or run there: openclaw gateway status`];
+    return [`Find the token on ${gatewayHostLabel(location)}: gateway.auth.token in ~/.openclaw/openclaw.json, or run there in a terminal: openclaw gateway auth-token --show`];
   }
   if (tokenIsSecretRef) {
     return [
@@ -149,7 +149,7 @@ export function manualTokenHint(location: GatewayLocation, tokenIsSecretRef: boo
       'Look for the plain value in ~/.openclaw/.env or wherever your gateway service sets it.',
     ];
   }
-  return ['Find your token in ~/.openclaw/openclaw.json or run: openclaw gateway status'];
+  return ['Find your token: gateway.auth.token in ~/.openclaw/openclaw.json, or run in a terminal: openclaw gateway auth-token --show'];
 }
 
 // ── Local gateway ────────────────────────────────────────────────────

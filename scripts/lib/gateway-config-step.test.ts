@@ -184,7 +184,7 @@ describe('gateway config step', () => {
       expect(execSyncMock).not.toHaveBeenCalled();
       expect(output.slice(0, 3)).toEqual(['', headline, 'Make these changes where the gateway runs:']);
       expect(mod.manualTokenHint({ locality: 'remote', host: '127.0.0.1', forwarded }, false)).toEqual([
-        'Find the token on the gateway host in ~/.openclaw/openclaw.json, or run there: openclaw gateway status',
+        'Find the token on the gateway host: gateway.auth.token in ~/.openclaw/openclaw.json, or run there in a terminal: openclaw gateway auth-token --show',
       ]);
     });
 
@@ -379,10 +379,10 @@ describe('gateway config step', () => {
       const { mod } = await importStep();
 
       expect(mod.manualTokenHint(REMOTE, true)).toEqual([
-        'Find the token on gw.example.com in ~/.openclaw/openclaw.json, or run there: openclaw gateway status',
+        'Find the token on gw.example.com: gateway.auth.token in ~/.openclaw/openclaw.json, or run there in a terminal: openclaw gateway auth-token --show',
       ]);
       expect(mod.manualTokenHint(LOCAL, false)).toEqual([
-        'Find your token in ~/.openclaw/openclaw.json or run: openclaw gateway status',
+        'Find your token: gateway.auth.token in ~/.openclaw/openclaw.json, or run in a terminal: openclaw gateway auth-token --show',
       ]);
       expect(mod.manualTokenHint(UNKNOWN, true)).toHaveLength(2);
     });

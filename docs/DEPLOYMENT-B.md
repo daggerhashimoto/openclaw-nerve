@@ -81,7 +81,7 @@ From the Nerve host, confirm the gateway answers over your private path:
 curl -sS <gateway-url>/health
 ```
 
-Find the token on the gateway host in `~/.openclaw/openclaw.json`, or run `openclaw gateway status` there.
+Find the token on the gateway host: `gateway.auth.token` in `~/.openclaw/openclaw.json`, or `openclaw gateway auth-token --show` in a terminal there (it refuses to print into a pipe or a file).
 
 ### 2. Install Nerve and run setup
 
@@ -111,6 +111,8 @@ npm run setup
 ```
 
 A manual install sets up no service, so start Nerve with `npm run prod` in step 5.
+
+Without a terminal (a script or an AI agent), skip the prompts: install with `--non-interactive --skip-setup --gateway-url <url> --gateway-token <token>`, then run `NERVE_GATEWAY_LOCATION=remote npm run setup -- --defaults --access-mode local` in `~/nerve`. Setup keeps the URL and token the installer wrote and tests them. The agent contract, [INSTALL.md](INSTALL.md#remote-gateway), has the full sequence.
 
 When prompted:
 
@@ -180,7 +182,7 @@ launchctl kickstart -k gui/$(id -u)/com.nerve.server
 npm run prod
 ```
 
-Open Nerve once so it connects, then approve its device on the gateway host:
+Open Nerve once so it connects (or run `curl -sS http://127.0.0.1:3080/api/crons` on the Nerve host, which makes Nerve request pairing without a browser), then approve its device on the gateway host:
 
 ```bash
 openclaw devices list

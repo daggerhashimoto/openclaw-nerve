@@ -26,7 +26,7 @@ Unless you say otherwise, the agent works local-first:
 2. Installs missing prerequisites (Node.js, git, build tools).
 3. Runs `install.sh --non-interactive --access-mode local`. It clones the latest release into `~/nerve`, builds it (3 to 10 minutes), writes `.env`, pairs Nerve with the local gateway and restarts the gateway.
 4. Starts Nerve: as a systemd or launchd service where one runs, otherwise as a background process.
-5. Validates: `/health`, `npm run setup -- --check`, and a gateway call through Nerve (`/api/crons`).
+5. Validates: `/health`, `npm run setup -- --check`, a gateway call through Nerve (`/api/crons`), and one message to the gateway's agent.
 6. Reports the URL, how Nerve runs, what it changed, and anything left for you.
 
 The agent never starts a step that waits for input, so it does not hang on a prompt. Nerve stays on `http://localhost:3080`.
@@ -61,6 +61,7 @@ The agent reports success only when all of these pass, and its report lists each
 - `npm run setup -- --check` ends with `Configuration looks good!`
 - `curl http://127.0.0.1:3080/api/crons` returns `{"ok":true,...}`, so Nerve's own gateway connection is paired
 - the web UI answers on its URL
+- the gateway's agent answers one message (`openclaw agent`), on a local gateway
 
 Then check the part the agent cannot see: open the URL, wait for **Connected**, and send a message. If a step fails, the report names it, what the agent checked and changed, and what still needs you.
 

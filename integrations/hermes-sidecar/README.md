@@ -104,6 +104,16 @@ platform_toolsets:
 
 Hermes picks the change up at its next run; restart the sidecar, which decides at startup whether questions are on (`HERMES_SIDECAR_QUESTIONS=auto` reads Hermes' toolsets; `on` or `off` decide without asking). If you changed Hermes' `agent.clarify_timeout` (90 s by default), set `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` to the same value. Details: [questions](docs/hs-05.md).
 
+### Desk summaries and the day brief (one-shot runs)
+
+Nerve's Desk asks the gateway for short summaries of threads and for a day brief with a bare model call. Hermes has no bare model call: every run through its API is a full agent turn with every tool Hermes enables for API runs (terminal, files, web, browser, memory, skills, cron, delegation and any MCP servers). So these are off by default, and Nerve shows no new summaries. Turn them on with:
+
+```bash
+export HERMES_SIDECAR_ALLOW_ONESHOT_RUNS=1
+```
+
+With it on, the sidecar tells the model to use no tools, stops a run at the first sign of a tool, and fails a summary whose run used one. That cannot undo what the first batch of tool calls did before the stop, and text in a summarised thread (from a web page or a file, say) could ask for tools. Before you turn it on, narrow `platform_toolsets.api_server` in Hermes to what your chats need and use a sandboxed terminal backend; `approvals.mode: manual` does not cover most other tools (web, memory, skills, cron, session search). At startup the sidecar warns about each toolset these runs can reach. `HERMES_SIDECAR_ONESHOT_TIMEOUT_MS` and `HERMES_SIDECAR_ONESHOT_CONCURRENCY` tune them. Details, and why it is off: [roster, models and status](docs/hs-02.md#why-agent-is-off-by-default).
+
 ### SOUL.md and memory in Nerve (sidecar on Hermes' machine)
 
 Nerve's config panel, Memory panel and file browser can show and edit Hermes' persona (`SOUL.md`) and its memory (`memories/MEMORY.md`, `memories/USER.md`). Hermes' API has no route for these files, so the sidecar reads and writes them on disk: this works only when the sidecar runs on the same machine as Hermes, as an OS user that can read and write Hermes' home.
@@ -114,16 +124,6 @@ Nerve's config panel, Memory panel and file browser can show and edit Hermes' pe
 4. Start Nerve with `NERVE_WORKSPACE_REMOTE=true`, so it reads and writes the agent's files through the sidecar rather than a local OpenClaw workspace.
 
 Unset or unreadable, the three `agents.files.*` methods are not advertised and the startup log says why. Hermes reads `SOUL.md` and the memory snapshot when a session starts, so an edit reaches the model in the next new chat. Details: [workspace files and memory](docs/hs-13.md).
-
-### Desk summaries and the day brief (one-shot runs)
-
-Nerve's Desk asks the gateway for short summaries of threads and for a day brief with a bare model call. Hermes has no bare model call: every run through its API is a full agent turn with every tool Hermes enables for API runs (terminal, files, web, browser, memory, skills, cron, delegation and any MCP servers). So these are off by default, and Nerve shows no new summaries. Turn them on with:
-
-```bash
-export HERMES_SIDECAR_ALLOW_ONESHOT_RUNS=1
-```
-
-With it on, the sidecar tells the model to use no tools, stops a run at the first sign of a tool, and fails a summary whose run used one. That cannot undo what the first batch of tool calls did before the stop, and text in a summarised thread (from a web page or a file, say) could ask for tools. Before you turn it on, narrow `platform_toolsets.api_server` in Hermes to what your chats need and use a sandboxed terminal backend; `approvals.mode: manual` does not cover most other tools (web, memory, skills, cron, session search). At startup the sidecar warns about each toolset these runs can reach. `HERMES_SIDECAR_ONESHOT_TIMEOUT_MS` and `HERMES_SIDECAR_ONESHOT_CONCURRENCY` tune them. Details, and why it is off: [roster, models and status](docs/hs-02.md#why-agent-is-off-by-default).
 
 ### Device allow-list
 
@@ -200,12 +200,12 @@ Every setting is an environment variable of the sidecar's process. Startup error
 | `HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS` | `session` | What Nerve's "Allow always" sends: `session`, `always` (Hermes' permanent allow-list) or `off` (not offered). |
 | `HERMES_SIDECAR_QUESTIONS` | `auto` | Question forms: `auto` (on when Hermes offers `clarify` to API runs, or when the sidecar cannot tell), `on` or `off`. |
 | `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` | `90` | Hermes' `agent.clarify_timeout`, in seconds (0 to 86400), for the countdown Nerve shows. `0`: Hermes waits without limit. |
-| `HERMES_SIDECAR_HERMES_HOME` | unset (off) | Hermes' home on this machine (an absolute path). Turns on `SOUL.md` and memory in Nerve. Read [Optional features](#soulmd-and-memory-in-nerve-sidecar-on-hermes-machine) first. |
+| `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` | off | Desk summaries and the day brief. Read [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) first. |
+| `HERMES_SIDECAR_EVENTS` | on | `0` turns off live updates of turns made outside the sidecar; Nerve then shows them at its next history read. |
+| `HERMES_SIDECAR_HERMES_HOME` | unset | Hermes' home directory, as an absolute path (`~/.hermes` written out, or the profile's own directory when you use Hermes profiles). Needs the sidecar on the same machine as Hermes, running as a user that can read that directory. With it, the Skills tab shows every skill, including the ones Hermes does not offer and why, where each came from, and which ones `config.yaml` turns off. The workspace files (memory, SOUL.md) also need it. Unset or unusable: skills come from Hermes' API alone (the startup log says why). |
 | `HERMES_SIDECAR_WORKSPACE_PYTHON` | `python3` | The Python (with `fcntl`) that holds Hermes' memory lock: a program name on `PATH` or an absolute path. |
 | `HERMES_SIDECAR_WORKSPACE_MEMORY_CHAR_LIMIT` | `2200` | Hermes' `memory.memory_char_limit` (1 to 1000000). Keep it equal to Hermes'. |
 | `HERMES_SIDECAR_WORKSPACE_USER_CHAR_LIMIT` | `1375` | Hermes' `memory.user_char_limit` (1 to 1000000). Keep it equal to Hermes'. |
-| `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` | off | Desk summaries and the day brief. Read [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) first. |
-| `HERMES_SIDECAR_EVENTS` | on | `0` turns off live updates of turns made outside the sidecar; Nerve then shows them at its next history read. |
 
 ### Tuning and debugging
 

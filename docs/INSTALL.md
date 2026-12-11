@@ -63,9 +63,10 @@ Then pick the path:
 
 | You found | Go to |
 |---|---|
-| `~/nerve/.env` exists | [Existing install](#existing-install-repair-or-re-run) |
+| `~/nerve` exists | [Existing install](#existing-install-repair-or-re-run) |
 | The user named a gateway on another machine | [Remote gateway](#remote-gateway) |
-| No `openclaw`, or no gateway answering | [No OpenClaw yet](#no-openclaw-yet) |
+| No `openclaw` command | [No OpenClaw yet](#no-openclaw-yet) |
+| `openclaw` installed, but no gateway answering | Start it as in [step 4](#4-check-the-gateway-after-setup) (no approval needed), then [2. Prerequisites](#2-prerequisites) |
 | Otherwise | [2. Prerequisites](#2-prerequisites) |
 
 A gateway that answers `/health` (`{"ok":true,"status":"live"}`) is usable. If `openclaw.json` sets `gateway.port`, use that port instead of 18789 everywhere below.
@@ -131,7 +132,7 @@ Useful flags: `--dir <path>` (default `~/nerve`), `--version vX.Y.Z`, `--dry-run
 
 ## 4. Check the gateway after setup
 
-Setup restarts the local gateway so it loads Nerve's pairing. A gateway that runs as a service comes back by itself. One started by hand (`openclaw gateway run`) is only stopped, and setup says `Stopped the gateway process because openclaw gateway restart failed`. Check:
+Setup may restart the local gateway so it loads Nerve's pairing. A gateway that runs as a service comes back by itself. One started by hand (`openclaw gateway run`) is only stopped: setup prints `Gateway configuration updated` (Nerve 1.6.0) or `Stopped the gateway process because openclaw gateway restart failed` (later releases), and nothing starts it again. Check:
 
 ```bash
 for i in $(seq 1 30); do curl -fsS --max-time 3 http://127.0.0.1:18789/health && break; sleep 2; done
@@ -258,14 +259,14 @@ ls -la .env server-dist/index.js node_modules/.package-lock.json 2>&1
 npm run setup -- --check; echo "check-exit=$?"
 curl -fsS --max-time 5 http://127.0.0.1:3080/health; echo " nerve-exit=$?"
 systemctl is-active nerve.service 2>/dev/null; launchctl print gui/$(id -u)/com.nerve.server 2>/dev/null | head -3
-pgrep -af 'server-dist/index.js'
+pgrep -af '[s]erver-dist/index.js'    # the [s] keeps pgrep from matching this command itself
 ```
 
 Fix what you find, then run [step 8](#8-validate):
 
 | Symptom | Fix |
 |---|---|
-| Everything passes | Nothing to repair. Report it as healthy. Do not reinstall. |
+| Everything passes, and so does [step 8](#8-validate) | Nothing to repair. Report it as healthy, with the checks. Do not reinstall or update. |
 | Nerve not running | Start it: `sudo -n systemctl restart nerve.service`, the launchd command, or [step 5](#5-start-nerve-without-a-service-manager) when there is no service. If it exits at once, read the log (`sudo -n journalctl -u nerve.service -n 50 --no-pager` or `tail -50 ~/nerve/nerve.log`). |
 | `.env` missing | `npm run setup -- --defaults --access-mode local`, then restart Nerve. |
 | `--check`: the gateway rejects the token | The gateway token changed. `cp .env .env.before-token-fix && sed -i.bak '/^GATEWAY_TOKEN=/d' .env`, then `npm run setup -- --defaults` reads the local gateway's token again, tests it and rewrites `.env`. Restart Nerve. For a remote gateway, ask the user for the new token instead. |

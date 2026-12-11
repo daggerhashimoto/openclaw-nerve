@@ -1150,6 +1150,7 @@ The file write is what counts: if the gateway `memory_store` call fails, the err
 |--------|------|-----------|
 | 400 | `{ "ok": false, "error": "<first validation message>" }`, for example `Text is required` or `Text too long (max 10000 chars)` | Invalid body |
 | 400 | `{ "ok": false, "error": "Invalid agentId" }` | Invalid `agentId` |
+| 422 | `{ "ok": false, "error": "<the gateway's reason>" }` | The workspace is on the gateway and the gateway refused the write (for example a content check, a size limit, or the file changed since it was read) |
 | 500 | `{ "ok": false, "error": "Failed to store memory" }`, or with `Failed to store memory (remote workspace)` as the message | Write failed |
 | 500 | `{ "error": "Internal server error" }` | Request body is not valid JSON |
 
@@ -1197,6 +1198,7 @@ Send `baseContent`, the section text you loaded, to avoid overwriting lines some
 | 400 | `Invalid agentId` | Invalid `agentId` |
 | 404 | `File not found` or `Section not found` | Missing file or section |
 | 409 | `Section changed since you opened it` | `baseContent` no longer matches the section. The file is left as it is |
+| 422 | the gateway's reason | The workspace is on the gateway and the gateway refused the write (for example a content check, a size limit, or the file changed since it was read) |
 | 500 | `Failed to update memory section` | Write failed |
 
 A request body that is not valid JSON returns 500 with `{ "error": "Internal server error" }`.
@@ -1248,6 +1250,7 @@ An `item` delete removes every bullet or numbered line in `MEMORY.md` that match
 | 400 | First validation message, for example `Query is required` or `Query too long` | Invalid body |
 | 400 | `Invalid agentId` | Invalid `agentId` |
 | 404 | `Memory not found in MEMORY.md` or `Memory not found in memory/<date>.md` | Nothing matched, the file is missing, or `date` is invalid |
+| 422 | the gateway's reason | The workspace is on the gateway and the gateway refused the write (for example a content check, a size limit, or the file changed since it was read) |
 | 500 | `Failed to delete memory` | Unexpected error |
 
 A request body that is not valid JSON returns 500 with `{ "error": "Internal server error" }`.

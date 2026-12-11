@@ -204,8 +204,6 @@ export function windowOf(params: Params, calendar: UsageCalendar, now = Date.now
 export interface UsageRecord {
   id: string;
   title: string | null;
-  /** The model Hermes recorded for the session, as it recorded it; null when it holds none. */
-  model: string | null;
   source: string | null;
   parentId: string | null;
   endReason: string | null;
@@ -230,7 +228,6 @@ export function recordOf(session: Readonly<HermesSession>): UsageRecord | null {
   return {
     id: session.id,
     title: shortText(session.title, 256),
-    model: shortText(session.model, 200),
     source: shortText(session.source, 64),
     parentId: typeof session.parent_session_id === 'string' && session.parent_session_id.length <= MAX_ID_LENGTH ? session.parent_session_id : null,
     endReason: shortText(session.end_reason, 64),
@@ -290,10 +287,23 @@ function byCostThenTokens<T extends { totals: UsageTotals }>(a: T, b: T): number
   return b.totals.totalCost - a.totals.totalCost || b.totals.totalTokens - a.totals.totalTokens;
 }
 
-/** The model a session's usage is filed under; `unknown` when Hermes recorded none. */
-export function modelOf(record: UsageRecord): string {
-  return record.model ?? 'unknown';
-}
+/**
+ * The one row all usage is filed under, which Nerve lists as "Hermes" (src/features/dashboard/
+ * usageWords.ts `providerName`) and bills per token (server/lib/gateway-usage.ts `billingFor`: it
+ * has no plan, `usage.status` reports none).
+ *
+ * Usage is not split by model because nothing the sidecar reads says which model a turn ran on:
+ * - a session row's `model` is the first model Hermes accounted for it and stays so whatever later
+ *   turns run on (persistence/sqlite/conversation/_store/usage.py:166-176; "one row cannot represent
+ *   mixed usage"), and turns change model freely (a model in each run body, `/model` in the CLI);
+ * - message rows carry no model (gateway/platforms/api_server.py:2475-2478 `_message_response`);
+ * - a run's `model` echoes the request (api_server_runs.py:894), and its served `runtime` came back
+ *   empty from the gateway's own turn path (test/fixtures/hs-06-run-status.json);
+ * - the per-model table (`session_model_usage`) is not in the API.
+ * Filing a session under its recorded model put a whole conversation that alternated two models under
+ * the first one. Nor is the split by billing provider known: the API returns no `billing_provider`.
+ */
+export const USAGE_BUCKET = 'hermes';
 
 /** Whether a record counts in a window: Hermes files a session's usage on the day it started. */
 export function inWindow(record: UsageRecord, window: Pick<UsageWindow, 'startMs' | 'endMs'>): boolean {
@@ -315,9 +325,8 @@ export interface ReportOptions {
 /**
  * A `sessions.usage` answer from usage records.
  *
- * Usage is grouped by the model each session recorded: Hermes' API names no billing provider for a
- * session (`_session_response` has no `billing_provider`), so the model stands in Nerve's per-provider
- * list. Only sessions that started inside the window count, the rule Hermes' own dashboard and
+ * All usage is one row, `USAGE_BUCKET` (no model or provider split: see there), and `byModel` is
+ * empty. Only sessions that started inside the window count, the rule Hermes' own dashboard and
  * insights use (persistence/sqlite/conversation/usage_analytics.py:154-167 `daily_usage` and :185-198
  * `session_usage_totals`, `WHERE started_at > ?`; agent/insights.py through usage_analytics.py:41-42).
  * Nothing is said about errors: Hermes keeps no
@@ -326,7 +335,7 @@ export interface ReportOptions {
 export function buildUsageReport(records: readonly UsageRecord[], window: UsageWindow, options: ReportOptions): Record<string, unknown> {
   const counted = records.filter((r) => inWindow(r, window) && (hasUsage(r.usage) || r.usage.messages > 0));
   const totals = emptyTotals();
-  const models = new Map<string, Grouped>();
+  const bucket = new Map<string, Grouped>();
   const channels = new Map<string, Grouped>();
   let messages = 0;
   let toolCalls = 0;
@@ -335,10 +344,9 @@ export function buildUsageReport(records: readonly UsageRecord[], window: UsageW
     messages += record.usage.messages;
     toolCalls += record.usage.toolCalls;
     if (!hasUsage(record.usage)) continue;
-    group(models, modelOf(record), record.usage);
+    group(bucket, USAGE_BUCKET, record.usage);
     group(channels, record.source ?? 'unknown', record.usage);
   }
-  const byModel = [...models].map(([model, g]) => ({ model, count: g.count, totals: g.totals })).sort(byCostThenTokens);
   const sessions = [...counted]
     .sort((a, b) => b.lastActiveMs - a.lastActiveMs || (a.id < b.id ? -1 : 1))
     .slice(options.offset, options.offset + options.limit)
@@ -352,8 +360,8 @@ export function buildUsageReport(records: readonly UsageRecord[], window: UsageW
     aggregates: {
       sessionCount: counted.length,
       messages: { total: messages, toolCalls },
-      byModel,
-      byProvider: byModel.map((m) => ({ provider: m.model, count: m.count, totals: m.totals })),
+      byModel: [],
+      byProvider: [...bucket].map(([provider, g]) => ({ provider, count: g.count, totals: g.totals })),
       byAgent: counted.length > 0 ? [{ agentId: options.agentId, totals }] : [],
       byChannel: [...channels].map(([channel, g]) => ({ channel, totals: g.totals })).sort(byCostThenTokens),
     },
@@ -372,7 +380,6 @@ function sessionRow(record: UsageRecord, options: ReportOptions): Record<string,
     updatedAt: record.lastActiveMs,
     agentId: options.agentId,
     ...(record.source ? { channel: record.source } : {}),
-    ...(record.model ? { model: record.model } : {}),
     usage: {
       ...totals,
       firstActivity: record.startedMs,

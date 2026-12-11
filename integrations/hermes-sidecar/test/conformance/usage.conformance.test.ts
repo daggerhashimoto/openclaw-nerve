@@ -33,6 +33,7 @@ import { closeGatewayRpc, gatewayRpcCall } from '../../../../server/lib/gateway-
 import { fetchUsageReport, fetchUsageStatus, resetUsageStatusCache, type UsageReport } from '../../../../server/lib/gateway-usage.js';
 import { createAttentionActivity, HOUR_MS } from '../../../../server/lib/attention-activity.js';
 import tokensApp, { resetTokenCaches } from '../../../../server/routes/tokens.js';
+import { providerName } from '../../../../src/features/dashboard/usageWords.js';
 import { silentLogger } from '../../src/log.js';
 import { startSidecar, type RunningSidecar } from '../../src/server.js';
 import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
@@ -111,19 +112,18 @@ describe('Nerve\'s usage panel on the sidecar', () => {
     expect(status).toEqual({ providers: [] });
   });
 
-  it('reads spend from sessions.usage: real token totals per model, cost only where Hermes has a price', async () => {
+  it('reads spend from sessions.usage: real token totals in one Hermes row, cost only where Hermes has a price', async () => {
     const report = await fetchUsageReport('30d', 'UTC');
     expect(report.source).toBe('gateway');
-    const byModel = Object.fromEntries(report.entries.map((e) => [e.source, e]));
-    expect(Object.keys(byModel).sort()).toEqual(['claude-x', 'deepseek-v4.1-flash']);
-    expect(byModel['claude-x']).toMatchObject({
-      cost: 0.4342, inputTokens: 2_500, outputTokens: 350, cacheReadTokens: 10_000, messageCount: 6, billing: 'per-token', missingCostEntries: 0,
+    // Nerve's reader takes the one row as it takes a provider: billed per token, named "Hermes" in the panel
+    expect(report.entries).toHaveLength(1);
+    expect(report.entries[0]).toMatchObject({
+      source: 'hermes', billing: 'per-token', cost: 0.4342, messageCount: 6 + 22,
+      inputTokens: 2_500 + 11_505 + 83 + 9_925 + 10_440 + 9_886, outputTokens: 350 + 775 + 11 + 91 + 38 + 65, cacheReadTokens: 10_000 + 180_096 + 11_136 + 13_440 + 768 + 13_440,
+      // Hermes stores 0.0 for a provider it has no prices for: that is no price, not $0 spent
+      missingCostEntries: 22,
     });
-    // Hermes stores 0.0 for a provider it has no prices for: that is no price, not $0 spent
-    expect(byModel['deepseek-v4.1-flash']).toMatchObject({
-      cost: 0, billing: 'per-token', missingCostEntries: 22,
-      inputTokens: 11_505 + 83 + 9_925 + 10_440 + 9_886, outputTokens: 775 + 11 + 91 + 38 + 65,
-    });
+    expect(providerName(report.entries[0].source)).toBe('Hermes');
     expect(report).toMatchObject({ totalCost: 0.4342, incomplete: true, missingCostEntries: 22, subscriptionEstimate: 0 });
     // No error count is reported, and none is invented
     expect(report.totalErrors).toBe(0);

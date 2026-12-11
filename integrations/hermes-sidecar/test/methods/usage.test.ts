@@ -67,22 +67,18 @@ function seedFleet(fake: FakeHermes): void {
 }
 
 describe('sessions.usage', () => {
-  it('answers Nerve\'s request with the real totals by model, and Hermes\' unknown cost as entries with no price', async () => {
+  it('answers Nerve\'s request with the real totals in one row, and Hermes\' unknown cost as entries with no price', async () => {
     h = await startHarness({ seed: seedFleet });
     const c = await h.client();
     const request = nerveRequest(30);
     const report = await c.request('sessions.usage', request) as Report;
     expect(report).toMatchObject({ startDate: request.startDate, endDate: request.endDate, cacheStatus: { status: 'fresh' } });
-    const providers = Object.fromEntries(report.aggregates.byProvider.map((p) => [p.provider, p]));
-    expect(Object.keys(providers).sort()).toEqual(['claude-x', 'deepseek-v4.1-flash']);
-    expect(providers['claude-x']).toEqual({
-      provider: 'claude-x', count: 4,
-      totals: { input: 2_000, output: 300, cacheRead: 10_000, cacheWrite: 0, totalTokens: 12_300, totalCost: 0.42, missingCostEntries: 0 },
-    });
-    expect(providers['deepseek-v4.1-flash'].totals).toMatchObject({
-      input: 11_505 + 83 + 9_925 + 10_440 + 9_886,
-      output: 775 + 11 + 91 + 38 + 65,
-      totalCost: 0,
+    // One row, whatever model each session recorded
+    expect(report.aggregates.byProvider).toEqual([{ provider: 'hermes', count: 4 + 16 + 1 + 2 + 1 + 2, totals: report.totals }]);
+    expect(report.totals).toMatchObject({
+      input: 2_000 + 11_505 + 83 + 9_925 + 10_440 + 9_886,
+      output: 300 + 775 + 11 + 91 + 38 + 65,
+      totalCost: 0.42,
       // Every model call of an unpriced session is an entry with no price, never a $0 that looks known
       missingCostEntries: 16 + 1 + 2 + 1 + 2,
     });
@@ -93,6 +89,30 @@ describe('sessions.usage', () => {
     expect(report.sessions[0]).toMatchObject({ key: 'agent:hermes:direct:priced_session', sessionId: 'priced_session' });
     // One read of Hermes' list, children included
     expect(listReads(h.fake).map((r) => r.query)).toEqual([{ limit: '200', offset: '0', include_children: 'true' }]);
+  });
+
+  it('names no model for usage it cannot place: one conversation whose turns ran on two models', async () => {
+    // The release soak: the main conversation ran 16 turns on deepseek-v4.1-flash and 15 on glm-5.3.
+    // Hermes' session row records one model, the first it accounted, whatever later turns ran on
+    // (persistence/sqlite/conversation/_store/usage.py:166-176), so the row cannot say which turns
+    // were which. Another session ran 1 call on glm-5.3.
+    h = await startHarness({
+      seed: (fake) => {
+        const now = nowSec();
+        const main = fake.store.createSession({ id: 'soak_main', model: 'deepseek-v4.1-flash', lastActive: now - 60 });
+        setUsage(main, { input_tokens: 31_000, output_tokens: 3_100, api_call_count: 107, estimated_cost_usd: 0, actual_cost_usd: null, message_count: 74 });
+        const other = fake.store.createSession({ id: 'other_glm', model: 'glm-5.3', lastActive: now - 30 });
+        setUsage(other, { input_tokens: 500, output_tokens: 20, api_call_count: 1, estimated_cost_usd: 0, actual_cost_usd: null, message_count: 2 });
+      },
+    });
+    const c = await h.client();
+    const report = await c.request('sessions.usage', nerveRequest(30)) as Report & { aggregates: { byModel: unknown[] } };
+    // One row for all of it, under no model's name
+    expect(report.aggregates.byProvider).toEqual([{ provider: 'hermes', count: 108, totals: report.totals }]);
+    expect(report.aggregates.byModel).toEqual([]);
+    expect(report.totals).toMatchObject({ input: 31_500, output: 3_120, missingCostEntries: 108 });
+    // Session rows do not carry the model either: for soak_main it would name one of two
+    expect(report.sessions.every((s) => !('model' in s))).toBe(true);
   });
 
   it('counts by start day: today holds only what started today', async () => {

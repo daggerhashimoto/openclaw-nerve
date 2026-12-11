@@ -142,7 +142,7 @@ describe('buildUsageReport', () => {
       input, output, cacheRead, cacheWrite: 0, totalTokens: input + output + cacheRead,
       totalCost: 0, missingCostEntries: calls,
     });
-    expect(report.aggregates.byProvider).toEqual([{ provider: 'deepseek-v4.1-flash', count: calls, totals: report.totals }]);
+    expect(report.aggregates.byProvider).toEqual([{ provider: 'hermes', count: calls, totals: report.totals }]);
     expect(report.aggregates.byChannel.map((c) => c.channel).sort()).toEqual(['api_server', 'cron']);
     expect(report.aggregates.sessionCount).toBe(5);
     expect(report.aggregates.messages).toEqual({ total: 40 + 2 + 5 + 2 + 5, toolCalls: 10 + 0 + 1 + 0 + 1 });
@@ -151,7 +151,7 @@ describe('buildUsageReport', () => {
     expect(report.cacheStatus).toEqual({ status: 'fresh' });
   });
 
-  it('keeps known and unknown cost apart, one row per model, the most costly first', () => {
+  it('keeps known and unknown cost apart in one row, whatever model each session recorded', () => {
     const at = (id: string, model: string, cost: number, calls: number) => recordOf(asSession({
       id, model, source: 'api_server', started_at: 1_796_000_000, last_active: 1_796_000_100,
       input_tokens: 1_000 * calls, output_tokens: 100 * calls, api_call_count: calls, estimated_cost_usd: cost, actual_cost_usd: null,
@@ -161,8 +161,7 @@ describe('buildUsageReport', () => {
       aggregates: { byProvider: Array<{ provider: string; count: number; totals: { totalCost: number; missingCostEntries: number } }> };
     };
     expect(report.aggregates.byProvider.map((p) => [p.provider, p.count, p.totals.totalCost, p.totals.missingCostEntries])).toEqual([
-      ['claude-x', 3, 0.75, 0],
-      ['glm-5.3', 3, 0, 3],
+      ['hermes', 6, 0.75, 3],
     ]);
     expect(report.totals).toMatchObject({ totalCost: 0.75, missingCostEntries: 3 });
   });
@@ -191,6 +190,12 @@ describe('buildUsageReport', () => {
     expect(tip.parent_session_id).toBe('20261209_213725_9f63d6');
   });
 
+  it('has no per-run model to go by: a captured run reports the virtual model and an empty runtime', () => {
+    const capture = JSON.parse(readFileSync(path.join(FIXTURES, 'hs-06-run-status.json'), 'utf8')) as { response: { body: { model: string; runtime: Record<string, string> } } };
+    expect(capture.response.body.model).toBe('hermes-agent');
+    expect(capture.response.body.runtime).toMatchObject({ provider: '', model: '' });
+  });
+
   it('counts a session on the day it started, as Hermes\' own dashboard does', () => {
     const rows = records('hs-06-sessions-list.json');
     const day = Date.UTC(2026, 11, 9);
@@ -208,7 +213,7 @@ describe('buildUsageReport', () => {
     expect(page.sessions[0]).toMatchObject({
       key: 'agent:hermes:direct:local-2b4ff940875b7daad9b25e8558c334409a99743a14161ab48a141223b901184a',
       sessionId: 'local-2b4ff940875b7daad9b25e8558c334409a99743a14161ab48a141223b901184a',
-      channel: 'cron', model: 'deepseek-v4.1-flash', agentId: 'hermes',
+      channel: 'cron', agentId: 'hermes',
       usage: { input: 83, output: 11, cacheRead: 11_136, missingCostEntries: 1, messageCounts: { total: 2, toolCalls: 0 } },
     });
   });

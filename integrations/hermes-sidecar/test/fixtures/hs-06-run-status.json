@@ -1,0 +1,59 @@
+{
+  "capture": "usage-run-get",
+  "area": "usage",
+  "captured_at": "2026-12-09T21:43:03.609473Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server_runs.py:1287 -> gateway/platforms/api_server_authority_runs.py:67",
+  "note": "Run usage block on GET /v1/runs/{id}.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/runs/run_eb383f2f14fa4256a79ee4bf500f7f00",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "456",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 8,
+    "body": {
+      "object": "hermes.run",
+      "model": "hermes-agent",
+      "runtime": {
+        "provider": "",
+        "model": "",
+        "route_source": "global"
+      },
+      "created_at": 1796852581.5857754,
+      "pending_controls": [],
+      "run_id": "run_eb383f2f14fa4256a79ee4bf500f7f00",
+      "status": "completed",
+      "session_id": "hsr0-seed-runs",
+      "admission_id": "ce50dacde83b42f999252acba7e1174c",
+      "execution_generation": 12,
+      "output": "usage",
+      "usage": {
+        "input_tokens": 12627,
+        "output_tokens": 4,
+        "total_tokens": 12631
+      }
+    }
+  }
+}

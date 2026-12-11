@@ -85,8 +85,8 @@ export const METHODS: readonly MethodEntry[] = [
   m('cron.run', 'operator.admin', 'implemented', 'HS-03'),
 
   // HS-04: approvals
-  m('exec.approval.list', 'operator.approvals', 'unsupported', 'HS-04', NOT_YET),
-  m('exec.approval.resolve', 'operator.approvals', 'unsupported', 'HS-04', NOT_YET),
+  m('exec.approval.list', 'operator.approvals', 'implemented', 'HS-04'),
+  m('exec.approval.resolve', 'operator.approvals', 'implemented', 'HS-04'),
 
   // HS-05: questions
   m('question.list', 'operator.questions', 'unsupported', 'HS-05', NOT_YET),
@@ -143,8 +143,8 @@ export const EVENTS: readonly EventEntry[] = [
   { kind: 'event', name: 'session.message', status: 'unsupported', owner: 'HS-07', reason: NOT_YET },
 
   // HS-04: approvals
-  { kind: 'event', name: 'exec.approval.requested', status: 'unsupported', owner: 'HS-04', reason: NOT_YET },
-  { kind: 'event', name: 'exec.approval.resolved', status: 'unsupported', owner: 'HS-04', reason: NOT_YET },
+  { kind: 'event', name: 'exec.approval.requested', status: 'implemented', owner: 'HS-04' },
+  { kind: 'event', name: 'exec.approval.resolved', status: 'implemented', owner: 'HS-04' },
 
   // HS-05: questions
   { kind: 'event', name: 'question.requested', status: 'unsupported', owner: 'HS-05', reason: NOT_YET },

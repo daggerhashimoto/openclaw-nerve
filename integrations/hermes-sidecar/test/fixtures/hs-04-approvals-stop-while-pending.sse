@@ -1,0 +1,29 @@
+: provenance: Hermes Agent v1.0.0 (commit 2e0157dd930767521e3f9ed1a7f61a7b59a0576d), GET /v1/runs/{id}/events
+: (gateway/platforms/api_server_runs.py:1294), captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09,
+: model opencode-go/deepseek-v4.1-flash. A run stopped while its approval was pending. The stream below is unchanged.
+
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_e340f47deff64ea5943b04bb9be31799", "timestamp": 1796852748.6493917, "tool": "terminal", "preview": "pwd + 2 commands", "tool_call_id": "call_4828cbc2d52c4bef8c27bcdc", "seq": 0}
+
+id: 1
+data: {"event": "tool.completed", "run_id": "run_e340f47deff64ea5943b04bb9be31799", "timestamp": 1796852748.9387722, "tool": "terminal", "duration": 0, "error": false, "tool_call_id": "call_4828cbc2d52c4bef8c27bcdc", "preview": "", "seq": 1}
+
+id: 2
+data: {"event": "tool.started", "run_id": "run_e340f47deff64ea5943b04bb9be31799", "timestamp": 1796852750.3952725, "tool": "terminal", "preview": "rm -r hsr0-appr-stop + 1 command", "tool_call_id": "call_e57a75d2dd81442ab4bb2369", "seq": 2}
+
+id: 3
+data: {"event": "approval.request", "run_id": "run_e340f47deff64ea5943b04bb9be31799", "timestamp": 1796852750.4259384, "kind": "approval", "prompt_id": "c35f937d27474f7787ccabadf9744433", "execution_generation": 1, "command": "rm -r hsr0-appr-stop ; echo \"exit=$?\"; ls -ld hsr0-appr-stop 2>&1", "description": "recursive delete", "choices": ["once", "deny", "session", "always"], "seq": 3}
+
+id: 4
+data: {"event": "tool.completed", "run_id": "run_e340f47deff64ea5943b04bb9be31799", "timestamp": 1796852751.4482486, "tool": "terminal", "duration": 0, "error": true, "tool_call_id": "call_e57a75d2dd81442ab4bb2369", "preview": "", "seq": 4}
+
+id: 5
+data: {"event": "approval.settled", "run_id": "run_e340f47deff64ea5943b04bb9be31799", "timestamp": 1796852751.532176, "prompt_id": "c35f937d27474f7787ccabadf9744433", "execution_generation": 1, "seq": 5}
+
+id: 6
+data: {"event": "run.cancelled", "run_id": "run_e340f47deff64ea5943b04bb9be31799", "timestamp": 1796852751.5406437, "completed": false, "partial": false, "interrupted": true, "turn_exit_reason": "interrupted_by_user", "seq": 6}
+
+: stream closed
+

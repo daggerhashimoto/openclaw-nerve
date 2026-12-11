@@ -174,7 +174,7 @@ describe('at startup', () => {
 
     const versionWarnings = log.warnings().filter((l) => l.message.includes('1.1.0'));
     expect(versionWarnings).toHaveLength(1);
-    expect(versionWarnings[0].message).toBe('Hermes 1.1.0 is newer than the Hermes this sidecar was tested against (1.0.0). It may work; if something breaks, see docs/hs-09.md.');
+    expect(versionWarnings[0].message).toBe('Hermes 1.1.0 is newer than the Hermes this sidecar was tested against (1.0.0). It may work; if something breaks, see docs/conformance.md.');
 
     // Nothing was made or changed: no session, no run, no write but to a run that cannot exist
     expect(h.fake.store.sessions.size).toBe(sessions);

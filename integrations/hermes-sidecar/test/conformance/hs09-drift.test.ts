@@ -12,7 +12,7 @@
  *   session failing against it.
  * - **Hermes ships a new version.** That guard is the startup check: hs09-probes.test.ts.
  *
- * docs/hs-09.md says what to do when each one fires.
+ * docs/conformance.md says what to do when each one fires.
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

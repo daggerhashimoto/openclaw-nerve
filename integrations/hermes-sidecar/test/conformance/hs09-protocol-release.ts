@@ -14,7 +14,7 @@
  *   when the sidecar moves to that release, together with the subset and the cards' schema files.
  *
  * It exits 1 when something the sidecar relies on changed or a test failed. It needs the network
- * only to fetch a release by version; it never runs as part of the test suite. See docs/hs-09.md.
+ * only to fetch a release by version; it never runs as part of the test suite. See docs/conformance.md.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

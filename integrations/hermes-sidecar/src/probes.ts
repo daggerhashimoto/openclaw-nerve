@@ -48,7 +48,7 @@ export interface Probes {
 /**
  * The Hermes versions this sidecar was tested against, inclusive: Hermes Agent v1.0.0 at commit
  * 2e0157dd (the capture corpus and the end-to-end runs). Widen it only after the conformance suite
- * and the live checklist (docs/hs-09.md) passed against the new version.
+ * and the live checklist (docs/conformance.md) passed against the new version.
  */
 export const TESTED_HERMES = { min: '1.0.0', max: '1.0.0', commit: '2e0157dd' } as const;
 
@@ -272,7 +272,7 @@ async function probeRoutes(ctx: SidecarContext, state: ProbeState, mode: 'auto' 
   if (bad.length > 0) {
     const features = [...new Set(bad.map(({ probe }) => probe.feature))];
     const routes = bad.map(({ probe, result }) => `${probe.route} (${result.verdict}${result.status !== null ? `, ${result.status}` : ''})`);
-    warnOnce(ctx, state, `routes:${routes.join(',')}`, `Hermes does not answer some routes the sidecar uses as Hermes ${TESTED_LABEL} did: ${features.map((f) => FEATURE_WORDS[f]).join('; ')}. See docs/hs-09.md.`, { routes });
+    warnOnce(ctx, state, `routes:${routes.join(',')}`, `Hermes does not answer some routes the sidecar uses as Hermes ${TESTED_LABEL} did: ${features.map((f) => FEATURE_WORDS[f]).join('; ')}. See docs/conformance.md.`, { routes });
   }
   if (results.some(({ result }) => result.verdict === 'unauthorized')) {
     warnOnce(ctx, state, 'routes:unauthorized', 'Hermes refused the API key while the sidecar checked its routes: check HERMES_API_KEY against Hermes\' API_SERVER_KEY', {});
@@ -289,9 +289,9 @@ async function check(ctx: SidecarContext, state: ProbeState, reported: string | 
   state.compat.version = version;
   state.compat.checkedAt = Date.now();
   if (version.verdict === 'unknown') {
-    warnOnce(ctx, state, `version:unknown:${version.reported ?? ''}`, `Hermes did not report a version the sidecar can read; it was tested against Hermes ${TESTED_LABEL}. See docs/hs-09.md.`, { reported: version.reported });
+    warnOnce(ctx, state, `version:unknown:${version.reported ?? ''}`, `Hermes did not report a version the sidecar can read; it was tested against Hermes ${TESTED_LABEL}. See docs/conformance.md.`, { reported: version.reported });
   } else if (version.verdict !== 'tested') {
-    warnOnce(ctx, state, `version:${version.reported}`, `Hermes ${version.reported} is ${version.verdict} than the Hermes this sidecar was tested against (${TESTED_LABEL}). It may work; if something breaks, see docs/hs-09.md.`, { reported: version.reported });
+    warnOnce(ctx, state, `version:${version.reported}`, `Hermes ${version.reported} is ${version.verdict} than the Hermes this sidecar was tested against (${TESTED_LABEL}). It may work; if something breaks, see docs/conformance.md.`, { reported: version.reported });
   }
   const probe = settings.routes === 'always' || (settings.routes === 'auto' && version.verdict !== 'tested');
   if (probe) await probeRoutes(ctx, state, settings.routes === 'always' ? 'always' : 'auto', settings.timeoutMs);

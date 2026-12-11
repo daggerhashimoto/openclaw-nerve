@@ -1,6 +1,6 @@
-# HS-09: Conformance and drift guard
+# Conformance and drift guard
 
-Written by HS-09, which owns this file (see [extending.md](extending.md)). The README links every card's file.
+Written by the conformance group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 Two fast release trains meet in this sidecar: OpenClaw's gateway protocol, which Nerve follows, and Hermes' API. This card makes drift on either side show up as a failing test or a clear startup warning, not as a broken chat. It adds no gateway method, tool or event.
 
@@ -19,7 +19,7 @@ Two fast release trains meet in this sidecar: OpenClaw's gateway protocol, which
 | `HERMES_SIDECAR_PROBES_ROUTES` | `auto` | When the routes are probed. `auto`: only when the version is outside the tested range or unknown, and never with a post to `/v1/runs`. `always`: at every check, including the interval's re-reads that find the same version, `POST /v1/runs` included (use it with a Hermes built from a source checkout, which reports the version of its last release). `off`: never. |
 | `HERMES_SIDECAR_PROBES_TIMEOUT_MS` | `5000` | Deadline of one probe request. |
 
-Nothing has to be set in Hermes' own config for this card.
+Nothing has to be set in Hermes' own config for these checks.
 
 ## Behaviour
 
@@ -28,7 +28,7 @@ The tested range is Hermes Agent **1.0.0** (commit 2e0157dd), inclusive at both 
 | Case | What happens |
 |---|---|
 | Hermes 1.0.0 | Nothing is logged, no probe is sent, and `/health` is unchanged. The check uses the version the server already read; it makes no request of its own. |
-| Another version (`1.0.1`, `1.1.0`, `0.9.9`, a pre-release such as `1.0.0-rc.1`) | One warning: `Hermes 1.1.0 is newer than the Hermes this sidecar was tested against (1.0.0). It may work; if something breaks, see docs/hs-09.md.` Then the routes are probed (with `auto`), and a second warning names any route that is missing or answers otherwise, and what fails with it (`chat will fail`, `crons may fail`, and so on). |
+| Another version (`1.0.1`, `1.1.0`, `0.9.9`, a pre-release such as `1.0.0-rc.1`) | One warning: `Hermes 1.1.0 is newer than the Hermes this sidecar was tested against (1.0.0). It may work; if something breaks, see docs/conformance.md.` Then the routes are probed (with `auto`), and a second warning names any route that is missing or answers otherwise, and what fails with it (`chat will fail`, `crons may fail`, and so on). |
 | No version, `unknown`, or one that is not a string | One warning: Hermes did not report a version the sidecar can read. The routes are probed (with `auto`). When the server's startup read found no version at all, startup does not read Hermes again (a read started there could outlive a sidecar told to stop while that read was out); the check runs at the first client connection or `GET /health`. |
 | Hermes refuses the API key during the probes | One warning to check `HERMES_API_KEY` against Hermes' `API_SERVER_KEY`. The key is never logged. |
 | Hermes unreachable at startup, or `/health` answers something that is not Hermes' answer (a proxy's error page) | The server reports Hermes unreachable (`/health` 503); the check waits, and runs once Hermes answers: when a client connects, at the next interval read while one is connected, or from the next `GET /health` of the sidecar (the first two do not depend on the interval, so it runs with the interval at `0` too). |
@@ -82,7 +82,7 @@ All run in the normal suite, with no network and no real Hermes.
 
 These suites found four defects in the sidecar's core, all fixed there since and now held by ordinary tests: a paging cursor that stopped at the edge of a Hermes page went unchecked after an in-place compaction (it now names its oldest row, checked on the next read); the frame log threw on a deeply nested frame, which then went unanswered; a send to an idle session that could not be saved answered `INTERNAL` instead of a retryable `UNAVAILABLE`; and a client closed for not reading kept its connection slot until the close handshake timed out (it is now cut at once).
 
-The limits themselves (frame size, connection cap, request rate, authentication lockouts) are the hardening's, and HS-10 tests them; the tests here hold whichever limits apply, so they pass with or without HS-10's settings.
+The limits themselves (frame size, connection cap, request rate, authentication lockouts) are the hardening's, and its tests cover them ([security](security.md)); the tests here hold whichever limits apply, so they pass with or without its settings.
 
 The fuzz runs seeds 1 to 3. To replay a failure: `SIDECAR_FUZZ_SEED=<n> npx vitest run --project node integrations/hermes-sidecar/test/conformance/hs09-robustness.test.ts`. For a soak: `SIDECAR_FUZZ_SEEDS=500`.
 
@@ -156,5 +156,5 @@ Against a real Hermes, through Nerve and the sidecar:
 - The version check cannot see changes between releases: a Hermes built from a source checkout reports its last release's version. Use `HERMES_SIDECAR_PROBES_ROUTES=always` there.
 - No probe for `POST /api/sessions`, `PATCH` or `DELETE` routes, and none for the run event shapes: a probe could not ask them without changing something. The captures, the fake and the live checklist cover them.
 - The capabilities document is not read at all.
-- No probe of Hermes' WebSocket change feed (HS-07 does not use it in v1).
+- No probe of Hermes' WebSocket change feed ([session events](session-events.md) do not use it in v1).
 - The scan of Nerve's code reads syntax, not types: a call through a function value it cannot trace by name, type or alias is not found, unless its method is a literal somewhere (the literal backstop) or the call is reported unresolved.

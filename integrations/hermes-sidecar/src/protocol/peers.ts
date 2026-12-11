@@ -2,7 +2,7 @@
  * Who may reach the sidecar's port: peer addresses, origins and Host headers (HS-10).
  *
  * Pure functions over what an HTTP request or WebSocket upgrade carries. `hardening.ts` applies them
- * at each door; the rules themselves are described in docs/hs-10.md.
+ * at each door; the rules themselves are described in docs/security.md.
  *
  * - A peer is its socket's remote address. An IPv4-mapped IPv6 address is the IPv4 address, an
  *   IPv6 peer is counted by its /64, the block one host usually holds, and every loopback address

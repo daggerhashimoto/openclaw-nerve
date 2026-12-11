@@ -12,7 +12,7 @@
  *   With it off, the token is the credential: a block that does not verify is recorded as rejected
  *   and logged, and the client connects on its token, as it would have without a block. (Refusing
  *   it would lock a stock Nerve out: its proxy hands the refusal to the browser before it can retry
- *   without the block, and its own RPC connection never retries; docs/hs-10.md.)
+ *   without the block, and its own RPC connection never retries; docs/security.md.)
  * - `noteConnectAuthFailure` and `noteHttpAuthFailure`, told of a wrong or missing token on
  *   `connect` and on `/tools/invoke`: count toward the client's lockout. Only these failures and the
  *   allow-list's refusals count; a socket that closes before its connect got through (a reload, a
@@ -28,7 +28,7 @@
  * never which part of a credential was wrong; the log says why. Nothing here starts a timer; what it
  * counts is bounded, and lives with the sidecar's context.
  *
- * The rules, their settings and what they do not cover are in docs/hs-10.md.
+ * The rules, their settings and what they do not cover are in docs/security.md.
  */
 import type { IncomingMessage } from 'node:http';
 import { implementedMethods, methodScope } from '../manifest.js';

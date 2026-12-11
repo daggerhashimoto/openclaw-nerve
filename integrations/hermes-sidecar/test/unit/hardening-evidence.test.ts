@@ -1,5 +1,5 @@
 /**
- * HS-10: the captured behaviour the threat model (docs/hs-10.md) rests on, pinned to its fixture.
+ * Security hardening: the captured behaviour the threat model (docs/security.md) rests on, pinned to its fixture.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';

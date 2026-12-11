@@ -164,3 +164,22 @@ export function listConfiguredAgentWorkspaces(): Array<{ agentId: string; worksp
   return workspaces;
 }
 
+
+/** OpenClaw's own default gateway port. */
+const DEFAULT_OPENCLAW_GATEWAY_PORT = 18789;
+
+/**
+ * The port this host's OpenClaw gateway listens on, resolved the way OpenClaw resolves it:
+ * `OPENCLAW_GATEWAY_PORT`, else `gateway.port` in its config, else 18789. Null when a named
+ * `OPENCLAW_PROFILE` picks the port, which is OpenClaw's to work out.
+ */
+export function getLocalOpenClawGatewayPort(): number | null {
+  const fromEnv = Number(process.env.OPENCLAW_GATEWAY_PORT?.trim());
+  if (Number.isInteger(fromEnv) && fromEnv > 0) return fromEnv;
+  const { parsed } = loadOpenClawConfig();
+  const gateway = (parsed as { gateway?: { port?: unknown } } | null)?.gateway;
+  if (typeof gateway?.port === 'number' && Number.isFinite(gateway.port) && gateway.port > 0) return gateway.port;
+  const profile = process.env.OPENCLAW_PROFILE?.trim();
+  if (profile && profile.toLowerCase() !== 'default' && PROFILE_NAME.test(profile)) return null;
+  return DEFAULT_OPENCLAW_GATEWAY_PORT;
+}

@@ -9,9 +9,9 @@ import { Pane } from '@/components/ui/Pane';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { nameHueStyle } from '@/lib/agentColors';
 import { cn } from '@/lib/utils';
-import { formatClock, kindWord } from './briefCopy';
+import { formatClock, kindWord, reasonNamesKind } from './briefCopy';
 import { freshnessNote, openLabel, paneFor, type ItemView } from './itemPresentation';
-import { Clocked, NewTag, SummaryShimmer } from './textBits';
+import { Clocked, DotRow, NewTag, SummaryShimmer } from './textBits';
 import { ActionButton, ActionError, ChangesNote, StopConfirm } from './AttentionActions';
 import { PRIMARY_BUTTON, TEXT_BUTTON, variantClass } from './actionStyles';
 import type { ReplyConfig } from './AttentionReply';
@@ -306,7 +306,13 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
     const hasDetail = hasLeadDetail(item, summary, summaryAwaited);
     const showDetail = hasDetail && (!folded || detailsOpen);
     const detailId = `attention-lead-${item.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-    const meta = [kindWord(item), view.reason, item.detail.chatName, stale].filter(Boolean).join(' · ');
+    // The meta wraps between its parts, never inside one, so a pull request number is always whole.
+    const metaParts = [
+      reasonNamesKind(item) ? '' : kindWord(item),
+      ...view.reason.split(' · '),
+      item.detail.chatName,
+      stale,
+    ].filter((part): part is string => Boolean(part));
     const answerClass = 'min-h-[2.933rem] w-full text-[1rem]';
     return (
       <section
@@ -327,10 +333,15 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
               {view.ownerName}
             </span>
           )}
-          <span className="min-w-0 flex-1 truncate text-[0.867rem] text-muted-foreground">
-            <Clocked text={meta} />
-            {item.detail.measure && <span className="font-mono tabular text-foreground">{` · ${item.detail.measure}`}</span>}
-          </span>
+          <DotRow
+            className="min-w-0 flex-1 text-[0.867rem] text-muted-foreground"
+            items={[
+              ...metaParts.map((part, index) => ({ key: `${index}`, node: <span><Clocked text={part} /></span> })),
+              ...(item.detail.measure
+                ? [{ key: 'measure', node: <span className="font-mono tabular text-foreground">{item.detail.measure}</span> }]
+                : []),
+            ]}
+          />
           {view.isNew && <NewTag />}
           {folded && hasDetail && (
             <button
@@ -372,7 +383,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
             </div>
           )}
           {(secondary || more.length > 0 || (replyButton && !replyMain) || ((primary || replyMain) && openButton) || later) && (
-            <div className="-my-1 flex flex-wrap items-center gap-x-5">
+            <div className="-my-1 flex flex-wrap items-center gap-x-3">
               {secondary && <ActionButton state={state} action={secondary} variant="text" compact={compact} />}
               {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
               {!replyMain && replyButton}
@@ -422,11 +433,15 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
         )}
       </div>
       <p className="m-0 flex flex-wrap items-center gap-x-1.5 text-[0.8rem] text-muted-foreground">
-        <span>{kindWord(item)}</span>
-        <span aria-hidden="true">·</span>
+        {!reasonNamesKind(item) && (
+          <>
+            <span>{kindWord(item)}</span>
+            <span aria-hidden="true">·</span>
+          </>
+        )}
         <Clocked text={view.reason} />
         {item.detail.chatName && <span>· {item.detail.chatName}</span>}
-        {item.detail.measure && <span className="font-mono tabular text-foreground">· {item.detail.measure}</span>}
+        {item.detail.measure && <span className="whitespace-nowrap font-mono tabular text-foreground">· {item.detail.measure}</span>}
         {stale && <span className="text-foreground">· {stale}</span>}
         {view.isNew && <NewTag />}
       </p>

@@ -9,12 +9,14 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw, Play, Plus, Trash2, Pencil, History, Loader2, Settings2 } from 'lucide-react';
-import type { CronJob, CronRun, CronsState } from '../hooks/useCrons';
+import { cronRunsUrl, type CronJob, type CronRun, type CronsState } from '../hooks/useCrons';
 import { CronDialog } from './CronDialog';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { Pane } from '@/components/ui/Pane';
 import { paneStateLabel, type PaneState } from '@/lib/paneState';
 import { isFailedCronStatus, isOkCronStatus } from '../cronStatus';
+import { GatewayUnavailable } from '@/components/GatewayUnavailable';
+import { useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 
 type CronRowJob = CronJob;
 
@@ -148,6 +150,8 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
       document.removeEventListener('keydown', handleEscape, true);
     };
   }, [actionsOpen]);
+
+  const historyUnavailable = useGatewayRouteUnsupported(cronRunsUrl(job.id));
 
   const showRuns = useCallback(async () => {
     const r = await onFetchRuns(job.id);
@@ -363,7 +367,7 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
         <div className="pb-1 pl-[1.917rem] pr-3 text-[0.8rem]">
           {!runs.length && (
             <div className="flex min-h-[var(--row-unit)] items-center text-muted-foreground">
-              No run history yet.
+              {historyUnavailable ? 'Run history is not available on this gateway.' : 'No run history yet.'}
             </div>
           )}
           {runs.map((r, i) => {
@@ -406,8 +410,9 @@ interface CronsTabProps {
 
 /** Workspace tab listing cron jobs with create/edit/delete/toggle controls. */
 export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProps) {
-  const { jobs, isLoading, error, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob } = crons;
+  const { jobs, isLoading, error, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob, unavailable } = crons;
   const { refreshSessions } = useSessionContext();
+  const canAdd = !useGatewayLacks('cron.add');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMode, setDialogMode] = useState<'create' | 'edit'>('create');
   const [editingJob, setEditingJob] = useState<CronJob | null>(null);
@@ -455,6 +460,14 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
     return ok;
   }, [fetchJobs, refreshSessions, runJob]);
 
+  if (unavailable) {
+    return (
+      <div className="h-full flex flex-col min-h-0">
+        <GatewayUnavailable what="crons" />
+      </div>
+    );
+  }
+
   return (
     <div className="h-full flex flex-col min-h-0">
       <div className="flex-1 overflow-y-auto">
@@ -475,16 +488,18 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
               <span className="truncate">No enabled crons</span>
             ) : null}
           </div>
-          <button
-            type="button"
-            onClick={handleAdd}
-            aria-label="Add cron job"
-            title="Add cron job"
-            className="shell-chip shrink-0"
-          >
-            <Plus size={14} />
-            <span>New cron</span>
-          </button>
+          {canAdd && (
+            <button
+              type="button"
+              onClick={handleAdd}
+              aria-label="Add cron job"
+              title="Add cron job"
+              className="shell-chip shrink-0"
+            >
+              <Plus size={14} />
+              <span>New cron</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={fetchJobs}

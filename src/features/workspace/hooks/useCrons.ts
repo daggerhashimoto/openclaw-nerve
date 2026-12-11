@@ -3,6 +3,17 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
+
+const CRONS_URL = '/api/crons';
+/**
+ * One job's run history. Each job keeps its own answer: without cron.runs the server still returns
+ * a job's older manual runs on this host, so "not available" for one job says nothing about another.
+ */
+export function cronRunsUrl(id: string): string {
+  return `/api/crons/${encodeURIComponent(id)}/runs`;
+}
 
 export interface CronDelivery {
   mode: string;
@@ -119,6 +130,11 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
   /** The message of the last failed load, so a later good one takes down that banner and no other. */
   const loadErrorRef = useRef<string | null>(null);
   const runRefreshRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // A gateway that listed its methods without cron.list has no crons to show: nothing is asked for.
+  // The route answering "not available on this gateway" means the same until the next connection.
+  const listAbsent = useGatewayLacks('cron.list');
+  const routeUnsupported = useGatewayRouteUnsupported(CRONS_URL);
+  const unavailable = listAbsent || routeUnsupported;
 
   const setErrorState = useCallback((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
@@ -134,8 +150,12 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
     }
     inFlightRef.current += 1;
     try {
-      const res = await fetch('/api/crons');
+      const res = await fetchGatewayRoute(CRONS_URL);
       const data = await res.json().catch(() => null) as { ok?: boolean; result?: { jobs?: unknown[]; details?: { jobs?: unknown[] } }; error?: string } | null;
+      if (isGatewayUnsupported(data)) {
+        setJobs([]);
+        return;
+      }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
       const rawJobs = data.result?.jobs || data.result?.details?.jobs || (Array.isArray(data.result) ? data.result : []);
       setJobs((rawJobs as Record<string, unknown>[]).map(normalizeCronJob));
@@ -158,16 +178,16 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
 
   // Auto-fetch on first mount so activeCount is available immediately (e.g. for tab badge)
   useEffect(() => {
-    if (!fetchedRef.current) {
+    if (!fetchedRef.current && !unavailable) {
       fetchedRef.current = true;
       fetchJobs();
     }
-  }, [fetchJobs]);
+  }, [fetchJobs, unavailable]);
 
   // While the tab is in view: load now, then every 30 s, and again when the page comes back. A hidden
   // page asks for nothing, and a request still waiting is waited for rather than queued behind.
   useEffect(() => {
-    if (!active) return;
+    if (!active || unavailable) return;
     const poll = () => {
       if (document.visibilityState === 'hidden' || inFlightRef.current > 0) return;
       void loadJobs(true);
@@ -182,7 +202,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [active, loadJobs]);
+  }, [active, unavailable, loadJobs]);
 
   useEffect(() => () => clearTimeout(runRefreshRef.current), []);
 
@@ -233,12 +253,14 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
 
   const fetchRuns = useCallback(async (id: string): Promise<CronRun[]> => {
     try {
-      const res = await fetch(`/api/crons/${encodeURIComponent(id)}/runs`);
+      const res = await fetchGatewayRoute(cronRunsUrl(id));
       const data = await res.json().catch(() => null) as {
         ok?: boolean;
         result?: { entries?: unknown[]; runs?: unknown[]; details?: { entries?: unknown[] } };
         error?: string;
       } | null;
+      // No run history on this gateway: none to list, and the row says so (useGatewayRouteUnsupported)
+      if (isGatewayUnsupported(data)) return [];
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch runs');
       const rawRuns = data.result?.entries || data.result?.runs || data.result?.details?.entries || (Array.isArray(data.result) ? data.result : []);
       return (rawRuns as Record<string, unknown>[]).map(r => ({
@@ -302,7 +324,11 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
 
   const activeCount = jobs.filter(j => j.enabled).length;
 
-  return { jobs, isLoading, error, activeCount, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob };
+  return {
+    jobs, isLoading, error, activeCount, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob,
+    /** The gateway does not offer crons: the tab says so instead of listing. */
+    unavailable,
+  };
 }
 
 /** What `useCrons` returns: the one instance the Workspace panel shares between its tab badge and the Crons tab. */

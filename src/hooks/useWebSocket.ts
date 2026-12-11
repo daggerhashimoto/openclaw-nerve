@@ -1,9 +1,10 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
-import { readGatewayAttachmentPolicy, readGatewayMethods, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
+import { gatewayLacks, readGatewayAnnouncesCapabilities, readGatewayAttachmentPolicy, readGatewayMethods, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
+import { forgetGatewayRouteAnswers, publishGatewayAnnouncesCapabilities, publishGatewayMethods } from '@/lib/gatewayMethods';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -96,6 +97,10 @@ export function useWebSocket(): UseWebSocketReturn {
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [attachmentPolicy, setAttachmentPolicy] = useState<GatewayAttachmentPolicy | null>(null);
   const [methods, setMethods] = useState<ReadonlySet<string> | null>(null);
+  // The same list for `rpc`, which must see it the moment the connect reply lands
+  const methodsRef = useRef<ReadonlySet<string> | null>(null);
+  /** A connect reply arrived on this page, so the next one starts a new connection for the route answers. */
+  const connectReplySeenRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const reqIdRef = useRef(0);
   const pendingRef = useRef<Record<string, PendingReq>>({});
@@ -176,6 +181,11 @@ export function useWebSocket(): UseWebSocketReturn {
     return new Promise((resolve, reject) => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== 1) return reject(new Error('Not connected'));
+      // A method this Gateway listed itself without is refused here, the way the Gateway would
+      // refuse it, so the caller copes as it always has and no request goes out only to fail.
+      if (gatewayLacks(methodsRef.current, method)) {
+        return reject(new GatewayRequestError(`unknown method: ${method}`, 'INVALID_REQUEST', { notListed: true }));
+      }
       const id = String(++reqIdRef.current);
       pendingRef.current[id] = { resolve, reject };
       ws.send(JSON.stringify({ type: 'req', id, method, params }));
@@ -289,9 +299,16 @@ export function useWebSocket(): UseWebSocketReturn {
               hasConnectedRef.current = true;
               setReconnectAttempt(0);
               setConnectError('');
-              // The limits and the method list are a snapshot of this connection: each connect replaces them
+              // The limits and the method list are a snapshot of this connection: each connect replaces them.
+              // So do the routes' "not available" answers, from the second connect reply on: the gateway may
+              // be another one now. Answers given before the first reply belong to the first connection.
               setAttachmentPolicy(readGatewayAttachmentPolicy(response.payload));
-              setMethods(readGatewayMethods(response.payload));
+              if (connectReplySeenRef.current) forgetGatewayRouteAnswers();
+              connectReplySeenRef.current = true;
+              methodsRef.current = readGatewayMethods(response.payload);
+              publishGatewayAnnouncesCapabilities(readGatewayAnnouncesCapabilities(response.payload));
+              publishGatewayMethods(methodsRef.current);
+              setMethods(methodsRef.current);
               setConnectionState('connected');
               settleConnectSuccess();
             } else {
@@ -405,6 +422,9 @@ export function useWebSocket(): UseWebSocketReturn {
         wsRef.current.close();
         wsRef.current = null;
       }
+      if (methodsRef.current) publishGatewayMethods(null);
+      publishGatewayAnnouncesCapabilities(false);
+      forgetGatewayRouteAnswers();
       rejectPending(new Error('Component unmounted'));
     };
   }, [clearConnectTimeout, clearReconnectTimeout, rejectPending]);
@@ -423,6 +443,10 @@ export function useWebSocket(): UseWebSocketReturn {
     rejectPending(new Error('Disconnected'));
     settleConnectFailure(new Error('Disconnected'));
     setAttachmentPolicy(null);
+    methodsRef.current = null;
+    publishGatewayMethods(null);
+    publishGatewayAnnouncesCapabilities(false);
+    forgetGatewayRouteAnswers();
     setMethods(null);
     setConnectionState('disconnected');
   }, [clearConnectTimeout, clearReconnectTimeout, rejectPending, settleConnectFailure]);

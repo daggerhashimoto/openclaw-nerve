@@ -8,10 +8,30 @@
  */
 
 import { config } from './config.js';
+import { gatewayConnection, gatewayKnownToLack } from './gateway-support.js';
 
 const { gatewayUrl: GATEWAY_URL, gatewayToken: GATEWAY_TOKEN } = config;
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+
+/**
+ * The gateway answered 404 for a tool: it has no such tool for this session, or no `/tools/invoke`
+ * at all. The message is the one this client always gave for a failed invoke.
+ */
+export class GatewayToolUnavailableError extends Error {
+  readonly tool: string;
+  /** What is missing, read by `unsupportedRequirement` in `gateway-support.ts`. */
+  readonly gatewayUnsupported: string;
+  constructor(tool: string, message: string) {
+    super(message);
+    this.name = 'GatewayToolUnavailableError';
+    this.tool = tool;
+    this.gatewayUnsupported = `tool:${tool}`;
+  }
+}
+
+/** Tools the gateway answered 404 for, with the connect generation it said so on and its answer. */
+const absentTools = new Map<string, { generation: number; message: string }>();
 
 interface ToolsInvokeResponse {
   ok: boolean;
@@ -31,6 +51,18 @@ export async function invokeGatewayTool(
   args: Record<string, unknown>,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<unknown> {
+  // A gateway that lists its methods and answered 404 for this tool on this connection is not
+  // asked again until it reconnects: the same refusal comes back at once.
+  const connection = gatewayConnection();
+  // A gateway that lists tools.invoke has tools, and one it does not offer for this session is an
+  // ordinary failure, as it always was. Only a gateway that lists its methods without tools.invoke
+  // has no tools at all, and is taken at its word.
+  const noTools = gatewayKnownToLack('tools.invoke');
+  const absent = absentTools.get(tool);
+  if (absent && noTools && absent.generation === connection.generation) {
+    throw new GatewayToolUnavailableError(tool, absent.message);
+  }
+
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (GATEWAY_TOKEN) headers['Authorization'] = `Bearer ${GATEWAY_TOKEN}`;
 
@@ -43,7 +75,12 @@ export async function invokeGatewayTool(
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(`Gateway tool invoke failed: ${response.status} ${text}`);
+    const message = `Gateway tool invoke failed: ${response.status} ${text}`;
+    if (response.status === 404 && noTools) {
+      absentTools.set(tool, { generation: connection.generation, message });
+      throw new GatewayToolUnavailableError(tool, message);
+    }
+    throw new Error(message);
   }
 
   const result = (await response.json()) as ToolsInvokeResponse;

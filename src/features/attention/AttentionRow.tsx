@@ -78,7 +78,7 @@ function MetaLine({ item, view, now, open, inline = false }: { item: AttentionIt
   // An agent's question is titled with its name already: the line says where and when.
   if (item.kind === 'ask') {
     return (
-      <span className={cn(inline ? 'min-w-0 max-w-[45%] shrink truncate' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
+      <span className={cn(inline ? 'min-w-0 max-w-[70%] shrink truncate' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
         <Clocked text={[item.detail.chatName, ageWords].filter(Boolean).join(' · ')} />
       </span>
     );
@@ -86,7 +86,7 @@ function MetaLine({ item, view, now, open, inline = false }: { item: AttentionIt
   const reasonFirst = item.kind === 'cron-recovered' || item.kind === 'cron-failed' || item.kind === 'session-failed' || item.kind === 'task-failed';
   const parts = reasonFirst ? [view.reason] : [ageWords, kindWord(item)];
   return (
-    <span className={cn(inline ? 'min-w-0 max-w-[45%] shrink truncate' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
+    <span className={cn(inline ? 'min-w-0 max-w-[70%] shrink truncate' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
       {view.ownerName && (
         <>
           <span className={cn('font-display font-semibold', view.hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(view.hue)}>
@@ -378,7 +378,11 @@ export const AttentionRow = memo(function AttentionRow({
           <span className="flex min-w-0 items-baseline gap-1.5">
             <span
               data-testid="attention-row-text"
-              className={cn('min-w-0 text-[0.867rem] leading-[1.35] text-foreground', !open && 'truncate')}
+              // The sentence gives way before the meta beside it: who, how long, what kind and its
+              // pull request are what a row is told apart by, and the sentence is whole once it opens.
+              // The factor is this large so the meta's share of the squeeze rounds to nothing: even
+              // a fraction of a pixel would put an ellipsis over its last characters.
+              className={cn('min-w-0 shrink-[100000] text-[0.867rem] leading-[1.35] text-foreground', !open && 'truncate')}
             >
               {line}
             </span>

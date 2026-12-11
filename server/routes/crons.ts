@@ -20,12 +20,13 @@
  * is enqueued unless waitTimeoutMs is passed, which Nerve never does.
  */
 
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { config } from '../lib/config.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 
 const scheduleSchema = z.union([
@@ -104,6 +105,17 @@ const CRON_LIST_MAX_PAGES = 50;
  * through cron.run and land in the gateway's own run history.
  */
 const MANUAL_CRON_RUNS_DIR = join(config.home, '.openclaw', 'cron', 'nerve-manual-runs');
+
+/**
+ * A failed cron call: "not available on this gateway" when it does not take the method (200 for the
+ * list and run history the page reads, 501 for a change the operator asked for), else the gateway's error.
+ */
+function cronFailure(c: Context, action: string, err: unknown) {
+  const missing = unsupportedRequirement(err);
+  if (missing) return action === 'list' || action === 'runs' ? gatewayUnsupportedRead(c, missing) : gatewayUnsupportedAction(c, missing);
+  console.error(`[crons] ${action} error:`, (err as Error).message);
+  return c.json({ ok: false, error: (err as Error).message }, 502);
+}
 
 function getCronJobsFromResult(result: unknown): Record<string, unknown>[] {
   const r = result as { jobs?: unknown; details?: { jobs?: unknown } };
@@ -217,13 +229,17 @@ function replaceCronJobsInResult(result: unknown, jobs: Record<string, unknown>[
   return result;
 }
 
-async function getGatewayCronRunEntries(jobId: string): Promise<Record<string, unknown>[]> {
+/** The gateway's run history, and what is missing when the gateway does not offer it. */
+async function getGatewayCronRunEntries(jobId: string): Promise<{ entries: Record<string, unknown>[]; missing: string | null }> {
   try {
     const gatewayResult = await gatewayRpcCall('cron.runs', { id: jobId, limit: 10 });
-    return getCronRunEntriesFromResult(gatewayResult);
+    return { entries: getCronRunEntriesFromResult(gatewayResult), missing: null };
   } catch (err) {
-    console.warn('[crons] gateway runs unavailable, falling back to manual history only:', (err as Error).message);
-    return [];
+    const missing = unsupportedRequirement(err);
+    if (!missing) {
+      console.warn('[crons] gateway runs unavailable, falling back to manual history only:', (err as Error).message);
+    }
+    return { entries: [], missing };
   }
 }
 
@@ -263,8 +279,7 @@ app.get('/api/crons', rateLimitGeneral, async (c) => {
     const mergedJobs = jobs.length > 0 ? await mergeManualRunStateIntoJobs(jobs) : jobs;
     return c.json({ ok: true, result: replaceCronJobsInResult(result, mergedJobs) });
   } catch (err) {
-    console.error('[crons] list error:', (err as Error).message);
-    return c.json({ ok: false, error: (err as Error).message }, 502);
+    return cronFailure(c, 'list', err);
   }
 });
 
@@ -285,8 +300,7 @@ app.post('/api/crons', rateLimitGeneral, async (c) => {
     const result = await gatewayRpcCall('cron.add', normalizedJob);
     return c.json({ ok: true, result });
   } catch (err) {
-    console.error('[crons] add error:', (err as Error).message);
-    return c.json({ ok: false, error: (err as Error).message }, 502);
+    return cronFailure(c, 'add', err);
   }
 });
 
@@ -308,8 +322,7 @@ app.patch('/api/crons/:id', rateLimitGeneral, async (c) => {
     const result = await gatewayRpcCall('cron.update', { id, patch: normalizedPatch });
     return c.json({ ok: true, result });
   } catch (err) {
-    console.error('[crons] update error:', (err as Error).message);
-    return c.json({ ok: false, error: (err as Error).message }, 502);
+    return cronFailure(c, 'update', err);
   }
 });
 
@@ -319,8 +332,7 @@ app.delete('/api/crons/:id', rateLimitGeneral, async (c) => {
     const result = await gatewayRpcCall('cron.remove', { id });
     return c.json({ ok: true, result });
   } catch (err) {
-    console.error('[crons] remove error:', (err as Error).message);
-    return c.json({ ok: false, error: (err as Error).message }, 502);
+    return cronFailure(c, 'remove', err);
   }
 });
 
@@ -332,8 +344,7 @@ app.post('/api/crons/:id/toggle', rateLimitGeneral, async (c) => {
     const result = await gatewayRpcCall('cron.update', { id, patch: { enabled: body.enabled } });
     return c.json({ ok: true, result });
   } catch (err) {
-    console.error('[crons] toggle error:', (err as Error).message);
-    return c.json({ ok: false, error: (err as Error).message }, 502);
+    return cronFailure(c, 'toggle', err);
   }
 });
 
@@ -353,31 +364,29 @@ app.post('/api/crons/:id/run', rateLimitGeneral, async (c) => {
     }
     return c.json({ ok: true, result });
   } catch (err) {
-    console.error('[crons] run error:', (err as Error).message);
-    return c.json({ ok: false, error: (err as Error).message }, 502);
+    return cronFailure(c, 'run', err);
   }
 });
 
 app.get('/api/crons/:id/runs', rateLimitGeneral, async (c) => {
   const id = c.req.param('id');
   try {
-    const gatewayEntries = await getGatewayCronRunEntries(id);
+    const { entries: gatewayEntries, missing } = await getGatewayCronRunEntries(id);
     const manualEntries = await readManualCronRunEntries(id);
     const entries = sortCronRunEntries([...gatewayEntries, ...manualEntries]).slice(0, 10);
-    return c.json({
-      ok: true,
-      result: {
-        entries,
-        total: entries.length,
-        offset: 0,
-        limit: 10,
-        hasMore: false,
-        nextOffset: null,
-      },
-    });
+    const result = {
+      entries,
+      total: entries.length,
+      offset: 0,
+      limit: 10,
+      hasMore: false,
+      nextOffset: null,
+    };
+    // No cron.runs on this gateway and no older manual runs to show: say so rather than "no runs"
+    if (missing && entries.length === 0) return gatewayUnsupportedRead(c, missing, { result });
+    return c.json({ ok: true, result });
   } catch (err) {
-    console.error('[crons] runs error:', (err as Error).message);
-    return c.json({ ok: false, error: (err as Error).message }, 502);
+    return cronFailure(c, 'runs', err);
   }
 });
 

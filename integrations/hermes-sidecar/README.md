@@ -102,7 +102,7 @@ platform_toolsets:
   api_server: [hermes-api-server, clarify]
 ```
 
-Hermes picks the change up at its next run; restart the sidecar, which decides at startup whether questions are on (`HERMES_SIDECAR_QUESTIONS=auto` reads Hermes' toolsets; `on` or `off` decide without asking). If you changed Hermes' `agent.clarify_timeout` (90 s by default), set `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` to the same value. Details: [questions](docs/hs-05.md).
+Hermes picks the change up at its next run; restart the sidecar, which decides at startup whether questions are on (`HERMES_SIDECAR_QUESTIONS=auto` reads Hermes' toolsets; `on` or `off` decide without asking). If you changed Hermes' `agent.clarify_timeout` (90 s by default), set `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` to the same value. Details: [questions](docs/questions.md).
 
 ### Desk summaries and the day brief (one-shot runs)
 
@@ -112,7 +112,7 @@ Nerve's Desk asks the gateway for short summaries of threads and for a day brief
 export HERMES_SIDECAR_ALLOW_ONESHOT_RUNS=1
 ```
 
-With it on, the sidecar tells the model to use no tools, stops a run at the first sign of a tool, and fails a summary whose run used one. That cannot undo what the first batch of tool calls did before the stop, and text in a summarised thread (from a web page or a file, say) could ask for tools. Before you turn it on, narrow `platform_toolsets.api_server` in Hermes to what your chats need and use a sandboxed terminal backend; `approvals.mode: manual` does not cover most other tools (web, memory, skills, cron, session search). At startup the sidecar warns about each toolset these runs can reach. `HERMES_SIDECAR_ONESHOT_TIMEOUT_MS` and `HERMES_SIDECAR_ONESHOT_CONCURRENCY` tune them. Details, and why it is off: [roster, models and status](docs/hs-02.md#why-agent-is-off-by-default).
+With it on, the sidecar tells the model to use no tools, stops a run at the first sign of a tool, and fails a summary whose run used one. That cannot undo what the first batch of tool calls did before the stop, and text in a summarised thread (from a web page or a file, say) could ask for tools. Before you turn it on, narrow `platform_toolsets.api_server` in Hermes to what your chats need and use a sandboxed terminal backend; `approvals.mode: manual` does not cover most other tools (web, memory, skills, cron, session search). At startup the sidecar warns about each toolset these runs can reach. `HERMES_SIDECAR_ONESHOT_TIMEOUT_MS` and `HERMES_SIDECAR_ONESHOT_CONCURRENCY` tune them. Details, and why it is off: [roster, models and status](docs/models-and-status.md#why-agent-is-off-by-default).
 
 ### Device allow-list
 
@@ -122,7 +122,7 @@ Nerve's server signs every connect with its ed25519 device identity, and the sid
 export HERMES_SIDECAR_ALLOWED_DEVICES=<64 hex characters>
 ```
 
-The id is `deviceId` in `device-identity.json` in Nerve's data directory (`~/.nerve` unless `NERVE_DATA_DIR` says otherwise), and the sidecar logs it (`client device verified`). Several ids are comma-separated. With the list set, the token alone no longer opens the WebSocket; keep Nerve's and the sidecar's clocks within 2 minutes of each other. `POST /tools/invoke` still takes the token alone, because Nerve's server calls it with nothing else. Details: [security](docs/hs-10.md).
+The id is `deviceId` in `device-identity.json` in Nerve's data directory (`~/.nerve` unless `NERVE_DATA_DIR` says otherwise), and the sidecar logs it (`client device verified`). Several ids are comma-separated. With the list set, the token alone no longer opens the WebSocket; keep Nerve's and the sidecar's clocks within 2 minutes of each other. `POST /tools/invoke` still takes the token alone, because Nerve's server calls it with nothing else. Details: [security](docs/security.md).
 
 ### Nerve on another host
 
@@ -138,7 +138,7 @@ The sidecar has no TLS: put it on a private network (a VPN, a tailnet) or behind
 
 ### Allow always
 
-Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking about commands of that kind in that Hermes session until Hermes restarts. `HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS=always` makes it Hermes' permanent allow-list instead (`command_allowlist` in its `config.yaml`, for every session and client until you remove the entry), and `off` stops offering it. Details: [approvals](docs/hs-04.md).
+Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking about commands of that kind in that Hermes session until Hermes restarts. `HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS=always` makes it Hermes' permanent allow-list instead (`command_allowlist` in its `config.yaml`, for every session and client until you remove the entry), and `off` stops offering it. Details: [approvals](docs/approvals.md).
 
 ## What it does
 
@@ -148,17 +148,17 @@ Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking ab
 |---|---|---|---|
 | Chat: send, stream, stop, history | `chat.send`, `chat.history`, `chat.abort`, `chat.message.get`; events `chat`, `agent` | `POST /v1/runs` with `Idempotency-Key`, `GET /v1/runs/{id}/events`, `POST /v1/runs/{id}/stop`, `GET /api/sessions/{id}/messages` | [Sessions](#sessions), [Turns](#turns), [History](#history) |
 | The agent | `agents.list` | (the one agent this sidecar fronts, named by `HERMES_SIDECAR_AGENT_NAME`) | |
-| Sessions: list, new chat, rename, pin, archive, delete, reset, subagents and Kanban runs | `sessions.list`, `sessions.create`, `sessions.patch`, `sessions.delete`, `sessions.reset`, `sessions.get`, `sessions.send`; event `sessions.changed` | `/api/sessions` | [sessions lifecycle](docs/hs-01.md) |
-| Model picker and effort, per session | `models.list`, `status`, `sessions.patch` (`model`, `thinkingLevel`) | `GET /api/model/options`; the model goes in each run body | [sessions lifecycle](docs/hs-01.md), [roster, models and status](docs/hs-02.md) |
+| Sessions: list, new chat, rename, pin, archive, delete, reset, subagents and Kanban runs | `sessions.list`, `sessions.create`, `sessions.patch`, `sessions.delete`, `sessions.reset`, `sessions.get`, `sessions.send`; event `sessions.changed` | `/api/sessions` | [sessions lifecycle](docs/sessions.md) |
+| Model picker and effort, per session | `models.list`, `status`, `sessions.patch` (`model`, `thinkingLevel`) | `GET /api/model/options`; the model goes in each run body | [sessions lifecycle](docs/sessions.md), [roster, models and status](docs/models-and-status.md) |
 | Desk summaries and day brief (opt-in) | `agent` | one-shot `POST /v1/runs` in a throwaway session | [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) |
-| Crons tab | `cron.list`, `cron.runs`, `cron.add`, `cron.update`, `cron.remove`, `cron.run` | Hermes' own scheduler, `/api/jobs` | [crons](docs/hs-03.md) |
-| Attention queue: command approvals | `exec.approval.list`, `exec.approval.resolve`; events `exec.approval.requested`, `exec.approval.resolved` | `approval.request` on the run's stream, `POST /v1/runs/{id}/approval` | [approvals](docs/hs-04.md) |
-| Question forms (opt-in in Hermes) | `question.list`, `question.resolve`; events `question.requested`, `question.resolved` | `clarify.request` on the run's stream, `POST /v1/runs/{id}/clarify` | [questions](docs/hs-05.md) |
-| Usage panel and the Desk's activity | `sessions.usage`, `sessions.usage.logs`, `usage.status` | token and cost columns of `GET /api/sessions`, message pages | [usage](docs/hs-06.md) |
-| Turns from Hermes' CLI, apps and crons in an open tab | `sessions.messages.subscribe`, `sessions.messages.unsubscribe`; event `session.message` | polling the session's newest rows and the session list | [session events](docs/hs-07.md) |
-| Nerve's server: Kanban results, session info | `POST /tools/invoke` with `sessions_history`, `subagents`, `sessions_list`, `session_status` | the same methods, inside the sidecar | [tools](docs/hs-08.md) |
-| Health and compatibility | `GET /health` (with `checks`) | Hermes' `/health`, and route probes when the version is in doubt | [conformance](docs/hs-09.md) |
-| Access control | token, device signatures and allow-list, peers, origins, rate limits, lockout | | [security](docs/hs-10.md) |
+| Crons tab | `cron.list`, `cron.runs`, `cron.add`, `cron.update`, `cron.remove`, `cron.run` | Hermes' own scheduler, `/api/jobs` | [crons](docs/crons.md) |
+| Attention queue: command approvals | `exec.approval.list`, `exec.approval.resolve`; events `exec.approval.requested`, `exec.approval.resolved` | `approval.request` on the run's stream, `POST /v1/runs/{id}/approval` | [approvals](docs/approvals.md) |
+| Question forms (opt-in in Hermes) | `question.list`, `question.resolve`; events `question.requested`, `question.resolved` | `clarify.request` on the run's stream, `POST /v1/runs/{id}/clarify` | [questions](docs/questions.md) |
+| Usage panel and the Desk's activity | `sessions.usage`, `sessions.usage.logs`, `usage.status` | token and cost columns of `GET /api/sessions`, message pages | [usage](docs/usage.md) |
+| Turns from Hermes' CLI, apps and crons in an open tab | `sessions.messages.subscribe`, `sessions.messages.unsubscribe`; event `session.message` | polling the session's newest rows and the session list | [session events](docs/session-events.md) |
+| Nerve's server: Kanban results, session info | `POST /tools/invoke` with `sessions_history`, `subagents`, `sessions_list`, `session_status` | the same methods, inside the sidecar | [tools](docs/tools.md) |
+| Health and compatibility | `GET /health` (with `checks`) | Hermes' `/health`, and route probes when the version is in doubt | [conformance](docs/conformance.md) |
+| Access control | token, device signatures and allow-list, peers, origins, rate limits, lockout | | [security](docs/security.md) |
 
 It also sends `tick` and `shutdown`. `GET /health` answers 200 while Hermes answers, otherwise 503; also 503, with `status` `starting` or `stopping`, while the sidecar starts or stops, when it refuses WebSocket upgrades too. A frame before `connect` is at most 64 KiB (the socket closes with 1009); an event larger than a quarter of a client's buffer (at most 4 MiB) is not sent to it, and the gap it leaves in `seq` makes Nerve read history again; a run's `chat`, `agent` and `sessions.changed` frames go only to connections with the scope to read a chat.
 
@@ -323,16 +323,16 @@ scripts/extract-protocol-subset.mjs  extract-card-schemas.mjs
 
 A method group is advertised only when its module exports handlers (and it is enabled). [docs/extending.md](docs/extending.md) is the contributor guide: the seams a group builds on (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each group's own schema file), and which files each group owns. Each group writes up what it adds, its settings and its limits in its own file:
 
-- [Sessions lifecycle](docs/hs-01.md): new chats, rename, delete, reset, models and effort, subagents and Kanban runs
-- [Roster, models and status](docs/hs-02.md): the model catalog, status, the agent's name, Desk summaries
-- [Crons](docs/hs-03.md)
-- [Approvals](docs/hs-04.md)
-- [Questions](docs/hs-05.md)
-- [Usage](docs/hs-06.md)
-- [Session events](docs/hs-07.md): turns made outside the sidecar
-- [Tools facade](docs/hs-08.md): `POST /tools/invoke`
-- [Conformance and drift guard](docs/hs-09.md): startup checks, `/health` checks, and what to do when a guard fires
-- [Security hardening](docs/hs-10.md): the threat model, devices, peers, origins and limits
+- [Sessions lifecycle](docs/sessions.md): new chats, rename, delete, reset, models and effort, subagents and Kanban runs
+- [Roster, models and status](docs/models-and-status.md): the model catalog, status, the agent's name, Desk summaries
+- [Crons](docs/crons.md)
+- [Approvals](docs/approvals.md)
+- [Questions](docs/questions.md)
+- [Usage](docs/usage.md)
+- [Session events](docs/session-events.md): turns made outside the sidecar
+- [Tools facade](docs/tools.md): `POST /tools/invoke`
+- [Conformance and drift guard](docs/conformance.md): startup checks, `/health` checks, and what to do when a guard fires
+- [Security hardening](docs/security.md): the threat model, devices, peers, origins and limits
 
 ## Tests
 

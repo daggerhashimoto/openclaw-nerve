@@ -97,7 +97,7 @@ describe('channelName', () => {
     expect(channelName('telegram')).toBe('Telegram');
     expect(channelName('whatsapp')).toBe('WhatsApp');
     expect(channelName('imessage')).toBe('iMessage');
-    expect(channelName('cli')).toBe('cli');
+    expect(channelName('cli')).toBe('CLI');
     expect(channelName('webchat')).toBe('webchat');
     expect(channelName('constructor')).toBe('constructor');
   });

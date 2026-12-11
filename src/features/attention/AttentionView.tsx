@@ -3,21 +3,22 @@
  * execution on the right.
  *
  * On desktop:
- * - Header: urgency-ordered mono counts ("1 failing · 4 waiting on you · 8 working slots · 2 later"),
+ * - Header: urgency-ordered mono counts ("1 failing · 4 waiting on you · 8 working · 2 later"),
  *   a collapsible two-sentence Day Brief (or the composed "Since HH:MM" catch-up line when back
  *   from >= 30 minutes away), Refresh, and `?` keyboard shortcuts.
  * - Left column:
  *   1. Needs you: unified triage queue: pending `ask_user` prompts (AttentionQuestionCard),
  *      exec approvals, unseen failures, reviews, proposals, and chat questions, with inline
  *      Later snoozing, folded same-kind batches, and 6-second Undo receipts. Exactly one warm
- *      Cantaloupe button appears on the #1 item; when Needs you is clear, Send in the Ask dock
+ *      Cantaloupe button appears on the #1 item; when Needs you is clear, Send in the Ask box
  *      takes the warm fill back (The One Warm Control Rule).
  *   2. Completed today: unified trail of finished tasks, merged PRs, recovered/healthy crons,
  *      earlier chats with model-written gists, and pre-04:00 finishes since the last look,
  *      filterable by All | Tasks & PRs | Chats.
- *   3. Multi-agent AskBox docked sticky at the bottom of the column.
+ *   3. Multi-agent AskBox docked sticky at the bottom of the column; when nothing waits or
+ *      fails, it stands instead in the Needs you card with Give X work, as on phones.
  * - Right column:
- *   Working slots (SlotRack): every concurrent task run, spawned subagent, cron run, and active
+ *   Working (SlotRack): every concurrent task run, spawned subagent, cron run, and active
  *   chat slot grouped by agent family with live MorphPane shapes, tool MetaSwap, context %,
  *   automatic 2-up shard grid at 4+ slots, inline task Stop, and a single quiet idle-agent bar.
  *
@@ -25,8 +26,8 @@
  * - The date and the counts, then the lead item on the warm card (an `ask_user` prompt, the lead
  *   decision, or when nothing else waits, the lead unseen failure on StartHerePlate with its
  *   evidence behind Details).
- * - Also waiting (or Failing): remaining items as tinted cards with one button each, swipeable.
- * - Working slots (PhoneMotion), Idle with Give work, then Done today and the rest of Today.
+ * - Also needs you (or Failing): remaining items as tinted cards with one button each, swipeable.
+ * - Working (PhoneMotion), Idle with Give work, then Done today and the rest of Today.
  * - The AskBox docked at the bottom; it reads "Reply to X" when X's question is waiting, since
  *   what is typed goes into that answer. When nothing waits or fails, the top card holds it instead.
  */
@@ -61,6 +62,7 @@ import { AttentionRow } from './AttentionRow';
 import { useAttentionJump, useAttentionSegment, type AttentionSegment } from './attentionSegment';
 import { readLastLook, writeLastLook } from './attentionStorage';
 import { publishBoardFleet } from './boardFleet';
+import { noteJudgedAsks } from './carriedAsks';
 import {
   failingItems,
   formatClock,
@@ -620,6 +622,11 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   });
   const chatSummariesError = effectiveSources.sessions.state === 'live'
     && trackedChatKeys.some((key) => summaries[key]?.status === 'error');
+  // The chat questions read here are carried for the top bar's count while another view is open,
+  // where no chat is judged (see carriedAsks).
+  useEffect(() => {
+    if (active) noteJudgedAsks(summaries, sessions);
+  }, [active, summaries, sessions]);
 
   const itemSendsId = useSyncExternalStore(replyStore.subscribe, () =>
     JSON.stringify(
@@ -978,6 +985,13 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   // dock. While it holds text its recipient holds too: typing pins the agent it was written for, so
   // a lead question that changes or ends cannot hand a half-typed message to another agent.
   const [askDraft, setAskDraftText] = useState('');
+  // What the box holds now, for a send answered after the box has moved: the box that sent it is
+  // gone by then and must not clear text typed into the one that took its place.
+  const askDraftRef = useRef(askDraft);
+  useLayoutEffect(() => {
+    askDraftRef.current = askDraft;
+  }, [askDraft]);
+  const readAskDraft = useCallback(() => askDraftRef.current, []);
   const pinnedByDraft = useRef(false);
   const pickAskTarget = useCallback((sessionKey: string) => {
     pinnedByDraft.current = false;
@@ -1896,6 +1910,121 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     );
   });
 
+  // The quiet state, the same on both layouts: nothing waits, fails or sits in its Undo window,
+  // and every source answered. The card then says so, names who works and who is idle, and holds
+  // the Ask box where new work starts; agents at work do not end it.
+  const pendingQuestionCount = activeQuestions.filter(
+    (prompt) => Boolean(deferred.pendingOf(questionNavKey(prompt.id))),
+  ).length;
+  const hasPendingReceipts =
+    plateReceipts.length > 0 ||
+    pendingQuestionCount > 0 ||
+    failingRows.some((item) => Boolean(pendingOf(item))) ||
+    rowItems.some((item) => Boolean(pendingOf(item)));
+  const decisionsLive = actionableQuestions.length + decideLive.length;
+  const quietClear = !plate && !hasPendingReceipts && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
+  const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
+  const free = slotsBoard.idle;
+
+  const names = (agents: ReadonlyArray<{ agentId: string; name: string }>) =>
+    agents.flatMap((agent, index) => [
+      ...(index === 0 ? [] : [index === agents.length - 1 ? ' and ' : ', ']),
+      <span
+        key={agent.agentId}
+        className="font-display font-semibold name-hued"
+        style={nameHueStyle(hueFor(agent.agentId))}
+      >
+        {agent.name}
+      </span>,
+    ]);
+  const fleetSentence = (working.length > 0 || free.length > 0) && (
+    <p className="m-0 text-[1rem] leading-[1.4] text-foreground [text-wrap:pretty]">
+      {working.length > 0 && (
+        <>
+          {names(working)}
+          {working.length > 1 ? ' are ' : ' is '}
+          <span className="text-live-text">working</span>
+          {'. '}
+        </>
+      )}
+      {free.length > 0 && (
+        <>
+          {names(free)}
+          {free.length > 1 ? ' are idle.' : ' is idle.'}
+        </>
+      )}
+    </p>
+  );
+
+  // The quiet card's content, shared by the phone's card and the desktop's Needs you section:
+  // nothing needs you, who is doing what, what next, then the Ask box and Give X work.
+  const clearCardBody = (phone: boolean) => {
+    const Heading = phone ? 'h2' : 'h3';
+    return (
+      <>
+        <Heading
+          id="attention-clear-title"
+          className={cn(
+            'm-0 font-semibold leading-tight text-foreground [text-wrap:balance]',
+            phone ? 'text-[1.2rem]' : 'text-[1.067rem]',
+          )}
+        >
+          Nothing needs you right now.
+        </Heading>
+        {phone ? fleetSentence : fleetSentence && <div className="max-w-[62ch]">{fleetSentence}</div>}
+        <p className="m-0 mt-2 text-[1rem] text-foreground">What should happen next?</p>
+        <AskBox
+          config={replies}
+          target={askTarget}
+          targets={askTargets}
+          onSelectTarget={pickAskTarget}
+          onRouteQuestion={routeAsk}
+          draft={askDraft}
+          onDraftChange={setAskDraft}
+          readDraft={readAskDraft}
+          loading={sessionsLoading && connected}
+          compact={phone}
+          onOpen={onOpen}
+          warm
+          replying={askReplying}
+        />
+        {free.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {free.map((agent) => (
+              <button
+                key={agent.agentId}
+                type="button"
+                onClick={() => steerAgent(agent.agentId)}
+                className={cn(OUTLINE_BUTTON, phone ? 'min-h-[44px]' : 'min-h-[var(--row-unit)]', 'gap-1 font-normal')}
+              >
+                {'Give '}
+                <span className="font-display font-semibold name-hued" style={nameHueStyle(hueFor(agent.agentId))}>
+                  {agent.name}
+                </span>
+                {' work'}
+              </button>
+            ))}
+          </div>
+        )}
+      </>
+    );
+  };
+
+  // The Ask box moves between the quiet card and the dock as the board quiets or fills. Typing
+  // carries over (the draft lives here); on desktop so does focus, or keys meant for the box would
+  // reach the board's shortcuts once it has moved.
+  const askFocused = typeof document !== 'undefined' && Boolean(document.activeElement?.hasAttribute('data-ask-input'));
+  const askPlaceRef = useRef(quietClear);
+  useLayoutEffect(() => {
+    if (askPlaceRef.current === quietClear) return;
+    askPlaceRef.current = quietClear;
+    if (!desk || !askFocused) return;
+    const box = rootRef.current?.querySelector<HTMLTextAreaElement>('[data-ask-input]');
+    if (!box || box === document.activeElement) return;
+    box.focus({ preventScroll: true });
+    box.setSelectionRange(box.value.length, box.value.length);
+  }, [quietClear, askFocused, desk]);
+
   const needsYouHeaderAside = (
     <span className="flex shrink-0 items-center gap-2.5">
       {failingLive.length > 1 && (
@@ -1925,6 +2054,26 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     </section>
   );
 
+  // On desktop the quiet card stands where the small box stood, holding what that box held under
+  // its own content: seen failures, answered rows, and the Later fold.
+  const hasClearFoot = seenFailing.length > 0 || answeredRows.length > 0 || allParkedItems.length > 0;
+  const deskClearCard = (
+    <section
+      aria-labelledby="attention-clear-title"
+      data-testid="attention-clear"
+      className="plate flex min-w-0 flex-col gap-2.5 px-4 pb-4 pt-3.5"
+    >
+      {clearCardBody(false)}
+      {hasClearFoot && (
+        <div className="mt-1 flex flex-col gap-1.5 border-t border-border/70 pt-2.5">
+          <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
+          {answeredRows.length > 0 && renderRows(answeredRows, undefined, { nav: true })}
+          {laterGroup}
+        </div>
+      )}
+    </section>
+  );
+
   const renderFailingRows = () =>
     failingRows.length > 0 &&
     renderRows(failingRows, blocked, {
@@ -1945,7 +2094,9 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       aside={desk ? needsYouHeaderAside : undefined}
     >
       {notes('needs-you')}
-      {allClear ? (
+      {desk && quietClear ? (
+        deskClearCard
+      ) : allClear ? (
         allClearBlock
       ) : (
         <>
@@ -2068,7 +2219,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     waiting: actionableQuestions.length + decideLive.length,
     working: slotsBoard.slotCount,
   };
-  const workingWord = counts.working === 1 ? 'working slot' : 'working slots';
+  const workingWord = 'working';
   const headlineAllClear =
     boardAllClear ||
     (sourcesAllLive(boardSources) && counts.failing === 0 && counts.waiting === 0 && counts.working === 0);
@@ -2359,6 +2510,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           onRouteQuestion={routeAsk}
           draft={askDraft}
           onDraftChange={setAskDraft}
+          readDraft={readAskDraft}
           loading={sessionsLoading && connected}
           compact={compact}
           onOpen={onOpen}
@@ -2498,7 +2650,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             </div>
             {slotsRackEl}
           </div>
-          {askDock(needsYouClear)}
+          {!quietClear && askDock(needsYouClear)}
         </div>
       </>
     );
@@ -2543,58 +2695,17 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         ? isFailurePlate
           ? failingRows.length > 0
             ? 'Failing'
-            : 'Also waiting'
-          : 'Also waiting'
+            : 'Also needs you'
+          : 'Also needs you'
         : failingRows.length > 0
           ? 'Failing'
           : 'Waiting';
-    const pendingQuestionCount = activeQuestions.filter(
-      (prompt) => Boolean(deferred.pendingOf(questionNavKey(prompt.id))),
-    ).length;
-    const hasPendingReceipts =
-      plateReceipts.length > 0 ||
-      pendingQuestionCount > 0 ||
-      failingRows.some((item) => Boolean(pendingOf(item))) ||
-      rowItems.some((item) => Boolean(pendingOf(item)));
     const onlyPendingOthers =
       hasPendingReceipts &&
       otherQuestions.length === pendingQuestionCount &&
       failingRows.every((item) => Boolean(pendingOf(item))) &&
       rowItems.every((item) => Boolean(pendingOf(item)));
-    const decisionsLive = actionableQuestions.length + decideLive.length;
-    const clear = !leadEl && !hasPendingReceipts && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
-    const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
-    const free = slotsBoard.idle;
-
-    const names = (agents: ReadonlyArray<{ agentId: string; name: string }>) =>
-      agents.flatMap((agent, index) => [
-        ...(index === 0 ? [] : [index === agents.length - 1 ? ' and ' : ', ']),
-        <span
-          key={agent.agentId}
-          className="font-display font-semibold name-hued"
-          style={nameHueStyle(hueFor(agent.agentId))}
-        >
-          {agent.name}
-        </span>,
-      ]);
-    const fleetSentence = (working.length > 0 || free.length > 0) && (
-      <p className="m-0 text-[1rem] leading-[1.4] text-foreground [text-wrap:pretty]">
-        {working.length > 0 && (
-          <>
-            {names(working)}
-            {working.length > 1 ? ' are ' : ' is '}
-            <span className="text-live-text">working</span>
-            {'. '}
-          </>
-        )}
-        {free.length > 0 && (
-          <>
-            {names(free)}
-            {free.length > 1 ? ' are idle.' : ' is idle.'}
-          </>
-        )}
-      </p>
-    );
+    const clear = !leadEl && quietClear;
 
     const clearCard = clear && (
       <section
@@ -2602,46 +2713,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         data-testid="attention-clear"
         className="attention-card mx-4 flex min-w-0 flex-col gap-2.5 px-3.5 pb-3.5 pt-4"
       >
-        <h2
-          id="attention-clear-title"
-          className="m-0 text-[1.2rem] font-semibold leading-tight text-foreground [text-wrap:balance]"
-        >
-          Nothing needs you right now.
-        </h2>
-        {fleetSentence}
-        <p className="m-0 mt-2 text-[1rem] text-foreground">What should happen next?</p>
-        <AskBox
-          config={replies}
-          target={askTarget}
-          targets={askTargets}
-          onSelectTarget={pickAskTarget}
-          onRouteQuestion={routeAsk}
-          draft={askDraft}
-          onDraftChange={setAskDraft}
-          loading={sessionsLoading && connected}
-          compact
-          onOpen={onOpen}
-          warm
-          replying={askReplying}
-        />
-        {free.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {free.map((agent) => (
-              <button
-                key={agent.agentId}
-                type="button"
-                onClick={() => steerAgent(agent.agentId)}
-                className={cn(OUTLINE_BUTTON, 'min-h-[44px] gap-1 font-normal')}
-              >
-                {'Give '}
-                <span className="font-display font-semibold name-hued" style={nameHueStyle(hueFor(agent.agentId))}>
-                  {agent.name}
-                </span>
-                {' work'}
-              </button>
-            ))}
-          </div>
-        )}
+        {clearCardBody(true)}
       </section>
     );
 

@@ -11,6 +11,7 @@ import {
   kindWord,
   NOT_CONNECTED,
   reasonFor,
+  reasonNamesKind,
 } from './briefCopy';
 import type {
   AttentionBrief,
@@ -226,6 +227,14 @@ describe('reasonFor', () => {
       .toBe('Run failed 1h ago');
   });
 
+  it('a failure says its kind once: the reason starts with it, so no kind word goes before it', () => {
+    expect(reasonNamesKind(item({ kind: 'cron-failed' }))).toBe(true);
+    expect(reasonNamesKind(item({ kind: 'task-failed' }))).toBe(true);
+    expect(reasonNamesKind(item({ kind: 'session-failed' }))).toBe(true);
+    expect(reasonNamesKind(item({ kind: 'review' }))).toBe(false);
+    expect(reasonFor(item({ kind: 'task-failed', updatedAt: NOW - HOUR }), NOW)).toBe('Run failed 1h ago');
+  });
+
   it('gone quiet counts from the last activity', () => {
     const quiet = item({
       kind: 'gone-quiet',
@@ -238,16 +247,16 @@ describe('reasonFor', () => {
 
   it('cron: the age of the failure and the next run, dated when it is not today', () => {
     const tomorrow = failingCron('Nightly backup', at(7, 57, 1));
-    expect(reasonFor(tomorrow, NOW)).toBe('Failed 6h ago · fails again Sat 07:57');
+    expect(reasonFor(tomorrow, NOW)).toBe('Cron failed 6h ago · next run Sat 07:57');
 
     const later = failingCron('Nightly backup', at(23, 30));
-    expect(reasonFor(later, NOW)).toBe('Failed 6h ago · fails again at 23:30');
+    expect(reasonFor(later, NOW)).toBe('Cron failed 6h ago · next run 23:30');
 
     const unscheduled = failingCron('Nightly backup');
-    expect(reasonFor(unscheduled, NOW)).toBe('Failed 6h ago');
+    expect(reasonFor(unscheduled, NOW)).toBe('Cron failed 6h ago');
 
     const overdue = failingCron('Nightly backup', NOW - HOUR);
-    expect(reasonFor(overdue, NOW)).toBe('Failed 6h ago');
+    expect(reasonFor(overdue, NOW)).toBe('Cron failed 6h ago');
   });
 
   it('running and finished items', () => {

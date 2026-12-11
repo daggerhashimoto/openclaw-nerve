@@ -9,7 +9,7 @@ import type { OpenTarget, SourceStatus } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
 import { AttentionView } from './AttentionView';
 import { UNDO_WINDOW_MS } from './deferredActions';
-import { useBoardFleet } from './boardFleet';
+import { publishBackgroundFleet, resetBoardFleet, useBoardFleet } from './boardFleet';
 import { fleetWords, type FleetCounts } from '@/lib/paneState';
 import { startOfWorkingDay } from './today/buildDay';
 
@@ -284,21 +284,21 @@ describe('AttentionView', () => {
     });
     renderView();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 waiting on you · 1 working slot');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 waiting on you · 1 working');
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
     expect(headings.map((heading) => heading?.replace(/\d+$/, ''))).toEqual([
       'Needs you',
       'Done today',
-      'Earlier today',
+      'Chats today',
       'Since you looked',
-      'Working slots',
+      'Working',
     ]);
     // No phone segment tabs and no bare clock on desktop: Refresh and shortcuts share the heading row.
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     expect(screen.queryByTitle(`Checked ${formatClock(NOW)}`)).toBeNull();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
     // Working slots shows the active slot and collapses idle agents into one quiet footer.
-    const slots = screen.getByRole('region', { name: 'Working slots' });
+    const slots = screen.getByRole('region', { name: 'Working' });
     expect(within(slots).getAllByTestId('working-slot')).toHaveLength(1);
     expect(within(slots).getByTestId('slot-idle-roster')).toHaveTextContent('2 idle:');
     // The Ask box docks after the board.
@@ -457,7 +457,7 @@ describe('AttentionView', () => {
     expect(kim.textContent).not.toContain('Shaun');
     expect(groups.find((group) => group.textContent?.includes('Linus'))).toHaveTextContent('Main chat');
     expect(screen.getByTestId('slot-idle-roster')).toHaveTextContent('Tuna');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 working slots');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 working');
   });
 
   it('a working slot renders its live MorphPane and names the tool it is on once', () => {
@@ -523,7 +523,7 @@ describe('AttentionView', () => {
     setSources();
     renderView();
     expect(screen.getByTestId('working-slot')).toHaveTextContent('Replying on Telegram');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working slot');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working');
   });
 
   it('a review with no assignee is named after the agent whose session ran it', () => {
@@ -731,7 +731,7 @@ describe('AttentionView', () => {
     setSources({ tasks: [task()], sources: { ...allLive(), tasks: off, proposals: off } });
     const { unmount } = renderView({ kanbanEnabled: false });
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-    expect(screen.getByText('Nothing needs you.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
     expect(screen.queryByText(/Checked .* at dd:dd/)).toBeNull();
     // A task read before Tasks was hidden does not come back as an item.
     expect(screen.queryByText('Fix the flaky retry test')).toBeNull();
@@ -745,7 +745,7 @@ describe('AttentionView', () => {
   it('empty state only when every source is live', () => {
     setSources();
     const { unmount } = renderView();
-    expect(screen.getByText('Nothing needs you.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
     expect(screen.queryByText(/Checked .* at dd:dd/)).toBeNull();
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
     unmount();
@@ -807,7 +807,7 @@ describe('AttentionView', () => {
 
     // On desktop the recovery is today's, so Done today holds it and Since you looked does not list it again.
     renderView();
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Nothing needs you' })).not.toBeNull());
+    await waitFor(() => expect(screen.queryByRole('region', { name: /^Nothing needs you/ })).not.toBeNull());
     expect(within(screen.getByRole('region', { name: 'Done today' })).getByText('Nightly backup')).toBeInTheDocument();
     // With nothing else finished, the desktop shows no empty Since you looked beside Done.
     expect(screen.queryByRole('region', { name: 'Since you looked' })).toBeNull();
@@ -862,7 +862,7 @@ describe('AttentionView', () => {
   it('disconnected never shows the all clear', () => {
     setSources();
     const { rerenderWith } = renderView();
-    expect(screen.getByText('Nothing needs you.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
 
     gatewayMock.mockReturnValue({ connectionState: 'reconnecting' });
     rerenderWith({});
@@ -886,7 +886,7 @@ describe('AttentionView', () => {
   it('after an outage, sessions are not treated as live and the brief cannot read as clear', () => {
     setSources();
     const { rerenderWith } = renderView();
-    expect(screen.getByText(hasText(/^Nothing needs you\./))).toBeInTheDocument();
+    expect(screen.getByText(hasText(/^Nothing needs you right now\./))).toBeInTheDocument();
 
     gatewayMock.mockReturnValue({ connectionState: 'disconnected' });
     rerenderWith({});
@@ -916,7 +916,7 @@ describe('AttentionView', () => {
     });
     rerenderWith({});
 
-    expect(within(screen.getByRole('region', { name: 'Working slots' })).getByText('Research worker')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Working' })).getByText('Research worker')).toBeInTheDocument();
     expect(screen.queryByText('New')).not.toBeInTheDocument();
     expect(screen.queryByText(hasText(/Not connected since/))).not.toBeInTheDocument();
 
@@ -964,7 +964,7 @@ describe('AttentionView', () => {
     expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Mark Fix the flaky retry test seen' }));
 
-    expect(screen.getByText('Nothing needs you.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
     const seenLine = screen.getByRole('button', { name: 'Seen (1)' });
     expect(seenLine).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('Fix the flaky retry test')).not.toBeInTheDocument();
@@ -1031,7 +1031,7 @@ describe('AttentionView', () => {
     rerenderWith({ active: true });
     // Asked again, not yet answered: the board is the one the operator left, not a loading state.
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-    expect(screen.getByRole('region', { name: 'Nothing needs you' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /^Nothing needs you/ })).toBeInTheDocument();
     expect(screen.queryByText(/^Loading /)).toBeNull();
 
     setSources({ sources: allLive() });
@@ -1591,7 +1591,7 @@ describe('AttentionView', () => {
       gatewayWith(rpc);
       setSources();
       renderView();
-      await waitFor(() => expect(screen.getByText('Nothing needs you.')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument());
       expect(screen.queryByText(/Approvals/)).toBeNull();
     });
 
@@ -1976,15 +1976,15 @@ describe('agent questions and evidence', () => {
     // Needs you holds the review and the question, and nothing else lists them.
     expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
     expect(screen.getAllByText('Should I post the release notes to the channel?')).toHaveLength(1);
-    // Working slots holds the active subagent under Linus, without duplicating a Working chats section.
-    const slots = screen.getByRole('region', { name: 'Working slots' });
+    // Working holds the active subagent under Linus, without duplicating a Working chats section.
+    const slots = screen.getByRole('region', { name: 'Working' });
     expect(within(slots).getByTestId('slot-agent-group')).toHaveTextContent('Linus');
     expect(within(slots).getByTestId('working-slot')).toHaveTextContent('Draft the release');
-    expect(screen.queryByRole('region', { name: 'Working' })).toBeNull();
-    // Earlier today is folded with its count, and opens in place to the other chats with their gist.
-    const earlierToggle = within(screen.getByRole('region', { name: 'Earlier today' })).getByRole('button', { expanded: false });
+    expect(screen.getAllByRole('region', { name: 'Working' })).toHaveLength(1);
+    // Chats today is folded with its count, and opens in place to the other chats with their gist.
+    const earlierToggle = within(screen.getByRole('region', { name: 'Chats today' })).getByRole('button', { expanded: false });
     fireEvent.click(earlierToggle);
-    const earlier = screen.getByRole('region', { name: 'Earlier today' });
+    const earlier = screen.getByRole('region', { name: 'Chats today' });
     const earlierRows = within(earlier).getAllByTestId('today-chat').map((row) => row.textContent ?? '');
     expect(earlierRows.some((text) => text.includes('Tuna labelled the gym near the park.'))).toBe(true);
     expect(earlierRows.some((text) => text.includes('fix-retry'))).toBe(false);
@@ -2025,7 +2025,7 @@ describe('agent questions and evidence', () => {
       renderView({ compact: true });
 
       expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working slot');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working');
       const start = screen.getByRole('region', { name: 'Start here' });
       const motion = screen.getByTestId('attention-slots');
       expect(within(motion).getByTestId('attention-slots-count')).toHaveTextContent('1');
@@ -2136,8 +2136,8 @@ describe('agent questions and evidence', () => {
     setSources();
     renderView();
     expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
-    const slots = screen.getByRole('region', { name: 'Working slots' });
-    expect(within(slots).getByText('All working slots are idle.')).toBeInTheDocument();
+    const slots = screen.getByRole('region', { name: 'Working' });
+    expect(within(slots).getByText('Nothing is running.')).toBeInTheDocument();
     expect(within(slots).getByTestId('slot-idle-roster')).toHaveTextContent('3 idle:');
     const send = screen.getByRole('button', { name: 'Send' });
     expect(send).toHaveAttribute('data-warm', 'true');
@@ -2268,7 +2268,7 @@ describe('agent questions and evidence', () => {
           expect(clear.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
           expect(screen.getByRole('heading', { level: 2, name: 'Answered' })).toBeInTheDocument();
         } else {
-          expect(screen.getByRole('region', { name: 'Nothing needs you' })).toContainElement(row);
+          expect(screen.getByRole('region', { name: /^Nothing needs you/ })).toContainElement(row);
         }
         expect(within(within(row).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
         expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
@@ -2350,7 +2350,7 @@ describe('agent questions and evidence', () => {
       expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
       // The review keeps the plate, the one warm control.
       expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 })).toHaveTextContent('Fix the flaky retry test');
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working slot');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working');
       expect(screen.getByTestId('attention-needs-you-count')).toHaveTextContent('1');
 
       // The answer asks again: the new question waits, in sight with the reply under it.
@@ -2403,7 +2403,7 @@ describe('agent questions and evidence', () => {
     }));
     setSources();
     renderView();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working slot');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working');
     expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
   });
 
@@ -2413,13 +2413,13 @@ describe('agent questions and evidence', () => {
     setSources();
     const { unmount } = renderView();
     expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName('Nothing needs you');
-    expect(screen.queryByRole('region', { name: 'Nothing needs you' })).toBeNull();
+    expect(screen.queryByRole('region', { name: /^Nothing needs you/ })).toBeNull();
     expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Loading chats.')).toBeInTheDocument();
     unmount();
 
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'error' } }));
     const second = renderView();
-    expect(screen.queryByRole('region', { name: 'Nothing needs you' })).toBeNull();
+    expect(screen.queryByRole('region', { name: /^Nothing needs you/ })).toBeNull();
     expect(screen.queryByText('Loading chats.')).toBeNull();
     expect(screen.getByText('Chats could not be read, so this may be incomplete.')).toBeInTheDocument();
     second.unmount();
@@ -2447,7 +2447,7 @@ describe('agent questions and evidence', () => {
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'pending', text: 'Shipped.', lastSpeaker: 'agent', lastAt: NOW } }));
     rerenderWith({});
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-    expect(screen.getByRole('region', { name: 'Nothing needs you' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /^Nothing needs you/ })).toBeInTheDocument();
     expect(screen.queryByText('Loading chats.')).toBeNull();
 
     // The new reply asks something: it comes in as the summary lands.
@@ -2525,7 +2525,7 @@ describe('agent questions and evidence', () => {
     expect(text.className).not.toContain('line-clamp-6');
   });
 
-  it('gives the top bar the counts its heading shows while it is on screen, and takes them back after', () => {
+  it('gives the top bar the counts its heading shows while it is on screen, and leaves them standing when it goes', () => {
     const seen: Array<FleetCounts | null> = [];
     function Probe() {
       seen.push(useBoardFleet());
@@ -2539,8 +2539,12 @@ describe('agent questions and evidence', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 failing · 1 waiting on you');
     expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
     expect(fleetWords(seen.at(-1)!)).toBe('1 failing, 1 waiting on you');
+    // Off screen its last counts stand until the background reader has read the board again.
     rerender(<><AttentionView active={false} compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
-    expect(seen.at(-1)).toBeNull();
+    expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
+    act(() => publishBackgroundFleet({ total: 3, running: 0, waiting: 0, failed: 1 }));
+    expect(fleetWords(seen.at(-1)!)).toBe('1 failing');
+    act(() => resetBoardFleet());
   });
 });
 

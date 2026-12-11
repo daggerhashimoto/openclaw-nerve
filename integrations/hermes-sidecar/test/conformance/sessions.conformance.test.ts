@@ -164,10 +164,42 @@ function hs01Payloads(frames: readonly LoggedFrame[]): { failures: string[]; che
 }
 
 /**
- * The server scenarios that made their calls in this run (a run of some tests only makes fewer):
- * each creates one session and sends to it, so the frame log must hold that many of both.
+ * Each server call a server scenario expects in the log, matched to its child: for every key, a
+ * `sessions.create` answered with that key and a `sessions.send` to it, on one connection (the
+ * server's: the browser never makes these keys). Answers what is missing.
  */
-let serverScenarios = 0;
+function missingServerCalls(frames: readonly LoggedFrame[], childKeys: readonly string[]): string[] {
+  const methodOf = new Map<string, string>();
+  const created = new Map<string, Set<string>>();
+  const sent = new Map<string, Set<string>>();
+  const add = (map: Map<string, Set<string>>, key: string, conn: string) => {
+    const conns = map.get(key) ?? new Set<string>();
+    conns.add(conn);
+    map.set(key, conns);
+  };
+  for (const { dir, conn, frame } of frames) {
+    if (dir === 'in') {
+      if (frame.type !== 'req' || typeof frame.id !== 'string' || typeof frame.method !== 'string') continue;
+      methodOf.set(`${conn}:${frame.id}`, frame.method);
+      const key = (frame.params as { key?: unknown } | undefined)?.key;
+      if (frame.method === 'sessions.send' && typeof key === 'string') add(sent, key, conn);
+      continue;
+    }
+    if (frame.type !== 'res' || frame.ok !== true || methodOf.get(`${conn}:${String(frame.id)}`) !== 'sessions.create') continue;
+    const key = (frame.payload as { key?: unknown } | null | undefined)?.key;
+    if (typeof key === 'string') add(created, key, conn);
+  }
+  const missing: string[] = [];
+  for (const key of childKeys) {
+    const conns = created.get(key);
+    if (!conns) missing.push(`no sessions.create answered with ${key}`);
+    else if (![...conns].some((conn) => sent.get(key)?.has(conn))) missing.push(`no sessions.send to ${key} on the connection that created it`);
+  }
+  return missing;
+}
+
+/** The children the server scenarios that ran launched (a run of some tests only launches fewer). */
+const serverChildren: string[] = [];
 
 /**
  * Every frame of the run against the schema, once the sidecar has closed its frame log: the
@@ -180,10 +212,10 @@ function checkFrameLog(file: string): void {
   if (failures.length > 0) throw new Error(`frames off the schema: ${JSON.stringify(failures.slice(0, 3))}`);
   const hs01 = hs01Payloads(frames);
   if (hs01.failures.length > 0) throw new Error(`HS-01 payloads off the schema: ${JSON.stringify(hs01.failures.slice(0, 3))}`);
-  // The server's calls are in the log: each server scenario that ran created a session and sent to it
-  for (const kind of ['sessions.create SessionsCreateResult', 'sessions.send SessionsSendParams']) {
-    if ((hs01.checked[kind] ?? 0) < serverScenarios) throw new Error(`the frame log holds too few ${kind} payloads: ${JSON.stringify(hs01.checked)}`);
-  }
+  // The server's calls are in the log, checked above: each child a server scenario launched was
+  // created and sent to on the server's connection
+  const missing = missingServerCalls(frames, serverChildren);
+  if (missing.length > 0) throw new Error(`server calls missing from the frame log: ${missing.join('; ')}`);
 }
 
 beforeAll(async () => {
@@ -256,6 +288,16 @@ describe('the frame check', () => {
       { dir: 'in', conn: 'server', frame: { type: 'req', id: '2', method: 'sessions.send', params: { message: 'go' } } },
     ];
     expect(validateFrames(frames).failures).toEqual([]);
+    // The browser's creates do not stand in for a server child's: each is matched by its key
+    expect(missingServerCalls([
+      ...frames,
+      { dir: 'in', conn: 'browser', frame: { type: 'req', id: '7', method: 'sessions.create', params: { key: 'agent:hermes:subagent:y' } } },
+      { dir: 'out', conn: 'browser', frame: { type: 'res', id: '7', ok: true, payload: { ok: true, key: 'agent:hermes:subagent:y', sessionId: 'y' } } },
+      { dir: 'in', conn: 'server', frame: { type: 'req', id: '8', method: 'sessions.send', params: { key: 'agent:hermes:subagent:z', message: 'go' } } },
+    ], ['agent:hermes:subagent:x', 'agent:hermes:subagent:z'])).toEqual([
+      'no sessions.send to agent:hermes:subagent:x on the connection that created it',
+      'no sessions.create answered with agent:hermes:subagent:z',
+    ]);
     const { failures } = hs01Payloads(frames);
     expect(failures).toEqual([
       expect.stringMatching(/^sessions\.create SessionsCreateResult: .*ok/),
@@ -419,7 +461,6 @@ describe('reset, compaction and rotation: what Nerve holds never doubles, and a 
 describe('the server: Kanban runs and subagent launches over Nerve\'s gateway RPC client', () => {
   it('launches a Kanban run (launchKanbanFallbackSubagentViaRpc) and sees it finish as server/routes/kanban.ts does', async () => {
     fake.store.scripts.push([{ delay: 50 }, { complete: 'Task done. [kanban:none]' }]);
-    serverScenarios += 1;
     const launch = await launchKanbanFallbackSubagentViaRpc({
       label: `kb-fix-login-fix-login-v1-${Date.now()}`,
       task: 'Fix the login.',
@@ -428,6 +469,7 @@ describe('the server: Kanban runs and subagent launches over Nerve\'s gateway RP
       thinking: 'low',
     });
     expect(launch.childSessionKey).toMatch(/^agent:hermes:subagent:/);
+    serverChildren.push(launch.childSessionKey);
     expect(launch.runId).toEqual(expect.any(String));
     expect(runBodies().at(-1)).toMatchObject({ input: 'Fix the login.', model: 'glm-5.3', provider: 'opencode-go', model_options: { reasoning: { effort: 'low' } } });
     // pollFallbackSessionCompletion: the child's row in sessions.list says done
@@ -447,9 +489,9 @@ describe('the server: Kanban runs and subagent launches over Nerve\'s gateway RP
 
   it('spawns a subagent (spawnSubagent): it runs, its result goes to the parent, and the child is deleted', async () => {
     fake.store.scripts.push([{ delay: 30 }, { complete: 'Child result: 7 files.' }]);
-    serverScenarios += 1;
     const result = await spawnSubagent({ parentSessionKey: MAIN, task: 'Count the files.', label: 'Counter', cleanup: 'delete' });
     expect(result.mode).toBe('direct');
+    serverChildren.push(result.sessionKey);
     const childId = sidecar.ctx.state.session(result.sessionKey)?.sessionId;
     expect(childId).toEqual(expect.any(String));
     // The completion monitor reads the child's row and history, reports to the parent, then deletes the child

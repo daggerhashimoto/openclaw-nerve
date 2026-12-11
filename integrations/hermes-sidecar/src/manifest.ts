@@ -89,8 +89,8 @@ export const METHODS: readonly MethodEntry[] = [
   m('exec.approval.resolve', 'operator.approvals', 'implemented', 'HS-04'),
 
   // HS-05: questions
-  m('question.list', 'operator.questions', 'unsupported', 'HS-05', NOT_YET),
-  m('question.resolve', 'operator.questions', 'unsupported', 'HS-05', NOT_YET),
+  m('question.list', 'operator.questions', 'implemented', 'HS-05'),
+  m('question.resolve', 'operator.questions', 'implemented', 'HS-05'),
 
   // HS-06: usage (sessions.usage.logs feeds Desk activity, server/lib/attention-activity.ts)
   m('sessions.usage', 'operator.read', 'unsupported', 'HS-06', NOT_YET),
@@ -147,8 +147,8 @@ export const EVENTS: readonly EventEntry[] = [
   { kind: 'event', name: 'exec.approval.resolved', status: 'implemented', owner: 'HS-04' },
 
   // HS-05: questions
-  { kind: 'event', name: 'question.requested', status: 'unsupported', owner: 'HS-05', reason: NOT_YET },
-  { kind: 'event', name: 'question.resolved', status: 'unsupported', owner: 'HS-05', reason: NOT_YET },
+  { kind: 'event', name: 'question.requested', status: 'implemented', owner: 'HS-05' },
+  { kind: 'event', name: 'question.resolved', status: 'implemented', owner: 'HS-05' },
 
   // Left out of v1
   { kind: 'event', name: 'cron', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },

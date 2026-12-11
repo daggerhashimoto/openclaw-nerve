@@ -196,6 +196,9 @@ Every setting is an environment variable of the sidecar's process. Startup error
 | `HERMES_SIDECAR_ALLOWED_DEVICES` | empty (off) | Comma-separated device ids (64 hex characters). When set, only these devices connect, each with a verified signature. |
 | `HERMES_SIDECAR_ALLOWED_PEERS` | empty | Comma-separated addresses or CIDR blocks (`10.0.0.5`, `100.64.0.0/10`, `fd00::/8`) that may connect besides loopback, and the reverse proxies whose forwarded requests are let in. |
 | `HERMES_SIDECAR_ALLOWED_ORIGINS` | empty | Comma-separated origins (`https://nerve.example`) whose browser pages may connect directly; once set, every request that sends an Origin must send a listed or loopback one. |
+| `HERMES_SIDECAR_WORKSPACE_PYTHON` | `python3` | The Python (with `fcntl`) that holds Hermes' memory lock: a program name on `PATH` or an absolute path. |
+| `HERMES_SIDECAR_WORKSPACE_MEMORY_CHAR_LIMIT` | `2200` | Hermes' `memory.memory_char_limit` (1 to 1000000). Keep it equal to Hermes'. |
+| `HERMES_SIDECAR_WORKSPACE_USER_CHAR_LIMIT` | `1375` | Hermes' `memory.user_char_limit` (1 to 1000000). Keep it equal to Hermes'. |
 | `HERMES_SIDECAR_APPROVALS_TIMEOUT_S` | `300` | Hermes' `approvals.timeout`, in seconds (0 to 31536000): the deadline Nerve shows for each approval. Keep it equal to Hermes'. `0` shows no deadline. |
 | `HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS` | `session` | What Nerve's "Allow always" sends: `session`, `always` (Hermes' permanent allow-list) or `off` (not offered). |
 | `HERMES_SIDECAR_QUESTIONS` | `auto` | Question forms: `auto` (on when Hermes offers `clarify` to API runs, or when the sidecar cannot tell), `on` or `off`. |
@@ -203,9 +206,6 @@ Every setting is an environment variable of the sidecar's process. Startup error
 | `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` | off | Desk summaries and the day brief. Read [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) first. |
 | `HERMES_SIDECAR_EVENTS` | on | `0` turns off live updates of turns made outside the sidecar; Nerve then shows them at its next history read. |
 | `HERMES_SIDECAR_HERMES_HOME` | unset | Hermes' home directory, as an absolute path (`~/.hermes` written out, or the profile's own directory when you use Hermes profiles). Needs the sidecar on the same machine as Hermes, running as a user that can read that directory. With it, the Skills tab shows every skill, including the ones Hermes does not offer and why, where each came from, and which ones `config.yaml` turns off. The workspace files (memory, SOUL.md) also need it. Unset or unusable: skills come from Hermes' API alone (the startup log says why). |
-| `HERMES_SIDECAR_WORKSPACE_PYTHON` | `python3` | The Python (with `fcntl`) that holds Hermes' memory lock: a program name on `PATH` or an absolute path. |
-| `HERMES_SIDECAR_WORKSPACE_MEMORY_CHAR_LIMIT` | `2200` | Hermes' `memory.memory_char_limit` (1 to 1000000). Keep it equal to Hermes'. |
-| `HERMES_SIDECAR_WORKSPACE_USER_CHAR_LIMIT` | `1375` | Hermes' `memory.user_char_limit` (1 to 1000000). Keep it equal to Hermes'. |
 
 ### Tuning and debugging
 

@@ -228,11 +228,14 @@ function resetSinceSent(): MethodError {
   return err;
 }
 
-/** createdAt values are unique, so a reservation is told apart from a later one for the same key. */
-let lastCreatedAt = 0;
-function uniqueNow(): number {
-  lastCreatedAt = Math.max(Date.now(), lastCreatedAt + 1);
-  return lastCreatedAt;
+/** A resend under the key of a send whose POST got no answer, with other words: Hermes must never get them under that key. */
+function otherMessage(): MethodError {
+  return invalidRequest('this key was first sent with another message; send this one under a new key');
+}
+
+/** An independent copy of what the run-options source gave: kept on disk and posted as it was then. */
+function snapshot<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 export class RunManager {
@@ -339,6 +342,7 @@ export class RunManager {
     if (retired) {
       if (retired.sessionKey !== sessionKey) throw resetSinceSent();
       if (!retired.unanswered) return { ack: { runId: key, status: 'ok' }, begin: null };
+      if (retired.textDigest && retired.textDigest !== digestText(text)) throw otherMessage();
       // Its POST got no answer, so Hermes may never have had it: it is sent again, to the
       // conversation it was posted to, never to one the key moved to since
       const now = this.deps.state.session(sessionKey);
@@ -348,8 +352,12 @@ export class RunManager {
     if (existing) {
       if (existing.sessionKey !== sessionKey) throw resetSinceSent();
       const unanswered = existing.status === 'lost' && existing.hermesRunId === null && existing.pendingText !== null;
-      // Sent again after a reset: refused now, not acknowledged and queued to be refused later
-      if (unanswered) this.repostTarget(existing);
+      if (unanswered) {
+        // Hermes may hold its first words under this key, or never got them: either way it gets those or nothing
+        if (existing.textDigest !== digestText(text)) throw otherMessage();
+        // Sent again after a reset: refused now, not acknowledged and queued to be refused later
+        this.repostTarget(existing);
+      }
       if (!unanswered) {
         // Still being saved or posted for the first caller: answer only once that is done, and with
         // its refusal when it fails (the reservation is undone then)
@@ -375,7 +383,8 @@ export class RunManager {
       textDigest: digestText(text),
       pendingText: text,
       status: 'queued',
-      createdAt: uniqueNow(),
+      // Unique and never going back, across restarts too: a reservation is told apart from a later one for the same key
+      createdAt: this.deps.state.nextCreatedAt(),
       endedAt: null,
       userRowId: null,
       lastRowId: null,
@@ -600,7 +609,8 @@ export class RunManager {
         this.deps.state.putSend(posting);
         // The card's options are asked for with the send on record as being posted (HS-01 finds the
         // send's own effort by it), and kept with it before the write: a resend repeats them
-        const request: PostedRun = posting.posted ?? { sessionId: session.sessionId, ...(this.runOptions(record.sessionKey) ?? {}) };
+        // A copy, taken once: the source may change the object it gave, and the request on disk and the one posted must be the same
+        const request: PostedRun = posting.posted ?? snapshot({ sessionId: session.sessionId, ...(this.runOptions(record.sessionKey) ?? {}) });
         posting = { ...posting, posted: request };
         this.deps.state.putSend(posting);
         try {
@@ -1025,16 +1035,21 @@ export class RunManager {
         this.release(live);
         // A withdrawn send was already answered with an error, and one stopped by close is posted at
         // the next start: no frame says anything more about either
-        if (!isWithdrawn(err) && !this.closing) {
-          const message = failureText(err, this.deps.scrub);
+        if (isWithdrawn(err)) {
+          this.drain(sessionKey);
+          return;
+        }
+        const message = failureText(err, this.deps.scrub);
+        // Kept as failed or lost: run listeners hear it ended, as they hear of every run's end, also
+        // while the sidecar closes (they are told until the groups detach, after the runs)
+        const kept = this.keptFailed.get(record.createdAt);
+        if (kept) {
+          this.keptFailed.delete(record.createdAt);
+          this.notifyNeverPosted(record, { event: 'run.failed', error: message }, kept.resendable);
+        }
+        if (!this.closing) {
           this.deps.log.warn('queued send failed', { runId: record.key, error: err });
           this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: message }, null));
-          // Kept as failed or lost: run listeners hear it ended, as they hear of every run's end
-          const kept = this.keptFailed.get(record.createdAt);
-          if (kept) {
-            this.keptFailed.delete(record.createdAt);
-            this.notifyNeverPosted(record, { event: 'run.failed', error: message }, kept.resendable);
-          }
           this.nudge(sessionKey, record.key);
         }
         this.drain(sessionKey);

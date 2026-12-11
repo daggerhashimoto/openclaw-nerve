@@ -557,15 +557,22 @@ export class SessionDirectory {
       // the end of an answer with pins appended) whenever the answer fills the window, and a list
       // made from two reads is never complete
       let backfilled = false;
+      let backfillFailed = false;
       if (first.hasMore || first.sessions.length >= LISTED_SESSIONS) {
-        const more = await this.deps.hermes.sessions.list({ limit: LIST_BACKFILL, offset: LISTED_SESSIONS });
-        const seen = new Set(rows.map((s) => s.id));
-        rows = [...rows, ...more.sessions.filter((s) => !seen.has(s.id))];
+        try {
+          const more = await this.deps.hermes.sessions.list({ limit: LIST_BACKFILL, offset: LISTED_SESSIONS });
+          const seen = new Set(rows.map((s) => s.id));
+          rows = [...rows, ...more.sessions.filter((s) => !seen.has(s.id))];
+        } catch (err) {
+          // The first page Hermes gave is still the list: shown as cut short, and read again next time
+          this.deps.log.warn('could not read more of the session list; showing the first page', { error: err });
+          backfillFailed = true;
+        }
         backfilled = true;
       }
       const page = { rows, hasMore: first.hasMore || backfilled };
-      // A list read that began before a change is not kept: the next read asks again
-      if (generation === this.listGeneration) this.listCache = { at: Date.now(), page };
+      // A list read that began before a change, or whose backfill failed, is not kept: the next read asks again
+      if (generation === this.listGeneration && !backfillFailed) this.listCache = { at: Date.now(), page };
       return page;
     })();
     const listing = { generation, promise };

@@ -273,6 +273,22 @@ describe('the end of a run, for run listeners', () => {
     await c.request('chat.abort', { sessionKey: MAIN });
   });
 
+  it('is told for an acknowledged queued send whose POST loses its answer while the sidecar closes', async () => {
+    const { c, seen } = await setup();
+    h.fake.store.scripts.push([{ gate: 'cl' }, { complete: 'a done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'cl-a' });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'cl-b' })).toEqual({ runId: 'cl-b', status: 'started' });
+    const post = h.fake.holdNext('POST', '/v1/runs');
+    h.fake.store.openGate('cl');
+    await post.reached;
+    const closing = h.sidecar.close();
+    // The answer is lost once the run manager is closing (it waits for the POST before the groups detach)
+    await waitUntil(() => (h.sidecar.ctx.runs as unknown as { closing: boolean }).closing, 5_000, 'the run manager to close');
+    h.fake.dropConnections();
+    await closing;
+    expect(endsOf(seen, 'cl-b')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', synthesized: true, resendable: true })]);
+  });
+
   it('names the send\'s reservation order, also when the send map pruned the record during the read after the run', async () => {
     const { c, seen } = await setup({ sidecar: { stateLimits: { maxSends: 1 } } });
     h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { delay: 60 }, { complete: 'from status' }]);

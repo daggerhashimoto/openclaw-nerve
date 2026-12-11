@@ -246,9 +246,15 @@ describe('a send the full run registry refuses', () => {
     const heldA = writes.holdNext((data) => /"cap-a":\{[^}]*"status":"posting"/.test(data));
     const a = c.request('chat.send', { sessionKey: 'agent:hermes:direct:cap_a', message: 'a', idempotencyKey: 'cap-a' });
     await heldA.reached;
+    // B's admission is decided while A's write is still held: A's place is pending, not a run yet
+    const { state } = h.sidecar.ctx;
+    const room = state.hasRoomForRun.bind(state);
+    let admissions = 0;
+    state.hasRoomForRun = (pending?: number) => { admissions += 1; return room(pending); };
     const b = c.request('chat.send', { sessionKey: 'agent:hermes:direct:cap_b', message: 'b', idempotencyKey: 'cap-b' });
     const refused = expect(b).rejects.toMatchObject({ code: 'UNAVAILABLE' });
-    await sleep(50);
+    await waitUntil(() => admissions > 0, 5_000, 'B to reach admission');
+    // B's answer is not awaited here: its refusal is written behind A's held write
     heldA.release();
     expect(await a).toEqual({ runId: 'cap-a', status: 'started' });
     await refused;
@@ -338,6 +344,64 @@ describe('a send whose POST got no answer, pruned since', () => {
     h.sidecar.ctx.state.putSession({ ...h.sidecar.ctx.state.session(MAIN)!, sessionId: 'after_reset', lineageRootId: 'after_reset' });
     await expect(c.request('chat.send', { sessionKey: MAIN, message: 'never arrived', idempotencyKey: 'u-lost' }))
       .rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this message was first sent before this conversation was reset; send it again as a new message' });
+  });
+});
+
+describe('a resend of a send whose POST got no answer, with other words', () => {
+  async function lost(key: string): Promise<GatewayClient> {
+    const c = await setup({ sidecar: { stateLimits: { maxSends: 2 } } });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: `${key}-warm` });
+    await c.waitForRunEnd(`${key}-warm`);
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const sent = c.request('chat.send', { sessionKey: MAIN, message: 'first words', idempotencyKey: key });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(sent).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    return c;
+  }
+
+  it('is refused, and the first words can still be sent again', async () => {
+    const c = await lost('ow-lost');
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'other words', idempotencyKey: 'ow-lost' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('another message') });
+    expect(runPosts().some((p) => (p.body as { input: string }).input === 'other words')).toBe(false);
+    expect(h.sidecar.ctx.state.send('ow-lost')).toMatchObject({ status: 'lost', pendingText: 'first words' });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'first words', idempotencyKey: 'ow-lost' })).toEqual({ runId: 'ow-lost', status: 'started' });
+    await c.waitForRunEnd('ow-lost');
+  });
+
+  it('is refused after its record was pruned, also across a restart', async () => {
+    const c = await lost('owp-lost');
+    for (const key of ['owp-1', 'owp-2', 'owp-3']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: key, idempotencyKey: key });
+      await c.waitForRunEnd(key);
+    }
+    expect(h.sidecar.ctx.state.send('owp-lost')).toBeNull();
+    await h.restart();
+    const again = await h.client();
+    await expect(again.request('chat.send', { sessionKey: MAIN, message: 'other words', idempotencyKey: 'owp-lost' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('another message') });
+    expect(runPosts().some((p) => (p.body as { input: string }).input === 'other words')).toBe(false);
+    expect(await again.request('chat.send', { sessionKey: MAIN, message: 'first words', idempotencyKey: 'owp-lost' })).toEqual({ runId: 'owp-lost', status: 'started' });
+    await again.waitForRunEnd('owp-lost');
+  });
+});
+
+describe('the run options a send is posted with', () => {
+  it('are the ones on disk, even when the source changes the object it gave while the send is written', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
+    const options = { model: 'm-snap', modelOptions: { effort: 'low' } };
+    h.sidecar.ctx.runs.setRunOptions(() => options);
+    const written = writes.holdNext((data) => /"snap-1":\{[^}]*"status":"posting"/.test(data));
+    const sent = c.request('chat.send', { sessionKey: MAIN, message: 'snap', idempotencyKey: 'snap-1' });
+    await written.reached;
+    options.modelOptions.effort = 'high';
+    written.release();
+    await sent;
+    await c.waitForRunEnd('snap-1');
+    const post = runPosts().find((p) => (p.body as { input: string }).input === 'snap')!;
+    expect((post.body as { model_options?: unknown }).model_options).toEqual({ effort: 'low' });
+    const onDisk = writes.written.find((data) => /"snap-1":\{[^}]*"status":"posting"/.test(data))!;
+    expect((JSON.parse(onDisk) as { sends: Record<string, { posted: { modelOptions: unknown } }> }).sends['snap-1']!.posted.modelOptions).toEqual({ effort: 'low' });
   });
 });
 
@@ -1152,6 +1216,25 @@ describe('shutting down while a run\'s stream is still opening', () => {
     const t0 = Date.now();
     await h.sidecar.close();
     expect(Date.now() - t0).toBeLessThan(1_500);
+  });
+});
+
+describe('the session list, when the backfill fails', () => {
+  it('is the first page Hermes gave, marked as cut short, and is read again next time', async () => {
+    await setup({ seed: (fake) => { for (let i = 0; i < 200; i++) fake.store.createSession({ id: `bf_${i}` }); } });
+    const dir = h.sidecar.ctx.directory;
+    dir.invalidate();
+    const backfill = h.fake.holdNext('GET', '/api/sessions', { match: (q) => q.get('offset') === '200' });
+    const reading = dir.listHermesPage();
+    await backfill.reached;
+    h.fake.dropConnections();
+    const page = await reading;
+    expect(page.truncated).toBe(true);
+    expect(page.sessions.length).toBeGreaterThanOrEqual(200);
+    // Not kept: the next read asks Hermes again
+    const lists = h.fake.requests.filter((r) => r.method === 'GET' && r.path === '/api/sessions').length;
+    await dir.listHermesPage();
+    expect(h.fake.requests.filter((r) => r.method === 'GET' && r.path === '/api/sessions').length).toBeGreaterThan(lists);
   });
 });
 

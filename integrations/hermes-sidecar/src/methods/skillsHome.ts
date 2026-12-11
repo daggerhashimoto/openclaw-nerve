@@ -21,6 +21,7 @@
 import { constants as fsConstants, type Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isInsideHome as isInside } from '../hermes/home.js';
 import {
   parseBundledManifest,
   parseHubLock,
@@ -77,28 +78,15 @@ export interface HomeRead {
   linksRefused: number;
 }
 
-/** Whether `child` is `parent` or inside it (both real paths). */
-export function isInside(parent: string, child: string): boolean {
-  const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-}
-
-/** Whether a directory looks like a Hermes home the sidecar may read: what `enabled` checks. */
-export async function checkHermesHome(home: string): Promise<{ ok: true; real: string } | { ok: false; reason: string }> {
-  let real: string;
-  try {
-    real = await fs.realpath(home);
-    const stat = await fs.stat(real);
-    if (!stat.isDirectory()) return { ok: false, reason: 'HERMES_SIDECAR_HERMES_HOME is not a directory' };
-    await fs.access(real, fsConstants.R_OK | fsConstants.X_OK);
-  } catch {
-    return { ok: false, reason: 'HERMES_SIDECAR_HERMES_HOME cannot be read' };
-  }
-  // A Hermes home holds config.yaml and skills/ once Hermes has run (hermes_constants.py:1450-1452,
-  // tools/skills_tool.py:186-196); neither means it is not one, or Hermes never ran there
-  const looks = await Promise.all(['config.yaml', 'skills'].map((name) => fs.lstat(path.join(real, name)).then(() => true, () => false)));
-  if (!looks.some(Boolean)) return { ok: false, reason: 'HERMES_SIDECAR_HERMES_HOME holds neither config.yaml nor skills/: not a Hermes home' };
-  return { ok: true, real };
+/**
+ * Whether a usable home (`root`, its real path; hermes/home.ts `checkHermesHome`) looks like a
+ * Hermes home: null when it does, else why not. A Hermes home holds config.yaml and skills/ once
+ * Hermes has run there (hermes_constants.py:1450-1452, tools/skills_tool.py:186-196); with neither,
+ * the setting names some other directory, or Hermes never ran in it.
+ */
+export async function notAHermesHome(root: string): Promise<string | null> {
+  const looks = await Promise.all(['config.yaml', 'skills'].map((name) => fs.lstat(path.join(root, name)).then(() => true, () => false)));
+  return looks.some(Boolean) ? null : 'HERMES_SIDECAR_HERMES_HOME holds neither config.yaml nor skills/: not a Hermes home';
 }
 
 /**

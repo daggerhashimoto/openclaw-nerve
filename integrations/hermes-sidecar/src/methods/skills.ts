@@ -14,25 +14,22 @@
  * config backend, hermes_cli/config_backend.py:1-18), which a second writer could break; so
  * `skills.update` and `skills.install` stay unadvertised.
  */
-import path from 'node:path';
+import { checkHermesHome, hermesHomeSettings } from '../hermes/home.js';
 import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import { optionalBoolean, optionalString } from '../protocol/params.js';
 import { defineSettings } from '../settings.js';
 import { defineGroup, type Handler, type SidecarContext } from './context.js';
 import { buildSkillsReport, type SkillStatus } from './skillsCatalog.js';
-import { checkHermesHome, DEFAULT_HOME_LIMITS, readSkillsHome } from './skillsHome.js';
+import { DEFAULT_HOME_LIMITS, notAHermesHome, readSkillsHome } from './skillsHome.js';
 
 /**
- * The Hermes home directory, shared with the workspace files (HS-13): one setting, declared by
- * both under the owner `hermes-home`, so either card works alone and both together.
+ * Hermes' home is the shared setting `HERMES_SIDECAR_HERMES_HOME` (hermes/home.ts, also read by the
+ * workspace files). This group's own setting turns `skills.status` off while the home is set.
  */
-export const settings = defineSettings('hermes-home', (read) => {
-  const home = read.string('HERMES_SIDECAR_HERMES_HOME', { maxLength: 4_096 });
-  if (home !== undefined && !path.isAbsolute(home)) read.problem('HERMES_SIDECAR_HERMES_HOME must be an absolute path');
-  /** Whether `skills.status` is offered when the home is set (see docs/hs-14.md for why it can be turned off). */
-  const skillsStatus = read.boolean('HERMES_SIDECAR_SKILLS_STATUS', { default: true });
-  return { hermesHome: home !== undefined && path.isAbsolute(home) ? path.resolve(home) : null, skillsStatus };
-});
+export const settings = defineSettings('skills', (read) => ({
+  /** Whether `skills.status` is offered when the home is set (docs/hs-14.md says why it can be turned off). */
+  skillsStatus: read.boolean('HERMES_SIDECAR_SKILLS_STATUS', { default: true }),
+}));
 
 /** The most skills one answer reports. */
 const MAX_REPORTED = 1_000;
@@ -79,7 +76,7 @@ async function readReport(ctx: SidecarContext, home: string): Promise<SkillStatu
   if (!checked.ok) {
     throw new MethodError(ErrorCodes.UNAVAILABLE, "the sidecar cannot read Hermes' home directory", { retryable: true });
   }
-  const [offered, disk] = await Promise.all([ctx.hermes.skills.list(), readSkillsHome(checked.real, DEFAULT_HOME_LIMITS)]);
+  const [offered, disk] = await Promise.all([ctx.hermes.skills.list(), readSkillsHome(checked.root, DEFAULT_HOME_LIMITS)]);
   const state = stateOf(ctx);
   if (!state.warned && (offered.truncated || disk.truncated || disk.linksRefused > 0 || disk.config === null)) {
     state.warned = true;
@@ -103,7 +100,7 @@ async function readReport(ctx: SidecarContext, home: string): Promise<SkillStatu
 
 const status: Handler = async (params, ctx) => {
   checkParams(params, ctx);
-  const { hermesHome } = ctx.settings.get(settings);
+  const hermesHome = ctx.settings.get(hermesHomeSettings).home;
   if (!hermesHome) throw new MethodError(ErrorCodes.UNAVAILABLE, 'skills.status needs HERMES_SIDECAR_HERMES_HOME');
   const state = stateOf(ctx);
   if (!state.reading) {
@@ -121,18 +118,19 @@ export const group = defineGroup({
   handlers: { 'skills.status': status },
   events: [],
   enabled: async (ctx) => {
-    const { hermesHome, skillsStatus } = ctx.settings.get(settings);
+    const hermesHome = ctx.settings.get(hermesHomeSettings).home;
     if (!hermesHome) {
       ctx.log.info("skills.status is off: HERMES_SIDECAR_HERMES_HOME is not set (it needs the sidecar on Hermes' machine)");
       return false;
     }
-    if (!skillsStatus) {
+    if (!ctx.settings.get(settings).skillsStatus) {
       ctx.log.info('skills.status is off: HERMES_SIDECAR_SKILLS_STATUS is false');
       return false;
     }
     const checked = await checkHermesHome(hermesHome);
-    if (!checked.ok) {
-      ctx.log.warn(`skills.status is off: ${checked.reason}`);
+    const why = checked.ok ? await notAHermesHome(checked.root) : checked.reason;
+    if (why) {
+      ctx.log.warn(`skills.status is off: ${why}`);
       return false;
     }
     return true;

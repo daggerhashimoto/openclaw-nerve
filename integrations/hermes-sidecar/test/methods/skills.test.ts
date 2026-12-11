@@ -157,7 +157,7 @@ describe('skills.status', () => {
     for (const [env, why] of [
       [{}, /HERMES_SIDECAR_HERMES_HOME is not set/],
       [{ HERMES_SIDECAR_HERMES_HOME: home, HERMES_SIDECAR_SKILLS_STATUS: 'false' }, /HERMES_SIDECAR_SKILLS_STATUS is false/],
-      [{ HERMES_SIDECAR_HERMES_HOME: path.join(base, 'missing') }, /cannot be read/],
+      [{ HERMES_SIDECAR_HERMES_HOME: path.join(base, 'missing') }, /does not exist or cannot be reached/],
       [{ HERMES_SIDECAR_HERMES_HOME: base }, /not a Hermes home/],
     ] as const) {
       const { log, lines } = captureLog();

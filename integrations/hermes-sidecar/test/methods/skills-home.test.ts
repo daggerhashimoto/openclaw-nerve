@@ -7,7 +7,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkHermesHome, DEFAULT_HOME_LIMITS, isInside, readSkillsHome } from '../../src/methods/skillsHome.js';
+import { checkHermesHome, isInsideHome as isInside } from '../../src/hermes/home.js';
+import { DEFAULT_HOME_LIMITS, notAHermesHome, readSkillsHome } from '../../src/methods/skillsHome.js';
 import { makeTempDir, removeDir } from '../helpers/harness.js';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-14-hermes-home');
@@ -150,18 +151,19 @@ describe('readSkillsHome', () => {
   });
 });
 
-describe('checkHermesHome', () => {
+describe('notAHermesHome', () => {
   it('takes a directory with config.yaml or skills/', async () => {
-    expect(await checkHermesHome(home)).toEqual({ ok: true, real: home });
+    expect(await notAHermesHome(home)).toBeNull();
+    await fs.rm(path.join(home, 'skills'), { recursive: true });
+    await write(path.join(home, 'config.yaml'), '');
+    expect(await notAHermesHome(home)).toBeNull();
   });
 
-  it('refuses a missing path, a file, and a directory that is not a Hermes home', async () => {
-    expect(await checkHermesHome(path.join(base, 'missing'))).toMatchObject({ ok: false });
-    await write(path.join(base, 'file'), 'x');
-    expect(await checkHermesHome(path.join(base, 'file'))).toMatchObject({ ok: false, reason: expect.stringMatching(/not a directory/) });
-    const result = await checkHermesHome(outside);
-    expect(result).toMatchObject({ ok: false, reason: expect.stringMatching(/not a Hermes home/) });
-    // A reason names the setting, never its value
-    expect(JSON.stringify(result)).not.toContain(outside);
+  it('refuses a directory with neither, naming the setting and not its value', async () => {
+    const checked = await checkHermesHome(outside);
+    expect(checked).toEqual({ ok: true, root: outside });
+    const why = await notAHermesHome(outside);
+    expect(why).toMatch(/HERMES_SIDECAR_HERMES_HOME .*not a Hermes home/);
+    expect(why).not.toContain(outside);
   });
 });

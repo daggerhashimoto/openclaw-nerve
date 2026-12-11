@@ -83,8 +83,8 @@ curl -fsSL https://deb.nodesource.com/setup_24.x -o /tmp/nodesource_setup.sh && 
 # Fedora, RHEL
 sudo -n dnf install -y git make gcc-c++ nodejs npm
 
-# macOS (Homebrew)
-brew install node@24 git
+# macOS (Homebrew). node@24 is keg-only: link it, or node and npm stay off the PATH
+brew install node@24 git && brew link --overwrite --force node@24
 ```
 
 Without root, install Node.js in your home directory with nvm (git and build tools still need root, so ask the user to install them):
@@ -125,7 +125,7 @@ Useful flags: `--dir <path>` (default `~/nerve`), `--version vX.Y.Z`, `--dry-run
 | `Build tools can be auto-installed only when running as root` | No `make`/`g++` | `sudo -n apt-get install -y build-essential`, then rerun step 3. |
 | `Xcode Command Line Tools are missing` | macOS without CLT | Ask the user to accept the `xcode-select --install` dialog, then rerun step 3. |
 | `OpenClaw not found` | No `openclaw` CLI | [No OpenClaw yet](#no-openclaw-yet), or for a remote gateway the [manual install](#manual-install). |
-| `Setup failed for --access-mode local` | Setup could not verify the gateway token, so it wrote no `.env`. The lines above it say why (`Refusing to write .env because gateway auth could not be verified`) | Make sure the gateway answers `/health` ([step 4](#4-check-the-gateway-after-setup)), then run `cd ~/nerve && npm run setup -- --defaults --access-mode local`. Do not rerun the installer: the build is done. With `Cannot reach gateway: fetch failed` on a machine with 2 GB or less, the kernel may have killed the gateway during the build: see the out-of-memory row below. |
+| `Setup failed for --access-mode local` | Setup could not verify the gateway token, so it wrote no `.env`. The lines above it say why (`Refusing to write .env because gateway auth could not be verified`) | Make sure the gateway answers `/health` ([step 4](#4-check-the-gateway-after-setup)), then run `cd ~/nerve && npm run setup -- --defaults --access-mode local`. The installer stopped before its service stage, so nothing runs Nerve yet. Once setup passes, rerun step 3 with `--skip-setup` in place of `--access-mode local`: it keeps the new `.env`, rebuilds (about 2 minutes) and sets up the service, then act on its exit code as in step 3. With `Cannot reach gateway: fetch failed` on a machine with 2 GB or less, the kernel may have killed the gateway during the build: see the out-of-memory row below. |
 | `Port 3080 is already in use` | Another program listens on 3080 | See which (`ss -ltnp 'sport = :3080'` or `lsof -iTCP:3080 -sTCP:LISTEN`). If it is an old Nerve, stop it. Otherwise ask the user which port to use, then rerun with that port (see [Change the port](#change-the-port)). |
 | `Refusing to overwrite a dirty install in non-interactive mode` | `~/nerve` has local changes | This is an existing install: go to [Existing install](#existing-install-repair-or-re-run). |
 | `npm ci failed` or `Build failed` with `Killed` (exit 137) in the log, or a gateway that stopped answering during the install | Out of memory. A running gateway takes about 1 GB, and `npm ci` needs about 1 GB more. On a machine with about 2.5 GB or less and no swap, the kernel kills `npm ci` or the gateway (`Killed process` in `sudo -n dmesg` or `journalctl -k`) | Add swap or free memory. Or stop a hand-started gateway for the build and start it again before setup. Then rerun step 3 if the build failed, or start the gateway ([step 4](#4-check-the-gateway-after-setup)) and rerun setup if only the gateway died. |
@@ -215,7 +215,7 @@ Install locally first (steps 1 to 6). Then:
 
 ## 8. Validate
 
-Run all of these. Every one must pass before you report success.
+Run all of these. Every one must pass before you report success. They use port 3080; with another `PORT` in `.env`, use that. With `NERVE_AUTH=true`, log in first ([Log in from the shell](#log-in-from-the-shell)) and add `-b ~/.nerve-cookie` to the `/api/crons` call, which otherwise answers 401.
 
 ```bash
 cd ~/nerve
@@ -231,7 +231,7 @@ Then check that the gateway's agent answers. On a local gateway, run this once; 
 
 ```bash
 openclaw sessions --json | grep -q '"key": *"agent:main:main"' \
-  || timeout 180 openclaw agent --agent main --message "Nerve setup check. Reply with OK."
+  || openclaw agent --agent main --timeout 180 --message "Nerve setup check. Reply with OK."
 ```
 
 A reply (usually `OK`) means the gateway's model works. An error names what is missing, usually the model provider or its key: report it, since Nerve can chat only through a working agent. The session matters for Nerve 1.6.0, the latest release when this was written: on a gateway with no session yet, its first message fails with `Send error: session mutation target is unavailable`. For a remote gateway, give the user the same command to run on the gateway host.
@@ -355,12 +355,23 @@ command -v tailscale && tailscale status --json 2>/dev/null | node -e 'let d="";
 - log in: do not run plain `tailscale up` yourself. It waits until someone opens the login URL it prints, so your command hangs. Ask the user to run `sudo tailscale up` in a terminal, or, if they give you an auth key, run `sudo -n tailscale up --auth-key="$(cat <key-file>)"`. Check again with the command above.
 
 Everything from here is an approval point. Ask once, with this plan, and recommend Tailscale Serve:
-- **Tailscale Serve** (HTTPS on `https://<name>.ts.net`, Nerve stays on `127.0.0.1`): `tailscale serve --bg http://127.0.0.1:3080`, then `npm run setup -- --defaults --access-mode tailscale-serve`.
+- **Tailscale Serve** (HTTPS on `https://<name>.ts.net`, Nerve stays on `127.0.0.1`): turn on authentication and restart Nerve first, because Serve publishes Nerve to the whole tailnet as soon as it starts, and Nerve reads `NERVE_AUTH` only at startup. Then start Serve and run setup:
+
+  ```bash
+  cd ~/nerve
+  grep -q '^NERVE_AUTH=' .env && sed -i.bak 's/^NERVE_AUTH=.*/NERVE_AUTH=true/' .env || echo 'NERVE_AUTH=true' >> .env
+  # restart Nerve (step 5 table), then check that the API is closed:
+  curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3080/api/crons   # 401
+  tailscale serve --bg http://127.0.0.1:3080
+  npm run setup -- --defaults --access-mode tailscale-serve
+  ```
+
+  If setup fails, turn Serve off again (`tailscale serve --https=443 off`) rather than leave it published.
 - **Tailnet IP** (`http://<100.x.y.z>:3080`, Nerve listens on all interfaces): `npm run setup -- --defaults --access-mode tailscale-ip`.
 - Both turn on Nerve's authentication. In defaults mode the login password is the gateway token, unless `.env` already has a password hash. The user can set their own password later by running `npm run setup` in a terminal.
 - Both add the new origin to the local gateway's `gateway.controlUi.allowedOrigins` and restart the gateway.
 
-After approval, run the commands, restart Nerve ([step 5](#5-start-nerve-without-a-service-manager)) and the [step 4](#4-check-the-gateway-after-setup) check, then validate:
+After approval, run the commands, restart Nerve ([step 5](#5-start-nerve-without-a-service-manager)) and the [step 4](#4-check-the-gateway-after-setup) check, then validate. Authentication is on now, so the `/api/crons` check in [step 8](#8-validate) needs the cookie from [Log in from the shell](#log-in-from-the-shell):
 
 ```bash
 grep -E '^(HOST|ALLOWED_ORIGINS|NERVE_AUTH)=' ~/nerve/.env
@@ -386,7 +397,10 @@ Then write `.env` with setup. For a local gateway: `npm run setup -- --defaults 
 ```bash
 umask 077; printf 'GATEWAY_URL=%s\nGATEWAY_TOKEN=%s\n' '<gateway-url>' "$GW_TOKEN" > .env
 NERVE_GATEWAY_LOCATION=remote npm run setup -- --defaults --access-mode local
+grep -q '^NERVE_WORKSPACE_REMOTE=' .env || echo 'NERVE_WORKSPACE_REMOTE=true' >> .env
 ```
+
+`NERVE_WORKSPACE_REMOTE=true` makes Nerve read and save workspace files on the gateway, as in [Remote gateway](#remote-gateway). `NERVE_GATEWAY_LOCATION=remote` only tells setup where the gateway is.
 
 A manual install sets up no service: start Nerve as in [step 5](#5-start-nerve-without-a-service-manager).
 

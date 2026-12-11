@@ -56,10 +56,10 @@ Some steps only you can do: logging in to Tailscale (`tailscale up` prints a URL
 
 ## How you know it worked
 
-The agent reports success only when all of these pass, and its report lists each one:
+The agent reports success only when all of these pass, and its report lists each one. The commands use port 3080; with another port (`PORT` in `.env`), the agent uses that one:
 - `curl http://127.0.0.1:3080/health` returns `"status":"ok"` and `"gateway":"ok"`
 - `npm run setup -- --check` ends with `Configuration looks good!`
-- `curl http://127.0.0.1:3080/api/crons` returns `{"ok":true,...}`, so Nerve's own gateway connection is paired
+- `curl http://127.0.0.1:3080/api/crons` returns `{"ok":true,...}`, so Nerve's own gateway connection is paired. With authentication on (Tailscale, LAN), the agent logs in from the shell first and sends the session cookie
 - the web UI answers on its URL
 - the gateway's agent answers one message (`openclaw agent`), on a local gateway
 

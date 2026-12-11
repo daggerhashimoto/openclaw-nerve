@@ -300,9 +300,11 @@ describe('a Hermes that answers /health with garbage', () => {
       env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '30' },
       seed: (fake) => { fakeHealth(fake).raw = { status: 200, body: '<html>proxy error</html>', contentType: 'text/html' }; },
     });
-    await until(() => healthReads(h!.fake) >= 2, 'the startup check');
-    expect(compatibility(h.sidecar.ctx)).toBeNull();
+    // The server's startup read gets the page; startup reads no more, and a /health request tries again
+    await until(() => healthReads(h!.fake) >= 1, 'the server\'s startup read');
     expect((await get(h.sidecar.port, '/health')).status).toBe(503);
+    await until(() => healthReads(h!.fake) >= 2, 'the read that request prompted');
+    expect(compatibility(h.sidecar.ctx)).toBeNull();
     expect(log.warnings().filter((l) => l.message.startsWith('Hermes did not report'))).toEqual([]);
     fakeHealth(h.fake).raw = null;
     const c = await h.client();
@@ -318,7 +320,9 @@ describe('a Hermes that answers /health with garbage', () => {
     it(`warns once that it cannot tell the version (${label}), and stays up`, async () => {
       const log = recorder();
       h = await startHarness({ log, seed: (fake) => { fakeHealth(fake).raw = raw; } });
-      await until(() => compatibility(h!.sidecar.ctx) !== null, 'the startup check');
+      // With no version from the server's read, the first check waits for a request (or a client)
+      await get(h.sidecar.port, '/health');
+      await until(() => compatibility(h!.sidecar.ctx) !== null, 'the first check');
       const compat = compatibility(h.sidecar.ctx)!;
       expect(compat.version?.verdict).toBe('unknown');
       expect(log.warnings().filter((l) => l.message.startsWith('Hermes did not report a version'))).toHaveLength(1);
@@ -523,4 +527,39 @@ describe('a /health request with no client connected', () => {
     await until(() => compatibility(h!.sidecar.ctx)?.version?.reported === '1.7.0', 'the retried read');
     expect(reads.count).toBe(2);
   });
+});
+
+describe('what a check shows while it runs, and after the sidecar stopped', () => {
+  it('never shows a new version beside the route results of the one before it', async () => {
+    h = await startHarness({
+      env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '30' },
+      seed: (fake) => {
+        fakeHealth(fake).version = '1.1.0';
+        fake.failNext('GET', '/v1/runs/:runId/events', 405);
+      },
+    });
+    const c = await h.client();
+    await until(() => compatibility(h!.sidecar.ctx)?.routes.verdicts['GET /v1/runs/{run_id}/events'] === 'missing', 'the 1.1.0 probes');
+    // Hermes comes back as 1.2.0; its probes take a while
+    h.fake.delayNext('GET', '/v1/runs/:runId', 4_000);
+    fakeHealth(h.fake).version = '1.2.0';
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.reported === '1.2.0', 'the re-check');
+    expect(compatibility(h.sidecar.ctx)!.routes).toEqual({ at: null, verdicts: {} });
+    expect(featureRoutesOk(h.sidecar.ctx, 'chat')).toBeNull();
+    expect((await get(h.sidecar.port, '/health')).body).toMatchObject({ checks: { hermesVersion: { reported: '1.2.0' }, routes: { probed: false } } });
+    await until(() => compatibility(h!.sidecar.ctx)?.routes.at != null, 'the 1.2.0 probes', 8_000);
+    expect(featureRoutesOk(h.sidecar.ctx, 'chat')).toBe(true);
+    c.close();
+  }, 15_000);
+
+  it('reads Hermes no more once the sidecar stopped, when its startup read was still out', async () => {
+    // The server's startup read gets no answer before the sidecar is told to stop
+    h = await startHarness({ seed: (fake) => { fake.delayNext('GET', '/health', 6_000); } });
+    await until(() => healthReads(h!.fake) === 1, 'the server\'s startup read');
+    await h.sidecar.close();
+    // Close stopped waiting for that read and closed the Hermes client; give a late start every chance
+    await sleep(1_500);
+    expect(healthReads(h.fake)).toBe(1);
+    expect(compatibility(h.sidecar.ctx)).toBeNull();
+  }, 15_000);
 });

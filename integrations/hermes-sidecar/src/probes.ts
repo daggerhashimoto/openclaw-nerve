@@ -283,6 +283,9 @@ async function probeRoutes(ctx: SidecarContext, state: ProbeState, mode: 'auto' 
 async function check(ctx: SidecarContext, state: ProbeState, reported: string | null): Promise<void> {
   const settings = ctx.settings.get(probesSettings);
   const version = checkVersion(reported);
+  // Route results belong to the version they were probed under: a new version never shows them,
+  // even while its own probes are out (the same version keeps them until new ones replace them)
+  if (state.compat.version?.reported !== version.reported) state.compat.routes = { at: null, verdicts: {} };
   state.compat.version = version;
   state.compat.checkedAt = Date.now();
   if (version.verdict === 'unknown') {
@@ -356,8 +359,11 @@ function attach(ctx: SidecarContext, state: ProbeState): void {
   state.attached = true;
   const { intervalMs, timeoutMs } = ctx.settings.get(probesSettings);
   ctx.hub.onReady(() => {
-    const stale = state.compat.checkedAt === null || Date.now() - state.compat.checkedAt >= intervalMs;
-    if (intervalMs > 0 && stale) void runCheck(ctx, state, () => readHealth(ctx, timeoutMs)).then(() => arm(ctx, state));
+    // The first check, whatever the interval (startup leaves it here when it had no version to use);
+    // later ones once the last is older than the interval
+    const first = state.compat.checkedAt === null;
+    const stale = first || Date.now() - state.compat.checkedAt! >= intervalMs;
+    if (first || (intervalMs > 0 && stale)) void runCheck(ctx, state, () => readHealth(ctx, timeoutMs)).then(() => arm(ctx, state));
     else arm(ctx, state);
   });
   // The last client gone (the sidecar's shutdown closes them all): stop polling
@@ -371,16 +377,22 @@ export const probes: Probes = {
 
   async startup(ctx) {
     const state = stateOf(ctx);
-    // The server read /health just before this: use what it found rather than ask again
+    // The server read /health just before this: use what it found rather than ask again. With no
+    // version (Hermes did not answer, or sent none) there is nothing to check yet, and this does not
+    // read Hermes itself: the server calls it once its own read settles, which can be after the
+    // sidecar began to stop (close stops waiting for that read and closes the Hermes client), and a
+    // read started then would outlive the sidecar. The first check waits for what happens only while
+    // the sidecar serves: a client connecting, a /health request, the poll.
     const version = ctx.hermesVersion();
-    await runCheck(ctx, state, async () => (version !== null ? { reachable: true, version } : readHealth(ctx, ctx.settings.get(probesSettings).timeoutMs)));
+    if (version !== null) await runCheck(ctx, state, async () => ({ reachable: true, version }));
     attach(ctx, state);
     arm(ctx, state);
   },
 
   health(ctx) {
-    const state = STATES.get(ctx);
-    if (!state) return {};
+    // A request can come before startup ran (it runs once the server's first read settles): it
+    // prompts the first check all the same
+    const state = stateOf(ctx);
     // Check again from a read of Hermes of its own, in the background, when: no check ran yet
     // (Hermes was not there at startup); the server read another version than the last check saw
     // (the server's version can be older than the last check's, and it keeps the last version it

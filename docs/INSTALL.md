@@ -291,6 +291,8 @@ openclaw onboard --non-interactive --accept-risk --mode local --skip-health \
   --skip-daemon --skip-channels --skip-search --skip-skills --skip-ui --skip-hooks
 ```
 
+npm 11.21 and later may print `install scripts not yet covered by allowScripts` with a list of packages. That is a notice, not a failure: the scripts ran. Check `openclaw --version` and go on.
+
 `<provider-choice>` and the key flag depend on the provider. Find them with `openclaw onboard --help | grep -i <provider>`, and see OpenClaw's [non-interactive onboarding](https://docs.openclaw.ai/cli/onboard). For OpenCode Go with the key in a file, add `--auth-choice opencode-go --opencode-go-api-key "$(cat <key-file>)"`. Never paste a key into your report. Then set the model the user named and check it:
 
 ```bash

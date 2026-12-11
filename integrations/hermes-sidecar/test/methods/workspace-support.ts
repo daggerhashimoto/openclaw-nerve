@@ -8,33 +8,9 @@ import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import Ajv from 'ajv';
 import { makeTempDir } from '../helpers/harness.js';
 
-const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
-const FIXTURE = path.join(FIXTURES, 'hs-13-home.json');
-
-/**
- * This card's subset of the published schema (@openclaw/gateway-protocol 2026.12.2, written by
- * scripts/extract-card-schemas.mjs from the patterns in hs-13-protocol.roots.json). It sits beside
- * the other fixtures rather than in test/fixtures/protocol/, where test/seams/conventions.test.ts
- * expects the ten wave-1 cards' files only, so the schema helper's `cardValidator` cannot load it;
- * it is validated here with the same Ajv options.
- */
-const schemaFile = JSON.parse(readFileSync(path.join(FIXTURES, 'hs-13-protocol.schema.json'), 'utf8')) as Record<string, unknown>;
-delete schemaFile.$id;
-const ajv = new Ajv({ allErrors: true, strict: false, validateFormats: false });
-ajv.addSchema(schemaFile, 'hs-13');
-
-/** Throw a readable error unless `value` matches `definition` of the published schema. */
-export function expectValidWorkspacePayload(definition: string, value: unknown): void {
-  const validate = ajv.getSchema(`hs-13#/definitions/${definition}`);
-  if (!validate) throw new Error(`no schema for ${definition}`);
-  if (!validate(value)) {
-    const errors = (validate.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`);
-    throw new Error(`${definition} (hs-13): ${errors.slice(0, 6).join('; ')}`);
-  }
-}
+const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-13-home.json');
 
 export const HOME_FILES = (JSON.parse(readFileSync(FIXTURE, 'utf8')) as { files: Record<string, string> }).files;
 

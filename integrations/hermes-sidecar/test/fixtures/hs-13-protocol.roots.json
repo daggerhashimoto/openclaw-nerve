@@ -1,9 +1,0 @@
-{
- "card": "hs-13",
- "what": "workspace files: agents.files.list, agents.files.get, agents.files.set",
- "patterns": [
-  "^AgentsFiles(List|Get|Set)(Params|Result)$",
-  "^AgentsFileEntry$"
- ],
- "note": "Owned by HS-13. Kept outside test/fixtures/protocol/ for now: test/seams/conventions.test.ts lists exactly the schema files of HS-01 to HS-10. To regenerate, copy this file to test/fixtures/protocol/hs-13.roots.json, run scripts/extract-card-schemas.mjs ... hs-13, and move both files back here as hs-13-protocol.*.json."
-}

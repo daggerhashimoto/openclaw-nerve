@@ -1,6 +1,6 @@
-# HS-07: Session events
+# Session events
 
-Written by HS-07, which owns this file (see [extending.md](extending.md)). The README links every card's file.
+Written by the session events group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 ## What it adds
 
@@ -12,7 +12,7 @@ Written by HS-07, which owns this file (see [extending.md](extending.md)). The R
 | `sessions.changed` with `reason` | A session was created (`create`), renamed, ended or rotated (`patch`), or deleted, hidden or archived (`delete`: it left the list). Sent to every client with the read scope. | `GET /api/sessions` (the session list), read again |
 | `sessions.changed` with `phase: "message"` | A subscribed session's transcript changed in a way that is not sent row by row: read it again. Sent to that session's subscribers. | the same |
 
-Nerve subscribes to the session a tab shows, on every connect and every switch, and reads history again once the answer is in (`src/contexts/ChatContext.tsx`). It then shows a turn it did not send itself, from another tab or from Hermes' own apps, its CLI or its cron, only from `session.message`. That is why the second tab on a session stayed blank until the tool ended before this card: it got every `chat` and `agent` frame of the run, but no prompt row.
+Nerve subscribes to the session a tab shows, on every connect and every switch, and reads history again once the answer is in (`src/contexts/ChatContext.tsx`). It then shows a turn it did not send itself, from another tab or from Hermes' own apps, its CLI or its cron, only from `session.message`. That is why the second tab on a session stayed blank until the tool ended before session events: it got every `chat` and `agent` frame of the run, but no prompt row.
 
 A `session.message` carries the row as `chat.history` shows it: `{sessionKey, agentId, message, messageId}`, with `runId` when the row belongs to a run the sidecar started. The prompt of such a run carries its `idempotencyKey` (`<key>:user`). The tab that sent it gets it too, as from an OpenClaw gateway, and that key is how Nerve keeps it from showing twice.
 
@@ -61,7 +61,7 @@ Nothing has to be set in Hermes' own config.
 | A session the sidecar keeps out of the list | A one-shot run's throwaway session, or a session being made for a new conversation, is left out of the list the session events compare, as it is out of `sessions.list`: no `create` notice goes out for it, and it gets no key of its own. |
 | The first list read after the first subscription | It is the start that later reads are compared with: it sends nothing. A session made while no tab was open is in Nerve's own list read when a tab opens. |
 | 100 or more new rows in one read | One `phase: "message"` notice instead of the rows. A read asks Hermes for the newest 100 rows, so it can hand out at most 99 after the last row it sent. |
-| A run of the sidecar's ending | The core sends its `sessions.changed` (`phase: "message"`, with the `runId`) as before. This card sends no second notice for it, only the rows. |
+| A run of the sidecar's ending | The core sends its `sessions.changed` (`phase: "message"`, with the `runId`) as before. Session events send no second notice for it, only the rows. |
 | A `direct:` key whose mapping the state cannot keep (its session map is full) | The subscription holds the session itself and follows it as usual; the key is resolved once, not on every read. |
 | A full session map, while a tab follows a `direct:` session | The state evicts the mappings stored longest ago. The sidecar stores a watched mapping again every 30 s, so an idle one goes first. If the mapping goes anyway, the subscribers get one `phase: "message"` notice; when a history read finds the session again, the subscription goes on from where it was, sending no row twice, however many reads went by meanwhile. A session that had left the list (archived) keeps that mark across it: still no clock reads, still read for a run the sidecar starts in it. Only a recorded deletion (a 404 from Hermes, recorded in the key's mapping) counts as one. |
 | Limits | Up to 16 subscriptions per connection; a further one drops that connection's oldest. Up to 64 watched sessions in all; a further one is refused with `UNAVAILABLE`. On the clock, at most 4 head reads start per 250 ms tick; a read for a subscribe, a run event or a change the list shows starts at once. |
@@ -71,7 +71,7 @@ Nothing has to be set in Hermes' own config.
 
 ## Left out
 
-- **Live streaming of a turn started elsewhere.** A turn from Hermes' CLI, its apps or its cron arrives row by row as Hermes stores the rows: the prompt, each tool call and result, the answer. Its text is not streamed token by token, and Nerve shows no "running" indicator for it, because nothing over HTTP says such a turn is going. Live streaming of foreign turns needs Hermes' WebSocket change feed, which needs a ticket from the gateway's local control socket. That is a later card, for a sidecar on the same host as Hermes.
+- **Live streaming of a turn started elsewhere.** A turn from Hermes' CLI, its apps or its cron arrives row by row as Hermes stores the rows: the prompt, each tool call and result, the answer. Its text is not streamed token by token, and Nerve shows no "running" indicator for it, because nothing over HTTP says such a turn is going. Live streaming of foreign turns needs Hermes' WebSocket change feed, which needs a ticket from the gateway's local control socket. That is later work, for a sidecar on the same host as Hermes.
 - **The session tree.** Nerve's session list does not act on `sessions.changed` today. It reads `sessions.list` every 30 s and after every turn, and that read already shows a session made, renamed or deleted in Hermes. The sidecar sends `sessions.changed` anyway, as an OpenClaw gateway does, so a Nerve that listens for it gets the change at once.
-- **Narration, live tool output, approvals on the subscription, and a history page in the subscribe answer.** Hermes' HTTP API has none of them; the params are refused rather than ignored. Approvals come through HS-04.
+- **Narration, live tool output, approvals on the subscription, and a history page in the subscribe answer.** Hermes' HTTP API has none of them; the params are refused rather than ignored. Approvals come through [approvals](approvals.md).
 - **Cursors on disk.** Subscriptions belong to a connection and every client reads history after subscribing, so a cursor that survived a restart would buy nothing.

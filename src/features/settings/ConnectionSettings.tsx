@@ -3,6 +3,7 @@ import { RefreshCw, Eye, EyeOff, RotateCw } from 'lucide-react';
 import { DEFAULT_GATEWAY_WS } from '@/lib/constants';
 import { Pane } from '@/components/ui/Pane';
 import type { PaneState } from '@/lib/paneState';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 
 interface ConnectionSettingsProps {
   url: string;
@@ -43,6 +44,9 @@ export function ConnectionSettings({
   gatewayRestarting = false,
 }: ConnectionSettingsProps) {
   const [showToken, setShowToken] = useState(false);
+  // Restart runs `openclaw gateway restart` on this host: only for a gateway that can be restarted the
+  // OpenClaw way. One that lists its methods without gateway.restart.request is something else.
+  const restartAbsent = useGatewayLacks('gateway.restart.request');
   // Reconnect stays available while the socket retries: it applies a new URL or token at once.
   const busy = connectionState === 'connecting';
 
@@ -112,7 +116,7 @@ export function ConnectionSettings({
       </label>
 
       {/* Gateway service */}
-      {onGatewayRestart && (
+      {onGatewayRestart && !restartAbsent && (
         <>
           <h3 className="settings-heading pt-2">Gateway service</h3>
           <div className="settings-row">

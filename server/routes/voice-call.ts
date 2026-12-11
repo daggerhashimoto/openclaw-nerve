@@ -24,6 +24,7 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { config } from '../lib/config.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { gatewayUnsupportedBody, unsupportedRequirement } from '../lib/gateway-support.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 
 const app = new Hono();
@@ -252,6 +253,9 @@ function failGateway(
   error: unknown,
   fallback: string,
 ) {
+  // A gateway that lists its methods without the talk method this needs has no voice calls.
+  const missing = unsupportedRequirement(error);
+  if (missing) return c.json(gatewayUnsupportedBody(missing), 501);
   const message = redactCredentialText(errorMessage(error) || fallback);
   const code = classifyVoiceGatewayError(message);
   const status = code === 'gateway_unavailable' ? 504 : 502;

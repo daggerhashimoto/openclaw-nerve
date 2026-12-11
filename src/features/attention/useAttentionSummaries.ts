@@ -20,8 +20,10 @@
  * falls due meanwhile waits, and runs as soon as the page is shown again.
  */
 
-import { startTransition, useEffect, useRef, useState } from 'react';
+import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
+import { fetchGatewayRoute, useGatewayLacks } from '@/lib/gatewayMethods';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
 export interface ThreadSummary {
   status: 'ready' | 'pending' | 'error' | 'empty';
@@ -50,6 +52,7 @@ export const SUMMARY_CLIENT_BATCH_SIZE = 8;
 const MAX_SETTLED_CACHE = 200;
 
 const STATUSES = new Set<ThreadSummary['status']>(['ready', 'pending', 'error', 'empty']);
+const NO_SUMMARY: ThreadSummary = { status: 'empty' };
 
 function summaryEqual(a: ThreadSummary | undefined, b: ThreadSummary | undefined): boolean {
   if (a === b) return true;
@@ -128,7 +131,7 @@ function readSummary(value: unknown): ThreadSummary | null {
 }
 
 export async function fetchSummaries(sessionKeys: string[], signal?: AbortSignal): Promise<Record<string, ThreadSummary>> {
-  const res = await fetch(SUMMARIES_URL, {
+  const res = await fetchGatewayRoute(SUMMARIES_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sessionKeys }),
@@ -136,6 +139,8 @@ export async function fetchSummaries(sessionKeys: string[], signal?: AbortSignal
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { summaries?: unknown } | null;
+  // No summaries on this gateway: every thread has none, which is not a failed read
+  if (isGatewayUnsupported(data)) return Object.fromEntries(sessionKeys.map((key) => [key, NO_SUMMARY]));
   if (!data || typeof data !== 'object' || !data.summaries || typeof data.summaries !== 'object' || Array.isArray(data.summaries)) {
     throw new Error('Malformed summaries response');
   }
@@ -193,9 +198,16 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
     ? uniqueKeys.map((key) => `${key}\u0000${keySignals[key] ?? ''}`).join('\u0001')
     : null;
   const effectSignal = keySignalsId !== null ? `${forceSignal ?? ''}\u0002${keySignalsId}` : signal;
+  // Summaries are written by an agent turn (`agent`). A gateway that does not offer it has none to
+  // give: nothing is asked, and every thread reads as having no summary rather than a failed one.
+  const agentAbsent = useGatewayLacks('agent');
+  const none = useMemo(
+    () => (agentAbsent ? Object.fromEntries(keysId.split('\n').filter(Boolean).map((key) => [key, NO_SUMMARY])) : null),
+    [agentAbsent, keysId],
+  );
 
   useEffect(() => {
-    if (!active) {
+    if (!active || agentAbsent) {
       settledRef.current.clear();
       return;
     }
@@ -389,7 +401,7 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
       document.removeEventListener('visibilitychange', onVisible);
       unsubscribeOnline();
     };
-  }, [active, keysId, keySignalsId, effectSignal, forceSignal]);
+  }, [active, agentAbsent, keysId, keySignalsId, effectSignal, forceSignal]);
 
-  return summaries;
+  return none ?? summaries;
 }

@@ -55,9 +55,10 @@ const CHANNEL_NAMES: Record<string, string> = {
   mattermost: 'Mattermost',
   googlechat: 'Google Chat',
   msteams: 'Teams',
+  cli: 'CLI',
 };
 
-/** A channel in words, as the facade and Today's rows name it: "Telegram", "cli". */
+/** A channel in words, as the facade and Today's rows name it: "Telegram", "CLI". */
 export function channelName(channel: string): string {
   const id = channel.toLowerCase();
   return Object.hasOwn(CHANNEL_NAMES, id) ? CHANNEL_NAMES[id] : channel;

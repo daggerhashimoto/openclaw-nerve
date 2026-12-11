@@ -46,6 +46,11 @@ export interface AttentionItemDetail {
   runStatus?: TaskRunLink['status'];
   runEndedAt?: number;
   sessionKey?: string;
+  /**
+   * A running session whose start is not known: `updatedAt` is only when it was first seen, so no
+   * age is shown for it (a cron run started outside its schedule, read after it began).
+   */
+  startUnknown?: boolean;
   error?: string;
   nextRun?: number;
   quietSince?: number;

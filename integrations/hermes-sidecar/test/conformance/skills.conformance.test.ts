@@ -1,16 +1,21 @@
 /**
  * Conformance: `skills.status` (HS-14) read through Nerve's real code.
  *
- * Nerve's Skills tab reads `GET /api/skills` (server/routes/skills.ts), which today runs the
- * OpenClaw CLI on Nerve's own host (`openclaw skills list --json --agent <id>`) and never calls
- * `skills.status`. Its output is OpenClaw's skill status report (the CLI's `formatSkillsList` writes
- * the report's `skills` with the fields Nerve's `RawSkill` names), which is what `skills.status`
- * answers. So this drives Nerve's real route with only the CLI swapped out: the "CLI" asks the
- * sidecar for `skills.status` through Nerve's real server RPC client (server/lib/gateway-rpc.ts,
- * with its device block, identity in a temp NERVE_DATA_DIR) and prints the answer. What comes out
- * of the route is what the tab would show once Nerve reads `skills.status` from a gateway that
- * lists it. Only Nerve's config module, its rate limiter and its CLI lookup are mocked. Both modes
- * are driven: with Hermes' home (the full picture), and from Hermes' listing alone.
+ * Nerve's Skills tab reads `GET /api/skills` (server/routes/skills.ts). That route has two forms,
+ * and this test holds for both:
+ *
+ * - Before #584 it runs the OpenClaw CLI on Nerve's own host (`openclaw skills list --json --agent
+ *   <id>`), whose output is OpenClaw's skill status report, the shape `skills.status` answers.
+ * - With #584 it asks the connected gateway's `skills.status` itself, through its RPC client, when
+ *   the gateway lists the method and is not this host's OpenClaw (a loopback gateway on another
+ *   port than OpenClaw's own, as here) or there is no CLI.
+ *
+ * So the "CLI" here asks the sidecar for `skills.status` through Nerve's real server RPC client
+ * (server/lib/gateway-rpc.ts, with its device block, identity in a temp NERVE_DATA_DIR) and prints
+ * the answer: whichever way the route goes, its answer is the sidecar's, and the test checks that
+ * the sidecar was asked and what the tab would show. Only Nerve's config module, its rate limiter
+ * and its CLI lookup are mocked. Both of the sidecar's modes are driven: with Hermes' home (the
+ * full picture), and from Hermes' listing alone.
  */
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -75,6 +80,23 @@ let base: string;
 let stateDir: string;
 let dataDir: string;
 const cliCalls: string[][] = [];
+/** How many times the fake Hermes was asked for its skills (each skills.status read asks once). */
+let listingsBefore = 0;
+
+/** Note the listings so far, before the route is asked. */
+function markListings(): void {
+  listingsBefore = fake.requests.filter((r) => r.path === '/v1/skills').length;
+}
+
+/**
+ * The route's answer came from the sidecar's skills.status, by whichever way the route takes: the
+ * sidecar read Hermes' listing since `markListings`, and the CLI, if the route ran it, was asked
+ * for exactly this agent.
+ */
+function expectSidecarAsked(agentId: string): void {
+  expect(fake.requests.filter((r) => r.path === '/v1/skills').length).toBeGreaterThan(listingsBefore);
+  for (const args of cliCalls) expect(args).toEqual(['skills', 'list', '--json', '--agent', agentId]);
+}
 
 beforeAll(async () => {
   base = await fs.realpath(await makeTempDir('skills-conformance'));
@@ -125,11 +147,12 @@ afterAll(async () => {
 
 describe('Nerve\'s skills route, reading skills.status', () => {
   it('lists Hermes\' skills in the shape the Skills tab renders', async () => {
+    markListings();
     const res = await skillsRoutes.request('/api/skills?agentId=hermes');
     expect(res.status).toBe(200);
     const body = await res.json() as { ok: boolean; skills: Skill[] };
     expect(body.ok).toBe(true);
-    expect(cliCalls.at(-1)).toEqual(['skills', 'list', '--json', '--agent', 'hermes']);
+    expectSidecarAsked('hermes');
 
     // The fields src/features/workspace/hooks/useSkills.ts `Skill` declares, with their types
     for (const skill of body.skills) {
@@ -155,6 +178,17 @@ describe('Nerve\'s skills route, reading skills.status', () => {
     ]);
     // Rows are keyed by name in the tab: each name once
     expect(new Set(body.skills.map((s) => s.name)).size).toBe(body.skills.length);
+  });
+
+  it('lists them for the default agent too, which Nerve names main when it is given none', async () => {
+    cliCalls.length = 0;
+    markListings();
+    const res = await skillsRoutes.request('/api/skills');
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; skills: Skill[] };
+    expect(body.ok).toBe(true);
+    expect(body.skills.filter((s) => s.eligible).map((s) => s.name)).toEqual(['hermes-agent', 'humanizer', 'spike']);
+    expectSidecarAsked('main');
   });
 
   it('passes an unknown agent\'s refusal through as the route\'s error', async () => {
@@ -185,6 +219,8 @@ describe('Nerve\'s skills route, reading skills.status from Hermes\' listing alo
   });
 
   it('lists the skills Hermes offers, all active, and no Unavailable section', async () => {
+    cliCalls.length = 0;
+    markListings();
     const res = await skillsRoutes.request('/api/skills?agentId=hermes');
     expect(res.status).toBe(200);
     const body = await res.json() as { ok: boolean; skills: Skill[] };
@@ -195,5 +231,6 @@ describe('Nerve\'s skills route, reading skills.status from Hermes\' listing alo
       ['spike', true, false, 'hermes', false],
     ]);
     expect(body.skills.filter((s) => !s.eligible)).toEqual([]);
+    expectSidecarAsked('hermes');
   });
 });

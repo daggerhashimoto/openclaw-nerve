@@ -40,6 +40,8 @@ export const settings = defineSettings('skills', (read) => ({
 
 /** The most skills one answer reports. */
 const MAX_REPORTED = 1_000;
+/** The agent id Nerve sends when it names none. */
+const DEFAULT_AGENT_ALIAS = 'main';
 /** `SkillsStatusParams` (additionalProperties: false in the published schema). */
 const KNOWN_PARAMS = new Set(['agentId', 'sessionKey', 'refresh']);
 
@@ -63,14 +65,19 @@ function stateOf(ctx: SidecarContext): SkillsState {
   return state;
 }
 
-/** The agent a request names, checked against this sidecar's one agent (OpenClaw: `unknown agent id`). */
+/**
+ * The agent a request names, checked against this sidecar's one agent (OpenClaw: `unknown agent
+ * id`). `main` is taken as this agent too: Nerve names the default agent `main` when it is given
+ * none (server/lib/agent-workspace.ts `normalizeAgentId`, used by its skills route), as the
+ * workspace files do.
+ */
 function checkParams(params: Readonly<Record<string, unknown>>, ctx: SidecarContext): void {
   for (const name of Object.keys(params)) {
     if (!KNOWN_PARAMS.has(name)) throw invalidRequest(`unexpected property ${name.slice(0, 64)}`);
   }
-  const agentId = optionalString(params, 'agentId', { maxLength: 128 });
-  if (agentId !== undefined && agentId.trim().toLowerCase() !== ctx.agentId.toLowerCase()) {
-    throw invalidRequest(`unknown agent id "${agentId}"`);
+  const agentId = optionalString(params, 'agentId', { maxLength: 128 })?.trim().toLowerCase();
+  if (agentId !== undefined && agentId !== ctx.agentId.toLowerCase() && agentId !== DEFAULT_AGENT_ALIAS) {
+    throw invalidRequest(`unknown agent id "${optionalString(params, 'agentId')}"`);
   }
   if (params.sessionKey !== undefined && params.sessionKey !== null) {
     const key = ctx.keys.check(params.sessionKey);

@@ -136,7 +136,10 @@ describe('skills.status', () => {
     await start();
     const client = await h!.client();
     const refusal = (params: Record<string, unknown>) => client.request('skills.status', params).catch((e: unknown) => e) as Promise<RpcError>;
-    expect(await refusal({ agentId: 'main' })).toMatchObject({ code: 'INVALID_REQUEST', message: 'unknown agent id "main"' });
+    expect(await refusal({ agentId: 'other' })).toMatchObject({ code: 'INVALID_REQUEST', message: 'unknown agent id "other"' });
+    // Nerve names the default agent `main` when it is given none (agent-workspace.ts normalizeAgentId)
+    await expect(client.request('skills.status', { agentId: 'main' })).resolves.toMatchObject({ agentId: 'hermes' });
+    await expect(client.request('skills.status', { agentId: 'Hermes' })).resolves.toMatchObject({ agentId: 'hermes' });
     expect(await refusal({ sessionKey: 'agent:main:main' })).toMatchObject({ code: 'INVALID_REQUEST' });
     expect(await refusal({ include: 'all' })).toMatchObject({ code: 'INVALID_REQUEST', message: 'unexpected property include' });
     expect(await refusal({ refresh: 'yes' })).toMatchObject({ code: 'INVALID_REQUEST' });
@@ -235,6 +238,7 @@ describe('skills.status from Hermes\' listing alone', () => {
   it('refuses another agent in this mode too', async () => {
     await start({});
     const client = await h!.client();
-    await expect(client.request('skills.status', { agentId: 'main' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'unknown agent id "main"' });
+    await expect(client.request('skills.status', { agentId: 'other' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'unknown agent id "other"' });
+    await expect(client.request('skills.status', { agentId: 'main' })).resolves.toMatchObject({ agentId: 'hermes' });
   });
 });

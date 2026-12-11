@@ -1,0 +1,114 @@
+: provenance: Hermes Agent v1.0.0 (commit 2e0157dd930767521e3f9ed1a7f61a7b59a0576d), GET /v1/runs/{id}/events
+: (gateway/platforms/api_server_runs.py:1294), captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09,
+: model opencode-go/deepseek-v4.1-flash. An approval nobody answered: it fails closed after approvals.timeout (300 s). The stream below is unchanged.
+
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851466.974789, "tool": "terminal", "preview": "rm -r hsr0-appr-nobody", "tool_call_id": "call_63fe87b62b984218a7f0bc34", "seq": 0}
+
+id: 1
+data: {"event": "approval.request", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851467.1162846, "kind": "approval", "prompt_id": "88205c57838d40128fe4abafc49eb01a", "execution_generation": 1, "command": "rm -r hsr0-appr-nobody", "description": "recursive delete", "choices": ["once", "deny", "session", "always"], "seq": 1}
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+id: 2
+data: {"event": "tool.completed", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851767.1420784, "tool": "terminal", "duration": 0, "error": true, "tool_call_id": "call_63fe87b62b984218a7f0bc34", "preview": "", "seq": 2}
+
+id: 3
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.1863837, "delta": "\n\nNo, it", "seq": 3}
+
+id: 4
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.1883142, "delta": " didn't run \u2014 the", "seq": 4}
+
+id: 5
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.2121851, "delta": " command was held", "seq": 5}
+
+id: 6
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.2355669, "delta": " for", "seq": 6}
+
+id: 7
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.260923, "delta": " approval and no consent", "seq": 7}
+
+id: 8
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.289713, "delta": " came", "seq": 8}
+
+id: 9
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.3134227, "delta": " back within", "seq": 9}
+
+id: 10
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.3377314, "delta": " five", "seq": 10}
+
+id: 11
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.3599827, "delta": " minutes, so it was blocked", "seq": 11}
+
+id: 12
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.3803961, "delta": " and nothing was", "seq": 12}
+
+id: 13
+data: {"event": "message.delta", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.410552, "delta": " deleted.", "seq": 13}
+
+id: 14
+data: {"event": "approval.settled", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.5389416, "prompt_id": "88205c57838d40128fe4abafc49eb01a", "execution_generation": 1, "seq": 14}
+
+id: 15
+data: {"event": "run.completed", "run_id": "run_43e14519227d47df90e9517f2cd884b6", "timestamp": 1796851768.5491495, "output": "No, it didn't run \u2014 the command was held for approval and no consent came back within five minutes, so it was blocked and nothing was deleted.", "usage": {"input_tokens": 22819, "output_tokens": 314, "total_tokens": 23133}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 15}
+
+: stream closed
+

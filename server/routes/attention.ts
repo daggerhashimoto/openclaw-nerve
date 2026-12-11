@@ -56,6 +56,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { gatewayLacks, gatewayUnsupportedRead } from '../lib/gateway-support.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import {
   createAttentionSummaries,
@@ -168,6 +169,8 @@ app.post('/api/attention/summaries', rateLimitGeneral, async (c) => {
   const parsed = bodySchema.safeParse(body);
   if (!parsed.success) return c.json({ error: 'Expected { sessionKeys: string[] }' }, 400);
   const keys = [...new Set(parsed.data.sessionKeys)].slice(0, MAX_SUMMARY_KEYS);
+  // Summaries are written by an agent turn; a gateway that does not offer `agent` has none.
+  if (await gatewayLacks('agent')) return gatewayUnsupportedRead(c, 'agent', { summaries: {} });
   const summaries = await getService().get(keys);
   return c.json({ summaries });
 });
@@ -176,6 +179,7 @@ app.post('/api/attention/day-summary', rateLimitGeneral, async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = dayBodySchema.safeParse(body);
   if (!parsed.success) return c.json({ error: 'Expected { facts }' }, 400);
+  if (await gatewayLacks('agent')) return gatewayUnsupportedRead(c, 'agent');
   const summary = await getDaySummary().get(parsed.data.facts);
   return c.json({ summary });
 });

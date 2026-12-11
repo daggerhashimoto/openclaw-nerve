@@ -127,6 +127,8 @@ export interface TokenData {
   /** Why usage could not be read; the numbers are the last good ones, or empty. */
   error?: string;
   stale?: boolean;
+  /** `gateway_unsupported`: the connected gateway offers no usage report (the route answered 501). */
+  code?: string;
   updatedAt?: number;
 }
 

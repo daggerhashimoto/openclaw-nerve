@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- hooks and helpers intentionally co-located with provider */
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
 import { useWebSocket, type RpcOptions } from '@/hooks/useWebSocket';
-import type { GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
+import { gatewayLacks, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import type { GatewayEvent } from '@/types';
 import { isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 
@@ -119,15 +119,16 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Poll status when connected
+  // Poll status when connected, unless this Gateway listed its methods without `status`
+  const statusAbsent = gatewayLacks(methods, 'status');
   useEffect(() => {
-    if (connectionState !== 'connected') return;
+    if (connectionState !== 'connected' || statusAbsent) return;
     updateStatus();
     const iv = setInterval(() => {
       if (isVisibleRef.current) updateStatus();
     }, 10000);
     return () => clearInterval(iv);
-  }, [connectionState, updateStatus]);
+  }, [connectionState, statusAbsent, updateStatus]);
 
   // Wrap connect to save config
   const connect = useCallback(async (url: string, token: string) => {

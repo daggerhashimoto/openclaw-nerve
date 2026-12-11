@@ -141,6 +141,14 @@ export class SimGateway {
   finalSkew: 'exact' | 'late' | 'different' | 'mixed' = 'exact';
   /** The stored conversation's id, when paging is on; a new one invalidates every cursor. */
   sessionId = 'sim-session-1';
+  /**
+   * The methods this gateway lists at connect (`hello-ok.features.methods`), or null to list none,
+   * as an older OpenClaw does (the default). With a list, a request for a method off it is refused
+   * as unknown and kept in `unlistedCalls`, as a partial gateway would answer it.
+   */
+  advertised: ReadonlySet<string> | null = null;
+  /** Requests for methods off `advertised`, in the order the gateway took them. */
+  readonly unlistedCalls: string[] = [];
 
   private handler: ((msg: GatewayEvent) => void) | null = null;
   private conn: Connection | null;
@@ -314,6 +322,10 @@ export class SimGateway {
 
   private handle(req: Request): unknown {
     const { method, params } = req;
+    if (this.advertised && !this.advertised.has(method)) {
+      this.unlistedCalls.push(method);
+      return new Error(`unknown method: ${method}`);
+    }
     if (method === 'chat.history') {
       this.historyRequests.push(structuredClone(params));
       if (this.paging) return this.historyPage(params);

@@ -39,6 +39,7 @@ import {
 import { InvalidAgentIdError, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { isWorkspaceLocal } from '../lib/workspace-detect.js';
 import { gatewayFilesList, gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
+import { unsupportedRequirement } from '../lib/gateway-support.js';
 
 const app = new Hono();
 
@@ -487,7 +488,7 @@ app.get('/api/files/tree', async (c) => {
       },
     });
   } catch (err) {
-    console.warn('[file-browser] Gateway tree fallback failed:', (err as Error).message);
+    if (!unsupportedRequirement(err)) console.warn('[file-browser] Gateway tree fallback failed:', (err as Error).message);
     return c.json({
       ok: true,
       root: '.',

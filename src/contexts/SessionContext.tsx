@@ -16,6 +16,7 @@ import { QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from '@/features/chat/operatio
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
+import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
@@ -442,7 +443,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void Promise.all(rootAgentIds.map(async (rootId) => {
       try {
         const params = new URLSearchParams({ agentId: rootId });
-        const res = await fetch(`/api/workspace/identity?${params.toString()}`, { signal: controller.signal });
+        const res = await fetchGatewayRoute(`/api/workspace/identity?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(rootId));
+        // No way to read the agent's files on this gateway answers 200 with a typed body and no
+        // content, which reads below as a miss, as a missing file does here.
         if (res.status === 404) {
           // A deleted identity file must clear the old label, not look like a read
           // that can be retried forever without ever becoming a miss.

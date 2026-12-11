@@ -64,29 +64,29 @@ export const METHODS: readonly MethodEntry[] = [
   m('agents.list', 'operator.read', 'implemented', 'HS-00'),
 
   // HS-01: sessions lifecycle
-  m('sessions.create', 'dynamic', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.delete', 'dynamic', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.reset', 'operator.admin', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.patch', 'dynamic', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.get', 'operator.read', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.send', 'operator.write', 'unsupported', 'HS-01', NOT_YET),
+  m('sessions.create', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.delete', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.reset', 'operator.admin', 'implemented', 'HS-01'),
+  m('sessions.patch', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.get', 'operator.read', 'implemented', 'HS-01'),
+  m('sessions.send', 'operator.write', 'implemented', 'HS-01'),
 
   // HS-02: roster, models, status
-  m('models.list', 'operator.read', 'unsupported', 'HS-02', NOT_YET),
-  m('status', 'operator.read', 'unsupported', 'HS-02', NOT_YET),
-  m('agent', 'dynamic', 'unsupported', 'HS-02', NOT_YET),
+  m('models.list', 'operator.read', 'implemented', 'HS-02'),
+  m('status', 'operator.read', 'implemented', 'HS-02'),
+  m('agent', 'dynamic', 'implemented', 'HS-02'),
 
   // HS-03: crons
-  m('cron.list', 'operator.read', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.runs', 'operator.read', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.add', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.update', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.remove', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.run', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
+  m('cron.list', 'operator.read', 'implemented', 'HS-03'),
+  m('cron.runs', 'operator.read', 'implemented', 'HS-03'),
+  m('cron.add', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.update', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.remove', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.run', 'operator.admin', 'implemented', 'HS-03'),
 
   // HS-04: approvals
-  m('exec.approval.list', 'operator.approvals', 'unsupported', 'HS-04', NOT_YET),
-  m('exec.approval.resolve', 'operator.approvals', 'unsupported', 'HS-04', NOT_YET),
+  m('exec.approval.list', 'operator.approvals', 'implemented', 'HS-04'),
+  m('exec.approval.resolve', 'operator.approvals', 'implemented', 'HS-04'),
 
   // HS-05: questions
   m('question.list', 'operator.questions', 'implemented', 'HS-05'),
@@ -143,8 +143,8 @@ export const EVENTS: readonly EventEntry[] = [
   { kind: 'event', name: 'session.message', status: 'unsupported', owner: 'HS-07', reason: NOT_YET },
 
   // HS-04: approvals
-  { kind: 'event', name: 'exec.approval.requested', status: 'unsupported', owner: 'HS-04', reason: NOT_YET },
-  { kind: 'event', name: 'exec.approval.resolved', status: 'unsupported', owner: 'HS-04', reason: NOT_YET },
+  { kind: 'event', name: 'exec.approval.requested', status: 'implemented', owner: 'HS-04' },
+  { kind: 'event', name: 'exec.approval.resolved', status: 'implemented', owner: 'HS-04' },
 
   // HS-05: questions
   { kind: 'event', name: 'question.requested', status: 'implemented', owner: 'HS-05' },

@@ -1,0 +1,66 @@
+{
+  "capture": "approvals-once-run-waiting",
+  "area": "approvals",
+  "captured_at": "2026-12-09T21:21:53.623008Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server_runs.py:1287",
+  "note": "Run status while the approval is pending.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/runs/run_da25312ec42a4d5e8611345fa1eaf905",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "600",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 4,
+    "body": {
+      "object": "hermes.run",
+      "model": "hermes-agent",
+      "created_at": 1796851307.5657043,
+      "progress_at": 1796851313.5811017,
+      "tool": "terminal",
+      "pending_controls": [
+        {
+          "kind": "approval",
+          "prompt_id": "1947ea279ab64f72b6ae216b03496f97",
+          "execution_generation": 1,
+          "command": "rm -r hsr0-appr-once",
+          "description": "recursive delete",
+          "choices": [
+            "once",
+            "deny",
+            "session",
+            "always"
+          ]
+        }
+      ],
+      "run_id": "run_da25312ec42a4d5e8611345fa1eaf905",
+      "status": "waiting_for_approval",
+      "session_id": "hsr0-appr-once",
+      "admission_id": "8a572cf038414fb880d79c1bf24e8c0c",
+      "execution_generation": 1,
+      "output": "",
+      "usage": {}
+    }
+  }
+}

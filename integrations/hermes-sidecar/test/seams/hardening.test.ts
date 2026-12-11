@@ -191,6 +191,52 @@ describe('a frame before connect', () => {
   });
 });
 
+describe('an HTTP refusal', () => {
+  it('answers 413 and 429 with the types an OpenClaw gateway uses, and 429 with Retry-After', async () => {
+    // Built outside the hook, so a hardening whose Refusal has no `retryAfterMs` yet still type-checks
+    const limited = { code: ErrorCodes.UNAVAILABLE, message: 'slow down', httpStatus: 429, retryAfterMs: 2_500 };
+    const tooBig = { code: ErrorCodes.INVALID_REQUEST, message: 'body too large', httpStatus: 413 };
+    const plain429 = { code: ErrorCodes.UNAVAILABLE, message: 'slow down', httpStatus: 429 };
+    let calls = 0;
+    h = await startHarness({ sidecar: { hardening: { admitHttp: () => [limited, plain429, tooBig][calls++] ?? null } } });
+    const url = `http://127.0.0.1:${h.sidecar.port}/health`;
+    const first = await fetch(url);
+    expect(first.status).toBe(429);
+    expect(first.headers.get('retry-after')).toBe('3');
+    expect(await first.json()).toEqual({ ok: false, error: { type: 'rate_limited', message: 'slow down' } });
+    const second = await fetch(url);
+    expect(second.headers.get('retry-after')).toBe('1');
+    const third = await fetch(url);
+    expect(third.status).toBe(413);
+    expect(await third.json()).toEqual({ ok: false, error: { type: 'invalid_request_error', message: 'body too large' } });
+  });
+});
+
+describe('a wait a refusal names', () => {
+  it('goes with a 429 to a WebSocket upgrade as Retry-After', async () => {
+    const limited = { code: ErrorCodes.UNAVAILABLE, message: 'slow down', httpStatus: 429, retryAfterMs: 2_500 };
+    h = await startHarness({ sidecar: { hardening: { admitSocket: () => limited } } });
+    const answer = await new Promise<{ status: number; retryAfter: string | undefined }>((resolve) => {
+      const ws = new WebSocket(h.sidecar.url);
+      ws.on('unexpected-response', (_req, res) => { resolve({ status: res.statusCode ?? 0, retryAfter: res.headers['retry-after'] as string | undefined }); ws.terminate(); });
+      ws.on('open', () => { resolve({ status: 101, retryAfter: undefined }); ws.close(); });
+      ws.on('error', () => {});
+    });
+    expect(answer).toEqual({ status: 429, retryAfter: '3' });
+  });
+
+  it('goes with an admitRequest refusal as retryAfterMs', async () => {
+    const limited = { code: ErrorCodes.UNAVAILABLE, message: 'slow down', retryable: true, retryAfterMs: 1_500 };
+    let calls = 0;
+    h = await startHarness({ sidecar: { hardening: { admitRequest: () => (++calls === 2 ? limited : null) } } });
+    const c = await h.client();
+    await c.request('agents.list');
+    c.send({ type: 'req', id: 'waited', method: 'agents.list', params: {} });
+    await c.waitFor(() => c.frames.some((f) => f.id === 'waited'));
+    expect(c.frames.find((f) => f.id === 'waited')).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE', message: 'slow down', retryable: true, retryAfterMs: 1_500 } });
+  });
+});
+
 describe('probes', () => {
   it('run their startup check once, and add their fields to /health', async () => {
     let started = 0;

@@ -1,10 +1,10 @@
-# HS-04: Approvals
+# Conformance and drift guard
 
-Written by HS-04, which owns this file (see [extending.md](extending.md)). The README links every card's file.
+Written by the method group that owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 ## What it adds
 
-(To be written by HS-04: the methods, tools or events it implements, and how they map to Hermes.)
+(To be written by its group: the methods, tools or events it implements, and how they map to Hermes.)
 
 ## Settings
 

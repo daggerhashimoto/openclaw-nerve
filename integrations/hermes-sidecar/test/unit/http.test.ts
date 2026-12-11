@@ -105,6 +105,24 @@ describe('createHttpTransport', () => {
     dead.close();
   });
 
+  it('answers a request while more event streams are open than the request pool holds sockets', async () => {
+    const base = await serve((req, res) => {
+      if (req.url?.includes('/events')) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(': open\n\n');
+        return; // held open, as a run's stream is
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+    transport = createHttpTransport({ baseUrl: base, apiKey: KEY, timeoutMs: 1_500 });
+    const streams = await Promise.all(Array.from({ length: 40 }, (_v, i) => transport!.stream({ method: 'GET', path: ['v1', 'runs', `run_${i}`, 'events'], idleTimeoutMs: 30_000 })));
+    const startedAt = Date.now();
+    await expect(transport.request({ method: 'POST', path: ['v1', 'runs', 'run_0', 'clarify'], body: { answer: 'yes' } })).resolves.toMatchObject({ status: 200 });
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    for (const stream of streams) stream.close();
+  });
+
   it('streams a body as text and lets the caller close it', async () => {
     const base = await serve((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });

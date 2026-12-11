@@ -1,0 +1,71 @@
+: provenance: Hermes Agent v1.0.0 (commit 2e0157dd930767521e3f9ed1a7f61a7b59a0576d), GET /v1/runs/{id}/events
+: (gateway/platforms/api_server_runs.py:1294), captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09,
+: model opencode-go/deepseek-v4.1-flash. An approval answered 'once'. The stream below is unchanged.
+
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851311.5460246, "tool": "terminal", "preview": "ls -la hsr0-appr-once + 1 command", "tool_call_id": "call_dcd626ad73544e27b32a9097", "seq": 0}
+
+id: 1
+data: {"event": "tool.completed", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851311.7340918, "tool": "terminal", "duration": 0, "error": false, "tool_call_id": "call_dcd626ad73544e27b32a9097", "preview": "", "seq": 1}
+
+id: 2
+data: {"event": "tool.started", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851313.5813367, "tool": "terminal", "preview": "rm -r hsr0-appr-once", "tool_call_id": "call_c9d94a04301348b78520892f", "seq": 2}
+
+id: 3
+data: {"event": "approval.request", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851313.62199, "kind": "approval", "prompt_id": "1947ea279ab64f72b6ae216b03496f97", "execution_generation": 1, "command": "rm -r hsr0-appr-once", "description": "recursive delete", "choices": ["once", "deny", "session", "always"], "seq": 3}
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+: keepalive
+
+id: 4
+data: {"event": "approval.settled", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851438.9415562, "prompt_id": "1947ea279ab64f72b6ae216b03496f97", "execution_generation": 1, "seq": 4}
+
+id: 5
+data: {"event": "tool.completed", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851439.049497, "tool": "terminal", "duration": 0, "error": false, "tool_call_id": "call_c9d94a04301348b78520892f", "preview": "", "seq": 5}
+
+id: 6
+data: {"event": "tool.started", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851440.714047, "tool": "terminal", "preview": "ls -d hsr0-appr-once", "tool_call_id": "call_095f6cb5e3c4406482b31c38", "seq": 6}
+
+id: 7
+data: {"event": "tool.completed", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851440.8064241, "tool": "terminal", "duration": 0, "error": true, "tool_call_id": "call_095f6cb5e3c4406482b31c38", "preview": "", "seq": 7}
+
+id: 8
+data: {"event": "message.delta", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851442.4321628, "delta": "\n\nIt ran and", "seq": 8}
+
+id: 9
+data: {"event": "message.delta", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851442.4355714, "delta": " succeeded \u2014", "seq": 9}
+
+id: 10
+data: {"event": "message.delta", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851442.460177, "delta": " the directory is gone", "seq": 10}
+
+id: 11
+data: {"event": "message.delta", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851442.4811895, "delta": " (exit code 0).", "seq": 11}
+
+id: 12
+data: {"event": "run.completed", "run_id": "run_da25312ec42a4d5e8611345fa1eaf905", "timestamp": 1796851442.6467946, "output": "It ran and succeeded \u2014 the directory is gone (exit code 0).", "usage": {"input_tokens": 46198, "output_tokens": 394, "total_tokens": 46592}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 12}
+
+: stream closed
+

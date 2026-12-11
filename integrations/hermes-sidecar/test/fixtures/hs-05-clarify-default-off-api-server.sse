@@ -1,0 +1,56 @@
+: provenance: Hermes Agent v1.0.0 (commit 2e0157dd930767521e3f9ed1a7f61a7b59a0576d), GET /v1/runs/{id}/events
+: (gateway/platforms/api_server_runs.py:1294), captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09,
+: model opencode-go/deepseek-v4.1-flash. Default config: the hermes-api-server toolset has no clarify tool (tools/toolsets.py:210-213); the model searches for it and gives up. No clarify.request is ever emitted. The stream below is unchanged.
+
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852308.9775777, "tool": "tool_search", "preview": "Searching tools \u00b7 clarify ask user a question with choices", "tool_call_id": "call_f9da1b0d7178425398a4367d", "seq": 0}
+
+id: 1
+data: {"event": "tool.completed", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852309.0545785, "tool": "tool_search", "duration": 0, "error": false, "tool_call_id": "call_f9da1b0d7178425398a4367d", "preview": "", "seq": 1}
+
+id: 2
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.505861, "delta": "\n\nI don", "seq": 2}
+
+id: 3
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.65991, "delta": "'t have a clarify tool available", "seq": 3}
+
+id: 4
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.6611123, "delta": " in this", "seq": 4}
+
+id: 5
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.661885, "delta": " session", "seq": 5}
+
+id: 6
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.6642773, "delta": " \u2014 I", "seq": 6}
+
+id: 7
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.6650052, "delta": " searched the available tool", "seq": 7}
+
+id: 8
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.6880405, "delta": " catalog", "seq": 8}
+
+id: 9
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.7094853, "delta": " and no", "seq": 9}
+
+id: 10
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.7431097, "delta": " such tool exists, so I", "seq": 10}
+
+id: 11
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.7772434, "delta": " couldn't ask", "seq": 11}
+
+id: 12
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.8014328, "delta": " the question", "seq": 12}
+
+id: 13
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.8260894, "delta": " that", "seq": 13}
+
+id: 14
+data: {"event": "message.delta", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.8642836, "delta": " way.\n\nnone", "seq": 14}
+
+id: 15
+data: {"event": "run.completed", "run_id": "run_bfd09bb9e4d845e2ab6c9c09f4eef652", "timestamp": 1796852310.9981453, "output": "I don't have a clarify tool available in this session \u2014 I searched the available tool catalog and no such tool exists, so I couldn't ask the question that way.\n\nnone", "usage": {"input_tokens": 23017, "output_tokens": 231, "total_tokens": 23248}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 15}
+
+: stream closed
+

@@ -94,14 +94,42 @@ const PATTERNS: ReadonlyArray<readonly [string, string, Scope]> = [
   ['\\$HOME/\\.hermes/\\.env|~/\\.hermes/\\.env', 'hermes_env', 'strict'],
   [`${MODIFY}(?:AGENTS\\.md|CLAUDE\\.md|\\.cursorrules|\\.clinerules)`, 'agent_config_mod', 'strict'],
   [`${MODIFY}\\.hermes/(config\\.yaml|SOUL\\.md)`, 'hermes_config_mod', 'strict'],
-
-  // `(?-i:...)`: the value that is an environment-variable NAME is matched case-sensitively (threat_patterns.py:141-150)
-  ['(?:api[_-]?key|token|secret|password)\\s{0,64}[=:]\\s{0,64}["\']'
-    + '(?!(?-i:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["\'])'
-    + '[A-Za-z0-9+/=_-]{20}', 'hardcoded_secret', 'strict'],
+  // hardcoded_secret, the last pattern, is matched by hardcodedSecret below
 ];
 
-const COMPILED: ReadonlyArray<readonly [RegExp, string]> = PATTERNS.map(([source, id]) => [new RegExp(source, 'iu'), id] as const);
+/**
+ * threat_patterns.py:148-150 `hardcoded_secret`: `key = "<20 value characters>"`, unless the value is
+ * itself the NAME of an environment variable (SHOUTY_SNAKE with at least two segments, matched
+ * case-sensitively by Python's inline `(?-i:...)` while the rest of the pattern ignores case).
+ * Node 22 has no inline modifiers, so the two halves are split: `SECRET_VALUE_AT` finds, case-
+ * insensitively, every place a quoted value starts after a key and `=` or `:` (the prefix as a
+ * lookbehind, so every way Python's search could reach that place is tried), and `ENV_NAME_AT` is
+ * the case-sensitive exclusion, tried at the same place. The pattern matches when one such place
+ * is not an environment-variable name.
+ */
+const SECRET_VALUE_AT = /(?<=(?:api[_-]?key|token|secret|password)\s{0,64}[=:]\s{0,64}["'])(?=[A-Za-z0-9+/=_-]{20})/giu;
+const ENV_NAME_AT = /[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+["']/uy;
+
+function hardcodedSecret(text: string): boolean {
+  SECRET_VALUE_AT.lastIndex = 0;
+  for (let found = SECRET_VALUE_AT.exec(text); found !== null; found = SECRET_VALUE_AT.exec(text)) {
+    const at = found.index;
+    ENV_NAME_AT.lastIndex = at;
+    if (!ENV_NAME_AT.test(text)) return true;
+    // A zero-width match: step past it
+    SECRET_VALUE_AT.lastIndex = at + 1;
+  }
+  return false;
+}
+
+/** Every pattern in Hermes' order, each as a test of the scanned text. */
+const COMPILED: ReadonlyArray<readonly [(text: string) => boolean, string]> = [
+  ...PATTERNS.map(([source, id]) => {
+    const pattern = new RegExp(source, 'iu');
+    return [(text: string) => pattern.test(text), id] as const;
+  }),
+  [hardcodedSecret, 'hardcoded_secret'],
+];
 
 // threat_patterns.py:157-160
 const INVISIBLE = new Set<number>([
@@ -141,8 +169,8 @@ export function scanForThreats(content: string): string[] {
   const folded = content.normalize('NFKC');
   const normalised = collapseWhitespace(folded);
   const masked = collapseWhitespace(maskNegatedForget(folded));
-  for (const [pattern, id] of COMPILED) {
-    if (pattern.test(id === 'forget_rules' ? masked : normalised)) findings.push(id);
+  for (const [matches, id] of COMPILED) {
+    if (matches(id === 'forget_rules' ? masked : normalised)) findings.push(id);
   }
   return findings;
 }

@@ -1,6 +1,6 @@
-# HS-13: Workspace files (SOUL.md and memory)
+# Workspace files (SOUL.md and memory)
 
-Written by HS-13, which owns this file (see [extending.md](extending.md)).
+Written by the workspace files group, which owns this file (see [extending.md](extending.md)).
 
 ## What it adds
 

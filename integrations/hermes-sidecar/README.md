@@ -123,7 +123,7 @@ Nerve's config panel, Memory panel and file browser can show and edit Hermes' pe
 3. If you changed `memory.memory_char_limit` or `memory.user_char_limit` in Hermes' `config.yaml`, set `HERMES_SIDECAR_WORKSPACE_MEMORY_CHAR_LIMIT` and `HERMES_SIDECAR_WORKSPACE_USER_CHAR_LIMIT` to the same numbers.
 4. Start Nerve with `NERVE_WORKSPACE_REMOTE=true`, so it reads and writes the agent's files through the sidecar rather than a local OpenClaw workspace.
 
-Unset or unreadable, the three `agents.files.*` methods are not advertised and the startup log says why. Hermes reads `SOUL.md` and the memory snapshot when a session starts, so an edit reaches the model in the next new chat. Details: [workspace files and memory](docs/hs-13.md).
+Unset or unreadable, the three `agents.files.*` methods are not advertised and the startup log says why. Hermes reads `SOUL.md` and the memory snapshot when a session starts, so an edit reaches the model in the next new chat. Details: [workspace files and memory](docs/workspace.md).
 
 ### Device allow-list
 
@@ -167,7 +167,7 @@ Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking ab
 | Question forms (opt-in in Hermes) | `question.list`, `question.resolve`; events `question.requested`, `question.resolved` | `clarify.request` on the run's stream, `POST /v1/runs/{id}/clarify` | [questions](docs/hs-05.md) |
 | Usage panel and the Desk's activity | `sessions.usage`, `sessions.usage.logs`, `usage.status` | token and cost columns of `GET /api/sessions`, message pages | [usage](docs/hs-06.md) |
 | Turns from Hermes' CLI, apps and crons in an open tab | `sessions.messages.subscribe`, `sessions.messages.unsubscribe`; event `session.message` | polling the session's newest rows and the session list | [session events](docs/hs-07.md) |
-| Config panel, Memory panel and file browser: `SOUL.md`, `MEMORY.md`, `USER.md` (sidecar on Hermes' machine) | `agents.files.list`, `agents.files.get`, `agents.files.set` | Hermes' files under its home, memory changed under Hermes' own lock | [workspace files and memory](docs/hs-13.md) |
+| Config panel, Memory panel and file browser: `SOUL.md`, `MEMORY.md`, `USER.md` (sidecar on Hermes' machine) | `agents.files.list`, `agents.files.get`, `agents.files.set` | Hermes' files under its home, memory changed under Hermes' own lock | [workspace files and memory](docs/workspace.md) |
 | Nerve's server: Kanban results, session info | `POST /tools/invoke` with `sessions_history`, `subagents`, `sessions_list`, `session_status` | the same methods, inside the sidecar | [tools](docs/hs-08.md) |
 | Health and compatibility | `GET /health` (with `checks`) | Hermes' `/health`, and route probes when the version is in doubt | [conformance](docs/hs-09.md) |
 | Access control | token, device signatures and allow-list, peers, origins, rate limits, lockout | | [security](docs/hs-10.md) |
@@ -349,7 +349,7 @@ A method group is advertised only when its module exports handlers (and it is en
 - [Usage](docs/hs-06.md)
 - [Session events](docs/hs-07.md): turns made outside the sidecar
 - [Tools facade](docs/hs-08.md): `POST /tools/invoke`
-- [Workspace files and memory](docs/hs-13.md): Hermes' `SOUL.md`, `MEMORY.md` and `USER.md` in Nerve, on Hermes' machine
+- [Workspace files and memory](docs/workspace.md): Hermes' `SOUL.md`, `MEMORY.md` and `USER.md` in Nerve, on Hermes' machine
 - [Conformance and drift guard](docs/hs-09.md): startup checks, `/health` checks, and what to do when a guard fires
 - [Security hardening](docs/hs-10.md): the threat model, devices, peers, origins and limits
 

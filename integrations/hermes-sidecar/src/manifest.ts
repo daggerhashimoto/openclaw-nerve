@@ -126,10 +126,10 @@ export const METHODS: readonly MethodEntry[] = [
 ];
 
 export const TOOLS: readonly ToolEntry[] = [
-  { kind: 'tool', name: 'sessions_history', status: 'unsupported', owner: 'HS-08', reason: NOT_YET },
-  { kind: 'tool', name: 'subagents', status: 'unsupported', owner: 'HS-08', reason: NOT_YET },
-  { kind: 'tool', name: 'sessions_list', status: 'unsupported', owner: 'HS-08', reason: NOT_YET },
-  { kind: 'tool', name: 'session_status', status: 'unsupported', owner: 'HS-08', reason: NOT_YET },
+  { kind: 'tool', name: 'sessions_history', status: 'implemented', owner: 'HS-08' },
+  { kind: 'tool', name: 'subagents', status: 'implemented', owner: 'HS-08' },
+  { kind: 'tool', name: 'sessions_list', status: 'implemented', owner: 'HS-08' },
+  { kind: 'tool', name: 'session_status', status: 'implemented', owner: 'HS-08' },
   { kind: 'tool', name: 'memory_store', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no memory write API (memory_write_api:false)' },
 ];
 

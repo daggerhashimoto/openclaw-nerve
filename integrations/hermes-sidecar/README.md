@@ -106,7 +106,7 @@ Hermes picks the change up at its next run; restart the sidecar, which decides a
 
 ### Skills
 
-Nerve's Skills tab lists Hermes' skills. Without `HERMES_SIDECAR_HERMES_HOME`, it shows the skills Hermes offers to API runs, all active, with source `hermes`. Where each came from, which ones are off, and the skills Hermes does not offer need a sidecar on Hermes' machine with `HERMES_SIDECAR_HERMES_HOME` set. The tab is read-only: turn skills on or off with `hermes skills` or `skills.disabled` in Hermes' `config.yaml`. Nothing needs changing in Hermes' config. Skip Nerve's `npm run skills:install` step; it installs OpenClaw skills, which Hermes does not read. Nerve reads the list through its skills route, which asks the gateway when its host has no OpenClaw CLI of its own. Details: [skills](docs/hs-14.md).
+Nerve's Skills tab lists Hermes' skills. Without `HERMES_SIDECAR_HERMES_HOME`, it shows the skills Hermes offers to API runs, all active, with source `hermes`. Where each came from, which ones are off, and the skills Hermes does not offer need a sidecar on Hermes' machine with `HERMES_SIDECAR_HERMES_HOME` set. The tab is read-only: turn skills on or off with `hermes skills` or `skills.disabled` in Hermes' `config.yaml`. Nothing needs changing in Hermes' config. Skip Nerve's `npm run skills:install` step; it installs OpenClaw skills, which Hermes does not read. Nerve reads the list through its skills route, which asks the gateway when its host has no OpenClaw CLI of its own. Details: [skills](docs/skills.md).
 
 ### Desk summaries and the day brief (one-shot runs)
 
@@ -156,7 +156,7 @@ Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking ab
 | Model picker and effort, per session | `models.list`, `status`, `sessions.patch` (`model`, `thinkingLevel`) | `GET /api/model/options`; the model goes in each run body | [sessions lifecycle](docs/hs-01.md), [roster, models and status](docs/hs-02.md) |
 | Desk summaries and day brief (opt-in) | `agent` | one-shot `POST /v1/runs` in a throwaway session | [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) |
 | Crons tab | `cron.list`, `cron.runs`, `cron.add`, `cron.update`, `cron.remove`, `cron.run` | Hermes' own scheduler, `/api/jobs` | [crons](docs/hs-03.md) |
-| Skills tab (read-only) | `skills.status` | `GET /v1/skills`; with `HERMES_SIDECAR_HERMES_HOME`, also Hermes' `skills/` directory and the `skills:` block of its `config.yaml` | [skills](docs/hs-14.md) |
+| Skills tab (read-only) | `skills.status` | `GET /v1/skills`; with `HERMES_SIDECAR_HERMES_HOME`, also Hermes' `skills/` directory and the `skills:` block of its `config.yaml` | [skills](docs/skills.md) |
 | Attention queue: command approvals | `exec.approval.list`, `exec.approval.resolve`; events `exec.approval.requested`, `exec.approval.resolved` | `approval.request` on the run's stream, `POST /v1/runs/{id}/approval` | [approvals](docs/hs-04.md) |
 | Question forms (opt-in in Hermes) | `question.list`, `question.resolve`; events `question.requested`, `question.resolved` | `clarify.request` on the run's stream, `POST /v1/runs/{id}/clarify` | [questions](docs/hs-05.md) |
 | Usage panel and the Desk's activity | `sessions.usage`, `sessions.usage.logs`, `usage.status` | token and cost columns of `GET /api/sessions`, message pages | [usage](docs/hs-06.md) |

@@ -34,7 +34,7 @@ import { DEFAULT_HOME_LIMITS, notAHermesHome, readSkillsHome } from './skillsHom
  * workspace files). This group's own setting turns `skills.status` off.
  */
 export const settings = defineSettings('skills', (read) => ({
-  /** Whether `skills.status` is offered at all (docs/hs-14.md says why it can be turned off). */
+  /** Whether `skills.status` is offered at all (docs/skills.md says why it can be turned off). */
   skillsStatus: read.boolean('HERMES_SIDECAR_SKILLS_STATUS', { default: true }),
 }));
 

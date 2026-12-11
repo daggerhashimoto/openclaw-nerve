@@ -1,4 +1,4 @@
-# Skills (HS-14)
+# Skills
 
 `skills.status` reports Hermes' skills in the shape of OpenClaw's skill status, for Nerve's Skills tab (the workspace config panel). It is read-only.
 
@@ -11,7 +11,7 @@ Hermes' API lists the skills it offers (`GET /v1/skills`, `gateway/platforms/api
 
 | Setting | Default | What it does |
 |---|---|---|
-| `HERMES_SIDECAR_HERMES_HOME` | unset | Hermes' home directory (declared once, in `src/hermes/home.ts`), as an absolute path: `~/.hermes` written out by default, or the profile's own directory when you use Hermes profiles (one sidecar fronts one profile). Set, `skills.status` gives the full picture; unset, Hermes' listing alone. The workspace files (HS-13) use the same setting. |
+| `HERMES_SIDECAR_HERMES_HOME` | unset | Hermes' home directory (declared once, in `src/hermes/home.ts`), as an absolute path: `~/.hermes` written out by default, or the profile's own directory when you use Hermes profiles (one sidecar fronts one profile). Set, `skills.status` gives the full picture; unset, Hermes' listing alone. The [workspace files](workspace.md) use the same setting. |
 | `HERMES_SIDECAR_SKILLS_STATUS` | `true` | Set to `false` to leave `skills.status` out altogether. See [Nerve and `skills.status`](#nerve-and-skillsstatus). |
 
 When the home is set, the sidecar checks it at startup: it must exist, be readable, and hold `config.yaml` or `skills/`. Otherwise `skills.status` falls back to Hermes' listing alone, and the log says why, without the path. Nothing needs changing in Hermes' own config for either mode.

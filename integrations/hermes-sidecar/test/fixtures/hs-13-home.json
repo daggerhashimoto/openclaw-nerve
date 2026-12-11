@@ -1,0 +1,8 @@
+{
+  "provenance": "Files of a Hermes home in Hermes v1.0.0's on-disk formats (commit 2e0157dd, 2026-12-09): SOUL.md at <home>/SOUL.md (agent/prompt_builder.py:1547); MEMORY.md and USER.md at <home>/memories/ (tools/memory_tool.py:37-39), entries joined by \"\\n§\\n\" and written without a trailing newline (tools/memory_tool_store.py:25, :715-721). Not captured over HTTP: Hermes' API has no route for these files. The texts are made up.",
+  "files": {
+    "SOUL.md": "# Soul\n\nYou are a careful assistant. Answer briefly and say when you are unsure.\n",
+    "memories/MEMORY.md": "User's project uses pnpm, not npm.\n§\nDeploys go out on Thursdays after 14:00.\n§\nThe staging database is read-only;\nask before running migrations there.",
+    "memories/USER.md": "Name: Ada\n§\nPrefers short answers with code first."
+  }
+}

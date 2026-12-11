@@ -306,7 +306,7 @@ Writes are atomic (temp file, fsync, rename) and debounced; a failed write leave
 
 ## Known limits
 
-- **Not supported:** voice (Hermes reports no audio or realtime voice), Better (an OpenClaw plugin; Nerve hides it), creating and deleting agents (Hermes profiles are made with its CLI; one sidecar fronts one profile), artifact downloads, the `memory_store` tool (memories reach Hermes only through `agents.files.set` until the tool is wired), and restarting the gateway from a client. Nerve hides or falls back for each.
+- **Not supported:** voice (Hermes reports no audio or realtime voice), Better (an OpenClaw plugin; Nerve hides it), creating and deleting agents (Hermes profiles are made with its CLI; one sidecar fronts one profile), artifact downloads, and restarting the gateway from a client. Nerve hides or falls back for each.
 - **No attachments on `chat.send`.**
 - **Turns made outside the sidecar** (Hermes' CLI, its apps, its crons) appear in an open tab row by row as Hermes stores them, within a few seconds, not streamed word by word, and with no "running" indicator: nothing in Hermes' HTTP API says such a turn is going.
 - **Approvals and questions only for runs the sidecar started.** A dangerous command or a clarify question in a turn started in Hermes' own apps, its CLI or a cron does not reach Nerve; Hermes has no HTTP feed of other runs' prompts.

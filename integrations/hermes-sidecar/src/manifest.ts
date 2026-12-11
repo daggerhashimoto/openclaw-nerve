@@ -64,12 +64,12 @@ export const METHODS: readonly MethodEntry[] = [
   m('agents.list', 'operator.read', 'implemented', 'HS-00'),
 
   // HS-01: sessions lifecycle
-  m('sessions.create', 'dynamic', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.delete', 'dynamic', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.reset', 'operator.admin', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.patch', 'dynamic', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.get', 'operator.read', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.send', 'operator.write', 'unsupported', 'HS-01', NOT_YET),
+  m('sessions.create', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.delete', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.reset', 'operator.admin', 'implemented', 'HS-01'),
+  m('sessions.patch', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.get', 'operator.read', 'implemented', 'HS-01'),
+  m('sessions.send', 'operator.write', 'implemented', 'HS-01'),
 
   // HS-02: roster, models, status
   m('models.list', 'operator.read', 'unsupported', 'HS-02', NOT_YET),

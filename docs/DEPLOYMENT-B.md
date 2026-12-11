@@ -36,7 +36,7 @@ Chat, sessions, Crons and Kanban work well. Workspace features do not have full 
 | Rename, move, trash, restore | Not available | These routes return `501 Not supported for remote workspaces` |
 | Raw image and PDF preview, video and audio playback, workspace paths in chat messages | Not available | Raw files return 404 and path lookups return 501, so clicking a path does nothing |
 | Memory tab | Not available | Shows a "Sandboxed workspace" notice. Manage `MEMORY.md` and the daily files on the gateway host |
-| Skills (in the Config tab) | Reflects the Nerve host | Runs `openclaw skills list --json` on the Nerve host, so it needs the `openclaw` CLI there and shows that install's skills |
+| Skills (in the Config tab) | Reflects the Nerve host | Runs `openclaw skills list --json` on the Nerve host and shows that install's skills. Without the `openclaw` CLI there, Nerve asks the gateway's own `skills.status` instead |
 | Model lists (model picker, new session dialog, cron dialog) | Full on current OpenClaw | Read from the gateway's `models.list` RPC. Only older gateways without `models.list` fall back to `agents.defaults.model` and `agents.defaults.models` in `~/.openclaw/openclaw.json` on the Nerve host (or `OPENCLAW_CONFIG_PATH`) |
 | Cron delivery channels | Reflect the Nerve host | Read the `channels` keys from `~/.openclaw/openclaw.json` on the Nerve host. The list is empty without that file |
 | Token and cost totals | Full on current OpenClaw | Read from the gateway's `sessions.usage` RPC (covering every agent for Today, 7d or 30d). Only older gateways without `sessions.usage` fall back to scanning `.jsonl` transcripts in `SESSIONS_DIR` on the Nerve host, which has no remote gateway sessions |

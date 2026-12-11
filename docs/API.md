@@ -1150,6 +1150,7 @@ The file write is what counts: if the gateway `memory_store` call fails, the err
 |--------|------|-----------|
 | 400 | `{ "ok": false, "error": "<first validation message>" }`, for example `Text is required` or `Text too long (max 10000 chars)` | Invalid body |
 | 400 | `{ "ok": false, "error": "Invalid agentId" }` | Invalid `agentId` |
+| 422 | `{ "ok": false, "error": "<the gateway's reason>" }` | The workspace is on the gateway and the gateway refused the write (for example a content check, a size limit, or the file changed since it was read) |
 | 500 | `{ "ok": false, "error": "Failed to store memory" }`, or with `Failed to store memory (remote workspace)` as the message | Write failed |
 | 500 | `{ "error": "Internal server error" }` | Request body is not valid JSON |
 
@@ -1197,6 +1198,7 @@ Send `baseContent`, the section text you loaded, to avoid overwriting lines some
 | 400 | `Invalid agentId` | Invalid `agentId` |
 | 404 | `File not found` or `Section not found` | Missing file or section |
 | 409 | `Section changed since you opened it` | `baseContent` no longer matches the section. The file is left as it is |
+| 422 | the gateway's reason | The workspace is on the gateway and the gateway refused the write (for example a content check, a size limit, or the file changed since it was read) |
 | 500 | `Failed to update memory section` | Write failed |
 
 A request body that is not valid JSON returns 500 with `{ "error": "Internal server error" }`.
@@ -1248,6 +1250,7 @@ An `item` delete removes every bullet or numbered line in `MEMORY.md` that match
 | 400 | First validation message, for example `Query is required` or `Query too long` | Invalid body |
 | 400 | `Invalid agentId` | Invalid `agentId` |
 | 404 | `Memory not found in MEMORY.md` or `Memory not found in memory/<date>.md` | Nothing matched, the file is missing, or `date` is invalid |
+| 422 | the gateway's reason | The workspace is on the gateway and the gateway refused the write (for example a content check, a size limit, or the file changed since it was read) |
 | 500 | `Failed to delete memory` | Unexpected error |
 
 A request body that is not valid JSON returns 500 with `{ "error": "Internal server error" }`.
@@ -1902,7 +1905,7 @@ Reads a workspace file by key. For a local workspace, Nerve reads the file from 
 { "ok": true, "content": "# SOUL.md\n\nYou are..." }
 ```
 
-When the content came from the gateway, the response also contains `"remoteWorkspace": true`.
+When the content came from the gateway, the response also contains `"remoteWorkspace": true`. It also contains `"readOnly": true` when a save of the file cannot happen: the workspace is not on the Nerve host and the connected gateway lists its methods without `agents.files.set`. When the gateway cannot hand out the file at all, see [Not available on this gateway](#not-available-on-this-gateway).
 
 A missing local `CHAT_PATH_LINKS.json` is recreated and returned instead of a 404. The file is written to the workspace and seeded with `prefixes` (`/workspace/`, the workspace root, and `<home>/.openclaw/workspace/` and `<home>/workspace/` when the home directory can be inferred) and empty `aliases`.
 
@@ -2107,6 +2110,13 @@ Lists the OpenClaw skills of the selected agent via `openclaw skills list --json
 
 An older OpenClaw CLI that rejects `--agent` is handled by a fallback: Nerve creates a temporary OpenClaw config whose `agents.defaults.workspace` points at the selected agent workspace, then runs `openclaw skills list --json` from that workspace.
 
+Nerve asks the connected gateway's own `skills.status` (with `agentId`) instead, and returns its `skills` the same way, when the gateway listed that method at connect and either:
+
+- it is another gateway on the Nerve host: the gateway URL is loopback but on another port than this host's OpenClaw uses (`OPENCLAW_GATEWAY_PORT`, else `gateway.port` in its config, else 18789; with a named `OPENCLAW_PROFILE` this is not decided and the CLI runs), or
+- the Nerve host has no `openclaw` CLI.
+
+With no CLI and a gateway that lists its methods without `skills.status`, the answer is "not available on this gateway" (see [Not available on this gateway](#not-available-on-this-gateway)).
+
 **Rate limit:** General (60/min)
 
 **Query parameters:**
@@ -2143,7 +2153,7 @@ Skill entries are passed through from the CLI. `homepage` is optional. A skill t
 | Status | Condition |
 |--------|-----------|
 | 400 | `agentId` is not a valid agent id (`Invalid agent id: <id>`) |
-| 502 | The CLI is missing, timed out, failed, or printed output that is not a skills list (for example `openclaw CLI not found in PATH`) |
+| 502 | The CLI is missing (and the gateway sent no method list), timed out, failed, or printed output that is not a skills list (for example `openclaw CLI not found in PATH`); or the gateway's `skills.status` failed |
 
 ---
 
@@ -4075,6 +4085,22 @@ Other errors you may see on any route:
 | 401 | `{ "error": "Authentication required" }` or `{ "error": "Invalid or expired session" }` | `NERVE_AUTH=true` and the session cookie is missing, invalid or expired |
 | 413 | plain text `Request body too large` | Body larger than the global limit (about 13 MB) |
 | 429 | plain text `Too many requests. Please try again later.` | Rate limit exceeded (see below) |
+
+### Not available on this gateway
+
+A gateway lists the methods it takes in its connect reply. When a route needs a gateway method or tool that the connected gateway listed itself without, or a local OpenClaw file or CLI that is not on the Nerve host, it gives one typed answer: the route's usual fields (an empty list, a `source`), then
+
+```json
+{ "ok": false, "code": "gateway_unsupported", "error": "Not available on this gateway.", "missing": "cron.list" }
+```
+
+`missing` names what is not there: a gateway method, `tool:<name>` (only from a gateway that lists its methods without `tools.invoke`, that is, one with no tools at all), or `openclaw-cli`. Tell this answer apart by `code`, not by the status, because the status depends on the request:
+
+- **200** for a read the page makes on its own: `GET /api/crons`, `GET /api/crons/:id/runs`, `GET /api/gateway/models`, `GET /api/tokens`, `GET /api/workspace/:key`, `GET /api/skills`, `POST /api/attention/summaries` and `POST /api/attention/day-summary`. "This gateway does not offer that" is a complete answer to a read, and a browser logs every non-2xx response as a console error.
+- **501** for a request that carries out something the operator asked for: cron changes and runs, `POST /api/gateway/session-patch`, `POST /api/gateway/restart`, `PUT /api/workspace/:key`, `POST /api/memories`, `POST /api/kanban/tasks/:id/execute` and the voice-call routes. The action did not happen, and a client must not read that as success.
+- `GET /api/sessions/media` also answers **501**, though the page reads it on its own: a 200 from it is image bytes.
+
+A gateway that lists every method Nerve uses, `tools.invoke` included (current OpenClaw does), or sends no list (an older OpenClaw), never gets this answer. On such a gateway a tool it does not offer for a session is an ordinary failure, as it always was.
 
 ---
 

@@ -168,7 +168,21 @@ export async function gatewayLacksMethodNow(method: string): Promise<boolean> {
   return gatewayLacksMethod(method);
 }
 
-setGatewayMethodProbe({ known: gatewayLacksMethod, afterConnect: gatewayLacksMethodNow });
+/** Whether the gateway listed `method` at connect, connecting first; false with no list or no connection. */
+export async function gatewayListsMethodNow(method: string): Promise<boolean> {
+  if (shuttingDown) return false;
+  ensureConnection();
+  if (!connected && connectPromise) {
+    try {
+      await connectPromise;
+    } catch {
+      return false;
+    }
+  }
+  return advertisedMethods?.has(method) === true;
+}
+
+setGatewayMethodProbe({ known: gatewayLacksMethod, afterConnect: gatewayLacksMethodNow, listsAfterConnect: gatewayListsMethodNow });
 
 let ws: WebSocket | null = null;
 let activeSocket: WebSocket | null = null;

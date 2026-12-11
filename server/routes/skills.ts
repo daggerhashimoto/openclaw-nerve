@@ -1,10 +1,16 @@
 /**
  * Skills API Routes
  *
- * GET /api/skills - List an agent's skills via `openclaw skills list --json --agent <id>`
+ * GET /api/skills - List an agent's skills.
+ *
+ * On this host's OpenClaw the listing runs `openclaw skills list --json --agent <id>`, as it always
+ * has (that command asks its gateway's `skills.status` itself). The connected gateway's own
+ * `skills.status` is asked instead, with the same report shape, when the gateway listed that method
+ * and either is not this host's OpenClaw (a loopback gateway on another port than this host's
+ * OpenClaw config names) or there is no CLI here. Neither: "not available on this gateway".
  */
 
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import { execFile, type ExecFileException } from 'node:child_process';
@@ -13,7 +19,9 @@ import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { resolveOpenclawBin } from '../lib/openclaw-bin.js';
 import { InvalidAgentIdError, normalizeAgentId, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { config } from '../lib/config.js';
-import { gatewayLacks, gatewayUnsupportedRead } from '../lib/gateway-support.js';
+import { gatewayLacks, gatewayLists, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
+import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { getLocalOpenClawGatewayPort } from '../lib/openclaw-config.js';
 
 const app = new Hono();
 
@@ -98,8 +106,11 @@ function extractJsonPayload(stdout: string): unknown {
 }
 
 function parseSkillsOutput(stdout: string): RawSkill[] {
-  const parsed = extractJsonPayload(stdout);
+  return readSkillsPayload(extractJsonPayload(stdout));
+}
 
+/** The skills of a status report: the CLI's JSON, or a gateway's `skills.status` answer (same shape). */
+function readSkillsPayload(parsed: unknown): RawSkill[] {
   if (Array.isArray(parsed)) {
     return parsed as RawSkill[];
   }
@@ -234,6 +245,34 @@ function isUnknownAgentOption(err: unknown): boolean {
   return err instanceof SkillsRouteError && /unknown option/i.test(err.stderr);
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+/**
+ * Whether the gateway Nerve connects to is surely not this host's OpenClaw: it is on this host
+ * (loopback) but on another port than the one this host's OpenClaw config names. A remote gateway,
+ * or a port OpenClaw itself would have to work out (a named profile), is not decided here, and the
+ * listing goes on as it always has.
+ */
+function isOtherLocalGateway(): boolean {
+  let url: URL;
+  try {
+    url = new URL(config.gatewayUrl);
+  } catch {
+    return false;
+  }
+  if (!LOOPBACK_HOSTS.has(url.hostname)) return false;
+  const localPort = getLocalOpenClawGatewayPort();
+  if (localPort === null) return false;
+  const port = Number(url.port) || (url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80);
+  return port !== localPort;
+}
+
+/** The connected gateway's own skill status for an agent. */
+async function gatewaySkills(agentId?: string): Promise<RawSkill[]> {
+  const id = normalizeAgentId(agentId);
+  return readSkillsPayload(await gatewayRpcCall('skills.status', { agentId: id }, SKILLS_TIMEOUT_MS));
+}
+
 async function execOpenclawSkills(agentId?: string): Promise<RawSkill[]> {
   const id = normalizeAgentId(agentId);
 
@@ -247,9 +286,26 @@ async function execOpenclawSkills(agentId?: string): Promise<RawSkill[]> {
   }
 }
 
-app.get('/api/skills', rateLimitGeneral, async (c) => {
+/** The gateway's own listing, as the route answers it. */
+async function answerFromGateway(c: Context, agentId: string | undefined) {
   try {
-    const skills = await execOpenclawSkills(c.req.query('agentId'));
+    return c.json({ ok: true, skills: await gatewaySkills(agentId) });
+  } catch (err) {
+    if (err instanceof InvalidAgentIdError) return c.json({ ok: false, error: err.message }, 400);
+    const missing = unsupportedRequirement(err);
+    if (missing) return gatewayUnsupportedRead(c, missing, { skills: [] });
+    const message = err instanceof Error ? err.message : 'Failed to list skills';
+    console.error('[skills] gateway skills.status error:', message);
+    return c.json({ ok: false, error: message }, 502);
+  }
+}
+
+app.get('/api/skills', rateLimitGeneral, async (c) => {
+  const agentId = c.req.query('agentId');
+  // Another gateway on this host (not the OpenClaw this host's CLI would ask): its own list, if it has one
+  if (isOtherLocalGateway() && await gatewayLists('skills.status')) return answerFromGateway(c, agentId);
+  try {
+    const skills = await execOpenclawSkills(agentId);
     return c.json({ ok: true, skills });
   } catch (err) {
     if (err instanceof InvalidAgentIdError) {
@@ -257,11 +313,12 @@ app.get('/api/skills', rateLimitGeneral, async (c) => {
     }
 
     const message = err instanceof Error ? err.message : 'Failed to list skills';
-    // The listing runs this host's OpenClaw CLI. Without it, and connected to a gateway that lists its
-    // methods without skills.status, there are no OpenClaw skills to show: not a failure. Only this
-    // path asks the gateway, connecting first if Nerve has not yet.
-    if (message === CLI_NOT_FOUND && await gatewayLacks('skills.status')) {
-      return gatewayUnsupportedRead(c, 'openclaw-cli', { skills: [] });
+    // No OpenClaw CLI on this host: the connected gateway's own skills.status when it lists it, and
+    // "not available" when it lists its methods without it. Only this path asks the gateway,
+    // connecting first if Nerve has not yet.
+    if (message === CLI_NOT_FOUND) {
+      if (await gatewayLists('skills.status')) return answerFromGateway(c, agentId);
+      if (await gatewayLacks('skills.status')) return gatewayUnsupportedRead(c, 'openclaw-cli', { skills: [] });
     }
     console.error('[skills] list error:', message);
     return c.json({ ok: false, error: message }, 502);

@@ -109,6 +109,8 @@ interface MethodProbe {
   known: (method: string) => boolean;
   /** The same, after connecting first if there is no connection yet. */
   afterConnect: (method: string) => Promise<boolean>;
+  /** Whether the gateway listed `method` at connect (connecting first): false without a list. */
+  listsAfterConnect?: (method: string) => Promise<boolean>;
 }
 let probe: MethodProbe | null = null;
 
@@ -135,6 +137,20 @@ export async function gatewayLacks(method: string): Promise<boolean> {
   if (!probe) return false;
   try {
     return await probe.afterConnect(method);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the connected gateway listed `method` at connect, connecting first if needed. False when
+ * it sent no list or there is no connection: only a gateway that says it takes a method is asked
+ * for it in place of something else.
+ */
+export async function gatewayLists(method: string): Promise<boolean> {
+  if (!probe?.listsAfterConnect) return false;
+  try {
+    return await probe.listsAfterConnect(method);
   } catch {
     return false;
   }

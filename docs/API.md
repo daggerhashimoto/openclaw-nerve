@@ -2107,6 +2107,13 @@ Lists the OpenClaw skills of the selected agent via `openclaw skills list --json
 
 An older OpenClaw CLI that rejects `--agent` is handled by a fallback: Nerve creates a temporary OpenClaw config whose `agents.defaults.workspace` points at the selected agent workspace, then runs `openclaw skills list --json` from that workspace.
 
+Nerve asks the connected gateway's own `skills.status` (with `agentId`) instead, and returns its `skills` the same way, when the gateway listed that method at connect and either:
+
+- it is another gateway on the Nerve host: the gateway URL is loopback but on another port than this host's OpenClaw uses (`OPENCLAW_GATEWAY_PORT`, else `gateway.port` in its config, else 18789; with a named `OPENCLAW_PROFILE` this is not decided and the CLI runs), or
+- the Nerve host has no `openclaw` CLI.
+
+With no CLI and a gateway that lists its methods without `skills.status`, the answer is "not available on this gateway" (see [Not available on this gateway](#not-available-on-this-gateway)).
+
 **Rate limit:** General (60/min)
 
 **Query parameters:**
@@ -2143,7 +2150,7 @@ Skill entries are passed through from the CLI. `homepage` is optional. A skill t
 | Status | Condition |
 |--------|-----------|
 | 400 | `agentId` is not a valid agent id (`Invalid agent id: <id>`) |
-| 502 | The CLI is missing, timed out, failed, or printed output that is not a skills list (for example `openclaw CLI not found in PATH`) |
+| 502 | The CLI is missing (and the gateway sent no method list), timed out, failed, or printed output that is not a skills list (for example `openclaw CLI not found in PATH`); or the gateway's `skills.status` failed |
 
 ---
 

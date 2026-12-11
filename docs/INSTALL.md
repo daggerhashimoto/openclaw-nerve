@@ -156,6 +156,8 @@ On macOS, which has no `setsid`, the gateway normally runs as a LaunchAgent: use
 
 Then rerun the loop above. If it still does not answer, read the last 40 lines of the log and report them.
 
+Nerve 1.6.0 exits when its gateway goes away while it is running (its log ends with `Gateway connection closed before connect completed`). systemd and launchd restart it. A background Nerve stays down: after any gateway restart, check `curl -fsS http://127.0.0.1:3080/health` and start Nerve again ([step 5](#5-start-nerve-without-a-service-manager)) if it does not answer.
+
 ## 5. Start Nerve without a service manager
 
 Only when the installer said `systemd is not running on this host`, or after a manual install:
@@ -268,7 +270,7 @@ Fix what you find, then run [step 8](#8-validate):
 | Symptom | Fix |
 |---|---|
 | Everything passes, and so does [step 8](#8-validate) | Nothing to repair. Report it as healthy, with the checks. Do not reinstall or update. |
-| Nerve not running | Start it: `sudo -n systemctl restart nerve.service`, the launchd command, or [step 5](#5-start-nerve-without-a-service-manager) when there is no service. If it exits at once, read the log (`sudo -n journalctl -u nerve.service -n 50 --no-pager` or `tail -50 ~/nerve/nerve.log`). |
+| Nerve not running (its log may end with `Gateway connection closed before connect completed` or `gateway token mismatch`: Nerve 1.6.0 exits on those) | Fix the gateway or token first (rows below), then start it: `sudo -n systemctl restart nerve.service`, the launchd command, or [step 5](#5-start-nerve-without-a-service-manager) when there is no service. If it exits at once, read the log (`sudo -n journalctl -u nerve.service -n 50 --no-pager` or `tail -50 ~/nerve/nerve.log`). |
 | `.env` missing | `npm run setup -- --defaults --access-mode local`, then restart Nerve. |
 | `--check`: the gateway rejects the token | The gateway token changed. `cp .env .env.before-token-fix && sed -i.bak '/^GATEWAY_TOKEN=/d' .env`, then `npm run setup -- --defaults` reads the local gateway's token again, tests it and rewrites `.env`. Restart Nerve. For a remote gateway, ask the user for the new token instead. |
 | `--check`: gateway unreachable | [Step 4](#4-check-the-gateway-after-setup). |
@@ -334,6 +336,7 @@ Setup printed the gateway-side steps after the line `Make these changes on <host
 1. add `http://localhost:3080` and `http://127.0.0.1:3080` to `gateway.controlUi.allowedOrigins` in the gateway's `~/.openclaw/openclaw.json` (some releases also list a `gateway.tools.allow` entry). `openclaw config set gateway.controlUi.allowedOrigins '["http://localhost:3080","http://127.0.0.1:3080"]' --strict-json` does it, but it replaces the list, so merge in any origins already there.
 2. run `openclaw gateway restart` there (current OpenClaw applies the origin change without one, and says so)
 3. after that, run `curl -sS http://127.0.0.1:3080/api/crons` here once more so Nerve asks for pairing, then on the gateway host `openclaw devices list --json` and `openclaw devices approve <requestId>` for the request whose `deviceId` is Nerve's (step 6 shows how to read it). Give the user that device id.
+4. on the gateway host, the agent check from [step 8](#8-validate) (`openclaw sessions --json ...`, then `openclaw agent ...`). It is required, not optional: Nerve 1.6.0 cannot send its first message to a gateway that has no session yet.
 
 Until step 1 is done, `/api/crons` answers `origin not allowed`, and the gateway shows no pending request.
 

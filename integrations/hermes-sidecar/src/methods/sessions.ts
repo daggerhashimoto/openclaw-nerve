@@ -267,15 +267,25 @@ function roomForLife(ctx: SidecarContext, isMain: boolean): boolean {
 /** Direct keys with no mapping that one create looks up in Hermes when the life table is full. */
 export const LIFE_RECHECK = 32;
 
+/** Where the last `reclaimLife` stopped: the next one goes on after it. */
+const reclaimFrom = new WeakMap<SidecarContext, string>();
+
 /**
  * Make room in the life table by asking Hermes about conversations under direct keys whose mapping
  * the session map evicted: one Hermes no longer has (a 404, which the directory answers as a
- * tombstone) is forgotten, one it has is mapped again and kept. Oldest first, at most LIFE_RECHECK.
+ * tombstone) is forgotten, one it has is mapped again and kept. At most LIFE_RECHECK a call, going
+ * on from where the last call stopped (wrapping round): one Hermes has may not be mapped again
+ * (a session map full of keys that are never let go keeps no direct mapping), and stays unmapped,
+ * so a scan from the start each time would ask about the same ones for ever.
  */
 async function reclaimLife(ctx: SidecarContext): Promise<void> {
   const { life } = tables(ctx);
-  const unmapped = life.keys().filter((key) => ctx.keys.isDirect(key) && !ctx.state.session(key)).slice(0, LIFE_RECHECK);
+  const candidates = life.keys().filter((key) => ctx.keys.isDirect(key) && !ctx.state.session(key));
+  const after = reclaimFrom.get(ctx);
+  const start = after === undefined ? 0 : candidates.indexOf(after) + 1;
+  const unmapped = [...candidates.slice(start), ...candidates.slice(0, start)].slice(0, LIFE_RECHECK);
   for (const key of unmapped) {
+    reclaimFrom.set(ctx, key);
     let entry: SessionMapEntry | null;
     try {
       entry = await ctx.directory.resolve(key);

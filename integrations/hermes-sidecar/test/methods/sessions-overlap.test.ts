@@ -793,6 +793,29 @@ describe('what is kept per conversation', () => {
     expect(life.get('agent:hermes:subagent:filler-30')).not.toBeNull();
   });
 
+  it('asks Hermes about further conversations at each create when the ones it asked about cannot be mapped again', async () => {
+    // A session map full of keys Nerve chose, which are never let go: a direct mapping is not kept
+    h = await startHarness({ sidecar: { stateLimits: { maxSessions: 2 } } });
+    const c = await h.client();
+    await c.request('sessions.create', { key: child() });
+    await c.request('sessions.create', { key: child() });
+    const life = h.sidecar.ctx.state.extension<Record<string, unknown>>('sessions-life');
+    const direct = (i: number) => `agent:hermes:direct:filler_${i}`;
+    for (let i = 0; i < MAX_LIFE; i++) life.set(direct(i), { created: true });
+    // The first ones still live in Hermes; the rest are gone
+    for (let i = 0; i < LIFE_RECHECK; i++) h.fake.store.createSession({ id: `filler_${i}` });
+    await expect(c.request('sessions.create', {})).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/too many conversations/) });
+    expect(h.sidecar.ctx.state.session(direct(0))).toBeNull();
+    expect(life.get(direct(0))).not.toBeNull();
+    // The next create goes on past them, to ones Hermes no longer has, and finds room
+    const asked = h.fake.requests.length;
+    await expect(c.request('sessions.create', { key: child() })).rejects.toMatchObject({ message: expect.stringMatching(/session map is full|too many conversations/) });
+    const lookups = h.fake.requests.slice(asked).filter((r) => r.method === 'GET' && r.path.startsWith('/api/sessions/filler_')).map((r) => r.path);
+    expect(lookups[0]).toBe(`/api/sessions/filler_${LIFE_RECHECK}`);
+    expect(life.get(direct(LIFE_RECHECK))).toBeNull();
+    expect(life.get(direct(0))).not.toBeNull();
+  });
+
   it('keeps what it knows of a conversation whose mapping was let go until Hermes says it is gone', async () => {
     h = await startHarness();
     const c = await h.client();

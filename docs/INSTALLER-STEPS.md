@@ -8,6 +8,8 @@ This document describes what `install.sh` does, in the order it runs, including 
 
 The script runs five numbered stages: Prerequisites, Download, Install and build, Configure, Service.
 
+The script you fetch from `master` installs the latest release by default (stage 2.1), and stages 3 to 5 run that release's own `npm run setup`. This page describes `install.sh` on `master` and the setup wizard on `master`. Until the next release, an install gets the release's setup, which can lack setup behaviour described here.
+
 ---
 
 ## Command line
@@ -23,6 +25,7 @@ The script runs five numbered stages: Prerequisites, Download, Install and build
 | `--gateway-token <token>` | Gateway token for the prerequisite check, for a generated `.env`, and as the setup wizard's gateway token (see below). |
 | `--gateway-url <url>` | Gateway URL: an absolute `http://` or `https://` URL without query or fragment. Used for the gateway probe, for a generated `.env`, and as the Gateway URL of the setup wizard (see below). |
 | `--access-mode <mode>` | Run setup non-interactively with this access mode: `local`, `network`, `custom`, `tailscale-ip` or `tailscale-serve`. The legacy value `tailscale` means `tailscale-ip`. |
+| `--non-interactive` | Never prompt, even when a terminal is attached (see 0.6). For agents and scripts. |
 | `--help`, `-h` | Show usage. |
 
 `--gateway-url` reaches the setup wizard through the `NERVE_INSTALLER_GATEWAY_URL` environment variable, which the installer exports. The interactive wizard offers it as the default Gateway URL, and `--access-mode` (setup `--defaults`) tests and writes it, in both cases ahead of the URL in an existing `.env` and the local gateway found in `~/.openclaw/openclaw.json`. Without `--gateway-url`, setup uses the URL in `.env`, then the local gateway's URL, then `http://127.0.0.1:18789`.
@@ -85,6 +88,8 @@ Interactive mode is on if either:
 
 This allows prompts even when invoked through `curl | bash`.
 
+`--non-interactive` turns interactive mode off whatever the terminal, so an agent whose shell runs in a pseudo-terminal gets no prompts. Every prompt then takes its non-interactive branch: an existing `.env` is kept, the service is installed without asking, sudo is used only without a password, a busy port 3080 and a checkout with local changes end the run with exit 1, and macOS without Xcode Command Line Tools stops instead of waiting (1.4).
+
 ### 0.7 Banner
 
 Prints the Nerve ASCII banner, plus a dry-run warning when relevant.
@@ -116,7 +121,7 @@ Checks for `make` and `g++` (needed for native modules such as `node-pty`). If m
   - as root, installs `build-essential` (not in dry-run);
   - as a normal user, exits 1 with the `sudo apt install build-essential` command;
   - dry-run mirrors that split.
-- macOS: runs `xcode-select --install` and waits for it to finish.
+- macOS: runs `xcode-select --install`, which opens a dialog on the Mac's screen. In interactive mode it waits until the tools are installed. In non-interactive mode it exits 1 with `Xcode Command Line Tools are missing, and their installer needs someone at this Mac`, since nobody there can confirm the dialog: accept it, then rerun.
 - Anything else: prints manual commands for Debian, Fedora and macOS, and exits 1.
 
 ### 1.5 `check_openclaw`
@@ -342,7 +347,7 @@ If nothing needs changing, the step ends silently.
 
 #### After applying
 
-- If any change needs a restart, setup runs `openclaw gateway restart`, falling back to `pkill -f "openclaw gateway"`, then waits 3 seconds.
+- If any change needs a restart, setup runs `openclaw gateway restart`, falling back to `pkill -f "openclaw gateway"`, then waits 3 seconds. Current OpenClaw refuses `gateway restart` for a gateway no service manager owns (one started with `openclaw gateway run`), so the fallback only stops that gateway. Setup then warns `Stopped the gateway process because openclaw gateway restart failed` and says how to start it again; a supervisor brings it back by itself.
 - If device scopes or pre-pair were applied, setup then runs `approvePendingNerveDevice()`. It approves only the single pending request that matches Nerve's device id and public key, and prints a manual `openclaw devices list` hint when it cannot identify exactly one.
 - Failures are logged with `warn()` in both modes.
 
@@ -360,6 +365,7 @@ If nothing needs changing, the step ends silently.
 - Unless the installer ran it already (`NERVE_INSTALLER=1`), it installs the bundled agent skills the same way as step 3.6.
 - With `NERVE_INSTALLER=1` (set by the installer) it skips the banner and the "next steps" text, and draws its summary inside the installer's rail.
 - `npm run setup -- --check` validates an existing `.env` and tests the gateway without changing anything.
+- `--access-mode` implies `--defaults`. Without `--defaults`, `--check` or `--access-mode`, setup is the interactive wizard, which needs a terminal: with no TTY on stdin it exits 1 with `The setup wizard needs an interactive terminal` and prints the `--defaults` command instead of waiting on a prompt.
 
 ---
 

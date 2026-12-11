@@ -267,6 +267,31 @@ describe('gateway config step', () => {
       ]);
     });
 
+    it('says so when `openclaw gateway restart` fails and the gateway was only stopped', async () => {
+      const { mod, execSyncMock } = await importStep();
+      execSyncMock.mockImplementation(((cmd: string) => {
+        if (cmd === 'openclaw gateway restart') throw new Error('no live serving owner');
+        return Buffer.from('');
+      }) as never);
+
+      try {
+        await mod.runGatewayConfigStep({
+          location: LOCAL,
+          allowedOrigins: [TAILNET_ORIGIN],
+          gatewayToken: 'test-token',
+          port: '3080',
+          wait: async () => {},
+        });
+      } finally {
+        execSyncMock.mockImplementation(() => Buffer.from(''));
+      }
+
+      expect(execSyncMock).toHaveBeenCalledWith('pkill -f "openclaw gateway" || true', expect.anything());
+      const text = output.join('\n');
+      expect(text).toContain('Stopped the gateway process because `openclaw gateway restart` failed.');
+      expect(text).toContain('`openclaw gateway run` in the background');
+    });
+
     it('treats an unknown location like a local one', async () => {
       const { mod, execSyncMock } = await importStep();
 

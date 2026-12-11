@@ -1360,6 +1360,23 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.output).toContain('Nerve installed!');
       expect(run.output).not.toContain('never verified');
     }, TEST_TIMEOUT_MS);
+
+    it('never starts the wizard with --non-interactive, even with a terminal attached', async ({ expect }) => {
+      const run = await install({ setupExit: 0, args: ['--non-interactive'] });
+
+      expect(run.code).toBe(0);
+      expect(run.calls.filter((call) => call.startsWith('npm run setup'))).toEqual([]);
+      expect(readFileSync(path.join(run.installDir, '.env'), 'utf8')).toContain('GATEWAY_TOKEN=test-token');
+      expect(run.output).toContain('Non-interactive mode');
+      expect(run.output).not.toContain('Install as a systemd service?');
+    }, TEST_TIMEOUT_MS);
+
+    it('runs setup in defaults mode for --non-interactive --access-mode, with a terminal attached', async ({ expect }) => {
+      const run = await install({ setupExit: 0, args: ['--non-interactive', '--access-mode', 'local'] });
+
+      expect(run.calls).toContain('npm run setup -- --defaults --access-mode local');
+      expect(run.calls.filter((call) => call === 'npm run setup')).toEqual([]);
+    }, TEST_TIMEOUT_MS);
   });
 
   describe('--gateway-url and --gateway-token reach the setup wizard', () => {

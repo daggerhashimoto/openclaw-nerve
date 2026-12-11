@@ -9,6 +9,7 @@
 #   curl -fsSL ... | bash -s -- --dir ~/nerve --version v1.4.4
 #   curl -fsSL ... | bash -s -- --dir ~/nerve --branch main
 #   curl -fsSL ... | bash -s -- --gateway-url https://gw.example.com --gateway-token <token> --skip-setup
+#   curl -fsSL ... | bash -s -- --non-interactive --access-mode local   # agents and scripts
 # ──────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -44,6 +45,7 @@ DRY_RUN=false
 GATEWAY_TOKEN=""
 GATEWAY_URL_OVERRIDE=""
 ACCESS_MODE=""
+NON_INTERACTIVE=false    # --non-interactive: never prompt, even when a terminal is attached
 ENV_MISSING=false
 ENV_UNVERIFIED=false      # .env came from the gateway fallback after the setup wizard failed, so its token was never checked
 SYSTEMD_UNIT_FILE="/etc/systemd/system/nerve.service"
@@ -491,6 +493,7 @@ while [[ $# -gt 0 ]]; do
     --gateway-token) [[ $# -ge 2 ]] || { echo "Missing value for --gateway-token"; exit 1; }; GATEWAY_TOKEN="$2"; shift 2 ;;
     --gateway-url) [[ $# -ge 2 ]] || { echo "Missing value for --gateway-url"; exit 1; }; GATEWAY_URL_OVERRIDE="$2"; shift 2 ;;
     --access-mode) [[ $# -ge 2 ]] || { echo "Missing value for --access-mode"; exit 1; }; ACCESS_MODE="$2"; shift 2 ;;
+    --non-interactive) NON_INTERACTIVE=true; shift ;;
     --help|-h)
       echo "Nerve Installer"
       echo ""
@@ -503,6 +506,7 @@ while [[ $# -gt 0 ]]; do
       echo "  --gateway-token <t>  Gateway token (for non-interactive installs)"
       echo "  --gateway-url <url>  Gateway URL (for remote/non-interactive installs)"
       echo "  --access-mode <m>    Setup access mode: local|network|custom|tailscale-ip|tailscale-serve"
+      echo "  --non-interactive    Never prompt, even in a terminal (for agents and scripts)"
       echo "  --dry-run            Simulate the install without changing anything"
       echo "  --help               Show this help"
       exit 0
@@ -565,6 +569,8 @@ if [[ -t 0 ]]; then
 elif { tty -s < /dev/tty; } 2>/dev/null; then
   INTERACTIVE=true
 fi
+# Agents and scripts may run in a pseudo-terminal that nobody answers.
+if [[ "$NON_INTERACTIVE" == "true" ]]; then INTERACTIVE=false; fi
 
 # ── Banner ────────────────────────────────────────────────────────────
 echo ""
@@ -759,6 +765,13 @@ check_build_tools() {
     fi
     info "Installing Xcode Command Line Tools (this may take a few minutes)..."
     xcode-select --install 2>/dev/null || true
+    # The install is a GUI dialog on this Mac's screen. Without a terminal, nobody here can
+    # confirm it, so stop instead of waiting forever.
+    if [[ "$INTERACTIVE" != "true" ]]; then
+      fail "Xcode Command Line Tools are missing, and their installer needs someone at this Mac"
+      info "Accept the Xcode Command Line Tools dialog on this Mac's screen (or run: xcode-select --install), wait for it to finish, then rerun the installer"
+      exit 1
+    fi
     # Wait for the install to complete — xcode-select --install is async (opens GUI dialog)
     printf "  ${RAIL}  ${CYAN}→${NC} Waiting for Xcode CLT "
     until xcode-select -p &>/dev/null; do

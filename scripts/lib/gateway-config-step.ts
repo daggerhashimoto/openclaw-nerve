@@ -189,6 +189,7 @@ export async function applyConfigChanges(changes: ConfigChange[], opts: { wait?:
     dim('Restarting gateway to apply changes...');
     const restart = restartGateway();
     if (restart.ok) {
+      if (restart.stoppedOnly) warn(restart.message);
       await wait(3000);
       if (shouldApprovePending) {
         const approved = approvePendingNerveDevice();

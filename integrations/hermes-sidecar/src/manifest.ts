@@ -20,8 +20,8 @@
 
 export type ManifestStatus = 'implemented' | 'unsupported';
 export type ManifestOwner =
+  | 'HS-13'
   | 'HS-00' | 'HS-01' | 'HS-02' | 'HS-03' | 'HS-04' | 'HS-05' | 'HS-06' | 'HS-07' | 'HS-08' | 'HS-10'
-  | 'HS-13' | 'HS-14'
   | 'v1-out';
 
 export interface MethodEntry {

@@ -1,6 +1,6 @@
-# HS-08: Tools facade
+# Tools facade
 
-Written by HS-08, which owns this file (see [extending.md](extending.md)). The README links every card's file.
+Written by the tools facade group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 ## What it adds
 
@@ -13,7 +13,7 @@ Nerve's server reads some things through the gateway's HTTP tool API, `POST /too
 | `sessions_list` | `sessions.list` | Model and effort of the session shown (`server/routes/gateway.ts`, session-info and session-patch) | `sessions[]`: `key`, `model`, `modelProvider`, `thinkingLevel` |
 | `session_status` | `sessions.list`, and `sessions.patch` to change a model | session-info (no arguments) and session-patch (`{model, sessionKey}`) | `details.changedModel`, and the `Model: <ref>` line of the card |
 
-**When Nerve reaches the two Kanban tools.** Nerve (at the version this was built against) launches every Kanban run with `sessions.create` and `sessions.send` under an agent's main session, and tracks it with `sessions.list` and `sessions.get`: the sessions lifecycle (HS-01), not this facade. `subagents` and `sessions_history` are read only by the poller Nerve resumes after a restart for a run launched the older way, with `sessions_spawn`. They are here so that path works too, and for any caller of the HTTP tool API.
+**When Nerve reaches the two Kanban tools.** Nerve (at the version this was built against) launches every Kanban run with `sessions.create` and `sessions.send` under an agent's main session, and tracks it with `sessions.list` and `sessions.get`: the [sessions lifecycle](sessions.md), not this facade. `subagents` and `sessions_history` are read only by the poller Nerve resumes after a restart for a run launched the older way, with `sessions_spawn`. They are here so that path works too, and for any caller of the HTTP tool API.
 
 Every result has the shape OpenClaw's tools answer with: `{content: [{type: 'text', text}], details}`, where `text` is the details as JSON (for `session_status`, the status card). Nerve parses either part.
 
@@ -65,7 +65,7 @@ Error messages go through the sidecar's scrubber, so the Hermes key and the side
 - **Two fields OpenClaw's tool does not have:** `modelProvider` and `thinkingLevel`, passed on when `sessions.list` has them, because Nerve's session-info route reads them. Keys are full keys: OpenClaw shows the caller's own main session as `main`, but Nerve looks a session up by its full key.
 - 100 rows by default, 200 at most, paged with `offset` (`hasMore`, `nextOffset`), and the result kept within 64 KiB (`truncationReason: 'byte-limit'`, and `nextOffset` at the first row left out).
 - Filters: `activeMinutes`, `agentId`, `label` (exact), `search` (key, label, title or Hermes session id, any case), `kinds`, `excludeSubagents`, `activeOnly`.
-- **Cron runs are listed.** Each run of a Hermes cron job makes a session of its own (`source: "cron"`). It is listed with `kind: "cron"` and `channel: "internal"`, as OpenClaw lists its cron sessions, so `kinds: ["cron"]` selects them and `kinds: ["main", "other"]` leaves them out. Its key is the one the sidecar's session list gives it: `agent:<agent>:cron:…` with the crons group (HS-03), and a session under such a key is a cron run whatever its row says of its source; without that group, a `direct:` key with the `cron` source. Nerve's routes pick a session by its full key, so cron runs in the list do not change what they pick.
+- **Cron runs are listed.** Each run of a Hermes cron job makes a session of its own (`source: "cron"`). It is listed with `kind: "cron"` and `channel: "internal"`, as OpenClaw lists its cron sessions, so `kinds: ["cron"]` selects them and `kinds: ["main", "other"]` leaves them out. Its key is the one the sidecar's session list gives it: `agent:<agent>:cron:…` with the [crons](crons.md) group, and a session under such a key is a cron run whatever its row says of its source; without that group, a `direct:` key with the `cron` source. Nerve's routes pick a session by its full key, so cron runs in the list do not change what they pick.
 
 ### `subagents`
 
@@ -73,7 +73,7 @@ Error messages go through the sidecar's scrubber, so the Hermes key and the side
 - A child is listed only with a run the sidecar can see. The status is the one its `sessions.list` row reports (`running`, `queued`, `done`, `failed`, `killed`, `timeout`, `interrupted`); the run id and start time come from the sidecar's send records. A child with no run is not listed.
 - `active` holds runs queued or going; `recent` the runs that ended in the last `recentMinutes` (30 by default, 1440 at most). A run that ended without a known end time is counted in `total` but not placed in `recent`. Entries are newest first, numbered across both lists.
 - A failed run's entry carries `error`, the failure its row reports. OpenClaw's entries have no `error`; Nerve's Kanban card shows it when it is there.
-- This needs the sessions lifecycle (HS-01), whose `sessions.list` reports parents and run outcomes. Without it the lists are empty.
+- This needs the [sessions lifecycle](sessions.md), whose `sessions.list` reports parents and run outcomes. Without it the lists are empty.
 
 ### `session_status`
 

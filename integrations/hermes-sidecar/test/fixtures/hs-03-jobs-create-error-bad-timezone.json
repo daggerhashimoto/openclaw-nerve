@@ -1,0 +1,46 @@
+{
+  "capture": "jobs-create-error-bad-timezone",
+  "area": "jobs",
+  "captured_at": "2026-12-09T21:40:51.922086Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server.py:3303",
+  "note": "Unknown timezone.",
+  "request": {
+    "method": "POST",
+    "path": "/api/jobs",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "name": "hsr0-x",
+      "schedule": "0 9 * * *",
+      "prompt": "Reply with the single word: hsr0-cron-ok. Do not use any tools.",
+      "timezone": "Mars/Olympus"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "123",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 1,
+    "body": {
+      "error": "Unknown timezone 'Mars/Olympus'. Use an IANA key from `zoneinfo.available_timezones()`, e.g. 'Asia/Hong_Kong'."
+    }
+  }
+}

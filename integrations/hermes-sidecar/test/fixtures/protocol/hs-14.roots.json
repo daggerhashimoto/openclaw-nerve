@@ -1,0 +1,8 @@
+{
+ "card": "hs-14",
+ "what": "skills: skills.status (params only; the published schema has no result definition)",
+ "patterns": [
+  "^SkillsStatusParams$"
+ ],
+ "note": "Owned by HS-14: add a pattern here and regenerate only hs-14.schema.json (scripts/extract-card-schemas.mjs ... hs-14)."
+}

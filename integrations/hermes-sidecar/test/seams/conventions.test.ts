@@ -24,7 +24,9 @@ const cards = readdirSync(dir).filter((f) => f.endsWith('.schema.json')).map((f)
 
 describe('each card\'s schema file', () => {
   it('exists for every card, next to the roots it was made from', () => {
-    expect(cards).toEqual(['hs-01', 'hs-02', 'hs-03', 'hs-04', 'hs-05', 'hs-06', 'hs-07', 'hs-08', 'hs-09', 'hs-10']);
+    // The ten wave-1 cards, and any card after them (HS-14's skills)
+    expect(cards).toEqual(expect.arrayContaining(['hs-01', 'hs-02', 'hs-03', 'hs-04', 'hs-05', 'hs-06', 'hs-07', 'hs-08', 'hs-09', 'hs-10']));
+    for (const card of cards) expect(card).toMatch(/^hs-\d{2}$/);
     for (const card of cards) expect(readdirSync(dir)).toContain(`${card}.roots.json`);
   });
 
@@ -42,6 +44,12 @@ describe('each card\'s schema file', () => {
       const owned = METHODS.filter((m) => m.owner === card.toUpperCase());
       for (const method of owned) expect(file.methods[method.name]?.scope, method.name).toBe(method.scope);
     }
+  });
+
+  it('holds the workspace card\'s file, with the scopes of its methods', () => {
+    expect(cards).toContain('hs-13');
+    const file = JSON.parse(readFileSync(path.join(dir, 'hs-13.schema.json'), 'utf8')) as { methods: Record<string, { scope: string }> };
+    for (const method of METHODS.filter((m) => m.owner === 'HS-13')) expect(file.methods[method.name]?.scope, method.name).toBe(method.scope);
   });
 
   it('validates a payload by definition name, with readable errors', () => {

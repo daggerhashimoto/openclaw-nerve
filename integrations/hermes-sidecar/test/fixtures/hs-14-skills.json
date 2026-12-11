@@ -1,0 +1,237 @@
+{
+  "capture": "skills",
+  "area": "skills",
+  "captured_at": "2026-12-09T21:20:32.867283Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server.py:2383",
+  "note": null,
+  "request": {
+    "method": "GET",
+    "path": "/v1/skills",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "5138",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 130,
+    "body": {
+      "object": "list",
+      "data": [
+        {
+          "name": "claude-code",
+          "description": "Delegate coding to Claude Code CLI (features, PRs).",
+          "category": "autonomous-ai-agents"
+        },
+        {
+          "name": "codex",
+          "description": "Delegate coding to OpenAI Codex CLI (features, PRs).",
+          "category": "autonomous-ai-agents"
+        },
+        {
+          "name": "computer-use",
+          "description": "Drive the desktop background-first; escalate on signal.",
+          "category": "autonomous-ai-agents"
+        },
+        {
+          "name": "hermes-agent",
+          "description": "Use, configure, theme, extend, and orchestrate Hermes Agent.",
+          "category": "autonomous-ai-agents"
+        },
+        {
+          "name": "architecture-diagram",
+          "description": "Dark-themed SVG architecture/cloud/infra diagrams as HTML.",
+          "category": "creative"
+        },
+        {
+          "name": "ascii-video",
+          "description": "ASCII video: convert video/audio to colored ASCII MP4/GIF.",
+          "category": "creative"
+        },
+        {
+          "name": "baoyu-infographic",
+          "description": "Infographics: 21 layouts x 21 styles (信息图, 可视化).",
+          "category": "creative"
+        },
+        {
+          "name": "claude-design",
+          "description": "Design one-off HTML artifacts (landing, deck, prototype).",
+          "category": "creative"
+        },
+        {
+          "name": "humanizer",
+          "description": "Humanize text: strip AI-isms and add real voice.",
+          "category": "creative"
+        },
+        {
+          "name": "manim-video",
+          "description": "Manim CE animations: 3Blue1Brown math/algo videos.",
+          "category": "creative"
+        },
+        {
+          "name": "p5js",
+          "description": "p5.js sketches: gen art, shaders, interactive, 3D.",
+          "category": "creative"
+        },
+        {
+          "name": "popular-web-designs",
+          "description": "54 real design systems (Stripe, Linear, Vercel) as HTML/CSS.",
+          "category": "creative"
+        },
+        {
+          "name": "songwriting-and-ai-music",
+          "description": "Songwriting craft and Suno AI music prompts.",
+          "category": "creative"
+        },
+        {
+          "name": "email-inbox-triage",
+          "description": "Triage an inbox: prioritize threads, draft replies safely.",
+          "category": "email"
+        },
+        {
+          "name": "himalaya",
+          "description": "Himalaya CLI: IMAP/SMTP email from terminal.",
+          "category": "email"
+        },
+        {
+          "name": "youtube-content",
+          "description": "YouTube transcripts to summaries, threads, blogs.",
+          "category": "media"
+        },
+        {
+          "name": "obsidian",
+          "description": "Read, search, create, and edit notes in the Obsidian vault.",
+          "category": "note-taking"
+        },
+        {
+          "name": "document-to-action-items",
+          "description": "Extract cited obligations, deadlines, tasks from documents.",
+          "category": "productivity"
+        },
+        {
+          "name": "google-workspace",
+          "description": "Gmail, Calendar, Drive, Docs, Sheets via gws CLI or Python.",
+          "category": "productivity"
+        },
+        {
+          "name": "maps",
+          "description": "Geocode, POIs, routes, timezones via OpenStreetMap/OSRM.",
+          "category": "productivity"
+        },
+        {
+          "name": "meeting-action-items",
+          "description": "Turn meeting notes into cited decisions, owners, tickets.",
+          "category": "productivity"
+        },
+        {
+          "name": "microsoft-office",
+          "description": "Create, read, and edit Word, PowerPoint, and Excel files.",
+          "category": "productivity"
+        },
+        {
+          "name": "pdf",
+          "description": "PDF files: create, read, merge, fill, OCR, edit text.",
+          "category": "productivity"
+        },
+        {
+          "name": "product-price-monitor",
+          "description": "Watch product, flight, or listing prices; alert on target.",
+          "category": "productivity"
+        },
+        {
+          "name": "teams-meeting-pipeline",
+          "description": "Teams meeting summaries, job replay, Graph subscriptions.",
+          "category": "productivity"
+        },
+        {
+          "name": "weekly-review-planning",
+          "description": "Weekly reset: commitments, stalled work, next-week plan.",
+          "category": "productivity"
+        },
+        {
+          "name": "arxiv",
+          "description": "Search arXiv papers by keyword, author, category, or ID.",
+          "category": "research"
+        },
+        {
+          "name": "competitor-news-monitor",
+          "description": "Watch named companies for material news; cited digests.",
+          "category": "research"
+        },
+        {
+          "name": "grounded-citations",
+          "description": "Ground answers and documents in cited, verifiable sources.",
+          "category": "research"
+        },
+        {
+          "name": "xurl",
+          "description": "X/Twitter via xurl CLI: raw post search, posting, DM, media.",
+          "category": "social-media"
+        },
+        {
+          "name": "codebase-inspection",
+          "description": "Inspect codebases w/ pygount: LOC, languages, ratios.",
+          "category": "software-development"
+        },
+        {
+          "name": "dogfood",
+          "description": "Exploratory QA of web apps: find bugs, evidence, reports.",
+          "category": "software-development"
+        },
+        {
+          "name": "github",
+          "description": "GitHub via gh CLI: PRs, issues, reviews, repos, auth.",
+          "category": "software-development"
+        },
+        {
+          "name": "requesting-code-review",
+          "description": "Pre-commit review: security scan, quality gates, auto-fix.",
+          "category": "software-development"
+        },
+        {
+          "name": "simplify-code",
+          "description": "Parallel 4-agent cleanup of recent code changes.",
+          "category": "software-development"
+        },
+        {
+          "name": "spike",
+          "description": "Throwaway experiments to validate an idea before build.",
+          "category": "software-development"
+        },
+        {
+          "name": "systematic-debugging",
+          "description": "4-phase root cause debugging: understand bugs before fixing.",
+          "category": "software-development"
+        },
+        {
+          "name": "test-driven-development",
+          "description": "TDD: enforce RED-GREEN-REFACTOR, tests before code.",
+          "category": "software-development"
+        },
+        {
+          "name": "blocked-page-recovery",
+          "description": "Use when a fetch fails: 403/429, paywall, WAF, bot wall.",
+          "category": "web"
+        }
+      ]
+    }
+  }
+}

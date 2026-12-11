@@ -1,6 +1,6 @@
-# HS-04: Approvals
+# Approvals
 
-Written by HS-04, which owns this file (see [extending.md](extending.md)). The README links every card's file.
+Written by the approvals group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
 
 ## What it adds
 

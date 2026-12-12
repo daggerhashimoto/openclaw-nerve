@@ -184,7 +184,7 @@ describe('gateway config step', () => {
       expect(execSyncMock).not.toHaveBeenCalled();
       expect(output.slice(0, 3)).toEqual(['', headline, 'Make these changes where the gateway runs:']);
       expect(mod.manualTokenHint({ locality: 'remote', host: '127.0.0.1', forwarded }, false)).toEqual([
-        'Find the token on the gateway host in ~/.openclaw/openclaw.json, or run there: openclaw gateway status',
+        'Find the token on the gateway host: gateway.auth.token in ~/.openclaw/openclaw.json, or run there in a terminal: openclaw gateway auth-token --show',
       ]);
     });
 
@@ -265,6 +265,31 @@ describe('gateway config step', () => {
         'Skipped gateway config changes. Some features may not work:',
         '  • Origins: add the required origin(s) to gateway.controlUi.allowedOrigins in ~/.openclaw/openclaw.json',
       ]);
+    });
+
+    it('says so when `openclaw gateway restart` fails and the gateway was only stopped', async () => {
+      const { mod, execSyncMock } = await importStep();
+      execSyncMock.mockImplementation(((cmd: string) => {
+        if (cmd === 'openclaw gateway restart') throw new Error('no live serving owner');
+        return Buffer.from('');
+      }) as never);
+
+      try {
+        await mod.runGatewayConfigStep({
+          location: LOCAL,
+          allowedOrigins: [TAILNET_ORIGIN],
+          gatewayToken: 'test-token',
+          port: '3080',
+          wait: async () => {},
+        });
+      } finally {
+        execSyncMock.mockImplementation(() => Buffer.from(''));
+      }
+
+      expect(execSyncMock).toHaveBeenCalledWith('pkill -f "openclaw gateway" || true', expect.anything());
+      const text = output.join('\n');
+      expect(text).toContain('Stopped the gateway process because `openclaw gateway restart` failed.');
+      expect(text).toContain('`openclaw gateway run` in the background');
     });
 
     it('treats an unknown location like a local one', async () => {
@@ -354,10 +379,10 @@ describe('gateway config step', () => {
       const { mod } = await importStep();
 
       expect(mod.manualTokenHint(REMOTE, true)).toEqual([
-        'Find the token on gw.example.com in ~/.openclaw/openclaw.json, or run there: openclaw gateway status',
+        'Find the token on gw.example.com: gateway.auth.token in ~/.openclaw/openclaw.json, or run there in a terminal: openclaw gateway auth-token --show',
       ]);
       expect(mod.manualTokenHint(LOCAL, false)).toEqual([
-        'Find your token in ~/.openclaw/openclaw.json or run: openclaw gateway status',
+        'Find your token: gateway.auth.token in ~/.openclaw/openclaw.json, or run in a terminal: openclaw gateway auth-token --show',
       ]);
       expect(mod.manualTokenHint(UNKNOWN, true)).toHaveLength(2);
     });

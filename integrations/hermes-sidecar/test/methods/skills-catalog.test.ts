@@ -81,6 +81,14 @@ describe('skills config block', () => {
     expect(yamlScalar('*alias')).toBeNull();
     expect(yamlFlowList('[a, "b, c", \'d\']')).toEqual(['a', 'b, c', 'd']);
     expect(yamlFlowList('[a, [b]]')).toBeNull();
+    expect(yamlFlowList('[ a , , b ,]')).toEqual(['a', 'b']);
+  });
+
+  it('reads a long run of spaces in a flow list in linear time', () => {
+    const started = performance.now();
+    expect(yamlFlowList(`[a,${' '.repeat(200_000)}[b]]`)).toBeNull();
+    expect(yamlFlowList(`[a,${' '.repeat(200_000)}b]`)).toEqual(['a', 'b']);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
 

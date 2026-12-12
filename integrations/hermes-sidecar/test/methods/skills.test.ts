@@ -86,7 +86,7 @@ describe('skills.status', () => {
       ['spike', true, 'hermes-bundled'],
       ['apple-notes', false, 'hermes-bundled'],
     ]);
-    expect(result.skills[4]).toMatchObject({ disabled: false, missing: { os: ['macos'] } });
+    expect(result.skills[4]).toMatchObject({ disabled: false, missing: { os: process.platform === 'darwin' ? [] : ['macos'] } });
     // Hermes' own description of an offered skill (the capture), not the file's
     expect(result.skills[3].description).toBe('Throwaway experiments to validate an idea before build.');
     // No path of the host goes to the client

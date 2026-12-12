@@ -137,7 +137,7 @@ curl -fsSL https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/mast
 
 > *The installer handles dependencies, clone, build, and then usually hands off straight into the setup wizard. Guided access modes include localhost, LAN, Tailscale tailnet IP, and Tailscale Serve.*
 
-**Requires:** Node.js 22+, git and the `openclaw` CLI on this machine, plus an [OpenClaw](https://github.com/openclaw/openclaw) gateway, on macOS or Linux. If this machine has no `openclaw` CLI, for example because the gateway runs elsewhere, use the manual install below.
+**Requires:** Node.js 22+ (OpenClaw itself needs 24.16+, so use Node.js 24 where both run), git and the `openclaw` CLI on this machine, plus an [OpenClaw](https://github.com/openclaw/openclaw) gateway, on macOS or Linux. If this machine has no `openclaw` CLI, for example because the gateway runs elsewhere, use the manual install below.
 
 ### Let an agent do it
 
@@ -150,7 +150,7 @@ Fetch and follow instructions from:
 https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md
 ```
 
-It keeps Nerve on localhost and asks before exposing it. More in [AI agent setup](docs/AI_SETUP.md).
+It runs every step without prompts, keeps Nerve on localhost and asks before exposing it. Example prompts for a remote gateway, Tailscale and repairs are in [AI agent setup](docs/AI_SETUP.md).
 
 ### Pick your setup
 
@@ -168,6 +168,8 @@ npm ci
 npm run setup
 npm run prod
 ```
+
+`npm run setup` is the interactive wizard. Without a terminal (a script or an agent), run `npm run setup -- --defaults --access-mode local` instead.
 
 </details>
 

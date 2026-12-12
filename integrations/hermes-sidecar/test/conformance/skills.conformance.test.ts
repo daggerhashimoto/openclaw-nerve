@@ -173,7 +173,8 @@ describe('Nerve\'s skills route, reading skills.status', () => {
     const unavailable = body.skills.filter((s) => !s.eligible);
     expect(active).toEqual(['hermes-agent', 'humanizer', 'spike']);
     expect(unavailable.map((s) => [s.name, s.disabled, s.missing?.os])).toEqual([
-      ['apple-notes', false, ['macos']],
+      // macOS only: on a Mac the OS matches, and only Hermes' listing leaves it out
+      ['apple-notes', false, process.platform === 'darwin' ? [] : ['macos']],
       ['arxiv', true, []],
     ]);
     // Rows are keyed by name in the tab: each name once

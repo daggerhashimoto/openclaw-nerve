@@ -1,6 +1,6 @@
 /**
  * Hermes clarify prompts as OpenClaw questions and back (src/methods/clarifyPrompts.ts), on the
- * prompts captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09 (test/fixtures/hs-05-*),
+ * prompts captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09 (test/fixtures/questions-*),
  * read by Nerve's own question model.
  */
 import { readFileSync } from 'node:fs';
@@ -59,9 +59,9 @@ describe('reading a clarify prompt', () => {
   });
 
   it('reads a pending_controls entry of GET /v1/runs/{id} the same way', () => {
-    const waiting = fixture('hs-05-clarify-choice-run-waiting.json').response.body as { pending_controls: unknown[] };
+    const waiting = fixture('questions-clarify-choice-run-waiting.json').response.body as { pending_controls: unknown[] };
     expect(readClarifyPrompt(waiting.pending_controls[0])).toEqual(promptOf('choice'));
-    const free = fixture('hs-05-clarify-free-run-waiting.json').response.body as { pending_controls: unknown[] };
+    const free = fixture('questions-clarify-free-run-waiting.json').response.body as { pending_controls: unknown[] };
     expect(readClarifyPrompt(free.pending_controls[0])).toMatchObject({ promptId: '75f8396cf1', choices: [] });
   });
 
@@ -205,7 +205,6 @@ describe('answers', () => {
   });
 
   it('sends typed text as it is, on a free-form question or as "Other" on a choice question', () => {
-    // As captured: hs-05-clarify-free-respond... answer 'a capybara'
     expect(hermesAnswer(free, ['a capybara'])).toMatchObject({ answer: 'a capybara' });
     expect(hermesAnswer(choice, ['purple'])).toMatchObject({ answer: 'purple' });
   });
@@ -240,10 +239,10 @@ describe('answers', () => {
   });
 
   it('answers in the body Hermes takes, as captured', () => {
-    // The captured answer bodies hold exactly these strings (hs-05-clarify-choice-respond.json, hs-05-clarify-skip-respond.json)
-    expect(fixture('hs-05-clarify-choice-respond.json').request.body).toEqual({ request_id: 'e8ac67be2b', execution_generation: 1, answer: 'green' });
-    expect(fixture('hs-05-clarify-skip-respond.json').request.body).toMatchObject({ answer: '' });
-    expect(fixture('hs-05-clarify-choice-respond.json').response).toMatchObject({ status: 200, body: { status: 'resolved', prompt_id: 'e8ac67be2b' } });
+    // The captured answer bodies hold exactly these strings (questions-clarify-choice-respond.json, questions-clarify-skip-respond.json)
+    expect(fixture('questions-clarify-choice-respond.json').request.body).toEqual({ request_id: 'e8ac67be2b', execution_generation: 1, answer: 'green' });
+    expect(fixture('questions-clarify-skip-respond.json').request.body).toMatchObject({ answer: '' });
+    expect(fixture('questions-clarify-choice-respond.json').response).toMatchObject({ status: 200, body: { status: 'resolved', prompt_id: 'e8ac67be2b' } });
   });
 });
 

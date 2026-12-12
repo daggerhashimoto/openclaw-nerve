@@ -624,6 +624,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       refreshRowsRef.current = false;
       try {
         await historyLoadRef.current;
+        // A switch while the old history was loading already started its own
+        // subscription. Don't queue a stale refresh ahead of the new room.
+        if (capturedSession !== currentSessionRef.current || capturedGeneration !== getGeneration()) return;
         // The read happens now, so its snapshot can speak for every run frame up
         // to now; a frame during the request still invalidates the answer.
         const capturedRunEpoch = getRunEpoch();

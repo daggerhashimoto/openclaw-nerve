@@ -2,14 +2,14 @@
  * Fake Hermes models routes.
  *
  * - `GET /api/model/options` (gateway/platforms/api_server.py:2335) answers with the body of
- *   test/fixtures/hs-02-models-options.json, captured from Hermes v1.0.0: every provider Hermes
+ *   test/fixtures/models-models-options.json, captured from Hermes v1.0.0: every provider Hermes
  *   knows, only OpenCode Go with credentials (`authenticated: true`, 63 models), and the configured
  *   default `opencode-go` / `deepseek-v4.1-flash`. `include_unconfigured=false` leaves out the rows of
  *   providers without credentials, as Hermes does (hermes_cli/inventory.py:126: those rows are only
  *   added when it is true, its default). The answer lives in `fakeModelOptions(fake)`, so a test
  *   changes the providers or the default there.
  * - `PATCH /api/sessions/{id}` (api_server.py:2633 `_handle_patch_session`; capture
- *   test/fixtures/hs-02-sessions-patch-hidden.json): the six fields Hermes takes (`title`,
+ *   test/fixtures/models-sessions-patch-hidden.json): the six fields Hermes takes (`title`,
  *   `end_reason`, `pinned`, `archived`, `hidden`, `unread`), 400 `unsupported_session_field` for any
  *   other, 400 `invalid_session_field` for a flag that is not a boolean, 404 for an unknown session.
  *   A pin clears `hidden` (persistence/sqlite/conversation/_store/sessions.py:1049). The `agent`
@@ -36,7 +36,7 @@ export interface FakeModelOptions {
 }
 
 // A path, not a URL object: in a jsdom test realm `URL` is jsdom's, which fs does not take
-const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-02-models-options.json');
+const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/models-models-options.json');
 const captured = (JSON.parse(readFileSync(fixture, 'utf8')) as { response: { body: FakeModelOptions } }).response.body;
 
 /** The fake's model options: a test may change the providers and the default. */

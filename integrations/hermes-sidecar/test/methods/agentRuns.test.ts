@@ -78,7 +78,7 @@ describe('agent (one-shot model runs)', () => {
     const c = await h.client();
     h.fake.store.scripts.push([{ delta: 'SUMMARY: Did ' }, { delta: 'it.' }, { complete: 'SUMMARY: Did it.\nASK: NONE' }]);
     const params = nerveParams('Summarise this thread.');
-    expectValidPayload('hs-02', 'AgentParams', params);
+    expectValidPayload('models', 'AgentParams', params);
     const answer = await c.request('agent', params) as Answer;
     expect(answer).toEqual({
       runId: params.idempotencyKey,

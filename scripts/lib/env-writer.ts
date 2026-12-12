@@ -2,7 +2,8 @@
  * .env file generator — reads, writes, and backs up .env files.
  */
 
-import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, unlinkSync, chmodSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { closeSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 
 /** All supported env config keys. */
 export interface EnvConfig {
@@ -242,8 +243,26 @@ export interface WriteEnvOptions {
   preserveUnmanaged?: boolean;
 }
 
+/** Publish secrets without exposing a permissive file, even briefly, or reusing a stale temp. */
+function writePrivateFile(destination: string, content: string | Buffer): void {
+  const tmpPath = `${destination}.tmp.${randomUUID()}`;
+  // Open outside the cleanup block: if exclusive creation fails, the path isn't ours.
+  const fd = openSync(tmpPath, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, content);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmpPath, destination);
+  } catch (err) {
+    try { unlinkSync(tmpPath); } catch { /* preserve the original failure */ }
+    throw err;
+  }
+}
+
 /**
- * Write .env file atomically (write .env.tmp then rename).
+ * Write .env file atomically.
  * Keys in an existing .env that setup does not manage are kept as written,
  * unless `preserveUnmanaged` is false.
  */
@@ -253,10 +272,7 @@ export function writeEnvFile(
   { preserveUnmanaged = true }: WriteEnvOptions = {},
 ): void {
   const content = generateEnvContent(config, preserveUnmanaged ? readExistingEnv(envPath) : '');
-  const tmpPath = envPath + '.tmp';
-  writeFileSync(tmpPath, content, 'utf-8');
-  renameSync(tmpPath, envPath);
-  try { chmodSync(envPath, 0o600); } catch { /* non-fatal on Windows */ }
+  writePrivateFile(envPath, content);
 }
 
 /**
@@ -291,19 +307,15 @@ export function loadExistingEnv(envPath: string): EnvConfig {
  */
 export function backupExistingEnv(envPath: string): string {
   const backupPath = `${envPath}.backup`;
-  if (existsSync(backupPath)) {
-    const dated = `${backupPath}.${new Date().toISOString().slice(0, 10)}`;
-    copyFileSync(envPath, dated);
-    try { chmodSync(dated, 0o600); } catch { /* non-fatal */ }
-    return dated;
-  }
-  copyFileSync(envPath, backupPath);
-  try { chmodSync(backupPath, 0o600); } catch { /* non-fatal */ }
-  return backupPath;
+  const destination = existsSync(backupPath)
+    ? `${backupPath}.${new Date().toISOString().slice(0, 10)}`
+    : backupPath;
+  writePrivateFile(destination, readFileSync(envPath));
+  return destination;
 }
 
 /**
- * Clean up .env.tmp if it exists (interrupted setup).
+ * Clean up the fixed .env.tmp left by older versions of setup.
  */
 export function cleanupTmp(envPath: string): void {
   const tmpPath = envPath + '.tmp';

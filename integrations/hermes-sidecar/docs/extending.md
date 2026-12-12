@@ -137,16 +137,16 @@ The fake's shapes follow responses captured from Hermes v1.0.0 at commit 2e0157d
 
   `h.client()` connects a `GatewayClient` with `request`, `waitFor`, `runKinds`, `streamKinds`, `streamEvents` and `waitForRunEnd`. Close the harness in `afterEach`.
 - **Schema validation** (`test/helpers/schema.ts`):
-  - `validatePayload(card, definition, value)` and `expectValidPayload(...)` check a params, result or event payload against a definition of the published schema, from your card's own file `test/fixtures/protocol/<card>.schema.json`;
+  - `validatePayload(group, definition, value)` and `expectValidPayload(...)` check a params, result or event payload against a definition of the published schema, from your group's own file `test/fixtures/protocol/<group>.schema.json`;
   - `validateFrames(readFrameLog(file))` checks a whole frame log (`HERMES_SIDECAR_FRAME_LOG`).
-- **Your card's schema file.** It holds the published definitions your methods and events use, already generated (the next point lists the payloads that have none). If you need another one, add a pattern to `<card>.roots.json` and regenerate your file only:
+- **Your group's schema file.** It holds the published definitions your methods and events use, already generated (the next point lists the payloads that have none). If you need another one, add a pattern to `<group>.roots.json` and regenerate your file only:
 
   ```bash
-  node integrations/hermes-sidecar/scripts/extract-card-schemas.mjs <protocol.schema.json> 2026.12.2 <card>
+  node integrations/hermes-sidecar/scripts/extract-group-schemas.mjs <protocol.schema.json> 2026.12.2 <group>
   ```
 
-  `<protocol.schema.json>` is the file in the unpacked `@openclaw/gateway-protocol` 2026.12.2 package (`npm pack` it into an empty directory and untar it); the script takes its path as an argument and has no default. Never regenerate another card's file or `protocol-subset.schema.json`.
-- **What the published schema does not cover.** Some payloads Nerve reads have no definition in `@openclaw/gateway-protocol` 2026.12.2, so no pattern brings them into a card's file. Test those against what Nerve's code reads (its parser, or the fields it uses), and never hand-edit a generated file:
+  `<protocol.schema.json>` is the file in the unpacked `@openclaw/gateway-protocol` 2026.12.2 package (`npm pack` it into an empty directory and untar it); the script takes its path as an argument and has no default. Never regenerate another group's file or `protocol-subset.schema.json`.
+- **What the published schema does not cover.** Some payloads Nerve reads have no definition in `@openclaw/gateway-protocol` 2026.12.2, so no pattern brings them into a group's file. Test those against what Nerve's code reads (its parser, or the fields it uses), and never hand-edit a generated file:
   - approvals: the `exec.approval.list` result and the `exec.approval.requested` / `exec.approval.resolved` payloads. The file holds the params, the presentation and the snapshot (Nerve reads approvals in `src/features/attention/execApprovals.ts`).
   - usage: the `usage.status` result: `^UsageStatus` matches no definition, and the file holds `SessionsUsageParams` only (Nerve reads the result with `parseUsageStatus` in `server/lib/gateway-usage.ts`).
   - events: the `session.message` and `sessions.changed` payloads; the file holds the subscribe params (Nerve reads the events in `src/features/chat/operations/streamEventHandler.ts`).

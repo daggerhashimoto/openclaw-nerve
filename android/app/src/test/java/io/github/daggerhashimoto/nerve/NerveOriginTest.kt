@@ -8,6 +8,18 @@ import org.junit.Test
 
 class NerveOriginTest {
     @Test
+    fun onlyDeliversCanonicalAnswerLinksInPage() {
+        val origin = "https://host.tailnet.ts.net"
+        val path = "/?call=call_01234567&action=answer"
+        assertEquals("call_01234567", NerveOrigin.answerId(origin, origin + path))
+        assertNull(NerveOrigin.answerId(origin, "$origin.evil.example$path"))
+        assertNull(NerveOrigin.answerId(origin, "$origin:8443$path"))
+        assertNull(NerveOrigin.answerId(origin, origin + path.replace("answer", "decline")))
+        assertNull(NerveOrigin.answerId(origin, origin + path + "&call=other"))
+        assertNull(NerveOrigin.answerId(origin, origin + path.replace("01234567", "bad")))
+    }
+
+    @Test
     fun normalizesHttpsOrigins() {
         assertEquals("https://host.tailnet.ts.net", NerveOrigin.normalize("host.tailnet.ts.net"))
         assertEquals("https://host.tailnet.ts.net", NerveOrigin.normalize(" https://Host.Tailnet.ts.net/some/path?x=1 "))

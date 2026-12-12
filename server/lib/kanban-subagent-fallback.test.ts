@@ -80,15 +80,15 @@ describe('launchKanbanFallbackSubagentViaRpc', () => {
     expect(calls.some((call) => call.method === 'sessions.send')).toBe(false);
   });
 
-  it('creates the worker session under the requested parent root', async () => {
+  it.each(['agent:reviewer:main', 'agent:reviewer:work-inbox'])('creates the worker session under %s', async parentSessionKey => {
     await launchKanbanFallbackSubagentViaRpc({
       label: 'test-kanban-run',
       task: 'Execute kanban task',
-      parentSessionKey: 'agent:reviewer:main',
+      parentSessionKey,
     });
 
     const createCall = calls.find((c) => c.method === 'sessions.create');
-    expect(createCall?.params.parentSessionKey).toBe('agent:reviewer:main');
+    expect(createCall?.params.parentSessionKey).toBe(parentSessionKey);
     expect(createCall?.params.label).toBe('test-kanban-run');
     expect(createCall?.params.key).toMatch(/^agent:reviewer:subagent:/);
   });

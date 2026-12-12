@@ -132,7 +132,10 @@ export function parseConfig(
     }
   }
 
-  const stateDir = path.resolve(expandHome(text('HERMES_SIDECAR_STATE_DIR') || '~/.nerve/hermes-sidecar', home));
+  const stateDir = expandHome(text('HERMES_SIDECAR_STATE_DIR') || '~/.nerve/hermes-sidecar', home);
+  if (!path.isAbsolute(stateDir)) {
+    problems.push('HERMES_SIDECAR_STATE_DIR must be an absolute path or start with ~/. For an existing store, use the full path to the directory containing state.json');
+  }
 
   const agentId = text('HERMES_SIDECAR_AGENT_ID') || DEFAULTS.agentId;
   if (!AGENT_ID_RE.test(agentId)) {
@@ -161,7 +164,7 @@ export function parseConfig(
     host,
     port,
     token,
-    stateDir,
+    stateDir: path.resolve(stateDir),
     agentId,
     logLevel: rawLevel,
     frameLog,

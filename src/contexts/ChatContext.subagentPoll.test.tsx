@@ -32,12 +32,15 @@ describe('ChatContext sub-agent history poll', () => {
     for (let i = 0; i < 20; i++) await Promise.resolve();
   });
 
-  it('keeps a prompt that failed to send, and still shows a revised history row', async () => {
+  it.each([
+    { error: 'attachments_invalid_name', failed: true, unconfirmed: false },
+    { error: 'Disconnected', failed: false, unconfirmed: true },
+  ])('keeps the prompt state after $error while showing revised history', async ({ error, failed, unconfirmed }) => {
     const history: Array<Record<string, unknown>> = [
       { role: 'assistant', content: 'Working on the brief.', timestamp: NOW - 60_000, __openclaw: { id: 'e1' } },
     ];
     const rpcMock = vi.fn(async (method: string) => {
-      if (method === 'chat.send') throw new Error('Disconnected');
+      if (method === 'chat.send') throw new Error(error);
       if (method === 'chat.history') return { messages: history };
       return {};
     });
@@ -67,13 +70,14 @@ describe('ChatContext sub-agent history poll', () => {
     await act(async () => {
       await chat!.handleSend('Add the sources');
     });
-    const rows = () => chat!.messages.filter((m) => m.role !== 'system').map((m) => [m.rawText, Boolean(m.failed)]);
+    const rows = () => chat!.messages.filter((m) => m.role !== 'system')
+      .map((m) => [m.rawText, Boolean(m.failed), Boolean(m.unconfirmed)]);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     await settle();
-    expect(rows()).toEqual([['Working on the brief.', false], ['Add the sources', true]]);
+    expect(rows()).toEqual([['Working on the brief.', false, false], ['Add the sources', failed, unconfirmed]]);
 
     // History revises its last row without adding one.
     history[0] = { ...history[0], content: 'Brief done.' };
@@ -81,7 +85,8 @@ describe('ChatContext sub-agent history poll', () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     await settle();
-    expect(rows()).toEqual([['Brief done.', false], ['Add the sources', true]]);
+    expect(rows()).toEqual([['Brief done.', false, false], ['Add the sources', failed, unconfirmed]]);
+    expect(rpcMock.mock.calls.filter(([method]) => method === 'chat.send')).toHaveLength(1);
   });
 
   /** Mounts the provider on the sub-agent room with `sessions` as the list; returns the history reads made so far. */

@@ -255,6 +255,34 @@ describe('store transitions', () => {
     expect(Object.keys(s.prompts)).toEqual(['fresh']);
   });
 
+  it('only reopens a local timeout for a listed, pending renewal with time left', () => {
+    const pending = applyRequested(EMPTY_QUESTIONS_STATE, prompt({ expiresAtMs: 20_000 }));
+    const timedOut = applyResolved(pending, { id: 'q-1', status: 'local-expiry' }, 22_000);
+    const renewed = prompt({ expiresAtMs: 60_000 });
+    expect(applyRequested(timedOut, renewed)).toBe(timedOut);
+    for (const stale of [
+      prompt({ expiresAtMs: 19_000 }),
+      prompt({ expiresAtMs: 20_000 }),
+      prompt({ expiresAtMs: 40_000 }),
+      prompt({ expiresAtMs: 60_000, status: 'expired' }),
+    ]) {
+      expect(applyPendingList(timedOut, [stale], new Set(), now)).toBe(timedOut);
+    }
+    const recovered = applyPendingList(timedOut, [renewed], new Set(), now);
+    expect(recovered.prompts['q-1']).toEqual(renewed);
+  });
+
+  it('a gateway outcome after a local timeout wins over a late list renewal', () => {
+    const pending = applyRequested(EMPTY_QUESTIONS_STATE, prompt({ expiresAtMs: 20_000 }));
+    const timedOut = applyResolved(pending, { id: 'q-1', status: 'local-expiry' }, 22_000);
+    for (const status of ['answered', 'cancelled', 'expired'] as const) {
+      const ended = applyResolved(timedOut, { id: 'q-1', status }, 25_000);
+      expect(ended.prompts['q-1'].status).toBe(status);
+      expect(applyPendingList(ended, [prompt()], new Set(), now)).toBe(ended);
+      expect(applyRequested(ended, prompt())).toBe(ended);
+    }
+  });
+
   it('expires prompts after their time plus a grace', () => {
     const s = applyRequested(EMPTY_QUESTIONS_STATE, prompt());
     expect(expiredPromptIds(s, 901_000)).toEqual([]);

@@ -54,6 +54,28 @@ async function failureOf(answerProposal: () => Promise<unknown>): Promise<string
 }
 
 describe('useProposals answering', () => {
+  it('reports initial failure, retries, and pauses while the page is hidden', async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      fetchMock.mockResolvedValueOnce(respond(503, {}));
+      const { result } = renderHook(() => useProposals());
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(result.current.error).toBe('HTTP 503');
+      visibility.mockReturnValue('hidden');
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue('visible');
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(result.current.error).toBeNull();
+      expect(result.current.pendingCount).toBe(2);
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('drops the row once the answer went through', async () => {
     const { result } = await loaded();
 

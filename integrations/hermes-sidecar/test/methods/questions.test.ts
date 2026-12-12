@@ -2,7 +2,7 @@
  * Questions (src/methods/questions.ts) against the fake Hermes' clarify scripting: a Hermes run's
  * clarify prompt shown as a question, each kind of answer reaching Hermes, and the timeout, stop,
  * restart and race cases leaving nothing behind. Every question frame is checked against the
- * published schema (test/fixtures/protocol/hs-05.schema.json).
+ * published schema (test/fixtures/protocol/questions.schema.json).
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { QUESTION_ID } from '../../src/methods/clarifyPrompts.js';
@@ -50,27 +50,27 @@ const questionEvents = (c: GatewayClient, name: string): Frame[] => c.events.fil
 async function requested(c: GatewayClient, count = 1): Promise<QuestionRecordShape> {
   await c.waitFor(() => questionEvents(c, 'question.requested').length >= count, 5_000, 'question.requested');
   const payload = questionEvents(c, 'question.requested')[count - 1].payload as QuestionRecordShape;
-  expectValidPayload('hs-05', 'QuestionRecord', payload);
+  expectValidPayload('questions', 'QuestionRecord', payload);
   return payload;
 }
 
 async function resolved(c: GatewayClient, id: string): Promise<Record<string, unknown>> {
   await c.waitFor(() => questionEvents(c, 'question.resolved').some((e) => (e.payload as { id: string }).id === id), 5_000, 'question.resolved');
   const payload = questionEvents(c, 'question.resolved').find((e) => (e.payload as { id: string }).id === id)!.payload as Record<string, unknown>;
-  expectValidPayload('hs-05', 'QuestionResolvedEvent', payload);
+  expectValidPayload('questions', 'QuestionResolvedEvent', payload);
   return payload;
 }
 
 async function list(c: GatewayClient): Promise<QuestionRecordShape[]> {
   const result = await c.request('question.list', {}) as { questions: QuestionRecordShape[] };
-  expectValidPayload('hs-05', 'QuestionListResult', result);
+  expectValidPayload('questions', 'QuestionListResult', result);
   return result.questions;
 }
 
 async function answer(c: GatewayClient, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-  expectValidPayload('hs-05', 'QuestionResolveParams', params);
+  expectValidPayload('questions', 'QuestionResolveParams', params);
   const result = await c.request('question.resolve', params) as Record<string, unknown>;
-  expectValidPayload('hs-05', 'QuestionResolveResult', result);
+  expectValidPayload('questions', 'QuestionResolveResult', result);
   return result;
 }
 
@@ -712,7 +712,8 @@ describe('answering once', () => {
   it('never sends a client a configured secret typed into an answer, and gives it to Hermes as typed', async () => {
     const harness = await start();
     const c = await harness.client();
-    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('free')), { complete: 'ok' }], 'A secret in the answer.');
+    await c.request('sessions.messages.subscribe', { key: MAIN });
+    const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('free')), { complete: 'ok' }], 'A secret in the answer.');
     const typed = `my token is ${TEST_TOKEN}`;
     const result = await answer(c, { id: record.id, answers: answers([typed]) });
     expect(run.answers.map((a) => a.value)).toEqual([typed]);
@@ -720,6 +721,18 @@ describe('answering once', () => {
     expect(JSON.stringify(result)).not.toContain(TEST_TOKEN);
     expect(JSON.stringify(event)).not.toContain(TEST_TOKEN);
     expect(event).toEqual({ id: record.id, status: 'answered', answers: answers(['my token is [redacted]']) });
+    await c.waitForRunEnd(key);
+    type Row = { toolName?: string; content: Array<{ text: string }>; __openclaw: { id: string } };
+    const history = await c.request('chat.history', { sessionKey: MAIN }) as { messages: Row[] };
+    const row = history.messages.find((m) => m.toolName === 'clarify')!;
+    const whole = await c.request('chat.message.get', { sessionKey: MAIN, messageId: row.__openclaw.id }) as { message: Row };
+    const delivered = () => c.events.find((e) => e.event === 'session.message'
+      && (e.payload as { messageId: string }).messageId === row.__openclaw.id);
+    await c.waitFor(() => Boolean(delivered()), 5000, 'clarify result in session.message');
+    for (const entry of [row, whole.message, (delivered()!.payload as { message: Row }).message]) {
+      expect(JSON.parse(entry.content[0].text)).toMatchObject({ responses: [{ user_response: 'my token is [redacted]' }] });
+      expect(JSON.stringify(entry)).not.toContain(TEST_TOKEN);
+    }
   });
 
   it('reports a question cancelled when the run is stopped while an answer Hermes never replied to was on its way', async () => {

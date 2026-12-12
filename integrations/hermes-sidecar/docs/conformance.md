@@ -6,7 +6,7 @@ Two fast release trains meet in this sidecar: OpenClaw's gateway protocol, which
 
 - **A compatibility check at startup and on reconnect** (`src/probes.ts`): the Hermes version against the versions the sidecar was tested with, and, when that is in doubt, the routes the sidecar uses, each probed without side effects. Results go to the log (one warning per finding) and to `GET /health` under `checks`.
 - **Route probes** (`src/hermes/capabilities.ts` `probeRoute`, `classifyProbeAnswer`): a question to one route whose answer at the tested version is known from a capture.
-- **Conformance suites** under `test/conformance/hs09-*`, which drive Nerve's real client code against the sidecar and the fake Hermes, and **robustness suites** that abuse it from both sides.
+- **Conformance suites** under `test/conformance/`, which drive Nerve's real client code against the sidecar and the fake Hermes, and **robustness suites** that abuse it from both sides.
 - **Drift guards**: a scan of Nerve's code for every gateway method, tool and event it uses (stricter than the manifest test), a check of an `@openclaw/gateway-protocol` release against what is vendored, and a check of a live Hermes against the tested one.
 
 ## Settings
@@ -53,16 +53,16 @@ Each question changes nothing in Hermes 1.0.0: reads, a run id Hermes can never 
 | chat | `GET /api/sessions` | `limit=1` | 200 (`api_server.py:1559`) |
 | chat | `GET /api/sessions/{session_id}/messages` | an unknown session | 404 `session_not_found` (`messages-error-unknown-session.json`) |
 | chat | `GET /api/sessions/{session_id}/messages/{message_id}` | message 1 of an unknown session | 404 `session_not_found` (`api_server_store.py:160-170`) |
-| chat | `POST /v1/runs` (`always` only) | `{}` | 400, no code (`hs-09-runs-start-error-no-input.json`) |
-| chat | `GET /v1/runs/{run_id}`, `…/events`, `POST …/stop` | an unknown run | 404 `run_not_found` (`hs-09-runs-*-error-unknown.json`) |
-| sessions | `GET /api/sessions/{session_id}` | an unknown session | 404 `session_not_found` (`hs-09-sessions-get-error-unknown.json`) |
+| chat | `POST /v1/runs` (`always` only) | `{}` | 400, no code (`conformance-runs-start-error-no-input.json`) |
+| chat | `GET /v1/runs/{run_id}`, `…/events`, `POST …/stop` | an unknown run | 404 `run_not_found` (`conformance-runs-*-error-unknown.json`) |
+| sessions | `GET /api/sessions/{session_id}` | an unknown session | 404 `session_not_found` (`conformance-sessions-get-error-unknown.json`) |
 | models | `GET /api/model/options`, `GET /health/detailed` | as is | 200 (`api_server.py:2335`, `:2273`) |
 | crons | `GET /api/jobs` | as is | 200 (`api_server.py:1577`) |
-| approvals | `POST /v1/runs/{run_id}/approval` | `{choice: "deny"}` to an unknown run | 404 `run_not_found` (`hs-09-approvals-error-unknown-run.json`) |
-| questions | `POST /v1/runs/{run_id}/clarify` | `{answer: ""}` to an unknown run | 404 `run_not_found` (`hs-09-clarify-error-unknown-run.json`) |
+| approvals | `POST /v1/runs/{run_id}/approval` | `{choice: "deny"}` to an unknown run | 404 `run_not_found` (`conformance-approvals-error-unknown-run.json`) |
+| questions | `POST /v1/runs/{run_id}/clarify` | `{answer: ""}` to an unknown run | 404 `run_not_found` (`conformance-clarify-error-unknown-run.json`) |
 | questions | `GET /v1/toolsets` | as is | 200 (`api_server.py:2395`) |
 
-A verdict is `ok` (answered as at 1.0.0), `missing` (aiohttp's own `404: Not Found` without a Hermes code, `hs-09-unknown-route.json`, or 405), `changed` (answers, but not as tested: another status or code), `unauthorized` (401 or 403), or `unreachable` (no answer, 429, 5xx). `compatibility(ctx)` and `featureRoutesOk(ctx, feature)` give the results to any part of the sidecar that wants them.
+A verdict is `ok` (answered as at 1.0.0), `missing` (aiohttp's own `404: Not Found` without a Hermes code, `conformance-unknown-route.json`, or 405), `changed` (answers, but not as tested: another status or code), `unauthorized` (401 or 403), or `unreachable` (no answer, 429, 5xx). `compatibility(ctx)` and `featureRoutesOk(ctx, feature)` give the results to any part of the sidecar that wants them.
 
 ## The tests
 
@@ -70,25 +70,25 @@ All run in the normal suite, with no network and no real Hermes.
 
 | File | What it checks |
 |---|---|
-| `test/conformance/hs09-chat-view.conformance.test.ts` | Nerve's real chat view (`ChatProvider` with its hooks) on a real connection to the sidecar (`hs09-live-gateway.ts`), scrolling back: a byte-budgeted conversation to its start, an agent answering meanwhile, a failed page and Retry, a slow page, the connection dropping mid page read, compaction in place and rotation under the reader. The oracle is Nerve's own: the rows end equal to one read of the whole transcript. |
-| `test/conformance/hs09-chat-run.conformance.test.ts` | The same view while a run goes: the connection dropping mid tool, a send whose answer was lost, history answers out of order, every frame delivered twice, a reply cut short and read whole with "Show more". The oracle is the simulator's: no run left on screen, no prompt pending or shown as failed, and the live view equals a fresh load. Shared setup: `hs09-chat-support.ts`. |
-| `test/conformance/hs09-robustness.test.ts` | Seeded garbage from a client (every chat method with nonsense, forged cursors, frames that are not requests), a deeply nested frame, a flood of requests, connections that close, are cut or are left mid handshake, a client that stops reading or vanishes; and a Hermes (through `hs09-hermes-proxy.ts`) that answers garbage, a wrong shape, 418, 429, 500, 502, a redirect, a body cut short, nothing, or 40 MB, and an event stream that repeats, garbles, cuts or reorders frames. Every request named by an id gets one answer with a protocol error code, never `INTERNAL`; nothing is left running or open. |
-| `test/conformance/hs09-readme-table.test.ts` | Every row of the README's table of awkward cases, as worded, and a guard that the table and the tests have the same rows. |
-| `test/conformance/hs09-compaction.test.ts` | Compaction in place under a cursor that names a row and under one that ends at a Hermes page boundary; two rotations in one run. |
-| `test/conformance/hs09-probes.test.ts` | The version check, the probes, `/health`, the re-check on reconnect, polling only while a client is connected and never after shutdown, and garbage on `/health`. |
-| `test/conformance/hs09-drift.test.ts` | The drift guards on Nerve's real code, and on planted drift of each kind. |
+| `test/conformance/chat-view.conformance.test.ts` | Nerve's real chat view (`ChatProvider` with its hooks) on a real connection to the sidecar (`live-gateway.ts`), scrolling back: a byte-budgeted conversation to its start, an agent answering meanwhile, a failed page and Retry, a slow page, the connection dropping mid page read, compaction in place and rotation under the reader. The oracle is Nerve's own: the rows end equal to one read of the whole transcript. |
+| `test/conformance/chat-run.conformance.test.ts` | The same view while a run goes: the connection dropping mid tool, a send whose answer was lost, history answers out of order, every frame delivered twice, a reply cut short and read whole with "Show more". The oracle is the simulator's: no run left on screen, no prompt pending or shown as failed, and the live view equals a fresh load. Shared setup: `chat-support.ts`. |
+| `test/conformance/robustness.test.ts` | Seeded garbage from a client (every chat method with nonsense, forged cursors, frames that are not requests), a deeply nested frame, a flood of requests, connections that close, are cut or are left mid handshake, a client that stops reading or vanishes; and a Hermes (through `hermes-proxy.ts`) that answers garbage, a wrong shape, 418, 429, 500, 502, a redirect, a body cut short, nothing, or 40 MB, and an event stream that repeats, garbles, cuts or reorders frames. Every request named by an id gets one answer with a protocol error code, never `INTERNAL`; nothing is left running or open. |
+| `test/conformance/readme-table.test.ts` | Every row of the README's table of awkward cases, as worded, and a guard that the table and the tests have the same rows. |
+| `test/conformance/compaction.test.ts` | Compaction in place under a cursor that names a row and under one that ends at a Hermes page boundary; two rotations in one run. |
+| `test/conformance/probes.test.ts` | The version check, the probes, `/health`, the re-check on reconnect, polling only while a client is connected and never after shutdown, and garbage on `/health`. |
+| `test/conformance/drift.test.ts` | The drift guards on Nerve's real code, and on planted drift of each kind. |
 
 These suites found four defects in the sidecar's core, all fixed there since and now held by ordinary tests: a paging cursor that stopped at the edge of a Hermes page went unchecked after an in-place compaction (it now names its oldest row, checked on the next read); the frame log threw on a deeply nested frame, which then went unanswered; a send to an idle session that could not be saved answered `INTERNAL` instead of a retryable `UNAVAILABLE`; and a client closed for not reading kept its connection slot until the close handshake timed out (it is now cut at once).
 
 The limits themselves (frame size, connection cap, request rate, authentication lockouts) are the hardening's, and its tests cover them ([security](security.md)); the tests here hold whichever limits apply, so they pass with or without its settings.
 
-The fuzz runs seeds 1 to 3. To replay a failure: `SIDECAR_FUZZ_SEED=<n> npx vitest run --project node integrations/hermes-sidecar/test/conformance/hs09-robustness.test.ts`. For a soak: `SIDECAR_FUZZ_SEEDS=500`.
+The fuzz runs seeds 1 to 3. To replay a failure: `SIDECAR_FUZZ_SEED=<n> npx vitest run --project node integrations/hermes-sidecar/test/conformance/robustness.test.ts`. For a soak: `SIDECAR_FUZZ_SEEDS=500`.
 
 ## When a guard fires
 
-### Nerve calls something new (`hs09-drift.test.ts`, or `test/manifest.test.ts`)
+### Nerve calls something new (`drift.test.ts`, or `test/manifest.test.ts`)
 
-The scan (`test/conformance/hs09-drift-scan.ts`) finds the functions that send a gateway request by what they do (build a `{type: 'req', method}` frame, pass a parameter on to one that does, are typed as an RPC function, come from `useGateway()`), and follows every parameter a wrapper passes on, through wrappers of any depth. It reads each call's method through the binding its argument names (resolved by TypeScript's binder, imports and renamed imports included): a literal, a `const`, a property of a `const` object that no code writes, a `for … of` over a list, either side of a `?:`; a parameter, a destructured value, a `let`, a written property or a computed value is reported as unresolved. An omitted argument is read from the parameter's default. It also flags any string literal with a dot that names a published method; every published method named in a recognised check of the advertised list, dotted or not, the readable branches of a `?:` included; every tool passed to a function that posts `/tools/invoke`; and every event name compared with `….event`.
+The scan (`test/conformance/drift-scan.ts`) finds the functions that send a gateway request by what they do (build a `{type: 'req', method}` frame, pass a parameter on to one that does, are typed as an RPC function, come from `useGateway()`), and follows every parameter a wrapper passes on, through wrappers of any depth. It reads each call's method through the binding its argument names (resolved by TypeScript's binder, imports and renamed imports included): a literal, a `const`, a property of a `const` object that no code writes, a `for … of` over a list, either side of a `?:`; a parameter, a destructured value, a `let`, a written property or a computed value is reported as unresolved. An omitted argument is read from the parameter's default. It also flags any string literal with a dot that names a published method; every published method named in a recognised check of the advertised list, dotted or not, the readable branches of a `?:` included; every tool passed to a function that posts `/tools/invoke`; and every event name compared with `….event`.
 
 The recognised forms, and what falls outside them:
 
@@ -108,7 +108,7 @@ Every gateway call in Nerve today goes through `rpc`, `gatewayRpcCall` or `invok
 ### OpenClaw publishes a new `@openclaw/gateway-protocol`
 
 ```bash
-TMPDIR=<a disk directory> npx tsx integrations/hermes-sidecar/test/conformance/hs09-protocol-release.ts <version> --test
+TMPDIR=<a disk directory> npx tsx integrations/hermes-sidecar/test/conformance/protocol-release.ts <version> --test
 ```
 
 It fetches the release into a temp directory, refuses a file that is not a release's schema before it compares or writes anything, prints what changed for the sidecar (the root frame union, manifest methods gone or with another scope, vendored definitions changed or gone, each with the vendored files whose copy differs, methods added or removed), and with `--test` runs the sidecar's tests with `HERMES_SIDECAR_PROTOCOL_SCHEMA` pointing at the release. It exits 1 when something the sidecar relies on changed (any definition difference, `AgentEvent` included) or a test failed.
@@ -117,13 +117,13 @@ What the tests validate against the release, and what they do not:
 
 - **Frames**: every frame the tests record is checked against the root frame union.
 - **Payloads in the frame log** (`test/helpers/schema.ts` `validateFrames`): only these definitions are checked. Params: `connect`, `chat.send`, `chat.history`, `chat.abort`, `chat.message.get`, `sessions.list`, `agents.list`. Results: `connect` (`HelloOk`), `agents.list`, `chat.message.get`. Events: `chat`, `agent`, `tick`, `shutdown`. Other results and events, such as the `chat.send` acknowledgement and `sessions.changed`, get the root frame check only.
-- **Card payloads**: each card's own tests check its payloads with `validatePayload`, which uses the release when the variable is set. They cover what each card wrote tests for, not every payload.
+- **Group payloads**: each group's own tests check its payloads with `validatePayload`, which uses the release when the variable is set. They cover what each group wrote tests for, not every payload.
 - **The agent-event exception**: `validateFrames` checks an `agent` event without its `sessionKey` and `agentId`, which Nerve requires and the published `AgentEvent` does not allow. This applies to frame validation only. A release that changed just those two fields would pass the tests, but the definition comparison still reports `definition changed: AgentEvent`, and the command still exits 1.
 
 1. A scope changed: update the manifest line (the registry enforces it) and check Nerve still asks for that scope.
-2. A method the manifest lists is gone: find what replaced it in the release notes; mark it `unsupported` until a card implements the new one.
-3. A definition changed: read the change. New optional fields (most changes) need nothing unless Nerve starts sending or reading them; check whether the sidecar should honour them. A new required field, a renamed field or a new enum value needs a fix in the card that owns the payload.
-4. To move to the release (a test checks that every vendored file names the same release, and names the one left behind): regenerate the core subset (`scripts/extract-protocol-subset.mjs`), each card's file (`scripts/extract-card-schemas.mjs … <card>`), and the method names (`hs09-protocol-release.ts <version> --write-names`), together, in one change.
+2. A method the manifest lists is gone: find what replaced it in the release notes; mark it `unsupported` until a group implements the new one.
+3. A definition changed: read the change. New optional fields (most changes) need nothing unless Nerve starts sending or reading them; check whether the sidecar should honour them. A new required field, a renamed field or a new enum value needs a fix in the group that owns the payload.
+4. To move to the release (a test checks that every vendored file names the same release, and names the one left behind): regenerate the core subset (`scripts/extract-protocol-subset.mjs`), each group's file (`scripts/extract-group-schemas.mjs … <group>`), and the method names (`protocol-release.ts <version> --write-names`), together, in one change.
 
 Checked on 2026-12-10 against 2026.12.6-beta.2: no manifest method gone and no scope changed; 16 vendored definitions changed, all by new optional fields (for example `ChatSendParams.expectedSessionId`, `ChatHistoryParams.restoreRange`, `SessionsPatchParams.requestArchiveUndo`), and 7 methods added.
 
@@ -131,7 +131,7 @@ Checked on 2026-12-10 against 2026.12.6-beta.2: no manifest method gone and no s
 
 The sidecar warns at startup. Before widening `TESTED_HERMES`:
 
-1. Run `HERMES_URL=… HERMES_API_KEY=… npx tsx integrations/hermes-sidecar/test/conformance/hs09-check-hermes.ts` against it: one line per route, exit 1 when a chat route is not as tested. Add `--always` to ask `POST /v1/runs` too, on a Hermes you can afford to see a run start on.
+1. Run `HERMES_URL=… HERMES_API_KEY=… npx tsx integrations/hermes-sidecar/test/conformance/check-hermes.ts` against it: one line per route, exit 1 when a chat route is not as tested. Add `--always` to ask `POST /v1/runs` too, on a Hermes you can afford to see a run start on.
 2. Read Hermes' changes to `gateway/platforms/api_server*.py` and `persistence/conversation/` since the pinned commit: the routes in the table above, the run events (`api_server_runs.py`), the message rows (`_message_response`) and the cursor format.
 3. Capture the cases the fake copies again (run events of a tool turn and of both kinds of abort, a failed run, message pages and a cursor, a deleted session) and compare them with `test/fixtures/`; update the fake from any difference.
 4. Run the live checklist below against it.

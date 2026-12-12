@@ -1,0 +1,11 @@
+{
+ "group": "approvals",
+ "what": "approvals: exec.approval.list/resolve and the exec.approval.requested/resolved events",
+ "patterns": [
+  "^ExecApproval(Resolve|Request|Get)Params$",
+  "^ExecApprovalPresentation$",
+  "^ExecApprovals(Get|Set)Params$",
+  "^ExecApprovalsSnapshot$"
+ ],
+ "note": "Owned by approvals: add a pattern here and regenerate only approvals.schema.json (scripts/extract-group-schemas.mjs ... approvals)."
+}

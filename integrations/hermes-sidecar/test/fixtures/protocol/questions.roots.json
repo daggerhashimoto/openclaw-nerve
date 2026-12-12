@@ -1,0 +1,8 @@
+{
+ "group": "questions",
+ "what": "questions: question.list/resolve and the question.requested/resolved events",
+ "patterns": [
+  "^Question"
+ ],
+ "note": "Owned by questions: add a pattern here and regenerate only questions.schema.json (scripts/extract-group-schemas.mjs ... questions)."
+}

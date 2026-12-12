@@ -1,6 +1,6 @@
 /**
  * `skills.status` through the sidecar, against the fake Hermes and a sample Hermes home
- * (a copy of test/fixtures/hs-14-hermes-home): when it is advertised, what it answers, in the
+ * (a copy of test/fixtures/skills-hermes-home): when it is advertised, what it answers, in the
  * shape Nerve reads (server/routes/skills.ts `RawSkill`, src/features/workspace/hooks/useSkills.ts
  * `Skill`), and how it refuses.
  */
@@ -13,7 +13,7 @@ import { fakeSkills } from '../fake-hermes/skills.js';
 import { makeTempDir, removeDir, RpcError, startHarness, type Harness } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
 
-const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-14-hermes-home');
+const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/skills-hermes-home');
 
 /** What Hermes offers for the sample home on Linux: the capture's rows for its four skills (apple-notes is macOS only). */
 const OFFERED = ['hermes-agent', 'humanizer', 'arxiv', 'spike'];
@@ -75,7 +75,7 @@ describe('skills.status', () => {
     const client = await h!.client();
     expect((client.hello!.features as { methods: string[] }).methods).toContain('skills.status');
     const params = { agentId: 'hermes' };
-    expectValidPayload('hs-14', 'SkillsStatusParams', params);
+    expectValidPayload('skills', 'SkillsStatusParams', params);
     const result = await client.request('skills.status', params) as { agentId: string; skills: Array<Record<string, unknown>> };
     expect(result.agentId).toBe('hermes');
     for (const skill of result.skills) expectNerveSkill(skill);

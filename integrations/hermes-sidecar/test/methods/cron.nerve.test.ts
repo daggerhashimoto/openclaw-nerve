@@ -50,8 +50,8 @@ beforeAll(async () => {
   process.env.NERVE_DATA_DIR = dataDir;
   h = await startHarness({
     seed: (fake) => {
-      fakeJobs(fake).seed(capturedJob('hs-03-jobs-get-after-run.json'));
-      pausedId = fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-pause.json'), id: 'dddddddddddd', name: 'Paused one' }).id;
+      fakeJobs(fake).seed(capturedJob('cron-jobs-get-after-run.json'));
+      pausedId = fakeJobs(fake).seed({ ...capturedJob('cron-jobs-pause.json'), id: 'dddddddddddd', name: 'Paused one' }).id;
     },
   });
   const mutable = nerveConfig as { gatewayUrl: string; gatewayToken: string; home: string };

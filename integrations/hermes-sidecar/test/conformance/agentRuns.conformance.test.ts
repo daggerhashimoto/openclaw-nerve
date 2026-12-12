@@ -130,9 +130,9 @@ describe('every agent request of this session against @openclaw/gateway-protocol
     await sidecar.close();
     const sent = readFrameLog(frameLog).filter(({ dir, frame }) => dir === 'in' && frame.type === 'req' && frame.method === 'agent');
     expect(sent).toHaveLength(5);
-    for (const { frame } of sent) expectValidPayload('hs-02', 'AgentParams', frame.params ?? {});
+    for (const { frame } of sent) expectValidPayload('models', 'AgentParams', frame.params ?? {});
     // What Nerve's buildAgentParams makes, with and without a model, is valid on its own too
-    expectValidPayload('hs-02', 'AgentParams', buildAgentParams(SEEDED, 'p', undefined));
-    expectValidPayload('hs-02', 'AgentParams', buildAgentParams('agent:main:main', 'p', 'opencode-go/glm-5.3'));
+    expectValidPayload('models', 'AgentParams', buildAgentParams(SEEDED, 'p', undefined));
+    expectValidPayload('models', 'AgentParams', buildAgentParams('agent:main:main', 'p', 'opencode-go/glm-5.3'));
   });
 });

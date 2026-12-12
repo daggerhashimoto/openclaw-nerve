@@ -20,6 +20,7 @@ export interface HistoryReadInput {
   limit: number;
   maxBytes: number;
   maxChars: number;
+  scrub?: (text: string) => string;
   cursor: PageCursor | null;
   /**
    * Called with each page of rows read: binds what it can and returns the bindings to map with.
@@ -130,7 +131,7 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
     let walked = 0;
     let oldest: number | null = before;
     for (let i = rows.length - 1; i >= 0; i--) {
-      const entry = mapRow(rows[i], { maxChars: input.maxChars, bindings });
+      const entry = mapRow(rows[i], { maxChars: input.maxChars, bindings, scrub: input.scrub });
       if (entry && !budget.offer(entry, utf8Bytes(entry))) {
         return done({ sid: resolvedId!, hc, before: oldest, skip: above + walked });
       }

@@ -1,3 +1,4 @@
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle, type ReactNode } from 'react';
 import type { ProcessingStage, ActivityLogEntry, ChatStreamState } from '@/contexts/ChatContext';
 import { ToolCallBlock } from './ToolCallBlock';
@@ -36,12 +37,13 @@ function OlderHistoryError({ error, onRetry }: { error: string | null; onRetry?:
   );
 }
 import { LiveHorizon } from './LiveHorizon';
+import { RunClock } from './components/RunClock';
 import { InputBar, type InputBarHandle } from './InputBar';
 import { SearchBar } from './SearchBar';
 import { useMessageSearch, holdsQuery } from './useMessageSearch';
 import { ActivityLog, ChatHeader, ProcessingIndicator, ScrollToBottomButton, StreamingMessage, ToolGroupBlock, toolStackClass } from './components';
 import { isBlankAssistantRow, isMessageCollapsible } from './types';
-import type { ChatMsg, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
+import type { ChatMsg, ComposerQuestion, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
 import type { BeadLinkTarget } from '@/features/beads';
 
 interface ChatPanelProps {
@@ -120,6 +122,7 @@ interface ChatPanelProps {
   onCall?: () => void;
   /** The agent's pending ask_user questions, docked above the composer. */
   questionDock?: ReactNode;
+  question?: ComposerQuestion;
 }
 
 export interface ChatPanelHandle {
@@ -184,6 +187,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   backEnabled = true,
   onCall,
   questionDock,
+  question,
 }, ref) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -197,7 +201,6 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const lastScrollTop = useRef(0);
   const [collapsed, setCollapsed] = useState<Record<string | number, boolean>>({});
   const [unreadCount, setUnreadCount] = useState(0);
-  const [clockNow, setClockNow] = useState(() => Date.now());
   const [fallbackStart, setFallbackStart] = useState<{ roomKey: string | undefined; at: number } | null>(null);
   const prevMessageCount = useRef(0);
   const prevNewestKey = useRef('');
@@ -601,29 +604,18 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       setFallbackStart(null);
       return;
     }
-    const syncNow = () => setClockNow(Date.now());
     const now = Date.now();
-    setClockNow(now);
     if (runStartedAt === null) {
       setFallbackStart((prev) => (prev !== null && prev.roomKey === roomKey ? prev : { roomKey, at: now }));
     } else {
       setFallbackStart(null);
     }
-    const iv = setInterval(syncNow, 250);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') syncNow();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      clearInterval(iv);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [isGenerating, runStartedAt, roomKey, backEnabled]);
+  }, [isGenerating, runStartedAt, roomKey]);
 
+  const loadingRoom = !historyLoaded && messages.length === 0 && !isGenerating && olderHistory.state !== 'error';
   const activeRunStart = isGenerating
     ? (runStartedAt ?? (fallbackStart !== null && fallbackStart.roomKey === roomKey ? fallbackStart.at : null))
     : null;
-  const processingTime = activeRunStart !== null ? Math.max(0, clockNow - activeRunStart) : 0;
 
   const handleScroll = () => {
     if (!scrollRef.current) return;
@@ -800,7 +792,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     );
   }
 
-  return (
+  const panel = (
     <div id={id} className="nerve-room-plate isolate h-full flex flex-col min-w-0 relative">
       {/* The live horizon: a faint equalizer behind the composer while this session works */}
       <LiveHorizon active={isGenerating} performanceMode={performanceMode} />
@@ -814,7 +806,6 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         agentHue={agentHue}
         processingStage={processingStage}
         currentToolDescription={currentToolDescription}
-        elapsedMs={processingTime}
         onToggleFileBrowser={onToggleFileBrowser}
         isFileBrowserCollapsed={isFileBrowserCollapsed}
         onToggleMobileTopBar={onToggleMobileTopBar}
@@ -845,6 +836,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           onScroll={handleScroll}
           role="log"
           aria-label="Chat messages"
+          aria-busy={loadingRoom}
           className="nerve-room flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6"
           // The panel holds the row in view still itself (see scrollAnchor); the browser must not move it as well
           style={{ overflowAnchor: 'none' }}
@@ -883,7 +875,6 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           {isGenerating && !stream.html && (
             <ProcessingIndicator
               stage={processingStage}
-              elapsedMs={processingTime}
               lastEventTimestamp={lastEventTimestamp}
               currentToolDescription={currentToolDescription}
               activityLog={activityLog}
@@ -897,7 +888,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           {/* Streaming message with condensed activity log */}
           {isGenerating && stream.html && (
             <>
-              <StreamingMessage html={stream.html} elapsedMs={processingTime} agentName={agentName} agentHue={agentHue} />
+              <StreamingMessage html={stream.html} agentName={agentName} agentHue={agentHue} />
               {activityLog.length > 0 && (
                 <div className="pb-2 pt-1">
                   <ActivityLog entries={activityLog} />
@@ -907,6 +898,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           )}
         </div>
         </div>
+
+        {loadingRoom && (
+          <div className="pointer-events-none absolute inset-0">
+            <LoadingStatus label="Loading messages" fill />
+          </div>
+        )}
 
         {/* Scroll-to-bottom button anchored inside the message viewport above QuestionDock and InputBar */}
         {!autoScroll && (
@@ -921,6 +918,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       <InputBar
         ref={inputBarRef}
         onSend={onSend}
+        question={question}
         isGenerating={isGenerating}
         onWakeWordState={onWakeWordState}
         agentName={agentName}
@@ -931,6 +929,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
 
     </div>
   );
+  return <RunClock start={activeRunStart} visible={backEnabled}>{panel}</RunClock>;
 });
 
 // Re-export types for backward compatibility

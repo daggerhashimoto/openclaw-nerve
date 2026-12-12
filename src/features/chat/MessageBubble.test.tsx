@@ -25,6 +25,23 @@ function makeMessage(overrides: Partial<ChatMsg> = {}): ChatMsg {
 }
 
 describe('MessageBubble', () => {
+  it('changes from pending to unknown to accepted without claiming a refusal', () => {
+    const message = makeMessage();
+    const view = (status: Partial<ChatMsg>) => (
+      <MessageBubble msg={{ ...message, ...status }} index={0} isCollapsed={false} isMemoryCollapsed={false}
+        onToggleCollapse={vi.fn()} onToggleMemory={vi.fn()} />
+    );
+    const { getByText, queryByText, rerender } = render(view({ pending: true }));
+    expect(getByText('Sending')).toBeInTheDocument();
+    rerender(view({ pending: false, unconfirmed: true }));
+    expect(getByText('Delivery unknown · Check chat before resending')).toBeInTheDocument();
+    expect(queryByText('Not sent')).toBeNull();
+    rerender(view({ pending: false, unconfirmed: false }));
+    expect(queryByText(/Delivery unknown/)).toBeNull();
+    rerender(view({ failed: true }));
+    expect(getByText('Not sent')).toBeInTheDocument();
+  });
+
   it('heads operator messages with a "You" line and sets the text in a left-aligned plate', () => {
     const { container, getByText } = render(
       <MessageBubble
@@ -43,7 +60,10 @@ describe('MessageBubble', () => {
 
     expect(bubble).toBeTruthy();
     expect(getByText('You')).toBeTruthy();
-    expect(bubble?.querySelector('.pane[data-state="operator"]')).toBeTruthy();
+    expect(getByText('You').closest('[role="button"]')).toHaveClass('max-sm:min-h-[44px]');
+    const pane = bubble?.querySelector('.pane[data-state="operator"]');
+    expect(pane).toHaveClass('sm:top-[1.1rem]');
+    expect(pane).not.toHaveClass('top-[1.1rem]');
     expect(plate).toBeTruthy();
     expect(plate?.className).toContain('w-full');
     // The operator's whole turn sits on the plate: the name line is inside it

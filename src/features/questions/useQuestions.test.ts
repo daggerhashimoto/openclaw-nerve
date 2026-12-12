@@ -135,6 +135,19 @@ describe('useQuestions', () => {
     expect(hook.result.current.routeComposerMessage('agent:main:main', 'hi')).toBe(false);
   });
 
+  it('moves a private answer to its masked field and keeps the notice free of its contents', async () => {
+    const { hook, emit, calls } = setup();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    emit('question.requested', lifestyleRecord({ questions: [
+      { questionId: 'code', question: 'Enter your code', isSecret: true, options: [] },
+    ] }));
+    act(() => { hook.result.current.routeComposerMessage(SESSION, ' private-example ', 'q-1'); });
+    const state = hook.result.current.state;
+    expect(state.drafts['q-1'].code.freeText).toBe(' private-example ');
+    expect(state.notices['q-1']).toMatch(/masked field/);
+    expect(state.notices['q-1']).not.toContain('private-example');
+  });
+
   it('routes into the question the caller names, when the session has more than one', async () => {
     const { hook, emit, calls } = setup();
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -170,8 +183,13 @@ describe('useQuestions', () => {
     await waitFor(() => expect(pendingForSession(result.current.state, SESSION)).toHaveLength(1));
 
     act(() => { result.current.toggleOption('q-1', 'use_moment', 'Evenings'); });
-    act(() => { void result.current.submit('q-1'); });
+    act(() => {
+      void result.current.submit('q-1');
+      expect(result.current.routeComposerMessage(SESSION, 'Mornings', 'q-1')).toBe(false);
+    });
     expect(result.current.state.submitting['q-1']).toBe(true);
+    expect(result.current.routeComposerMessage(SESSION, 'Mornings', 'q-1')).toBe(false);
+    expect(result.current.state.drafts['q-1'].use_moment.selected).toEqual(['Evenings']);
 
     rerender({ connectionState: 'reconnecting' });
     await waitFor(() => expect(result.current.state.submitting['q-1']).toBeFalsy());
@@ -190,6 +208,48 @@ describe('useQuestions', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('recovers a missed renewal on reconnect after a local timeout, with fresh drafts and a new timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const list = [lifestyleRecord({ expiresAtMs: 20_000 })];
+      const { hook, clock, initialProps } = setup({ list });
+      await act(async () => { await Promise.resolve(); });
+      act(() => { hook.result.current.setFreeText('q-1', 'use_moment', 'Old answer'); });
+      hook.rerender({ ...initialProps, connectionState: 'reconnecting' });
+      clock.t = 23_000;
+      act(() => { vi.advanceTimersByTime(13_000); });
+      expect(resolvedForSession(hook.result.current.state, SESSION)[0].status).toBe('expired');
+
+      list[0] = lifestyleRecord({ expiresAtMs: 40_000 });
+      await act(async () => { hook.rerender(initialProps); });
+      const state = hook.result.current.state;
+      expect(pendingForSession(state, SESSION)[0]?.expiresAtMs).toBe(40_000);
+      expect(resolvedForSession(state, SESSION)).toEqual([]);
+      expect(state.drafts['q-1'].use_moment.freeText).toBe('');
+      expect(state.steps['q-1']).toBe(0);
+
+      clock.t = 43_000;
+      act(() => { vi.advanceTimersByTime(20_000); });
+      expect(resolvedForSession(hook.result.current.state, SESSION)[0].status).toBe('expired');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not restore a question resolved before the initial list returns', async () => {
+    const { hook, emit } = setup({ list: [lifestyleRecord()] });
+    emit('question.resolved', { id: 'q-1', status: 'expired' });
+    await act(async () => { await Promise.resolve(); });
+    expect(pendingForSession(hook.result.current.state, SESSION)).toEqual([]);
+  });
+
+  it('keeps a renewal event when an older list returns with the same id', async () => {
+    const { hook, emit } = setup({ list: [lifestyleRecord({ expiresAtMs: 20_000 })] });
+    emit('question.requested', lifestyleRecord({ expiresAtMs: 40_000 }));
+    await act(async () => { await Promise.resolve(); });
+    expect(hook.result.current.state.prompts['q-1'].expiresAtMs).toBe(40_000);
   });
 
   it('routes hyphenated questionId keys and clears stale submit error on composer route', async () => {

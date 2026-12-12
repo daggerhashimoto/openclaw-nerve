@@ -3,7 +3,7 @@
  *
  * `status` is polled by Nerve every 10 s per open tab (src/contexts/GatewayContext.tsx
  * `updateStatus`), which reads `agent.model || model || config.model || defaultModel` and a thinking
- * level, and asks `sessions.list` for whatever it did not get. It reports only what is known:
+ * level, and uses its regular session refresh to fill in missing fields. It reports only what is known:
  * - `model` / `defaultModel`: the model Hermes runs when a run names none, the configured default
  *   from Hermes' model options (`<provider>/<model>`, methods/modelCatalog.ts). Absent when Hermes
  *   has not been read in the last 10 minutes or has no default. A run's own status does not say

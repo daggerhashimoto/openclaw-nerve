@@ -1,3 +1,4 @@
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { Button } from '@/components/ui/button';
@@ -198,8 +199,9 @@ export const KanbanBoard = memo(function KanbanBoard({
   /* Loading skeleton */
   if (loading) {
     return (
-      <div className="h-full overflow-x-auto">
-        <div className="flex h-full w-full">
+      <div className="flex h-full flex-col">
+        <LoadingStatus label="Loading tasks" />
+        <div className="flex min-h-0 flex-1 overflow-x-auto">
           {activeColumns.map(s => <SkeletonColumn key={s} />)}
         </div>
       </div>

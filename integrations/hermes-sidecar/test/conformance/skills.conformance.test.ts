@@ -72,7 +72,7 @@ import { fakeSkills } from '../fake-hermes/skills.js';
 import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
 
-const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-14-hermes-home');
+const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/skills-hermes-home');
 
 let fake: FakeHermes;
 let sidecar: RunningSidecar;

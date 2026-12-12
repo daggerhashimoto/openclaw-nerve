@@ -5,7 +5,7 @@
  *   test/fixtures/toolsets.json. The list lives in `fake.area('toolsets', ...)`, so a test turns
  *   clarify on by adding a toolset there without editing this file.
  * - `GET /v1/skills` (gateway/platforms/api_server.py:2383-2392), answered with the capture in
- *   test/fixtures/hs-14-skills.json (`{object: "list", data: [{name, description, category}]}`,
+ *   test/fixtures/skills.json (`{object: "list", data: [{name, description, category}]}`,
  *   sorted by category then name). The list lives in `fake.area('skills', ...)`: a test sets what
  *   Hermes offers there.
  */
@@ -17,7 +17,7 @@ import { sendJson } from './server.js';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 const captured = (JSON.parse(readFileSync(path.join(fixtures, 'toolsets.json'), 'utf8')) as { response: { body: { data: Array<Record<string, unknown>> } } }).response.body.data;
-const capturedSkills = (JSON.parse(readFileSync(path.join(fixtures, 'hs-14-skills.json'), 'utf8')) as { response: { body: { data: FakeSkill[] } } }).response.body.data;
+const capturedSkills = (JSON.parse(readFileSync(path.join(fixtures, 'skills.json'), 'utf8')) as { response: { body: { data: FakeSkill[] } } }).response.body.data;
 
 /** One row of GET /v1/skills. */
 export interface FakeSkill {

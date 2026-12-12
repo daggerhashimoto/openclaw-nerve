@@ -43,6 +43,21 @@ function renderBoard(props: Partial<React.ComponentProps<typeof KanbanBoard>> = 
 }
 
 describe('KanbanBoard', () => {
+  it('keeps full lane counts while expanding a long column independently', async () => {
+    const backlog = Array.from({ length: 51 }, (_, i) => makeTask({ id: 'b-' + i, status: 'backlog', title: 'Card ' + i }));
+    const review = makeTask({ status: 'review', title: 'Pending review' });
+    renderBoard({
+      hasAnyTasks: true,
+      boardColumns: ['backlog', 'review'],
+      tasksByStatus: status => status === 'review' ? [review] : backlog,
+    });
+    expect(screen.getByText('51')).toBeInTheDocument();
+    expect(screen.getByText('Pending review')).toBeInTheDocument();
+    expect(screen.queryByText('Card 50')).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Show 1 more/ }));
+    expect(screen.getByText('Card 50')).toBeInTheDocument();
+  });
+
   it('says the board is empty when there are no tasks and no filter', () => {
     renderBoard();
 

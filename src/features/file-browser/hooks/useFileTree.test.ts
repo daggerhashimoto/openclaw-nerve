@@ -101,6 +101,35 @@ describe('useFileTree', () => {
   });
 
   describe('workspace info handling', () => {
+    it('restores only the matching agent and hidden-file filter while refreshing in place', async () => {
+      const fresh = createDeferred<Response>();
+      const listing = (name: string) => Response.json({
+        ok: true, entries: [{ name, path: name, type: 'file', children: null }],
+        workspaceInfo: { rootPath: name, isCustomWorkspace: false },
+      });
+      vi.mocked(fetch).mockResolvedValueOnce(listing('alpha'))
+        .mockResolvedValueOnce(listing('bravo')).mockResolvedValueOnce(listing('.hidden'))
+        .mockReturnValueOnce(fresh.promise);
+      const { result, rerender } = renderHook(
+        ({ id, hidden }) => useFileTree(id, hidden), { initialProps: { id: 'a', hidden: false } },
+      );
+      await waitFor(() => expect(result.current.entries[0]?.name).toBe('alpha'));
+      rerender({ id: 'b', hidden: false });
+      await waitFor(() => expect(result.current.entries[0]?.name).toBe('bravo'));
+      rerender({ id: 'a', hidden: true });
+      await waitFor(() => expect(result.current.entries[0]?.name).toBe('.hidden'));
+      rerender({ id: 'a', hidden: false });
+      expect(result.current.entries.map(e => e.name)).toEqual(['alpha']);
+      expect(result.current.workspaceInfo?.rootPath).toBe('alpha');
+      expect(result.current.loading).toBe(false);
+      await act(async () => { fresh.resolve(listing('updated')); });
+      expect(result.current.entries[0]?.name).toBe('updated');
+      vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'));
+      act(() => result.current.refresh());
+      await waitFor(() => expect(result.current.error).toBeTruthy());
+      expect(result.current.entries[0]?.name).toBe('updated');
+    });
+
     it('initializes with null workspaceInfo', () => {
       const mockFetch = vi.mocked(fetch);
       mockFetch.mockResolvedValue({
@@ -1803,6 +1832,41 @@ describe('useFileTree', () => {
       path,
       type: 'file',
       children: null,
+    });
+
+    it('keeps hydrated children when a newer root arrives first', async () => {
+      vi.stubGlobal('localStorage', createLocalStorageMock({
+        [getWorkspaceStorageKey('file-tree-expanded', 'main')]: '["docs"]',
+      }).mock);
+      const docs = createDeferred<Response>();
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ok: true, entries: [dir('docs')] }))
+        .mockReturnValueOnce(docs.promise)
+        .mockResolvedValueOnce(Response.json({ ok: true, entries: [dir('docs'), file('added')] }));
+      const { result } = renderHook(() => useFileTree('main'));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      act(() => result.current.handleFileChange('added'));
+      await waitFor(() => expect(result.current.entries).toHaveLength(2));
+      await act(async () => { docs.resolve(Response.json({ ok: true, entries: [file('docs/a')] })); });
+      expect(result.current.entries).toEqual([dir('docs', [file('docs/a')]), file('added')]);
+    });
+
+    it('does not restore stale siblings when another folder opens during hydration', async () => {
+      vi.stubGlobal('localStorage', createLocalStorageMock({
+        [getWorkspaceStorageKey('file-tree-expanded', 'main')]: '["docs"]',
+      }).mock);
+      const docs = createDeferred<Response>();
+      const root = () => Response.json({ ok: true, entries: [dir('docs'), dir('misc')] });
+      vi.mocked(fetch).mockResolvedValueOnce(root())
+        .mockResolvedValueOnce(Response.json({ ok: true, entries: [file('docs/old')] }))
+        .mockResolvedValueOnce(root()).mockReturnValueOnce(docs.promise)
+        .mockResolvedValueOnce(Response.json({ ok: true, entries: [file('misc/b')] }));
+      const { result } = renderHook(() => useFileTree('main'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      act(() => result.current.refresh());
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+      await act(async () => { await result.current.toggleDirectory('misc'); });
+      await act(async () => { docs.resolve(Response.json({ ok: true, entries: [file('docs/new')] })); });
+      expect(result.current.entries).toEqual([dir('docs', [file('docs/new')]), dir('misc', [file('misc/b')])]);
     });
 
     /** Serve one-level listings from a mutable map keyed by directory path, like the server does. */

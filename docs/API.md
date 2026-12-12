@@ -60,7 +60,8 @@ Check whether authentication is enabled and whether the current request is authe
 ```json
 {
   "authEnabled": true,
-  "authenticated": false
+  "authenticated": false,
+  "loginMethod": "password"
 }
 ```
 
@@ -68,6 +69,7 @@ Check whether authentication is enabled and whether the current request is authe
 |-------|------|-------------|
 | `authEnabled` | `boolean` | Whether `NERVE_AUTH` is enabled on the server |
 | `authenticated` | `boolean` | Whether the current request has a valid session cookie. Always `true` when auth is disabled. |
+| `loginMethod` | `string` | The sign-in prompt uses `password` or `gateway-token`. Omitted when authentication is disabled. |
 
 ### `POST /api/auth/login`
 
@@ -1047,7 +1049,7 @@ Results are cached per range and time zone for 60 seconds, and for 30 seconds wh
 
 All memory routes accept an optional `agentId` scope: a query parameter on every route, or a body field on `POST`, `PUT` and `DELETE`. If omitted, Nerve uses `main`. An id is 1 to 64 characters of lowercase letters, digits, hyphens and underscores, starting with a letter or digit (the ids OpenClaw gives agents). Anything else returns 400 with `{ "ok": false, "error": "Invalid agentId" }`.
 
-Files for `main` come from `MEMORY_PATH` and `MEMORY_DIR` (defaults `~/.openclaw/workspace/MEMORY.md` and `~/.openclaw/workspace/memory/`). Other agents use the workspace configured for them in the OpenClaw config. If that workspace is not on the local filesystem (or `NERVE_WORKSPACE_REMOTE=true`), `GET /api/memories`, `POST /api/memories`, `PUT /api/memories/section` and `DELETE /api/memories` read and write `MEMORY.md` through the gateway instead. `GET /api/memories/section` always reads the local file, so for a remote workspace it returns 404 `File not found`. Daily files are always local-only.
+Files for `main` come from `MEMORY_PATH` and `MEMORY_DIR` (defaults `~/.openclaw/workspace/MEMORY.md` and `~/.openclaw/workspace/memory/`). Other agents use the workspace configured for them in the OpenClaw config. If that workspace is not on the local filesystem (or `NERVE_WORKSPACE_REMOTE=true`), `GET /api/memories`, `GET /api/memories/section`, `POST /api/memories`, `PUT /api/memories/section` and `DELETE /api/memories` read and write `MEMORY.md` through the gateway instead. Daily files are always local-only.
 
 Error bodies on these routes are JSON `{ "ok": false, "error": "..." }`.
 
@@ -1110,10 +1112,11 @@ Returns the raw markdown content of a specific section.
 | 404 | `File not found` | File missing or empty |
 | 404 | `Section not found` | No `## <title>` heading in the file |
 | 500 | `Failed to read memory section` | Unexpected error |
+| 502 | `Could not read the memory file. Try again.` | The gateway read failed |
 
 ### `POST /api/memories`
 
-Creates a new memory entry. Writes a bullet point to `MEMORY.md` under the specified section (creating it if needed), and also stores it in the gateway's vector database on a best-effort basis.
+Adds a bullet to the specified section of `MEMORY.md` and attempts to store it in the gateway’s vector database. A confirmed missing file can be created. A failed read stops the request before either write.
 
 **Rate limit:** General (60/min)
 
@@ -1915,7 +1918,8 @@ A missing local `CHAT_PATH_LINKS.json` is recreated and returned instead of a 40
 |--------|------|-----------|
 | 400 | `{ "ok": false, "error": "Invalid agent id: <id>" }` | `agentId` fails the id rule (checked before the key) |
 | 400 | `{ "ok": false, "error": "Unknown file key" }` | `key` is not one of the valid keys |
-| 404 | `{ "ok": false, "error": "File not found" }` | The file is not on disk and the gateway did not return it |
+| 404 | `{ "ok": false, "error": "File not found" }` | The file was confirmed missing |
+| 500, 502 | `{ "ok": false, "error": "Could not read the workspace file. Try again." }` | A local read failed (500) or the gateway read failed (502) |
 | 500 | `{ "ok": false, "error": "<message>" }` | The workspace could not be resolved for another reason |
 
 ### `PUT /api/workspace/:key`
@@ -2449,6 +2453,7 @@ Reads a text file with its modification time, for conflict detection on save.
 | 400 | `{ "ok": false, "error": "Not a file" }` | `path` is a directory whose name has no binary extension (the binary check runs first, so a directory named like `dir.png` gets 415) |
 | 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, or a symlink leaving the workspace |
 | 404 | `{ "ok": false, "error": "File not found" }` | The path is allowed but nothing is there, for example a file that was deleted or moved away while it was open. For remote workspaces: not found, or `path` is not a top-level file name (response also has `"remoteWorkspace": true`) |
+| 502 | `{ "ok": false, "error": "Could not read the gateway file. Try again." }` | The gateway read failed |
 | 413 | `{ "ok": false, "error": "File too large (<n>KB, max 1MB)" }` | File is larger than 1 MB |
 | 415 | `{ "ok": false, "error": "Binary file", "binary": true }` | Extension is in the binary list |
 | 500 | `{ "ok": false, "error": "Failed to read file" }` | Read failed |
@@ -2457,7 +2462,7 @@ Reads a text file with its modification time, for conflict detection on save.
 
 Writes a text file with optimistic concurrency. If `expectedMtime` is sent and the file's current modification time differs, the write is refused with 409, and so is a write with `expectedMtime` to a file that no longer exists (it was deleted or moved away since it was read), so a save does not quietly bring it back. Without `expectedMtime` the file is created or overwritten. Missing parent directories are created.
 
-Unlike `read`, this route does not check that the workspace directory exists (only `NERVE_WORKSPACE_REMOTE=true` forces remote mode), so the first write can bootstrap a fresh agent workspace.
+When saving a file you opened, send its `agentId` and `source` on every write, including an overwrite. The server rechecks the workspace location before saving. For a new file, omit `source` and `expectedMtime` to allow creation of a local workspace unless `NERVE_WORKSPACE_REMOTE=true`.
 
 **Rate limit:** None
 
@@ -2468,6 +2473,7 @@ Unlike `read`, this route does not check that the workspace directory exists (on
   "path": "MEMORY.md",
   "content": "# Updated content\n...",
   "expectedMtime": 1771355007542,
+  "source": "local",
   "agentId": "research"
 }
 ```
@@ -2477,6 +2483,7 @@ Unlike `read`, this route does not check that the workspace directory exists (on
 | `path` | `string` | Yes | Relative file path within the selected workspace |
 | `content` | `string` | Yes | UTF-8 file contents. At most 1,048,576 characters |
 | `expectedMtime` | `number` | No | Modification time from the last read. Ignored unless it is a number |
+| `source` | `string` | No | Send `gateway` if the read returned `remoteWorkspace: true`, otherwise `local`. Keep this value even when overwriting a conflict. |
 | `agentId` | `string` | No | Workspace agent id. Falls back to the `agentId` query parameter, then `main` |
 
 **Response:**
@@ -2488,7 +2495,7 @@ Unlike `read`, this route does not check that the workspace directory exists (on
 }
 ```
 
-For a remote workspace the response is `{ "ok": true, "remoteWorkspace": true, "mtime": <now> }`, where `mtime` is the time of the write and no conflict check is made.
+For a remote workspace the server compares `expectedMtime` with the gateway timestamp when supplied. It reads back the saved contents and returns `{ "ok": true, "remoteWorkspace": true, "mtime": <gateway timestamp> }` after verification.
 
 **Errors:**
 
@@ -2501,6 +2508,9 @@ For a remote workspace the response is `{ "ok": true, "remoteWorkspace": true, "
 | 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, or a symlink leaving the workspace |
 | 409 | `{ "ok": false, "error": "File was modified since you loaded it", "currentMtime": <number> }` | `expectedMtime` differs from the file's current modification time |
 | 409 | `{ "ok": false, "error": "File was deleted since you loaded it" }` | `expectedMtime` was sent and the file no longer exists |
+| 409 | `{ "ok": false, "error": "Gateway file changed since you loaded it" }` | The gateway timestamp changed or the file disappeared |
+| 412 | `{ "ok": false, "error": "Workspace location changed. Copy your edits and reopen the file before saving." }` | The location changed, or an auto-detected remote workspace received a timestamp without a source |
+| 502 | `{ "ok": false, "error": "Could not verify this save on the gateway. Your edits are still here." }` | The gateway returned different content after the write |
 | 413 | `{ "ok": false, "error": "Content too large (max 1MB)" }` | `content` is longer than 1,048,576 characters |
 | 415 | `{ "ok": false, "error": "Cannot write binary files" }` | Extension is in the binary list |
 | 501 | `{ "ok": false, "error": "Not supported for remote workspaces", "code": "REMOTE_WORKSPACE" }` | Remote workspace and `path` is not a top-level file name |
@@ -3151,12 +3161,17 @@ List tasks with optional filters and pagination.
 | `status` | `string` | *(all)* | Filter by status. Repeatable or comma-separated (e.g. `?status=todo,in-progress`). `status[]` also works |
 | `priority` | `string` | *(all)* | Filter by priority. Repeatable or comma-separated. `priority[]` also works |
 | `assignee` | `string` | *(all)* | Exact match against the stored (canonical) assignee, e.g. `agent:designer` |
-| `label` | `string` | *(all)* | Exact label match. Only the first `label` parameter is used |
+| `label` | `string` | *(all)* | Each repeated label must match |
+| `view` | `string` | *(full)* | Use `board` for cards with `summary: true`, a description preview, empty feedback and no full description or result. The first page includes board configuration. |
 | `q` | `string` | *(none)* | Case-insensitive substring search over title, description, and labels |
 | `limit` | `number` | `50` | Page size, clamped to 1 to 200 |
 | `offset` | `number` | `0` | Pagination offset |
 
-Filter values are not validated: an unknown status or priority matches nothing.
+An unknown status or priority matches nothing. Fetch a full task by ID before
+editing it. The tasks and proposals lists share an `X-Kanban-Revision`. Each
+URL has its own `ETag`. Sending that tag in `If-None-Match` returns HTTP 304
+with no body if the board is unchanged. Restart pagination when the revision
+changes between pages.
 
 **Response:**
 
@@ -3334,6 +3349,7 @@ Move a task to a position in its own column or in another column. CAS-versioned.
 | `version` | `number` | Yes | Current task version |
 | `targetStatus` | `string` | Yes | Target column key (any allowed status) |
 | `targetIndex` | `number` | Yes | Zero-based position in the target column (integer, 0 or more). Values past the end are clamped to the end |
+| `anchor` | `object` | No | In a filtered view, give a neighbouring card’s `id` and `side` of `before` or `after` to locate the move in the full column. This takes precedence over the visible index. |
 
 The target column's tasks are renumbered `0`, `1`, `2` and so on with the moved task inserted at `targetIndex`. Only the moved task's `version` goes up; the renumbered neighbours get a new `columnOrder` and `updatedAt` but keep their `version`.
 
@@ -3365,6 +3381,7 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `model` | `string` | No | Model override (max 200 chars). Saved on the task |
+| `version` | `number` | No | Version of the saved instructions. A mismatch returns HTTP 409 and launches nothing. |
 | `thinking` | `string` | No | Thinking override: `off`, `low`, `medium`, `high`. Saved on the task |
 
 **Launch settings:**
@@ -3373,7 +3390,8 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 - The worker's prompt contains the task title and description (the title again when there is no description) and asks for a clear summary of what was done. For a task that was sent back, it also carries the result that was rejected and the last five feedback notes, so the agent can change that work as asked.
 
 **Execution paths:**
-- Every task runs as a child session under an agent root. The parent is the assignee's root session `agent:<id>:main`, or the main agent's root `agent:main:main` when the task is unassigned or assigned to `operator`. Nerve checks that it exists with `sessions.list` (sessions active in the last 7 days, then the full list, limit 1000 each). It then creates a child session `agent:<id>:subagent:<uuid>` with `sessions.create` (`parentSessionKey`, `label`, `model`) and sends the prompt with `sessions.send` (`thinking`). If the send fails, the child session is deleted. Nerve polls `sessions.list` until the child reports `status: "done"` or is idle and no longer busy, reads the last assistant message with `sessions.get`, and sends a completion report (result or error) into the parent root session. This path is used on every platform.
+- Every task runs under its assignee’s root session. Unassigned and operator tasks use the default agent from `agents.list`, falling back to `agent:main:main` on legacy gateways without a roster. Nerve checks the parent with `sessions.list`, stores its key on the run, creates a child using `sessions.create`, then sends the prompt with `sessions.send`. If sending fails, Nerve requests deletion of the child.
+- After the child finishes, Nerve reads its reply with `sessions.get` and saves it with any proposals. Nerve attempts a single completion report to the original parent after the save.
 - The child has the parent agent's tools, `exec` included. Nerve no longer uses the `sessions_spawn` tool on `/tools/invoke` for Kanban: a child spawned that way inherits that endpoint's tool deny list and has no shell.
 
 **Response:** The updated `KanbanTask` object with `status: "in-progress"`, a new `run` (`sessionKey`, `startedAt`, `status: "running"`), and `result`/`resultAt` cleared. `run.childSessionKey` and `run.runId` are attached later.
@@ -3385,7 +3403,8 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 | 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON or body fields |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
 | 409 | `{ "error": "duplicate_execution", "details": "Task is already being executed" }` | The task is already `in-progress` (with or without an active run) |
-| 409 | `{ "error": "invalid_execution_target", "details": "Parent agent session not found: agent:<id>:main" }` | The parent root session does not exist (the assignee's, or `agent:main:main` for an unassigned or `operator` task) |
+| 409 | `{ "error": "invalid_execution_target", "details": "..." }` | The parent is missing or ambiguous, or the previous run needs result recovery |
+| 409 | `{ "error": "version_conflict", "details": "...", "latest": { ... } }` | The saved instructions changed before launch |
 | 409 | `{ "error": "invalid_transition", "from": "done", "to": "in-progress", "details": "This task is not waiting to run. It is in Done.", "message": "<same as details>" }` | Task is not in `todo` or `backlog` |
 | 500 | `{ "error": "Internal server error" }` | The gateway session lookup for the parent root failed |
 
@@ -3394,6 +3413,17 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 - Pollers live in the server process. When Nerve restarts, it picks up every task that is still `in-progress` with a running run, 3 seconds after start-up, from the identifiers stored on the run. A resumed poller reads the child session before the limit counts the run's age, so a run that finished while Nerve was down completes as below, and a run that is still going has its 720 checks counted from `run.startedAt`. A child that has left the session list is read from its history, and the run completes only when the history ends with the agent's final reply (`__openclaw.runTerminal`, or `stopReason: "stop"`). Otherwise it keeps being polled until the limit.
 - On success the task moves to `review` with the agent's last message as `result` (`Completed (no result text)` when there is none). Kanban markers in it become proposals and are stripped from `result`.
 - On failure the task moves back to `todo` with `run.status: "error"` and `run.error` set. A launch failure shows as `Spawn failed: <message>`. A child that times out, is interrupted (a gateway restart) or is stopped ends the run at the next check, as `Agent run timed out`, `Agent run was interrupted` or `Agent run was stopped`; a stopped child sends its parent root no report.
+
+### `POST /api/kanban/tasks/:id/retry-result`
+
+When a finished run’s result cannot be read after retries, the task
+can carry `run.resultUnavailable: true`. Submit the current task `version` and
+the original `run.sessionKey` as `sessionKey`. This reads the original child
+and returns the updated task on success. It never launches another worker.
+HTTP 409 means the task or run changed. HTTP 503 means the result is still
+unavailable, empty, or cannot be attributed to the original run. Refresh the
+card before trying again. Deploy the matching browser and server together.
+An older browser can use this endpoint until the new action is available.
 
 ### `POST /api/kanban/tasks/:id/complete`
 

@@ -5,6 +5,7 @@
  * Self-contained: manages its own data via the useKanban hook.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useMemo } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
@@ -134,7 +135,7 @@ export function KanbanQuickView({ onOpenBoard, onOpenTask, active = true }: Kanb
           <p className="px-3 py-2 text-[0.8rem] text-destructive">{error}</p>
         )}
         {loading && !error && (
-          <p className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">Loading tasks</p>
+          <LoadingStatus label="Loading tasks" />
         )}
         {!loading && allEmpty && !error && (
           <div className="px-3 py-4 text-center text-[0.8rem] text-muted-foreground">

@@ -51,7 +51,7 @@ let dayStart = 0;
 function seed(f: FakeHermes): void {
   const now = Date.now() / 1000;
   // Several sessions on one model Hermes has no price for, as captured (OpenCode Go)
-  capturedSessions('hs-06-sessions-list.json').forEach((row, i) => {
+  capturedSessions('usage-sessions-list.json').forEach((row, i) => {
     seedCapturedSession(f, row, { started_at: now - 3_600 * (i + 2), last_active: now - 60 * (i + 1) });
   });
   // One on a model it prices

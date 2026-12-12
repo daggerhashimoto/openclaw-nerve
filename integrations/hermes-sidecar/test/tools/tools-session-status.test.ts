@@ -19,7 +19,7 @@ async function setup(options: { patch?: boolean } = {}): Promise<void> {
   h = await startHarness({
     sidecar: { groups: withGroups(standIn.group) },
     seed: (fake) => {
-      // A session as Hermes lists it, with the bare model id most captured rows carry (sessions-list.json)
+      // A session as Hermes lists it, with the bare model id most captured rows carry (usage-sessions-list.json)
       fake.store.createSession({ id: 'seeded', title: 'Seeded', model: 'deepseek-v4.1-flash' });
       fake.store.seedTurn('seeded', 'hi', 'hello');
     },
@@ -54,6 +54,7 @@ describe('session_status', () => {
     const seeded = detailsOf(await status({ sessionKey: 'agent:hermes:direct:seeded' }));
     expect(seeded.statusText).toContain('Session: agent:hermes:direct:seeded (Hermes session seeded)');
     expect(seeded.statusText).toContain('\nModel: deepseek-v4.1-flash\n');
+    expect(seeded.statusText).toContain('The next turn uses the configured default.');
   });
 
   it('never makes up a model Hermes did not report', async () => {

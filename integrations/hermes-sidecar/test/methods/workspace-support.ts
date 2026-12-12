@@ -1,6 +1,6 @@
 /**
  * Shared by the workspace tests: a Hermes home in a temp directory (TMPDIR), laid out from
- * test/fixtures/hs-13-home.json, and a writer that changes a memory file the way Hermes' memory tool
+ * test/fixtures/workspace-home.json, and a writer that changes a memory file the way Hermes' memory tool
  * does, as a separate process.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeTempDir } from '../helpers/harness.js';
 
-const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-13-home.json');
+const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/workspace-home.json');
 
 export const HOME_FILES = (JSON.parse(readFileSync(FIXTURE, 'utf8')) as { files: Record<string, string> }).files;
 

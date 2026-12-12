@@ -52,6 +52,20 @@ describe('parseConfig', () => {
     expect(config.hermesUrl.pathname).toBe('/p/work');
   });
 
+  it.each(['state', './state', '../state', '~other/state'])('rejects a cwd-dependent state path: %s', (dir) => {
+    expect(problems({ ...base, HERMES_SIDECAR_STATE_DIR: dir })).toEqual([
+      expect.stringMatching(/^HERMES_SIDECAR_STATE_DIR .*absolute/),
+    ]);
+  });
+
+  it('keeps the existing absolute state location, including after home expansion', () => {
+    const homedir = path.resolve('/users/someone');
+    const dir = path.join(homedir, 'saved-state');
+    for (const value of [dir, '~/saved-state']) {
+      expect(parseConfig({ ...base, HERMES_SIDECAR_STATE_DIR: value }, { homedir }).stateDir).toBe(dir);
+    }
+  });
+
   it('requires the key and the token, and a token that is long and not the key', () => {
     expect(problems({})).toEqual([
       expect.stringMatching(/^HERMES_API_KEY is required/),

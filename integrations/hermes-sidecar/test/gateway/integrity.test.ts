@@ -1123,14 +1123,19 @@ describe('a key mapped while the directory waited on Hermes', () => {
     await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'hop-0' });
     await c.waitForRunEnd('hop-0');
     const { state } = h.sidecar.ctx;
-    let held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    // Only the pre-send floor read asks for one row. A late transcript read
+    // from the first run must not consume one of the four pauses.
+    const holdFloor = () => h.fake.holdNext('GET', '/api/sessions/:id/messages', {
+      mode: 'after', match: (query) => query.get('limit') === '1',
+    });
+    let held = holdFloor();
     const send = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'hop-1' });
     // Main moves while each try reads its floor
     for (const [i, id] of ids.entries()) {
       await held.reached;
       state.putSession(mapping(MAIN, id));
       const current = held;
-      if (i < ids.length - 1) held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+      if (i < ids.length - 1) held = holdFloor();
       current.release();
     }
     await expect(send).rejects.toMatchObject({ code: 'UNAVAILABLE' });

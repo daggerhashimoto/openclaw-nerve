@@ -1,0 +1,362 @@
+{
+ "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for events, written by scripts/extract-group-schemas.mjs from test/fixtures/protocol/events.roots.json: 3 definitions named there and what they reference, and the methods map entries of the manifest methods owned by events. Definitions are copied unchanged.",
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$id": "https://openclaw.ai/protocol.schema.json#events",
+ "methods": {
+  "sessions.messages.subscribe": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "sessions.messages.unsubscribe": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  }
+ },
+ "roots": [
+  "SessionsMessagesSubscribeParams",
+  "SessionsMessagesUnsubscribeParams",
+  "SessionsSubscribeParams"
+ ],
+ "definitions": {
+  "SessionsMessagesSubscribeParams": {
+   "type": "object",
+   "required": [
+    "key"
+   ],
+   "properties": {
+    "key": {
+     "type": "string",
+     "minLength": 1
+    },
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "subscriptionId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 128
+    },
+    "mode": {
+     "type": "string",
+     "const": "narration"
+    },
+    "includeApprovals": {
+     "type": "boolean",
+     "const": true
+    },
+    "includeLiveToolOutput": {
+     "type": "boolean",
+     "const": true
+    },
+    "initialHistory": {
+     "type": "object",
+     "properties": {
+      "cursor": {
+       "type": "string"
+      },
+      "knownState": {
+       "type": "object",
+       "properties": {
+        "pendingInputs": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 64
+        },
+        "sessionInfo": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 64
+        },
+        "commands": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 64
+        }
+       },
+       "additionalProperties": false
+      },
+      "limit": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000
+      },
+      "maxBytes": {
+       "type": "integer",
+       "minimum": 1024
+      },
+      "toolResultMaxChars": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500000
+      },
+      "inputRunIds": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+       },
+       "minItems": 1,
+       "maxItems": 50,
+       "uniqueItems": true
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "additionalProperties": false
+  },
+  "SessionsMessagesUnsubscribeParams": {
+   "type": "object",
+   "required": [
+    "key"
+   ],
+   "properties": {
+    "key": {
+     "type": "string",
+     "minLength": 1
+    },
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "subscriptionId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 128
+    }
+   },
+   "additionalProperties": false
+  },
+  "SessionsSubscribeParams": {
+   "type": "object",
+   "properties": {
+    "source": {
+     "enum": [
+      "sidebar",
+      "dashboard",
+      "activity",
+      "sessions-page",
+      "chat-pane",
+      "agent-roster",
+      "command-palette",
+      "skill-workshop",
+      "workboard-lifecycle",
+      "sessions-search"
+     ]
+    },
+    "ifRowsRevision": {
+     "type": "string",
+     "maxLength": 64
+    },
+    "rowMode": {
+     "anyOf": [
+      {
+       "type": "string",
+       "const": "compact"
+      },
+      {
+       "type": "string",
+       "const": "dashboard"
+      },
+      {
+       "type": "string",
+       "const": "sidebar"
+      }
+     ]
+    },
+    "limit": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "offset": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "activeMinutes": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "activityPulseBoundaries": {
+     "type": "array",
+     "items": {
+      "type": "number",
+      "minimum": 0
+     },
+     "minItems": 2,
+     "maxItems": 64
+    },
+    "activeOnly": {
+     "type": "boolean"
+    },
+    "requireLastInteraction": {
+     "type": "boolean"
+    },
+    "sortBy": {
+     "anyOf": [
+      {
+       "type": "string",
+       "const": "updatedAt"
+      },
+      {
+       "type": "string",
+       "const": "lastInteractionAt"
+      },
+      {
+       "type": "string",
+       "const": "activity"
+      }
+     ]
+    },
+    "includeGlobal": {
+     "type": "boolean"
+    },
+    "includeUnknown": {
+     "type": "boolean"
+    },
+    "excludeSubagents": {
+     "type": "boolean"
+    },
+    "excludeCron": {
+     "type": "boolean"
+    },
+    "excludeSystem": {
+     "type": "boolean"
+    },
+    "excludeDock": {
+     "type": "boolean"
+    },
+    "configuredAgentsOnly": {
+     "type": "boolean"
+    },
+    "includeDerivedTitles": {
+     "type": "boolean"
+    },
+    "includeLastMessage": {
+     "type": "boolean"
+    },
+    "includeActivitySummary": {
+     "type": "boolean"
+    },
+    "label": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 512
+    },
+    "projectId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "workspaceDir": {
+     "type": "string",
+     "minLength": 1
+    },
+    "group": {
+     "type": "string"
+    },
+    "pinned": {
+     "type": "boolean"
+    },
+    "boardFace": {
+     "anyOf": [
+      {
+       "type": "string",
+       "const": "chat"
+      },
+      {
+       "type": "string",
+       "const": "dashboard"
+      }
+     ]
+    },
+    "hasBoard": {
+     "type": "boolean"
+    },
+    "creatorId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "ownerId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "ownerFirst": {
+     "type": "boolean"
+    },
+    "involvingMe": {
+     "type": "boolean"
+    },
+    "profileRelation": {
+     "type": "object",
+     "required": [
+      "profileId",
+      "relationship"
+     ],
+     "properties": {
+      "profileId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "relationship": {
+       "anyOf": [
+        {
+         "type": "string",
+         "const": "owned"
+        },
+        {
+         "type": "string",
+         "const": "created"
+        },
+        {
+         "type": "string",
+         "const": "involving"
+        }
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "involvingProfileId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "includePeople": {
+     "type": "boolean"
+    },
+    "includeOwnerSessionCounts": {
+     "type": "boolean"
+    },
+    "spawnedBy": {
+     "type": "string",
+     "minLength": 1
+    },
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "search": {
+     "type": "string"
+    },
+    "searchTitlesOnly": {
+     "type": "boolean"
+    },
+    "archived": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "string",
+       "const": "all"
+      }
+     ]
+    },
+    "includeMessageBodies": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": false
+  }
+ }
+}

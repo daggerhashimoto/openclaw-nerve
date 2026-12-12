@@ -1669,6 +1669,24 @@ describe('SessionContext', () => {
       expect(screen.getByText(late.key)).toBeInTheDocument();
     });
 
+    it('uses the next allowed poll to discover a missing child after gateway backoff', async () => {
+      vi.useFakeTimers();
+      const isPollDeferred = vi.fn(() => false);
+      mockUseGateway.mockReturnValue({ connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, isPollDeferred });
+      const discovery = serve(complete);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      isPollDeferred.mockReturnValue(true);
+      act(() => subscribedHandler?.({
+        type: 'event', event: 'chat', payload: { sessionKey: late.key, state: 'started' },
+      }));
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(rpcMock.mock.calls.filter(([name]) => name === 'sessions.list')).toHaveLength(1);
+      isPollDeferred.mockReturnValue(false);
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(discovery).toHaveBeenCalledExactlyOnceWith(root);
+      expect(screen.getByText(late.key)).toBeInTheDocument();
+    });
+
     it.each([
       { hasMore: true },
       { nextOffset: 2 },

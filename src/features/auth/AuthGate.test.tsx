@@ -54,7 +54,9 @@ describe('AuthGate startup', () => {
     vi.resetModules();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // The gate warms a lazy module even if we never leave the login page.
+    await vi.dynamicImportSettled();
     globalThis.fetch = originalFetch;
     MockApp = () => null;
     vi.restoreAllMocks();

@@ -73,6 +73,26 @@ describe('planHues', () => {
 });
 
 describe('useAgentHues', () => {
+  it('keeps hues available when even accessing browser storage throws', async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() { throw new DOMException('Storage is disabled', 'SecurityError'); },
+    });
+    try {
+      vi.resetModules();
+      const fresh = await import('./agentColors');
+      fresh.setAgentRoster(['kim', 'linus']);
+      fresh.setAgentHue('kim', rose);
+      const { result, unmount } = renderHook(() => fresh.useAgentHues(['kim']));
+      expect(result.current.hueFor('kim')).toBe(rose);
+      unmount();
+      fresh.resetAgentHues();
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', original);
+    }
+  });
+
   it('shows the same hues in every view once the roster is known, whichever ids a view passes', () => {
     act(() => setAgentRoster(['tuna', 'kim', 'linus']));
     const one = renderHook(() => useAgentHues(['linus']));

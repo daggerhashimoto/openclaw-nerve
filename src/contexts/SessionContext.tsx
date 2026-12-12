@@ -906,7 +906,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setSessionsLoading(false);
       }
       if (eventRefreshDue.current && refreshingRef.current.size === 0) {
-        eventRefreshDue.current = false;
         void refreshSessionsRef.current();
       }
     }
@@ -917,14 +916,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // allowed to take a newer snapshot even if an earlier read is in flight.
   refreshSessionsRef.current = async (trigger) => {
     if (refreshingRef.current.size > 0 || isPollDeferred?.()) return;
-    await refreshSessions(trigger);
+    // Only an accepted refresh clears the pending event. The first poll
+    // after gateway backoff must still look for children independently.
+    await refreshSessions(eventRefreshDue.current ? undefined : trigger);
   };
 
   // A snapshot already in flight can predate a new child or a turn's final
   // totals. Keep one follow-up for these events without queuing ordinary polls.
   const refreshAfterEvent = useCallback(() => {
-    if (refreshingRef.current.size) eventRefreshDue.current = true;
-    else void refreshSessionsRef.current();
+    eventRefreshDue.current = true;
+    void refreshSessionsRef.current();
   }, []);
 
   // Update session in list from WebSocket event data

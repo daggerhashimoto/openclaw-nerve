@@ -1,7 +1,7 @@
 /** Lifecycle tests for useVoiceCall: stale create results, close retry, no expiresAt timer. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
-import { voiceCallApi } from './api';
+import { closeVoiceCallKeepalive, voiceCallApi } from './api';
 import { useVoiceCall } from './useVoiceCall';
 import { isVoiceCallActive } from './voiceCallActive';
 
@@ -75,6 +75,24 @@ describe('useVoiceCall', () => {
     expect(result.current.state.phase).toBe('connected');
     expect(api.close).not.toHaveBeenCalled();
     unmount();
+  });
+
+  it('survives a canceled reload and closes once on departure', async () => {
+    api.create.mockResolvedValue(created('voice-departure'));
+    const { result, unmount } = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(result.current.state.phase).toBe('connected'));
+    const stream = await vi.mocked(navigator.mediaDevices.getUserMedia).mock.results[0].value;
+    const track = stream.getTracks()[0];
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(isVoiceCallActive()).toBe(true);
+    expect(closeVoiceCallKeepalive).not.toHaveBeenCalledWith(expect.objectContaining({ voiceSessionId: 'voice-departure' }));
+    window.dispatchEvent(new Event('pagehide'));
+    unmount();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(vi.mocked(closeVoiceCallKeepalive).mock.calls.filter(([call]) =>
+      call.voiceSessionId === 'voice-departure')).toHaveLength(1);
   });
 
   it('keeps a session eligible for close when the first close fails', async () => {

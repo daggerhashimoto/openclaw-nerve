@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CallsApiError, callsApi } from './api';
-import { subscribeToCallActionMessages, takeCallDeepLink } from './deepLink';
+import { subscribeToAndroidAnswers, subscribeToCallActionMessages, takeCallDeepLink } from './deepLink';
 import type { CallDeepLink, CallRequest, CallsSnapshot } from './types';
 
 /** How long a call that stopped ringing stays on screen before the sheet closes. */
@@ -442,6 +442,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   }, [applyRequest, enabled, refresh]);
 
   const runLink = useCallback((link: CallDeepLink) => {
+    if (actedHereRef.current.has(link.callId) || answerHandledRef.current.has(link.callId)) return;
     if (loadedRef.current) {
       void act(link.callId, link.action);
     } else {
@@ -462,10 +463,12 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     void refresh();
   }, [enabled, refresh]);
 
-  // The service worker may hand an action to an already-open window.
+  // A notification can reach the current document without discarding its drafts.
   useEffect(() => {
     if (!enabled) return;
-    return subscribeToCallActionMessages(runLink);
+    const stopWorker = subscribeToCallActionMessages(runLink);
+    const stopAndroid = subscribeToAndroidAnswers(runLink);
+    return () => { stopWorker(); stopAndroid(); };
   }, [enabled, runLink]);
 
   useEffect(() => clearFlash, [clearFlash]);

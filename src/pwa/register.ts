@@ -21,8 +21,7 @@ const CHUNK_RELOAD_GUARD_MS = 30_000;
 let status: ServiceWorkerStatus = 'idle';
 let workbox: Workbox | null = null;
 let registration: ServiceWorkerRegistration | null = null;
-// True once a newer worker took control of this tab without the operator
-// pressing Reload here (another window accepted the update). The page still
+// True once a newer worker took control of this tab. The page still
 // runs the previous build, whose precache the new worker has dropped.
 let buildReplaced = false;
 
@@ -65,7 +64,15 @@ export function shouldRegisterServiceWorker(env: ServiceWorkerEnvironment): bool
  * triggers a reload, and the flag resets with the reload, so it cannot loop.
  */
 function recoverFromMissingChunk(): void {
-  if (buildReplaced) reloadPage();
+  if (buildReplaced) reloadOntoNewBuild();
+}
+
+function reloadAfterActivation(): void {
+  // A dirty editor may veto navigation. The worker is already active, so the
+  // remaining action in this document is a direct reload, even after Cancel.
+  buildReplaced = true;
+  setStatus('update-available');
+  reloadPage();
 }
 
 /**
@@ -141,7 +148,7 @@ export function registerServiceWorker(): void {
     if (status === 'applying') {
       // One reload after the new worker takes control. The page that reloads
       // is served by the new precache, so shell and chunks stay in one build.
-      reloadPage();
+      reloadAfterActivation();
     } else {
       // Another window accepted the update. Keep offering Reload here; it
       // reloads directly because no worker is left waiting.
@@ -196,7 +203,8 @@ export function applyServiceWorkerUpdate(): void {
   setStatus('applying');
   if (!navigator.serviceWorker.controller) {
     waiting.addEventListener('statechange', () => {
-      if (waiting.state === 'activated') reloadPage();
+      if (waiting.state === 'activated' && status === 'applying') reloadAfterActivation();
+      if (waiting.state === 'redundant') setStatus('update-available');
     });
   }
   workbox.messageSkipWaiting();

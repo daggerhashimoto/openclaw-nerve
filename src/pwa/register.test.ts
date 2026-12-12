@@ -174,6 +174,19 @@ describe('update flow', () => {
     expect(wb.messageSkipWaiting).not.toHaveBeenCalled();
   });
 
+  it('lets the operator try again after canceling navigation on a dirty editor', async () => {
+    const { mod, wb } = await boot();
+    wb.registration.waiting = makeWaitingWorker();
+    wb.listeners.get('waiting')?.({});
+    mod.applyServiceWorkerUpdate();
+    wb.registration.waiting = null;
+    wb.listeners.get('controlling')?.({ isUpdate: true });
+    expect(mod.getServiceWorkerStatus()).toBe('update-available');
+    mod.applyServiceWorkerUpdate();
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(wb.messageSkipWaiting).toHaveBeenCalledOnce();
+  });
+
   it('reloads an uncontrolled page when the accepted worker activates', async () => {
     Object.defineProperty(navigator, 'serviceWorker', {
       value: { controller: null },

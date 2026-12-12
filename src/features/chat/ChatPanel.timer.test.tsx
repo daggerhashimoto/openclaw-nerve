@@ -8,8 +8,10 @@ import { render, act, screen, within } from '@testing-library/react';
 import { forwardRef } from 'react';
 import { ChatPanel } from './ChatPanel';
 
+const { composerRender } = vi.hoisted(() => ({ composerRender: vi.fn() }));
 vi.mock('./InputBar', () => ({
   InputBar: forwardRef(function InputBarStub() {
+    composerRender();
     return <div data-testid="input-bar" />;
   }),
 }));
@@ -53,6 +55,18 @@ describe('ChatPanel thinking elapsed timer', () => {
     historyLoaded: true,
   };
 
+  it('shows progress only for an empty room whose history has not arrived', () => {
+    const { rerender } = render(<ChatPanel {...baseProps} historyLoaded={false} isGenerating={false} />);
+    expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByText('Loading messages').closest('[role="status"]')).toBeTruthy();
+    expect(screen.queryByText(/Nothing said/)).toBeNull();
+    rerender(<ChatPanel {...baseProps} historyLoaded={false} isGenerating />);
+    expect(screen.queryByText('Loading messages')).toBeNull();
+    rerender(<ChatPanel {...baseProps} isGenerating={false} />);
+    expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByText(/Nothing said/)).toBeInTheDocument();
+  });
+
   const clocks = () => {
     const header = screen.getByTestId('chat-run-state');
     const indicator = screen.getByRole('group', { name: 'Jen is working' });
@@ -61,6 +75,62 @@ describe('ChatPanel thinking elapsed timer', () => {
       indicator: within(indicator).getByText(/^\d{2}:\d{2}$/).textContent,
     };
   };
+
+  it('ticks without rendering the panel and suspends the clock behind another view', () => {
+    const view = (visible: boolean) => (
+      <ChatPanel {...baseProps} isGenerating runStartedAt={NOW - 1000} backEnabled={visible} />
+    );
+    const { rerender } = render(view(true));
+    composerRender.mockClear();
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(composerRender).not.toHaveBeenCalled();
+    expect(clocks().header).toBe('00:04');
+    rerender(view(false));
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(clocks().header).toBe('00:04');
+    rerender(view(true));
+    expect(clocks().header).toBe('00:07');
+  });
+
+  it.each(['', '<p>Answer</p>'])('pauses tool time offscreen and catches up on return (stream %j)', (html) => {
+    const activityLog = [
+      { id: 'read', toolName: 'read', description: 'Read', startedAt: NOW - 2000, phase: 'running' as const },
+    ];
+    const view = (visible: boolean) => (
+      <ChatPanel
+        {...baseProps}
+        stream={{ html }}
+        isGenerating
+        runStartedAt={NOW - 9000}
+        activityLog={activityLog}
+        backEnabled={visible}
+      />
+    );
+    const toolTime = () => within(screen.getByRole('group', { name: 'Recent tool calls' }))
+      .getByText(/^\d{2}:\d{2}$/).textContent;
+    const { rerender } = render(view(true));
+    expect(toolTime()).toBe('00:02');
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(toolTime()).toBe('00:03');
+    rerender(view(false));
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(toolTime()).toBe('00:03');
+    rerender(view(true));
+    expect(toolTime()).toBe('00:07');
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    try {
+      visibility.mockReturnValue('hidden');
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(toolTime()).toBe('00:07');
+      visibility.mockReturnValue('visible');
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(toolTime()).toBe('00:12');
+    } finally {
+      visibility.mockRestore();
+    }
+  });
 
   it('shows the elapsed duration immediately from runStartedAt without a 00:00 flash', () => {
     const startedAt = NOW - 45_000;

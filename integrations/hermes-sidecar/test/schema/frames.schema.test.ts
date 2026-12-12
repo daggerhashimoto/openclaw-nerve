@@ -27,7 +27,9 @@ describe('frames against the published schema', () => {
     const log = path.join(dir, 'frames.jsonl');
     h = await startHarness({
       env: { HERMES_SIDECAR_FRAME_LOG: log },
-      sidecar: { policy: { tickIntervalMs: 30 } },
+      // This check needs a real tick, but the same clock also terminates a client
+      // that misses a pong. Leave headroom for scheduling on a busy runner.
+      sidecar: { policy: { tickIntervalMs: 500 } },
       seed: (fake) => {
         const session = fake.store.createSession({ id: 'seeded', title: 'Seeded' });
         for (let i = 0; i < 5; i++) fake.store.seedTurn(session.id, `q${i}`, `a${i} ${'é'.repeat(100)}`);

@@ -60,7 +60,7 @@ function getConnectRequest(ws: MockWebSocket): Record<string, unknown> | null {
   return JSON.parse(connectReq) as Record<string, unknown>;
 }
 
-function simulateAuthHandshake(ws: MockWebSocket, nonce = 'test-nonce') {
+function simulateAuthHandshake(ws: MockWebSocket, nonce = 'test-nonce', tickIntervalMs?: number) {
   ws.simulateMessage({
     type: 'event',
     event: 'connect.challenge',
@@ -74,7 +74,7 @@ function simulateAuthHandshake(ws: MockWebSocket, nonce = 'test-nonce') {
     type: 'res',
     id: connectReq?.id,
     ok: true,
-    payload: { sessionId: 'test-session' },
+    payload: { sessionId: 'test-session', policy: { tickIntervalMs } },
   });
 }
 
@@ -565,7 +565,7 @@ describe('useWebSocket', () => {
       });
 
       await act(async () => {
-        await vi.runAllTimersAsync();
+        await vi.advanceTimersByTimeAsync(0);
       });
 
       const firstWs = wsInstances[0];
@@ -649,7 +649,7 @@ describe('useWebSocket', () => {
       });
 
       await act(async () => {
-        await vi.runAllTimersAsync();
+        await vi.advanceTimersByTimeAsync(0);
       });
 
       expect(wsInstances.length).toBeGreaterThanOrEqual(1);
@@ -691,7 +691,7 @@ describe('useWebSocket', () => {
       });
 
       await act(async () => {
-        await vi.runAllTimersAsync();
+        await vi.advanceTimersByTimeAsync(0);
       });
 
       const initialCount = wsInstances.length;
@@ -750,7 +750,7 @@ describe('useWebSocket', () => {
       });
 
       await act(async () => {
-        await vi.runAllTimersAsync();
+        await vi.advanceTimersByTimeAsync(0);
       });
 
       const firstWs = wsInstances[0];
@@ -911,6 +911,66 @@ describe('useWebSocket', () => {
       expect(sockets).toHaveLength(4);
       await settle(1);
       expect(sockets).toHaveLength(5);
+    });
+
+    it('keeps an automatic reconnect in flight across visibility and network events', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      await loseSocket(sockets);
+      await settle(1000);
+      setVisibility('visible');
+      act(() => { window.dispatchEvent(new Event('online')); });
+      expect(sockets).toHaveLength(2);
+      act(() => simulateAuthHandshake(sockets[1]));
+      expect(result.current.connectionState).toBe('connected');
+    });
+
+    it('continues after a handshake times out even when close never arrives', async () => {
+      const sockets = trackSockets();
+      await connectHook(sockets);
+      await loseSocket(sockets);
+      await settle(1000);
+      sockets[1].close = vi.fn();
+      await settle(11_501);
+      expect(sockets).toHaveLength(3);
+      expect(sockets[1].close).toHaveBeenCalledOnce();
+    });
+
+    it('allows three advertised intervals after the last frame on a slow heartbeat', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      await loseSocket(sockets);
+      await settle(1001);
+      act(() => simulateAuthHandshake(sockets[1], 'test', 30_000));
+      await settle(30_000);
+      expect(result.current.connectionState).toBe('connected');
+      act(() => sockets[1].simulateMessage({ type: 'event', event: 'tick' }));
+      await settle(89_999);
+      expect(result.current.connectionState).toBe('connected');
+      expect(sockets).toHaveLength(2);
+      await settle(1);
+      expect(result.current.connectionState).toBe('reconnecting');
+      await settle(1_000);
+      expect(sockets).toHaveLength(3);
+    });
+
+    it('uses the advertised heartbeat to recover a silent socket without new polls or replaying writes', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      await loseSocket(sockets);
+      await settle(1001);
+      act(() => simulateAuthHandshake(sockets[1], 'test', 5_000));
+      const write = result.current.rpc('sessions.patch').catch(err => err.message);
+      await settle(9_000);
+      act(() => sockets[1].simulateMessage({ type: 'event', event: 'tick' }));
+      await settle(10_000);
+      expect(sockets).toHaveLength(2);
+      expect(sockets[1].sentMessages).toHaveLength(2);
+      await settle(6_001);
+      expect(sockets).toHaveLength(3);
+      expect(await write).toMatch(/disconnect/i);
+      act(() => simulateAuthHandshake(sockets[2]));
+      expect(sockets[2].sentMessages).toHaveLength(1);
     });
 
     it('does nothing while the socket is connected', async () => {
@@ -1224,6 +1284,19 @@ describe('useWebSocket', () => {
       expect((rpcError as GatewayRequestError).message).toBe('Antigravity uses native tools that can’t run inside the OpenClaw sandbox.');
       expect((rpcError as GatewayRequestError).code).toBe('INVALID_REQUEST');
       expect((rpcError as GatewayRequestError).details).toEqual(details);
+
+      const busy = result.current.rpc('sessions.patch', { key: 'k', model: null });
+      const last = JSON.parse(wsInstances[0].sentMessages.at(-1)!);
+      const sent = wsInstances[0].sentMessages.length;
+      wsInstances[0].simulateMessage({
+        type: 'res', id: last.id, ok: false,
+        error: { message: 'busy', retryable: true, retryAfterMs: 40_000 },
+      });
+      await expect(busy).rejects.toMatchObject({ retryAfterMs: 40_000, retryable: true });
+      expect(result.current.isPollDeferred()).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+      expect(result.current.isPollDeferred()).toBe(false);
+      expect(wsInstances[0].sentMessages).toHaveLength(sent);
     });
 
     it('should reject RPC calls when not connected', async () => {

@@ -651,9 +651,14 @@ describe('InputBar with a Gateway that takes files', () => {
 
       fireEvent.click(screen.getByLabelText('Send message'));
 
-      await waitFor(() => expect(screen.getByText(/It may have gone through: check the chat before sending it again/)).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText(/Delivery unknown · Check chat before resending/)).toBeInTheDocument());
       expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument();
       expect(input.value).toBe('just words');
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(onSend).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'I checked chat' }));
+      expect(screen.getByLabelText('Send message')).toBeEnabled();
+      expect(onSend).toHaveBeenCalledTimes(1);
     });
 
     it('keeps a pasted screenshot and its text in the composer', async () => {
@@ -671,7 +676,7 @@ describe('InputBar with a Gateway that takes files', () => {
       expect(screen.getByText('screenshot.png')).toBeInTheDocument();
     });
 
-    it('does not put the draft back under another room when the operator moved on before the refusal', async () => {
+    it('recovers a refused draft and its file only in the original room, preserving the other draft', async () => {
       let refuse: (result: SendResult) => void = () => {};
       const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
       const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
@@ -684,11 +689,24 @@ describe('InputBar with a Gateway that takes files', () => {
 
       roomMock.value = 'agent:other:main';
       rerender(<InputBar onSend={onSend} isGenerating />);
+      fireEvent.input(input, { target: { value: 'for the second room' } });
+      pick(fileOf('notes.pdf', 'application/pdf', 100));
       await act(async () => { refuse({ ok: false, error: 'Not connected' }); });
 
       await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
-      expect(input.value).toBe('');
+      expect(input.value).toBe('for the second room');
       expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument();
+      roomMock.value = 'agent:main:main';
+      rerender(<InputBar onSend={onSend} isGenerating={false} />);
+      expect(input.value).toBe('for the first room');
+      expect(screen.getByText('report.pdf')).toBeInTheDocument();
+      expect(screen.queryByText('notes.pdf')).not.toBeInTheDocument();
+      expect(screen.getByText(/did not take this message: Not connected/)).toBeInTheDocument();
+      roomMock.value = 'agent:other:main';
+      rerender(<InputBar onSend={onSend} isGenerating />);
+      expect(input.value).toBe('for the second room');
+      expect(screen.getByText('notes.pdf')).toBeInTheDocument();
+      expect(onSend).toHaveBeenCalledTimes(1);
     });
 
     it('leaves a file attached in the other room alone when the first room\'s refusal arrives', async () => {

@@ -72,7 +72,7 @@ describe('what Nerve\'s code asks of the gateway', () => {
   let scan: ScanResult;
   beforeAll(() => {
     scan = scanNerve(readNerveSources(REPO), { publishedMethods: published });
-  });
+  }, 90_000); // One full TypeScript source scan, shared by every assertion in this block.
 
   it('finds the functions that send a request, rather than relying on a list of names', () => {
     // useWebSocket's rpc builds the frame in the browser, gatewayRpcCall on the server

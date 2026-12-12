@@ -54,30 +54,30 @@ describe('useKanban polling', () => {
     expect(taskCalls()).toBe(3);
   });
 
-  it('loads once and asks for nothing while its view is hidden', async () => {
+  it('asks for nothing while its view is hidden', async () => {
     renderHook(() => useKanban({ active: false }));
     await advance(0);
-    expect(taskCalls()).toBe(1);
+    expect(taskCalls()).toBe(0);
 
     await advance(POLL_MS * 6);
-    expect(taskCalls()).toBe(1);
+    expect(taskCalls()).toBe(0);
   });
 
   it('refreshes at once when its view is shown again, then polls, and stops when it is left', async () => {
     const { rerender } = renderHook(({ active }) => useKanban({ active }), { initialProps: { active: false } });
     await advance(0);
-    expect(taskCalls()).toBe(1);
+    expect(taskCalls()).toBe(0);
 
     rerender({ active: true });
     await advance(0);
-    expect(taskCalls()).toBe(2);
+    expect(taskCalls()).toBe(1);
 
     await advance(POLL_MS);
-    expect(taskCalls()).toBe(3);
+    expect(taskCalls()).toBe(2);
 
     rerender({ active: false });
     await advance(POLL_MS * 6);
-    expect(taskCalls()).toBe(3);
+    expect(taskCalls()).toBe(2);
   });
 
   it('asks for nothing while the page is hidden and refreshes when it is shown again', async () => {
@@ -135,7 +135,7 @@ describe('useKanban polling', () => {
     expect(seenTaskUrls.at(-1)).toContain('q=needle');
   });
 
-  it('marks 409 conflict refreshOutcome as superseded when aborted by a concurrent poll, and failed on HTTP error', async () => {
+  it('allows a conflict refresh to survive a poll and supersedes it on a filter change', async () => {
     let taskFetchCount = 0;
     let mode: 'abort' | 'fail' = 'abort';
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -156,7 +156,7 @@ describe('useKanban polling', () => {
           }));
         }
         if (mode === 'abort' && taskFetchCount === 2) {
-          // Hang until aborted by the superseding poll fetch
+          // Hang until the new filter supersedes this query
           return new Promise<Response>((_, reject) => {
             init?.signal?.addEventListener('abort', () => {
               reject(new DOMException('The operation was aborted.', 'AbortError'));
@@ -177,9 +177,11 @@ describe('useKanban polling', () => {
     const { result } = renderHook(() => useKanban());
     await advance(0);
 
-    // Trigger 409 reorder; its recovery GET hangs until a concurrent poll aborts it
+    // Trigger 409 reorder. Its recovery GET must outlive the poll.
     const abortedReorder = result.current.reorderTask('t-1', 1, 'review', 0).catch((err) => err);
     await advance(POLL_MS);
+    expect(taskFetchCount).toBe(2);
+    await act(async () => result.current.setFilters({ q: 'new', labels: [], assignee: '', priority: [] }));
     const supersededErr = await abortedReorder;
     expect(supersededErr).toBeInstanceOf(Error);
     expect((supersededErr as { refreshOutcome?: string }).refreshOutcome).toBe('superseded');
@@ -189,5 +191,104 @@ describe('useKanban polling', () => {
     const failedErr = await result.current.reorderTask('t-1', 1, 'review', 0).catch((err) => err);
     expect(failedErr).toBeInstanceOf(Error);
     expect((failedErr as { refreshOutcome?: string }).refreshOutcome).toBe('failed');
+  });
+
+  it('recovers a failed reader even when a sibling keeps receiving 304s', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({
+      items: [{ id: 'r', title: 'Review', status: 'review' }], total: 1,
+    }, { headers: { ETag: '"board"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementation(async () => new Response(null, { status: 304 }));
+    renderHook(() => useKanban());
+    await advance(500);
+    const { result } = renderHook(() => useKanban());
+    await advance(0);
+    expect(result.current.error).toBe('HTTP 503');
+    await advance(POLL_MS);
+    expect(result.current.error).toBeNull();
+    expect(result.current.statusCounts.review).toBe(1);
+  });
+
+  it('a failed load recovers on an eight second poll, with no overlapping reads', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(
+        new Response(JSON.stringify({ items: [{ id: 'r', title: 'Review', status: 'review' }], total: 1 })),
+      ), 8_000)));
+    const { result } = renderHook(() => useKanban());
+    await advance(0);
+    expect(result.current.error).toBe('HTTP 503');
+    await advance(13_000);
+    expect(taskCalls()).toBe(2);
+    expect(result.current.error).toBeNull();
+    expect(result.current.statusCounts.review).toBe(1);
+  });
+
+  it('times out stalled reads, and pauses and resumes online', async () => {
+    fetchMock.mockImplementationOnce(() => new Promise(() => {}));
+    const { result } = renderHook(() => useKanban());
+    await advance(20_000);
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const requests = taskCalls();
+    await advance(30_000);
+    expect(taskCalls()).toBe(requests);
+    online.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await advance(0);
+    expect(taskCalls()).toBe(requests + 1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('does not publish a late old filter result even if the transport ignores abort', async () => {
+    let late!: (res: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { late = resolve; }));
+    const { result } = renderHook(() => useKanban());
+    await act(async () => result.current.setFilters({ q: 'new', labels: [], assignee: '', priority: [] }));
+    await act(async () => late(new Response(JSON.stringify({ items: [{ id: 'old', title: 'Old', status: 'done' }] }))));
+    expect(result.current.tasks).toEqual([]);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it.each([199, 200, 201, 1000])('loads all %d matches and revalidates just the first page for unchanged data', async total => {
+    const rows = Array.from({ length: total }, (_, i) => ({
+      id: `t${i}`, title: 'Match', columnOrder: i, status: i === total - 1 ? 'review' : 'backlog',
+    }));
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      const params = new URL(url, 'https://nerve.invalid').searchParams;
+      if (params.get('q') !== 'Match') return new Response(JSON.stringify({ items: [], total: 0 }));
+      const offset = Number(params.get('offset') ?? 0);
+      if (new Headers(init.headers).get('If-None-Match') === '"r-0"') return new Response(null, { status: 304 });
+      return new Response(JSON.stringify({
+        items: rows.slice(offset, offset + 200), total, offset, hasMore: offset + 200 < total,
+      }), { headers: { ETag: `"r-${offset}"`, 'X-Kanban-Revision': 'r' } });
+    });
+    const { result } = renderHook(() => useKanban());
+    await advance(0);
+    await act(async () => result.current.setFilters({ q: 'Match', labels: ['a', 'b'], assignee: '', priority: ['high'] }));
+    const first = result.current.tasks;
+    expect(result.current.total).toBe(total);
+    expect(result.current.statusCounts).toEqual({ backlog: total - 1, review: 1 });
+    expect(result.current.tasksByStatus('review')[0].id).toBe(`t${total - 1}`);
+    expect(taskCalls()).toBe(1 + Math.ceil(total / 200));
+    for (const [url] of fetchMock.mock.calls.slice(1)) {
+      const params = new URL(url, 'https://nerve.invalid').searchParams;
+      expect(params.getAll('label')).toEqual(['a', 'b']);
+      expect(params.get('priority[]')).toBe('high');
+    }
+    await advance(POLL_MS);
+    expect(taskCalls()).toBe(2 + Math.ceil(total / 200));
+    expect(result.current.tasks).toBe(first);
+  });
+
+  it('restarts a changed page sequence before publishing any rows', async () => {
+    const page = (revision: string, offset: number) => new Response(JSON.stringify({
+      items: [{ id: revision + offset, title: 'Task', status: 'todo' }], total: 2, hasMore: !offset, offset,
+    }), { headers: { 'X-Kanban-Revision': revision } });
+    fetchMock.mockResolvedValueOnce(page('a', 0)).mockResolvedValueOnce(page('b', 1))
+      .mockResolvedValueOnce(page('b', 0)).mockResolvedValueOnce(page('b', 1));
+    const { result } = renderHook(() => useKanban());
+    await advance(0);
+    expect(result.current.tasks.map(t => t.id)).toEqual(['b0', 'b1']);
   });
 });

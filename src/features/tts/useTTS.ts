@@ -5,13 +5,15 @@ import { ensureAudioContext } from '@/features/voice/audio-feedback';
 // Browsers block audio.play() until the user has interacted with the page.
 // We "unlock" audio by resuming the shared AudioContext on the first user gesture,
 // which whitelists the origin for subsequent programmatic playback.
-if (typeof document !== 'undefined') {
+function listenForAudioUnlock() {
   const events = ['click', 'touchstart', 'keydown'] as const;
-  const handler = () => {
+  const remove = () => events.forEach(e => document.removeEventListener(e, handler, true));
+  function handler() {
     ensureAudioContext();
-    events.forEach(e => document.removeEventListener(e, handler, true));
-  };
-  events.forEach(e => document.addEventListener(e, handler, { capture: true, once: false }));
+    remove();
+  }
+  events.forEach(e => document.addEventListener(e, handler, true));
+  return remove;
 }
 
 export type TTSProvider = 'openai' | 'replicate' | 'edge' | 'xiaomi';
@@ -72,6 +74,8 @@ export function splitTTSChunks(text: string, maxChars = TTS_CHUNK_CHARS): string
  * Successive calls cancel the previous utterance automatically.
  */
 export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model?: string) {
+  // Importing this module also happens on the sign-in page.
+  useEffect(listenForAudioUnlock, []);
   const currentAudio = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
   const generationRef = useRef(0);
 

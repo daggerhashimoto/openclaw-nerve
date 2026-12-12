@@ -116,6 +116,7 @@ async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = fal
       limit: query.limit,
       maxBytes: query.maxBytes,
       maxChars: query.maxChars,
+      scrub: ctx.scrub,
       cursor,
       bindingsFor: (rows, page) => {
         // Rows of a session the key has left are never bound to its sends (a send in the session it
@@ -194,7 +195,7 @@ const messageGet: Handler = async (params, ctx) => {
     if (err instanceof HermesError && err.status === 404) return notFound;
     throw err;
   }
-  const message = mapRow(found.row, { maxChars, bindings: bindingsFor(ctx.state, sessionKey) });
+  const message = mapRow(found.row, { maxChars, bindings: bindingsFor(ctx.state, sessionKey), scrub: ctx.scrub });
   return message ? { ok: true, message } : { ok: false, unavailableReason: 'not_visible' };
 };
 

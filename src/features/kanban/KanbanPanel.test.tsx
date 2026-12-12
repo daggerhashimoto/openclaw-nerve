@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { KanbanTask } from './types';
 
@@ -142,8 +142,34 @@ describe('KanbanPanel initial task', () => {
     const consumed = vi.fn();
     render(<KanbanPanel initialTaskId="task-301" onInitialTaskConsumed={consumed} />);
     expect(await screen.findByText('drawer: Task beyond the first page')).toBeTruthy();
-    expect(fetch).toHaveBeenCalledWith('/api/kanban/tasks/task-301');
+    expect(fetch).toHaveBeenCalledWith('/api/kanban/tasks/task-301', expect.objectContaining({ signal: expect.anything() }));
     await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
+  });
+
+  it('opens the full detail from a summary and ignores an older request arriving after a switch', async () => {
+    const user = userEvent.setup();
+    let resolve!: (res: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+    board.tasks = [makeTask({ summary: true, description: undefined }), makeTask({ id: 'two', title: 'Second' })];
+    render(<KanbanPanel />);
+    await user.click(screen.getByText('open task-1'));
+    expect(screen.queryByText(/^drawer:/)).toBeNull();
+    await user.click(screen.getByText('open two'));
+    await act(async () => resolve(new Response(JSON.stringify(makeTask()))));
+    expect(screen.getByText('drawer: Second')).toBeInTheDocument();
+  });
+
+  it.each([1, 4])('loads the replacement of an open version %i task even when its version restarts', async version => {
+    board.tasks = [makeTask({ creationId: 'old', version })];
+    const view = render(<KanbanPanel />);
+    await userEvent.setup().click(screen.getByText('open task-1'));
+    expect(screen.getByText('drawer: Task on the board')).toBeInTheDocument();
+    const replacement = makeTask({ creationId: 'new', version: 1, title: 'Replacement' });
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(replacement)));
+    board.tasks = [{ ...replacement, summary: true }];
+    view.rerender(<KanbanPanel />);
+    expect(await screen.findByText('drawer: Replacement')).toBeInTheDocument();
+    expect(screen.getByText('version: 1')).toBeInTheDocument();
   });
 
   it('shows what an action returns for a task beyond the loaded page', async () => {
@@ -162,6 +188,19 @@ describe('KanbanPanel initial task', () => {
 });
 
 describe('KanbanPanel open task', () => {
+  it.each(['close', 'switch'])('a late save cannot replace the selection after %s', async mode => {
+    const user = userEvent.setup();
+    board.tasks = [makeTask(), makeTask({ id: 'two', title: 'Second' })];
+    let finish!: (task: KanbanTask) => void;
+    board.updateTask.mockImplementationOnce(() => new Promise<KanbanTask>(resolve => { finish = resolve; }));
+    render(<KanbanPanel />);
+    await user.click(screen.getByText('open task-1'));
+    await user.click(screen.getByText('Save'));
+    await user.click(screen.getByText(mode === 'close' ? 'Close' : 'open two'));
+    await act(async () => finish(makeTask({ version: 2, title: 'Saved' })));
+    expect(screen.queryByText(/^drawer:/)?.textContent).toEqual(mode === 'close' ? undefined : 'drawer: Second');
+  });
+
   it('follows the board when the open task changes (an action, its run, another device)', async () => {
     const user = userEvent.setup();
     board.tasks = [makeTask()];

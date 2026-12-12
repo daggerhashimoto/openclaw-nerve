@@ -32,6 +32,7 @@ describe('file-browser routes', () => {
   async function buildApp(opts?: {
     fileBrowserRoot?: string;
     remote?: boolean;
+    forcedRemote?: boolean;
     gatewayFilesListResult?: Array<{ name: string; missing?: boolean; size?: number; updatedAtMs?: number }>;
     fileBrowserMaxTreeEntries?: number;
   }) {
@@ -53,7 +54,7 @@ describe('file-browser routes', () => {
         memoryDir: path.join(configuredWorkspace, 'memory'),
         fileBrowserRoot: opts?.fileBrowserRoot ?? '',
         fileBrowserMaxTreeEntries: opts?.fileBrowserMaxTreeEntries ?? 5_000,
-        workspaceRemote: false,
+        workspaceRemote: opts?.forcedRemote ?? false,
       },
       SESSION_COOKIE_NAME: 'nerve_session_3000',
     }));
@@ -593,6 +594,74 @@ describe('file-browser routes', () => {
   });
 
   describe('PUT /api/files/write', () => {
+    it('checks the revision at write time and verifies normalized Hermes memory', async () => {
+      const app = await buildApp({ remote: true });
+      const rpc = await import('../lib/gateway-rpc.js');
+      const file = { name: 'MEMORY.md', path: 'MEMORY.md', content: '## General\n- One\n', missing: false, hash: 'a'.repeat(64), updatedAtMs: 10, size: 17 };
+      const saved = { ...file, content: '## General\n- One\n- Two\n', hash: 'b'.repeat(64), updatedAtMs: 11 };
+      const content = '## General\n- One\n\n- Two\n';
+      const write = () => app.request('/api/files/write', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: file.name, source: 'gateway', content, expectedMtime: 10 }),
+      });
+      vi.mocked(rpc.gatewayFilesGet).mockResolvedValueOnce(file).mockResolvedValueOnce(saved).mockResolvedValue(file);
+      vi.mocked(rpc.gatewayFilesSet).mockResolvedValueOnce(saved)
+        .mockRejectedValueOnce(Object.assign(new Error('changed'), { fileConflict: true }))
+        .mockResolvedValueOnce(saved);
+      expect(await (await write()).json()).toMatchObject({ ok: true, content: saved.content, mtime: 11 });
+      expect(rpc.gatewayFilesSet).toHaveBeenCalledWith('main', file.name, content, file.hash);
+      expect((await write()).status).toBe(409);
+      expect((await write()).status).toBe(502);
+    });
+
+    it.each([false, true])('saves to the gateway and checks its mtime, including Keep mine (forced=%s)', async forcedRemote => {
+      const app = await buildApp({ remote: true, forcedRemote });
+      const rpc = await import('../lib/gateway-rpc.js');
+      let file = { name: 'SOUL.md', path: 'SOUL.md', content: 'gateway', missing: false, updatedAtMs: 23, size: 7 };
+      vi.mocked(rpc.gatewayFilesGet).mockImplementation(async () => file);
+      vi.mocked(rpc.gatewayFilesSet).mockImplementation(async (_id, _name, content) => {
+        file = { ...file, content, updatedAtMs: file.updatedAtMs + 1 };
+        return file;
+      });
+      const read = async () => (await app.request('/api/files/read?path=SOUL.md')).json();
+      const write = (content: string, expectedMtime?: number) => app.request('/api/files/write', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'SOUL.md', content, expectedMtime, source: 'gateway', agentId: 'main' }),
+      });
+      expect(await read()).toMatchObject({ remoteWorkspace: true, mtime: 23 });
+      expect((await write('one', 23)).status).toBe(200);
+      expect((await write('stale', 23)).status).toBe(409);
+      expect((await write('mine')).status).toBe(200);
+      expect(await read()).toMatchObject({ remoteWorkspace: true, content: 'mine', mtime: 25 });
+      expect(rpc.gatewayFilesSet).toHaveBeenCalledTimes(2);
+      await expect(fs.access(remoteWorkspace)).rejects.toThrow();
+    });
+
+    it('does not redirect an older client’s save to a gateway when the local workspace disappears', async () => {
+      const app = await buildApp({ remote: true });
+      const rpc = await import('../lib/gateway-rpc.js');
+      const res = await app.request('/api/files/write', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'SOUL.md', content: 'mine', expectedMtime: 23 }),
+      });
+      expect(res.status).toBe(412);
+      expect(rpc.gatewayFilesSet).not.toHaveBeenCalled();
+      await expect(fs.access(remoteWorkspace)).rejects.toThrow();
+    });
+
+    it('refuses a change in source even on overwrite', async () => {
+      const app = await buildApp({ remote: true });
+      const rpc = await import('../lib/gateway-rpc.js');
+      await fs.mkdir(remoteWorkspace, { recursive: true });
+      const res = await app.request('/api/files/write', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'SOUL.md', content: 'mine', source: 'gateway' }),
+      });
+      expect(res.status).toBe(412);
+      expect(rpc.gatewayFilesSet).not.toHaveBeenCalled();
+      await expect(fs.access(path.join(remoteWorkspace, 'SOUL.md'))).rejects.toThrow();
+    });
+
     it('writes a new file', async () => {
       const app = await buildApp();
       const res = await app.request('/api/files/write', {

@@ -290,6 +290,61 @@ describe('useConnectionManager', () => {
       connectMock.mockReset();
     });
 
+    function delayFirstDefaults() {
+      const deadline = new AbortController();
+      vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+      vi.mocked(globalThis.fetch).mockImplementationOnce((_url, init) => new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+      }));
+      return () => deadline.abort();
+    }
+
+    it('retries a slow initial defaults read once and connects without manual input', async () => {
+      const mod = await import('./useConnectionManager');
+      serveDefaults();
+      const expire = delayFirstDefaults();
+      const { result } = renderHook(() => mod.useConnectionManager(), { wrapper: StrictMode });
+      expire();
+      await advance(0);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+      expect(connectMock).toHaveBeenCalledExactlyOnceWith(OFFICIAL, '');
+      expect(result.current.dialogOpen).toBe(false);
+    });
+
+    it('keeps the manual form available and does not overwrite edits during the retry', async () => {
+      const mod = await import('./useConnectionManager');
+      const answer = serveDefaultsLater();
+      const expire = delayFirstDefaults();
+      const { result } = renderHook(() => mod.useConnectionManager());
+      expire();
+      await advance(0);
+      expect(result.current.dialogOpen).toBe(true);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+      act(() => {
+        result.current.cancelAutoConnect();
+        result.current.setEditableUrl('ws://custom:1234/ws');
+      });
+      answer();
+      await advance(0);
+      expect(connectMock).not.toHaveBeenCalled();
+      expect(result.current.editableUrl).toBe('ws://custom:1234/ws');
+    });
+
+    it('stops after the second deadline and leaves the form open', async () => {
+      const mod = await import('./useConnectionManager');
+      serveDefaults();
+      const first = delayFirstDefaults();
+      const second = delayFirstDefaults();
+      const { result } = renderHook(() => mod.useConnectionManager());
+      first();
+      await advance(0);
+      second();
+      await advance(60_000);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+      expect(connectMock).not.toHaveBeenCalled();
+      expect(result.current.dialogOpen).toBe(true);
+    });
+
     it('retries the automatic connect on the reconnect backoff until it connects', async () => {
       serveDefaults();
       connectMock

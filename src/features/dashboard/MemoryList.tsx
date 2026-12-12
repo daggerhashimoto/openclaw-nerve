@@ -262,7 +262,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
   }
 
   return (
-    <div className="h-full flex flex-col min-h-0">
+    <div className={`h-full flex flex-col min-h-0 ${compact ? '[--row-unit:44px]' : ''}`}>
       {/* Header — only when used standalone (not in workspace tabs) */}
       {!hideHeader && (
         <div className="panel-header">
@@ -321,7 +321,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
         {loadFailed && memories.length > 0 && !initialLoading && (
           <div className="px-3 py-2 text-[0.8rem] text-destructive" role="alert">
             Could not refresh. Showing saved memories.
-            <button className="ml-2 underline" onClick={() => void onRefresh()}>Retry</button>
+            <button className="ml-2 min-h-[var(--row-unit)] px-2 underline" onClick={() => void onRefresh()}>Retry</button>
           </div>
         )}
         {initialLoading && !memories.length ? (
@@ -332,14 +332,14 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
         ) : loadFailed && !memories.length ? (
           <div className="px-3 py-2 text-[0.8rem] text-destructive" role="alert">
             Could not load memories.
-            <button className="ml-2 underline" onClick={() => void onRefresh()}>Retry</button>
+            <button className="ml-2 min-h-[var(--row-unit)] px-2 underline" onClick={() => void onRefresh()}>Retry</button>
           </div>
         ) : !memories.length ? (
           <div className="text-muted-foreground px-3 py-4 text-[0.8rem] text-center">
             <p>No memories yet</p>
             <button
               onClick={() => setAddDialogOpen(true)}
-              className="mt-2 text-foreground underline decoration-pane-edge underline-offset-4 hover:decoration-operator bg-transparent border-0 cursor-pointer rounded-[2px]"
+              className="mt-2 min-h-[var(--row-unit)] text-foreground underline decoration-pane-edge underline-offset-4 hover:decoration-operator bg-transparent border-0 cursor-pointer rounded-[2px]"
             >
               Add your first memory
             </button>

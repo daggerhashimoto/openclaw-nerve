@@ -48,6 +48,22 @@ describe('MemoryList', () => {
     expect(screen.getByText('Existing')).toBeInTheDocument();
   });
 
+  it('keeps compact memory actions easy to tap without toggling the section', async () => {
+    const user = userEvent.setup();
+    const memories: Memory[] = [{ type: 'section', text: 'Project' }];
+    render(<MemoryList compact memories={memories} agentId="alpha" onRefresh={vi.fn()} />);
+
+    const menu = screen.getByRole('button', { name: 'Memory actions' });
+    const section = screen.getByText('Project').closest('[aria-expanded]')!;
+    const expanded = section.getAttribute('aria-expanded');
+    menu.focus();
+    await user.keyboard('{Enter}');
+    expect(section).toHaveAttribute('aria-expanded', expanded);
+    for (const label of ['Memory actions', 'Edit memory', 'Delete memory']) {
+      expect(screen.getByRole('button', { name: label })).toHaveClass('size-[44px]');
+    }
+  });
+
   it('preserves an unsaved memory draft when switching away and back to the same agent', async () => {
     const user = userEvent.setup();
     const onRefresh = vi.fn();

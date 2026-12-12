@@ -383,7 +383,7 @@ Everything from here is an approval point. Ask once, with this plan, and recomme
 
   Anything but `api=401` means Nerve is not enforcing authentication: the restart failed, or the service sets `NERVE_AUTH=false` in its own environment (for example an `Environment=` line in the systemd unit), which wins over `.env`. Stop, fix that, restart and check again. Do not start Serve before you see `api=401`.
 
-  Then, before you restart Nerve, run `grep '^HOST=' .env`. Serve needs `HOST=127.0.0.1`. When setup cannot confirm Serve but finds a tailnet IP, it falls back to the tailnet IP mode and writes `HOST=0.0.0.0`, which listens on every interface: that was not approved. Set it back (`sed -i.bak 's/^HOST=.*/HOST=127.0.0.1/' .env`), tell the user, and treat Serve as not confirmed (see below).
+  Verify `HOST` in `.env` before restarting. Serve uses `127.0.0.1`, the default when `HOST` is absent. Unattended setup keeps this address even if it cannot confirm Serve. With older releases, stop if setup wrote a wider address and set `HOST=127.0.0.1` before proceeding.
 
   If setup fails, turn Serve off again (`tailscale serve --https=443 off`) rather than leave it published.
 - **Tailnet IP** (`http://<100.x.y.z>:3080`, Nerve listens on all interfaces): `npm run setup -- --defaults --access-mode tailscale-ip`.
@@ -398,7 +398,7 @@ curl -fsS https://<name>.ts.net/health        # Serve
 curl -fsS http://<tailnet-ip>:3080/health     # tailnet IP
 ```
 
-If setup printed `Additional follow-up is required`, it could not confirm the Serve name or Tailscale was not connected. It kept localhost-only access unless it fell back to the tailnet IP (`HOST=0.0.0.0`, handled above). Do the listed steps (or have the user do them), then run the setup command again. More: [TAILSCALE.md](https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/TAILSCALE.md).
+If setup printed `Additional follow-up is required`, it could not confirm the Serve name or Tailscale was disconnected. Complete the listed steps and run the setup command again. See the [Tailscale guide](https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/TAILSCALE.md).
 
 ## Manual install
 

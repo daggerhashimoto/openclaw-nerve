@@ -192,6 +192,30 @@ describe('memories routes', () => {
   });
 
   describe('POST /api/memories', () => {
+    const append = (app: Hono) => app.request('/api/memories', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'New note', section: 'Facts' }),
+    });
+
+    it('creates only after ENOENT, preserving other sections when inserting a note', async () => {
+      const app = await buildApp();
+      expect((await append(app)).status).toBe(200);
+      const existing = '# MEMORY.md\n\n## Facts\n- Old note\n\n\n## Plans\n- Keep spacing\n';
+      await fs.writeFile(memoryPath, existing);
+      expect((await append(app)).status).toBe(200);
+      expect(await fs.readFile(memoryPath, 'utf8')).toBe(existing.replace('- Old note', '- Old note\n- New note'));
+    });
+
+    it('leaves the old file and sends no notice if atomic replacement fails', async () => {
+      const app = await buildApp();
+      await fs.writeFile(memoryPath, 'Original');
+      vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('disk error'));
+      expect((await append(app)).status).toBe(500);
+      expect(await fs.readFile(memoryPath, 'utf8')).toBe('Original');
+      expect((await fs.readdir(tmpDir)).filter(name => name.endsWith('.tmp'))).toEqual([]);
+      expect(broadcastMock).not.toHaveBeenCalled();
+    });
+
     it('returns 400 when text is empty', async () => {
       const app = await buildApp();
       const res = await app.request('/api/memories', {
@@ -645,6 +669,15 @@ describe('memories routes', () => {
       try {
         const getRes = await app.request('/api/memories');
         expect(getRes.status).toBe(500);
+
+        const writes = vi.spyOn(fs, 'writeFile');
+        const postRes = await app.request('/api/memories', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Should never replace the file' }),
+        });
+        expect(postRes.status).toBe(500);
+        expect(writes).not.toHaveBeenCalled();
+        expect(broadcastMock).not.toHaveBeenCalled();
 
         const delRes = await app.request('/api/memories', {
           method: 'DELETE',

@@ -5,6 +5,7 @@
 
 import {
   writeFileSync,
+  renameSync,
   readFileSync,
   mkdirSync,
   copyFileSync,
@@ -31,6 +32,9 @@ export function createSnapshot(cwd: string): Snapshot {
   const version = pkg.version;
   const timestamp = Date.now();
 
+  const snapshotDir = join(STATE_DIR, 'snapshots', String(timestamp));
+  mkdirSync(snapshotDir, { recursive: true, mode: 0o700 });
+
   // Hash .env if it exists (never overwrite it — just back it up)
   let envHash = '';
   const envPath = join(cwd, '.env');
@@ -38,8 +42,6 @@ export function createSnapshot(cwd: string): Snapshot {
     const envContent = readFileSync(envPath, 'utf-8');
     envHash = createHash('sha256').update(envContent).digest('hex');
 
-    const snapshotDir = join(STATE_DIR, 'snapshots', String(timestamp));
-    mkdirSync(snapshotDir, { recursive: true, mode: 0o700 });
     const backupPath = join(snapshotDir, '.env');
     copyFileSync(envPath, backupPath);
     chmodSync(backupPath, 0o600);
@@ -47,10 +49,15 @@ export function createSnapshot(cwd: string): Snapshot {
 
   const snapshot: Snapshot = { ref, version, timestamp, envHash };
 
-  mkdirSync(STATE_DIR, { recursive: true });
-  writeFileSync(LAST_GOOD_PATH, JSON.stringify(snapshot, null, 2), 'utf-8');
+  // Finish writing before checkout, but leave the prior recovery point in place
+  // until git has actually switched the working tree.
+  writeFileSync(join(snapshotDir, 'pending.json'), JSON.stringify(snapshot, null, 2), 'utf-8');
 
   return snapshot;
+}
+
+export function publishSnapshot(snapshot: Snapshot): void {
+  renameSync(join(STATE_DIR, 'snapshots', String(snapshot.timestamp), 'pending.json'), LAST_GOOD_PATH);
 }
 
 /**

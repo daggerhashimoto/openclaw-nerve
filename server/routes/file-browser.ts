@@ -37,9 +37,9 @@ import {
   trashEntry,
 } from '../lib/file-ops.js';
 import { InvalidAgentIdError, resolveAgentWorkspace } from '../lib/agent-workspace.js';
-import { isWorkspaceLocal } from '../lib/workspace-detect.js';
+import { invalidateWorkspaceDetectCache, isWorkspaceLocal } from '../lib/workspace-detect.js';
 import { gatewayFilesList, gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
-import { unsupportedRequirement } from '../lib/gateway-support.js';
+import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 
 const app = new Hono();
 
@@ -588,7 +588,6 @@ app.get('/api/files/read', async (c) => {
     return handleAgentWorkspaceError(c, err);
   }
 
-  // Note: Write endpoint uses config.workspaceRemote instead to allow bootstrapping new workspaces
   const isLocal = await isWorkspaceLocal(workspace.workspaceRoot);
 
   if (isLocal) {
@@ -647,7 +646,14 @@ app.get('/api/files/read', async (c) => {
     return c.json({ ok: false, error: 'Binary file', binary: true }, 415);
   }
 
-  const file = await gatewayFilesGet(workspace.agentId, basename);
+  let file;
+  try {
+    file = await gatewayFilesGet(workspace.agentId, basename);
+  } catch (err) {
+    const missing = unsupportedRequirement(err);
+    if (missing) return gatewayUnsupportedRead(c, missing, { remoteWorkspace: true });
+    return c.json({ ok: false, error: 'Could not read the gateway file. Try again.' }, 502);
+  }
   if (file) {
     return c.json({
       ok: true,
@@ -664,7 +670,7 @@ app.get('/api/files/read', async (c) => {
 // ── PUT /api/files/write ─────────────────────────────────────────────
 
 app.put('/api/files/write', async (c) => {
-  let body: { path?: string; content?: string; expectedMtime?: number; agentId?: string };
+  let body: { path?: string; content?: string; expectedMtime?: number; agentId?: string; source?: 'local' | 'gateway' };
   try {
     body = await c.req.json();
   } catch {
@@ -690,9 +696,21 @@ app.put('/api/files/write', async (c) => {
     return handleAgentWorkspaceError(c, err);
   }
 
-  // For writes, treat workspace as local unless explicitly forced remote.
-  // This allows bootstrapping new agent workspaces (directory doesn't exist yet).
-  const isLocal = !config.workspaceRemote;
+  // A tab keeps its original source even on Keep mine. Check locality again before
+  // accepting it, including when a previously missing workspace has just appeared.
+  if (body.source !== undefined && body.source !== 'local' && body.source !== 'gateway') {
+    return c.json({ ok: false, error: 'Invalid workspace source' }, 400);
+  }
+  invalidateWorkspaceDetectCache(workspace.workspaceRoot);
+  const localNow = await isWorkspaceLocal(workspace.workspaceRoot);
+  // Older clients did not send a source. If the directory has disappeared
+  // since their read, never redirect that local save to an unrelated gateway.
+  const unknownSource = !body.source && !localNow && !config.workspaceRemote && expectedMtime !== undefined;
+  if (unknownSource || (body.source && (body.source === 'local') !== localNow)) {
+    return c.json({ ok: false, error: 'Workspace location changed. Copy your edits and reopen the file before saving.' }, 412);
+  }
+  // A new file has no source or prior mtime. Allow it to bootstrap a local workspace.
+  const isLocal = localNow || (!body.source && !config.workspaceRemote);
 
   if (isLocal) {
     const resolved = await resolveWorkspacePathForRoot(workspace.workspaceRoot, filePath, { allowNonExistent: true });
@@ -709,7 +727,10 @@ app.put('/api/files/write', async (c) => {
       let currentMtime: number;
       try {
         currentMtime = Math.floor((await fs.stat(resolved)).mtimeMs);
-      } catch {
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          return c.json({ ok: false, error: 'Could not check the file before saving.' }, 500);
+        }
         // The caller loaded this file and it is gone now (deleted or moved away). Saving would quietly
         // recreate it, so ask first. A save that means to recreate it sends no expectedMtime.
         return c.json({ ok: false, error: 'File was deleted since you loaded it' }, 409);
@@ -729,6 +750,7 @@ app.put('/api/files/write', async (c) => {
     // Write the file
     try {
       await fs.writeFile(resolved, content, 'utf-8');
+      invalidateWorkspaceDetectCache(workspace.workspaceRoot);
       const stat = await fs.stat(resolved);
       return c.json({
         ok: true,
@@ -754,9 +776,21 @@ app.put('/api/files/write', async (c) => {
   }
 
   try {
+    if (typeof expectedMtime === 'number') {
+      const current = await gatewayFilesGet(workspace.agentId, basename);
+      if (!current || current.updatedAtMs !== expectedMtime) {
+        return c.json({ ok: false, error: 'Gateway file changed since you loaded it', currentMtime: current?.updatedAtMs }, 409);
+      }
+    }
     await gatewayFilesSet(workspace.agentId, basename, content);
-    return c.json({ ok: true, remoteWorkspace: true, mtime: Date.now() });
+    const saved = await gatewayFilesGet(workspace.agentId, basename);
+    if (!saved || saved.content !== content) {
+      return c.json({ ok: false, error: 'Could not verify this save on the gateway. Your edits are still here.' }, 502);
+    }
+    return c.json({ ok: true, remoteWorkspace: true, mtime: saved.updatedAtMs });
   } catch (err) {
+    const missing = unsupportedRequirement(err);
+    if (missing) return gatewayUnsupportedAction(c, missing, { remoteWorkspace: true });
     console.error('[file-browser] Gateway write fallback failed:', (err as Error).message);
     return c.json({ ok: false, error: 'Failed to write file' }, 500);
   }

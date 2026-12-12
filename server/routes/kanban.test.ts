@@ -1,6 +1,7 @@
 /** Tests for kanban API routes: CRUD, validation, CAS conflicts, reorder, config, workflow. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -203,6 +204,66 @@ describe('kanban rate limits', () => {
 // ── GET /api/kanban/tasks ────────────────────────────────────────────
 
 describe('GET /api/kanban/tasks', () => {
+  it('shares the parsed revision across pages and proposals, scopes validators, and notices external edits', async () => {
+    const app = await buildApp();
+    const task = await createTask(app, { title: 'Long card', description: 'x'.repeat(750), labels: ['red', 'blue'] });
+    const files = vi.spyOn(fs.promises, 'readFile');
+    const url = '/api/kanban/tasks?limit=200&view=board';
+    const first = await app.request(url);
+    const tag = first.headers.get('ETag')!;
+    const revision = first.headers.get('X-Kanban-Revision');
+    expect(revision).toBeTruthy();
+    const { items } = await first.json() as { items: Array<Record<string, unknown>> };
+    expect(items[0]).toMatchObject({ summary: true, descriptionPreview: 'x'.repeat(180) });
+    expect(items[0]).not.toHaveProperty('description');
+    const conditional = { headers: { 'If-None-Match': tag } };
+    const unchanged = await app.request(url, conditional);
+    expect(unchanged.status).toBe(304);
+    expect(await unchanged.text()).toBe('');
+    expect((await app.request(url + '&offset=1', conditional)).status).toBe(200);
+    const filtered = await app.request(url + '&label=red&label=green', conditional);
+    expect(await filtered.json()).toMatchObject({ total: 0 });
+    const proposals = await app.request('/api/kanban/proposals?status=pending', conditional);
+    expect(proposals.status).toBe(200);
+    expect(proposals.headers.get('X-Kanban-Revision')).toBe(revision);
+    const proposalTag = { headers: { 'If-None-Match': proposals.headers.get('ETag')! } };
+    expect((await app.request('/api/kanban/proposals?status=pending', proposalTag)).status).toBe(304);
+    expect(files.mock.calls.filter(([file]) => file === path.join(tmpDir, 'tasks.json'))).toHaveLength(1);
+    expect(await (await app.request('/api/kanban/tasks/' + task.id)).json()).toMatchObject({ description: 'x'.repeat(750) });
+    await overwriteStoredTaskAssignee(task.id, 'agent:changed');
+    const external = await app.request(url, conditional);
+    expect(external.status).toBe(200);
+    expect(await external.json()).toMatchObject({ items: [{ assignee: 'agent:changed' }] });
+    await createTask(app, { title: 'Another' });
+    expect((await app.request('/api/kanban/proposals?status=pending', proposalTag)).status).toBe(200);
+    const afterWrite = await app.request(url, { headers: { 'If-None-Match': external.headers.get('ETag')! } });
+    expect(await afterWrite.json()).toMatchObject({ total: 2 });
+  });
+
+  it('reuses compressed board and proposal responses, scoped to the original query', async () => {
+    const app = new Hono();
+    app.use('*', compress());
+    app.route('/', await buildApp());
+    await createTask(app, { title: 'Verify compressed polling', description: 'x'.repeat(1200) });
+    for (const url of ['/api/kanban/tasks?limit=200&view=board', '/api/kanban/proposals?status=pending']) {
+      const headers = { 'Accept-Encoding': 'gzip' };
+      const first = await app.request(url, { headers });
+      const tag = first.headers.get('ETag')!;
+      expect(first.status).toBe(200);
+      expect(first.headers.get('Content-Encoding')).toBe('gzip');
+      expect(tag).toMatch(/^W\//);
+      await first.arrayBuffer();
+      const conditional = { headers: { ...headers, 'If-None-Match': tag } };
+      const unchanged = await app.request(url, conditional);
+      expect(unchanged.status).toBe(304);
+      expect(await unchanged.text()).toBe('');
+      expect(unchanged.headers.get('ETag')).toBe(tag);
+      const strong = await app.request(url, { headers: { 'If-None-Match': tag.slice(2) } });
+      expect(strong.status).toBe(304);
+      expect((await app.request(url + '&offset=1', conditional)).status).toBe(200);
+    }
+  });
+
   it('returns empty list', async () => {
     const app = await buildApp();
     const res = await app.request('/api/kanban/tasks');
@@ -639,6 +700,20 @@ describe('DELETE /api/kanban/tasks/:id', () => {
 // ── POST /api/kanban/tasks/:id/reorder ───────────────────────────────
 
 describe('POST /api/kanban/tasks/:id/reorder', () => {
+  it('resolves a filtered insertion against a visible neighbour in the full column', async () => {
+    const app = await buildApp();
+    const hidden = await createTask(app, { title: 'Hidden', status: 'todo' });
+    const visible = await createTask(app, { title: 'Match 1', status: 'todo' });
+    const moved = await createTask(app, { title: 'Match 2', status: 'backlog' });
+    const res = await app.request(`/api/kanban/tasks/${moved.id}/reorder`, json({
+      version: moved.version, targetStatus: 'todo', targetIndex: 0, anchor: { side: 'before', id: visible.id },
+    }));
+    expect(res.status).toBe(200);
+    const { items } = await (await app.request('/api/kanban/tasks?status=todo')).json() as { items: KanbanTask[] };
+    expect(items.map(t => t.id)).toEqual([hidden.id, moved.id, visible.id]);
+    expect(items.map(t => t.columnOrder)).toEqual([0, 1, 2]);
+  });
+
   it('reorders a task within the same column', async () => {
     const app = await buildApp();
     await createTask(app, { title: 'A' });
@@ -834,6 +909,46 @@ describe('PUT /api/kanban/config', () => {
 // ── POST /api/kanban/tasks/:id/execute ───────────────────────────────
 
 describe('POST /api/kanban/tasks/:id/execute', () => {
+  it.each([
+    ['hermes', undefined], ['custom', 'operator'], ['main', undefined],
+  ])('uses and stores the advertised %s parent for unassigned or operator work', async (agent, assignee) => {
+    const parentSessionKey = `agent:${agent}:main`;
+    const app = await buildApp({ gatewayRpcMock: async method => method === 'agents.list'
+      ? { defaultId: agent, agents: [{ id: agent }] }
+      : { sessions: [{ key: 'agent:main:main' }, { key: parentSessionKey }] } });
+    const task = await createTask(app, { assignee, status: 'todo' });
+    const response = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({ version: task.version }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ run: { parentSessionKey } });
+    const { launchKanbanFallbackSubagentViaRpc } = await import('../lib/kanban-subagent-fallback.js');
+    expect(launchKanbanFallbackSubagentViaRpc).toHaveBeenCalledWith(expect.objectContaining({ parentSessionKey }));
+  });
+
+  it('requires a selection when the gateway advertises multiple agents without a default', async () => {
+    const app = await buildApp({ gatewayRpcMock: async () => ({ agents: [{ id: 'a' }, { id: 'b' }] }) });
+    const task = await createTask(app, { status: 'todo' });
+    const response = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ details: expect.stringContaining('Choose an assignee') });
+    const { launchKanbanFallbackSubagentViaRpc } = await import('../lib/kanban-subagent-fallback.js');
+    expect(launchKanbanFallbackSubagentViaRpc).not.toHaveBeenCalled();
+  });
+
+  it('refuses stale execution both before and during the parent lookup', async () => {
+    const app: Hono = await buildApp({ gatewayRpcMock: async method => {
+      if (method === 'sessions.list') {
+        await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({ version: task.version, title: 'Edited' }));
+      }
+      return { sessions: [{ key: 'agent:reviewer:main' }] };
+    } });
+    const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+    const execute = () => app.request(`/api/kanban/tasks/${task.id}/execute`, json({ version: task.version }));
+    expect((await execute()).status).toBe(409);
+    expect((await execute()).status).toBe(409);
+    const { launchKanbanFallbackSubagentViaRpc } = await import('../lib/kanban-subagent-fallback.js');
+    expect(launchKanbanFallbackSubagentViaRpc).not.toHaveBeenCalled();
+  });
+
   it('routes assigned execution through the owning root session with a 1-week preflight lookup', async () => {
     const invokeGatewayToolMock = vi.fn(async () => ({ sessionKey: 'agent:main:subagent:unexpected' }));
     const launchMock = vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
@@ -1252,7 +1367,7 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
     const task = await createTask(app, { status: 'todo', title: 'Slow launch test', assignee: 'agent:reviewer' });
 
     let settled = false;
-    const responsePromise = app.request(`/api/kanban/tasks/${task.id}/execute`, json({})).then((response) => {
+    const responsePromise = Promise.resolve(app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).then((response) => {
       settled = true;
       return response;
     });
@@ -1866,6 +1981,136 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
   function callsTo(mock: ReturnType<typeof vi.fn>, name: string): number {
     return mock.mock.calls.filter(([called]) => called === name).length;
   }
+
+  it('retries storage reads and commits the original result, markers and report once after a failed write', async () => {
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') return { sessions: [{ key: CHILD, status: 'done' }] };
+      if (method === 'sessions.get') return { messages: reply('Finished\n[kanban:create]{"title":"Once"}[/kanban:create]') };
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock });
+    const task = await strandRun(app, { assignee: 'agent:reviewer', childSessionKey: CHILD, ranForMs: 3 * HOUR });
+    const { getKanbanStore } = await import('../lib/kanban-store.js');
+    const store = getKanbanStore();
+    const read = vi.spyOn(store, 'getTask').mockRejectedValueOnce(new Error('temporarily unreadable'));
+    const { resumeKanbanRuns } = await import('./kanban.js');
+    await resumeKanbanRuns();
+    await pollOnce(3_000, () => expect(read).toHaveBeenCalledTimes(1));
+    const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('temporarily unwritable'));
+    await pollOnce(5_000, () => expect(rename).toHaveBeenCalledTimes(1));
+    expect(await store.listProposals()).toHaveLength(0);
+    expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(0);
+    await pollOnce(5_000, () => expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(1));
+    expect(await storedTask(task.id)).toMatchObject({ status: 'review', result: expect.stringContaining('Finished') });
+    expect(await store.listProposals()).toHaveLength(1);
+    expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1);
+    expect(callsTo(gatewayRpcMock, 'sessions.create')).toBe(0);
+  });
+
+  it('marks missing history recoverable and retries the original child on its stored parent, without a new launch', async () => {
+    const child = 'agent:hermes:subagent:child';
+    let available = false;
+    const gatewayRpcMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'sessions.list') return { sessions: [{ key: child, status: 'done' }] };
+      if (method === 'sessions.get') {
+        expect(params?.key).toBe(child);
+        return available ? { messages: reply('Recovered') } : { error: 'temporarily unavailable' };
+      }
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock });
+    const task = await createTask(app, { status: 'todo' });
+    const { getKanbanStore } = await import('../lib/kanban-store.js');
+    const store = getKanbanStore();
+    const sessionKey = 'kanban-root:stored';
+    await store.executeTask(task.id, { sessionKey, parentSessionKey: 'agent:hermes:main' });
+    await store.attachRunIdentifiers(task.id, sessionKey, { childSessionKey: child });
+    const { resumeKanbanRuns } = await import('./kanban.js');
+    await resumeKanbanRuns();
+    await pollOnce(3_000, () => expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1));
+    await pollOnce(5_000, () => expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(2));
+    await pollOnce(10_000, async () => expect((await storedTask(task.id)).run?.resultUnavailable).toBe(true));
+    const failed = await storedTask(task.id);
+    expect(failed.result).toBeUndefined();
+    expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(0);
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(409);
+    const retry = () => app.request(`/api/kanban/tasks/${task.id}/retry-result`, json({ sessionKey, version: failed.version }));
+    expect((await retry()).status).toBe(503);
+    available = true;
+    expect(await (await retry()).json()).toMatchObject({ status: 'review', result: 'Recovered' });
+    expect((await retry()).status).toBe(409);
+    expect(callsTo(gatewayRpcMock, 'sessions.create')).toBe(0);
+    expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(1);
+    expect(gatewayRpcMock).toHaveBeenCalledWith('sessions.send', expect.objectContaining({ key: 'agent:hermes:main' }));
+  });
+
+  it('retries failed legacy history, then treats a confirmed empty result as empty', async () => {
+    let reads = 0;
+    const app = await buildApp({ invokeGatewayToolMock: async tool => {
+      if (tool === 'subagents') return { recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+      if (++reads === 1) throw new Error('Unavailable');
+      return { messages: [] };
+    } });
+    const task = await strandRun(app, { childSessionKey: PRIMARY_CHILD, ranForMs: 5 * MINUTE });
+    const { resumeKanbanRuns } = await import('./kanban.js');
+    await resumeKanbanRuns();
+    await pollOnce(3_000, () => expect(reads).toBe(1));
+    expect((await storedTask(task.id)).status).toBe('in-progress');
+    await pollOnce(5_000, async () => expect((await storedTask(task.id)).status).toBe('review'));
+    expect((await storedTask(task.id)).result).toBe('Completed (no result text)');
+  });
+
+  it('honors busy hints on session polling and terminal history, without replaying the launch', async () => {
+    let lists = 0;
+    let reads = 0;
+    const busy = Object.assign(new Error('Gateway busy'), { retryable: true, retryAfterMs: 12_000 });
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') {
+        if (++lists === 1) throw busy;
+        return { sessions: [{ key: CHILD, status: 'done' }] };
+      }
+      if (method === 'sessions.get') {
+        if (++reads === 1) throw busy;
+        return { messages: reply('Recovered') };
+      }
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock });
+    await strandRun(app, { assignee: 'agent:reviewer', childSessionKey: CHILD, ranForMs: MINUTE });
+    const { resumeKanbanRuns } = await import('./kanban.js');
+    await resumeKanbanRuns();
+    await pollOnce(3_000, () => expect(lists).toBe(1));
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(lists).toBe(1);
+    await pollOnce(1, () => expect(reads).toBe(1));
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(reads).toBe(1);
+    await pollOnce(1, () => expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(1));
+    expect(reads).toBe(2);
+    expect(callsTo(gatewayRpcMock, 'sessions.create')).toBe(0);
+  });
+
+  it('does not persist a delayed result after the run was aborted and replaced', async () => {
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') return { sessions: [{ key: CHILD, status: 'done' }] };
+      if (method === 'sessions.get') throw new Error('Unavailable');
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock });
+    const task = await strandRun(app, { assignee: 'agent:reviewer', childSessionKey: CHILD, ranForMs: MINUTE });
+    const { getKanbanStore } = await import('../lib/kanban-store.js');
+    const store = getKanbanStore();
+    const { resumeKanbanRuns } = await import('./kanban.js');
+    await resumeKanbanRuns();
+    await pollOnce(3_000, () => expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1));
+    await store.abortTask(task.id);
+    await store.executeTask(task.id, { sessionKey: 'new-run' });
+    const read = vi.spyOn(store, 'getTask');
+    await pollOnce(5_000, () => expect(read).toHaveBeenCalled());
+    expect(await storedTask(task.id)).toMatchObject({ status: 'in-progress', run: { sessionKey: 'new-run' } });
+    expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1);
+    expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(0);
+  });
 
   it('completes a task whose child session finished while the server was down', async () => {
     const gatewayRpcMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {

@@ -11,8 +11,8 @@ import { homedir } from 'node:os';
 import { acquireLock, releaseLock } from './lock.js';
 import { runPreflight } from './preflight.js';
 import { resolveVersion } from './release-resolver.js';
-import { createSnapshot } from './snapshot.js';
-import { gitFetchAndCheckout, buildProject, refreshBundledSkills } from './installer.js';
+import { createSnapshot, publishSnapshot } from './snapshot.js';
+import { requireCleanCheckout, gitFetchTags, gitCheckoutTag, gitCheckoutLocal, buildProject, refreshBundledSkills } from './installer.js';
 import { detectServiceManager } from './service-manager.js';
 import { checkHealth, resolveHealthCheckBaseUrl } from './health.js';
 import { rollback } from './rollback.js';
@@ -27,6 +27,10 @@ const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
  */
 export async function orchestrate(options: UpdateOptions, reporter: Reporter): Promise<ExitCode> {
   if (options.rollback) {
+    if (options.dryRun) {
+      reporter.fail('Cannot combine --rollback and --dry-run. Nothing changed.');
+      return EXIT_CODES.PREFLIGHT;
+    }
     return handleManualRollback(options, reporter);
   }
 
@@ -37,7 +41,7 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
   let stageNum = 0;
   let locked = false;
   let serviceManager: ServiceManager | null = null;
-  let snapshotCreated = false;
+  let checkedOut = false;
 
   try {
     // ── 1. Lock ────────────────────────────────────────────────────
@@ -115,18 +119,31 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
       reporter.ok('Confirmed');
     }
 
-    // ── 5. Snapshot ────────────────────────────────────────────────
+    // Fetch before replacing the last recovery point. Recheck for edits made during the download.
     stageNum++;
-    reporter.stage('Creating snapshot', stageNum, totalStages);
+    reporter.stage('Fetching tags and creating snapshot', stageNum, totalStages);
+    requireCleanCheckout(options.cwd);
+    reporter.verbose('git fetch --tags origin');
+    gitFetchTags(options.cwd);
+    requireCleanCheckout(options.cwd);
     const snapshot = createSnapshot(options.cwd);
-    snapshotCreated = true;
-    reporter.ok(`Snapshot saved (ref: ${snapshot.ref.slice(0, 8)})`);
+    reporter.ok(`Snapshot prepared (ref: ${snapshot.ref.slice(0, 8)})`);
 
     // ── 6. Update (git checkout) ───────────────────────────────────
     stageNum++;
     reporter.stage('Updating', stageNum, totalStages);
-    reporter.verbose(`git fetch --tags origin && git checkout ${resolved.tag}`);
-    gitFetchAndCheckout(options.cwd, resolved.tag);
+    reporter.verbose(`git checkout --detach ${resolved.tag}`);
+    gitCheckoutTag(options.cwd, resolved.tag);
+    try {
+      publishSnapshot(snapshot);
+    } catch {
+      // No build or service action has run yet. Return to the captured revision
+      // directly, since last-good still refers to an earlier update.
+      reporter.fail(`Could not save the recovery point. Returning to ${snapshot.ref}.`);
+      gitCheckoutLocal(options.cwd, snapshot.ref);
+      throw new UpdateError('Update stopped before the build. Check the updater directory permissions.', 'update', EXIT_CODES.BUILD);
+    }
+    checkedOut = true;
     reporter.ok(`Checked out ${resolved.tag}`);
 
     // ── 7. Build ───────────────────────────────────────────────────
@@ -219,7 +236,7 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
     reporter.done(resolved.current, resolved.version);
     return EXIT_CODES.SUCCESS;
   } catch (err) {
-    return await handleFailure(err, options, serviceManager, snapshotCreated, reporter);
+    return await handleFailure(err, options, serviceManager, checkedOut, reporter);
   } finally {
     if (locked) releaseLock();
   }
@@ -231,7 +248,7 @@ async function handleFailure(
   err: unknown,
   options: UpdateOptions,
   serviceManager: ServiceManager | null,
-  snapshotCreated: boolean,
+  checkedOut: boolean,
   reporter: Reporter,
 ): Promise<ExitCode> {
   const isUpdateError = err instanceof UpdateError;
@@ -242,9 +259,9 @@ async function handleFailure(
   reporter.fail(`Failed at stage: ${stage}`);
   reporter.fail(message);
 
-  // Attempt rollback if we had a snapshot and the failure was after snapshot
-  const rollbackStages = new Set(['update', 'build', 'restart', 'health']);
-  if (snapshotCreated && rollbackStages.has(stage)) {
+  // A failed fetch or a refused checkout never needs a rebuild or restart.
+  const rollbackStages = new Set(['build', 'restart', 'health']);
+  if (checkedOut && rollbackStages.has(stage)) {
     reporter.info('Attempting rollback...');
     const result = await rollback(options.cwd, serviceManager, reporter);
 
@@ -288,6 +305,7 @@ async function handleManualRollback(
     reporter.ok('Lock acquired');
 
     reporter.stage('Rolling back', 2, 2);
+    requireCleanCheckout(options.cwd);
     const serviceManager = options.noRestart ? null : detectServiceManager(options.cwd);
     const manualRestart = serviceManager?.manualRestartCommand() ?? null;
     if (manualRestart) {

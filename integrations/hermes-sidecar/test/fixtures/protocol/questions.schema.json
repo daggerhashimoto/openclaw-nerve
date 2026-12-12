@@ -1,7 +1,7 @@
 {
- "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for hs-05, written by scripts/extract-card-schemas.mjs from test/fixtures/protocol/hs-05.roots.json: 19 definitions named there and what they reference, and the methods map entries of the manifest methods owned by HS-05. Definitions are copied unchanged.",
+ "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for questions, written by scripts/extract-group-schemas.mjs from test/fixtures/protocol/questions.roots.json: 19 definitions named there and what they reference, and the methods map entries of the manifest methods owned by questions. Definitions are copied unchanged.",
  "$schema": "http://json-schema.org/draft-07/schema#",
- "$id": "https://openclaw.ai/protocol.schema.json#hs-05",
+ "$id": "https://openclaw.ai/protocol.schema.json#questions",
  "methods": {
   "question.list": {
    "since": "2026.7",

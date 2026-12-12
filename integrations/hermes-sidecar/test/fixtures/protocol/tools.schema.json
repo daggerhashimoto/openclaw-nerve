@@ -1,7 +1,7 @@
 {
- "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for hs-08, written by scripts/extract-card-schemas.mjs from test/fixtures/protocol/hs-08.roots.json: 3 definitions named there and what they reference, and the methods map entries of the manifest methods owned by HS-08. Definitions are copied unchanged.",
+ "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for tools, written by scripts/extract-group-schemas.mjs from test/fixtures/protocol/tools.roots.json: 3 definitions named there and what they reference, and the methods map entries of the manifest methods owned by tools. Definitions are copied unchanged.",
  "$schema": "http://json-schema.org/draft-07/schema#",
- "$id": "https://openclaw.ai/protocol.schema.json#hs-08",
+ "$id": "https://openclaw.ai/protocol.schema.json#tools",
  "methods": {},
  "roots": [
   "ToolsInvokeError",

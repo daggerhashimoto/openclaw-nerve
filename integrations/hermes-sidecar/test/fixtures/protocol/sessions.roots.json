@@ -1,9 +1,9 @@
 {
- "card": "hs-01",
+ "group": "sessions",
  "what": "sessions lifecycle: sessions.create/delete/reset/patch/get/send, and the sessions.list row they change",
  "patterns": [
   "^Sessions(Create|Delete|Reset|Patch|Send|Get)(Params|Result)$",
   "^SessionRow$"
  ],
- "note": "Owned by HS-01: add a pattern here and regenerate only hs-01.schema.json (scripts/extract-card-schemas.mjs ... hs-01)."
+ "note": "Owned by sessions: add a pattern here and regenerate only sessions.schema.json (scripts/extract-group-schemas.mjs ... sessions)."
 }

@@ -38,7 +38,7 @@ const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
  */
 function nerveRequest(days: number, nowMs = Date.now()): { agentScope: string; startDate: string; endDate: string; mode: string; timeZone: string } {
   const params = { agentScope: 'all', startDate: dayOf(nowMs - (days - 1) * DAY * 1000), endDate: dayOf(nowMs), mode: 'specific', timeZone: 'UTC' };
-  expectValidPayload('hs-06', 'SessionsUsageParams', params);
+  expectValidPayload('usage', 'SessionsUsageParams', params);
   return params;
 }
 

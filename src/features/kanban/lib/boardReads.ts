@@ -67,12 +67,12 @@ export class BoardReads<T> {
     }
   }
 
-  // The board and its count can tick a few hundred milliseconds apart.
-  // Only skip background ticks. A click or a reconnect always checks again.
-  recentlyChecked(url: string) {
+  // Only skip automatic ticks with another listener for this exact query.
+  // A click or a reconnect always checks again.
+  recentlyChecked(url: string, withinMs = 1_500) {
     const entry = this.entries.get(url);
     return !!entry?.snapshot && entry.listeners.size > 1 && entry.checkedAt !== undefined
-      && performance.now() - entry.checkedAt < 1500;
+      && performance.now() - entry.checkedAt < withinMs;
   }
 
   async read(url: string, signal: AbortSignal): Promise<T[]> {

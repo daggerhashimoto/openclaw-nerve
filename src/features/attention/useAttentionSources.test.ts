@@ -152,10 +152,10 @@ describe('useAttentionSources', () => {
     expect(result.current.fleet.tasks).toEqual([TASK]);
   });
 
-  it('coalesces staggered board ticks while letting a manual refresh through', async () => {
+  it.each([450, 2_500, 4_200])('shares board ticks staggered by %i ms while letting a manual refresh through', async (offset) => {
     const fetchMock = installFetch();
     const fleet = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true, countsOnly: true, kanbanPollMs: 15_000 }));
-    await flush(450);
+    await flush(offset);
     renderHook(() => useKanban());
     renderHook(() => useProposals());
     await flush();

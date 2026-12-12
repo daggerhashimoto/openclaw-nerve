@@ -245,9 +245,16 @@ export function useAttentionSources(
       if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
       void fetchTasks(true, true);
       void fetchProposals(true, true);
+      // The slower count can tick anywhere between two visible board reads.
+      // Reuse a full board interval only while the count is healthy.
+      const sharedWindow = countsOnly ? KANBAN_POLL_MS : undefined;
       id = setInterval(() => {
-        if (!taskReads.recentlyChecked(tasksUrl)) void fetchTasks(true, false);
-        if (!proposalReads.recentlyChecked(PENDING_PROPOSALS)) void fetchProposals(true, false);
+        if (fetchStatusRef.current.tasks.state !== 'live' || !taskReads.recentlyChecked(tasksUrl, sharedWindow)) {
+          void fetchTasks(true, false);
+        }
+        if (fetchStatusRef.current.proposals.state !== 'live' || !proposalReads.recentlyChecked(PENDING_PROPOSALS, sharedWindow)) {
+          void fetchProposals(true, false);
+        }
       }, kanbanPollMs);
     };
 

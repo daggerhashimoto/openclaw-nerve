@@ -1,0 +1,71 @@
+{
+  "capture": "sessions-create",
+  "area": "sessions",
+  "captured_at": "2026-12-09T21:20:49.103542Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server.py:2572",
+  "note": "Create with explicit id and title.",
+  "request": {
+    "method": "POST",
+    "path": "/api/sessions",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "id": "hsr0-seed-main",
+      "title": "hsr0 seed: main conversation"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "624",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 23,
+    "body": {
+      "object": "hermes.session",
+      "session": {
+        "id": "hsr0-seed-main",
+        "source": "api_server",
+        "user_id": null,
+        "model": null,
+        "title": "hsr0 seed: main conversation",
+        "started_at": 1796851249.1175783,
+        "ended_at": null,
+        "end_reason": null,
+        "message_count": 0,
+        "tool_call_count": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 0,
+        "estimated_cost_usd": null,
+        "actual_cost_usd": null,
+        "api_call_count": 0,
+        "parent_session_id": null,
+        "pinned": false,
+        "archived": false,
+        "hidden": false,
+        "has_system_prompt": false,
+        "has_model_config": false,
+        "is_internal_child": false
+      }
+    }
+  }
+}

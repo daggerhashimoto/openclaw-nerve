@@ -28,6 +28,9 @@ jobs:
       
       - name: Build
         run: npm run build
+
+      - name: Typecheck Hermes sidecar
+        run: npm run typecheck:hermes-sidecar
       
       - name: Test
         run: npm test -- --run

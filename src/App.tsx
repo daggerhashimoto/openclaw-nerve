@@ -78,6 +78,7 @@ import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { withQuestionSummaries } from '@/features/questions/questionSummaryRows';
 import { pendingForSession, resolvedForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
 import type { ImageAttachment, OutgoingUploadPayload } from '@/features/chat/types';
+import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 // Lazy-loaded features (not needed in initial bundle)
 const SettingsDrawer = lazy(() => import('@/features/settings/SettingsDrawer').then(m => ({ default: m.SettingsDrawer })));
@@ -631,7 +632,7 @@ export default function App({ onLogout }: AppProps) {
     const params = new URLSearchParams({ agentId: workspaceAgentId });
     const controller = new AbortController();
 
-    void fetch(`/api/workspace/chatPathLinks?${params.toString()}`, { signal: controller.signal })
+    void fetchGatewayRoute(`/api/workspace/chatPathLinks?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(workspaceAgentId))
       .then(async (res) => {
         if (res.status === 404) {
           setChatPathLinkPrefixes(DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes);

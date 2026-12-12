@@ -22,6 +22,24 @@ import type { MemoryItem } from '../types.js';
 import { resolveAgentWorkspace, type AgentWorkspace } from '../lib/agent-workspace.js';
 import { isWorkspaceLocal } from '../lib/workspace-detect.js';
 import { gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
+import { gatewayUnsupportedAction, unsupportedRequirement } from '../lib/gateway-support.js';
+
+/**
+ * A failed write to MEMORY.md through the gateway. "Not available on this gateway" when it does
+ * not take the write; the gateway's own reason with 422 when it refused it (a content check, a size
+ * limit, a file changed since it was read); else the route's usual 500, as before.
+ */
+function remoteMemoryWriteFailure(c: Context, err: unknown, action: string, fallback: string) {
+  const missing = unsupportedRequirement(err);
+  if (missing) return gatewayUnsupportedAction(c, missing);
+  // A refusal the gateway answered (GatewayRpcResponseError), as opposed to a lost connection
+  if (err instanceof Error && err.name === 'GatewayRpcResponseError' && err.message) {
+    console.warn(`[memories] Gateway refused the ${action}:`, err.message);
+    return c.json({ ok: false, error: err.message }, 422);
+  }
+  console.error(`[memories] Gateway ${action} failed:`, (err as Error).message);
+  return c.json({ ok: false, error: fallback }, 500);
+}
 
 const app = new Hono();
 
@@ -551,8 +569,7 @@ app.post(
             await gatewayFilesSet(workspace.agentId, 'MEMORY.md', content);
           });
         } catch (err) {
-          console.error('[memories] Gateway MEMORY.md write failed:', (err as Error).message);
-          return c.json({ ok: false, error: 'Failed to store memory (remote workspace)' }, 500);
+          return remoteMemoryWriteFailure(c, err, 'MEMORY.md write', 'Failed to store memory (remote workspace)');
         }
       }
 
@@ -564,8 +581,10 @@ app.post(
           importance: body.importance ?? 0.7,
         });
       } catch (err) {
-        // Gateway store is best-effort; file write is what matters
-        console.warn('[memories] Gateway memory_store failed (non-fatal):', (err as Error).message);
+        // Gateway store is best-effort; file write is what matters. A gateway without the tool is not news.
+        if (!unsupportedRequirement(err)) {
+          console.warn('[memories] Gateway memory_store failed (non-fatal):', (err as Error).message);
+        }
       }
 
       // Broadcast memory change to all SSE clients
@@ -699,8 +718,7 @@ app.put(
             return { ok: true as const };
           });
         } catch (err) {
-          console.error('[memories] Gateway section update failed:', (err as Error).message);
-          return c.json({ ok: false, error: 'Failed to update memory section' }, 500);
+          return remoteMemoryWriteFailure(c, err, 'section update', 'Failed to update memory section');
         }
       }
 
@@ -788,8 +806,7 @@ app.delete(
             return { deleted: false };
           });
         } catch (err) {
-          console.error('[memories] Gateway DELETE failed:', (err as Error).message);
-          return c.json({ ok: false, error: 'Failed to delete memory' }, 500);
+          return remoteMemoryWriteFailure(c, err, 'delete', 'Failed to delete memory');
         }
       }
 

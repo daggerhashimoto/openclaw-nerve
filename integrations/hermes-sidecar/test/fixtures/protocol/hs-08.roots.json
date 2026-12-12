@@ -1,0 +1,8 @@
+{
+ "card": "hs-08",
+ "what": "tools facade: POST /tools/invoke",
+ "patterns": [
+  "^ToolsInvoke"
+ ],
+ "note": "Owned by HS-08: add a pattern here and regenerate only hs-08.schema.json (scripts/extract-card-schemas.mjs ... hs-08)."
+}

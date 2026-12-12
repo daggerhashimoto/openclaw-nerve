@@ -7,7 +7,9 @@
  */
 
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
-import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import { cronRunsUrl, type CronJob } from '@/features/workspace/hooks/useCrons';
+import { fetchGatewayRoute, gatewayRouteEpochNow, useGatewayRouteEpoch } from '@/lib/gatewayMethods';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { SourceStatus } from '../types';
 import type { CronRunEntry } from './buildDay';
@@ -52,14 +54,22 @@ export function normalizeCronRun(raw: Record<string, unknown>): CronRunEntry | n
   };
 }
 
-/** Unlike `useCrons().fetchRuns`, a failure or malformed payload throws, so the digest can say the job was not read. */
-export async function loadCronRuns(id: string, signal?: AbortSignal): Promise<CronRunEntry[]> {
-  const res = await fetch(`/api/crons/${encodeURIComponent(id)}/runs`, { signal });
+/** What `loadCronRuns` gives for a job whose run history the gateway does not offer: read, with nothing to show. */
+export const CRON_RUNS_UNAVAILABLE = 'unavailable';
+
+/**
+ * Unlike `useCrons().fetchRuns`, a failure or malformed payload throws, so the digest can say the job
+ * was not read. A gateway without run history answers `CRON_RUNS_UNAVAILABLE`, which is neither.
+ */
+export async function loadCronRuns(id: string, signal?: AbortSignal): Promise<CronRunEntry[] | typeof CRON_RUNS_UNAVAILABLE> {
+  const res = await fetchGatewayRoute(cronRunsUrl(id), { signal });
   const data = await res.json().catch(() => null) as {
     ok?: boolean;
     result?: { entries?: unknown; runs?: unknown } | unknown[];
     error?: string;
   } | null;
+  // No run history on this gateway: no runs to put in the day, which is not a failed read
+  if (isGatewayUnsupported(data)) return CRON_RUNS_UNAVAILABLE;
   if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   const result = data.result;
   const raw = Array.isArray(result)
@@ -76,7 +86,7 @@ export async function loadCronRuns(id: string, signal?: AbortSignal): Promise<Cr
 }
 
 /** Fetches one job's runs with an independent timeout linked to `parentSignal`. */
-async function loadCronRunsWithTimeout(id: string, parentSignal: AbortSignal): Promise<CronRunEntry[]> {
+async function loadCronRunsWithTimeout(id: string, parentSignal: AbortSignal): Promise<CronRunEntry[] | typeof CRON_RUNS_UNAVAILABLE> {
   const controller = new AbortController();
   const onParentAbort = () => controller.abort();
   if (parentSignal.aborted) {
@@ -121,6 +131,12 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
   const [answered, setAnswered] = useState<string | null>(null);
   const liveSignatureRef = useRef<string | null>(null);
   const completedJobSigRef = useRef<Map<string, string>>(new Map());
+  // Jobs read as "no run history on this gateway", by the connection that said so. That answer holds
+  // for one connection: on the next they are read again. Only a gateway that gave it reruns anything.
+  const unavailableOnRef = useRef<Map<string, number>>(new Map());
+  const [unavailableSeen, setUnavailableSeen] = useState(false);
+  const connection = useGatewayRouteEpoch();
+  const unavailableConnection = unavailableSeen ? connection : -1;
   const prevSignalRef = useRef(signal);
 
   const jobs = useMemo(
@@ -134,6 +150,12 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
     prevSignalRef.current = signal;
     if (forceAll) {
       completedJobSigRef.current.clear();
+      liveSignatureRef.current = null;
+    }
+    for (const [id, on] of unavailableOnRef.current) {
+      if (on === unavailableConnection) continue;
+      unavailableOnRef.current.delete(id);
+      completedJobSigRef.current.delete(id);
       liveSignatureRef.current = null;
     }
     if (!active || !signature) return;
@@ -175,6 +197,8 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
         const accepted: Record<string, CronRunEntry[]> = {};
         for (let i = 0; i < pending.length; i += CRON_RUNS_BATCH_SIZE) {
           const batch = pending.slice(i, i + CRON_RUNS_BATCH_SIZE);
+          // The connection these reads are made on: an answer belongs to it, not to one that began since
+          const batchConnection = gatewayRouteEpochNow();
           const results = await Promise.allSettled(
             batch.map(({ id }) => loadCronRunsWithTimeout(id, nextController.signal)),
           );
@@ -184,6 +208,15 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
             const { id, name, jobSig } = batch[offset];
             if (result.status === 'rejected') {
               failures.push(name);
+              return;
+            }
+            // The gateway keeps no run history: the job is read, with no runs to add, not a failure
+            if (result.value === CRON_RUNS_UNAVAILABLE) {
+              completedJobSigRef.current.set(id, jobSig);
+              // Recorded for the connection it was asked on; if that is no longer this one, the next
+              // render drops it and the job is read again here
+              unavailableOnRef.current.set(id, batchConnection);
+              setUnavailableSeen(true);
               return;
             }
             if (!result.value.some((entry) => entry.at >= dayStart)) {
@@ -267,7 +300,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
       document.removeEventListener('visibilitychange', onVisibility);
       unsubscribeOnline();
     };
-  }, [active, signature, dayStart, signal]);
+  }, [active, signature, dayStart, signal, unavailableConnection]);
 
   // Only the jobs still in today's list count.
   const todays = useMemo(() => {

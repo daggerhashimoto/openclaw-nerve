@@ -1,0 +1,18 @@
+{
+  "name": "nerve-hermes-sidecar",
+  "version": "0.1.0",
+  "description": "Opt-in sidecar that speaks OpenClaw gateway protocol v4 to Nerve and drives a Hermes Agent API server.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "ws": "^8.19.0"
+  }
+}

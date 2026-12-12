@@ -1,0 +1,134 @@
+{
+  "capture": "health-detailed",
+  "area": "health",
+  "captured_at": "2026-12-09T21:20:32.540146Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server.py:2273",
+  "note": null,
+  "request": {
+    "method": "GET",
+    "path": "/health/detailed",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "1686",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 6,
+    "body": {
+      "status": "ok",
+      "readiness": {
+        "status": "ok",
+        "checks": {
+          "state_db": {
+            "status": "ok"
+          },
+          "session_store": {
+            "status": "ok"
+          },
+          "config": {
+            "status": "ok"
+          },
+          "model": {
+            "status": "ok"
+          },
+          "disk": {
+            "status": "ok",
+            "used_percent": 69.4,
+            "free_bytes": 31435747328
+          },
+          "gateway": {
+            "status": "ok",
+            "state": "running",
+            "connected_platforms": 1,
+            "platforms": 1
+          },
+          "background_queues": {
+            "status": "ok",
+            "active_api_runs": 0,
+            "process_completions": 0,
+            "active_delegations": 0
+          }
+        }
+      },
+      "platform": "hermes-agent",
+      "version": "1.0.0",
+      "gateway_state": "running",
+      "platforms": {
+        "api_server": {
+          "state": "connected",
+          "error_code": null,
+          "error_message": null,
+          "updated_at": "2026-12-09T21:20:22.227237+00:00",
+          "writer_pid": 3279155,
+          "writer_start_time": 36811277,
+          "needs_attention": false,
+          "retrying_since": null,
+          "listener_base": "http://127.0.0.1:8742",
+          "metrics": {
+            "host": "127.0.0.1",
+            "port": 8742,
+            "active_runs": 0,
+            "stored_runs": 0,
+            "last_request_at": null,
+            "last_heartbeat": "2026-12-09T21:20:32.541957+00:00",
+            "metrics_today": {
+              "day": "2026-12-09",
+              "requests": 0,
+              "messages": 0,
+              "tokens": 0,
+              "latency_p95_ms": null
+            }
+          }
+        }
+      },
+      "api_server": {
+        "host": "127.0.0.1",
+        "port": 8742,
+        "active_runs": 0,
+        "stored_runs": 0,
+        "last_request_at": null,
+        "last_heartbeat": "2026-12-09T21:20:32.541957+00:00",
+        "metrics_today": {
+          "day": "2026-12-09",
+          "requests": 0,
+          "messages": 0,
+          "tokens": 0,
+          "latency_p95_ms": null
+        }
+      },
+      "metrics_today": {
+        "day": "2026-12-09",
+        "requests": 0,
+        "messages": 0,
+        "tokens": 0,
+        "latency_p95_ms": null
+      },
+      "last_heartbeat": "2026-12-09T21:20:32.541957+00:00",
+      "active_agents": 0,
+      "gateway_busy": false,
+      "gateway_drainable": true,
+      "exit_reason": null,
+      "updated_at": "2026-12-09T21:20:22.227158+00:00",
+      "pid": 3279155
+    }
+  }
+}

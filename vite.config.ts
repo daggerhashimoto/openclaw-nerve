@@ -31,8 +31,7 @@ export default defineConfig({
         order: 'post',
         handler(_html, { path, bundle }) {
           if (path !== '/index.html' || !bundle) return
-          // AuthGate already loads this chunk on every visit. Let the HTML
-          // parser discover it alongside React without executing it early.
+          // Download alongside React. AuthGate evaluates it only after sign-in.
           // A shared chunk can contain the app without a Rollup facade.
           const app = Object.values(bundle).find(file =>
             file.type === 'chunk' && !file.isEntry &&
@@ -145,12 +144,12 @@ export default defineConfig({
             return 'ui-vendor';
           }
 
-          // Utility libraries
+          // Only helpers used by the shell. Let DOMPurify stay with the
+          // sanitization code imported by the views that render rich text.
           if (
             normalized.includes('/node_modules/clsx/') ||
             normalized.includes('/node_modules/tailwind-merge/') ||
-            normalized.includes('/node_modules/class-variance-authority/') ||
-            normalized.includes('/node_modules/dompurify/')
+            normalized.includes('/node_modules/class-variance-authority/')
           ) {
             return 'utils';
           }

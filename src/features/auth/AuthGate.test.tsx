@@ -1,11 +1,8 @@
 import '@testing-library/jest-dom';
-import { lazy, StrictMode, useContext, useEffect, useRef, type ComponentType } from 'react';
+import { StrictMode, useContext, useEffect, useRef } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginPage } from './LoginPage';
-
-let MockApp: ComponentType = () => null;
-vi.mock('./AuthenticatedApp', () => ({ default: () => <MockApp /> }));
 
 describe('LoginPage focus restoration', () => {
   it('only offers token guidance for servers configured for token sign-in', () => {
@@ -55,14 +52,15 @@ describe('AuthGate startup', () => {
   });
 
   afterEach(async () => {
-    // The gate warms a lazy module even if we never leave the login page.
     await vi.dynamicImportSettled();
     globalThis.fetch = originalFetch;
-    MockApp = () => null;
+    vi.doUnmock('./AuthenticatedApp');
     vi.restoreAllMocks();
   });
 
   it('shows a retryable server-unreachable error screen instead of trapping on LoginPage', async () => {
+    const evaluateApp = vi.fn(() => ({ default: () => null }));
+    vi.doMock('./AuthenticatedApp', evaluateApp);
     let attempt = 0;
     globalThis.fetch = vi.fn().mockImplementation(async () => {
       attempt += 1;
@@ -85,6 +83,7 @@ describe('AuthGate startup', () => {
       expect(screen.getByLabelText('Password')).toBeInTheDocument();
     });
     expect(vi.mocked(globalThis.fetch).mock.calls.map(([url]) => url)).toEqual(['/api/auth/status', '/api/auth/status']);
+    expect(evaluateApp).not.toHaveBeenCalled();
   });
 
   it('starts settings after authentication and hands the one request to the lazy app', async () => {
@@ -96,7 +95,7 @@ describe('AuthGate startup', () => {
     globalThis.fetch = vi.fn().mockReturnValueOnce(status)
       .mockImplementation(async () => new Response(JSON.stringify({ wsUrl: 'ws://official' })));
     const { InitialConnectDefaults } = await import('./connectDefaults');
-    MockApp = lazy(async () => {
+    vi.doMock('./AuthenticatedApp', async () => {
       await chunk;
       function AppProbe() {
         const take = useContext(InitialConnectDefaults);
@@ -117,6 +116,7 @@ describe('AuthGate startup', () => {
     expect(requests()).toEqual(['/api/auth/status']);
     await act(async () => authenticate(new Response(JSON.stringify({ authEnabled: true, authenticated: true }))));
     expect(requests()).toEqual(['/api/auth/status', '/api/connect-defaults']);
+    expect(screen.getByLabelText('Loading')).toHaveAttribute('aria-busy', 'true');
     expect(consumed).not.toHaveBeenCalled();
     await act(async () => loadApp());
     await waitFor(() => expect(consumed).toHaveBeenCalledExactlyOnceWith({
@@ -127,5 +127,16 @@ describe('AuthGate startup', () => {
     render(gate);
     await waitFor(() => expect(consumed).toHaveBeenCalledTimes(2));
     expect(requests()).toEqual(['/api/auth/status', '/api/connect-defaults', '/api/connect-defaults']);
+  });
+
+  it('presents a reload action when the signed-in app fails to load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ authEnabled: false })));
+    vi.doMock('./AuthenticatedApp', () => { throw new Error('chunk unavailable'); });
+    const { ErrorBoundary } = await import('@/components/ErrorBoundary');
+    const { AuthGate } = await import('./AuthGate');
+    render(<ErrorBoundary><AuthGate /></ErrorBoundary>);
+    expect(await screen.findByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Loading')).not.toBeInTheDocument();
   });
 });

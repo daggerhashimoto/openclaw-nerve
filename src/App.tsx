@@ -1859,11 +1859,11 @@ export default function App({ onLogout }: AppProps) {
          * in-progress voice recording / STT transcription survives tab switches.
          * See: https://github.com/.../issues/64
          */}
-        {/* While another view is open, the board is read in the background so the top bar keeps the Desk's counts */}
-        {viewMode !== 'attention' && (
+        {/* Wait to import the background reader, too. Its dependencies compete with the opening chat. */}
+        {viewMode !== 'attention' && !openingChat && (
           <SilentBoundary name="BoardFleetReader">
             <Suspense fallback={null}>
-              <BoardFleetReader active={!openingChat} kanbanEnabled={kanbanVisible} onCronCount={setBackgroundCronCount} />
+              <BoardFleetReader active kanbanEnabled={kanbanVisible} onCronCount={setBackgroundCronCount} />
             </Suspense>
           </SilentBoundary>
         )}

@@ -15,6 +15,7 @@ const originalFetch = global.fetch;
 
 const onlineStatus = vi.hoisted(() => ({ value: true }));
 const warmSounds = vi.hoisted(() => vi.fn());
+const renderBackgroundReader = vi.hoisted(() => vi.fn());
 vi.mock('@/features/voice/audio-feedback', () => ({ warmSounds }));
 const connection = vi.hoisted(() => ({
   state: 'connected' as 'disconnected' | 'connecting' | 'connected' | 'reconnecting',
@@ -383,7 +384,10 @@ vi.mock('@/components/TopBar', () => ({
 }));
 
 vi.mock('@/features/attention/BoardFleetReader', () => ({
-  BoardFleetReader: ({ active }: { active: boolean }) => active ? <div data-testid="background-counts" /> : null,
+  BoardFleetReader: ({ active }: { active: boolean }) => {
+    renderBackgroundReader();
+    return active ? <div data-testid="background-counts" /> : null;
+  },
 }));
 
 vi.mock('@/features/attention/AttentionView', () => ({
@@ -2027,6 +2031,7 @@ describe('App Desk landing', () => {
     sessionContext.sessionsReady = false;
     chatOverrides.historyLoaded = false;
     warmSounds.mockClear();
+    renderBackgroundReader.mockClear();
     onTestFinished(() => {
       sessionContext.sessionsReady = true;
       delete chatOverrides.historyLoaded;
@@ -2036,6 +2041,7 @@ describe('App Desk landing', () => {
     const view = render(<App />);
     await act(async () => { await vi.dynamicImportSettled(); });
     expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
+    expect(renderBackgroundReader).not.toHaveBeenCalled();
     expect(warmSounds).not.toHaveBeenCalled();
     if (reason === 'Desk') {
       fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));

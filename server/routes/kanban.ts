@@ -1038,12 +1038,14 @@ function parseArray(value: string | string[] | undefined): string[] {
 function boardValidator(c: Context, url: URL) {
   const key = createHash('sha256').update(url.pathname + url.search).digest('hex');
   const prefix = `"${key}.`;
-  const tag = c.req.header('If-None-Match');
+  // Compression can change the response bytes while keeping the same board
+  // revision. Accept the weak tag Hono returns for gzip and older strong tags.
+  const tag = c.req.header('If-None-Match')?.replace(/^W\//, '');
   return {
     knownRevision: tag?.startsWith(prefix) && tag.endsWith('"') ? tag.slice(prefix.length, -1) : undefined,
     stamp(revision: string) {
       c.header('Cache-Control', 'private, no-store');
-      c.header('ETag', `${prefix}${revision}"`);
+      c.header('ETag', `W/${prefix}${revision}"`);
       c.header('X-Kanban-Revision', revision);
     },
   };

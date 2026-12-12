@@ -1,6 +1,7 @@
 /** Tests for kanban API routes: CRUD, validation, CAS conflicts, reorder, config, workflow. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -237,6 +238,30 @@ describe('GET /api/kanban/tasks', () => {
     expect((await app.request('/api/kanban/proposals?status=pending', proposalTag)).status).toBe(200);
     const afterWrite = await app.request(url, { headers: { 'If-None-Match': external.headers.get('ETag')! } });
     expect(await afterWrite.json()).toMatchObject({ total: 2 });
+  });
+
+  it('reuses compressed board and proposal responses, scoped to the original query', async () => {
+    const app = new Hono();
+    app.use('*', compress());
+    app.route('/', await buildApp());
+    await createTask(app, { title: 'Verify compressed polling', description: 'x'.repeat(1200) });
+    for (const url of ['/api/kanban/tasks?limit=200&view=board', '/api/kanban/proposals?status=pending']) {
+      const headers = { 'Accept-Encoding': 'gzip' };
+      const first = await app.request(url, { headers });
+      const tag = first.headers.get('ETag')!;
+      expect(first.status).toBe(200);
+      expect(first.headers.get('Content-Encoding')).toBe('gzip');
+      expect(tag).toMatch(/^W\//);
+      await first.arrayBuffer();
+      const conditional = { headers: { ...headers, 'If-None-Match': tag } };
+      const unchanged = await app.request(url, conditional);
+      expect(unchanged.status).toBe(304);
+      expect(await unchanged.text()).toBe('');
+      expect(unchanged.headers.get('ETag')).toBe(tag);
+      const strong = await app.request(url, { headers: { 'If-None-Match': tag.slice(2) } });
+      expect(strong.status).toBe(304);
+      expect((await app.request(url + '&offset=1', conditional)).status).toBe(200);
+    }
   });
 
   it('returns empty list', async () => {

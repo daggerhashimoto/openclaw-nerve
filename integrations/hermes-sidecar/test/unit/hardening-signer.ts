@@ -1,5 +1,5 @@
 /**
- * HS-10 test helper: device blocks signed the way Nerve's server signs them.
+ * Security test helper: device blocks signed the way Nerve's server signs them.
  *
  * The keys are made here (Nerve's getDeviceIdentity would write one under the user's home), and the
  * payload and signature come from Nerve's own server/lib/device-identity.ts, so a test that passes

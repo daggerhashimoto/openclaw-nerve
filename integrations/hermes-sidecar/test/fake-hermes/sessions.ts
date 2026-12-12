@@ -7,11 +7,11 @@
  * lineage, is 400 `invalid_pagination`. Reads resolve a rotated id to the live tip and answer with
  * the tip's id.
  *
- * Session changes (HS-01), shaped as the captures in test/fixtures/hs-01-sessions-*.json:
+ * Session changes, shaped as the captures in test/fixtures/sessions-*.json:
  * - POST /api/sessions (api_server.py:2572) and PATCH /api/sessions/{id} (:2633) take a title
  *   only as Hermes keeps one: cleaned (whitespace runs collapsed, ends stripped), at most 100
  *   characters, and held by one session; otherwise 400 `invalid_title`
- *   (persistence/conversation/sessions.py:134, :260-276; hs-01-sessions-patch-error-title-conflict.json).
+ *   (persistence/conversation/sessions.py:134, :260-276; sessions-patch-error-title-conflict.json).
  * - PATCH sets only `title`, `end_reason`, `pinned`, `archived`, `hidden`, `unread`: another field
  *   is 400 `unsupported_session_field`, a flag that is not a boolean 400 `invalid_session_field`,
  *   `title: null` clears the title, and a pin clears `hidden` (api_server.py:2643-2672).
@@ -119,7 +119,7 @@ const DERIVED_TITLE_MAX = 48;
 /**
  * Hermes' instant title for a prompt (agent/title_generator.py:368 `derive_title`): its first
  * non-empty line, whitespace collapsed, cut to 48 characters at a word boundary with "…"
- * (test/fixtures/hs-01-compression-inplace-before-get.json: "Turn 1. Here is a log excerpt for
+ * (test/fixtures/sessions-compression-inplace-before-get.json: "Turn 1. Here is a log excerpt for
  * reference; do…"). Hermes may replace it later with a title a model writes; the fake does not.
  */
 export function deriveTitle(prompt: string): string | null {
@@ -141,7 +141,7 @@ export function deriveTitle(prompt: string): string | null {
  * one is cleared only a later prompt names the session again (persistence/sqlite/conversation/
  * _store/titles.py:105-106: an automatic title never outranks one a user set). A compaction is not
  * a turn: the copies it writes of earlier prompts (new ids, the same words, test/fixtures/
- * hs-01-compression-inplace-after-messages-old-id.json) do not name it. Compact with
+ * sessions-compression-inplace-after-messages-old-id.json) do not name it. Compact with
  * `compactTracked` while this is on, so the fake knows which rows are copies; a new turn that
  * repeats an earlier prompt's words still names it.
  */
@@ -230,7 +230,7 @@ export function register(fake: FakeHermes): void {
     sendJson(res, 200, { object: 'hermes.session', session: sessionJson(titled(session), store.rowsOf(session.id)) });
   });
 
-  // PATCH /api/sessions/{id} (api_server.py:2633; hs-01-sessions-patch-*.json)
+  // PATCH /api/sessions/{id} (api_server.py:2633; sessions-patch-*.json)
   fake.route('PATCH', '/api/sessions/:id', (req, res) => {
     const session = store.sessions.get(req.params.id);
     if (!session) {
@@ -279,7 +279,7 @@ export function register(fake: FakeHermes): void {
     sendJson(res, 200, { object: 'hermes.session', session: sessionJson(session, store.rowsOf(session.id)) });
   });
 
-  // DELETE /api/sessions/{id} (api_server.py:2677; hs-01-sessions-delete.json, hs-01-sessions-delete-error-unknown.json)
+  // DELETE /api/sessions/{id} (api_server.py:2677; sessions-delete.json, sessions-delete-error-unknown.json)
   fake.route('DELETE', '/api/sessions/:id', (req, res) => {
     const session = store.sessions.get(req.params.id);
     if (!session) {

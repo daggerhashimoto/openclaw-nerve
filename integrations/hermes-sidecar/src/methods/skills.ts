@@ -1,5 +1,5 @@
 /**
- * Skills (HS-14): `skills.status`, Hermes' skills in the shape of OpenClaw's skill status.
+ * Skills: `skills.status`, Hermes' skills in the shape of OpenClaw's skill status.
  *
  * Read-only, in one of two modes, chosen once at startup:
  *

@@ -12,13 +12,13 @@
  *   `session_active_turn` while a turn runs, :2697; the id stays fenced afterwards, see
  *   test/fixtures/runs-start-error-deleted-session.json; the whole compression lineage goes with
  *   it, api_server_store.py:56-65). Here
- *   because HS-01 (sessions.delete) and HS-02 (`agent` on a throwaway session) both need it.
- * - patch: PATCH /api/sessions/{id} (:2633; HS-01). Only `title`, `end_reason`, `pinned`,
+ *   because `sessions.delete` and `agent` (on a throwaway session) both need it.
+ * - patch: PATCH /api/sessions/{id} (:2633). Only `title`, `end_reason`, `pinned`,
  *   `archived`, `hidden` and `unread` can be set (:2643); anything else is 400
- *   `unsupported_session_field` (test/fixtures/hs-01-sessions-patch-error-unsupported-field.json).
+ *   `unsupported_session_field` (test/fixtures/sessions-patch-error-unsupported-field.json).
  *   A title is cleaned and held by one session only: a title in use, or one longer than 100
  *   characters, is 400 `invalid_title` (persistence/conversation/sessions.py:134, :260-276;
- *   hs-01-sessions-patch-error-title-conflict.json). `title: null` clears it.
+ *   sessions-patch-error-title-conflict.json). `title: null` clears it.
  *
  * Not here: fork (`POST /api/sessions/{id}/fork`, :2728) and the model lock (`POST
  * /api/sessions/{id}/model`, :3210). Nerve never forks, and the sidecar does not lock a model in

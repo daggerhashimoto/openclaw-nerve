@@ -1,5 +1,5 @@
 /**
- * HS-10: operator scopes (src/protocol/scopes.ts), against OpenClaw 2026.12.2's rules.
+ * Operator scopes (src/protocol/scopes.ts), against OpenClaw 2026.12.2's rules.
  */
 import { describe, expect, it } from 'vitest';
 import { grantedScopes, KNOWN_SCOPES, requiredScope, scopeAllows, signedScopesOf } from '../../src/protocol/scopes.js';

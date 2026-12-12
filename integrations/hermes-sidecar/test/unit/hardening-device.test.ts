@@ -1,5 +1,5 @@
 /**
- * HS-10: device block verification (src/protocol/device.ts) against blocks Nerve's own signing code
+ * Device block verification (src/protocol/device.ts) against blocks Nerve's own signing code
  * makes (server/lib/device-identity.ts).
  */
 import { createPublicKey } from 'node:crypto';

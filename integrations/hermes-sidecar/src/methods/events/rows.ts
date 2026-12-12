@@ -1,5 +1,5 @@
 /**
- * Which rows of a session's head page are new since a cursor (HS-07).
+ * Which rows of a session's head page are new since a cursor.
  *
  * Hermes has no "rows since" query over HTTP (no push and no since-cursor; only per-run streams).
  * The sidecar reads the newest rows of a watched session instead (`order=latest`, oldest first,

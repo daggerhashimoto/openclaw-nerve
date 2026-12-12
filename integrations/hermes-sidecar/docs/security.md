@@ -1,8 +1,6 @@
 # Security hardening
 
-Written by the security hardening group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
-
-The sidecar holds a Hermes API key, and that key can run shell commands as the user Hermes runs as, read and change every session, and schedule jobs. Hermes has one key for everything: no scopes, no device pairing. This card makes the sidecar's own door as strong as it honestly can be, and says what it does not protect.
+The sidecar holds a Hermes API key, and that key can run shell commands as the user Hermes runs as, read and change every session, and schedule jobs. Hermes has one key for everything: no scopes, no device pairing. This guide explains what the sidecar protects and where that protection stops.
 
 ## What it adds
 
@@ -164,7 +162,7 @@ The sidecar cannot narrow this: Hermes has one key with no scopes.
 The sidecar shows Hermes' approval prompts in Nerve's Attention queue ([approvals](approvals.md)), but only the prompts Hermes sends. A prompt nobody answers fails closed once `approvals.timeout` has passed (300 s by default, `hermes_cli/config_defaults.py:1606-1607`, `:1621`); the turn goes on without that command. Hermes decides which commands need a prompt:
 
 - **Only flagged commands ask.** Hermes asks about a terminal command only when its dangerous-command detector flags it (`approval/gate.py:836-838`); other commands run at once in every mode. Other tools (web, browser, memory, skills, cron jobs, delegation) never ask; file writes ask only for paths Hermes guards (`tools/file_tools_write_guards.py`). Nerve's Attention queue is a gate on flagged commands, not on everything the agent does.
-- **`approvals.mode` is `smart` by default** (`hermes_cli/config_defaults.py:1601-1620`): an auxiliary model approves flagged commands it judges low-risk, with no prompt. In a capture an `rm -r` of a directory was approved that way and no `approval.request` reached the API (`test/fixtures/hs-10-approvals-smartmode-autoapproved.sse`). Anyone who expects Nerve to gate flagged commands should set `approvals.mode: manual`.
+- **`approvals.mode` is `smart` by default** (`hermes_cli/config_defaults.py:1601-1620`): an auxiliary model approves flagged commands it judges low-risk, with no prompt. In a capture an `rm -r` of a directory was approved that way and no `approval.request` reached the API (`test/fixtures/security-approvals-smartmode-autoapproved.sse`). Anyone who expects Nerve to gate flagged commands should set `approvals.mode: manual`.
 - **"Always" is durable.** Hermes' `always` choice adds the command pattern to `command_allowlist` in Hermes' `config.yaml` (`approval/gate.py:492`), for every session from then on. The sidecar maps Nerve's "Allow always" to Hermes' session-wide grant by default; see [approvals](approvals.md) for the setting that changes that.
 - **Unattended turns.** Hermes denies dangerous commands in jobs and other unattended turns by default (`approvals.cron_mode` and `approvals.unattended_mode: deny`, `hermes_cli/config_defaults.py:1623`, `:1625`). Keep them so.
 - **The terminal backend is `local` by default** (`terminal.backend`, `hermes_cli/config_defaults.py:286`): commands run on the host as the Hermes user. A container backend (`docker`, with `docker_network: false` where the work allows, and without `docker_mount_cwd_to_workspace`, `:357-358`) contains what an approved or auto-approved command can reach. The trade-off: with `docker` and no host paths mounted, or `modal`, `daytona` or `vercel_sandbox`, Hermes skips the dangerous-command prompts altogether (`approval/gate.py:1350-1356`), so Nerve shows no approvals; `approvals.deny` still applies.

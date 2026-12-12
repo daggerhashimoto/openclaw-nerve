@@ -1,5 +1,5 @@
 /**
- * The pure part of `skills.status` (HS-14): Hermes' skills config block, SKILL.md front matter,
+ * The pure part of `skills.status`: Hermes' skills config block, SKILL.md front matter,
  * the provenance files, the GET /v1/skills body, and how they make one report.
  */
 import { readFileSync } from 'node:fs';

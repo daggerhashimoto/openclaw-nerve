@@ -1,6 +1,6 @@
 /**
  * Fake Hermes clarify answers: `POST /v1/runs/{id}/clarify` (gateway/platforms/api_server_runs.py
- * :1462, api_server_authority_runs.py:114 `respond_run`). HS-05 owns this area file.
+ * :1462, api_server_authority_runs.py:114 `respond_run`).
  *
  * A scripted run asks with a tool step `{ tool: 'clarify', control: { kind: 'clarify', fields:
  * { question, choices, multi_select } } }` (store.ts ControlSpec): it emits `clarify.request` and

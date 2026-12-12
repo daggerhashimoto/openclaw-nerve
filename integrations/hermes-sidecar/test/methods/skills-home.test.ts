@@ -1,5 +1,5 @@
 /**
- * Reading a Hermes home for `skills.status` (HS-14): what is read, what is refused, the caps.
+ * Reading a Hermes home for `skills.status`: what is read, what is refused, the caps.
  * Each test works on a copy of test/fixtures/hs-14-hermes-home in a temporary directory.
  */
 import { promises as fsp } from 'node:fs';

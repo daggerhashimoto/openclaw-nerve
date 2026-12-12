@@ -1,6 +1,6 @@
 /**
  * models.list against the fake Hermes, whose model options are the capture
- * test/fixtures/hs-02-models-options.json (Hermes v1.0.0): OpenCode Go with credentials and 63
+ * test/fixtures/models-models-options.json (Hermes v1.0.0): OpenCode Go with credentials and 63
  * models, every other provider without, default opencode-go / deepseek-v4.1-flash.
  */
 import { afterEach, describe, expect, it } from 'vitest';

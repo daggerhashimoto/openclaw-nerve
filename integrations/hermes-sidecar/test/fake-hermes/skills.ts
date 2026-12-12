@@ -3,11 +3,11 @@
  *
  * - `GET /v1/toolsets` (gateway/platforms/api_server.py:2395), answered with the capture in
  *   test/fixtures/toolsets.json. The list lives in `fake.area('toolsets', ...)`, so a test turns
- *   clarify on by adding a toolset there (HS-05) without editing this file.
+ *   clarify on by adding a toolset there without editing this file.
  * - `GET /v1/skills` (gateway/platforms/api_server.py:2383-2392), answered with the capture in
  *   test/fixtures/hs-14-skills.json (`{object: "list", data: [{name, description, category}]}`,
  *   sorted by category then name). The list lives in `fake.area('skills', ...)`: a test sets what
- *   Hermes offers there (HS-14).
+ *   Hermes offers there.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';

@@ -1,6 +1,6 @@
 # `@openclaw/gateway-protocol` 2026.12.6 against the sidecar
 
-Written by the conformance group (see [conformance.md](conformance.md), "OpenClaw publishes a new `@openclaw/gateway-protocol`"). The sidecar's vendored schema files come from 2026.12.2. This is what 2026.12.6 changes for the sidecar and for Nerve, and what to do about it.
+The sidecar vendors schemas from 2026.12.2. This note compares 2026.12.6 with that baseline. See [conformance](conformance.md) for how to check a new release.
 
 Method: `hs09-protocol-release.ts 2026.12.6`, which compares the release's `protocol.schema.json` with every vendored file (the core subset and each card's schema file), and a definition-by-definition diff of the two releases. Nerve's calls were checked on `master` at `35e6202` (2026-12-10).
 
@@ -22,7 +22,7 @@ None of them appears anywhere in Nerve's `src/` or `server/` at `35e6202` (no ca
 
 ## The seventeen changed definitions
 
-Sixteen are in the vendored files on this branch. The seventeenth, `SessionRow`, is in the sessions group's schema file on its own branch. Each change only adds an optional field, adds a value to a union, or lets a field be `null`. Nothing becomes required, and nothing is renamed or removed.
+Each change only adds an optional field, adds a value to a union, or lets a field be `null`. Nothing becomes required, and nothing is renamed or removed.
 
 | Definition | Change | Vendored in | The sidecar sends or reads it | Effect |
 |---|---|---|---|---|
@@ -33,7 +33,7 @@ Sixteen are in the vendored files on this branch. The seventeenth, `SessionRow`,
 | `CronJob`, `CronAddJobResult`, `CronAddResult` | `payloadSource` widened from one object to a union that adds `{kind: 'scriptCopy', runAsProfileId?}`. `state.autoDisabled.reason` gains `account-unavailable`. Optional `state.oneShotEnded`. | crons | Sends them (`cron.list`, `cron.add`, `cron.update`) | None. The sidecar's jobs carry no `payloadSource` and no `autoDisabled`, so they validate under both releases. |
 | `CronAddParams` | Optional `activationPending`. | crons | Reads it (`cron.add`) | None today: Nerve does not send it. If it does, the crons group refuses it as an unknown field (`methods/cronJobs.ts` `checkKeys`). |
 | `QuestionRecord`, `QuestionGetResult`, `QuestionListResult`, `QuestionRequestParams` | Optional `message` (up to 65,536 characters). | questions | Sends the records (`question.list`, `question.requested`) | None. Nerve's question code does not read `message`. |
-| `SessionRow` | Optional `invitedAccess` and `invitedPermission`. | sessions (its branch) | Sends it (`sessions.list`) | None. The sidecar's rows carry neither field. |
+| `SessionRow` | Optional `invitedAccess` and `invitedPermission`. | sessions | Sends it (`sessions.list`) | None. The sidecar's rows carry neither field. |
 | `SessionsCreateParams`, `SessionsSendParams` | Optional `mentions[].access`. Optional `widgetPrompt` on create. | sessions | Reads them | None today: Nerve does not send them. If it does, the sessions group refuses them as unsupported (`refuseUnsupported`). |
 | `SessionsDeleteParams` | `expectedSessionId` may be `null`. | sessions | Reads it | None. The sessions group already treats `null` as absent (`optionalString`). |
 | `SessionsPatchParams` | `expectedLifecycleRevision` may be `null`. Optional `archiveUndoToken`, `requestArchiveUndo`, `expectedArchivedAt`. | sessions | Reads it | None today: Nerve sends none of the new fields. A `null` revision is already skipped. If Nerve sends the archive-undo fields, the sessions group refuses them as unsupported. |
@@ -49,17 +49,13 @@ No Nerve version breaks against a sidecar built on either release. Nerve speaks 
 - The release check then passes, and `vendoredReleases` confirms that every file names 2026.12.6.
 - To keep the floor tested, run `hs09-protocol-release.ts 2026.12.2 --test` before each release. It still reports the differences, which are now in the other direction.
 
-Which code vendors which schema:
-- **Nerve master** (`35e6202`, and `6f97c7f` where this work started) vendors none and has no dependency on `@openclaw/gateway-protocol`.
-- **The sidecar** vendors 2026.12.2: the core subset since the foundation's `37e5573`, each card's file on its own branch, and the method names on this branch.
+## Regenerating the 2026.12.2 subsets for 2026.12.6
 
-## Required changes, by card
+The changes below only require regenerating vendored files together, not changing the protocol implementation.
 
-All of them only regenerate vendored files; no code change is needed for 2026.12.6. They are made together, in the one coordinated schema change scheduled for wave 2 (integration), not card by card.
-
-| Card | Change |
+| Group | Change |
 |---|---|
-| Foundation | Regenerate `test/fixtures/protocol-subset.schema.json` (`ChatSendParams`, `ChatHistoryParams`, `HelloOk`). |
+| Core | Regenerate `test/fixtures/protocol-subset.schema.json` (`ChatSendParams`, `ChatHistoryParams`, `HelloOk`). |
 | Sessions | Regenerate `hs-01.schema.json` (`SessionRow`, `SessionsCreateParams`, `SessionsSendParams`, `SessionsDeleteParams`, `SessionsPatchParams`). |
 | Roster, models, status | Regenerate `hs-02.schema.json` (`AgentParams`). |
 | Crons | Regenerate `hs-03.schema.json` (`CronJob`, `CronAddJobResult`, `CronAddResult`, `CronAddParams`). |

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3999/"}
 /**
- * Conformance (HS-01): Nerve's own code drives the session lifecycle against the sidecar and a
+ * Conformance: Nerve's own code drives the session lifecycle against the sidecar and a
  * fake Hermes.
  *
  * - Browser: Nerve's real `useWebSocket` through Nerve's real `/ws` proxy (as in
@@ -15,7 +15,7 @@
  *   checks server/routes/kanban.ts makes on the child's row and history.
  * - Compaction and rotation from the fake's scripts: what Nerve holds is replaced, never duplicated.
  *
- * Every HS-01 call the browser makes has its params, its result and the rows it carries checked
+ * Every session call the browser makes has its params, its result and the rows it carries checked
  * against the published schema as it happens; the teardown then checks every frame of the run (the
  * server's calls too) against the schema, whichever tests ran.
  */

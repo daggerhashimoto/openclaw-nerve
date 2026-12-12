@@ -1,5 +1,5 @@
 /**
- * Fake Hermes usage (HS-06).
+ * Fake Hermes usage.
  *
  * Hermes v1.0.0 has no usage route: usage is the token and cost columns of session rows
  * (gateway/platforms/api_server.py:2438 `_session_response`). So this area adds no route; it puts

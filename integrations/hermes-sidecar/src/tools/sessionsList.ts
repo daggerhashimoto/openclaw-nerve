@@ -29,7 +29,7 @@ const KINDS = ['main', 'group', 'cron', 'hook', 'node', 'other'] as const;
  * OpenClaw's list kind for a row: the agent's main conversation is `main`, a Hermes cron run's
  * session is `cron`, the rest are `other`. A cron run is an ordinary session with `source: "cron"`
  * (hermes_cli/web_routers/cron.py:528), which `sessions.list` keeps in the row's `channel`. The
- * crons group (HS-03) also gives these sessions keys of their own, `agent:<agent>:cron:…`, as
+ * cron group also gives these sessions keys of their own, `agent:<agent>:cron:…`, as
  * OpenClaw names its cron sessions: such a key is a cron run whatever the row says of its source.
  * Cron runs are listed, as OpenClaw's tool lists its cron sessions.
  */

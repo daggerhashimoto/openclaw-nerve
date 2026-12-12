@@ -169,7 +169,7 @@ export class RunTranslator {
         return { frames: [], terminal: null };
       default:
         // reasoning.available, approval.*, run.steered, subagent.*, run.queued:
-        // nothing on Nerve's chat stream (approvals are HS-04's, through RunManager listeners)
+        // nothing on Nerve's chat stream (the approvals group listens through RunManager)
         return { frames: [], terminal: null };
     }
   }

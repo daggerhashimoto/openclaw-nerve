@@ -8,7 +8,7 @@
  *   so two run queues never drive one Hermes session.
  * - Only the main conversation gets a Hermes session made for it (on its first send, or after
  *   Hermes deleted the one it had). A send to any other key with no Hermes session is NOT_FOUND:
- *   a deleted conversation stays deleted. A card that creates conversations (HS-01) maps the new
+ *   a deleted conversation stays deleted. A group that creates conversations maps the new
  *   key itself before sending to it. Creation is serialized per key.
  * - Listing Hermes sessions is cached briefly: Nerve asks for the session list often.
  *
@@ -58,7 +58,7 @@ export const LISTED_SESSIONS = 200;
 export const LIST_BACKFILL = 50;
 
 /**
- * A naming rule for Hermes sessions that are not plain conversations (HS-03's cron runs under
+ * A naming rule for Hermes sessions that are not plain conversations (cron runs under
  * `agent:<id>:cron:<job>:run:<session>`, say). A group adds it from its `attach`. A session already
  * mapped keeps its key; an unmapped one gets the first rule's key, else the default `direct:` key.
  */
@@ -165,7 +165,7 @@ export class SessionDirectory {
    * session another key maps.
    *
    * A key mapped while Hermes was being asked (by a read or a send that got there first, or by a
-   * card) keeps that mapping: the late answer neither overwrites it nor reports it deleted.
+   * group) keeps that mapping: the late answer neither overwrites it nor reports it deleted.
    */
   async resolve(key: string): Promise<SessionMapEntry | null> {
     const entry = this.deps.state.session(key);
@@ -240,7 +240,7 @@ export class SessionDirectory {
       }
       const { session: created, done } = await this.makeSession();
       try {
-        // Mapped to a session while this one was made (a card reset the conversation, say): send
+        // Mapped to a session while this one was made (a group reset the conversation, say): send
         // there, and remove the empty session made here so it does not show up as a conversation
         const since = this.deps.state.session(key);
         if (since?.sessionId) {

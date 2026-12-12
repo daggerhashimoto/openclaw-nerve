@@ -1,7 +1,6 @@
 /**
  * Fake Hermes approval answers: `POST /v1/runs/{id}/approval` (gateway/platforms/api_server_runs.py
- * :1396, under the session authority api_server_authority_runs.py:114 `respond_run`). HS-04 owns
- * this area file.
+ * :1396, under the session authority api_server_authority_runs.py:114 `respond_run`).
  *
  * A scripted run raises an approval with a tool step's `control: { kind: 'approval', fields }`
  * (store.ts ControlSpec): it emits `approval.request`, lists the prompt in `pending_controls`, sets

@@ -1,5 +1,5 @@
 /**
- * HS-07's polling, on fake timers against a stub Hermes: nothing is asked of Hermes while no
+ * Session polling, on fake timers against a stub Hermes: nothing is asked of Hermes while no
  * connection is subscribed, intervals back off and come back, subscriptions are per connection, capped and
  * dropped with it, and runs of the sidecar's are followed by their events.
  */

@@ -1,5 +1,5 @@
 /**
- * Usage (HS-06) against a fake Hermes: `sessions.usage`, `sessions.usage.logs`, `usage.status`.
+ * Usage against a fake Hermes: `sessions.usage`, `sessions.usage.logs`, `usage.status`.
  *
  * Session rows are seeded from captures of Hermes v1.0.0 (test/fixtures/hs-06-*.json) through the
  * fake's usage area, with their start and last activity moved to times the test needs.

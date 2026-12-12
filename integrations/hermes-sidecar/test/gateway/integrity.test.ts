@@ -1,6 +1,5 @@
 /**
- * Send, binding and mapping integrity under races, restarts and Hermes-side deletions
- * (PR #582 review, round 1).
+ * Send, binding and mapping integrity under races, restarts and Hermes-side deletions.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -1039,7 +1038,7 @@ describe('a history read that answers after main moved to a new session', () => 
     });
     await mainOnA(c);
     const state = h.sidecar.ctx.state;
-    // As a card that resets main would: map it to another Hermes session
+    // As a group that resets main would: map it to another Hermes session
     const moveMainTo = (id: string) => state.putSession({ ...state.session(MAIN)!, sessionId: id, lineageRootId: id });
     const first = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
     const late = c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as Promise<History>;
@@ -1090,7 +1089,7 @@ describe('a key mapped while the directory waited on Hermes', () => {
     held.release();
     expect(await lookup).toMatchObject({ sessionId: 'plain_1', lastBoundRowId: 7, createdBySidecar: true });
     expect(state.session(found)).toMatchObject({ lastBoundRowId: 7, createdBySidecar: true });
-    // Hermes answered "no such session" before a card made it and mapped the key: not a deleted conversation
+    // Hermes answered "no such session" before a group made it and mapped the key: not a deleted conversation
     const made = 'agent:hermes:direct:made_1';
     held = h.fake.holdNext('GET', '/api/sessions/:id', { mode: 'after' });
     lookup = directory.resolve(made);
@@ -1145,7 +1144,7 @@ describe('a key mapped while the directory waited on Hermes', () => {
     const held = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
     const send = c.request('chat.send', { sessionKey: MAIN, message: 'hello', idempotencyKey: 'made-race' });
     await held.reached;
-    // A card resets main meanwhile: it maps main to a session of its own
+    // A group resets main meanwhile: it maps main to a session of its own
     state.putSession(mapping(MAIN, 'reset_1'));
     held.release();
     expect(await send).toEqual({ runId: 'made-race', status: 'started' });

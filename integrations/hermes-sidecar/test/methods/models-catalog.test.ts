@@ -62,7 +62,7 @@ describe('buildCatalog', () => {
     expect(catalog.models[0]).toEqual({ ref: 'opencode-go/hy3', provider: 'opencode-go', model: 'hy3', providerName: 'OpenCode Go', isDefault: false });
   });
 
-  it('keeps only ids that make a reference HS-01 can split back, once each', () => {
+  it('keeps only ids that make a reference the sessions group can split back, once each', () => {
     const catalog = buildCatalog(options([
       { slug: 'openrouter', name: 'OpenRouter', isCurrent: false, authenticated: true, models: ['anthropic/claude-x', 'has space', 'trailing/', 'anthropic/claude-x', 'ok:tag@v1'] },
       { slug: 'bad slug', name: null, isCurrent: false, authenticated: true, models: ['m'] },

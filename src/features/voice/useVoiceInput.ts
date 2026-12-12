@@ -257,6 +257,7 @@ export function useVoiceInput(
   phrasesVersion: number = 0,
   sttInputMode: STTInputMode = 'hybrid',
   roomKey?: string,
+  retainRecipient?: () => () => void,
 ) {
   const [state, setState] = useState<VoiceState>('idle');
   const stateRef = useRef<VoiceState>('idle');
@@ -273,12 +274,22 @@ export function useVoiceInput(
   const lastCapsTimeRef = useRef(0);
   const onTranscriptionRef = useRef(onTranscription);
   const recordingRecipient = useRef(onTranscription);
+  const retainRef = useRef(retainRecipient);
+  const releaseRef = useRef<(() => void) | undefined>(undefined);
   const currentRoom = useRef(roomKey);
   const [recordingRoom, setRecordingRoom] = useState(roomKey);
   useLayoutEffect(() => {
     onTranscriptionRef.current = onTranscription;
+    retainRef.current = retainRecipient;
     currentRoom.current = roomKey;
-  }, [onTranscription, roomKey]);
+  }, [onTranscription, roomKey, retainRecipient]);
+  useEffect(() => {
+    if (!isStarting && !isStartingRef.current && state !== 'recording' && state !== 'transcribing') {
+      releaseRef.current?.();
+      releaseRef.current = undefined;
+    }
+  }, [state, isStarting]);
+  useEffect(() => () => releaseRef.current?.(), []);
   const sttInputModeRef = useRef(sttInputMode);
   sttInputModeRef.current = sttInputMode;
 
@@ -591,6 +602,8 @@ export function useVoiceInput(
     const startGen = ++dictationGenRef.current;
     // Capture the room's callback before waiting on permission, recording or transcription.
     recordingRecipient.current = onTranscriptionRef.current;
+    releaseRef.current?.();
+    releaseRef.current = retainRef.current?.();
     setRecordingRoom(currentRoom.current);
     isStartingRef.current = true;
     setIsStarting(true);

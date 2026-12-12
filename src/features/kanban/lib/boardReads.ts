@@ -91,9 +91,14 @@ export class BoardReads<T> {
       if (!flight.consumers.size) flight.controller.abort();
     };
     signal.addEventListener('abort', leave, { once: true });
-    const snapshot = await flight.promise;
-    signal.throwIfAborted();
-    return snapshot.rows;
+    try {
+      const snapshot = await flight.promise;
+      signal.throwIfAborted();
+      return snapshot.rows;
+    } finally {
+      signal.removeEventListener('abort', leave);
+      flight.consumers.delete(signal);
+    }
   }
 }
 

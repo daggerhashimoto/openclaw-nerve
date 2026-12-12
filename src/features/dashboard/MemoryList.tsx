@@ -318,6 +318,12 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
       ) : (
       /* Memory list */
       <div className="flex-1 overflow-y-auto">
+        {loadFailed && memories.length > 0 && !initialLoading && (
+          <div className="px-3 py-2 text-[0.8rem] text-destructive" role="alert">
+            Could not refresh. Showing saved memories.
+            <button className="ml-2 underline" onClick={() => void onRefresh()}>Retry</button>
+          </div>
+        )}
         {initialLoading && !memories.length ? (
           <>
             <LoadingStatus label="Loading memories" />

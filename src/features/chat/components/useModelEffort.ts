@@ -1043,7 +1043,8 @@ export function useModelEffort(): UseModelEffortReturn {
           effortUnlockTimerRef.current = null;
           if (currentSessionRef.current === pickedInRoom) {
             effortLockUntilRef.current = 0;
-            setPrevEffortSource(null);
+            // The last observed row may predate the write. Ask for a fresh one.
+            void refreshSessions();
           }
         }, CONFIRM_POLL_DELAY_MS);
       }

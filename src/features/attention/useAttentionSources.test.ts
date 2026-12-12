@@ -390,7 +390,7 @@ describe('useAttentionSources', () => {
   it('stops polling and aborts in-flight requests when deactivated', async () => {
     const signals: AbortSignal[] = [];
     const never = new Promise<Response>(() => {});
-    const fetchMock = installFetch({ tasks: () => never });
+    const fetchMock = installFetch({ tasks: () => never, proposals: () => never, crons: () => never });
     const base = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input, init) => {
       if (init?.signal) signals.push(init.signal);
@@ -419,7 +419,8 @@ describe('useAttentionSources', () => {
 
   it('aborts in-flight requests on unmount', async () => {
     const signals: AbortSignal[] = [];
-    const fetchMock = installFetch({ tasks: () => new Promise<Response>(() => {}) });
+    const never = new Promise<Response>(() => {});
+    const fetchMock = installFetch({ tasks: () => never, proposals: () => never, crons: () => never });
     const base = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input, init) => {
       if (init?.signal) signals.push(init.signal);

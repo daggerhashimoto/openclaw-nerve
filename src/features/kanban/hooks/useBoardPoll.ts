@@ -26,12 +26,13 @@ export function useBoardPoll<T>(reader: BoardReads<T>, url: string, active = tru
   const cancel = useCallback(() => {
     pending.current?.abort();
     pending.current = null;
+    setLoading(false);
   }, []);
 
   const refresh = useCallback(async ({ silent = false, automatic = false } = {}): Promise<FetchTasksOutcome> => {
     const query = current.current;
     if (!query || !canReadBoard() || (automatic && pending.current)) return 'superseded';
-    cancel();
+    pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
     if (!silent) setLoading(true);
@@ -57,7 +58,7 @@ export function useBoardPoll<T>(reader: BoardReads<T>, url: string, active = tru
         setLoading(false);
       }
     }
-  }, [cancel, reader]);
+  }, [reader]);
 
   useEffect(() => {
     if (!active) return;

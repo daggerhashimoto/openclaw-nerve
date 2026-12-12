@@ -663,6 +663,22 @@ describe('InputBar', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it('keeps a late private transcript out of the regular composer', () => {
+    const onSend = vi.fn();
+    const question = { id: 'private', secret: true, busy: false, route: vi.fn(() => true) };
+    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} question={question} />);
+    const finish = voiceMock.onTranscription!;
+    rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    act(() => finish('secret'));
+    expect(screen.getByLabelText('Message input')).toHaveValue('');
+    expect(screen.getByLabelText('Recovered private answer')).toHaveAttribute('type', 'password');
+    expect(screen.queryByText('Submit private answer')).toBeNull();
+    rerender(<InputBar onSend={onSend} isGenerating={false} question={question} />);
+    fireEvent.click(screen.getByText('Submit private answer'));
+    expect(question.route).toHaveBeenCalledWith('secret');
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it('does not offer to send a private draft as a new chat after the question closes', () => {
     const onSend = vi.fn();
     const question = { id: 'private', secret: true, busy: true, route: vi.fn(() => true) };

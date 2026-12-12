@@ -352,7 +352,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         activeMinutes: String(activeMinutes),
         limit: String(limit),
       });
-      const res = await fetch(`/api/sessions/hidden?${params.toString()}`);
+      const res = await fetch(`/api/sessions/hidden?${params.toString()}`, { signal: AbortSignal.timeout(5_000) });
       if (!res.ok) return [];
       const data = await res.json() as { ok?: boolean; sessions?: Session[]; storeMissing?: boolean };
       if (!data.storeMissing) hiddenStoreSeenRef.current = true;

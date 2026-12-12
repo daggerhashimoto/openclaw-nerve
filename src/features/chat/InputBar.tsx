@@ -382,7 +382,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const sendRef = useRef(onSend);
   const draft = useMemo(() => composerDraftFor(currentSession ?? ''), [currentSession]);
   const {
-    text: draftText, stagedAttachments, attachmentError, answering, privateAnswer, unknown,
+    text: draftText, stagedAttachments, attachmentError, answering, privateAnswer, privateSpeech, unknown,
     sending: isPreparingInline, staging: stagingUploadCount,
   } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { setAttachments: setStagedAttachments, setError: setAttachmentError, setStaging: setStagingUploadCount } = draft;
@@ -659,6 +659,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     const hold = (reason: string | null, sent?: Extract<SendResult, { ok: false }>) => {
       if (draft.disposed) return;
       const prior = draft.read();
+      if (question?.secret) {
+        const previous = prior.privateSpeech?.questionId === question.id ? prior.privateSpeech.text : '';
+        draft.update({ privateSpeech: { questionId: question.id, text: previous ? previous + ' ' + text : text } });
+        return;
+      }
       draft.update({
         text: [prior.text.trim() ? prior.text : '', text].filter(Boolean).join('\n\n'),
         answering: prior.answering ?? question?.id,
@@ -673,7 +678,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     };
     const active = questionRef.current;
     const pending = draft.read().unknown;
-    if (currentVisitRef.current !== visit || active?.id !== question?.id || (pending && !pending.checked)) {
+    if (currentVisitRef.current !== visit || active?.id !== question?.id || pending || draft.read().sending) {
       hold('Voice draft saved here. Review it before sending.');
       return;
     }
@@ -681,10 +686,18 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       if (active.busy || !active.route(text)) hold('The question is busy or closed. Your voice draft is here.');
       return;
     }
-    void Promise.resolve(sendRef.current('[voice] ' + text)).then((sent) => {
-      if (sent && sent.ok === false) hold(sent.unconfirmed ? null : sendFailureText(sent), sent);
-    }, () => hold('Could not send your voice message. Your words are saved here.'));
-  }, agentName, voiceLang, voicePhrasesVersion, effectiveSttInputMode, currentSession);
+    draft.update({ sending: true });
+    void (async () => {
+      try {
+        const sent = await sendRef.current('[voice] ' + text);
+        if (sent && sent.ok === false) hold(sent.unconfirmed ? null : sendFailureText(sent), sent);
+      } catch {
+        hold('Could not send your voice message. Your words are saved here.');
+      } finally {
+        draft.update({ sending: false });
+      }
+    })();
+  }, agentName, voiceLang, voicePhrasesVersion, effectiveSttInputMode, currentSession, draft.retain);
 
   // Phones and tablets have no Left-Shift key, so expose a visible mic control there.
   const showVoiceControls = useCoarsePointer();
@@ -1538,6 +1551,23 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                   I checked chat
                 </button>
               )}
+            </div>
+          )}
+          {privateSpeech && (
+            <div className="flex flex-wrap items-center gap-2 text-[0.867rem]">
+              <input type="password" aria-label="Recovered private answer" autoComplete="off"
+                className="min-w-0 flex-1 bg-transparent px-2 py-2"
+                value={privateSpeech.text}
+                onChange={e => draft.update({ privateSpeech: { ...privateSpeech, text: e.target.value } })} />
+              {question?.secret && question.id === privateSpeech.questionId && (
+                <button type="button" disabled={question.busy || !privateSpeech.text} className="min-h-11 underline"
+                  onClick={() => { if (question.route(privateSpeech.text)) draft.update({ privateSpeech: undefined }); }}>
+                  Submit private answer
+                </button>
+              )}
+              <button type="button" className="min-h-11 underline" onClick={() => draft.update({ privateSpeech: undefined })}>
+                Discard private recording
+              </button>
             </div>
           )}
           {questionChanged ? (

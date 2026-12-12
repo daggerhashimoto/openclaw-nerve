@@ -16,6 +16,14 @@ const SIGN_OUT_KEY = 'nerve:sign-out-pending';
 let authGeneration = 0;
 let usesGatewayToken = false;
 let signOutRequest: Promise<void> | null = null;
+let cleanupPending = Promise.resolve();
+let loginMethodKnown = false;
+
+function clearSession() {
+  // Clear local text immediately, then await every overlapping cache cleanup.
+  cleanupPending = Promise.all([cleanupPending, clearClientSessionState()]).then(() => undefined);
+  return cleanupPending;
+}
 
 function pendingSignOut(value?: boolean): boolean {
   for (const name of ['localStorage', 'sessionStorage'] as const) {
@@ -65,6 +73,7 @@ async function checkInitialAuthStatus(): Promise<void> {
       return;
     }
     usesGatewayToken = data.loginMethod === 'gateway-token';
+    loginMethodKnown = true;
     setAuthSnapshot(!data.authEnabled || data.authenticated ? 'authenticated' : 'login');
   } catch {
     if (generation === authGeneration) setAuthSnapshot('error');
@@ -82,7 +91,7 @@ function signOut(): Promise<void> {
 
 async function finishSignOut(): Promise<void> {
   // Clear text and previews immediately. Cache Storage may take much longer.
-  const cleanup = clearClientSessionState();
+  const cleanup = clearSession();
   // The push route still needs the cookie. This helper has its own deadline.
   await releasePushForSignOut().catch(() => undefined);
   const controller = new AbortController();
@@ -96,9 +105,18 @@ async function finishSignOut(): Promise<void> {
       return;
     }
     await cleanup;
+    if (!loginMethodKnown) {
+      // A reload can resume sign-out before the initial status check ever ran.
+      const status = await fetch('/api/auth/status', { signal: controller.signal });
+      if (!status.ok) throw new Error('Could not load sign-in method');
+      const data = await status.json();
+      usesGatewayToken = data.loginMethod === 'gateway-token';
+      loginMethodKnown = true;
+    }
     pendingSignOut(false);
     setAuthSnapshot('login');
   } catch {
+    await cleanup;
     setAuthSnapshot('sign-out-pending');
   } finally {
     clearTimeout(timeout);
@@ -124,7 +142,7 @@ export async function showLoginIfSessionEnded(): Promise<void> {
       const ended = ++authGeneration;
       usesGatewayToken = data.loginMethod === 'gateway-token';
       setAuthSnapshot('loading');
-      await clearClientSessionState();
+      await clearSession();
       if (ended === authGeneration) setAuthSnapshot('login');
     }
   } catch {
@@ -180,13 +198,15 @@ export function useAuth() {
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== SIGN_OUT_KEY) return;
-      ++authGeneration;
+      if (event.key !== SIGN_OUT_KEY || signOutRequest) return;
+      const generation = ++authGeneration;
       if (event.newValue) {
         setAuthSnapshot('sign-out-pending');
-        void clearClientSessionState();
+        void clearSession();
       } else {
-        setAuthSnapshot('login');
+        void cleanupPending.then(() => {
+          if (generation === authGeneration && !signOutRequest) setAuthSnapshot('login');
+        });
       }
     };
     const onOnline = () => {

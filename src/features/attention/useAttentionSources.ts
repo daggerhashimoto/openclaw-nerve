@@ -151,7 +151,12 @@ export function useAttentionSources(
       }, REQUEST_TIMEOUT_MS);
     });
     try {
-      const value = await Promise.race([load(controller.signal), timeoutPromise]);
+      const read = () => Promise.race([load(controller.signal), timeoutPromise]);
+      const value = await read().catch(err => {
+        // A write can invalidate the shared board read while Desk still wants a result.
+        if (source !== 'crons' && !controller.signal.aborted && err?.name === 'AbortError') return read();
+        throw err;
+      });
       if (controller.signal.aborted) return;
       const serialized = boardTag(value) ?? JSON.stringify(value);
       const isInitial = lastSerialized.current[source] === undefined;
@@ -172,7 +177,7 @@ export function useAttentionSources(
         }
       }
     } catch (err) {
-      if ((controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) && !timedOut) return;
+      if (controller.signal.aborted && !timedOut) return;
       const error = timedOut ? 'Timed out' : (err instanceof Error ? err.message : String(err));
       const cur = fetchStatusRef.current[source];
       if (cur.state !== 'error' || cur.error !== error || alwaysStampStatus) {

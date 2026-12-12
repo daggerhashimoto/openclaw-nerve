@@ -43,6 +43,9 @@ describe('MemoryList', () => {
     rerender(<MemoryList {...props} isLoading memories={[{ type: 'section', text: 'Existing' }]} />);
     expect(await screen.findByText('Existing')).toBeInTheDocument();
     expect(screen.queryByText('Loading memories')).toBeNull();
+    rerender(<MemoryList {...props} loadFailed memories={[{ type: 'section', text: 'Existing' }]} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not refresh');
+    expect(screen.getByText('Existing')).toBeInTheDocument();
   });
 
   it('preserves an unsaved memory draft when switching away and back to the same agent', async () => {

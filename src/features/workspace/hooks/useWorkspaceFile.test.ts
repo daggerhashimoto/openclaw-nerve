@@ -46,13 +46,17 @@ describe('useWorkspaceFile', () => {
       .mockResolvedValueOnce(jsonResponse({ ok: false }, { ok: false, status: 500 }));
     const { result } = renderHook(() => useWorkspaceFile('alpha'));
     await act(async () => { await result.current.load('tools'); });
-    act(() => { void result.current.load('tools'); });
+    let obsolete!: Promise<unknown>;
+    act(() => { obsolete = result.current.load('tools'); });
     expect(result.current.content).toBe('first');
     act(() => { void result.current.load('soul'); });
     expect(result.current.isLoading).toBe(true);
     expect(result.current.content).toBeNull();
     await waitFor(() => expect(result.current.readFailed).toBe(true));
-    next.resolve(jsonResponse({ ok: true, content: 'late' }));
+    await act(async () => {
+      next.resolve(jsonResponse({ ok: true, content: 'late' }));
+      await obsolete;
+    });
     expect(result.current.content).toBeNull();
   });
 

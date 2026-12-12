@@ -95,13 +95,14 @@ const WorkspacePanel = lazy(() => import('@/features/workspace/WorkspacePanel').
 // Keep the Desk UI out of Chat and Tasks when only the counts are needed.
 const AttentionView = lazy(() => import('@/features/attention/AttentionView').then(m => ({ default: m.AttentionView })));
 const BoardFleetReader = lazy(() => import('@/features/attention/BoardFleetReader').then(m => ({ default: m.BoardFleetReader })));
-const loadChatPanel = () => import('@/features/chat/ChatPanel');
+let chatPanelImport: Promise<typeof import('@/features/chat/ChatPanel')> | undefined;
+const loadChatPanel = () => chatPanelImport ??= import('@/features/chat/ChatPanel');
 const ChatPanel = lazy(() => loadChatPanel().then(m => ({ default: m.ChatPanel })));
 const FileTreePanel = lazy(() => import('@/features/file-browser/FileTreePanel').then(m => ({ default: m.FileTreePanel })));
 const TabbedContentArea = lazy(() => {
   // The tab area always mounts Chat. Start both downloads together and let
   // Chat's own error boundary handle a failed import without blocking file tabs.
-  void loadChatPanel().catch(() => {});
+  void loadChatPanel().catch(() => { chatPanelImport = undefined; });
   return import('@/features/file-browser/TabbedContentArea').then(m => ({ default: m.TabbedContentArea }));
 });
 const WorkspaceSwitchDialog = lazy(() => import('@/components/WorkspaceSwitchDialog').then(m => ({ default: m.WorkspaceSwitchDialog })));

@@ -86,6 +86,8 @@ interface Listing {
  * `fromMs`, the list ends, or `maxSessions` are in. Rows repeat across pages (Hermes adds every
  * pinned session past each page's window, api_server.py:2534-2539 and :2564-2569; activity can
  * move a row between reads), so they are kept once by id; a repeat says nothing about recency.
+ * Hermes' `has_more` counts the unpinned rows of its window only (persistence/sqlite/conversation/
+ * _store/sessions.py:1436-1461), so a full window is read on from even when it says there is no more.
  * Once full, a session the range could hold makes the listing `truncated`; older ones do not.
  */
 export async function readListing(ctx: SidecarContext, fromMs: number, maxSessions: number): Promise<Listing> {
@@ -111,7 +113,7 @@ export async function readListing(ctx: SidecarContext, fromMs: number, maxSessio
       }
       records.set(record.id, record);
     }
-    if (truncated || !hasMore || !recent || sessions.length === 0) break;
+    if (truncated || (!hasMore && sessions.length < LIST_PAGE) || !recent || sessions.length === 0) break;
   }
   return { at: Date.now(), fromMs, records: [...records.values()], truncated };
 }

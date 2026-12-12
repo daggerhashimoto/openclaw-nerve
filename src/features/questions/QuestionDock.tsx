@@ -27,6 +27,8 @@ import {
 export interface QuestionDockProps {
   /** Pending prompts for the open session, oldest first. */
   prompts: QuestionPrompt[];
+  selectedId?: string;
+  onSelectRequest?: (id: string) => void;
   drafts: Record<string, PromptDrafts>;
   steps: Record<string, number>;
   submitting: Record<string, boolean>;
@@ -60,6 +62,8 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/u.test(naviga
 
 export function QuestionDock({
   prompts,
+  selectedId,
+  onSelectRequest,
   drafts,
   steps,
   submitting,
@@ -76,12 +80,16 @@ export function QuestionDock({
   disabled = false,
   now = Date.now,
 }: QuestionDockProps) {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [localId, setLocalId] = useState<string>();
   const sectionRef = useRef<HTMLElement>(null);
   const otherRef = useRef<HTMLTextAreaElement>(null);
   const idBase = useId();
 
-  const index = Math.min(activeIndex, Math.max(0, prompts.length - 1));
+  const index = Math.max(0, prompts.findIndex((p) => p.id === (selectedId ?? localId)));
+  const selectRequest = (at: number) => {
+    const id = prompts[at]?.id;
+    if (id) (onSelectRequest ?? setLocalId)(id);
+  };
   const prompt = prompts[index] as QuestionPrompt | undefined;
   const remaining = useRemaining(prompt?.expiresAtMs, now);
 
@@ -187,7 +195,7 @@ export function QuestionDock({
         className="shell-icon-button max-sm:min-h-[44px] max-sm:min-w-[44px]"
         aria-label="Previous question request"
         disabled={index === 0}
-        onClick={() => setActiveIndex(Math.max(0, index - 1))}
+        onClick={() => selectRequest(index - 1)}
       >
         <ChevronLeft size={14} aria-hidden="true" />
       </button>
@@ -197,7 +205,7 @@ export function QuestionDock({
         className="shell-icon-button max-sm:min-h-[44px] max-sm:min-w-[44px]"
         aria-label="Next question request"
         disabled={index === prompts.length - 1}
-        onClick={() => setActiveIndex(Math.min(prompts.length - 1, index + 1))}
+        onClick={() => selectRequest(index + 1)}
       >
         <ChevronRight size={14} aria-hidden="true" />
       </button>

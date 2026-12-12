@@ -63,6 +63,7 @@ export interface TranscriptEntry {
 
 export interface MapOptions {
   maxChars: number;
+  scrub?: (text: string) => string;
   bindings?: Bindings;
 }
 
@@ -140,6 +141,27 @@ function toolFailed(text: string): boolean {
   }
 }
 
+/** Scrub decoded answers before display limits or page budgeting. A credential can
+ * contain JSON escapes, and replacing bytes in serialized JSON can corrupt it. */
+function scrubAnswers(raw: string, scrub: (text: string) => string): string {
+  try {
+    let changed = false;
+    const clean = (value: unknown) => {
+      if (typeof value !== 'string') return value;
+      const safe = scrub(value);
+      if (safe !== value) changed = true;
+      return safe;
+    };
+    const parsed: unknown = JSON.parse(raw, (key, value: unknown) => {
+      if (key !== 'user_response') return value;
+      return Array.isArray(value) ? value.map(clean) : clean(value);
+    });
+    return changed ? JSON.stringify(parsed) : raw;
+  } catch {
+    return scrub(raw);
+  }
+}
+
 function timestampOf(row: HermesMessageRow): number {
   return typeof row.timestamp === 'number' && Number.isFinite(row.timestamp) ? Math.round(row.timestamp * 1000) : 0;
 }
@@ -205,7 +227,11 @@ export function mapRow(row: HermesMessageRow, options: MapOptions): TranscriptEn
   }
 
   if (row.role === 'tool') {
-    const raw = textOf(row.content);
+    const content = textOf(row.content);
+    // A generic result can belong to a clarify call on a different page.
+    const name = row.tool_name?.trim();
+    const mayBeClarify = !name || name === 'tool' || name === 'unknown' || name === 'clarify' || name === 'mcp__openclaw__clarify';
+    const raw = mayBeClarify && options.scrub ? scrubAnswers(content, options.scrub) : content;
     const text = cut(raw, options.maxChars);
     if (text.cut) {
       markCut();

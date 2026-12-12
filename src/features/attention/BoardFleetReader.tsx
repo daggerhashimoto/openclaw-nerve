@@ -66,6 +66,7 @@ function BackgroundReading({ kanbanEnabled }: { kanbanEnabled: boolean }) {
     active: true,
     kanbanEnabled,
     kanbanPollMs: BACKGROUND_KANBAN_POLL_MS,
+    countsOnly: true,
   });
   const { sessions, sessionsLoading, agentStatus, busyState } = useSessionContext();
   const questions = useQuestionsContext();

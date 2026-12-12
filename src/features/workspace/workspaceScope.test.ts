@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getListedWorkspaceAgentId,
   getWorkspaceAgentId,
   getWorkspaceRootSessionKey,
   getWorkspaceStorageKey,
@@ -26,9 +27,18 @@ describe('workspaceScope', () => {
     expect(getWorkspaceRootSessionKey('agent:test:telegram:direct:123')).toBe('agent:test:main');
   });
 
-  it('falls back to main for unknown session keys', () => {
-    expect(getWorkspaceAgentId('weird-session-key')).toBe('main');
-    expect(getWorkspaceRootSessionKey('weird-session-key')).toBe('agent:main:main');
+  it('does not invent a workspace for a pending or unscoped key', () => {
+    for (const key of ['', 'weird-session-key']) {
+      expect(getWorkspaceAgentId(key)).toBe('');
+      expect(getWorkspaceRootSessionKey(key)).toBe('');
+    }
+  });
+
+  it('requires evidence for the agent even when the chat has a synthetic key', () => {
+    expect(getListedWorkspaceAgentId('agent:main:main', [])).toBe('');
+    expect(getListedWorkspaceAgentId('agent:main:main', [{ key: 'agent:ops:main' }], 'agent:ops:main')).toBe('');
+    expect(getListedWorkspaceAgentId('agent:ops:custom', [], 'agent:ops:custom')).toBe('ops');
+    expect(getListedWorkspaceAgentId('agent:ops:subagent:new', [{ key: 'agent:ops:main' }])).toBe('ops');
   });
 
   it('namespaces storage keys per agent', () => {

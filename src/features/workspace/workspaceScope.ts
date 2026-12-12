@@ -1,17 +1,22 @@
-import { getRootAgentId, getRootAgentSessionKey } from '@/features/sessions/sessionKeys';
-
-const DEFAULT_WORKSPACE_AGENT_ID = 'main';
-const DEFAULT_WORKSPACE_ROOT_SESSION_KEY = 'agent:main:main';
+import { getSessionAgentId, getRootAgentSessionKey } from '@/features/sessions/sessionKeys';
+import { getSessionKey, type Session } from '@/types';
 
 export function getWorkspaceAgentId(sessionKey: string): string {
-  return getRootAgentId(sessionKey) ?? DEFAULT_WORKSPACE_AGENT_ID;
+  return getSessionAgentId(sessionKey) ?? '';
+}
+
+/** The first chat on a fresh gateway can be a synthetic key, not evidence that its agent exists. */
+export function getListedWorkspaceAgentId(sessionKey: string, sessions: Session[], defaultSessionKey?: string | null): string {
+  const id = getWorkspaceAgentId(sessionKey);
+  if (!id) return '';
+  if (defaultSessionKey && getWorkspaceAgentId(defaultSessionKey) === id) return id;
+  return sessions.some(session => getWorkspaceAgentId(getSessionKey(session)) === id) ? id : '';
 }
 
 export function getWorkspaceRootSessionKey(sessionKey: string): string {
-  return getRootAgentSessionKey(sessionKey) ?? DEFAULT_WORKSPACE_ROOT_SESSION_KEY;
+  return getRootAgentSessionKey(sessionKey) ?? '';
 }
 
 export function getWorkspaceStorageKey(kind: string, agentId: string): string {
-  const scopedAgentId = agentId.trim() || DEFAULT_WORKSPACE_AGENT_ID;
-  return `nerve:workspace:${scopedAgentId}:${kind}`;
+  return `nerve:workspace:${agentId.trim()}:${kind}`;
 }

@@ -2,8 +2,9 @@
  * ImageViewer: Renders image files (png, jpg, svg, etc.) in a centered view.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState } from 'react';
-import { Loader2, AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import type { OpenFile } from './types';
 
 interface ImageViewerProps {
@@ -65,12 +66,7 @@ function ImageView({ src, name }: { src: string; name: string }) {
 
 export function ImageViewer({ file, agentId }: ImageViewerProps) {
   if (file.loading) {
-    return (
-      <div className="flex items-center justify-center h-full text-muted-foreground text-[0.8rem] gap-2">
-        <Loader2 className="animate-spin" size={14} />
-        Loading {file.name}...
-      </div>
-    );
+    return <LoadingStatus label={`Loading ${file.name}...`} fill />;
   }
 
   if (file.error) return <ImageFailure message={file.error} />;

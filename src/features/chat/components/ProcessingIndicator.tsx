@@ -1,14 +1,13 @@
 import { nameHueStyle } from '@/lib/agentColors';
-import { useState, useEffect } from 'react';
 import type { ProcessingStage, ActivityLogEntry } from '@/contexts/ChatContext';
 import { Pane } from '@/components/ui/Pane';
 import { ThinkingDots } from './ThinkingDots';
 import { ActivityLog } from './ActivityLog';
-import { formatClock } from '../utils';
+import { RunSilence, RunTime } from './RunClock';
 
 interface ProcessingIndicatorProps {
   stage?: ProcessingStage;
-  elapsedMs: number;
+  elapsedMs?: number;
   lastEventTimestamp: number;
   currentToolDescription: string | null;
   activityLog: ActivityLogEntry[];
@@ -41,19 +40,6 @@ export function ProcessingIndicator({
   agentName = 'Agent',
   agentHue,
 }: ProcessingIndicatorProps) {
-  // Local timer for stale detection (1s resolution)
-  // Lazy initializer avoids impure Date.now() call during render
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const iv = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(iv);
-  }, []);
-
-  const secondsSinceEvent = lastEventTimestamp
-    ? Math.floor((now - lastEventTimestamp) / 1000)
-    : null;
-  const isStale = secondsSinceEvent !== null && secondsSinceEvent > 30;
-
   // The running tool row already names the tool; only repeat it when no row does.
   const hasRunningRow = activityLog.some((entry) => entry.phase === 'running');
   const descriptionText = !hasRunningRow ? currentToolDescription : null;
@@ -64,7 +50,7 @@ export function ProcessingIndicator({
         <Pane state="live" size="sm" className="absolute left-0 top-[1.1rem]" />
         <span className={`min-w-0 truncate font-display font-semibold text-foreground ${agentHue ? 'name-hued' : ''}`} style={nameHueStyle(agentHue)}>{agentName}</span>
         <ThinkingDots stage={stage} />
-        <span className="shrink-0 font-mono text-[0.8rem] tabular text-live-text">{formatClock(elapsedMs)}</span>
+        <span className="shrink-0 font-mono text-[0.8rem] tabular text-live-text"><RunTime fallback={elapsedMs} /></span>
       </div>
 
       {descriptionText && (
@@ -81,11 +67,7 @@ export function ProcessingIndicator({
         </div>
       )}
 
-      {isStale && (
-        <div className="text-[0.8rem] text-muted-foreground">
-          Still working, last update <span className="font-mono tabular">{secondsSinceEvent}s</span> ago
-        </div>
-      )}
+      <RunSilence lastEvent={lastEventTimestamp} />
     </div>
   );
 }

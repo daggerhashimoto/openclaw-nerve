@@ -61,9 +61,6 @@ const CHANNEL_PLACEHOLDERS: Record<string, string> = {
   imessage: '+905551234567',
 };
 
-/** A new job targets the main agent. An edit keeps whichever agent the job already has. */
-const MAIN_ROOT_SESSION_KEY = 'agent:main:main';
-
 function agentIdFromSessionKey(sessionKey: string | undefined): string | undefined {
   return sessionKey?.match(/^agent:([^:]+):/)?.[1];
 }
@@ -159,22 +156,28 @@ function CronSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
 }
 
 /** Modal dialog for creating or editing a cron job (schedule, prompt, model, channel). */
-export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronDialogProps) {
+export function CronDialog(props: CronDialogProps) {
+  // Closing ends this form's lifetime, even when reopening the same job.
+  return props.open ? <CronForm {...props} /> : null;
+}
+
+function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProps) {
   const prefill = mode === 'edit' && initialData ? initialData : null;
   // The catalog strips `@provider:profile` pins, so the select holds the bare model and the
   // job's saved pin is carried back onto whatever same-provider model the operator picks.
   const savedModelRef = prefill?.model ?? '';
   const savedModel = splitModelPin(savedModelRef);
   const jobId = prefill?.id ?? '';
-  const { agentName, sessions } = useSessionContext();
+  const { agentName, sessions, defaultSessionKey } = useSessionContext();
 
   // Where the job runs. Saving must not move it: an edit sends back the job's own
   // sessionKey and agentId (or neither, when it has none), and keeps its enabled state.
-  const targetSessionKey = prefill ? prefill.sessionKey : MAIN_ROOT_SESSION_KEY;
+  // When the roster is unavailable, leave the choice to cron.add rather than pinning a guess.
+  const targetSessionKey = prefill ? prefill.sessionKey : defaultSessionKey ?? undefined;
   const targetAgentId = prefill ? prefill.agentId : undefined;
   const jobEnabled = prefill ? prefill.enabled : true;
-  const jobAgentId = (prefill ? targetAgentId ?? agentIdFromSessionKey(targetSessionKey) : undefined) ?? 'main';
-  const jobAgentName = jobAgentId === 'main'
+  const jobAgentId = targetAgentId ?? agentIdFromSessionKey(targetSessionKey ?? defaultSessionKey ?? undefined);
+  const jobAgentName = !jobAgentId || jobAgentId === 'main'
     ? agentName
     : sessions.find(session => getSessionKey(session) === `agent:${jobAgentId}:main`)?.identityName || jobAgentId;
 
@@ -183,7 +186,11 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
   const [cronExpr, setCronExpr] = useState(() => prefill?.schedule || '0 9 * * *');
   const [cronTz, setCronTz] = useState(() => prefill?.scheduleTz || '');
   const [everyMs, setEveryMs] = useState(() => prefill?.everyMs?.toString() || '3600000');
-  const [atTime, setAtTime] = useState(() => prefill?.at ? isoToLocal(prefill.at) : '');
+  const [atTime, setAtTime] = useState(() => {
+    const original = prefill?.scheduleKind === 'at' ? prefill.at : undefined;
+    const initial = original ? isoToLocal(original) : '';
+    return { original, initial, value: initial };
+  });
   // A job Nerve set up to send its result carries the send line in its prompt and delivery
   // mode none; read the channel and recipient back from that line.
   const prefillSplit = splitDeliveryInstruction(prefill?.message || '');
@@ -247,9 +254,6 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       .catch(() => setAvailableChannels([]));
   }, [open, savedModel.model]);
 
-  // Form state is initialized from props via useState initializers above.
-  // Parent uses a `key` prop to force remount when mode/job changes.
-
   useEffect(() => {
     if (open) {
       dialogRef.current?.showModal();
@@ -271,6 +275,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
 
   const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError('');
 
     if (!message.trim()) {
@@ -299,10 +304,16 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     } else if (scheduleKind === 'every') {
       schedule = { kind: 'every', everyMs: parseInt(everyMs) };
     } else {
-      if (!atTime.trim()) { setError('Date/time required'); return; }
-      const parsedAt = new Date(atTime);
-      if (Number.isNaN(parsedAt.getTime())) { setError('Enter a valid date/time'); return; }
-      schedule = { kind: 'at', at: parsedAt.toISOString() };
+      const { value, initial, original } = atTime;
+      if (!value.trim()) { setError('Date/time required'); return; }
+      // The displayed minute loses seconds and cannot distinguish the two sides of a DST overlap.
+      if (original && value === initial) {
+        schedule = { kind: 'at', at: original };
+      } else {
+        const parsedAt = new Date(value);
+        if (Number.isNaN(parsedAt.getTime())) { setError('Enter a valid date/time'); return; }
+        schedule = { kind: 'at', at: parsedAt.toISOString() };
+      }
     }
 
     // Build payload
@@ -349,7 +360,9 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     if (name.trim()) job.name = name.trim();
 
     setSubmitting(true);
-    const ok = await onSubmit(job);
+    const ok = await onSubmit(job).catch(() => false);
+    // The operator may have closed this instance and opened another during the request.
+    if (!dialogRef.current) return;
     setSubmitting(false);
 
     if (ok) {
@@ -357,7 +370,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     } else {
       setError(`Failed to ${mode === 'edit' ? 'update' : 'create'} cron job`);
     }
-  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, prefill?.delivery?.mode, prefillChannel]);
+  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, submitting, onSubmit, handleClose, mode, prefill?.delivery?.mode, prefillChannel]);
 
   if (!open) return null;
 
@@ -479,8 +492,8 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
                   <input
                     id="cron-at-time"
                     type="datetime-local"
-                    value={atTime}
-                    onChange={e => setAtTime(e.target.value)}
+                    value={atTime.value}
+                    onChange={e => setAtTime({ ...atTime, value: e.target.value })}
                     className="cockpit-input cockpit-input-mono [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-calendar-picker-indicator]:hover:opacity-100"
                   />
                   <span className="cockpit-field-hint">Use this for a single future run.</span>
@@ -624,10 +637,10 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
             )}
 
             <div className="flex flex-col items-stretch gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-              <p className="text-[0.8rem] leading-relaxed text-muted-foreground">
-                {isEdit
-                  ? 'Save when the timing and delivery look right.'
-                  : 'Create the job when the timing and delivery look right.'}
+              <p className="min-w-0 break-words text-[0.8rem] leading-relaxed text-muted-foreground" aria-live="polite">
+                {deliveryMode === 'announce'
+                  ? `Send to ${deliveryTo.trim() || 'the default recipient'} via ${CHANNEL_LABELS[deliveryChannel] || deliveryChannel || 'the default channel'}`
+                  : 'Keep the result inside Nerve'}
               </p>
               <div className="flex items-center justify-end gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={handleClose} disabled={submitting}>

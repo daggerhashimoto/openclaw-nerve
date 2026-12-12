@@ -93,6 +93,16 @@ describe('StatusBar', () => {
     expect(screen.queryByText(/running/)).not.toBeInTheDocument();
   });
 
+  it('hides unknown context but exposes a reported zero to screen readers', () => {
+    const { rerender } = renderStatusBar({ contextLimit: 200_000 });
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument();
+    expect(screen.queryByText('Context')).not.toBeInTheDocument();
+
+    rerender(<StatusBar connectionState="connected" sessionCount={2} contextTokens={0} contextLimit={200_000} />);
+    expect(screen.getByRole('meter', { name: 'Context' })).toHaveAttribute('aria-valuenow', '0');
+    expect(screen.getByText('0% of 200k')).toBeInTheDocument();
+  });
+
   it('shows the context meter as a percentage of the window', () => {
     renderStatusBar({ contextTokens: 122_000, contextLimit: 200_000 });
 

@@ -4,6 +4,7 @@
  * Extracted from ChatContext to keep the context a thin state-management wrapper.
  * All functions here are pure (no React hooks, setState, or refs).
  */
+import { QuestionHistory, questionTool } from '@/features/questions/questionHistory';
 import { generateMsgId } from '@/features/chat/types';
 import type { ChatMsg, ChatMsgRole, ToolGroupEntry, UploadAttachmentDescriptor } from '@/features/chat/types';
 import type { ChatMessage, ContentBlock, SubagentCompletion } from '@/types';
@@ -648,16 +649,24 @@ function appendToolBlock(
   calls: Map<string, ChatMsg>,
   block: ContentBlock,
   timestamp: Date,
-  options: { keepUnansweredResults: boolean },
+  options: { keepUnansweredResults: boolean; questions: QuestionHistory; source: ChatMessage },
 ): void {
   if (isToolCallBlock(block)) {
-    const row = toolCallRow(block, timestamp);
+    const row = toolCallRow(options.questions.call(block, options.source, timestamp.getTime()), timestamp);
     const id = toolBlockId(block);
-    if (id) calls.set(id, row);
+    if (id) {
+      calls.set(id, row);
+      if (questionTool(block.name)) options.questions.attachCallRow(id, row);
+    }
     rows.push(row);
     return;
   }
 
+  const summaries = options.questions.result(block, options.source, timestamp.getTime());
+  if (summaries) {
+    rows.push(...summaries);
+    return;
+  }
   const text = toolResultText(block);
   const failed = isToolErrorBlock(block);
   const previous = rows[rows.length - 1];
@@ -707,11 +716,17 @@ function subagentCompletionRow(completion: SubagentCompletion | undefined, times
   };
 }
 
-export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: string } = {}): ChatMsg[] {
+export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: string; questions?: QuestionHistory } = {}): ChatMsg[] {
   const ts = m.timestamp || m.createdAt || m.ts || null;
   const parsedTimestamp = ts ? new Date(ts as string | number) : null;
   const hasPersistedTimestamp = Boolean(parsedTimestamp && Number.isFinite(parsedTimestamp.getTime()));
   const timestamp = hasPersistedTimestamp ? parsedTimestamp as Date : new Date();
+
+  const questions = options.questions ?? new QuestionHistory(options.sessionKey);
+  if (m.role === 'toolResult' || m.role === 'tool') {
+    const summaries = questions.result({ ...m, type: 'toolResult' }, m, timestamp.getTime());
+    if (summaries) return summaries;
+  }
 
   // The entry that reports subagents done (`subagent_completion` blocks, the runs in
   // `subagentCompletions`) holds no text: each run is a notification strip, and
@@ -778,7 +793,7 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
           textBuffer += (textBuffer ? '\n' : '') + block.text;
         } else if (isToolCallBlock(block) || isToolResultBlock(block)) {
           flushText();
-          appendToolBlock(result, calls, block, timestamp, { keepUnansweredResults: true });
+          appendToolBlock(result, calls, block, timestamp, { keepUnansweredResults: true, questions, source: m });
         }
       }
       flushText(); // Final text block
@@ -839,7 +854,7 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
           continue;
         }
         flushRun();
-        appendToolBlock(rows, calls, block, timestamp, { keepUnansweredResults });
+        appendToolBlock(rows, calls, block, timestamp, { keepUnansweredResults, questions, source: m });
       }
       flushRun();
       return rows;
@@ -1226,9 +1241,10 @@ export function prepareTurns(messages: ChatMessage[]): ChatMessage[][] {
  */
 export function processTurns(turns: ChatMessage[][], options: { sessionKey?: string } = {}): ChatMsg[][] {
   const rows = turns.map((turn) => {
+    const splitOptions = { ...options, questions: new QuestionHistory(options.sessionKey) };
     const chatMsgs: ChatMsg[] = turn
       .filter(filterMessage)
-      .flatMap((message) => withDelivered(withRunTerminal(withSendKey(withSourceIds(withCutShort(splitToolCallMessage(message, options), message), message), message), message), message));
+      .flatMap((message) => withDelivered(withRunTerminal(withSendKey(withSourceIds(withCutShort(splitToolCallMessage(message, splitOptions), message), message), message), message), message));
     return tagIntermediateMessages(groupToolMessages(chatMsgs));
   });
 
@@ -1270,7 +1286,8 @@ function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) return;
     for (const block of message.content) {
       const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
-      if (id && !callEntry.has(id)) callEntry.set(id, index);
+      // A question ends at its result. Keep that entry's position, id and timestamp.
+      if (id && !questionTool(block.name) && !callEntry.has(id)) callEntry.set(id, index);
     }
   });
   if (callEntry.size === 0) return messages;
@@ -1393,7 +1410,12 @@ function withCutShort(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
 function withSourceIds(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   const sourceId = source.__openclaw?.id;
   if (!sourceId) return parts;
-  return parts.map((part, k) => (part.msgId ? part : { ...part, msgId: `${TRANSCRIPT_ID_PREFIX}${sourceId}-${k}` }));
+  // These rows are fresh. Preserve their identity so a later question result
+  // can flag its call as failed without attaching the private result text.
+  parts.forEach((part, k) => {
+    if (!part.msgId || part.questionSummary) part.msgId = `${TRANSCRIPT_ID_PREFIX}${sourceId}-${k}`;
+  });
+  return parts;
 }
 
 /**

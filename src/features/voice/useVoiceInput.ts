@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { buildPrimaryWakePhrase, buildStopPhrasesRegex, buildTrailingPhraseRegex } from '@/lib/constants';
 import { playWakePing, playSubmitPing, playCancelPing, ensureAudioContext } from './audio-feedback';
 import type { STTInputMode } from '@/contexts/SettingsContext';
@@ -256,6 +256,9 @@ export function useVoiceInput(
   language: string = 'en',
   phrasesVersion: number = 0,
   sttInputMode: STTInputMode = 'hybrid',
+  roomKey?: string,
+  retainRecipient?: () => () => void,
+  privatePrompt = false,
 ) {
   const [state, setState] = useState<VoiceState>('idle');
   const stateRef = useRef<VoiceState>('idle');
@@ -271,7 +274,26 @@ export function useVoiceInput(
   const streamRef = useRef<MediaStream | null>(null);
   const lastCapsTimeRef = useRef(0);
   const onTranscriptionRef = useRef(onTranscription);
-  onTranscriptionRef.current = onTranscription;
+  const recordingRecipient = useRef(onTranscription);
+  const retainRef = useRef(retainRecipient);
+  const releaseRef = useRef<(() => void) | undefined>(undefined);
+  const currentRoom = useRef(roomKey);
+  const currentPrivate = useRef(privatePrompt);
+  const [privateRecording, setPrivateRecording] = useState(false);
+  const [recordingRoom, setRecordingRoom] = useState(roomKey);
+  useLayoutEffect(() => {
+    onTranscriptionRef.current = onTranscription;
+    retainRef.current = retainRecipient;
+    currentRoom.current = roomKey;
+    currentPrivate.current = privatePrompt;
+  }, [onTranscription, roomKey, retainRecipient, privatePrompt]);
+  useEffect(() => {
+    if (!isStarting && !isStartingRef.current && state !== 'recording' && state !== 'transcribing') {
+      releaseRef.current?.();
+      releaseRef.current = undefined;
+    }
+  }, [state, isStarting]);
+  useEffect(() => () => releaseRef.current?.(), []);
   const sttInputModeRef = useRef(sttInputMode);
   sttInputModeRef.current = sttInputMode;
 
@@ -582,6 +604,12 @@ export function useVoiceInput(
     recognitionRef.current = null;
 
     const startGen = ++dictationGenRef.current;
+    // Capture the room's callback before waiting on permission, recording or transcription.
+    recordingRecipient.current = onTranscriptionRef.current;
+    releaseRef.current?.();
+    releaseRef.current = retainRef.current?.();
+    setRecordingRoom(currentRoom.current);
+    setPrivateRecording(currentPrivate.current);
     isStartingRef.current = true;
     setIsStarting(true);
     let stream: MediaStream | null = null;
@@ -815,7 +843,7 @@ export function useVoiceInput(
         }
 
         if (isStaleDictation()) return;
-        if (cleaned) onTranscriptionRef.current(cleaned);
+        if (cleaned) recordingRecipient.current(cleaned);
         setError(null);
       } catch (err) {
         if (isStaleDictation()) return;
@@ -1070,7 +1098,7 @@ export function useVoiceInput(
   return {
     voiceState: state,
     isStarting,
-    interimTranscript,
+    interimTranscript: recordingRoom === roomKey && !privateRecording ? interimTranscript : '',
     startRecording: doStartRecording,
     stopAndTranscribe: doStopAndTranscribe,
     discardRecording: doDiscard,

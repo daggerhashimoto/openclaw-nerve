@@ -160,7 +160,8 @@ npm run test:coverage     # V8 coverage report (text, HTML, lcov)
 
 - Co-locate tests with the source: `useVoiceInput.ts` and `useVoiceInput.test.ts`.
 - Use `@testing-library/react` for components and plain Vitest for logic.
-- Setup lives in `src/test/setup.ts` (it imports `@testing-library/jest-dom`).
+- Web setup lives in `src/test/setup.ts` (it imports `@testing-library/jest-dom`).
+- Run server tests with `npm test -- --run --project node` (or use the full run above). Before each Node test file, `src/test/setup-node.ts` creates a temporary home, clears inherited OpenClaw and Nerve settings and keeps the server from loading the checkout's `.env`. No manual `unset` is needed, even in a gateway shell. Use temporary directories for any path overrides in tests.
 - Coverage excludes config files, type declarations, test files and `src/test/`.
 
 ## Linting

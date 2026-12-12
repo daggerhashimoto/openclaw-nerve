@@ -157,11 +157,13 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   { command: '/restart', description: 'Restart OpenClaw', keywords: ['restart', 'reload', 'refresh'], category: 'tools' },
 ];
 
+function slashTokenEnd(text: string): number {
+  const separator = text.search(/\s/);
+  return separator === -1 ? text.length : separator;
+}
+
 function getSlashCommandQuery(text: string, cursor: number): string | null {
-  if (!text.startsWith('/')) return null;
-  const commandEnd = text.search(/\s/);
-  const tokenEnd = commandEnd === -1 ? text.length : commandEnd;
-  if (cursor > tokenEnd) return null;
+  if (!text.startsWith('/') || cursor > slashTokenEnd(text)) return null;
   const query = text.slice(0, cursor).trim().toLowerCase();
   return query.startsWith('/') ? query : null;
 }
@@ -424,6 +426,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
   // Persistent command history (terminal-style up/down navigation)
   const inputHistory = useInputHistory();
+  const { isNavigating, reset: resetHistory } = inputHistory;
 
   // Tab completion for session names
   const { liveTranscriptionPreview, sttInputMode, sttProvider } = useSettings();
@@ -536,10 +539,16 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     const input = inputRef.current;
     if (!input) return;
     if (input.value !== draftText) {
+      // A recovered draft replaces the visible text outside the input handler.
+      // Discard stale snapshots here, in the room and mount showing the recovery.
+      if (isNavigating()) resetHistory();
+      resetTabCompletion();
+      setSlashCommandQuery(null);
+      setDismissedSlashQuery(null);
       input.value = draftText;
     }
     resizeInput();
-  }, [draft, draftText, resizeInput]);
+  }, [draft, draftText, resizeInput, isNavigating, resetHistory, resetTabCompletion]);
 
   const ensureUploadConfigLoaded = useCallback((): Promise<boolean> => {
     if (uploadConfigPromiseRef.current) return uploadConfigPromiseRef.current;
@@ -678,11 +687,6 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         attachmentError: reason,
         ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, sentIds: new Set<string>(), voice: true } } : {}),
       });
-      if (currentVisitRef.current.room === visit.room) {
-        if (inputHistory.isNavigating()) inputHistory.reset();
-        setSlashCommandQuery(null);
-        resetTabCompletion();
-      }
     };
     const active = questionRef.current;
     const pending = draft.read().unknown;
@@ -1259,6 +1263,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         input.style.height = 'auto';
       }
       setDraftText('');
+      resetTabCompletion();
       setSlashCommandQuery(null);
       setDismissedSlashQuery(null);
       setSelectedSlashIndex(0);
@@ -1303,16 +1308,20 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const applySlashCommand = useCallback((option: SlashCommandOption) => {
     const input = inputRef.current;
     if (!input) return;
-    input.value = `${option.command} `;
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+    // The caret can be inside an existing command. Keep everything from
+    // its first separator onward, adding a space only for a bare command.
+    const suffix = input.value.slice(slashTokenEnd(input.value)) || ' ';
+    input.value = option.command + suffix;
+    resizeInput();
     input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
+    const caret = option.command.length + 1;
+    input.setSelectionRange(caret, caret);
+    resetTabCompletion();
     setDraftText(input.value);
     setSlashCommandQuery(null);
     setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
-  }, [setDraftText]);
+  }, [setDraftText, resizeInput, resetTabCompletion]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // IME composition guard: during active CJK composition the browser may

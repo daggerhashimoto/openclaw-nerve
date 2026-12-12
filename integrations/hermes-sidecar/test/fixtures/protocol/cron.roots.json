@@ -1,5 +1,5 @@
 {
- "card": "hs-03",
+ "group": "cron",
  "what": "crons: cron.list/runs/add/update/remove/run",
  "patterns": [
   "^Cron(List|Runs|Add|AddJob|Update|Remove|Run|History|Get|Status)(Params|Result)$",
@@ -7,5 +7,5 @@
   "^CronRunLogEntry$",
   "^CronJobNotFoundErrorDetails$"
  ],
- "note": "Owned by HS-03: add a pattern here and regenerate only hs-03.schema.json (scripts/extract-card-schemas.mjs ... hs-03)."
+ "note": "Owned by cron: add a pattern here and regenerate only cron.schema.json (scripts/extract-group-schemas.mjs ... cron)."
 }

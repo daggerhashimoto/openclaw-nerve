@@ -75,7 +75,7 @@ describe('skills.status', () => {
     const client = await h!.client();
     expect((client.hello!.features as { methods: string[] }).methods).toContain('skills.status');
     const params = { agentId: 'hermes' };
-    expectValidPayload('hs-14', 'SkillsStatusParams', params);
+    expectValidPayload('skills', 'SkillsStatusParams', params);
     const result = await client.request('skills.status', params) as { agentId: string; skills: Array<Record<string, unknown>> };
     expect(result.agentId).toBe('hermes');
     for (const skill of result.skills) expectNerveSkill(skill);

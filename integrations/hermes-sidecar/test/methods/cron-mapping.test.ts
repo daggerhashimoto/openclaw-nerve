@@ -100,7 +100,7 @@ describe('each schedule form Hermes accepts', () => {
       const job = capturedJob(fixture);
       const view = toCronJob(job, AGENT);
       expect(view.schedule, fixture).toEqual(schedule);
-      expectValidPayload('hs-03', 'CronJob', view);
+      expectValidPayload('cron', 'CronJob', view);
       const write = scheduleToHermes('cron.add', view.schedule);
       const again = parseSchedule(write.schedule, new Date(Date.parse(String(job.created_at))));
       const want = job.schedule as Record<string, unknown>;
@@ -150,7 +150,7 @@ describe('a Hermes job as OpenClaw\'s CronJob', () => {
       capturedJob('cron-jobs-pause.json'),
       capturedJob('cron-jobs-update.json'),
     ];
-    for (const job of jobs) expectValidPayload('hs-03', 'CronJob', toCronJob(job, AGENT));
+    for (const job of jobs) expectValidPayload('cron', 'CronJob', toCronJob(job, AGENT));
   });
 
   it('reads the last run, the next run and the run state', () => {
@@ -207,7 +207,7 @@ describe('a Hermes job as OpenClaw\'s CronJob', () => {
       last_run_at: '2026-12-09T21:41:00+00:00',
     };
     const view = toCronJob(rich, AGENT);
-    expectValidPayload('hs-03', 'CronJob', view);
+    expectValidPayload('cron', 'CronJob', view);
     expect(view.payload).toEqual({ kind: 'agentTurn', message: base.prompt, model: 'opencode-go/glm-5.3' });
     expect(view.delivery).toEqual({ mode: 'announce' });
     expect(view.state).toMatchObject({ lastRunStatus: 'ok', lastDeliveryStatus: 'not-delivered', lastDeliveryError: 'chat not found' });
@@ -242,7 +242,7 @@ describe('a Hermes job as OpenClaw\'s CronJob', () => {
       expect(view.delivery, JSON.stringify(deliver)).toEqual({ mode });
       if (words) expect(view.description, JSON.stringify(deliver)).toContain(words);
       else expect(view.description ?? '', JSON.stringify(deliver)).not.toContain('delivers');
-      expectValidPayload('hs-03', 'CronJob', view);
+      expectValidPayload('cron', 'CronJob', view);
     }
   });
 
@@ -263,7 +263,7 @@ describe('a Hermes job as OpenClaw\'s CronJob', () => {
       last_run_at: 1_796_852_460,
     } as unknown as HermesJob;
     const view = toCronJob(odd, AGENT);
-    expectValidPayload('hs-03', 'CronJob', view);
+    expectValidPayload('cron', 'CronJob', view);
     expect(view).toMatchObject({ enabled: false, createdAtMs: 0, payload: { kind: 'agentTurn', message: base.prompt } });
     expect(view.payload.model).toBeUndefined();
     expect(view.state.nextRunAtMs).toBeUndefined();
@@ -614,7 +614,7 @@ describe('cron run sessions', () => {
       model: 'deepseek-v4.1-flash',
       usage: { input_tokens: 10_440, output_tokens: 38, cache_read_tokens: 768, cache_write_tokens: 0 },
     });
-    expectValidPayload('hs-03', 'CronRunLogEntry', entry);
+    expectValidPayload('cron', 'CronRunLogEntry', entry);
     expect(sessionEntry({ ...session, ended_at: null }, renamed, renamed.id)).toBeNull();
 
     // The captured job ran about a second after this session ended: the same run
@@ -623,7 +623,7 @@ describe('cron run sessions', () => {
     // With no session for its last run, the job's own record is the entry
     const alone = withLastRun([], renamed);
     expect(alone).toEqual([{ ts: Date.parse('2026-12-09T21:41:00.150Z'), jobId: '07ef41b0e7f1', jobName: 'hsr0-cron-expr-renamed', action: 'finished', status: 'ok' }]);
-    expectValidPayload('hs-03', 'CronRunLogEntry', alone[0]);
+    expectValidPayload('cron', 'CronRunLogEntry', alone[0]);
     expect(withLastRun([entry], capturedJob('cron-jobs-get.json'))).toEqual([entry]);
   });
 

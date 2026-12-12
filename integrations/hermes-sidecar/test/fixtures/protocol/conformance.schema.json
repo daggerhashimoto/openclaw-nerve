@@ -1,321 +1,468 @@
 {
- "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for hs-10, written by scripts/extract-card-schemas.mjs from test/fixtures/protocol/hs-10.roots.json: 6 definitions named there and what they reference, and the methods map entries of the manifest methods owned by HS-10. Definitions are copied unchanged.",
+ "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for conformance, written by scripts/extract-group-schemas.mjs from test/fixtures/protocol/conformance.roots.json: 6 definitions named there and what they reference, and the methods map entries of the manifest methods owned by conformance. Definitions are copied unchanged.",
  "$schema": "http://json-schema.org/draft-07/schema#",
- "$id": "https://openclaw.ai/protocol.schema.json#hs-10",
+ "$id": "https://openclaw.ai/protocol.schema.json#conformance",
  "methods": {},
  "roots": [
-  "ConnectParams",
-  "ErrorShape",
+  "AgentEvent",
+  "ChatEvent",
   "EventFrame",
   "HelloOk",
   "RequestFrame",
   "ResponseFrame"
  ],
  "definitions": {
-  "ConnectParams": {
+  "AgentEvent": {
    "type": "object",
    "required": [
-    "minProtocol",
-    "maxProtocol",
-    "client"
+    "runId",
+    "seq",
+    "stream",
+    "ts",
+    "data"
    ],
    "properties": {
-    "minProtocol": {
-     "type": "integer",
-     "minimum": 1
-    },
-    "maxProtocol": {
-     "type": "integer",
-     "minimum": 1
-    },
-    "client": {
-     "type": "object",
-     "required": [
-      "id",
-      "version",
-      "platform",
-      "mode"
-     ],
-     "properties": {
-      "id": {
-       "enum": [
-        "webchat-ui",
-        "openclaw-control-ui",
-        "openclaw-browser-copilot",
-        "openclaw-tui",
-        "webchat",
-        "cli",
-        "gateway-client",
-        "openclaw-macos",
-        "openclaw-linux",
-        "openclaw-ios",
-        "openclaw-watchos",
-        "openclaw-android",
-        "node-host",
-        "openclaw-worker",
-        "test",
-        "fingerprint",
-        "openclaw-probe"
-       ]
-      },
-      "displayName": {
-       "type": "string",
-       "minLength": 1
-      },
-      "version": {
-       "type": "string",
-       "minLength": 1
-      },
-      "buildId": {
-       "type": "string",
-       "minLength": 1,
-       "maxLength": 96
-      },
-      "platform": {
-       "type": "string",
-       "minLength": 1
-      },
-      "deviceFamily": {
-       "type": "string",
-       "minLength": 1
-      },
-      "modelIdentifier": {
-       "type": "string",
-       "minLength": 1
-      },
-      "timeZone": {
-       "type": "string",
-       "minLength": 1,
-       "maxLength": 64
-      },
-      "mode": {
-       "enum": [
-        "webchat",
-        "cli",
-        "ui",
-        "backend",
-        "node",
-        "worker",
-        "probe",
-        "test"
-       ]
-      },
-      "instanceId": {
-       "type": "string",
-       "minLength": 1
-      }
-     },
-     "additionalProperties": false
-    },
-    "caps": {
-     "type": "array",
-     "items": {
-      "type": "string",
-      "minLength": 1
-     },
-     "default": []
-    },
-    "includeSessionMessageBodies": {
-     "type": "boolean"
-    },
-    "commands": {
-     "type": "array",
-     "items": {
-      "type": "string",
-      "minLength": 1
-     }
-    },
-    "computerUse": {},
-    "workerRuns": {
-     "type": "object",
-     "required": [
-      "bundleHash",
-      "openclawVersion",
-      "protocolFeatures"
-     ],
-     "properties": {
-      "bundleHash": {
-       "type": "string",
-       "minLength": 64,
-       "maxLength": 64,
-       "pattern": "^[a-f0-9]{64}$"
-      },
-      "openclawVersion": {
-       "type": "string",
-       "minLength": 1,
-       "maxLength": 128
-      },
-      "protocolFeatures": {
-       "type": "array",
-       "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 128
-       },
-       "maxItems": 64,
-       "uniqueItems": true
-      },
-      "bundlePrewarm": {
-       "type": "integer",
-       "minimum": 1,
-       "maximum": 9007199254740991
-      }
-     },
-     "additionalProperties": false,
-     "x-openclaw-since": "2026.7"
-    },
-    "permissions": {
-     "type": "object",
-     "patternProperties": {
-      "^.*$": {
-       "type": "boolean"
-      }
-     }
-    },
-    "pathEnv": {
-     "type": "string"
-    },
-    "role": {
+    "runId": {
      "type": "string",
      "minLength": 1
     },
-    "scopes": {
-     "type": "array",
-     "items": {
-      "type": "string",
-      "minLength": 1
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "stream": {
+     "type": "string",
+     "minLength": 1
+    },
+    "ts": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "spawnedBy": {
+     "type": "string",
+     "minLength": 1
+    },
+    "isHeartbeat": {
+     "type": "boolean"
+    },
+    "data": {
+     "type": "object",
+     "patternProperties": {
+      "^.*$": {}
      }
     },
-    "modelCatalog": {
-     "anyOf": [
-      {
-       "type": "object",
-       "properties": {
-        "agentId": {
-         "type": "string",
-         "minLength": 1
-        },
-        "sessionKey": {
-         "type": "string",
-         "minLength": 1
-        }
-       },
-       "additionalProperties": false
-      },
-      {
-       "type": "object",
-       "required": [
-        "shortId"
-       ],
-       "properties": {
-        "agentId": {
-         "type": "string",
-         "minLength": 1
-        },
-        "shortId": {
-         "type": "string",
-         "minLength": 1
-        },
-        "slugHint": {
-         "type": "string",
-         "minLength": 1
-        }
-       },
-       "additionalProperties": false
-      }
-     ]
-    },
-    "device": {
-     "type": "object",
-     "required": [
-      "id",
-      "publicKey",
-      "signature",
-      "signedAt",
-      "nonce"
-     ],
-     "properties": {
-      "id": {
-       "type": "string",
-       "minLength": 1
-      },
-      "publicKey": {
-       "type": "string",
-       "minLength": 1
-      },
-      "signature": {
-       "type": "string",
-       "minLength": 1
-      },
-      "signedAt": {
-       "type": "integer",
-       "minimum": 0
-      },
-      "nonce": {
-       "type": "string",
-       "minLength": 1
-      }
-     },
-     "additionalProperties": false
-    },
-    "auth": {
+    "preamble": {
      "type": "object",
      "properties": {
-      "token": {
-       "type": "string"
-      },
-      "bootstrapToken": {
-       "type": "string"
-      },
-      "deviceToken": {
-       "type": "string"
-      },
-      "password": {
-       "type": "string"
-      },
-      "approvalRuntimeToken": {
-       "type": "string"
-      },
-      "agentRuntimeIdentityToken": {
+      "retainedText": {
        "type": "string"
       }
      },
      "additionalProperties": false
-    },
-    "locale": {
-     "type": "string"
-    },
-    "userAgent": {
-     "type": "string"
     }
    },
    "additionalProperties": false
   },
-  "ErrorShape": {
-   "type": "object",
-   "required": [
-    "code",
-    "message"
-   ],
-   "properties": {
-    "code": {
-     "type": "string",
-     "minLength": 1
+  "ChatEvent": {
+   "anyOf": [
+    {
+     "type": "object",
+     "required": [
+      "runId",
+      "sessionKey",
+      "seq",
+      "state",
+      "phase"
+     ],
+     "properties": {
+      "runId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "sessionKey": {
+       "type": "string",
+       "minLength": 1
+      },
+      "agentId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "spawnedBy": {
+       "type": "string",
+       "minLength": 1
+      },
+      "seq": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "state": {
+       "type": "string",
+       "const": "status"
+      },
+      "phase": {
+       "anyOf": [
+        {
+         "type": "string",
+         "const": "waiting_for_state"
+        },
+        {
+         "type": "string",
+         "const": "preparing_workspace"
+        },
+        {
+         "type": "string",
+         "const": "naming_worktree"
+        },
+        {
+         "type": "string",
+         "const": "preparing_worktree_base"
+        },
+        {
+         "type": "string",
+         "const": "creating_worktree"
+        },
+        {
+         "type": "string",
+         "const": "running_setup"
+        },
+        {
+         "type": "string",
+         "const": "provisioning_environment"
+        },
+        {
+         "type": "string",
+         "const": "preparing_context"
+        },
+        {
+         "type": "string",
+         "const": "memory_flushing"
+        },
+        {
+         "type": "string",
+         "const": "starting_model"
+        },
+        {
+         "type": "string",
+         "const": "waiting_for_model"
+        }
+       ]
+      },
+      "waitReason": {
+       "anyOf": [
+        {
+         "type": "string",
+         "const": "response"
+        },
+        {
+         "type": "string",
+         "const": "slot"
+        }
+       ]
+      },
+      "retry": {
+       "type": "object",
+       "required": [
+        "attempt",
+        "maxAttempts",
+        "reason"
+       ],
+       "properties": {
+        "attempt": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 10
+        },
+        "maxAttempts": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 10
+        },
+        "reason": {
+         "anyOf": [
+          {
+           "type": "string",
+           "const": "rate_limit"
+          },
+          {
+           "type": "string",
+           "const": "overloaded"
+          },
+          {
+           "type": "string",
+           "const": "server_error"
+          },
+          {
+           "type": "string",
+           "const": "timeout"
+          },
+          {
+           "type": "string",
+           "const": "output_limit"
+          }
+         ]
+        },
+        "retryAt": {
+         "type": "number",
+         "minimum": 0
+        }
+       },
+       "additionalProperties": false
+      }
+     },
+     "additionalProperties": false
     },
-    "message": {
-     "type": "string",
-     "minLength": 1
+    {
+     "type": "object",
+     "required": [
+      "runId",
+      "sessionKey",
+      "seq",
+      "state",
+      "deltaText"
+     ],
+     "properties": {
+      "runId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "sessionKey": {
+       "type": "string",
+       "minLength": 1
+      },
+      "agentId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "spawnedBy": {
+       "type": "string",
+       "minLength": 1
+      },
+      "seq": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "state": {
+       "type": "string",
+       "const": "delta"
+      },
+      "message": {},
+      "deltaText": {
+       "type": "string"
+      },
+      "replace": {
+       "type": "boolean"
+      },
+      "usage": {}
+     },
+     "additionalProperties": false
     },
-    "details": {},
-    "retryable": {
-     "type": "boolean"
+    {
+     "type": "object",
+     "required": [
+      "runId",
+      "sessionKey",
+      "seq",
+      "state"
+     ],
+     "properties": {
+      "runId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "sessionKey": {
+       "type": "string",
+       "minLength": 1
+      },
+      "agentId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "spawnedBy": {
+       "type": "string",
+       "minLength": 1
+      },
+      "seq": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "state": {
+       "type": "string",
+       "const": "final"
+      },
+      "message": {},
+      "usage": {},
+      "stopReason": {
+       "type": "string"
+      },
+      "yielded": {
+       "type": "boolean",
+       "const": true
+      }
+     },
+     "additionalProperties": false
     },
-    "retryAfterMs": {
-     "type": "integer",
-     "minimum": 0
+    {
+     "type": "object",
+     "required": [
+      "runId",
+      "sessionKey",
+      "seq",
+      "state"
+     ],
+     "properties": {
+      "runId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "sessionKey": {
+       "type": "string",
+       "minLength": 1
+      },
+      "agentId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "spawnedBy": {
+       "type": "string",
+       "minLength": 1
+      },
+      "seq": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "state": {
+       "type": "string",
+       "const": "aborted"
+      },
+      "localModelMayStillBeFinishing": {
+       "type": "boolean",
+       "const": true
+      },
+      "message": {},
+      "errorMessage": {
+       "type": "string"
+      },
+      "stopReason": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "type": "object",
+     "required": [
+      "runId",
+      "sessionKey",
+      "seq",
+      "state"
+     ],
+     "properties": {
+      "runId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "sessionKey": {
+       "type": "string",
+       "minLength": 1
+      },
+      "agentId": {
+       "type": "string",
+       "minLength": 1
+      },
+      "spawnedBy": {
+       "type": "string",
+       "minLength": 1
+      },
+      "seq": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "state": {
+       "type": "string",
+       "const": "error"
+      },
+      "message": {},
+      "errorMessage": {
+       "type": "string"
+      },
+      "errorKind": {
+       "anyOf": [
+        {
+         "type": "string",
+         "const": "refusal"
+        },
+        {
+         "type": "string",
+         "const": "timeout"
+        },
+        {
+         "type": "string",
+         "const": "rate_limit"
+        },
+        {
+         "type": "string",
+         "const": "context_length"
+        },
+        {
+         "type": "string",
+         "const": "state_contention"
+        },
+        {
+         "type": "string",
+         "const": "unknown"
+        }
+       ]
+      },
+      "suppressErrorNotice": {
+       "type": "boolean"
+      },
+      "errorDetail": {
+       "type": "object",
+       "properties": {
+        "provider": {
+         "type": "string",
+         "maxLength": 300
+        },
+        "model": {
+         "type": "string",
+         "maxLength": 300
+        },
+        "failoverReason": {
+         "type": "string",
+         "maxLength": 300
+        },
+        "providerRuntimeFailureKind": {
+         "type": "string",
+         "maxLength": 300
+        },
+        "providerErrorCode": {
+         "type": "string",
+         "maxLength": 300
+        },
+        "providerErrorType": {
+         "type": "string",
+         "maxLength": 300
+        },
+        "httpStatus": {
+         "type": "integer",
+         "minimum": 100,
+         "maximum": 599
+        },
+        "providerErrorMessagePreview": {
+         "type": "string",
+         "maxLength": 300
+        }
+       },
+       "additionalProperties": false
+      },
+      "usage": {},
+      "stopReason": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
     }
-   },
-   "additionalProperties": false
+   ]
   },
   "EventFrame": {
    "type": "object",

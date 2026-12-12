@@ -1,9 +1,9 @@
 {
- "card": "hs-13",
+ "group": "workspace",
  "what": "workspace files: agents.files.list, agents.files.get, agents.files.set",
  "patterns": [
   "^AgentsFiles(List|Get|Set)(Params|Result)$",
   "^AgentsFileEntry$"
  ],
- "note": "Owned by HS-13: add a pattern here and regenerate only hs-13.schema.json (scripts/extract-card-schemas.mjs ... hs-13)."
+ "note": "Owned by workspace: add a pattern here and regenerate only workspace.schema.json (scripts/extract-group-schemas.mjs ... workspace)."
 }

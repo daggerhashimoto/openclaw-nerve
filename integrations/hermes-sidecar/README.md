@@ -329,7 +329,7 @@ test/
   fixtures/     live captures from Hermes v1.0.0 (with provenance), the schema subset, one protocol schema file per method group
   unit/ gateway/ schema/ conformance/ seams/ methods/   tests; helpers/ for the harness and schema validation
 docs/           extending.md, and one file per method group
-scripts/extract-protocol-subset.mjs  extract-card-schemas.mjs
+scripts/extract-protocol-subset.mjs  extract-group-schemas.mjs
 ```
 
 ## Extending it

@@ -15,7 +15,7 @@ describe('agents.list', () => {
     h = await startHarness({ env: { HERMES_SIDECAR_AGENT_ID: 'nous' } });
     const c = await h.client();
     const result = await c.request('agents.list', {});
-    expectValidPayload('hs-02', 'AgentsListResult', result);
+    expectValidPayload('models', 'AgentsListResult', result);
     expect(result).toEqual({
       defaultId: 'nous',
       mainKey: 'main',
@@ -28,7 +28,7 @@ describe('agents.list', () => {
     h = await startHarness({ env: { HERMES_SIDECAR_AGENT_NAME: 'Atlas' } });
     const c = await h.client();
     const result = await c.request('agents.list', {}) as { agents: Array<{ id: string; name: string; identity: { name: string } }> };
-    expectValidPayload('hs-02', 'AgentsListResult', result);
+    expectValidPayload('models', 'AgentsListResult', result);
     expect(result.agents).toEqual([{ id: 'hermes', name: 'Atlas', identity: { name: 'Atlas', emoji: '☤' } }]);
   });
 

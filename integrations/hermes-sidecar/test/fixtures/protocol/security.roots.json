@@ -1,5 +1,5 @@
 {
- "card": "hs-10",
+ "group": "security",
  "what": "security hardening: connect, hello-ok and error shapes",
  "patterns": [
   "^ConnectParams$",
@@ -9,5 +9,5 @@
   "^ResponseFrame$",
   "^EventFrame$"
  ],
- "note": "Owned by HS-10: add a pattern here and regenerate only hs-10.schema.json (scripts/extract-card-schemas.mjs ... hs-10)."
+ "note": "Owned by security: add a pattern here and regenerate only security.schema.json (scripts/extract-group-schemas.mjs ... security)."
 }

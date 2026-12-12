@@ -28,7 +28,8 @@ export async function memoryStore(args: Readonly<Record<string, unknown>>, ctx: 
   // Nerve shows an entry's line breaks as LINE_BREAK_MARK, and its own write through
   // agents.files.set has already turned them back into line breaks: the same text here matches
   // that entry instead of adding a second one
-  const entry = text.split(LINE_BREAK_MARK).join('\n');
+  // Hermes reads MEMORY.md in text mode, where \r\n and \r are line breaks: so are they here
+  const entry = text.split(LINE_BREAK_MARK).join('\n').replace(/\r\n?/g, '\n');
   // The entry delimiter is the file's structure: as content it would split this entry or the next
   // on a later read, also as a last line holding only § (the stripped text is what is stored)
   const content = pyStrip(entry);

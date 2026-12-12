@@ -52,6 +52,8 @@ describe.skipIf(!HAS_PYTHON)('POST /tools/invoke memory_store', () => {
     expect(split.status).toBe(400);
     const trailing = await invokeTool(port, { tool: 'memory_store', args: { text: 'a ↵ §' } });
     expect(trailing.status).toBe(400);
+    const crlf = await invokeTool(port, { tool: 'memory_store', args: { text: 'a\r\n§\r\nb' } });
+    expect(crlf.status).toBe(400);
     expect(await fs.readFile(path.join(home, 'memories', 'MEMORY.md'), 'utf8')).toBe(`${before}\n§\nfirst line\nsecond line`);
   });
 

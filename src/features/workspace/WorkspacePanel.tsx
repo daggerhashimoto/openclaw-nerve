@@ -146,6 +146,8 @@ function getInitialTab(canShowKanban: boolean): TabId {
 let lastAppliedFocusNonce: number | null = null;
 
 interface WorkspacePanelProps {
+  /** null while the board is loading, undefined when workspace should fetch its own badge. */
+  backgroundCronCount?: number | null;
   workspaceAgentId: string;
   memories: Memory[];
   onRefreshMemories: (signal?: AbortSignal) => void | Promise<void>;
@@ -166,6 +168,7 @@ interface WorkspacePanelProps {
 }
 
 export function WorkspacePanel({
+  backgroundCronCount,
   workspaceAgentId,
   memories,
   onRefreshMemories,
@@ -180,10 +183,10 @@ export function WorkspacePanel({
 }: WorkspacePanelProps) {
   const { kanbanVisible } = useSettings();
   const [activeTab, setActiveTab] = useState<TabId>(() => getInitialTab(kanbanVisible));
-  // One instance for the tab badge and the Crons tab, polling while the tab is in view
-  const crons = useCrons({ active: activeTab === 'crons' });
-
   const [visitedTabs, setVisitedTabs] = useState<Set<TabId>>(() => new Set([activeTab]));
+  // Once opened, the tab owns its count so edits are reflected immediately.
+  const loadBadge = backgroundCronCount === undefined || visitedTabs.has('crons');
+  const crons = useCrons({ active: activeTab === 'crons', loadBadge });
 
   const handleTabChange = useCallback((tab: TabId) => {
     setActiveTab(tab);
@@ -234,7 +237,7 @@ export function WorkspacePanel({
       <WorkspaceTabs
         activeTab={activeTab}
         onTabChange={handleTabChange}
-        cronCount={crons.activeCount || undefined}
+        cronCount={(loadBadge ? crons.activeCount : backgroundCronCount) || undefined}
         kanbanCount={undefined}
         showKanban={kanbanVisible}
       />

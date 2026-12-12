@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- hook intentionally co-located with provider */
-import { createContext, useContext, useCallback, useRef, useState, useEffect, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useCallback, useRef, useState, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { useTTS, migrateTTSProvider, type TTSProvider } from '@/features/tts/useTTS';
 import { normalizeUiSoundVolume, setUiSoundVolume as applyUiSoundVolume } from '@/features/voice/audio-feedback';
 import { getWakeWordSupport } from '@/features/voice/wakeWordSupport';
@@ -218,7 +218,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     applyFont(font);
   }, [font]);
 
-  useEffect(() => {
+  // Apply mute before the app's passive effect can start the sound downloads.
+  useLayoutEffect(() => {
     applyUiSoundVolume(uiSoundVolume);
   }, [uiSoundVolume]);
 

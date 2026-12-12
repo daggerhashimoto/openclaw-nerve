@@ -64,7 +64,7 @@ vi.mock('@/contexts/GatewayContext', async () => {
 vi.mock('./useAttentionSources', () => ({
   useAttentionSources: (args: { active: boolean; kanbanPollMs?: number }) => {
     world.sourceArgs.push(args);
-    return { tasks: world.tasks, proposals: [], crons: [], sources: world.polled, refresh: () => {} };
+    return { tasks: world.tasks, proposals: [], crons: [{ enabled: true }, { enabled: false }], sources: world.polled, refresh: () => {} };
   },
 }));
 vi.mock('./execApprovals', () => ({
@@ -123,6 +123,18 @@ afterEach(() => {
 });
 
 describe('BoardFleetReader', () => {
+  it('reports the active cron count separately and lets workspace take over after an error', () => {
+    const onCronCount = vi.fn();
+    render(<BoardFleetReader active kanbanEnabled onCronCount={onCronCount} />);
+    expect(onCronCount).not.toHaveBeenCalled();
+    answer(() => { world.polled.crons = live(T0); });
+    expect(onCronCount).toHaveBeenLastCalledWith(1);
+    answer(() => { world.polled.crons = { state: 'error' }; });
+    expect(onCronCount).toHaveBeenLastCalledWith(undefined);
+    answer(() => { world.polled.crons = { state: 'off' }; });
+    expect(onCronCount).toHaveBeenLastCalledWith(0);
+  });
+
   it('publishes nothing until every source has answered, then the board counts', () => {
     world.tasks = [review];
     const view = render(<><BoardFleetReader active kanbanEnabled /><Probe /></>);

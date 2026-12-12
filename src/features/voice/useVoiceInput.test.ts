@@ -222,7 +222,7 @@ describe('useVoiceInput', () => {
 
       expect(result.current.voiceState).toBe('listening');
       expect(result.current.wakeWordEnabled).toBe(true);
-      expect(audioFeedback.ensureAudioContext).toHaveBeenCalled();
+      expect(audioFeedback.ensureAudioContext).toHaveBeenCalledWith({ warm: true });
     });
 
     it('should transition back to idle when wake word is disabled', async () => {

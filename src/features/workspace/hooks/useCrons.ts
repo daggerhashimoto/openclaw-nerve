@@ -121,7 +121,7 @@ const CRONS_RUN_REFRESH_MS = 5_000;
  * While `active` (the Crons tab is in view) the jobs are loaded again on a timer, so a run's result,
  * a failure and the next-run times do not go stale. Nothing is asked while the page is hidden.
  */
-export function useCrons({ active = false }: { active?: boolean } = {}) {
+export function useCrons({ active = false, loadBadge = true }: { active?: boolean; loadBadge?: boolean } = {}) {
   const [jobs, setJobs] = useState<CronJob[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -176,13 +176,13 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
   // Takes no argument, so it can sit straight on an onClick
   const fetchJobs = useCallback(() => loadJobs(false), [loadJobs]);
 
-  // Auto-fetch on first mount so activeCount is available immediately (e.g. for tab badge)
+  // An off-screen board reader may already be supplying the badge.
   useEffect(() => {
-    if (!fetchedRef.current && !unavailable) {
+    if ((active || loadBadge) && !fetchedRef.current && !unavailable) {
       fetchedRef.current = true;
       fetchJobs();
     }
-  }, [fetchJobs, unavailable]);
+  }, [active, loadBadge, fetchJobs, unavailable]);
 
   // While the tab is in view: load now, then every 30 s, and again when the page comes back. A hidden
   // page asks for nothing, and a request still waiting is waited for rather than queued behind.

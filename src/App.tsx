@@ -27,6 +27,7 @@ import { useSettings, type STTInputMode } from '@/contexts/SettingsContext';
 import { getSessionKey } from '@/types';
 import { useConnectionManager } from '@/hooks/useConnectionManager';
 import { useDashboardData } from '@/hooks/useDashboardData';
+import { warmSounds } from '@/features/voice/audio-feedback';
 import { useGatewayRestart } from '@/hooks/useGatewayRestart';
 import { BootMark } from '@/components/BootMark';
 import { TopBar } from '@/components/TopBar';
@@ -510,6 +511,22 @@ export default function App({ onLogout }: AppProps) {
 
   // View mode state (attention | chat | kanban), persisted to localStorage
   const [viewMode, setViewModeRaw] = useState<ViewMode>(() => readInitialViewMode(kanbanVisible));
+  // On a cold Chat opening, off-screen reads and sound downloads compete with
+  // the gateway handshake and first messages. Never pause them on later switches.
+  const [openingChat, setOpeningChat] = useState(() => viewMode === 'chat');
+  if (openingChat && (viewMode !== 'chat' || historyLoaded || sessionsReady || dialogOpen)) {
+    setOpeningChat(false);
+  }
+  useEffect(() => {
+    if (!openingChat) return;
+    // A stalled gateway must not hold up the rest of the app indefinitely.
+    const timer = setTimeout(() => setOpeningChat(false), 3500);
+    return () => clearTimeout(timer);
+  }, [openingChat]);
+  useEffect(() => {
+    if (!openingChat && uiSoundVolume > 0) warmSounds();
+  }, [openingChat, uiSoundVolume]);
+  const [backgroundCronCount, setBackgroundCronCount] = useState<number | null | undefined>(null);
   // Attention stays mounted once it has been shown, so its scroll and frozen order survive a visit elsewhere
   const [attentionMounted, setAttentionMounted] = useState(() => viewMode === 'attention');
   const [chatMounted, setChatMounted] = useState(() => viewMode === 'chat');
@@ -1493,6 +1510,7 @@ export default function App({ onLogout }: AppProps) {
         <PanelErrorBoundary name="Workspace">
           <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
             <WorkspacePanel
+              backgroundCronCount={viewMode === 'chat' ? backgroundCronCount : undefined}
               workspaceAgentId={workspaceAgentId}
               memories={memories}
               onRefreshMemories={refreshMemories}
@@ -1546,6 +1564,7 @@ export default function App({ onLogout }: AppProps) {
     <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
       <PanelErrorBoundary name="Workspace">
         <WorkspacePanel
+          backgroundCronCount={viewMode === 'chat' ? backgroundCronCount : undefined}
           workspaceAgentId={workspaceAgentId}
           memories={memories}
           onRefreshMemories={refreshMemories}
@@ -1844,7 +1863,7 @@ export default function App({ onLogout }: AppProps) {
         {viewMode !== 'attention' && (
           <SilentBoundary name="BoardFleetReader">
             <Suspense fallback={null}>
-              <BoardFleetReader active kanbanEnabled={kanbanVisible} />
+              <BoardFleetReader active={!openingChat} kanbanEnabled={kanbanVisible} onCronCount={setBackgroundCronCount} />
             </Suspense>
           </SilentBoundary>
         )}

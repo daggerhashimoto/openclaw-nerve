@@ -14,6 +14,8 @@ type SaveAllResult = { ok: boolean; failedPath?: string; conflict?: boolean };
 const originalFetch = global.fetch;
 
 const onlineStatus = vi.hoisted(() => ({ value: true }));
+const warmSounds = vi.hoisted(() => vi.fn());
+vi.mock('@/features/voice/audio-feedback', () => ({ warmSounds }));
 const connection = vi.hoisted(() => ({
   state: 'connected' as 'disconnected' | 'connecting' | 'connected' | 'reconnecting',
   reconnectAttempt: 0,
@@ -191,6 +193,7 @@ vi.mock('@/contexts/ChatContext', () => ({
 vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: () => ({
     soundEnabled: false,
+    uiSoundVolume: 1,
     toggleSound: vi.fn(),
     ttsProvider: 'off',
     ttsModel: 'none',
@@ -2019,6 +2022,43 @@ describe('App Desk landing', () => {
     expect(screen.queryByTestId('chat-room-names')).not.toBeInTheDocument();
   });
 
+  it.each(['history', 'sessions', 'deadline', 'Desk'])('releases background work on %s during a cold Chat opening', async reason => {
+    seedChatLanding();
+    sessionContext.sessionsReady = false;
+    chatOverrides.historyLoaded = false;
+    warmSounds.mockClear();
+    onTestFinished(() => {
+      sessionContext.sessionsReady = true;
+      delete chatOverrides.historyLoaded;
+      vi.useRealTimers();
+    });
+    if (reason === 'deadline') vi.useFakeTimers();
+    const view = render(<App />);
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
+    expect(warmSounds).not.toHaveBeenCalled();
+    if (reason === 'Desk') {
+      fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+      expect(await screen.findByTestId('attention-view')).toHaveAttribute('data-active', 'true');
+      expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
+    } else {
+      if (reason === 'deadline') {
+        await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+        vi.useRealTimers();
+      } else {
+        if (reason === 'history') chatOverrides.historyLoaded = true;
+        else sessionContext.sessionsReady = true;
+        view.rerender(<App />);
+      }
+      expect(await screen.findByTestId('background-counts')).toBeInTheDocument();
+      sessionContext.sessionsReady = false;
+      chatOverrides.historyLoaded = false;
+      view.rerender(<App />);
+      expect(screen.getByTestId('background-counts')).toBeInTheDocument();
+    }
+    expect(warmSounds).toHaveBeenCalledTimes(1);
+  });
+
   it('opens a saved chat with background counts and hands them over when Desk opens', async () => {
     seedChatLanding();
     render(<App />);
@@ -2325,7 +2365,7 @@ describe('App entry links', () => {
 });
 
 /** Per-test values merged over the mocked chat context, such as a reply in progress. */
-const chatOverrides = vi.hoisted(() => ({}) as { isGenerating?: boolean; handleAbort?: () => void });
+const chatOverrides = vi.hoisted(() => ({}) as { isGenerating?: boolean; handleAbort?: () => void; historyLoaded?: boolean });
 
 describe('App Ctrl+C while a reply streams', () => {
   const lastShortcuts = () => (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []) as ShortcutConfig[];

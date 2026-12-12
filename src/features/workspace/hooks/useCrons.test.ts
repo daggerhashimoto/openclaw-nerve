@@ -174,6 +174,33 @@ describe('useCrons refreshing', () => {
     vi.unstubAllGlobals();
   });
 
+  it('skips a shared badge read but loads immediately on opening the tab', async () => {
+    const { result, rerender } = renderHook(
+      (active: boolean) => useCrons({ active, loadBadge: false }), { initialProps: false },
+    );
+    await advance(POLL_MS);
+    expect(jobsCalls()).toBe(0);
+    rerender(true);
+    await advance(0);
+    expect(jobsCalls()).toBe(1);
+    expect(result.current.jobs).toHaveLength(1);
+    rerender(false);
+    await advance(POLL_MS);
+    expect(jobsCalls()).toBe(1);
+  });
+
+  it('fetches its own badge once if the background reader fails', async () => {
+    const { rerender } = renderHook(
+      (loadBadge: boolean) => useCrons({ loadBadge }), { initialProps: false },
+    );
+    expect(jobsCalls()).toBe(0);
+    rerender(true);
+    await advance(0);
+    rerender(false);
+    rerender(true);
+    expect(jobsCalls()).toBe(1);
+  });
+
   it('loads the jobs once when it is not in view, and never polls', async () => {
     const { result } = renderHook(() => useCrons());
     await advance(0);

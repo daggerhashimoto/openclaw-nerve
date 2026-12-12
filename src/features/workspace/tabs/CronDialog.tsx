@@ -183,7 +183,11 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
   const [cronExpr, setCronExpr] = useState(() => prefill?.schedule || '0 9 * * *');
   const [cronTz, setCronTz] = useState(() => prefill?.scheduleTz || '');
   const [everyMs, setEveryMs] = useState(() => prefill?.everyMs?.toString() || '3600000');
-  const [atTime, setAtTime] = useState(() => prefill?.at ? isoToLocal(prefill.at) : '');
+  const [atTime, setAtTime] = useState(() => {
+    const original = prefill?.scheduleKind === 'at' ? prefill.at : undefined;
+    const initial = original ? isoToLocal(original) : '';
+    return { original, initial, value: initial };
+  });
   // A job Nerve set up to send its result carries the send line in its prompt and delivery
   // mode none; read the channel and recipient back from that line.
   const prefillSplit = splitDeliveryInstruction(prefill?.message || '');
@@ -299,10 +303,16 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     } else if (scheduleKind === 'every') {
       schedule = { kind: 'every', everyMs: parseInt(everyMs) };
     } else {
-      if (!atTime.trim()) { setError('Date/time required'); return; }
-      const parsedAt = new Date(atTime);
-      if (Number.isNaN(parsedAt.getTime())) { setError('Enter a valid date/time'); return; }
-      schedule = { kind: 'at', at: parsedAt.toISOString() };
+      const { value, initial, original } = atTime;
+      if (!value.trim()) { setError('Date/time required'); return; }
+      // The displayed minute loses seconds and cannot distinguish the two sides of a DST overlap.
+      if (original && value === initial) {
+        schedule = { kind: 'at', at: original };
+      } else {
+        const parsedAt = new Date(value);
+        if (Number.isNaN(parsedAt.getTime())) { setError('Enter a valid date/time'); return; }
+        schedule = { kind: 'at', at: parsedAt.toISOString() };
+      }
     }
 
     // Build payload
@@ -479,8 +489,8 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
                   <input
                     id="cron-at-time"
                     type="datetime-local"
-                    value={atTime}
-                    onChange={e => setAtTime(e.target.value)}
+                    value={atTime.value}
+                    onChange={e => setAtTime({ ...atTime, value: e.target.value })}
                     className="cockpit-input cockpit-input-mono [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-calendar-picker-indicator]:hover:opacity-100"
                   />
                   <span className="cockpit-field-hint">Use this for a single future run.</span>

@@ -164,7 +164,7 @@ describe('a POST /tools/invoke the tools facade refuses with 401', () => {
   it('is told to the hardening, with the request', async () => {
     const told: Array<{ peer: string | undefined; path: string | undefined }> = [];
     h = await startHarness({ sidecar: { hardening: { noteHttpAuthFailure: (req) => { told.push({ peer: req.socket.remoteAddress, path: req.url }); } } } });
-    const body = JSON.stringify({ tool: 'memory_store', args: {}, sessionKey: 'main' });
+    const body = JSON.stringify({ tool: 'memory_recall', args: {}, sessionKey: 'main' });
     const post = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${h.sidecar.port}/tools/invoke`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
     expect((await post({ Authorization: 'Bearer wrong-token-0123456789' })).status).toBe(401);
     expect((await post({})).status).toBe(401);

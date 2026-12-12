@@ -79,4 +79,13 @@ describe('workspace routes on a partial gateway', () => {
     const res = await app.request('/api/workspace/soul');
     expect(await res.json()).toEqual({ ok: true, content: 'soul', remoteWorkspace: true });
   });
+
+  it('still offers to create a missing local file if the gateway cannot supply a template', async () => {
+    const app = await mount(null, { localWorkspace: true });
+    const { gatewayFilesGet } = await import('../lib/gateway-rpc.js');
+    vi.mocked(gatewayFilesGet).mockRejectedValueOnce(new Error('Gateway unavailable'));
+    const res = await app.request('/api/workspace/soul');
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ ok: false, error: 'File not found' });
+  });
 });

@@ -1,0 +1,45 @@
+{
+  "capture": "messages-single-error-unknown",
+  "area": "messages",
+  "captured_at": "2026-12-09T21:30:08.553881Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server_store.py:160",
+  "note": "Unknown message id.",
+  "request": {
+    "method": "GET",
+    "path": "/api/sessions/hsr0-seed-paging/messages/99999999",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "120",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 9,
+    "body": {
+      "error": {
+        "message": "Message not found",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "message_not_found"
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 /** Tests for ws-proxy — connection, relaying, auth, and lifecycle. */
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
+import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { MockGateway } from '../../src/test/mock-gateway.js';
 
@@ -307,6 +308,35 @@ describe('ws-proxy', () => {
       expect(deleteMsg).toBeTruthy();
 
       ws.close();
+    });
+
+    it('relays text after connect without parsing it or changing the wire opcode', async () => {
+      // The echo gateway never parses the frame, so a parse of this payload would be the proxy's.
+      const echo = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+      echo.on('connection', (peer) => {
+        peer.on('message', (data, binary) => peer.send(data, { binary }));
+        peer.send(JSON.stringify({ type: 'event', event: 'connect.challenge', payload: { nonce: 'echo' } }));
+      });
+      await once(echo, 'listening');
+      const addr = echo.address();
+      const target = `ws://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+      const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(target)}`);
+      const parse = vi.spyOn(JSON, 'parse');
+      try {
+        await waitForMessage(ws);
+        ws.send(JSON.stringify({ type: 'req', method: 'connect', id: 'c1', params: {} }));
+        expect(JSON.parse(await waitForMessage(ws)).params.device).toBeDefined();
+        const frame = JSON.stringify({ type: 'req', method: 'chat.send', params: { message: 'hello 🌍' } });
+        ws.send(frame);
+        const [reply, isBinary] = await once(ws, 'message', { signal: AbortSignal.timeout(3000) });
+        expect(isBinary).toBe(false);
+        expect(reply.toString()).toBe(frame);
+        expect(parse).not.toHaveBeenCalledWith(frame);
+      } finally {
+        parse.mockRestore();
+        ws.terminate();
+        echo.close();
+      }
     });
 
     it('relays gateway messages to client', async () => {

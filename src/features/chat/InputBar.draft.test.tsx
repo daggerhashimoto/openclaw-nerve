@@ -5,9 +5,10 @@ import type { SendResult } from './types';
 
 // Use the real history and Tab hooks. A fresh sessions array on every render
 // would cancel Tab completion on its own, hiding stale Escape restores.
+const room = vi.hoisted(() => ({ current: 'chat' }));
 vi.mock('@/contexts/SessionContext', () => {
   const sessions = [{ label: 'Delta' }];
-  return { useSessionContext: () => ({ sessions, currentSession: 'chat' }) };
+  return { useSessionContext: () => ({ sessions, currentSession: room.current }) };
 });
 vi.mock('@/contexts/SettingsContext', () => ({ useSettings: () => ({}) }));
 vi.mock('@/features/voice/useVoiceInput', () => ({
@@ -18,10 +19,15 @@ function renderComposer() {
   let resolve!: (result: SendResult) => void;
   const pending = new Promise<SendResult>((done) => { resolve = done; });
   const onSend = vi.fn(() => pending);
-  render(<InputBar onSend={onSend} isGenerating={false} />);
+  const { unmount, rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
   const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
   return {
     input,
+    unmount,
+    switchRoom: (next: string) => {
+      room.current = next;
+      rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    },
     onSend,
     type: (value: string) => fireEvent.input(input, { target: { value } }),
     press: (key: string) => fireEvent.keyDown(input, { key }),
@@ -33,6 +39,7 @@ const refused = { ok: false, error: 'Not connected' } as const;
 
 describe('composer drafts across sends', () => {
   beforeEach(() => {
+    room.current = 'chat';
     resetInputBarComposerSnapshotForTests();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
   });
@@ -71,6 +78,35 @@ describe('composer drafts across sends', () => {
     expect(input.value).toBe(expected);
     press('Escape');
     expect(input.value).toBe(expected);
+  });
+
+  it('leaves Tab navigation in another room alone when a send is refused', async () => {
+    const { input, type, press, finish, switchRoom } = renderComposer();
+    type('retry');
+    press('Enter');
+    switchRoom('other');
+    type('De');
+    press('Tab');
+    expect(input.value).toBe('Delta');
+    await finish(refused);
+    press('Escape');
+    expect(input.value).toBe('De');
+    switchRoom('chat');
+    expect(input.value).toBe('retry');
+  });
+
+  it('invalidates Tab snapshots in the remounted composer receiving a refusal', async () => {
+    const original = renderComposer();
+    original.type('retry');
+    original.press('Enter');
+    original.unmount();
+    const { input, type, press } = renderComposer();
+    type('De');
+    press('Tab');
+    expect(input.value).toBe('Delta');
+    await original.finish(refused);
+    press('Escape');
+    expect(input.value).toBe('retry\n\nDelta');
   });
 
   it('keeps both drafts on Escape after a Tab completion while a send was pending', async () => {

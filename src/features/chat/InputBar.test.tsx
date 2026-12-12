@@ -2,6 +2,8 @@ import { createRef } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { InputBar, type InputBarHandle, resetInputBarComposerSnapshotForTests } from './InputBar';
+import type { useInputHistory } from '@/hooks/useInputHistory';
+import type { OutgoingUploadPayload, SendResult } from './types';
 import { setVoiceCallActive } from '@/features/voice-call/voiceCallActive';
 import { compressImage } from './image-compress';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
@@ -27,6 +29,7 @@ type MockVoiceState = 'idle' | 'listening' | 'recording' | 'transcribing';
 
 const { voiceMock, settingsMock, resetVoiceAndSettingsMocks } = vi.hoisted(() => {
   const voiceMock = {
+    room: 'agent:main:main',
     voiceState: 'idle' as MockVoiceState,
     isStarting: false,
     interimTranscript: '',
@@ -38,6 +41,7 @@ const { voiceMock, settingsMock, resetVoiceAndSettingsMocks } = vi.hoisted(() =>
   };
   const settingsMock = { liveTranscriptionPreview: false };
   const resetVoiceAndSettingsMocks = () => {
+    voiceMock.room = 'agent:main:main';
     voiceMock.voiceState = 'idle';
     voiceMock.isStarting = false;
     voiceMock.interimTranscript = '';
@@ -79,10 +83,10 @@ vi.mock('@/hooks/useTabCompletion', () => ({
 }));
 
 const { mockUseInputHistory } = vi.hoisted(() => ({
-  mockUseInputHistory: vi.fn(() => ({
+  mockUseInputHistory: vi.fn<typeof useInputHistory>(() => ({
     addToHistory: vi.fn(),
     isNavigating: vi.fn(() => false),
-    reset: vi.fn(),
+    reset: vi.fn(() => ''),
     navigateUp: vi.fn(() => null),
     navigateDown: vi.fn(() => null),
   })),
@@ -96,6 +100,7 @@ vi.mock('@/contexts/SessionContext', () => ({
   useSessionContext: () => ({
     sessions: [],
     agentName: 'Agent',
+    currentSession: voiceMock.room,
   }),
 }));
 
@@ -554,7 +559,7 @@ describe('InputBar', () => {
     uploadReferenceGate = new Promise<void>((resolve) => {
       releaseUpload = resolve;
     });
-    const onSend = vi.fn(async () => ({ ok: true }));
+    const onSend = vi.fn<(text: string, attachments?: unknown, uploadPayload?: OutgoingUploadPayload) => Promise<SendResult>>(async () => ({ ok: true }));
     render(<InputBar onSend={onSend} isGenerating={false} />);
 
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
@@ -584,20 +589,16 @@ describe('InputBar', () => {
     fireEvent.click(send);
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 
-    const [text, attachments, uploadPayload] = onSend.mock.calls[0] as [
-      string,
-      unknown,
-      { descriptors?: Array<{ name: string }> } | undefined,
-    ];
+    const [text, attachments, uploadPayload] = onSend.mock.calls[0];
     expect(text).toBe('send with photo');
     expect(attachments).toBeUndefined();
     expect(uploadPayload?.descriptors?.[0]?.name).toBe('staged-photo.jpg');
   });
 
   it('sends a message with files once when Enter is pressed again while it is still going out', async () => {
-    let finishSend!: (result: { ok: boolean }) => void;
-    const onSend = vi.fn((text: string) => (text === 'read this'
-      ? new Promise<{ ok: boolean }>((resolve) => { finishSend = resolve; })
+    let finishSend!: (result: SendResult) => void;
+    const onSend = vi.fn((text: string): Promise<SendResult> | SendResult => (text === 'read this'
+      ? new Promise<SendResult>((resolve) => { finishSend = resolve; })
       : { ok: true }));
     render(<InputBar onSend={onSend} isGenerating={false} />);
 
@@ -688,6 +689,135 @@ describe('InputBar', () => {
     }
   });
 
+  it('recovers dictation only in the original room, without answering another room’s question', () => {
+    const onSend = vi.fn();
+    const route = vi.fn(() => true);
+    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: 'original text' } });
+    const finish = voiceMock.onTranscription!;
+    voiceMock.room = 'agent:other:main';
+    rerender(<InputBar onSend={onSend} isGenerating={false} question={{ id: 'q2', secret: false, busy: false, route }} />);
+    fireEvent.input(input, { target: { value: 'other text' } });
+    act(() => { finish('original speech'); });
+    expect(input).toHaveValue('other text');
+    expect(route).not.toHaveBeenCalled();
+    voiceMock.room = 'agent:main:main';
+    rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    expect(input).toHaveValue('original text\n\noriginal speech');
+    expect(screen.getByText(/Voice draft saved here/)).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it.each(['Escape', 'ArrowDown'])('keeps recovered speech after leaving history with %s', key => {
+    let navigating = false;
+    mockUseInputHistory.mockReturnValue({
+      addToHistory: vi.fn(),
+      isNavigating: () => navigating,
+      reset: () => { navigating = false; return ''; },
+      navigateUp: () => { navigating = true; return 'recalled'; },
+      navigateDown: () => '',
+    } as ReturnType<typeof useInputHistory>);
+    const question = { id: 'one', secret: false, busy: true, route: vi.fn() };
+    render(<InputBar onSend={vi.fn()} isGenerating={false} question={question} />);
+    const input = screen.getByLabelText('Message input');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input).toHaveValue('recalled');
+    act(() => voiceMock.onTranscription!('saved speech'));
+    fireEvent.keyDown(input, { key });
+    expect(input).toHaveValue('recalled\n\nsaved speech');
+    expect(question.route).not.toHaveBeenCalled();
+  });
+
+  it('keeps speech for the original prompt separate from the next typed answer', () => {
+    const question = { id: 'a', secret: false, busy: false, route: vi.fn(() => true) };
+    const other = { ...question, id: 'b', route: vi.fn(() => true) };
+    const show = (q: typeof question) => <InputBar onSend={vi.fn()} isGenerating={false} question={q} />;
+    const { rerender } = render(show(question));
+    const finish = voiceMock.onTranscription!;
+    rerender(show(other));
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: 'for B' } });
+    act(() => { finish('first'); finish('second'); });
+    expect(input).toHaveValue('for B');
+    expect(screen.queryByText('Submit recovered answer')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(other.route).toHaveBeenCalledWith('for B');
+    rerender(show(question));
+    expect(screen.getByLabelText('Recovered voice answer')).toHaveValue('first second');
+    fireEvent.click(screen.getByText('Submit recovered answer'));
+    expect(question.route).toHaveBeenCalledWith('first second');
+    expect(screen.queryByLabelText('Recovered voice answer')).toBeNull();
+  });
+
+  it('keeps a late private transcript out of the regular composer', () => {
+    const onSend = vi.fn();
+    const question = { id: 'private', secret: true, busy: false, route: vi.fn(() => true) };
+    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} question={question} />);
+    const finish = voiceMock.onTranscription!;
+    rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    act(() => finish('secret'));
+    expect(screen.getByLabelText('Message input')).toHaveValue('');
+    expect(screen.getByLabelText('Recovered private answer')).toHaveAttribute('type', 'password');
+    expect(screen.queryByText('Submit private answer')).toBeNull();
+    rerender(<InputBar onSend={onSend} isGenerating={false} question={question} />);
+    fireEvent.click(screen.getByText('Submit private answer'));
+    expect(question.route).toHaveBeenCalledWith('secret');
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('restores two private recordings only with their own prompts', () => {
+    const q = (id: string) => <InputBar onSend={vi.fn()} isGenerating={false} question={{ id, secret: true, busy: false, route: vi.fn() }} />;
+    const { rerender } = render(q('a'));
+    const first = voiceMock.onTranscription!;
+    rerender(q('b'));
+    const second = voiceMock.onTranscription!;
+    act(() => first('one'));
+    rerender(q('a'));
+    act(() => second('two'));
+    expect(screen.getByLabelText('Recovered private answer')).toHaveValue('one');
+    rerender(q('b'));
+    expect(screen.getByLabelText('Recovered private answer')).toHaveValue('two');
+    expect(screen.getByLabelText('Message input')).toHaveValue('');
+  });
+
+  it('does not offer to send a private draft as a new chat after the question closes', () => {
+    const onSend = vi.fn();
+    const question = { id: 'private', secret: true, busy: true, route: vi.fn(() => true) };
+    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} question={question} />);
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: 'private-example' } });
+    rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.queryByText('Use as a new message')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear private answer' }));
+    expect(input).toHaveValue('');
+  });
+
+  it('does not turn a busy, changed or closed question into a chat send', () => {
+    const onSend = vi.fn();
+    const route = vi.fn(() => false);
+    const question = { id: 'q1', secret: false, busy: true, route };
+    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} question={question} />);
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: 'my second answer' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(route).not.toHaveBeenCalled();
+    rerender(<InputBar onSend={onSend} isGenerating={false} question={{ ...question, busy: false }} />);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue('my second answer');
+    rerender(<InputBar onSend={onSend} isGenerating={false} question={{ ...question, id: 'q2', busy: false }} />);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(route).toHaveBeenCalledTimes(1);
+    rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(input).toHaveValue('my second answer');
+    expect(screen.getByRole('button', { name: 'Use as a new message' })).toBeInTheDocument();
+  });
+
   it('stages workspace file add-to-chat requests as server_path file references for the active workspace agent', async () => {
     const onSend = vi.fn();
     const ref = createRef<InputBarHandle>();
@@ -707,6 +837,10 @@ describe('InputBar', () => {
       expect(screen.getByText('Local file')).toBeInTheDocument();
       expect(screen.queryByText('Path Ref')).not.toBeInTheDocument();
     });
+    const preview = screen.getByRole('img', { name: 'attach-me.png' });
+    expect(preview).toHaveAttribute('src', '/api/files/raw?path=attach-me.png&agentId=agent-research');
+    fireEvent.error(preview);
+    expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Send message'));
 
@@ -1610,6 +1744,8 @@ describe('InputBar', () => {
 });
 
 describe('InputBar ArrowUp behavior', () => {
+  beforeEach(() => { resetInputBarComposerSnapshotForTests(); });
+
   it('moves caret to start on single-line input before recalling history', async () => {
     const navigateUp = vi.fn(() => 'previous command');
     mockUseInputHistory.mockReturnValue({
@@ -1655,7 +1791,7 @@ describe('InputBar ArrowUp behavior', () => {
   });
 
   it('sends from the Send button while the agent is answering, as Enter does', async () => {
-    const onSend = vi.fn(async () => ({ ok: true }));
+    const onSend = vi.fn(async () => ({ ok: true as const }));
     render(<InputBar onSend={onSend} isGenerating />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: 'also check the tests' } });
@@ -1686,9 +1822,36 @@ describe('InputBar ArrowUp behavior', () => {
     expect(input.value).toBe('next question');
   });
 
+  it('keeps private answers out of persistent history and Arrow Up recall', async () => {
+    const actual = await vi.importActual<typeof import('@/hooks/useInputHistory')>('@/hooks/useInputHistory');
+    mockUseInputHistory.mockImplementation(actual.useInputHistory);
+    localStorage.setItem('nerve-input-history', JSON.stringify(['previous command']));
+    onTestFinished(() => {
+      mockUseInputHistory.mockReset();
+      localStorage.removeItem('nerve-input-history');
+    });
+    const route = vi.fn(() => true);
+    const onSend = vi.fn();
+    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} question={{ id: 'q', secret: true, busy: false, route }} />);
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: '/private-example' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(route).toHaveBeenCalledWith('/private-example');
+    expect(onSend).not.toHaveBeenCalled();
+    expect(input).toHaveValue('');
+    expect(localStorage.getItem('nerve-input-history')).toBe(JSON.stringify(['previous command']));
+    rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input).toHaveValue('previous command');
+    fireEvent.input(input, { target: { value: 'ordinary message' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('ordinary message', undefined, undefined));
+    expect(localStorage.getItem('nerve-input-history')).toBe(JSON.stringify(['ordinary message', 'previous command']));
+  });
+
   it('puts the typed draft back when Escape leaves history', async () => {
     const actual = await vi.importActual<typeof import('@/hooks/useInputHistory')>('@/hooks/useInputHistory');
-    mockUseInputHistory.mockImplementation(actual.useInputHistory as unknown as typeof mockUseInputHistory);
+    mockUseInputHistory.mockImplementation(actual.useInputHistory);
     localStorage.setItem('nerve-input-history', JSON.stringify(['previous command']));
     onTestFinished(() => {
       mockUseInputHistory.mockReset();

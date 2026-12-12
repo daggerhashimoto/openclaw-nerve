@@ -6,16 +6,17 @@
  * undo/redo, bracket matching, and Ctrl+S save.
  */
 
-import { useEffect, useRef } from 'react';
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { search, searchKeymap } from '@codemirror/search';
 import { bracketMatching, foldGutter } from '@codemirror/language';
-import { Loader2, AlertTriangle, RotateCw } from 'lucide-react';
+import { AlertTriangle, RotateCw } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { nerveTheme, nerveHighlighting } from './editorTheme';
-import { getLanguageExtension, shouldWrap } from './utils/languageMap';
+import { getLanguageExtension, resolveLanguageExtensionKey, shouldWrap } from './utils/languageMap';
 import type { OpenFile } from './types';
 
 interface FileEditorProps {
@@ -29,112 +30,77 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const readOnlyCompartment = useRef(new Compartment());
-  // Stable callback refs to avoid recreating the editor on every render
-  const onContentChangeRef = useRef(onContentChange);
-  const onSaveRef = useRef(onSave);
-  onContentChangeRef.current = onContentChange;
-  onSaveRef.current = onSave;
-  const filePathRef = useRef(file.path);
-  filePathRef.current = file.path;
-  const latestContentRef = useRef(file.content);
-  latestContentRef.current = file.content;
-  const latestLockedRef = useRef(file.locked);
-  latestLockedRef.current = file.locked;
+  const languageCompartment = useRef(new Compartment());
+  const latest = useRef({ file, onContentChange, onSave });
+  useLayoutEffect(() => {
+    latest.current = { file, onContentChange, onSave };
+  }, [file, onContentChange, onSave]);
 
-  // Create editor once content is available
-  useEffect(() => {
+  // Mount the editable document without waiting for a syntax bundle.
+  useLayoutEffect(() => {
     if (file.loading || file.error || !containerRef.current) return;
 
-    let destroyed = false;
-
-    const setup = async () => {
-      let docContent = latestContentRef.current;
-      let langExt = await getLanguageExtension(file.name, docContent);
-      if (destroyed) return;
-      // Recheck after each async language load so both language and initial doc match the latest content.
-      let attempts = 0;
-      while (latestContentRef.current !== docContent && attempts < 5) {
-        attempts += 1;
-        docContent = latestContentRef.current;
-        langExt = await getLanguageExtension(file.name, docContent);
-        if (destroyed) return;
-      }
-      docContent = latestContentRef.current;
-
-      const extensions: Extension[] = [
-        lineNumbers(),
-        highlightActiveLine(),
-        highlightActiveLineGutter(),
-        foldGutter(),
-        bracketMatching(),
-        history(),
-        search(),
-        keymap.of([
-          ...defaultKeymap,
-          ...historyKeymap,
-          ...searchKeymap,
-          {
-            key: 'Mod-s',
-            run: () => {
-              onSaveRef.current(filePathRef.current);
-              return true;
-            },
+    const extensions: Extension[] = [
+      languageCompartment.current.of([]),
+      lineNumbers(),
+      highlightActiveLine(),
+      highlightActiveLineGutter(),
+      foldGutter(),
+      bracketMatching(),
+      history(),
+      search(),
+      keymap.of([
+        ...defaultKeymap,
+        ...historyKeymap,
+        ...searchKeymap,
+        {
+          key: 'Mod-s',
+          run: () => {
+            latest.current.onSave(file.path);
+            return true;
           },
-        ]),
-        nerveTheme,
-        nerveHighlighting,
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            onContentChangeRef.current(
-              filePathRef.current,
-              update.state.doc.toString(),
-            );
-          }
-        }),
-        // readOnly via compartment: can be reconfigured without recreating
-        readOnlyCompartment.current.of(EditorState.readOnly.of(latestLockedRef.current)),
-      ];
+        },
+      ]),
+      nerveTheme,
+      nerveHighlighting,
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          latest.current.onContentChange(file.path, update.state.doc.toString());
+        }
+      }),
+      // readOnly via compartment: can be reconfigured without recreating
+      readOnlyCompartment.current.of(EditorState.readOnly.of(latest.current.file.locked)),
+    ];
 
-      if (shouldWrap(file.name)) {
-        extensions.push(EditorView.lineWrapping);
-      }
+    if (shouldWrap(file.name)) {
+      extensions.push(EditorView.lineWrapping);
+    }
 
-      if (langExt) {
-        extensions.push(langExt);
-      }
-
-      const state = EditorState.create({
-        doc: docContent,
-        extensions,
-      });
-
-      if (destroyed || !containerRef.current) return;
-
-      // Clear any previous editor
-      if (viewRef.current) {
-        viewRef.current.destroy();
-      }
-
-      const view = new EditorView({
-        state,
-        parent: containerRef.current,
-      });
-
-      viewRef.current = view;
-    };
-
-    setup();
+    const view = new EditorView({
+      state: EditorState.create({ doc: latest.current.file.content, extensions }),
+      parent: containerRef.current,
+    });
+    viewRef.current = view;
 
     return () => {
-      destroyed = true;
-      if (viewRef.current) {
-        viewRef.current.destroy();
-        viewRef.current = null;
-      }
+      view.destroy();
+      viewRef.current = null;
     };
-    // Only recreate when file identity changes, not on every content update
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file.path, file.loading, file.error]);
+  }, [file.path, file.name, file.loading, file.error]);
+
+  // Reconfigure in place so typing, selection and undo survive a slow download.
+  // A shebang can change the language even when the path stays the same.
+  const languageKey = resolveLanguageExtensionKey(file.name, file.content);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    let cancelled = false;
+    void getLanguageExtension(file.name, latest.current.file.content).then((extension) => {
+      if (cancelled || viewRef.current !== view) return;
+      view.dispatch({ effects: languageCompartment.current.reconfigure(extension ?? []) });
+    });
+    return () => { cancelled = true; };
+  }, [file.path, file.name, file.loading, file.error, languageKey]);
 
   // Toggle readOnly via compartment reconfiguration, no editor recreate
   useEffect(() => {
@@ -167,12 +133,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
 
   // Loading state
   if (file.loading) {
-    return (
-      <div className="flex items-center justify-center h-full text-muted-foreground text-[0.8rem] gap-2">
-        <Loader2 className="animate-spin" size={14} />
-        Loading {file.name}...
-      </div>
-    );
+    return <LoadingStatus label={`Loading ${file.name}...`} fill />;
   }
 
   // Error state

@@ -90,6 +90,102 @@ describe('useOpenFiles', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps the gateway source through an agent switch, failed save and overwrite', async () => {
+    vi.stubGlobal('localStorage', createLocalStorageMock().mock);
+    const writes: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (_url, init) => {
+      if (init?.method !== 'PUT') return createJsonResponse({ ok: true, content: 'old', mtime: 23, remoteWorkspace: true });
+      writes.push(JSON.parse(String(init.body)));
+      return writes.length === 1
+        ? createJsonResponse({ ok: false }, { ok: false, status: 409 })
+        : createJsonResponse({ ok: true, mtime: 25, remoteWorkspace: true });
+    });
+    const { result, rerender } = renderHook(id => useOpenFiles(id), { initialProps: 'ops' });
+    await act(async () => { await result.current.openFile('SOUL.md'); });
+    act(() => result.current.updateContent('SOUL.md', 'mine'));
+    rerender('main');
+    await waitFor(() => expect(result.current.openFiles).toEqual([]));
+    expect(result.current.hasAnyDirtyFiles).toBe(true);
+    expect(result.current.hasDirtyFiles).toBe(false);
+    rerender('ops');
+    await waitFor(() => expect(result.current.openFiles[0]?.dirty).toBe(true));
+    await act(async () => { await result.current.saveAllDirtyFiles(); });
+    await act(async () => { await result.current.saveFile('SOUL.md', { overwrite: true }); });
+    const target = { agentId: 'ops', source: 'gateway', path: 'SOUL.md', content: 'mine' };
+    expect(writes).toEqual([{ ...target, expectedMtime: 23 }, target]);
+    expect(result.current.hasAnyDirtyFiles).toBe(false);
+  });
+
+  it('adopts canonical saved text without replacing an edit made during the write', async () => {
+    vi.stubGlobal('localStorage', createLocalStorageMock().mock);
+    const second = createDeferred<Response>();
+    vi.mocked(fetch).mockResolvedValueOnce(createJsonResponse({ ok: true, content: 'old', mtime: 1, remoteWorkspace: true }))
+      .mockResolvedValueOnce(createJsonResponse({ ok: true, content: 'Saved', mtime: 2 }))
+      .mockReturnValueOnce(second.promise);
+    const { result } = renderHook(() => useOpenFiles());
+    await act(async () => { await result.current.openFile('MEMORY.md'); });
+    act(() => result.current.updateContent('MEMORY.md', 'Saved  '));
+    await act(async () => { await result.current.saveFile('MEMORY.md'); });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'Saved', savedContent: 'Saved', dirty: false });
+    act(() => result.current.updateContent('MEMORY.md', 'Next  '));
+    const saving = result.current.saveFile('MEMORY.md');
+    act(() => result.current.updateContent('MEMORY.md', 'Newer'));
+    await act(async () => {
+      second.resolve(createJsonResponse({ ok: true, content: 'Next', mtime: 3 }));
+      await saving;
+    });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'Newer', savedContent: 'Next', dirty: true });
+  });
+
+  it('keeps drafts and excludes the other agent’s tabs when opening during restore', async () => {
+    vi.stubGlobal('localStorage', createLocalStorageMock().mock);
+    const restored = createDeferred<Response>();
+    const original = () => createJsonResponse({ ok: true, content: 'original', mtime: 1 });
+    vi.mocked(fetch).mockImplementation(async () => original());
+    const { result, rerender } = renderHook(id => useOpenFiles(id), { initialProps: 'ops' });
+    await act(async () => { await result.current.openFile('draft.md'); });
+    act(() => result.current.updateContent('draft.md', 'keep me'));
+    rerender('main');
+    await act(async () => { await result.current.openFile('main.md'); });
+    vi.mocked(fetch).mockImplementationOnce(() => restored.promise);
+    rerender('ops');
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    await act(async () => { await result.current.openFile('other.md'); });
+    expect(result.current.openFiles.map(file => file.path)).toEqual(['draft.md', 'other.md']);
+    await act(async () => { restored.resolve(original()); });
+    expect(result.current.getDirtyFilePaths()).toEqual(['draft.md']);
+    expect(result.current.openFiles[0].content).toBe('keep me');
+  });
+
+  it('never evicts a dirty tab and resumes opening after saving the chosen tab', async () => {
+    vi.stubGlobal('localStorage', createLocalStorageMock().mock);
+    vi.mocked(fetch).mockImplementation(async () => createJsonResponse({ ok: true, content: 'old', mtime: 1 }));
+    const { result } = renderHook(() => useOpenFiles());
+    for (let i = 0; i < 20; i++) {
+      await act(async () => { await result.current.openFile(i + '.md'); });
+      act(() => result.current.updateContent(i + '.md', 'draft ' + i));
+    }
+    await act(async () => { await result.current.openFile('new.md'); });
+    expect(result.current.getDirtyFilePaths()).toHaveLength(20);
+    act(() => result.current.tabLimitDialog!.onCancel());
+    expect(result.current.openFiles[0].content).toBe('draft 0');
+    await act(async () => { await result.current.openFile('new.md'); });
+    act(() => result.current.tabLimitDialog!.onAlternate());
+    expect(result.current.tabLimitDialog?.message).toContain('1.md');
+    vi.mocked(fetch).mockResolvedValueOnce(createJsonResponse({ ok: false }, { ok: false, status: 500 }));
+    await act(async () => { await result.current.tabLimitDialog!.onConfirm(); });
+    expect(result.current.getDirtyFilePaths()).toHaveLength(20);
+    // The first tab finishes a separate save while the operator chose the second.
+    await act(async () => { await result.current.saveFile('0.md'); });
+    await act(async () => { await result.current.tabLimitDialog!.onConfirm(); });
+    await waitFor(() => expect(result.current.activeTab).toBe('new.md'));
+    expect(result.current.openFiles).toHaveLength(20);
+    expect(result.current.getDirtyFilePaths()).toHaveLength(18);
+    expect(result.current.getDirtyFilePaths()).not.toContain('1.md');
+    expect(result.current.openFiles[0].path).toBe('0.md');
+    expect(result.current.openFiles.map(file => file.path)).not.toContain('1.md');
+  });
+
   it('persists open tabs under agent-scoped keys', async () => {
     const { store, mock } = createLocalStorageMock();
     vi.stubGlobal('localStorage', mock);
@@ -640,6 +736,7 @@ describe('useOpenFiles', () => {
       path: 'draft.md',
       content: 'main unsaved draft',
       expectedMtime: 11,
+      source: 'local',
       agentId: 'main',
     }]);
 
@@ -1499,6 +1596,10 @@ describe('useOpenFiles', () => {
     act(() => {
       result.current.updateContent('draft.md', 'main later edit');
     });
+
+    // A second save with the first save's old timestamp could arrive out of order.
+    await expect(result.current.saveFile('draft.md')).resolves.toEqual({ ok: false });
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => getRequestUrl(url).pathname === '/api/files/write')).toHaveLength(1);
 
     await act(async () => {
       writeRequest.resolve(createJsonResponse({ ok: true, mtime: 99 }));
@@ -2393,7 +2494,7 @@ describe('useOpenFiles', () => {
     vi.stubGlobal('localStorage', mock);
 
     const mainReload = createDeferred<Response>();
-    const readQueues = new Map<string, Response[] | Promise<Response>[]>([
+    const readQueues = new Map<string, Array<Response | Promise<Response>>>([
       ['main', [
         createJsonResponse({ ok: true, content: 'main original', mtime: 11 }),
         mainReload.promise,

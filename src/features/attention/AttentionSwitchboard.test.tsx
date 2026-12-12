@@ -364,6 +364,28 @@ describe('Attention Switchboard features', () => {
     }
   });
 
+  it.each([false, true])('requires an explicit replacement when the selected agent disappears (compact %s)', (compact) => {
+    const rpc = vi.fn(async () => ({ status: 'started' }));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: vi.fn(() => () => {}) } as never);
+    const { rerender } = renderSwitchboard(compact);
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:linus:main' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ask Linus' }), { target: { value: 'Private notes' } });
+    sessionMock.mockReturnValue({ sessions: [FLEET[0]], sessionsLoading: false, agentStatus: {}, busyState: {} });
+    rerender(<AttentionView active compact={compact} kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.getByText(/Linus is unavailable/)).toBeInTheDocument();
+    const original = screen.getByRole('textbox', { name: 'Ask Linus' });
+    expect(original).toHaveValue('Private notes');
+    fireEvent.keyDown(original, { key: 'Enter' });
+    expect(rpc).not.toHaveBeenCalledWith('chat.send', expect.anything());
+    const picker = screen.getByTestId('attention-ask-target');
+    expect(picker).toHaveValue('');
+    fireEvent.change(picker, { target: { value: 'agent:forge:main' } });
+    const replacement = screen.getByRole('textbox', { name: 'Ask Forge' });
+    expect(replacement).toHaveValue('Private notes');
+    fireEvent.keyDown(replacement, { key: 'Enter' });
+    expect(rpc).toHaveBeenCalledWith('chat.send', expect.objectContaining({ sessionKey: 'agent:forge:main', message: 'Private notes' }));
+  });
+
   it('a draft keeps the agent it was written for when the lead question ends, and lets go once cleared', () => {
     const prompt = makePrompt();
     questionsWith([prompt]);
@@ -375,6 +397,9 @@ describe('Attention Switchboard features', () => {
     questionsWith([]);
     rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
     expect(screen.getByRole('textbox', { name: 'Ask Linus' })).toHaveValue('Use the left one');
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Ask Linus' }), { key: 'Enter' });
+    expect(screen.getByRole('button', { name: 'Use as a new message' })).toBeInTheDocument();
+    expect(gatewayMock().rpc).not.toHaveBeenCalledWith('chat.send', expect.anything());
 
     // An empty box follows the board again.
     fireEvent.change(screen.getByRole('textbox', { name: 'Ask Linus' }), { target: { value: '' } });
@@ -499,6 +524,27 @@ describe('Attention Switchboard features', () => {
       expect(screen.queryByText('Your agent is ready. Ask it something to start.')).toBeNull();
       cleanup();
     }
+  });
+
+  it.each([false, true])('distinguishes a failed session list from an empty gateway and lets the operator retry (compact %s)', (compact) => {
+    const refreshSessions = vi.fn();
+    sessionMock.mockReturnValue({
+      ...sessionMock(), sessions: [], sessionsReady: false, sessionsError: 'Can’t load agents', refreshSessions,
+    } as never);
+    const { rerender } = renderSwitchboard(compact);
+    expect(screen.getAllByText(/Can’t load agents/).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('attention-clear')).not.toBeInTheDocument();
+    expect(screen.queryByText('Your agent is ready. Ask it something to start.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refreshSessions).toHaveBeenCalledTimes(1);
+    sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} });
+    rerender(<AttentionView active compact={compact} kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.queryByText(/Can’t load agents/)).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Ask Forge' })).toBeInTheDocument();
+    sessionMock.mockReturnValue({ ...sessionMock(), sessionsError: 'Can’t load agents', sessionsUpdatedAt: NOW - MINUTE } as never);
+    rerender(<AttentionView active compact={compact} kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.getByText(/Showing the list from/)).toHaveTextContent(new Date(NOW - MINUTE).toLocaleString());
+    expect(screen.getByRole('textbox', { name: 'Ask Forge' })).toBeInTheDocument();
   });
 
   it('on a new gateway with no chat yet, the box reaches the default agent and the slots say so', () => {

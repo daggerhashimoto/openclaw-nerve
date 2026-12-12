@@ -20,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 **Plan limits, the host and richer replies.** The usage panel opens with your Claude and OpenAI plan limits and counts spend the way OpenClaw does, Settings has a Host tab with CPU, memory, disk and network, and replies can carry flow diagrams, bar lists and sections that open and close (PR #458, PR #488, PR #499, PR #536, PR #579).
 
+**Hermes support (preview).** Nerve can drive a [Hermes Agent](https://github.com/NousResearch/hermes-agent) v1.0.0 through the opt-in sidecar in `integrations/hermes-sidecar`, which Nerve connects to as it does to an OpenClaw gateway; nothing changes for an install that does not start it. Chat, sessions, crons, approvals, questions, usage, Kanban runs and Skills work, and with the sidecar on Hermes' machine also Memory, `SOUL.md` and `USER.md`. Voice, attachments, Better and creating agents are not supported, turns started in Hermes' own apps appear row by row rather than streamed, and Desk summaries are off by default. Setup and the full list of limits are in the [sidecar's README](integrations/hermes-sidecar/README.md) (PR #582, PR #584, PR #586, PR #587, PR #588, PR #589, PR #590, PR #591, PR #592, PR #593, PR #594, PR #595, PR #596, PR #597, PR #600).
+
 **A long reliability pass.** A review of the whole codebase and a pre-release pass went into this release, about 190 fixes in all: a send survives a dropped connection, the first message works on a brand-new gateway, a chat opened mid-run shows the run as it stands, deleting a big folder no longer freezes Nerve on Linux, and the installer and updater say what to do when they cannot finish. The full list is under Fixed.
 
 ### Updating from 1.6.0
@@ -157,6 +159,7 @@ An update runs the updater you already have, so the update from 1.6.0 runs witho
 - A daily note written without `## ` sections shows as one entry and opens in the editor
 - The Config tab asks about unsaved changes only when the text changed
 - The Skills tab lists the skills of the agent picked
+- The Skills tab lists a remote gateway's skills when Nerve's machine has no `openclaw` CLI. It asks the gateway's `skills.status`, where it used to fail with a 502 (PR #584)
 - Mark seen on one device is seen on every device
 - Today's failing count agrees with the board once failures are marked seen, and the day summary leaves seen failures out
 - "N tasks done" counts the tasks that reached done today since the last look, and on a phone jumps to them in Today

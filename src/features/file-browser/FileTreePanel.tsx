@@ -5,6 +5,7 @@
  * Double-click a file to open it as an editor tab.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import { PanelLeftClose, RefreshCw, X } from 'lucide-react';
 import { FileTreeNode } from './FileTreeNode';
@@ -964,10 +965,7 @@ export function FileTreePanel({
           onScroll={(event) => setTreeScrollTop(event.currentTarget.scrollTop)}
         >
           {loading ? (
-            <div className="flex min-h-[var(--row-unit)] items-center gap-2 px-3 text-[0.8rem] text-muted-foreground">
-              <RefreshCw className="animate-spin" size={14} />
-              Loading...
-            </div>
+            <LoadingStatus label="Loading files" />
           ) : error ? (
             <div className="px-3 py-2 text-[0.8rem] text-destructive">
               {error}

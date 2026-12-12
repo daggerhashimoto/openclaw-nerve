@@ -39,10 +39,6 @@ function frameBytes(data: WebSocketData): number {
   return typeof data === 'string' ? Buffer.byteLength(data) : data.length;
 }
 
-function toOutboundData(data: Buffer | string, isBinary: boolean): WebSocketData {
-  return isBinary ? data : data.toString();
-}
-
 export class BoundedWebSocketSender {
   private readonly socket: WebSocketLike;
   private readonly label: string;
@@ -75,11 +71,12 @@ export class BoundedWebSocketSender {
   send(data: Buffer | string, isBinary: boolean): boolean {
     if (this.closed || this.socket.readyState !== WebSocket.OPEN) return false;
 
-    const outbound = toOutboundData(data, isBinary);
+    // ws uses the explicit binary flag for the opcode. Keep text as UTF-8 bytes
+    // rather than decoding large history frames only to encode them again.
     const frame: WebSocketFrame = {
-      data: outbound,
+      data,
       isBinary,
-      bytes: frameBytes(outbound),
+      bytes: frameBytes(data),
     };
 
     // Progress guarantee: an idle peer always gets the next frame, even one larger

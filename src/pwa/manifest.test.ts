@@ -97,8 +97,9 @@ describe('install surface in index.html', () => {
 describe('offline fallback', () => {
   const html = readFileSync(resolve(publicDir, 'offline.html'), 'utf8');
 
-  it('names the unreachable gateway instead of rendering the app shell', () => {
-    expect(html).toContain('reach the gateway');
+  it('shows a neutral connection error with an in-place retry', () => {
+    expect(html).toContain('Can’t reach Nerve');
+    expect(html).toContain('href=""');
     expect(html).toContain('Try again');
     expect(html).not.toContain('id="root"');
     expect(html).not.toContain('chat history');

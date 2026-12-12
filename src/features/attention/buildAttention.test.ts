@@ -177,6 +177,14 @@ describe('buildAttention', () => {
     expect(all(brief).some((i) => i.sourceId === 'old' || i.sourceId === 'aborted')).toBe(false);
   });
 
+  it('keeps the result recovery key separate from the link to the worker session', () => {
+    const failed = task({ version: 5, run: run({
+      status: 'error', sessionKey: 'run-1', childSessionKey: 'child-1', resultUnavailable: true,
+    }) });
+    const brief = buildAttention(input({ tasks: [failed] }));
+    expect(brief.blocked[0].detail).toMatchObject({ sessionKey: 'child-1', resultRunKey: 'run-1', version: 5 });
+  });
+
   it('failed run on a task no longer in backlog or todo is not shown', () => {
     const moved = task({ status: 'in-progress', run: run({ status: 'error', endedAt: NOW - HOUR }) });
     const done = task({ id: 't2', status: 'done', run: run({ status: 'error', endedAt: NOW - HOUR }) });

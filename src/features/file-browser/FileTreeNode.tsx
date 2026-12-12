@@ -276,7 +276,7 @@ export function FileTreeNode({
         {showCompactActions && (
           <button
             type="button"
-            className="ml-auto flex-shrink-0 rounded-[3px] p-0 text-muted-foreground transition-colors duration-[120ms] hover:text-foreground"
+            className="ml-auto -mr-2 grid h-[44px] w-[44px] shrink-0 place-items-center rounded-[3px] p-0 text-muted-foreground transition-colors duration-[120ms] hover:text-foreground"
             aria-label={`Open actions for ${entry.name}`}
             title={`Open actions for ${entry.name}`}
             draggable={false}

@@ -11,6 +11,7 @@ describe('useAuth', () => {
   });
 
   afterEach(() => {
+    localStorage.removeItem('nerve:sign-out-pending');
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
@@ -196,7 +197,49 @@ describe('useAuth', () => {
     expect(result.current.state).toBe('login');
   });
 
+  it.each([() => Promise.reject(new Error('offline')), () => new Response('error', { status: 503 }),
+    () => new Response('<html>proxy</html>')])('locks across reload until logout is confirmed', async (failure) => {
+    const useAuth = await importUseAuth({ authEnabled: true, authenticated: true });
+    const first = renderHook(() => useAuth());
+    await waitFor(() => expect(first.result.current.state).toBe('authenticated'));
+    const request = vi.fn().mockImplementation(failure);
+    globalThis.fetch = request;
+    localStorage.setItem('nerve-input-history', 'private');
+    await act(async () => first.result.current.logout());
+    expect(first.result.current.state).toBe('sign-out-pending');
+    expect(localStorage.getItem('nerve-input-history')).toBeNull();
+    first.unmount();
+
+    vi.resetModules();
+    const reloaded = await import('./useAuth.js');
+    const second = renderHook(() => reloaded.useAuth());
+    await waitFor(() => expect(second.result.current.state).toBe('sign-out-pending'));
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/auth/logout', '/api/auth/logout']);
+    request.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authEnabled: true, authenticated: false, loginMethod: 'gateway-token' })));
+    await act(async () => second.result.current.retry());
+    expect(second.result.current.state).toBe('login');
+    expect(second.result.current.usesGatewayToken).toBe(true);
+    expect(localStorage.getItem('nerve:sign-out-pending')).toBeNull();
+  });
+
   describe('a session that ended while the app was open', () => {
+    it('retries only status when login settings fail after a confirmed logout', async () => {
+      localStorage.setItem('nerve:sign-out-pending', '1');
+      const request = vi.fn().mockResolvedValueOnce(Response.json({ ok: true }))
+        .mockResolvedValueOnce(new Response('', { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ authEnabled: true, authenticated: false, loginMethod: 'gateway-token' }));
+      globalThis.fetch = request;
+      const { useAuth } = await import('./useAuth.js');
+      const { result } = renderHook(() => useAuth());
+      await waitFor(() => expect(result.current.state).toBe('error'));
+      expect(localStorage.getItem('nerve:sign-out-pending')).toBeNull();
+      await act(async () => result.current.retry());
+      expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/auth/logout', '/api/auth/status', '/api/auth/status']);
+      expect(result.current.state).toBe('login');
+      expect(result.current.usesGatewayToken).toBe(true);
+    });
+
     /** Load the module signed in, then let `statusNow` answer the check made later. */
     async function signedInThen(statusNow: () => Response | Promise<Response>) {
       const useAuth = await importUseAuth({ authEnabled: true, authenticated: true });

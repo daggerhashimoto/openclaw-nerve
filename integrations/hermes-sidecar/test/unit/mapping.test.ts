@@ -50,6 +50,21 @@ describe('SessionKeys', () => {
 });
 
 describe('transcript rows', () => {
+  it('scrubs decoded clarify answer strings before truncation, preserving JSON and ordinary choices', () => {
+    const token = 'fake"key\\example';
+    const answers = [token, 'plain "quoted" choice', 'multi\nline'];
+    const content = JSON.stringify({ responses: [{ user_response: answers }, { user_response: null }], outcome: 'submitted' });
+    const row = { id: 1, role: 'tool', tool_name: 'clarify', content };
+    const options = { maxChars: 1000, scrub: (text: string) => text.replaceAll(token, '[redacted]') };
+    const text = mapRow(row, options)!.content[0].text as string;
+    expect(JSON.parse(text)).toEqual({
+      responses: [{ user_response: ['[redacted]', ...answers.slice(1)] }, { user_response: null }], outcome: 'submitted',
+    });
+    expect(mapRow(row, { ...options, maxChars: 45 })!.content[0].text).toContain('[redacted]');
+    expect(mapRow({ ...row, tool_name: null }, options)!.content[0].text).toBe(text);
+    expect(mapRow({ ...row, tool_name: 'read' }, options)!.content[0].text).toBe(content);
+  });
+
   it('maps the captured Hermes transcript into the entries Nerve reads', () => {
     const page = asMessagesPage(readback, 'x');
     expect(page).toMatchObject({ sessionId: 'hsr0-seed-paging', hasMore: false, nextCursor: null });

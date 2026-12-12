@@ -1,13 +1,14 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CronDialog } from './CronDialog';
 import type { CronJob } from '../hooks/useCrons';
 
 let sessions: Array<Record<string, unknown>> = [];
+let defaultSessionKey: string | null;
 
 vi.mock('@/contexts/SessionContext', () => ({
-  useSessionContext: () => ({ agentName: 'Nerve', sessions }),
+  useSessionContext: () => ({ agentName: 'Nerve', sessions, defaultSessionKey }),
 }));
 
 const MODEL_WITH_PROFILE = 'anthropic/claude-sonnet-5-5@anthropic:default';
@@ -45,6 +46,7 @@ async function save(label: RegExp) {
 describe('CronDialog', () => {
   beforeEach(() => {
     sessions = [];
+    defaultSessionKey = 'agent:main:main';
     // jsdom does not implement the modal dialog methods.
     HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
       this.setAttribute('open', '');
@@ -132,6 +134,42 @@ describe('CronDialog', () => {
     expect(onSubmit.mock.calls[0]![0].enabled).toBe(true);
   });
 
+  it.each([
+    '2030-01-15T09:30:42.123Z',
+    '2030-11-03T06:30:00.000Z', // The second 01:30 in America/New_York.
+  ])('keeps the exact one-shot instant %s when only the prompt changes', async (at) => {
+    const { onSubmit } = renderDialog({
+      mode: 'edit',
+      initialData: makeJob({ scheduleKind: 'at', at }),
+    });
+
+    await userEvent.type(screen.getByLabelText('Prompt'), ' today');
+    await save(/save changes/i);
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ schedule: { kind: 'at', at } }));
+  });
+
+  it.each([
+    ['2030-01-15T09:31', new Date(2030, 0, 15, 9, 31)],
+    ['2030-01-15T09:30', new Date(2030, 0, 15, 9, 30, 42, 123)],
+  ] as const)('uses the final local minute %s after retyping a one-shot time', async (value, expected) => {
+    const at = new Date(2030, 0, 15, 9, 30, 42, 123).toISOString();
+    const { onSubmit } = renderDialog({
+      mode: 'edit',
+      initialData: makeJob({ scheduleKind: 'at', at }),
+    });
+
+    const input = screen.getByLabelText('Date & time');
+    expect(input).toHaveValue('2030-01-15T09:30');
+    await userEvent.clear(input);
+    await userEvent.type(input, value);
+    await save(/save changes/i);
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      schedule: { kind: 'at', at: expected.toISOString() },
+    }));
+  });
+
   it('creates new jobs on the main agent, enabled', async () => {
     const { onSubmit } = renderDialog({ mode: 'create' });
 
@@ -143,6 +181,24 @@ describe('CronDialog', () => {
     expect(job.sessionKey).toBe('agent:main:main');
     expect(job.enabled).toBe(true);
     expect(job).not.toHaveProperty('agentId');
+  });
+
+  it('targets the gateway default for new jobs, not the first listed chat', async () => {
+    defaultSessionKey = 'agent:ops:desk';
+    sessions = [{ key: 'agent:other:main' }];
+    const { onSubmit } = renderDialog({ mode: 'create' });
+    await userEvent.type(screen.getByLabelText('Prompt'), 'Check');
+    await save(/create cron/i);
+    expect(onSubmit.mock.calls[0]![0].sessionKey).toBe('agent:ops:desk');
+  });
+
+  it('lets the gateway select its default when no roster is available', async () => {
+    defaultSessionKey = null;
+    const { onSubmit } = renderDialog({ mode: 'create' });
+    await userEvent.type(screen.getByLabelText('Prompt'), 'Check');
+    await save(/create cron/i);
+    expect(onSubmit.mock.calls[0]![0]).not.toHaveProperty('sessionKey');
+    expect(onSubmit.mock.calls[0]![0]).not.toHaveProperty('agentId');
   });
 
   it('round-trips a model with an auth-profile suffix unchanged', async () => {
@@ -372,6 +428,38 @@ describe('CronDialog', () => {
       return String(message).split('Send the result using the message tool').length - 1;
     }
 
+    it('resets delivery and prompt after a successful create and after cancellation', async () => {
+      stubChannels(['telegram']);
+      const props = { mode: 'create' as const, onClose: vi.fn(), onSubmit: vi.fn(async () => true) };
+      const view = render(<CronDialog {...props} open />);
+      for (const submit of [true, false]) {
+        await userEvent.type(screen.getByLabelText('Prompt'), 'Send this');
+        await userEvent.selectOptions(screen.getByLabelText('Delivery mode'), 'announce');
+        await userEvent.selectOptions(await screen.findByLabelText('Delivery channel'), 'telegram');
+        await userEvent.type(screen.getByLabelText('Recipient / destination'), '@kim');
+        expect(screen.getByText('Send to @kim via Telegram')).toBeInTheDocument();
+        await save(submit ? /create cron/i : /^cancel$/i);
+        expect(props.onSubmit).toHaveBeenCalledTimes(1);
+        view.rerender(<CronDialog {...props} open={false} />);
+        view.rerender(<CronDialog {...props} open />);
+        expect(screen.getByLabelText('Prompt')).toHaveValue('');
+        expect(screen.getByLabelText('Delivery mode')).toHaveValue('none');
+        expect(screen.queryByDisplayValue('@kim')).toBeNull();
+      }
+    });
+
+    it('reopens the latest version of a job and ignores the old submission', async () => {
+      let finish!: (ok: boolean) => void;
+      const props = { mode: 'edit' as const, onClose: vi.fn(), onSubmit: () => new Promise<boolean>(resolve => { finish = resolve; }) };
+      const view = render(<CronDialog {...props} open initialData={makeJob()} />);
+      await save(/save changes/i);
+      view.rerender(<CronDialog {...props} open={false} />);
+      view.rerender(<CronDialog {...props} open initialData={makeJob({ message: 'Latest prompt' })} />);
+      await act(async () => { finish(true); });
+      expect(props.onClose).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('Prompt')).toHaveValue('Latest prompt');
+    });
+
     it('shows and keeps the channel of a job Nerve set up to send its result', async () => {
       stubChannels(['telegram', 'whatsapp']);
       const { onSubmit } = renderDialog({
@@ -476,7 +564,6 @@ describe('CronDialog', () => {
     it('rejects announce delivery when no channel is configured or chosen and uses matching copy', async () => {
       const { onSubmit } = renderDialog({
         mode: 'create',
-        channels: [],
       });
 
       await userEvent.type(screen.getByLabelText('Prompt'), 'Run report');
@@ -501,7 +588,6 @@ describe('CronDialog', () => {
     it('allows saving edits to an existing announce job whose stored channel is empty', async () => {
       const { onSubmit } = renderDialog({
         mode: 'edit',
-        channels: [],
         initialData: makeJob({
           name: 'Legacy announce',
           message: 'Original prompt',

@@ -11,6 +11,9 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
+import {
+  BOARD_TASKS, BOARD_TIMEOUT_MS, DESK_TASKS, PENDING_PROPOSALS, boardTag, proposalReads, taskReads,
+} from '@/features/kanban/lib/boardReads';
 import { normalizeCronJob, type CronJob } from '@/features/workspace/hooks/useCrons';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
@@ -19,12 +22,10 @@ import type { AttentionSource, SourceStatus } from './types';
 
 type PolledSource = Exclude<AttentionSource, 'sessions' | 'approvals' | 'asks'>;
 
-const TASKS_URL = '/api/kanban/tasks?limit=200';
-const PROPOSALS_URL = '/api/kanban/proposals?status=pending';
 const CRONS_URL = '/api/crons';
 const KANBAN_POLL_MS = 5_000;
 const CRONS_POLL_MS = 60_000;
-export const REQUEST_TIMEOUT_MS = 20_000;
+export const REQUEST_TIMEOUT_MS = BOARD_TIMEOUT_MS;
 const RESUME_COALESCE_MS = 250;
 
 const LOADING: SourceStatus = { state: 'loading' };
@@ -40,33 +41,8 @@ export interface AttentionSources {
   refresh: () => void;
 }
 
-interface TasksPage {
-  items: KanbanTask[];
-  hasMore: boolean;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function isValidTask(value: unknown): value is KanbanTask {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.id === 'string' &&
-    value.id.length > 0 &&
-    typeof value.title === 'string' &&
-    typeof value.status === 'string'
-  );
-}
-
-function isValidProposal(value: unknown): value is KanbanProposal {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.id === 'string' &&
-    value.id.length > 0 &&
-    typeof value.status === 'string' &&
-    isRecord(value.payload)
-  );
 }
 
 function isPageVisible(): boolean {
@@ -77,38 +53,8 @@ function canPoll(): boolean {
   return isPageVisible() && readOnlineStatus();
 }
 
-async function readTasksPage(res: Response): Promise<TasksPage> {
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = (await res.json()) as { items?: unknown; hasMore?: unknown } | null;
-  if (!Array.isArray(data?.items)) throw new Error('Unexpected response');
-  const rawItems = data.items as unknown[];
-  if (!rawItems.every(isValidTask)) throw new Error('Unexpected response');
-  return { items: rawItems, hasMore: data.hasMore === true };
-}
-
-/** Every task, following `offset` until the server reports no more pages, deduplicated by id. */
-async function loadTasks(signal: AbortSignal): Promise<KanbanTask[]> {
-  const byId = new Map<string, KanbanTask>();
-  let offset = 0;
-  for (;;) {
-    const url = offset === 0 ? TASKS_URL : `${TASKS_URL}&offset=${offset}`;
-    const page = await readTasksPage(await fetch(url, { signal }));
-    for (const item of page.items) {
-      byId.set(item.id, item);
-    }
-    if (!page.hasMore || page.items.length === 0) return [...byId.values()];
-    offset += page.items.length;
-  }
-}
-
-async function loadProposals(signal: AbortSignal): Promise<KanbanProposal[]> {
-  const res = await fetch(PROPOSALS_URL, { signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = (await res.json()) as { proposals?: unknown } | null;
-  if (!Array.isArray(data?.proposals)) throw new Error('Unexpected response');
-  const rawProposals = data.proposals as unknown[];
-  if (!rawProposals.every(isValidProposal)) throw new Error('Unexpected response');
-  return rawProposals;
+async function loadProposals(signal: AbortSignal) {
+  return proposalReads.read(PENDING_PROPOSALS, signal);
 }
 
 /** Parsed the way `useCrons.fetchJobs` parses the same endpoint, rejecting missing jobs arrays. */
@@ -135,10 +81,13 @@ async function loadCrons(signal: AbortSignal): Promise<CronJob[]> {
 }
 
 export function useAttentionSources(
-  { active, kanbanEnabled, kanbanPollMs = KANBAN_POLL_MS }: { active: boolean; kanbanEnabled: boolean; kanbanPollMs?: number },
+  { active, kanbanEnabled, kanbanPollMs = KANBAN_POLL_MS, countsOnly = false }:
+    { active: boolean; kanbanEnabled: boolean; kanbanPollMs?: number; countsOnly?: boolean },
 ): AttentionSources {
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [proposals, setProposals] = useState<KanbanProposal[]>([]);
+  const tasksUrl = countsOnly ? BOARD_TASKS : DESK_TASKS;
+  const loadTasks = useCallback((signal: AbortSignal) => taskReads.read(tasksUrl, signal), [tasksUrl]);
   const [crons, setCrons] = useState<CronJob[]>([]);
   // A gateway that listed its methods without cron.list has no crons: the source is off, as an
   // unused board is, rather than a source that could not be read.
@@ -202,9 +151,14 @@ export function useAttentionSources(
       }, REQUEST_TIMEOUT_MS);
     });
     try {
-      const value = await Promise.race([load(controller.signal), timeoutPromise]);
+      const read = () => Promise.race([load(controller.signal), timeoutPromise]);
+      const value = await read().catch(err => {
+        // A write can invalidate the shared board read while Desk still wants a result.
+        if (source !== 'crons' && !controller.signal.aborted && err?.name === 'AbortError') return read();
+        throw err;
+      });
       if (controller.signal.aborted) return;
-      const serialized = JSON.stringify(value);
+      const serialized = boardTag(value) ?? JSON.stringify(value);
       const isInitial = lastSerialized.current[source] === undefined;
       const dataChanged = lastSerialized.current[source] !== serialized;
       const shouldUpdateStatus = fetchStatusRef.current[source].state !== 'live' || dataChanged || alwaysStampStatus;
@@ -242,7 +196,7 @@ export function useAttentionSources(
   const fetchTasks = useCallback(
     (automatic = false, alwaysStampStatus = !automatic) =>
       poll('tasks', loadTasks, setTasks, automatic, alwaysStampStatus),
-    [poll],
+    [poll, loadTasks],
   );
   const fetchProposals = useCallback(
     (automatic = false, alwaysStampStatus = !automatic) =>
@@ -257,6 +211,21 @@ export function useAttentionSources(
 
   useEffect(() => {
     if (!active || !kanbanEnabled) return;
+    // The board may refresh faster than the background clock. Share only unfiltered results.
+    const shared = (source: 'tasks' | 'proposals', rows: unknown[]) => {
+      if (!countsOnly || !canPoll() || inFlight.current[source]) return false;
+      lastSerialized.current[source] = boardTag(rows) ?? JSON.stringify(rows);
+      const status: SourceStatus = { state: 'live', checkedAt: Date.now() };
+      fetchStatusRef.current = { ...fetchStatusRef.current, [source]: status };
+      setFetchStatus(prev => ({ ...prev, [source]: status }));
+      return true;
+    };
+    const releaseTasks = taskReads.observe(tasksUrl, rows => {
+      if (shared('tasks', rows)) setTasks(rows);
+    });
+    const releaseProposals = proposalReads.observe(PENDING_PROPOSALS, rows => {
+      if (shared('proposals', rows)) setProposals(rows);
+    });
     let id: ReturnType<typeof setInterval> | null = null;
     let paused = false;
 
@@ -276,9 +245,16 @@ export function useAttentionSources(
       if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
       void fetchTasks(true, true);
       void fetchProposals(true, true);
+      // The slower count can tick anywhere between two visible board reads.
+      // Reuse a full board interval only while the count is healthy.
+      const sharedWindow = countsOnly ? KANBAN_POLL_MS : undefined;
       id = setInterval(() => {
-        void fetchTasks(true, false);
-        void fetchProposals(true, false);
+        if (fetchStatusRef.current.tasks.state !== 'live' || !taskReads.recentlyChecked(tasksUrl, sharedWindow)) {
+          void fetchTasks(true, false);
+        }
+        if (fetchStatusRef.current.proposals.state !== 'live' || !proposalReads.recentlyChecked(PENDING_PROPOSALS, sharedWindow)) {
+          void fetchProposals(true, false);
+        }
       }, kanbanPollMs);
     };
 
@@ -303,11 +279,13 @@ export function useAttentionSources(
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       unsubscribeOnline();
+      releaseTasks();
+      releaseProposals();
       if (id !== null) clearInterval(id);
       abort('tasks');
       abort('proposals');
     };
-  }, [active, kanbanEnabled, kanbanPollMs, fetchTasks, fetchProposals, abort]);
+  }, [active, kanbanEnabled, kanbanPollMs, fetchTasks, fetchProposals, abort, tasksUrl, countsOnly]);
 
   useEffect(() => {
     if (!active || cronsOff) return;

@@ -45,7 +45,7 @@ const LOCAL_PROMPT_GRACE_MS = 2 * 60_000;
 
 /** A prompt still sending, or one whose send failed: so far it exists only in this browser. */
 export function isUnsentPrompt(msg: ChatMsg): boolean {
-  return isLocalPrompt(msg) && Boolean(msg.pending || msg.failed);
+  return isLocalPrompt(msg) && Boolean(msg.pending || msg.failed || msg.unconfirmed);
 }
 
 /**
@@ -56,7 +56,7 @@ export function isUnsentPrompt(msg: ChatMsg): boolean {
  */
 function isUnrecordedPrompt(msg: ChatMsg): boolean {
   if (!isLocalPrompt(msg)) return false;
-  if (msg.pending || msg.failed) return true;
+  if (msg.pending || msg.failed || msg.unconfirmed) return true;
   return Date.now() - msg.timestamp.getTime() < LOCAL_PROMPT_GRACE_MS;
 }
 
@@ -163,6 +163,7 @@ function createRowMatcher(existing: ChatMsg[], recovered: ChatMsg[]): RowMatcher
     if (isLocalPrompt(existing[existingIdx]) && recovered[recoveredIdx].idempotencyKey) {
       return recordsPrompt(recovered[recoveredIdx], existing[existingIdx]);
     }
+    if (existing[existingIdx].unconfirmed) return false;
     if (existingId && recoveredIdSet.has(existingId)) return false;
     if (recoveredId && existingIdSet.has(recoveredId)) return false;
     return existingSigs[existingIdx] === recoveredSigs[recoveredIdx];
@@ -287,7 +288,7 @@ function collapseRecordedPrompts(merged: ChatMsg[]): ChatMsg[] {
     const localUser = msg.role === 'user' && transcriptRowId(msg) === null;
     if (!localUser) continue;
     if (recorded.some((row) => recordsPrompt(row, msg)
-      || (!msg.pending && !msg.failed && samePromptRow(row, msg)))) {
+      || (!msg.pending && !msg.failed && !msg.unconfirmed && samePromptRow(row, msg)))) {
       dropped.add(msg);
     }
   }
@@ -346,7 +347,7 @@ function restoreUnsentPrompts(merged: ChatMsg[], replaced: ChatMsg[], regionStar
     if (!isUnrecordedPrompt(msg) || kept.has(msg)) continue;
     const recorded = merged.find((row) => claimable.has(row) && (
       recordsPrompt(row, msg)
-      || (!msg.pending && !msg.failed && samePromptRow(row, msg))
+      || (!msg.pending && !msg.failed && !msg.unconfirmed && samePromptRow(row, msg))
     ));
     if (recorded) {
       claimable.delete(recorded);
@@ -358,11 +359,11 @@ function restoreUnsentPrompts(merged: ChatMsg[], replaced: ChatMsg[], regionStar
 
   const result = [...merged];
   for (const msg of lost) {
-    if (!msg.failed) continue;
+    if (!msg.failed && !msg.unconfirmed) continue;
     const later = result.findIndex((row, i) => i >= regionStart && row.timestamp.getTime() > msg.timestamp.getTime());
     result.splice(later < 0 ? result.length : later, 0, msg);
   }
-  return [...result, ...lost.filter((msg) => !msg.failed)];
+  return [...result, ...lost.filter((msg) => !msg.failed && !msg.unconfirmed)];
 }
 
 /** A row histories the same prompt even when it carries no idempotency key. */

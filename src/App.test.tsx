@@ -41,6 +41,7 @@ const {
   setActiveFileTab,
   resyncOpenFiles,
   closeFileSpy,
+  openFileSpy,
   dashboardOptions,
   chatPanelRefReady,
   lastAddToChatPromise,
@@ -101,6 +102,7 @@ const {
   const setActiveFileTab = vi.fn();
   const resyncOpenFiles = vi.fn();
   const closeFileSpy = vi.fn();
+  const openFileSpy = vi.fn();
   const dashboardOptions: {
     current: { onReconnect?: () => void; onFileChanged?: (path: string, agentId: string) => void } | undefined;
   } = { current: undefined };
@@ -111,7 +113,7 @@ const {
     openFiles: [{ path: 'shared.md', name: 'shared.md', content: 'draft', savedContent: 'draft', dirty: dirtyStateByAgent[agentId] ?? false }],
     activeTab: 'shared.md',
     setActiveTab: setActiveFileTab,
-    openFile: vi.fn(),
+    openFile: openFileSpy,
     closeFile: closeFileSpy,
     updateContent: vi.fn(),
     saveFile: saveFileByAgent[agentId as keyof typeof saveFileByAgent] ?? vi.fn().mockResolvedValue({ ok: true }),
@@ -141,6 +143,7 @@ const {
     setActiveFileTab,
     resyncOpenFiles,
     closeFileSpy,
+    openFileSpy,
     dashboardOptions,
     chatPanelRefReady,
     lastAddToChatPromise,
@@ -297,8 +300,9 @@ const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileC
   </>
 );
 
-const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOverwriteFile, chatPanel, openBeads, onOpenBeadId, visible }: {
+const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOpenWorkspacePath, onOverwriteFile, chatPanel, openBeads, onOpenBeadId, visible }: {
   workspaceAgentId: string;
+  onOpenWorkspacePath: (path: string) => Promise<void>;
   onSaveFile: (path: string) => void;
   onCloseTab: (id: string) => void;
   onOverwriteFile?: (path: string) => void;
@@ -310,6 +314,7 @@ const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOve
   <div data-testid="tabbed-content-area" data-visible={String(visible ?? true)}>
     {chatPanel}
     <div data-testid="workspace-agent">{workspaceAgentId}</div>
+    <button type="button" onClick={() => void onOpenWorkspacePath('notes.md')}>Follow file link</button>
     <button type="button" onClick={() => onSaveFile('shared.md')}>Save shared.md</button>
     <button type="button" onClick={() => onCloseTab('shared.md')}>Close shared.md</button>
     <button type="button" onClick={() => onOverwriteFile?.('shared.md')}>Keep mine shared.md</button>
@@ -395,8 +400,10 @@ function seedChatLanding() {
 }
 
 vi.mock('@/components/StatusBar', () => ({
-  StatusBar: ({ showResources, onOpenResources }: { showResources?: boolean; onOpenResources?: () => void }) => (
-    showResources ? <button type="button" onClick={onOpenResources}>Host readout</button> : null
+  StatusBar: ({ contextTokens, showResources, onOpenResources }: { contextTokens?: number; showResources?: boolean; onOpenResources?: () => void }) => (
+    <div data-testid="status-bar" data-context-tokens={contextTokens}>
+      {showResources && <button type="button" onClick={onOpenResources}>Host readout</button>}
+    </div>
   ),
 }));
 
@@ -424,6 +431,7 @@ vi.mock('@/components/ConfirmDialog', () => ({
 
 vi.mock('@/features/chat/ChatPanel', () => ({
   ChatPanel: forwardRef((props: {
+    pathLinkPrefixes?: string[];
     onOpenBeadId?: (target: { beadId: string; workspaceAgentId?: string }) => void;
     showCommandPaletteButton?: boolean;
     onOpenCommandPalette?: () => void;
@@ -442,6 +450,7 @@ vi.mock('@/features/chat/ChatPanel', () => ({
       <>
         <div
           data-testid="chat-room-names"
+          data-prefixes={props.pathLinkPrefixes?.join(',')}
           data-agent-name={props.agentName ?? ''}
           data-session-name={props.sessionName ?? ''}
           data-agent-hue={props.agentHue ?? ''}
@@ -679,6 +688,52 @@ describe('App file workspace scoping', () => {
     });
   });
 
+  it.each(['main', 'ops'])('waits for the first list before reading the only workspace (%s)', async (agentId) => {
+    const original = sessionContext.sessions;
+    onTestFinished(() => {
+      sessionContext.sessions = original;
+      sessionContext.sessionsReady = true;
+    });
+    sessionContext.currentSession = '';
+    sessionContext.sessions = [];
+    sessionContext.sessionsReady = false;
+    const { rerender } = render(<App />);
+    await screen.findByTestId('workspace-agent');
+    const reads = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter(url => url.includes('agentId='));
+    expect(reads()).toEqual([]);
+    expect(useOpenFilesMock).toHaveBeenLastCalledWith('');
+    expect(screen.queryByTestId('file-tree-resync-request')).toBeNull();
+
+    sessionContext.sessionsReady = true;
+    sessionContext.currentSession = `agent:${agentId}:main`;
+    sessionContext.sessions = [{ key: sessionContext.currentSession, label: agentId }];
+    rerender(<App />);
+    await screen.findByTestId('file-tree-resync-request');
+    expect(useOpenFilesMock).toHaveBeenLastCalledWith(agentId);
+    expect(reads()).toEqual([`/api/workspace/chatPathLinks?agentId=${agentId}`]);
+  });
+
+  it('ignores a previous workspace’s late link configuration after switching agents', async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const config = (prefix: string) => ({
+      ok: true,
+      json: async () => ({ ok: true, content: JSON.stringify({ prefixes: [prefix] }) }),
+    }) as Response;
+    const fallback = global.fetch;
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('chatPathLinks?agentId=alpha')) return pending;
+      if (String(input).endsWith('chatPathLinks?agentId=bravo')) return config('/bravo/');
+      return fallback(input);
+    });
+    const { rerender } = render(<App />);
+    sessionContext.currentSession = 'agent:bravo:main';
+    rerender(<App />);
+    await waitFor(() => expect(screen.getByTestId('chat-room-names')).toHaveAttribute('data-prefixes', expect.stringContaining('/bravo/')));
+    await act(async () => finish(config('/alpha/')));
+    expect(screen.getByTestId('chat-room-names')).toHaveAttribute('data-prefixes', expect.stringContaining('/bravo/'));
+  });
+
   it('passes the active workspace agent through add-to-chat requests from the file tree', async () => {
     sessionContext.currentSession = 'agent:bravo:main';
 
@@ -849,9 +904,45 @@ describe('App closing a file tab with unsaved edits', () => {
     uploadConfigState.fileReferenceEnabled = true;
     Object.values(saveFileByAgent).forEach((mockFn) => mockFn.mockReset());
     closeFileSpy.mockReset();
+    openFileSpy.mockReset();
     setActiveFileTab.mockReset();
     dirtyStateByAgent.alpha = true;
     dirtyStateByAgent.bravo = false;
+  });
+
+  it('ignores a file link that resolves after switching workspaces', async () => {
+    let finish!: (response: Response) => void;
+    const response = new Promise<Response>(resolve => { finish = resolve; });
+    const { rerender } = render(<App />);
+    const link = await screen.findByRole('button', { name: 'Follow file link' });
+    const file = { ok: true, path: 'notes.md', type: 'file' };
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(file));
+    fireEvent.click(link);
+    await waitFor(() => expect(openFileSpy).toHaveBeenCalledWith('notes.md'));
+    openFileSpy.mockClear();
+    vi.mocked(fetch).mockReturnValueOnce(response);
+    fireEvent.click(link);
+    sessionContext.currentSession = 'agent:bravo:main';
+    rerender(<App />);
+    await act(async () => {
+      finish(Response.json(file));
+    });
+    expect(openFileSpy).not.toHaveBeenCalled();
+  });
+
+  it('drops a pending close when another agent also has a dirty tab with that name', async () => {
+    let finish!: (result: SaveResult) => void;
+    saveFileByAgent.alpha.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const { rerender } = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    dirtyStateByAgent.bravo = true;
+    sessionContext.currentSession = 'agent:bravo:main';
+    rerender(<App />);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    await act(async () => { finish({ ok: true }); });
+    expect(closeFileSpy).not.toHaveBeenCalled();
+    expect(saveFileByAgent.bravo).not.toHaveBeenCalled();
   });
 
   it('closes a tab without edits at once', async () => {
@@ -1576,6 +1667,19 @@ describe('App kanban visibility gating', () => {
 
     await swipeFromLeftEdge(screen.getByTestId('app-shell'), 34);
     expect(await screen.findByTestId('file-tree-panel')).toBeInTheDocument();
+  });
+
+  it('passes the status bar a zero only when the active session reports one', () => {
+    const original = sessionContext.sessions;
+    onTestFinished(() => { sessionContext.sessions = original; });
+    const { rerender } = render(<App />);
+    expect(screen.getByTestId('status-bar')).not.toHaveAttribute('data-context-tokens');
+
+    for (const totalTokens of [0, 12_000]) {
+      sessionContext.sessions = original.map(s => s.key === sessionContext.currentSession ? { ...s, totalTokens } : s);
+      rerender(<App />);
+      expect(screen.getByTestId('status-bar')).toHaveAttribute('data-context-tokens', String(totalTokens));
+    }
   });
 
   it('shows no host readout until the appearance toggle is on', () => {

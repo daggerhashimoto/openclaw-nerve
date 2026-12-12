@@ -6,8 +6,9 @@
  * showing instead of playing on out of sight.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
-import { AlertTriangle, AudioLines, Download, Loader2 } from 'lucide-react';
+import { AlertTriangle, AudioLines, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { isAudioFile } from './utils/fileTypes';
 import type { OpenFile } from './types';
@@ -23,12 +24,7 @@ export function MediaViewer({ file, agentId, active }: MediaViewerProps) {
   const kind = isAudioFile(file.name) ? 'audio' : 'video';
 
   if (file.loading) {
-    return (
-      <div className="flex items-center justify-center h-full text-muted-foreground text-[0.8rem] gap-2">
-        <Loader2 className="animate-spin" size={14} />
-        Loading {file.name}...
-      </div>
-    );
+    return <LoadingStatus label={`Loading ${file.name}...`} fill />;
   }
 
   if (file.error) {

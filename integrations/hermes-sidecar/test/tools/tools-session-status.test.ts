@@ -54,6 +54,7 @@ describe('session_status', () => {
     const seeded = detailsOf(await status({ sessionKey: 'agent:hermes:direct:seeded' }));
     expect(seeded.statusText).toContain('Session: agent:hermes:direct:seeded (Hermes session seeded)');
     expect(seeded.statusText).toContain('\nModel: deepseek-v4.1-flash\n');
+    expect(seeded.statusText).toContain('The next turn uses the configured default.');
   });
 
   it('never makes up a model Hermes did not report', async () => {

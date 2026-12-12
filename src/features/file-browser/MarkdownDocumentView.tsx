@@ -1,5 +1,6 @@
-import { lazy, Suspense, useState } from 'react';
-import { AlertTriangle, Eye, Loader2, PencilLine, RotateCw } from 'lucide-react';
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { AlertTriangle, Eye, PencilLine, RotateCw } from 'lucide-react';
 import type { OpenFile } from './types';
 
 const MarkdownRenderer = lazy(() =>
@@ -7,14 +8,12 @@ const MarkdownRenderer = lazy(() =>
     default: module.MarkdownRenderer,
   })),
 );
-const FileEditor = lazy(() =>
-  import('./FileEditor').then((module) => ({
-    default: module.FileEditor,
-  })),
-);
+const loadEditor = () => import('./FileEditor').then(({ FileEditor }) => ({ default: FileEditor }));
+const FileEditor = lazy(loadEditor);
 
 interface MarkdownDocumentViewProps {
   file: OpenFile;
+  active?: boolean;
   onContentChange: (path: string, content: string) => void;
   onSave: (path: string) => void;
   onRetry: (path: string) => void;
@@ -24,17 +23,9 @@ interface MarkdownDocumentViewProps {
   workspaceAgentId?: string;
 }
 
-function PaneFallback({ label }: { label: string }) {
-  return (
-    <div className="flex h-full items-center justify-center gap-2 text-[0.8rem] text-muted-foreground">
-      <Loader2 className="animate-spin" size={14} />
-      {label}
-    </div>
-  );
-}
-
 export function MarkdownDocumentView({
   file,
+  active = true,
   onContentChange,
   onSave,
   onRetry,
@@ -44,6 +35,12 @@ export function MarkdownDocumentView({
   workspaceAgentId,
 }: MarkdownDocumentViewProps) {
   const [mode, setMode] = useState<'preview' | 'edit'>('preview');
+
+  // Start the editor shell alongside the selected document. Background tabs and
+  // ordinary chat never need it. On a failed preload, Edit can still retry.
+  useEffect(() => {
+    if (active && mode === 'preview' && !file.error) void loadEditor().catch(() => {});
+  }, [active, mode, file.error]);
 
   return (
     <div className="h-full flex flex-col min-h-0 bg-background">
@@ -78,10 +75,7 @@ export function MarkdownDocumentView({
       {mode === 'preview' ? (
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 md:px-6">
           {file.loading ? (
-            <div className="flex h-full items-center justify-center gap-2 text-[0.8rem] text-muted-foreground">
-              <Loader2 className="animate-spin" size={14} />
-              Loading {file.name}...
-            </div>
+            <LoadingStatus label={`Loading ${file.name}...`} fill />
           ) : file.error ? (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground">
               <AlertTriangle size={16} className="text-destructive" />
@@ -106,7 +100,7 @@ export function MarkdownDocumentView({
               )}
             </div>
           ) : (
-            <Suspense fallback={<PaneFallback label="Loading preview..." />}>
+            <Suspense fallback={<LoadingStatus label="Loading preview" fill />}>
               <MarkdownRenderer
                 content={file.content}
                 className="markdown-document-content"
@@ -122,7 +116,7 @@ export function MarkdownDocumentView({
         </div>
       ) : (
         <div className="flex-1 min-h-0">
-          <Suspense fallback={<PaneFallback label="Loading editor..." />}>
+          <Suspense fallback={<LoadingStatus label="Loading editor" fill />}>
             <FileEditor
               file={file}
               onContentChange={onContentChange}

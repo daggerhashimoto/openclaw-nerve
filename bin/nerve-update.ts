@@ -96,7 +96,7 @@ function printHelp(): void {
     --yes, -y            Skip confirmation prompt
     --dry-run            Show what would happen without making changes
     --verbose, -v        Extra logging
-    --rollback           Rollback to last-known-good snapshot
+    --rollback           Restore last-known-good snapshot (incompatible with --dry-run)
     --no-restart         Skip service restart and health checks
     --help, -h           Show this help
 

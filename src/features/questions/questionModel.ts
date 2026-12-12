@@ -54,6 +54,8 @@ export interface QuestionPrompt {
   answers?: Record<string, string[]>;
   /** When this browser saw the prompt end (for ordering summaries in the transcript). */
   resolvedAtMs?: number;
+  /** Only the tab's timer ended this prompt; the gateway can still renew or resolve it. */
+  locallyExpired?: boolean;
 }
 
 export interface QuestionDraft {
@@ -429,6 +431,8 @@ export function applyRequested(state: QuestionsState, prompt: QuestionPrompt): Q
   const existing = state.prompts[prompt.id];
   // An ended prompt does not come back to life from a late or replayed request.
   if (existing && existing.status !== 'pending') return state;
+  // A late snapshot or replay must not roll back a renewal.
+  if (existing && prompt.expiresAtMs < existing.expiresAtMs) return state;
   if (prompt.status !== 'pending') return state;
   return {
     ...state,
@@ -439,12 +443,17 @@ export function applyRequested(state: QuestionsState, prompt: QuestionPrompt): Q
 }
 
 /** A prompt ended (question.resolved, a resolve response, or local expiry). */
-export function applyResolved(state: QuestionsState, event: QuestionResolvedEvent, nowMs: number): QuestionsState {
+export function applyResolved(
+  state: QuestionsState,
+  event: QuestionResolvedEvent | { id: string; status: 'local-expiry' },
+  nowMs: number,
+): QuestionsState {
   const prompt = state.prompts[event.id];
-  if (!prompt || prompt.status !== 'pending') return state;
+  if (!prompt || (prompt.status !== 'pending' && !prompt.locallyExpired)) return state;
   const ended: QuestionPrompt = {
     ...prompt,
-    status: event.status,
+    locallyExpired: event.status === 'local-expiry',
+    status: event.status === 'local-expiry' ? 'expired' : event.status,
     ...(event.status === 'answered' && event.answers ? { answers: event.answers } : {}),
     resolvedAtMs: nowMs,
   };
@@ -476,10 +485,19 @@ export function applyPendingList(
   listed: QuestionPrompt[],
   /** Prompts requested while the list was in flight: newer than its snapshot, so kept. */
   arrivedDuringList: ReadonlySet<string> = new Set(),
+  nowMs = Date.now(),
 ): QuestionsState {
   let next = state;
   const listedIds = new Set(listed.map((p) => p.id));
-  for (const prompt of listed) next = applyRequested(next, { ...prompt, status: 'pending' });
+  for (const prompt of listed) {
+    if (prompt.status !== 'pending') continue;
+    const existing = next.prompts[prompt.id];
+    if (existing?.locallyExpired) {
+      if (prompt.expiresAtMs <= existing.expiresAtMs || prompt.expiresAtMs <= nowMs) continue;
+      next = dropPrompt(next, prompt.id);
+    }
+    next = applyRequested(next, prompt);
+  }
   for (const prompt of Object.values(next.prompts)) {
     if (prompt.status === 'pending' && !listedIds.has(prompt.id) && !arrivedDuringList.has(prompt.id)) {
       next = dropPrompt(next, prompt.id);

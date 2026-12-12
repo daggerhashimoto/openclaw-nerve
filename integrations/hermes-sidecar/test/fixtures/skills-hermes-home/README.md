@@ -1,4 +1,4 @@
-# A sample Hermes home for the skills tests (HS-14)
+# A sample Hermes home for the skills tests
 
 `skills/` holds five of Hermes' bundled skills, captured from Hermes v1.0.0 at commit 2e0157dd on
 2026-12-09: each `SKILL.md` is the front matter and opening lines of the file of the same path under

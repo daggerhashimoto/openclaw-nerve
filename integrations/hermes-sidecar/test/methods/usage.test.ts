@@ -1,7 +1,7 @@
 /**
  * Usage (HS-06) against a fake Hermes: `sessions.usage`, `sessions.usage.logs`, `usage.status`.
  *
- * Session rows are seeded from captures of Hermes v1.0.0 (test/fixtures/hs-06-*.json) through the
+ * Session rows are seeded from captures of Hermes v1.0.0 (test/fixtures/usage-*.json) through the
  * fake's usage area, with their start and last activity moved to times the test needs.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -59,7 +59,7 @@ const listReads = (fake: FakeHermes) => fake.requests.filter((r) => r.path === '
 /** Several sessions and models: the captured rows (OpenCode Go, no prices) plus one priced model. */
 function seedFleet(fake: FakeHermes): void {
   const now = nowSec();
-  const rows = capturedSessions('hs-06-sessions-list.json');
+  const rows = capturedSessions('usage-sessions-list.json');
   rows.forEach((row, i) => seedCapturedSession(fake, row, { started_at: now - 3_600 * (i + 1), last_active: now - 60 * (i + 1) }));
   const priced = fake.store.createSession({ id: 'priced_session', title: 'Priced', model: 'claude-x', lastActive: now - 30 });
   setUsage(priced, { input_tokens: 2_000, output_tokens: 300, cache_read_tokens: 10_000, api_call_count: 4, estimated_cost_usd: 0.42, actual_cost_usd: null, message_count: 6, tool_call_count: 1 });
@@ -245,8 +245,8 @@ describe('sessions.usage', () => {
   it('answers a key with its conversation: the current session and the compression segments before it', async () => {
     h = await startHarness({
       seed: (fake) => {
-        // The rotated chain of hs-06-sessions-list-children.json: root (ended by compression), a segment with no calls, the tip
-        const rows = new Map(capturedSessions('hs-06-sessions-list-children.json').map((r) => [r.id, r]));
+        // The rotated chain of usage-sessions-list-children.json: root (ended by compression), a segment with no calls, the tip
+        const rows = new Map(capturedSessions('usage-sessions-list-children.json').map((r) => [r.id, r]));
         const now = nowSec();
         for (const id of ['run_e9476d7e2b5e4f1e93e4df121a12461e', '20261209_213725_9f63d6', '20261209_213725_8807bd', 'hsr0-seed-main', 'hsr0-seed-fork']) {
           seedCapturedSession(fake, rows.get(id)!, { started_at: now - 3_600, last_active: now - 60 });
@@ -303,7 +303,7 @@ describe('sessions.usage', () => {
 
 describe('the session list read', () => {
   it('reads on past a full window that Hermes says has no more: its has_more counts unpinned rows only', async () => {
-    const template = capturedSessions('hs-06-sessions-list.json')[0];
+    const template = capturedSessions('usage-sessions-list.json')[0];
     const now = nowSec();
     // 201 sessions active today; one of the newest 200 is pinned, so Hermes' window holds 199 unpinned rows
     const rows = Array.from({ length: 201 }, (_, i) => ({ ...template, id: `w${i}`, pinned: i === 5, started_at: now - 600, last_active: now - i }));

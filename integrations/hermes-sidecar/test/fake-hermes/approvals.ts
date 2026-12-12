@@ -17,8 +17,8 @@
  *   is checked as Hermes checks any (:106-107): one the prompt does not offer is refused, settles
  *   nothing, and the answer goes on as if no one else had answered.
  *
- * `approvalStep()` builds a tool step that asks as the capture test/fixtures/hs-04-approvals-once.sse
- * does, with the fields of the prompt in test/fixtures/hs-04-approvals-once-run-waiting.json.
+ * `approvalStep()` builds a tool step that asks as the capture test/fixtures/approvals-once.sse
+ * does, with the fields of the prompt in test/fixtures/approvals-once-run-waiting.json.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,7 @@ import type { FakeHermes } from './server.js';
 import { sendJson } from './server.js';
 import type { ControlSpec, Step } from './store.js';
 
-const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-04-approvals-once-run-waiting.json');
+const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/approvals-once-run-waiting.json');
 const waiting = JSON.parse(readFileSync(fixture, 'utf8')) as { response: { body: { pending_controls: Array<Record<string, unknown>> } } };
 const [captured] = waiting.response.body.pending_controls;
 

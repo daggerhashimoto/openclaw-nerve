@@ -107,6 +107,9 @@ describe('readSkillsHome', () => {
     await write(path.join(home, 'skills/research/arxiv/.env'), 'X=1\n');
     await write(path.join(home, 'config.yaml'), 'api_key: sk-secret\nskills:\n  disabled: []\n');
     await write(path.join(home, 'skills/.hub/lock.json'), '{"installed":{}}');
+    // A skill whose SKILL.md is a link to another file inside skills/ is not read through it
+    await write(path.join(home, 'skills/leaky/.env'), 'TOKEN=sk-secret\n');
+    await fs.symlink(path.join(home, 'skills/leaky/.env'), path.join(home, 'skills/leaky/SKILL.md'));
     const opened: string[] = [];
     const open = fsp.open.bind(fsp);
     vi.spyOn(fsp, 'open').mockImplementation(async (file, ...rest) => {

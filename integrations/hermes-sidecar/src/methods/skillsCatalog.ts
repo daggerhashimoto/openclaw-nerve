@@ -98,7 +98,11 @@ export function yamlFlowList(text: string): string[] | null {
   const items: string[] = [];
   let rest = inner;
   while (rest.length > 0) {
-    const match = /^\s*('(?:[^']|'')*'|"(?:[^"\\]|\\.)*"|[^,[\]{}'"]*?)\s*(,|$)/.exec(rest);
+    // Leading space is dropped first and a bare item is matched greedily to the next comma, so no
+    // run of spaces can be split two ways: the match stays linear in the length of the value
+    rest = rest.trimStart();
+    if (rest.length === 0) break;
+    const match = /^('(?:[^']|'')*'|"(?:[^"\\]|\\.)*")\s*(,|$)/.exec(rest) ?? /^([^,[\]{}'"]*)(,|$)/.exec(rest);
     if (!match || match[0] === '') return null;
     const item = match[1].startsWith("'") || match[1].startsWith('"') ? yamlScalar(match[1]) : match[1].trim();
     if (item === null) return null;

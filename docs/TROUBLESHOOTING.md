@@ -28,9 +28,25 @@ Common problems and fixes for Nerve.
 
 1. Add the listed origins to `gateway.controlUi.allowedOrigins` in `~/.openclaw/openclaw.json`.
 2. Run `openclaw gateway restart`.
-3. Start Nerve, open it in a browser, then run `openclaw devices list` and `openclaw devices approve <requestId>` for Nerve's request.
+3. Start Nerve and open it in a browser, then run `openclaw devices list` and `openclaw devices approve <requestId>` for Nerve's request. Without a browser, `curl -sS http://127.0.0.1:3080/api/crons` on the Nerve host makes Nerve ask for pairing too (use Nerve's `PORT` from `.env` if it is not 3080, here and in the login). With `NERVE_AUTH=true` it needs a session cookie, or it gets a 401: log in first ([Log in from the shell](INSTALL.md#log-in-from-the-shell)) and add `-b ~/.nerve-cookie`.
 
 If setup guessed wrong, override it: `NERVE_GATEWAY_LOCATION=remote npm run setup` for a tunnel on a machine that also runs OpenClaw, or `NERVE_GATEWAY_LOCATION=local npm run setup` for a DNS alias of this machine. See [Configuration](CONFIGURATION.md#gateway-config-changes).
+
+### Setup says "The setup wizard needs an interactive terminal"
+
+**Symptom:** `npm run setup` exits 1 with `The setup wizard needs an interactive terminal, and this one has none.`
+
+**Cause:** The wizard asks questions, and it was started without a terminal: by an agent, a script, CI or `ssh host 'npm run setup'`.
+
+**Fix:** Run it non-interactively: `npm run setup -- --defaults --access-mode local` (or `network`, `custom`, `tailscale-ip`, `tailscale-serve`). From SSH, `ssh -t` gives it a terminal.
+
+### The gateway stops after setup or an install
+
+**Symptom:** Setup prints `Stopped the gateway process because openclaw gateway restart failed`, and afterwards the gateway does not answer `curl http://127.0.0.1:18789/health`. Nerve's `/health` reports `"gateway":"unreachable"`.
+
+**Cause:** Setup restarts a local gateway so it loads Nerve's device pairing. OpenClaw refuses `openclaw gateway restart` for a gateway that no service manager owns, for example one started with `openclaw gateway run` in a terminal, a container or tmux. Setup then stops the process, and nothing starts it again.
+
+**Fix:** Start the gateway the way you normally do, for example `openclaw gateway run` (in the background: `nohup openclaw gateway run >> ~/.openclaw/logs/gateway-run.log 2>&1 &`). For a lasting setup, install it as a service: `openclaw gateway install`.
 
 ### Settings changed or disappeared after re-running setup
 

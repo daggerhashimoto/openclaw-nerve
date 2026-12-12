@@ -69,7 +69,7 @@ interface Scenario {
   npmCi?: 'ok' | 'fail';
   build?: 'ok' | 'fail';
   /** `npm run skills:install`, which puts the bundled agent skills in OpenClaw's shared directory. */
-  skills?: 'ok' | 'fail';
+  skills?: 'ok' | 'fail' | 'absent';
   serviceStart?: 'ok' | 'fail';
   launchd?: 'ok' | 'fail';
   nerveHealth?: 'up' | 'down';
@@ -122,7 +122,10 @@ const STUBS: Record<string, string> = {
   git: `echo "git $*" >> "$STUB_CALLS"
 case "$1" in
   --version) echo "git version 2.43.0" ;;
-  clone) for last in "$@"; do :; done; mkdir -p "$last" ;;
+  clone) for last in "$@"; do :; done; mkdir -p "$last"
+    # The release's package.json: current releases have the skills:install script, older ones do not.
+    if [ "$STUB_SKILLS" = absent ]; then echo '{"scripts":{}}' > "$last/package.json"
+    else echo '{"scripts":{"skills:install":"tsx scripts/install-skills.ts"}}' > "$last/package.json"; fi ;;
 esac`,
   npm: `echo "npm $*" >> "$STUB_CALLS"
 # Logs every npm call that can see the installer's gateway token.
@@ -1360,6 +1363,23 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.output).toContain('Nerve installed!');
       expect(run.output).not.toContain('never verified');
     }, TEST_TIMEOUT_MS);
+
+    it('never starts the wizard with --non-interactive, even with a terminal attached', async ({ expect }) => {
+      const run = await install({ setupExit: 0, args: ['--non-interactive'] });
+
+      expect(run.code).toBe(0);
+      expect(run.calls.filter((call) => call.startsWith('npm run setup'))).toEqual([]);
+      expect(readFileSync(path.join(run.installDir, '.env'), 'utf8')).toContain('GATEWAY_TOKEN=test-token');
+      expect(run.output).toContain('Non-interactive mode');
+      expect(run.output).not.toContain('Install as a systemd service?');
+    }, TEST_TIMEOUT_MS);
+
+    it('runs setup in defaults mode for --non-interactive --access-mode, with a terminal attached', async ({ expect }) => {
+      const run = await install({ setupExit: 0, args: ['--non-interactive', '--access-mode', 'local'] });
+
+      expect(run.calls).toContain('npm run setup -- --defaults --access-mode local');
+      expect(run.calls.filter((call) => call === 'npm run setup')).toEqual([]);
+    }, TEST_TIMEOUT_MS);
   });
 
   describe('--gateway-url and --gateway-token reach the setup wizard', () => {
@@ -1551,6 +1571,15 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.output).toMatch(/Could not install the bundled agent skills/);
       expect(run.output).toContain('npm run skills:install');
       expect(run.output).toContain(SUCCESS_BANNER);
+    }, TEST_TIMEOUT_MS);
+
+    it('leaves them to setup, without a warning, on a release that has no skills:install script', async ({ expect }) => {
+      const run = await install({ skills: 'absent' });
+
+      expect(run.code).toBe(0);
+      expect(run.calls).not.toContain('npm run --silent skills:install');
+      expect(run.output).toContain('This release installs the bundled agent skills during setup');
+      expect(run.output).not.toMatch(/Could not install the bundled agent skills/);
     }, TEST_TIMEOUT_MS);
 
     it('names them in a dry run and does not run them', async ({ expect }) => {

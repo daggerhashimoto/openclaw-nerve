@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { getWorkspaceStorageKey } from '@/features/workspace/workspaceScope';
+import { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import type { TreeEntry } from '../types';
 import { fetchTreeListing } from '../utils/fetchTreeListing';
 
@@ -232,9 +233,18 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+export interface TreeSnapshot {
+  entries: TreeEntry[];
+  workspaceInfo: { isCustomWorkspace: boolean; rootPath: string; remoteWorkspace?: true } | null;
+}
+
 /** Hook for managing file tree state with workspace info and persistence. */
-export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = false) {
+export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = false, cache?: RecentWorkspaces<TreeSnapshot>) {
   const scopedAgentId = normalizeAgentId(agentId);
+  const [localCache] = useState(() => new RecentWorkspaces<TreeSnapshot>());
+  const recent = cache ?? localCache;
+  const listingKey = buildTreeUrl('', scopedAgentId, showHiddenEntries);
+  const [ownerKey, setOwnerKey] = useState(listingKey);
   const [entries, setEntries] = useState<TreeEntry[]>([]);
   const entriesRef = useRef<TreeEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -243,7 +253,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   const [selectedPath, setSelectedPathState] = useState<string | null>(() => loadSelectedPath(scopedAgentId));
   const [loadingPaths, setLoadingPaths] = useState<Set<string>>(new Set());
   // `remoteWorkspace` is set when the root listing came from the gateway (the workspace is not on this host).
-  const [workspaceInfo, setWorkspaceInfo] = useState<{ isCustomWorkspace: boolean; rootPath: string; remoteWorkspace?: true } | null>(null);
+  const [workspaceInfo, setWorkspaceInfo] = useState<TreeSnapshot['workspaceInfo']>(null);
   const entryIndexRef = useRef<Map<string, TreeEntry>>(new Map());
   const mountedRef = useRef(true);
   const agentIdRef = useRef(scopedAgentId);
@@ -255,7 +265,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   agentIdRef.current = scopedAgentId;
   expandedPathsRef.current = expandedPaths;
 
-  const ownsVisibleState = stateOwnerAgentRef.current === scopedAgentId;
+  const ownsVisibleState = ownerKey === listingKey;
   const visibleEntries = ownsVisibleState ? entries : [];
   const visibleExpandedPaths = ownsVisibleState
     ? expandedPaths
@@ -276,6 +286,12 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     entriesRef.current = entries;
     entryIndexRef.current = indexEntries(entries);
   }, [entries]);
+
+  useEffect(() => {
+    if (!ownsVisibleState || loading || error) return;
+    // Large recursive trees stay only in the active view.
+    recent.put(listingKey, entryIndexRef.current.size <= 2000 ? { entries, workspaceInfo } : undefined);
+  }, [entries, error, listingKey, loading, ownsVisibleState, recent, workspaceInfo]);
 
   // Persist expanded paths
   useEffect(() => {
@@ -344,19 +360,24 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     const persistedExpandedPaths = limitRestoredExpandedPaths(loadExpandedPaths(requestAgentId));
     const persistedSelectedPath = loadSelectedPath(requestAgentId);
 
+    const current = () => mountedRef.current && requestVersionRef.current === requestVersion && agentIdRef.current === requestAgentId;
+    const snapshot = recent.get(listingKey);
+    const initial = snapshot ? clearClosedChildren(snapshot.entries, persistedExpandedPaths) : [];
+    refreshVersionsRef.current.clear();
     stateOwnerAgentRef.current = requestAgentId;
-    setLoading(true);
+    setOwnerKey(listingKey);
+    setLoading(!snapshot);
     setError(null);
-    entriesRef.current = [];
-    entryIndexRef.current = new Map();
-    setEntries([]);
+    entriesRef.current = initial;
+    entryIndexRef.current = indexEntries(initial);
+    setEntries(initial);
     setLoadingPaths(new Set());
-    setWorkspaceInfo(null);
+    setWorkspaceInfo(snapshot?.workspaceInfo ?? null);
     setExpandedPaths(persistedExpandedPaths);
     setSelectedPathState(persistedSelectedPath);
 
-    const children = await fetchChildren('', requestAgentId);
-    if (!mountedRef.current || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return;
+    const children = await fetchChildren('', requestAgentId, current);
+    if (!current()) return;
 
     if (children) {
       let tree = children;
@@ -364,7 +385,8 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
       if (persistedExpandedPaths.size > 0) {
         const hydrationPaths = orderedExpansionPaths(persistedExpandedPaths);
         const results = await mapWithConcurrency(hydrationPaths, RESTORE_EXPANSION_CONCURRENCY, async (path) => {
-          const dirChildren = await fetchChildren(path, requestAgentId);
+          if (!current()) return null;
+          const dirChildren = await fetchChildren(path, requestAgentId, current);
           return dirChildren ? { path, children: dirChildren } : null;
         });
         if (!mountedRef.current || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return;
@@ -376,15 +398,23 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
         }
       }
 
-      entriesRef.current = tree;
-      entryIndexRef.current = indexEntries(tree);
-      setEntries(tree);
+      // A file event or a folder click may have provided a newer listing while
+      // the cached tree was on screen. Keep that listing and the latest open state.
+      if (!refreshVersionsRef.current.has('')) {
+        if (snapshot && entriesRef.current !== initial) {
+          tree = keepLoadedChildren(entriesRef.current, tree, expandedPathsRef.current);
+        }
+        entriesRef.current = tree;
+        entryIndexRef.current = indexEntries(tree);
+        setEntries(tree);
+      }
     } else {
+      recent.put(listingKey, undefined);
       setError('Failed to load file tree');
     }
 
     setLoading(false);
-  }, [fetchChildren, scopedAgentId]);
+  }, [fetchChildren, listingKey, recent, scopedAgentId]);
 
   useEffect(() => {
     void loadRoot();
@@ -403,8 +433,9 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
 
     const listDirectory = async (path: string): Promise<TreeEntry[] | null> => {
       setLoadingPaths((prev) => new Set([...prev, path]));
-      const children = await fetchChildren(path, requestAgentId);
-      if (!mountedRef.current || agentIdRef.current !== requestAgentId) return null;
+      if (!isCurrent()) return null;
+      const children = await fetchChildren(path, requestAgentId, isCurrent);
+      if (!isCurrent()) return null;
 
       setLoadingPaths((prev) => {
         const next = new Set(prev);
@@ -634,7 +665,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   return {
     entries: visibleEntries,
     loading: visibleLoading,
-    error,
+    error: ownsVisibleState ? error : null,
     expandedPaths: visibleExpandedPaths,
     selectedPath: visibleSelectedPath,
     loadingPaths: visibleLoadingPaths,

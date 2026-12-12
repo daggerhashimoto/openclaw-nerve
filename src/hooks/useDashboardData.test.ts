@@ -87,6 +87,22 @@ describe('useDashboardData', () => {
     vi.restoreAllMocks();
   });
 
+  it('reuses only the returning agent’s memories while a fresh copy is pending', async () => {
+    const fresh = deferred<FetchResponse>();
+    const reads = vi.fn().mockResolvedValueOnce(jsonResponse([{ type: 'item', text: 'alpha' }]))
+      .mockResolvedValueOnce(jsonResponse([{ type: 'item', text: 'bravo' }])).mockReturnValueOnce(fresh.promise);
+    globalThis.fetch = vi.fn(input => String(input).startsWith('/api/memories')
+      ? reads() : Promise.resolve(jsonResponse({}))) as typeof globalThis.fetch;
+    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId }), { initialProps: 'a' });
+    await waitFor(() => expect(result.current.memories[0]?.text).toBe('alpha'));
+    rerender('b');
+    await waitFor(() => expect(result.current.memories[0]?.text).toBe('bravo'));
+    rerender('a');
+    expect(result.current.memories[0]?.text).toBe('alpha');
+    await act(async () => { fresh.resolve(jsonResponse([{ type: 'item', text: 'updated' }])); });
+    expect(result.current.memories[0]?.text).toBe('updated');
+  });
+
   it('waits for the latest read and lets a failed memory request recover', async () => {
     const first = deferred<FetchResponse>();
     const second = deferred<FetchResponse>();
@@ -105,6 +121,22 @@ describe('useDashboardData', () => {
     await act(async () => { await result.current.refreshMemories(); });
     expect(result.current.memoriesFailed).toBe(false);
     expect(result.current.memories).toEqual([]);
+  });
+
+  it('pauses dashboard reads while hidden and refreshes the selected agent once on return', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn(async url => {
+      calls.push(String(url));
+      return Response.json(String(url).startsWith('/api/memories') ? [] : {});
+    });
+    renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    act(() => { sseHandler?.({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: 0 }); });
+    expect(calls).toHaveLength(0);
+    visibility.mockReturnValue('visible');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(calls.filter(url => url.startsWith('/api/memories'))).toEqual(['/api/memories?agentId=alpha']);
+    expect(calls.filter(url => url.startsWith('/api/tokens'))).toHaveLength(1);
   });
 
   it('threads scoped memory fetches and ignores stale responses from the previous agent', async () => {

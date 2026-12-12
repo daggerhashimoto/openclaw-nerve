@@ -58,6 +58,8 @@ import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig } from '@/features/chat/chatPathLinks';
 import { useOpenFiles } from '@/features/file-browser/hooks/useOpenFiles';
 import type { FileTreeChangeEvent } from '@/features/file-browser/FileTreePanel';
+import type { TreeSnapshot } from '@/features/file-browser/hooks/useFileTree';
+import { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import { useEdgeSwipeToOpen } from '@/features/file-browser/hooks/useEdgeSwipeToOpen';
 import type { OpenTarget } from '@/features/attention';
 import { jumpAttention } from '@/features/attention/attentionSegment';
@@ -404,6 +406,11 @@ export default function App({ onLogout }: AppProps) {
   }, [setFileBrowserCollapsed]);
 
   const workspaceAgentId = useMemo(() => getWorkspaceAgentId(currentSession), [currentSession]);
+  // The phone drawer unmounts on close. Keep its last listings with this signed-in app.
+  const [treeCache] = useState(() => new RecentWorkspaces<TreeSnapshot>());
+  useEffect(() => {
+    if (connectionState === 'disconnected' || connectionState === 'connecting') treeCache.clear();
+  }, [connectionState, treeCache]);
   // Any room of the workspace's agent family at work lights the file it touches, not only the open chat.
   const workspaceAgentRunning = useMemo(
     () => isGenerating || sessions.some((session) => (
@@ -1768,6 +1775,7 @@ export default function App({ onLogout }: AppProps) {
             <PanelErrorBoundary name="File Explorer">
               <Suspense fallback={fileBrowserCollapsed ? null : <LoadingStatus label="Loading files" />}>
               <FileTreePanel
+                treeCache={treeCache}
                 workspaceAgentId={workspaceAgentId}
                 onOpenFile={openFile}
                 onAddToChat={handleAddToChat}
@@ -1801,6 +1809,7 @@ export default function App({ onLogout }: AppProps) {
                 <PanelErrorBoundary name="File Explorer">
                   <Suspense fallback={<LoadingStatus label="Loading files" />}>
                   <FileTreePanel
+                    treeCache={treeCache}
                     workspaceAgentId={workspaceAgentId}
                     onOpenFile={openFile}
                     onAddToChat={handleAddToChat}

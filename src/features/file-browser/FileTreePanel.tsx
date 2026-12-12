@@ -15,7 +15,8 @@ import {
   FILE_TREE_ROW_HEIGHT,
   flattenVisibleFileTree,
 } from './fileTreeRows';
-import { useFileTree } from './hooks/useFileTree';
+import { useFileTree, type TreeSnapshot } from './hooks/useFileTree';
+import type { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -69,6 +70,7 @@ export interface FileTreeChangeEvent {
 }
 
 interface FileTreePanelProps {
+  treeCache?: RecentWorkspaces<TreeSnapshot>;
   workspaceAgentId: string;
   onOpenFile: (path: string) => void;
   onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void> | void;
@@ -126,6 +128,7 @@ function isSameScopedSession<T extends ScopedSessionState>(current: T | null, ta
 
 export function FileTreePanel({
   workspaceAgentId = 'main',
+  treeCache,
   onOpenFile,
   onAddToChat,
   addToChatEnabled = false,
@@ -144,7 +147,7 @@ export function FileTreePanel({
   const {
     entries, loading, error, expandedPaths, selectedPath,
     loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, applyPathChange, handleFileChange, refreshOpenDirectories, revealPath,
-  } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries);
+  } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries, treeCache);
   // A workspace that lives on the gateway, on a gateway without agents.files.list, cannot be listed at all.
   const filesAbsent = useGatewayLacks('agents.files.list');
 

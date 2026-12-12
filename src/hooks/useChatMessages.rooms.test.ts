@@ -61,6 +61,24 @@ function setup(room: string) {
 }
 
 describe('useChatMessages: opening rooms', () => {
+  it('keeps visited rooms fast through a long list of hovers and caps reads in flight', async () => {
+    const { hook, reads, open, texts } = setup('a');
+    void open('a');
+    await reads[0].answer(transcript('a', 2), false);
+    void open('b');
+    await reads[1].answer(transcript('b', 2), false);
+    for (let i = 0; i < 15; i++) {
+      act(() => hook.result.current.prefetchHistory('other' + i));
+      await reads.at(-1)!.answer(transcript('other' + i, 2), false);
+    }
+    const before = reads.length;
+    for (let i = 0; i < 10; i++) act(() => hook.result.current.prefetchHistory('waiting' + i));
+    expect(reads.length - before).toBeLessThanOrEqual(2);
+    void open('a');
+    expect(texts()).toEqual(['prompt a-0', 'reply a-1']);
+    expect(reads.at(-1)?.sessionKey).toBe('a');
+  });
+
   it('opens a room shown before with the rows it had, before history answers, then brings it up to date', async () => {
     const { reads, open, texts } = setup('a');
     void open('a');

@@ -10,7 +10,9 @@
  * 
  * Polling is now much slower, serving only as a safety net.
  */
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useServerEvents, type ServerEvent } from '@/hooks/useServerEvents';
 import {
@@ -19,10 +21,19 @@ import {
   MEMORIES_SYNC_EVENT,
 } from '@/features/memory/useMemories';
 import type { Memory, TokenData, TokenRange, GatewayEvent } from '@/types';
-import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { fetchGatewayRoute, gatewayRouteUnsupportedNow } from '@/lib/gatewayMethods';
 
 const TOKENS_URL = '/api/tokens';
+
+const canRefresh = () => document.visibilityState !== 'hidden' && readOnlineStatus();
+function watchAvailability(check: () => void) {
+  const unsubscribe = subscribeToOnlineStatus(check);
+  document.addEventListener('visibilitychange', check);
+  return () => {
+    unsubscribe();
+    document.removeEventListener('visibilitychange', check);
+  };
+}
 
 // Polling intervals - much longer now since SSE/WS provide real-time updates
 // These are just safety nets for edge cases
@@ -69,7 +80,16 @@ interface FileChangedEventData {
 export function useDashboardData(options: DashboardDataOptions = {}): DashboardDataState {
   const { subscribe, connectionState } = useGateway();
   const activeAgentId = options.agentId ?? 'main';
-  const enabled = options.enabled ?? true;
+  const available = useSyncExternalStore(watchAvailability, canRefresh);
+  const enabled = (options.enabled ?? true) && available;
+  const [recent] = useState(() => new RecentWorkspaces<Memory[]>());
+  const remember = useCallback((agent: string, rows: Memory[]) => {
+    const small = rows.length <= 2000 && rows.reduce((size, row) => size + (row?.text?.length ?? 0), 0) <= 512_000;
+    recent.put(agent, small ? rows : undefined);
+  }, [recent]);
+  useEffect(() => {
+    if (connectionState === 'disconnected' || connectionState === 'connecting') recent.clear();
+  }, [connectionState, recent]);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [memoriesLoading, setMemoriesLoading] = useState(true);
   const [memoriesFailed, setMemoriesFailed] = useState(false);
@@ -102,6 +122,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
         const data: unknown = await res.json();
         if (current() && Array.isArray(data)) {
           received = true;
+          remember(requestAgentId, data);
           setMemories(data as Memory[]);
         }
       }
@@ -115,7 +136,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
         setMemoriesLoading(false);
       }
     }
-  }, [activeAgentId]);
+  }, [activeAgentId, remember]);
 
   // Only a user request should restart the visible progress indicator. Polls stay quiet.
   const refreshFromPanel = useCallback((signal?: AbortSignal) => {
@@ -135,9 +156,8 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       const res = await fetchGatewayRoute(`${TOKENS_URL}?${params.toString()}`, { signal });
       if (!signal?.aborted && res.ok) {
         const data = (await res.json()) as TokenData;
-        // "Not available on this gateway" (kept, so the panel says so) counts only as the newest
-        // answer: an older one never covers a newer report.
-        if (isGatewayUnsupported(data) && request !== tokenRequestRef.current) return;
+        // A late poll cannot replace a newer report or availability response.
+        if (request !== tokenRequestRef.current) return;
         // A slower answer for the range the operator just left must not replace this one's.
         if (tokenRangeRef.current === requestRange) setTokenData(data);
       }
@@ -169,7 +189,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   // The next panel must never mount with the previous agent's rows or sandbox status.
   if (memoryOwner !== activeAgentId) {
     setMemoryOwner(activeAgentId);
-    setMemories([]);
+    setMemories(recent.get(activeAgentId) ?? []);
     setMemoriesLoading(true);
     setMemoriesFailed(false);
     setRemoteWorkspace(false);
@@ -199,7 +219,10 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
 
   // Subscribe to SSE events from the backend
   // This catches local file changes and API-triggered updates
-  const handleSSEReconnect = useCallback(() => onReconnectRef.current?.(), []);
+  const handleSSEReconnect = useCallback(() => {
+    onReconnectRef.current?.();
+    if (enabledRef.current) void refreshMemoriesRef.current?.();
+  }, []);
   useServerEvents(handleSSEEvent, { onReconnect: handleSSEReconnect });
 
   // Subscribe to WebSocket events for real-time memory updates
@@ -226,6 +249,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
         claimMemoryRevision(detail.agentId);
       }
       if (Array.isArray(detail.memories)) {
+        remember(detail.agentId, detail.memories);
         setMemories(detail.memories);
         setMemoriesFailed(false);
         setMemoriesLoading(false);
@@ -233,7 +257,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     };
     window.addEventListener(MEMORIES_SYNC_EVENT, handleMemoriesSync);
     return () => window.removeEventListener(MEMORIES_SYNC_EVENT, handleMemoriesSync);
-  }, []);
+  }, [remember]);
 
   // Initial fetch and polling
   useEffect(() => {

@@ -16,7 +16,7 @@ import { bracketMatching, foldGutter } from '@codemirror/language';
 import { AlertTriangle, RotateCw } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { nerveTheme, nerveHighlighting } from './editorTheme';
-import { getLanguageExtension, shouldWrap } from './utils/languageMap';
+import { getLanguageExtension, resolveLanguageExtensionKey, shouldWrap } from './utils/languageMap';
 import type { OpenFile } from './types';
 
 interface FileEditorProps {
@@ -30,6 +30,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const readOnlyCompartment = useRef(new Compartment());
+  const languageCompartment = useRef(new Compartment());
   // Stable callback refs to avoid recreating the editor on every render
   const onContentChangeRef = useRef(onContentChange);
   const onSaveRef = useRef(onSave);
@@ -42,100 +43,74 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
   const latestLockedRef = useRef(file.locked);
   latestLockedRef.current = file.locked;
 
-  // Create editor once content is available
+  // Mount the editable document without waiting for a syntax bundle.
   useEffect(() => {
     if (file.loading || file.error || !containerRef.current) return;
 
-    let destroyed = false;
-
-    const setup = async () => {
-      let docContent = latestContentRef.current;
-      let langExt = await getLanguageExtension(file.name, docContent);
-      if (destroyed) return;
-      // Recheck after each async language load so both language and initial doc match the latest content.
-      let attempts = 0;
-      while (latestContentRef.current !== docContent && attempts < 5) {
-        attempts += 1;
-        docContent = latestContentRef.current;
-        langExt = await getLanguageExtension(file.name, docContent);
-        if (destroyed) return;
-      }
-      docContent = latestContentRef.current;
-
-      const extensions: Extension[] = [
-        lineNumbers(),
-        highlightActiveLine(),
-        highlightActiveLineGutter(),
-        foldGutter(),
-        bracketMatching(),
-        history(),
-        search(),
-        keymap.of([
-          ...defaultKeymap,
-          ...historyKeymap,
-          ...searchKeymap,
-          {
-            key: 'Mod-s',
-            run: () => {
-              onSaveRef.current(filePathRef.current);
-              return true;
-            },
+    const extensions: Extension[] = [
+      languageCompartment.current.of([]),
+      lineNumbers(),
+      highlightActiveLine(),
+      highlightActiveLineGutter(),
+      foldGutter(),
+      bracketMatching(),
+      history(),
+      search(),
+      keymap.of([
+        ...defaultKeymap,
+        ...historyKeymap,
+        ...searchKeymap,
+        {
+          key: 'Mod-s',
+          run: () => {
+            onSaveRef.current(filePathRef.current);
+            return true;
           },
-        ]),
-        nerveTheme,
-        nerveHighlighting,
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            onContentChangeRef.current(
-              filePathRef.current,
-              update.state.doc.toString(),
-            );
-          }
-        }),
-        // readOnly via compartment: can be reconfigured without recreating
-        readOnlyCompartment.current.of(EditorState.readOnly.of(latestLockedRef.current)),
-      ];
+        },
+      ]),
+      nerveTheme,
+      nerveHighlighting,
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          onContentChangeRef.current(
+            filePathRef.current,
+            update.state.doc.toString(),
+          );
+        }
+      }),
+      // readOnly via compartment: can be reconfigured without recreating
+      readOnlyCompartment.current.of(EditorState.readOnly.of(latestLockedRef.current)),
+    ];
 
-      if (shouldWrap(file.name)) {
-        extensions.push(EditorView.lineWrapping);
-      }
+    if (shouldWrap(file.name)) {
+      extensions.push(EditorView.lineWrapping);
+    }
 
-      if (langExt) {
-        extensions.push(langExt);
-      }
-
-      const state = EditorState.create({
-        doc: docContent,
-        extensions,
-      });
-
-      if (destroyed || !containerRef.current) return;
-
-      // Clear any previous editor
-      if (viewRef.current) {
-        viewRef.current.destroy();
-      }
-
-      const view = new EditorView({
-        state,
-        parent: containerRef.current,
-      });
-
-      viewRef.current = view;
-    };
-
-    setup();
+    const view = new EditorView({
+      state: EditorState.create({ doc: latestContentRef.current, extensions }),
+      parent: containerRef.current,
+    });
+    viewRef.current = view;
 
     return () => {
-      destroyed = true;
-      if (viewRef.current) {
-        viewRef.current.destroy();
-        viewRef.current = null;
-      }
+      view.destroy();
+      viewRef.current = null;
     };
-    // Only recreate when file identity changes, not on every content update
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file.path, file.loading, file.error]);
+  }, [file.path, file.name, file.loading, file.error]);
+
+  // Reconfigure in place so typing, selection and undo survive a slow download.
+  // A shebang can change the language even when the path stays the same.
+  const languageKey = resolveLanguageExtensionKey(file.name, file.content);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    let cancelled = false;
+    void getLanguageExtension(file.name, latestContentRef.current).then((extension) => {
+      if (cancelled || viewRef.current !== view) return;
+      view.dispatch({ effects: languageCompartment.current.reconfigure(extension ?? []) });
+    });
+    return () => { cancelled = true; };
+  }, [file.path, file.name, file.loading, file.error, languageKey]);
 
   // Toggle readOnly via compartment reconfiguration, no editor recreate
   useEffect(() => {

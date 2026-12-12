@@ -120,6 +120,7 @@ export function TabbedContentArea({
             ) : isMarkdownFile(file.name) ? (
               <MarkdownDocumentView
                 file={file}
+                active={visible && activeTab === file.path}
                 onContentChange={onContentChange}
                 onSave={onSaveFile}
                 onRetry={onRetryFile}

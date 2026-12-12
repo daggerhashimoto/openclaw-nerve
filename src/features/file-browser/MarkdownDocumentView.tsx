@@ -1,5 +1,5 @@
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { AlertTriangle, Eye, PencilLine, RotateCw } from 'lucide-react';
 import type { OpenFile } from './types';
 
@@ -8,14 +8,12 @@ const MarkdownRenderer = lazy(() =>
     default: module.MarkdownRenderer,
   })),
 );
-const FileEditor = lazy(() =>
-  import('./FileEditor').then((module) => ({
-    default: module.FileEditor,
-  })),
-);
+const loadEditor = () => import('./FileEditor').then(({ FileEditor }) => ({ default: FileEditor }));
+const FileEditor = lazy(loadEditor);
 
 interface MarkdownDocumentViewProps {
   file: OpenFile;
+  active?: boolean;
   onContentChange: (path: string, content: string) => void;
   onSave: (path: string) => void;
   onRetry: (path: string) => void;
@@ -27,6 +25,7 @@ interface MarkdownDocumentViewProps {
 
 export function MarkdownDocumentView({
   file,
+  active = true,
   onContentChange,
   onSave,
   onRetry,
@@ -36,6 +35,12 @@ export function MarkdownDocumentView({
   workspaceAgentId,
 }: MarkdownDocumentViewProps) {
   const [mode, setMode] = useState<'preview' | 'edit'>('preview');
+
+  // Start the editor shell alongside the selected document. Background tabs and
+  // ordinary chat never need it. On a failed preload, Edit can still retry.
+  useEffect(() => {
+    if (active && mode === 'preview' && !file.error) void loadEditor().catch(() => {});
+  }, [active, mode, file.error]);
 
   return (
     <div className="h-full flex flex-col min-h-0 bg-background">

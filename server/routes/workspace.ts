@@ -85,25 +85,31 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
           console.warn(`[workspace] Missing ${filename}; regenerated local default template at ${filePath}`);
           return c.json({ ok: true, content });
         } catch (writeErr) {
+          if ((writeErr as NodeJS.ErrnoException).code === 'EEXIST') {
+            // Another read or an operator created the file after our first check.
+            try {
+              return c.json({ ok: true, content: await fs.readFile(filePath, 'utf8') });
+            } catch {
+              return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 500);
+            }
+          }
           console.warn('[workspace] Failed to regenerate local chat path links config:', (writeErr as Error).message);
           return c.json({ ok: false, error: 'Could not create the default file. Try again.' }, 500);
         }
       }
-      // Local failed — try gateway fallback
+      return c.json({ ok: false, error: 'File not found' }, 404);
     }
   }
 
   // A remote workspace on a gateway without agents.files.get cannot be read at all.
-  if (!workspaceIsLocal && await gatewayLacks('agents.files.get')) {
+  if (await gatewayLacks('agents.files.get')) {
     return gatewayUnsupportedRead(c, 'agents.files.get', { remoteWorkspace: true });
   }
 
   try {
     const file = await gatewayFilesGet(workspace.agentId, filename);
     if (file) {
-      // A save goes where the workspace is: to this host when it is here, through agents.files.set
-      // when it is not. Say so when that save cannot happen, so the page offers no Edit.
-      const readOnly = !workspaceIsLocal && await gatewayLacks('agents.files.set');
+      const readOnly = await gatewayLacks('agents.files.set');
       return c.json({ ok: true, content: file.content, remoteWorkspace: true, ...(readOnly ? { readOnly: true } : {}) });
     }
   } catch (err) {

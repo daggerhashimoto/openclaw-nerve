@@ -38,7 +38,7 @@ describe('buildProject', () => {
     buildProject(cwd);
 
     expect(mocks.execSync.mock.calls.map((c) => c[0])).toEqual([
-      'npm install',
+      'npm install --no-package-lock',
       'npm run build',
     ]);
   });
@@ -52,9 +52,15 @@ describe('buildProject', () => {
     buildProject(cwd);
 
     expect(mocks.execSync.mock.calls.map((c) => c[0])).toEqual([
-      'npm install',
+      'npm install --no-package-lock',
       'npm run build',
       'npm run build:server',
     ]);
+  });
+
+  it('uses the committed lockfile without rewriting it', () => {
+    writeFileSync(path.join(cwd, 'package-lock.json'), '{}');
+    buildProject(cwd);
+    expect(mocks.execSync.mock.calls[0]?.[0]).toBe('npm ci');
   });
 });

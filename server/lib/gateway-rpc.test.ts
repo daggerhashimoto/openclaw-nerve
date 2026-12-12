@@ -365,6 +365,15 @@ describe('gateway-rpc (persistent WebSocket)', () => {
   });
 
   describe('gatewayFilesSet', () => {
+    it('passes the checked file hash to the writer and returns the acknowledged version', async () => {
+      const hash = 'a'.repeat(64);
+      const file = { name: 'MEMORY.md', content: 'canonical', hash: 'b'.repeat(64) };
+      let sent: unknown;
+      rpcHandler = (_m, params) => { sent = params; return { ok: true, file }; };
+      await expect(gatewayFilesSet('main', file.name, 'draft', hash)).resolves.toEqual(file);
+      expect(sent).toMatchObject({ expectedHash: hash });
+    });
+
     it('sends correct params', async () => {
       let received: unknown;
       rpcHandler = (_m, p) => { received = p; return { ok: true }; };

@@ -12,7 +12,7 @@ import { acquireLock, releaseLock } from './lock.js';
 import { runPreflight } from './preflight.js';
 import { resolveVersion } from './release-resolver.js';
 import { createSnapshot, publishSnapshot } from './snapshot.js';
-import { requireCleanCheckout, gitFetchTags, gitCheckoutTag, gitCheckoutLocal, buildProject, refreshBundledSkills } from './installer.js';
+import { checkoutRevision, requireCleanCheckout, gitFetchTags, gitCheckoutTag, gitCheckoutLocal, buildProject, refreshBundledSkills } from './installer.js';
 import { detectServiceManager } from './service-manager.js';
 import { checkHealth, resolveHealthCheckBaseUrl } from './health.js';
 import { rollback } from './rollback.js';
@@ -133,15 +133,24 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
     stageNum++;
     reporter.stage('Updating', stageNum, totalStages);
     reporter.verbose(`git checkout --detach ${resolved.tag}`);
-    gitCheckoutTag(options.cwd, resolved.tag);
+    try {
+      gitCheckoutTag(options.cwd, resolved.tag);
+    } catch (err) {
+      // A post-checkout hook can fail after Git has switched HEAD.
+      if (checkoutRevision(options.cwd) !== snapshot.ref) {
+        reporter.fail(`Checkout failed after HEAD moved. Returning to ${snapshot.ref}.`);
+        gitCheckoutLocal(options.cwd, snapshot.ref);
+      }
+      throw err;
+    }
     try {
       publishSnapshot(snapshot);
-    } catch {
+    } catch (err) {
       // No build or service action has run yet. Return to the captured revision
       // directly, since last-good still refers to an earlier update.
       reporter.fail(`Could not save the recovery point. Returning to ${snapshot.ref}.`);
       gitCheckoutLocal(options.cwd, snapshot.ref);
-      throw new UpdateError('Update stopped before the build. Check the updater directory permissions.', 'update', EXIT_CODES.BUILD);
+      throw new UpdateError(`Update stopped before the build. Could not publish the recovery point: ${err instanceof Error ? err.message : String(err)}`, 'update', EXIT_CODES.BUILD);
     }
     checkedOut = true;
     reporter.ok(`Checked out ${resolved.tag}`);

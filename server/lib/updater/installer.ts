@@ -2,8 +2,8 @@
  * Git checkout + npm install + build, and the bundled skills refresh.
  */
 
-import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, execSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXIT_CODES, UpdateError } from './types.js';
 
@@ -34,9 +34,13 @@ export function gitFetchTags(cwd: string): void {
   }
 }
 
+export function checkoutRevision(cwd: string): string {
+  return execFileSync('git', ['rev-parse', 'HEAD'], { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT }).toString().trim();
+}
+
 export function gitCheckoutTag(cwd: string, tag: string): void {
   try {
-    execSync(`git checkout --detach ${tag}`, { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
+    execFileSync('git', ['checkout', '--detach', `refs/tags/${tag}`], { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
   } catch (err) {
     throw new UpdateError(
       `git checkout ${tag} failed: ${errorMessage(err)}`,
@@ -52,7 +56,8 @@ export function gitCheckoutTag(cwd: string, tag: string): void {
 export function gitCheckoutLocal(cwd: string, ref: string): void {
   requireCleanCheckout(cwd);
   try {
-    execSync(`git checkout --detach ${ref}`, { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
+    if (!/^[0-9a-f]{7,64}$/i.test(ref)) throw new Error('Invalid recovery revision');
+    execFileSync('git', ['checkout', '--detach', ref], { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
   } catch (err) {
     throw new UpdateError(
       `git checkout ${ref} failed: ${errorMessage(err)}`,
@@ -81,7 +86,8 @@ function buildScriptRunsServerBuild(cwd: string): boolean {
  */
 export function buildProject(cwd: string): void {
   const steps: [string, string][] = [
-    ['npm install', 'npm install failed'],
+    // Never turn a clean checkout into a dirty one before a possible rollback.
+    [existsSync(join(cwd, 'package-lock.json')) ? 'npm ci' : 'npm install --no-package-lock', 'Dependency installation failed'],
     ['npm run build', 'Project build failed'],
   ];
   if (!buildScriptRunsServerBuild(cwd)) {

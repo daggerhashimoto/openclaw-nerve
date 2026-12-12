@@ -21,6 +21,7 @@ interface Flight<T> {
 interface Entry<T> {
   listeners: Set<(rows: T[]) => void>;
   snapshot?: Snapshot<T>;
+  checkedAt?: number;
   flight?: Flight<T>;
 }
 
@@ -62,7 +63,16 @@ export class BoardReads<T> {
       entry.flight?.controller.abort();
       entry.flight = undefined;
       entry.snapshot = undefined;
+      entry.checkedAt = undefined;
     }
+  }
+
+  // Only skip automatic ticks with another listener for this exact query.
+  // A click or a reconnect always checks again.
+  recentlyChecked(url: string, withinMs = 1_500) {
+    const entry = this.entries.get(url);
+    return !!entry?.snapshot && entry.listeners.size > 1 && entry.checkedAt !== undefined
+      && performance.now() - entry.checkedAt < withinMs;
   }
 
   async read(url: string, signal: AbortSignal): Promise<T[]> {
@@ -71,8 +81,10 @@ export class BoardReads<T> {
     if (!entry) throw new DOMException('No active reader', 'AbortError');
     if (!entry.flight || entry.flight.controller.signal.aborted) {
       const controller = new AbortController();
+      entry.checkedAt = undefined;
       const promise = this.load(url, controller.signal, entry.snapshot).then(snapshot => {
         controller.signal.throwIfAborted();
+        entry.checkedAt = performance.now();
         if (snapshot !== entry.snapshot) {
           entry.snapshot = snapshot;
           if (snapshot.tag) tags.set(snapshot.rows, snapshot.tag);

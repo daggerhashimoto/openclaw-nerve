@@ -15,7 +15,8 @@ import {
   FILE_TREE_ROW_HEIGHT,
   flattenVisibleFileTree,
 } from './fileTreeRows';
-import { useFileTree } from './hooks/useFileTree';
+import { useFileTree, type TreeSnapshot } from './hooks/useFileTree';
+import type { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -69,6 +70,7 @@ export interface FileTreeChangeEvent {
 }
 
 interface FileTreePanelProps {
+  treeCache?: RecentWorkspaces<TreeSnapshot>;
   workspaceAgentId: string;
   onOpenFile: (path: string) => void;
   onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void> | void;
@@ -126,6 +128,7 @@ function isSameScopedSession<T extends ScopedSessionState>(current: T | null, ta
 
 export function FileTreePanel({
   workspaceAgentId = 'main',
+  treeCache,
   onOpenFile,
   onAddToChat,
   addToChatEnabled = false,
@@ -144,7 +147,7 @@ export function FileTreePanel({
   const {
     entries, loading, error, expandedPaths, selectedPath,
     loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, applyPathChange, handleFileChange, refreshOpenDirectories, revealPath,
-  } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries);
+  } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries, treeCache);
   // A workspace that lives on the gateway, on a gateway without agents.files.list, cannot be listed at all.
   const filesAbsent = useGatewayLacks('agents.files.list');
 
@@ -336,15 +339,16 @@ export function FileTreePanel({
   const visibleDragSource = dragSource?.agentId === workspaceAgentId ? dragSource.entry : null;
   const visibleDropTargetPath = dropTargetPath?.agentId === workspaceAgentId ? dropTargetPath.path : null;
   const flatRows = useMemo(() => flattenVisibleFileTree(entries, expandedPaths), [entries, expandedPaths]);
-  const rawStartIndex = Math.floor(treeScrollTop / FILE_TREE_ROW_HEIGHT) - FILE_TREE_OVERSCAN_ROWS;
+  const rowHeight = isCompactLayout ? 44 : FILE_TREE_ROW_HEIGHT;
+  const rawStartIndex = Math.floor(treeScrollTop / rowHeight) - FILE_TREE_OVERSCAN_ROWS;
   const maxStartIndex = Math.max(0, flatRows.length - 1);
   const visibleStartIndex = Math.min(maxStartIndex, Math.max(0, rawStartIndex));
   const visibleCapacity = treeViewportHeight > 0
-    ? Math.ceil(treeViewportHeight / FILE_TREE_ROW_HEIGHT) + FILE_TREE_OVERSCAN_ROWS * 2
+    ? Math.ceil(treeViewportHeight / rowHeight) + FILE_TREE_OVERSCAN_ROWS * 2
     : 80;
   const visibleEndIndex = Math.min(flatRows.length, visibleStartIndex + visibleCapacity);
   const virtualRows = flatRows.slice(visibleStartIndex, visibleEndIndex);
-  const virtualTreeHeight = flatRows.length * FILE_TREE_ROW_HEIGHT;
+  const virtualTreeHeight = flatRows.length * rowHeight;
 
   useEffect(() => {
     if (!selectedPath) return;
@@ -357,8 +361,8 @@ export function FileTreePanel({
     const viewportHeight = scrollEl.clientHeight || treeViewportHeight;
     if (viewportHeight <= 0) return;
 
-    const rowTop = selectedIndex * FILE_TREE_ROW_HEIGHT;
-    const rowBottom = rowTop + FILE_TREE_ROW_HEIGHT;
+    const rowTop = selectedIndex * rowHeight;
+    const rowBottom = rowTop + rowHeight;
     const currentTop = scrollEl.scrollTop;
     const currentBottom = currentTop + viewportHeight;
 
@@ -370,7 +374,7 @@ export function FileTreePanel({
       scrollEl.scrollTop = nextTop;
       setTreeScrollTop(nextTop);
     }
-  }, [flatRows, selectedPath, treeViewportHeight]);
+  }, [flatRows, rowHeight, selectedPath, treeViewportHeight]);
 
   useEffect(() => {
     workspaceAgentIdRef.current = workspaceAgentId;
@@ -906,7 +910,7 @@ export function FileTreePanel({
   return (
     <div
       ref={panelRef}
-      className="relative flex h-full min-h-0 w-full shrink-0 flex-col overflow-visible"
+      className={`relative flex h-full min-h-0 w-full shrink-0 flex-col overflow-visible ${isCompactLayout ? '[--row-unit:44px]' : ''}`}
       style={isCompactLayout ? undefined : { width }}
     >
       <div
@@ -957,6 +961,12 @@ export function FileTreePanel({
         </div>
 
         {/* Tree content */}
+        {error && entries.length > 0 && (
+          <div role="alert" className="flex items-center gap-2 px-3 text-[0.8rem] text-destructive">
+            Could not refresh. Showing the last file list.
+            <button className="ml-auto min-h-11 px-2 underline" onClick={() => refresh(workspaceAgentId)}>Retry</button>
+          </div>
+        )}
         <div
           ref={treeScrollRef}
           className="flex-1 overflow-y-auto overflow-x-hidden"
@@ -966,8 +976,8 @@ export function FileTreePanel({
         >
           {loading ? (
             <LoadingStatus label="Loading files" />
-          ) : error ? (
-            <div className="px-3 py-2 text-[0.8rem] text-destructive">
+          ) : error && entries.length === 0 ? (
+            <div role="alert" className="px-3 py-2 text-[0.8rem] text-destructive">
               {error}
               <button
                 onClick={() => refresh(workspaceAgentId)}
@@ -989,8 +999,8 @@ export function FileTreePanel({
                   key={row.entry.path}
                   className="absolute left-0 right-0"
                   style={{
-                    top: row.index * FILE_TREE_ROW_HEIGHT,
-                    height: FILE_TREE_ROW_HEIGHT,
+                    top: row.index * rowHeight,
+                    height: rowHeight,
                   }}
                 >
                   <FileTreeNode

@@ -110,6 +110,7 @@ export function useWebSocket(): UseWebSocketReturn {
   const connectResolveRef = useRef<(() => void) | null>(null);
   const connectRejectRef = useRef<((e: Error) => void) | null>(null);
   const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartbeatRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const onEvent = useRef<((msg: GatewayEvent) => void) | null>(null);
   
   // Auto-reconnect state
@@ -121,6 +122,7 @@ export function useWebSocket(): UseWebSocketReturn {
   const doConnectRef = useRef<((url: string, token: string, isReconnect: boolean) => Promise<void>) | null>(null);
   const instanceIdRef = useRef(getOrCreateInstanceId());
   const connectionGenRef = useRef(0);
+  const invalidateConnection = useCallback(() => { ++connectionGenRef.current; }, []);
   const pollAfterRef = useRef(0);
   const isPollDeferred = useCallback(() => Date.now() < pollAfterRef.current, []);
 
@@ -145,6 +147,8 @@ export function useWebSocket(): UseWebSocketReturn {
   }, []);
 
   const clearConnectTimeout = useCallback(() => {
+    clearTimeout(heartbeatRef.current);
+    heartbeatRef.current = undefined;
     if (connectTimeoutRef.current) {
       clearTimeout(connectTimeoutRef.current);
       connectTimeoutRef.current = null;
@@ -171,7 +175,7 @@ export function useWebSocket(): UseWebSocketReturn {
 
   /** One reconnect attempt with the stored credentials: the backoff timer and retryNow both start it here. */
   const reconnectNow = useCallback(() => {
-    if (!readOnlineStatus()) return;
+    if (!readOnlineStatus() || connectRejectRef.current) return;
     const creds = credentialsRef.current;
     if (creds && !intentionalDisconnectRef.current && doConnectRef.current) {
       doConnectRef.current(creds.url, creds.token, true).catch(() => {
@@ -191,7 +195,13 @@ export function useWebSocket(): UseWebSocketReturn {
       }
       const id = String(++reqIdRef.current);
       pendingRef.current[id] = { resolve, reject };
-      ws.send(JSON.stringify({ type: 'req', id, method, params }));
+      try {
+        ws.send(JSON.stringify({ type: 'req', id, method, params }));
+      } catch (err) {
+        delete pendingRef.current[id];
+        reject(err);
+        return;
+      }
       const timeoutId = setTimeout(() => {
         if (pendingRef.current[id]) {
           delete pendingRef.current[id];
@@ -227,6 +237,57 @@ export function useWebSocket(): UseWebSocketReturn {
 
       setConnectionState(isReconnect ? 'reconnecting' : 'connecting');
 
+      const closed = (reason?: string) => {
+        // Stale connection: a newer doConnect has already superseded this one.
+        // Guard BEFORE touching shared refs - otherwise a late close from the
+        // previous socket clobbers the current attempt's timeout and pending
+        // RPCs, reintroducing the hang/drop race during overlapping reconnects.
+        if (gen !== connectionGenRef.current) return;
+
+        invalidateConnection();
+        wsRef.current = null;
+        clearConnectTimeout();
+        rejectPending(new Error('WebSocket disconnected'));
+
+        if (connectRejectRef.current) {
+          // The connect never completed. A reconnect stays quiet, but a first connect
+          // that closes without an error event (the proxy ends a refused gateway or a
+          // blocked target with a clean close) must still say why, or the connect form
+          // shows an empty error area.
+          if (!isReconnect) {
+            setConnectError(prev => prev || reason || `Gateway unreachable at ${url}`);
+          }
+          settleConnectFailure(new Error('WebSocket disconnected before connect completed'));
+        }
+
+        // Don't reconnect if intentionally disconnected, no credentials, or never connected
+        if (intentionalDisconnectRef.current || !credentialsRef.current || !hasConnectedRef.current) {
+          setConnectionState('disconnected');
+          return;
+        }
+
+        // Attempt auto-reconnect (paused while browser reports offline; online event resumes immediately)
+        const attempt = ++reconnectAttemptRef.current;
+        setReconnectAttempt(attempt);
+        setConnectionState('reconnecting');
+
+        if (!readOnlineStatus()) {
+          clearReconnectTimeout();
+          return;
+        }
+
+        // The first close is the drop itself, so the third is the second failed reconnect. By then
+        // the session may be gone (signed out elsewhere, expired): the proxy refuses the socket with
+        // a 401 the browser does not show, so ask the server and let the login page take over.
+        if (attempt >= 3) void showLoginIfSessionEnded();
+
+        const delay = reconnectDelayMs(attempt);
+
+        console.debug(`[WS] Reconnecting in ${Math.round(delay)}ms (attempt ${attempt})`);
+
+        reconnectTimeoutRef.current = setTimeout(reconnectNow, delay);
+      };
+
       let ws: WebSocket;
       try {
         // Always proxy WebSocket through Nerve's /ws endpoint.
@@ -241,11 +302,31 @@ export function useWebSocket(): UseWebSocketReturn {
       } catch (e: unknown) {
         const errMsg = e instanceof Error ? e.message : String(e);
         setConnectError('Invalid URL: ' + errMsg);
-        setConnectionState('disconnected');
-        reject(e);
+        settleConnectFailure(e instanceof Error ? e : new Error(errMsg));
+        closed();
         return;
       }
       wsRef.current = ws;
+      let lastFrameAt = Date.now();
+      const stop = () => {
+        if (gen !== connectionGenRef.current) return;
+        // Closing a half-open socket can itself stall. Invalidate it before
+        // calling close so a late event cannot start a second retry.
+        closed();
+        ws.close();
+      };
+      const watchHeartbeat = (payload: unknown) => {
+        const tick = (payload as { policy?: { tickIntervalMs?: unknown } } | null)?.policy?.tickIntervalMs;
+        if (typeof tick !== 'number' || !Number.isFinite(tick) || tick <= 0 || tick > 600_000) return;
+        const grace = Math.max(15_000, tick * 3);
+        const check = () => {
+          if (gen !== connectionGenRef.current) return;
+          const remaining = grace - Math.max(0, Date.now() - lastFrameAt);
+          if (remaining <= 0) stop();
+          else heartbeatRef.current = setTimeout(check, remaining);
+        };
+        heartbeatRef.current = setTimeout(check, grace);
+      };
 
       connectTimeoutRef.current = setTimeout(() => {
         if (gen !== connectionGenRef.current) return;
@@ -254,8 +335,7 @@ export function useWebSocket(): UseWebSocketReturn {
           setConnectError('Connection timed out — retry');
         }
         settleConnectFailure(err);
-        setConnectionState(hasConnectedRef.current ? 'reconnecting' : 'disconnected');
-        ws.close();
+        stop();
       }, CONNECT_TIMEOUT_MS);
 
       // Same stale-generation guard as onclose: a late event from a
@@ -269,11 +349,12 @@ export function useWebSocket(): UseWebSocketReturn {
         if (gen !== connectionGenRef.current) return;
         let msg: GatewayMessage;
         try { msg = JSON.parse(ev.data) as GatewayMessage; } catch { return; }
+        lastFrameAt = Date.now();
 
         if (msg.type === 'event' && msg.event === 'connect.challenge') {
           const id = String(++reqIdRef.current);
           connectReqIdRef.current = id;
-          ws.send(JSON.stringify({
+          const handshake = JSON.stringify({
             type: 'req', id, method: 'connect',
             params: {
               minProtocol: 4, maxProtocol: 4,
@@ -289,7 +370,8 @@ export function useWebSocket(): UseWebSocketReturn {
               auth: { token },
               caps: ['tool-events']
             }
-          }));
+          });
+          try { ws.send(handshake); } catch { stop(); return; }
           onEvent.current?.(msg);
           return;
         }
@@ -315,6 +397,7 @@ export function useWebSocket(): UseWebSocketReturn {
               setMethods(methodsRef.current);
               setConnectionState('connected');
               settleConnectSuccess();
+              watchHeartbeat(response.payload);
             } else {
               const errMsg = 'Auth failed: ' + (response.error?.message || 'unknown');
               setConnectError(errMsg);
@@ -322,7 +405,7 @@ export function useWebSocket(): UseWebSocketReturn {
               // Treat auth failures during reconnect like transient failures so the
               // socket keeps retrying instead of getting stuck until a manual reload.
               settleConnectFailure(new Error(errMsg));
-              ws.close();
+              stop();
             }
             return;
           }
@@ -367,56 +450,9 @@ export function useWebSocket(): UseWebSocketReturn {
         }
       };
 
-      ws.onclose = (ev) => {
-        // Stale connection: a newer doConnect has already superseded this one.
-        // Guard BEFORE touching shared refs - otherwise a late close from the
-        // previous socket clobbers the current attempt's timeout and pending
-        // RPCs, reintroducing the hang/drop race during overlapping reconnects.
-        if (gen !== connectionGenRef.current) return;
-
-        clearConnectTimeout();
-        rejectPending(new Error('WebSocket disconnected'));
-
-        if (connectRejectRef.current) {
-          // The connect never completed. A reconnect stays quiet, but a first connect
-          // that closes without an error event (the proxy ends a refused gateway or a
-          // blocked target with a clean close) must still say why, or the connect form
-          // shows an empty error area.
-          if (!isReconnect) {
-            setConnectError(prev => prev || ev.reason || `Gateway unreachable at ${url}`);
-          }
-          settleConnectFailure(new Error('WebSocket disconnected before connect completed'));
-        }
-
-        // Don't reconnect if intentionally disconnected, no credentials, or never connected
-        if (intentionalDisconnectRef.current || !credentialsRef.current || !hasConnectedRef.current) {
-          setConnectionState('disconnected');
-          return;
-        }
-
-        // Attempt auto-reconnect (paused while browser reports offline; online event resumes immediately)
-        const attempt = ++reconnectAttemptRef.current;
-        setReconnectAttempt(attempt);
-        setConnectionState('reconnecting');
-
-        if (!readOnlineStatus()) {
-          clearReconnectTimeout();
-          return;
-        }
-
-        // The first close is the drop itself, so the third is the second failed reconnect. By then
-        // the session may be gone (signed out elsewhere, expired): the proxy refuses the socket with
-        // a 401 the browser does not show, so ask the server and let the login page take over.
-        if (attempt >= 3) void showLoginIfSessionEnded();
-
-        const delay = reconnectDelayMs(attempt);
-
-        console.debug(`[WS] Reconnecting in ${Math.round(delay)}ms (attempt ${attempt})`);
-
-        reconnectTimeoutRef.current = setTimeout(reconnectNow, delay);
-      };
+      ws.onclose = (ev) => closed(ev.reason);
     });
-  }, [clearConnectTimeout, clearReconnectTimeout, reconnectNow, rejectPending, settleConnectFailure, settleConnectSuccess]);
+  }, [clearConnectTimeout, clearReconnectTimeout, invalidateConnection, reconnectNow, rejectPending, settleConnectFailure, settleConnectSuccess]);
   
   // Store doConnect in ref so it can reference itself for reconnection
   useEffect(() => {
@@ -426,6 +462,8 @@ export function useWebSocket(): UseWebSocketReturn {
   // Cleanup reconnect timeout and WebSocket on unmount
   useEffect(() => {
     return () => {
+      invalidateConnection();
+      settleConnectFailure(new Error('Component unmounted'));
       clearReconnectTimeout();
       clearConnectTimeout();
       if (wsRef.current) {
@@ -438,9 +476,10 @@ export function useWebSocket(): UseWebSocketReturn {
       forgetGatewayRouteAnswers();
       rejectPending(new Error('Component unmounted'));
     };
-  }, [clearConnectTimeout, clearReconnectTimeout, rejectPending]);
+  }, [clearConnectTimeout, clearReconnectTimeout, invalidateConnection, rejectPending, settleConnectFailure]);
 
   const disconnect = useCallback(() => {
+    invalidateConnection();
     intentionalDisconnectRef.current = true;
     clearReconnectTimeout();
     clearConnectTimeout();
@@ -460,7 +499,7 @@ export function useWebSocket(): UseWebSocketReturn {
     forgetGatewayRouteAnswers();
     setMethods(null);
     setConnectionState('disconnected');
-  }, [clearConnectTimeout, clearReconnectTimeout, rejectPending, settleConnectFailure]);
+  }, [clearConnectTimeout, clearReconnectTimeout, invalidateConnection, rejectPending, settleConnectFailure]);
 
   const connect = useCallback((url: string, token: string): Promise<void> => {
     // Store credentials for reconnection
@@ -477,7 +516,7 @@ export function useWebSocket(): UseWebSocketReturn {
 
   // The attempt counter is above zero for as long as a reconnect is under way, and only then.
   const retryNow = useCallback(() => {
-    if (reconnectAttemptRef.current === 0) return;
+    if (reconnectAttemptRef.current === 0 || connectRejectRef.current) return;
     if (!readOnlineStatus()) return;
     clearReconnectTimeout();
     // The backoff starts over: if this attempt fails too, the next waits one second again.
@@ -499,9 +538,11 @@ export function useWebSocket(): UseWebSocketReturn {
       if (document.visibilityState === 'visible') retryNow();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', retryNow);
     return () => {
       unsubscribeOnline();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', retryNow);
     };
   }, [clearReconnectTimeout, retryNow]);
 

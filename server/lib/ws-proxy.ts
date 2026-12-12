@@ -83,6 +83,11 @@ export function gatewayRelayUrl(targetUrl: URL): URL {
 /** Active WSS instances — used for graceful shutdown */
 const activeWssInstances: WebSocketServer[] = [];
 
+// Session lists and history are mostly repeated JSON. Leave small updates and
+// oversized attachment frames out of the compression queue.
+const MIN_DEFLATE_BYTES = 32 * 1024;
+const MAX_DEFLATE_BYTES = 2 * 1024 * 1024;
+
 /** Close all active WebSocket connections */
 export function closeAllWebSockets(): void {
   for (const wss of activeWssInstances) {
@@ -97,7 +102,16 @@ export function closeAllWebSockets(): void {
  * Proxies ws(s)://host:port/ws?target=ws://gateway/ws to the OpenClaw gateway.
  */
 export function setupWebSocketProxy(server: HttpServer | HttpsServer): void {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: {
+      // Each message gets its own dictionary. This also lets ws honor the threshold.
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+      threshold: MIN_DEFLATE_BYTES,
+      zlibDeflateOptions: { level: 1, memLevel: 7 },
+    },
+  });
   activeWssInstances.push(wss);
 
   // Eagerly load device identity at startup
@@ -340,7 +354,8 @@ function createGatewayRelay(
   }
 
   function sendToClient(data: Buffer | string, isBinary: boolean): boolean {
-    const sent = clientSender.send(data, isBinary);
+    const compress = handshakeComplete && !isBinary && Buffer.byteLength(data) <= MAX_DEFLATE_BYTES;
+    const sent = clientSender.send(data, isBinary, compress);
     if (sent) gatewayToClientCount++;
     return sent;
   }

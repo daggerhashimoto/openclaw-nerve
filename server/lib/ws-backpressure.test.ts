@@ -36,6 +36,28 @@ class StalledSocket extends MockSocket {
 const MiB = 1024 * 1024;
 
 describe('BoundedWebSocketSender', () => {
+  it('keeps the compression choice and original byte budget while queued', () => {
+    const socket = new MockSocket();
+    const send = vi.spyOn(socket, 'send');
+    const sender = new BoundedWebSocketSender(socket, {
+      label: 'browser',
+      maxBufferedBytes: 16,
+      resumeBufferedBytes: 8,
+    });
+    socket.bufferedAmount = 32;
+    const text = Buffer.from('history 🌍');
+    sender.send(text, false, true);
+    sender.send(text, true, false);
+    expect(sender.stats().queuedBytes).toBe(2 * text.length);
+    socket.bufferedAmount = 0;
+    sender.drain();
+    expect(send.mock.calls.map(call => call[1])).toEqual([
+      { binary: false, compress: true },
+      { binary: true, compress: false },
+    ]);
+    expect(sender.stats().queuedBytes).toBe(0);
+  });
+
   it('queues while the peer is above the buffered threshold and drains when it recovers', () => {
     const socket = new MockSocket();
     socket.bufferedAmount = 32;

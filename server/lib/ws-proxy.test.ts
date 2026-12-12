@@ -264,6 +264,50 @@ describe('ws-proxy', () => {
   });
 
   describe('message relaying', () => {
+    it.each([true, false])('preserves messages and reduces large text on the wire when negotiated (deflate %s)', async (perMessageDeflate) => {
+      const accepted = once(proxyServer, 'connection');
+      const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`, { perMessageDeflate });
+      let extensions = '';
+      ws.on('upgrade', (res) => { extensions = res.headers['sec-websocket-extensions'] ?? ''; });
+      try {
+        const challenge = waitForMessage(ws);
+        const [socket] = await accepted;
+        await challenge;
+        if (perMessageDeflate) {
+          expect(extensions).toContain('server_no_context_takeover');
+          expect(extensions).toContain('client_no_context_takeover');
+        } else {
+          expect(extensions).toBe('');
+        }
+        ws.send(JSON.stringify({ type: 'req', method: 'connect', id: 'c1', params: {} }));
+        expect(JSON.parse(await waitForMessage(ws)).ok).toBe(true);
+
+        // Measure actual server writes, including frame headers, after the upgrade and handshake.
+        const relay = async (data: string | Buffer) => {
+          const before = socket.bytesWritten;
+          const next = once(ws, 'message', { signal: AbortSignal.timeout(3000) });
+          mockGw.broadcast(data);
+          const [received, binary] = await next;
+          expect(binary).toBe(Buffer.isBuffer(data));
+          expect(received.equals(Buffer.from(data))).toBe(true);
+          return socket.bytesWritten - before;
+        };
+        const messages = Array.from({ length: 2000 }, (_, i) => ({ role: 'user', content: `Message ${i} 🌍` }));
+        const history = JSON.stringify({ type: 'res', ok: true, payload: { messages } });
+        const bytes = await relay(history);
+        if (perMessageDeflate) expect(bytes).toBeLessThan(Buffer.byteLength(history) / 2);
+        else expect(bytes).toBeGreaterThan(Buffer.byteLength(history));
+
+        // Even highly compressible small updates, binary and oversized frames bypass the compressor.
+        expect(await relay('a'.repeat(4096))).toBeGreaterThan(4096);
+        expect(await relay(Buffer.alloc(65536))).toBeGreaterThan(65536);
+        const huge = 'b'.repeat(2 * 1024 * 1024 + 1);
+        expect(await relay(huge)).toBeGreaterThan(huge.length);
+      } finally {
+        ws.terminate();
+      }
+    });
+
     it.each(['openclaw-control-ui', 'nerve-ui'])('forwards a session mutation to the gateway as the client sent it (client id %s)', async (clientId) => {
       const ws = new WebSocket(
         `ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`,

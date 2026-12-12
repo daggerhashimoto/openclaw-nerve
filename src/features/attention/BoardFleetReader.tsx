@@ -48,17 +48,19 @@ export interface BoardFleetReaderProps {
   /** The Desk is not on screen. */
   active: boolean;
   kanbanEnabled: boolean;
+  /** The hidden Crons tab only needs a count. On failure it can read for itself. */
+  onCronCount?: (count: number | undefined) => void;
 }
 
 /**
  * One reading per stay away from the Desk: it mounts when the Desk leaves the screen and unmounts
  * when it returns, so every source starts over and nothing here outlives the stay.
  */
-export const BoardFleetReader = memo(function BoardFleetReader({ active, kanbanEnabled }: BoardFleetReaderProps) {
-  return active ? <BackgroundReading kanbanEnabled={kanbanEnabled} /> : null;
+export const BoardFleetReader = memo(function BoardFleetReader({ active, ...props }: BoardFleetReaderProps) {
+  return active ? <BackgroundReading {...props} /> : null;
 });
 
-function BackgroundReading({ kanbanEnabled }: { kanbanEnabled: boolean }) {
+function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReaderProps, 'active'>) {
   // When this reading began. An answer older than it was read before the Desk left the screen.
   const [since] = useState(() => Date.now());
 
@@ -69,6 +71,11 @@ function BackgroundReading({ kanbanEnabled }: { kanbanEnabled: boolean }) {
     countsOnly: true,
   });
   const { sessions, sessionsLoading, agentStatus, busyState } = useSessionContext();
+  useEffect(() => {
+    if (polled.crons.state === 'live') onCronCount?.(crons.filter(job => job.enabled).length);
+    if (polled.crons.state === 'off') onCronCount?.(0);
+    if (polled.crons.state === 'error') onCronCount?.(undefined);
+  }, [crons, onCronCount, polled.crons.state]);
   const questions = useQuestionsContext();
   const { connectionState } = useGateway();
   const connected = connectionState === 'connected';

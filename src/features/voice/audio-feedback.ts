@@ -25,8 +25,6 @@ export function normalizeUiSoundVolume(volume: number): number {
 export function setUiSoundVolume(volume: number): void {
   uiSoundVolume = normalizeUiSoundVolume(volume);
   if (outputGain) outputGain.gain.value = uiSoundVolume;
-  // SettingsProvider applies the saved volume only after authentication.
-  warmSounds();
 }
 
 /** The one gain node every UI sound passes through on its way to the speakers, created on first use. */
@@ -64,7 +62,8 @@ function preloadSound(path: string): Promise<AudioBuffer | null> {
 }
 
 const SOUND_PATHS = ['/sounds/wake.mp3', '/sounds/send.ogg', '/sounds/cancel.ogg', '/sounds/notify.ogg'];
-function warmSounds(): void {
+/** Warm after startup, or immediately when voice input needs sound. */
+export function warmSounds(): void {
   if (uiSoundVolume === 0 || typeof window === 'undefined') return;
   SOUND_PATHS.forEach(path => { if (!bufferCache.has(path)) void preloadSound(path); });
 }

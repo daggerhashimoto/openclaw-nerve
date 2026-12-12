@@ -73,6 +73,8 @@ describe('audio-feedback', () => {
 
     expect(globalThis.fetch).not.toHaveBeenCalled();
     setUiSoundVolume(1);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    mod.warmSounds();
     await vi.waitFor(() => expect(mockDecodeAudioData).toHaveBeenCalledTimes(4));
   });
 
@@ -102,10 +104,12 @@ describe('audio-feedback', () => {
       const fetchMock = vi.mocked(globalThis.fetch);
       fetchMock.mockClear();
       audio.setUiSoundVolume(0);
+      audio.warmSounds();
       audio.ensureAudioContext();
       expect(fetchMock).not.toHaveBeenCalled();
       fetchMock.mockRejectedValueOnce(new Error('offline'));
       audio.setUiSoundVolume(1);
+      audio.warmSounds();
       await vi.waitFor(() => expect(mockDecodeAudioData).toHaveBeenCalledTimes(7));
       audio.ensureAudioContext();
       audio.ensureAudioContext();
@@ -114,6 +118,19 @@ describe('audio-feedback', () => {
       audio.playWakePing();
       expect(mockStart).toHaveBeenCalledOnce();
     });
+  });
+
+  it('warms immediately on voice input while startup is still waiting', async () => {
+    vi.resetModules();
+    const audio = await import('./audio-feedback');
+    vi.mocked(globalThis.fetch).mockClear();
+    audio.setUiSoundVolume(0.3);
+    audio.ensureAudioContext();
+    audio.warmSounds();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(mockDecodeAudioData).toHaveBeenCalledTimes(8));
+    audio.playWakePing();
+    expect(mockGain.gain.value).toBe(0.3);
   });
 
   describe('playWakePing', () => {

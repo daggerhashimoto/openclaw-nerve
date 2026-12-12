@@ -140,23 +140,37 @@ describe('WorkspacePanel', () => {
     expect(screen.getByTestId('kanban-tab')).toHaveAttribute('data-active', 'false');
   });
 
+  it('uses the shared count until the Crons tab opens, then keeps its own changes', () => {
+    const props = { workspaceAgentId: 'alpha', memories: [], onRefreshMemories: vi.fn() };
+    const view = render(<WorkspacePanel {...props} backgroundCronCount={null} />);
+    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: false, loadBadge: false });
+    expect(screen.getByTestId('cron-count')).toBeEmptyDOMElement();
+    view.rerender(<WorkspacePanel {...props} backgroundCronCount={5} />);
+    expect(screen.getByTestId('cron-count')).toHaveTextContent('5');
+    mockUseCrons.mockReturnValue({ activeCount: 2 });
+    fireEvent.click(screen.getByRole('button', { name: 'Crons' }));
+    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: true, loadBadge: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Config' }));
+    expect(screen.getByTestId('cron-count')).toHaveTextContent('2');
+  });
+
   it('feeds the tab badge and the Crons tab from one useCrons, polling only while the Crons tab is showing', () => {
     mockUseCrons.mockReturnValue({ activeCount: 3 });
 
     render(<WorkspacePanel workspaceAgentId="alpha" memories={[]} onRefreshMemories={vi.fn()} />);
 
     expect(screen.getByTestId('active-tab')).toHaveTextContent('memory');
-    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: false });
+    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: false, loadBadge: true });
     expect(screen.getByTestId('cron-count')).toHaveTextContent('3');
 
     fireEvent.click(screen.getByRole('button', { name: 'Crons' }));
 
-    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: true });
+    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: true, loadBadge: true });
     expect(screen.getByTestId('crons-tab')).toHaveAttribute('data-active-count', '3');
 
     fireEvent.click(screen.getByRole('button', { name: 'Config' }));
 
-    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: false });
+    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: false, loadBadge: true });
   });
 
   it('focusRequest for crons selects the Crons tab', () => {

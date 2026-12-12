@@ -1263,6 +1263,9 @@ describe('useModelEffort', () => {
       await waitFor(() => expect(result.current.selectedModel).toBe(QWEN.id));
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       await act(async () => { await result.current.handleModelChange('primary'); });
+      // Mount already read session-info for its effort. Only a later
+      // confirmation poll could replace this selection with the old model.
+      vi.mocked(globalThis.fetch).mockClear();
       await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
       expect(rpc).toHaveBeenCalledWith('sessions.patch', { key: MAIN, model: null });
       expect(rooms.sessions[0]).toMatchObject({ modelInherited: true });

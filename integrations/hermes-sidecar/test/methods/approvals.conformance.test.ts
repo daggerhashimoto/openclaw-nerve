@@ -270,7 +270,7 @@ describe('Nerve\'s approval code against the sidecar', () => {
     let resolved = 0;
     for (const { dir, conn, frame } of frames) {
       if (dir === 'in' && frame.type === 'req' && frame.method === 'exec.approval.resolve') {
-        expectValidPayload('hs-04', 'ExecApprovalResolveParams', frame.params);
+        expectValidPayload('approvals', 'ExecApprovalResolveParams', frame.params);
         resolves += 1;
       }
       if (dir === 'in' && frame.type === 'req' && frame.method === 'exec.approval.list') listIds.add(`${conn}:${String(frame.id)}`);
@@ -289,8 +289,8 @@ describe('Nerve\'s approval code against the sidecar', () => {
         expect(read?.expiresAt).toBe((raw as { expiresAtMs?: number }).expiresAtMs);
         const entry = raw as { request: Record<string, unknown> & { command: string; warningText?: string; agentId: string; allowedDecisions: string[] } };
         const { allowedDecisions, ...request } = entry.request;
-        expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
-        expectValidPayload('hs-04', 'ExecApprovalPresentation', { kind: 'exec', commandText: entry.request.command, warningText: entry.request.warningText ?? null, agentId: entry.request.agentId, allowedDecisions });
+        expectValidPayload('approvals', 'ExecApprovalRequestParams', request);
+        expectValidPayload('approvals', 'ExecApprovalPresentation', { kind: 'exec', commandText: entry.request.command, warningText: entry.request.warningText ?? null, agentId: entry.request.agentId, allowedDecisions });
         entries += 1;
       }
     }

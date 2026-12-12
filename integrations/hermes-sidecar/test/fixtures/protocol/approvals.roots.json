@@ -1,5 +1,5 @@
 {
- "card": "hs-04",
+ "group": "approvals",
  "what": "approvals: exec.approval.list/resolve and the exec.approval.requested/resolved events",
  "patterns": [
   "^ExecApproval(Resolve|Request|Get)Params$",
@@ -7,5 +7,5 @@
   "^ExecApprovals(Get|Set)Params$",
   "^ExecApprovalsSnapshot$"
  ],
- "note": "Owned by HS-04: add a pattern here and regenerate only hs-04.schema.json (scripts/extract-card-schemas.mjs ... hs-04)."
+ "note": "Owned by approvals: add a pattern here and regenerate only approvals.schema.json (scripts/extract-group-schemas.mjs ... approvals)."
 }

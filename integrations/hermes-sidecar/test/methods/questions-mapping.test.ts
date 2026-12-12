@@ -122,9 +122,9 @@ describe('undoing the decoration', () => {
       options: [{ label: 'red (Recommended)', value: 'clarify-choice:1' }, { label: 'green', value: 'clarify-choice:2' }, { label: 'blue', value: 'clarify-choice:3' }],
     });
     expect(mapped.choices).toEqual(['red', 'green', 'blue']);
-    expectValidPayload('hs-05', 'QuestionRequestQuestion', mapped.question);
+    expectValidPayload('questions', 'QuestionRequestQuestion', mapped.question);
     const record = { id: 'hq_1', questions: [mapped.question], agentId: 'hermes', sessionKey: 'agent:hermes:main', runId: 'r', createdAtMs: 1, expiresAtMs: 2, status: 'pending' };
-    expectValidPayload('hs-05', 'QuestionRecord', record);
+    expectValidPayload('questions', 'QuestionRecord', record);
     // Nerve shows "red" with its recommended badge, and answers with each option's value
     expect(parseQuestionRecord(record)?.questions[0].options).toEqual([
       { label: 'red', value: 'clarify-choice:1', recommended: true },
@@ -138,7 +138,7 @@ describe('undoing the decoration', () => {
     const multi = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, ...multiSelectClarify() })!, same);
     expect(multi.question.multiSelect).toBe(true);
     expect(multi.question.options[0]).toEqual({ label: 'staging (Recommended)', value: 'clarify-choice:1' });
-    expectValidPayload('hs-05', 'QuestionRequestQuestion', multi.question);
+    expectValidPayload('questions', 'QuestionRequestQuestion', multi.question);
   });
 
   it('scrubs text going to a client, and keeps the choice Hermes takes back', () => {
@@ -176,7 +176,7 @@ describe('undoing the decoration', () => {
     expect(hermesAnswer(recommended, ['clarify-choice:1'])).toMatchObject({ answer: 'use SECRET' });
     expect(hermesAnswer(recommended, ['clarify-choice:2'])).toMatchObject({ answer: 'use ***' });
     expect(hermesAnswer(recommended, ['clarify-choice:3'])).toMatchObject({ answer: 'use *** (2)' });
-    expectValidPayload('hs-05', 'QuestionRequestQuestion', recommended.question);
+    expectValidPayload('questions', 'QuestionRequestQuestion', recommended.question);
     // Nerve shows them apart and answers each with its own value
     const shown = parseQuestionRecord({ id: 'hq_1', questions: [recommended.question], createdAtMs: 1, expiresAtMs: 2, status: 'pending' })!.questions[0].options;
     expect(new Set(shown.map((o) => o.value ?? o.label)).size).toBe(3);
@@ -187,7 +187,7 @@ describe('undoing the decoration', () => {
     const mapped = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, question: 'q'.repeat(30_000), choices: [`${long} (Recommended)`, 'b'] })!, same);
     expect(mapped.question.question.length).toBe(20_000);
     expect(mapped.question.options[0]).toEqual({ label: `${long} (Recommended)`, value: 'clarify-choice:1' });
-    expectValidPayload('hs-05', 'QuestionRequestQuestion', mapped.question);
+    expectValidPayload('questions', 'QuestionRequestQuestion', mapped.question);
     expect(hermesAnswer(mapped, ['clarify-choice:1'])).toMatchObject({ answer: long });
   });
 });

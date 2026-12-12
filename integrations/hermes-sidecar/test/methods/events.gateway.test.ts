@@ -72,8 +72,8 @@ describe('sessions.messages.subscribe and unsubscribe', () => {
     expect(features.methods).toEqual(expect.arrayContaining(['sessions.messages.subscribe', 'sessions.messages.unsubscribe']));
     expect(features.events).toEqual(expect.arrayContaining(['session.message', 'sessions.changed']));
     const params = { key: MAIN };
-    expectValidPayload('hs-07', 'SessionsMessagesSubscribeParams', params);
-    expectValidPayload('hs-07', 'SessionsMessagesUnsubscribeParams', params);
+    expectValidPayload('events', 'SessionsMessagesSubscribeParams', params);
+    expectValidPayload('events', 'SessionsMessagesUnsubscribeParams', params);
     expect(await c.request('sessions.messages.subscribe', params)).toEqual({ subscribed: true, key: MAIN, agentId: 'hermes' });
     expect(await c.request('sessions.messages.subscribe', { key: MAIN, agentId: 'hermes', subscriptionId: 'tab-1' })).toEqual({ subscribed: true, key: MAIN, agentId: 'hermes' });
     expect(await c.request('sessions.messages.unsubscribe', params)).toEqual({ unsubscribed: true, key: MAIN });

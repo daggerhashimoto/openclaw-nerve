@@ -1,24 +1,24 @@
-// Write each card's own subset of @openclaw/gateway-protocol's protocol.schema.json, so a
-// card validates its params, results and events without touching a file another card regenerates.
+// Write each group's own subset of @openclaw/gateway-protocol's protocol.schema.json, so a
+// group validates its params, results and events without touching a file another group regenerates.
 //
-// For every `test/fixtures/protocol/<card>.roots.json` (or only the cards named on the command
-// line) this writes `test/fixtures/protocol/<card>.schema.json`: the definitions whose names match
-// the card's `patterns`, everything they reference, and the `methods` entries (scopes) of the
-// methods src/manifest.ts gives that card. A roots file may `include` other cards' roots (HS-09
+// For every `test/fixtures/protocol/<group>.roots.json` (or only the groups named on the command
+// line) this writes `test/fixtures/protocol/<group>.schema.json`: the definitions whose names match
+// the group's `patterns`, everything they reference, and the `methods` entries (scopes) of the
+// methods src/manifest.ts gives that group. A roots file may `include` other groups' roots (conformance
 // validates everything). Each output is self-contained.
 //
-// A card that needs another definition adds a pattern to its own roots file and regenerates its
+// A group that needs another definition adds a pattern to its own roots file and regenerates its
 // own schema file only:
 //   npm pack @openclaw/gateway-protocol@2026.12.2   # in an empty directory, then untar it
-//   node integrations/hermes-sidecar/scripts/extract-card-schemas.mjs \
-//     <dir>/package/protocol.schema.json 2026.12.2 hs-03
+//   node integrations/hermes-sidecar/scripts/extract-group-schemas.mjs \
+//     <dir>/package/protocol.schema.json 2026.12.2 cron
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const [schemaPath, version, ...onlyCards] = process.argv.slice(2);
+const [schemaPath, version, ...onlyGroups] = process.argv.slice(2);
 if (!schemaPath || !version) {
-  console.error('usage: extract-card-schemas.mjs <protocol.schema.json> <version> [card ...]');
+  console.error('usage: extract-group-schemas.mjs <protocol.schema.json> <version> [group ...]');
   process.exit(2);
 }
 
@@ -43,24 +43,24 @@ const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
 const manifest = readFileSync(path.join(here, '../src/manifest.ts'), 'utf8');
 const ownerOf = new Map([...manifest.matchAll(/^\s*m\('([^']+)',\s*'[^']+',\s*'[^']+',\s*'([^']+)'/gm)].map((m) => [m[1], m[2]]));
 
-const rootsOf = (card) => JSON.parse(readFileSync(path.join(dir, `${card}.roots.json`), 'utf8'));
-const cards = readdirSync(dir).filter((f) => f.endsWith('.roots.json')).map((f) => f.slice(0, -'.roots.json'.length)).sort();
+const rootsOf = (group) => JSON.parse(readFileSync(path.join(dir, `${group}.roots.json`), 'utf8'));
+const groups = readdirSync(dir).filter((f) => f.endsWith('.roots.json')).map((f) => f.slice(0, -'.roots.json'.length)).sort();
 
-function patternsOf(card, seen = new Set()) {
-  if (seen.has(card)) return [];
-  seen.add(card);
-  const roots = rootsOf(card);
+function patternsOf(group, seen = new Set()) {
+  if (seen.has(group)) return [];
+  seen.add(group);
+  const roots = rootsOf(group);
   return [...(roots.patterns ?? []), ...(roots.include ?? []).flatMap((other) => patternsOf(other, seen))];
 }
 
-function cardsOf(card, seen = new Set()) {
-  if (seen.has(card)) return [];
-  seen.add(card);
-  return [card, ...(rootsOf(card).include ?? []).flatMap((other) => cardsOf(other, seen))];
+function groupsOf(group, seen = new Set()) {
+  if (seen.has(group)) return [];
+  seen.add(group);
+  return [group, ...(rootsOf(group).include ?? []).flatMap((other) => groupsOf(other, seen))];
 }
 
-for (const card of onlyCards.length > 0 ? onlyCards : cards) {
-  const patterns = patternsOf(card).map((p) => new RegExp(p));
+for (const group of onlyGroups.length > 0 ? onlyGroups : groups) {
+  const patterns = patternsOf(group).map((p) => new RegExp(p));
   const roots = Object.keys(schema.definitions).filter((name) => patterns.some((re) => re.test(name))).sort();
   const keep = new Set();
   const visit = (node) => {
@@ -80,19 +80,19 @@ for (const card of onlyCards.length > 0 ? onlyCards : cards) {
     keep.add(name);
     visit(schema.definitions[name]);
   }
-  const owners = new Set(cardsOf(card).map((c) => c.toUpperCase()));
+  const owners = new Set(groupsOf(group));
   const methods = Object.fromEntries([...ownerOf]
     .filter(([name, owner]) => owners.has(owner) && schema.methods[name])
     .map(([name]) => [name, schema.methods[name]]));
   const out = {
-    'x-provenance': `Subset of protocol.schema.json from @openclaw/gateway-protocol ${version} for ${card}, written by scripts/extract-card-schemas.mjs from test/fixtures/protocol/${card}.roots.json: ${roots.length} definitions named there and what they reference, and the methods map entries of the manifest methods owned by ${[...owners].sort().join(', ')}. Definitions are copied unchanged.`,
+    'x-provenance': `Subset of protocol.schema.json from @openclaw/gateway-protocol ${version} for ${group}, written by scripts/extract-group-schemas.mjs from test/fixtures/protocol/${group}.roots.json: ${roots.length} definitions named there and what they reference, and the methods map entries of the manifest methods owned by ${[...owners].sort().join(', ')}. Definitions are copied unchanged.`,
     $schema: schema.$schema,
-    $id: `${schema.$id}#${card}`,
+    $id: `${schema.$id}#${group}`,
     methods,
     roots,
     definitions: Object.fromEntries([...keep].sort().map((name) => [name, schema.definitions[name]])),
   };
-  const file = path.join(dir, `${card}.schema.json`);
+  const file = path.join(dir, `${group}.schema.json`);
   writeFileSync(file, `${JSON.stringify(out, null, 1)}\n`);
   console.log(`wrote ${path.relative(process.cwd(), file)}: ${roots.length} roots, ${keep.size} definitions, ${Object.keys(methods).length} methods`);
 }

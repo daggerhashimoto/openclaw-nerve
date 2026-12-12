@@ -4,7 +4,7 @@
  *
  * - `test/fixtures/protocol-subset.schema.json`: the frames, the definitions the chat core uses, and
  *   the `methods` entries (scopes) of every manifest method;
- * - `test/fixtures/protocol/hs-*.schema.json`: each card's definitions;
+ * - `test/fixtures/protocol/*.schema.json`: each group's definitions;
  * - `test/fixtures/protocol/hs-09.method-names.json`: every published method name and scope, which
  *   the code scan (hs09-drift-scan.ts) uses to recognise a method named in Nerve's code.
  *
@@ -34,7 +34,7 @@ export interface VendoredFile {
 
 export interface Vendored {
   subset: ProtocolSchema;
-  cards: VendoredFile[];
+  groups: VendoredFile[];
   names: MethodNames;
 }
 
@@ -65,7 +65,7 @@ export interface ProtocolDiff {
   manifestMissing: string[];
   /** Manifest methods whose scope changed: the registry would enforce the old one. */
   scopeChanges: Array<{ method: string; from: string | null; to: string | null }>;
-  /** Vendored definitions (core and every card's) that the release defines differently, in any copy. */
+  /** Vendored definitions (core and every group's) that the release defines differently, in any copy. */
   changedDefinitions: string[];
   /** Each vendored copy that differs, as `<file>: <definition>` (a definition can be vendored in several files). */
   changedCopies: string[];
@@ -87,7 +87,7 @@ export function canonical(value: unknown): string {
 
 export function diffProtocol(vendored: Vendored, release: ProtocolSchema): ProtocolDiff {
   const manifest = Object.entries(vendored.subset.methods);
-  const files: VendoredFile[] = [{ file: SUBSET_FILE, schema: vendored.subset }, ...vendored.cards];
+  const files: VendoredFile[] = [{ file: SUBSET_FILE, schema: vendored.subset }, ...vendored.groups];
   const changedCopies: string[] = [];
   const changed = new Set<string>();
   const missing = new Set<string>();
@@ -150,7 +150,7 @@ export function releaseOf(file: object): string | null {
 export function vendoredReleases(vendored: Vendored): Array<{ file: string; release: string | null }> {
   return [
     { file: SUBSET_FILE, release: releaseOf(vendored.subset) },
-    ...vendored.cards.map(({ file, schema }) => ({ file, release: releaseOf(schema) })),
+    ...vendored.groups.map(({ file, schema }) => ({ file, release: releaseOf(schema) })),
     { file: 'protocol/hs-09.method-names.json', release: releaseOf(vendored.names) },
   ];
 }
@@ -178,13 +178,13 @@ export const METHOD_NAMES_FILE = path.join(FIXTURES, 'protocol/hs-09.method-name
 
 export function readVendored(): Vendored {
   const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as ProtocolSchema;
-  const cards = readdirSync(path.join(FIXTURES, 'protocol'))
-    .filter((name) => /^hs-\d{2}\.schema\.json$/.test(name))
+  const groups = readdirSync(path.join(FIXTURES, 'protocol'))
+    .filter((name) => /^[a-z][a-z0-9-]*\.schema\.json$/.test(name))
     .sort()
     .map((name) => ({ file: `protocol/${name}`, schema: read(path.join(FIXTURES, 'protocol', name)) }));
   return {
     subset: read(path.join(FIXTURES, SUBSET_FILE)),
-    cards,
+    groups,
     names: JSON.parse(readFileSync(METHOD_NAMES_FILE, 'utf8')) as MethodNames,
   };
 }

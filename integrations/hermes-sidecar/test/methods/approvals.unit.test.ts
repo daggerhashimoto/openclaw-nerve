@@ -161,8 +161,8 @@ const ALWAYS_NOTE = 'recursive delete. Allow always saves commands of this kind 
 /** The published definitions the entry's request and presentation have (the list result itself has none). */
 function expectSchemaValid(entry: Record<string, unknown>): void {
   const { allowedDecisions: allowed, ...request } = entry.request as Record<string, unknown> & { command: string; warningText?: string; agentId: string };
-  expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
-  expectValidPayload('hs-04', 'ExecApprovalPresentation', { kind: 'exec', commandText: request.command, warningText: request.warningText ?? null, agentId: request.agentId, allowedDecisions: allowed });
+  expectValidPayload('approvals', 'ExecApprovalRequestParams', request);
+  expectValidPayload('approvals', 'ExecApprovalPresentation', { kind: 'exec', commandText: request.command, warningText: request.warningText ?? null, agentId: request.agentId, allowedDecisions: allowed });
 }
 
 describe('listEntry', () => {

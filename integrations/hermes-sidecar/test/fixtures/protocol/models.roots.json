@@ -1,5 +1,5 @@
 {
- "card": "hs-02",
+ "group": "models",
  "what": "roster, models, status: models.list, status, agent, agents.list",
  "patterns": [
   "^ModelsList(Params|Result)$",
@@ -7,5 +7,5 @@
   "^AgentsList(Params|Result)$",
   "^AgentIdentity(Params|Result)$"
  ],
- "note": "Owned by HS-02: add a pattern here and regenerate only hs-02.schema.json (scripts/extract-card-schemas.mjs ... hs-02)."
+ "note": "Owned by models: add a pattern here and regenerate only models.schema.json (scripts/extract-group-schemas.mjs ... models)."
 }

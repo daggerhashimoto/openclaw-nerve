@@ -60,7 +60,7 @@ describe('cron.list', () => {
     const all = await c.request('cron.list', { includeDisabled: true }) as ListAnswer;
     expect(all.jobs.map((j) => j.id)).toEqual(seeded.map((j) => j.id));
     expect(all).toMatchObject({ total: seeded.length, offset: 0, limit: 200, hasMore: false, nextOffset: null });
-    for (const job of all.jobs) expectValidPayload('hs-03', 'CronJob', job);
+    for (const job of all.jobs) expectValidPayload('cron', 'CronJob', job);
     // The sidecar always reads disabled jobs too, and filters itself
     expect(h.fake.requests.filter((r) => r.path === '/api/jobs').every((r) => r.query.include_disabled === 'true' || r.query.include_disabled === undefined)).toBe(true);
     const enabledOnly = await c.request('cron.list', {}) as ListAnswer;
@@ -102,7 +102,7 @@ describe('cron.add', () => {
       agentId: 'main',
       name: 'Build check',
     }) as Record<string, unknown> & { id: string };
-    expectValidPayload('hs-03', 'CronAddResult', job);
+    expectValidPayload('cron', 'CronAddResult', job);
     const post = h.fake.requests.find((r) => r.method === 'POST' && r.path === '/api/jobs')!;
     expect(post.body).toEqual({ name: 'Build check', schedule: 'every 60m', prompt: 'Check the build.', deliver: 'local' });
     expect(job).toMatchObject({ name: 'Build check', enabled: true, agentId: 'hermes', schedule: { kind: 'every', everyMs: 3_600_000 }, payload: { kind: 'agentTurn', message: 'Check the build.' }, delivery: { mode: 'none' } });
@@ -168,7 +168,7 @@ describe('cron.update', () => {
     expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([]);
 
     const renamed = await c.request('cron.update', { id: listed.id, patch: { ...edit, name: 'Review digest', payload: { ...edit.payload, message: 'Summarize open reviews.' } } }) as Record<string, unknown>;
-    expectValidPayload('hs-03', 'CronJob', renamed);
+    expectValidPayload('cron', 'CronJob', renamed);
     const patch = h.fake.requests.find((r) => r.method === 'PATCH')!;
     expect(patch.body).toEqual({ name: 'Review digest', prompt: 'Summarize open reviews.' });
     // Everything Nerve does not show is as Hermes' app left it
@@ -502,7 +502,7 @@ describe('cron.runs', () => {
     expect(answer).toMatchObject({ total: 2, offset: 0, limit: 10, hasMore: false, nextOffset: null, partial: true });
     expect(answer.entries.map((e) => [e.sessionId, e.status, e.error])).toEqual([['local-run-2', 'error', 'provider timeout'], ['local-run-1', 'ok', undefined]]);
     expect(answer.entries[0]).toMatchObject({ jobId: id, action: 'finished', sessionKey: 'agent:hermes:cron:jobs:run:local-run-2', durationMs: 3_000 });
-    for (const entry of answer.entries) expectValidPayload('hs-03', 'CronRunLogEntry', entry);
+    for (const entry of answer.entries) expectValidPayload('cron', 'CronRunLogEntry', entry);
     // The run's session opens under that key, as listed
     const history = await c.request('chat.history', { sessionKey: 'agent:hermes:cron:jobs:run:local-run-1' }) as { sessionId: string };
     expect(history.sessionId).toBe('local-run-1');
@@ -660,7 +660,7 @@ describe('jobs Hermes stores with values of another type', () => {
       ['333333333333', false, 'announce'],
       ['legacy-job', true, 'none'],
     ]);
-    for (const job of list.jobs) expectValidPayload('hs-03', 'CronJob', job);
+    for (const job of list.jobs) expectValidPayload('cron', 'CronJob', job);
     expect(list.jobs[0].description).toContain('delivers its result to telegram:1,discord:2');
     expect(list.jobs[1].description).toContain('a target this sidecar cannot read');
     expect(list.jobs[3].description).toContain('its id is not one Hermes\' API can address');

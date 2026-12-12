@@ -16,7 +16,7 @@
 import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import type { SidecarContext } from '../methods/context.js';
 import { workspaceFor } from '../methods/workspace.js';
-import { ENTRY_DELIMITER, LINE_BREAK_MARK } from './memoryFormat.js';
+import { ENTRY_DELIMITER, LINE_BREAK_MARK, pyStrip } from './memoryFormat.js';
 
 /** Nerve caps a memory's text at 10000 characters (server/routes/memories.ts createMemorySchema). */
 const MAX_TEXT = 10_000;
@@ -29,8 +29,10 @@ export async function memoryStore(args: Readonly<Record<string, unknown>>, ctx: 
   // agents.files.set has already turned them back into line breaks: the same text here matches
   // that entry instead of adding a second one
   const entry = text.split(LINE_BREAK_MARK).join('\n');
-  // The entry delimiter is the file's structure: as content it would split the entry on the next read
-  if (entry.includes(ENTRY_DELIMITER)) throw invalidRequest('text cannot contain a line holding only §: it separates Hermes\' memory entries');
+  // The entry delimiter is the file's structure: as content it would split this entry or the next
+  // on a later read, also as a last line holding only § (the stripped text is what is stored)
+  const content = pyStrip(entry);
+  if (content.includes(ENTRY_DELIMITER) || content.endsWith('\n§')) throw invalidRequest('text cannot contain a line holding only §: it separates Hermes\' memory entries');
   const workspace = workspaceFor(ctx);
   if (!workspace) throw new MethodError(ErrorCodes.UNAVAILABLE, 'Hermes\' memory is not available: HERMES_SIDECAR_HERMES_HOME is not set to a home this sidecar can read');
   const added = await workspace.addMemory('memory', entry);

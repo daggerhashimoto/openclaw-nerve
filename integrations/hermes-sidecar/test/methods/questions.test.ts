@@ -712,7 +712,8 @@ describe('answering once', () => {
   it('never sends a client a configured secret typed into an answer, and gives it to Hermes as typed', async () => {
     const harness = await start();
     const c = await harness.client();
-    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('free')), { complete: 'ok' }], 'A secret in the answer.');
+    await c.request('sessions.messages.subscribe', { key: MAIN });
+    const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('free')), { complete: 'ok' }], 'A secret in the answer.');
     const typed = `my token is ${TEST_TOKEN}`;
     const result = await answer(c, { id: record.id, answers: answers([typed]) });
     expect(run.answers.map((a) => a.value)).toEqual([typed]);
@@ -720,6 +721,18 @@ describe('answering once', () => {
     expect(JSON.stringify(result)).not.toContain(TEST_TOKEN);
     expect(JSON.stringify(event)).not.toContain(TEST_TOKEN);
     expect(event).toEqual({ id: record.id, status: 'answered', answers: answers(['my token is [redacted]']) });
+    await c.waitForRunEnd(key);
+    type Row = { toolName?: string; content: Array<{ text: string }>; __openclaw: { id: string } };
+    const history = await c.request('chat.history', { sessionKey: MAIN }) as { messages: Row[] };
+    const row = history.messages.find((m) => m.toolName === 'clarify')!;
+    const whole = await c.request('chat.message.get', { sessionKey: MAIN, messageId: row.__openclaw.id }) as { message: Row };
+    const delivered = () => c.events.find((e) => e.event === 'session.message'
+      && (e.payload as { messageId: string }).messageId === row.__openclaw.id);
+    await c.waitFor(() => Boolean(delivered()), 5000, 'clarify result in session.message');
+    for (const entry of [row, whole.message, (delivered()!.payload as { message: Row }).message]) {
+      expect(JSON.parse(entry.content[0].text)).toMatchObject({ responses: [{ user_response: 'my token is [redacted]' }] });
+      expect(JSON.stringify(entry)).not.toContain(TEST_TOKEN);
+    }
   });
 
   it('reports a question cancelled when the run is stopped while an answer Hermes never replied to was on its way', async () => {

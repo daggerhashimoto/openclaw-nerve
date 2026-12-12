@@ -38,6 +38,13 @@ export function fmtK(n: number): string {
   return n >= 1000 ? (n / 1000).toFixed(0) + 'k' : String(n);
 }
 
+/** Only a reported baseline can anchor a context estimate. Reserve 0% for an empty window. */
+export function contextPercent(total: number | undefined, limit: number, streamed = 0): number | null {
+  if (total == null || total < 0 || limit <= 0) return null;
+  const used = total + streamed;
+  return used === 0 ? 0 : Math.min(100, Math.max(1, Math.round((used / limit) * 100)));
+}
+
 /** Decode common HTML entities back to their literal characters. */
 export function decodeHtmlEntities(text: string): string {
   return text

@@ -17,6 +17,22 @@ describe('SessionInfoPanel hover delay', () => {
     vi.useRealTimers();
   });
 
+  it('omits the context row without a total and keeps zero distinct from positive usage', () => {
+    vi.useFakeTimers();
+    const panel = (session: Session) => <SessionInfoPanel session={session}><span>Hover target</span></SessionInfoPanel>;
+    const { rerender } = render(panel({ contextTokens: 10_000, inputTokens: 5 }));
+    fireEvent.mouseEnter(screen.getByText('Hover target'));
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByText('Model')).toBeInTheDocument();
+    expect(screen.queryByText('Tokens')).not.toBeInTheDocument();
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+
+    rerender(panel({ ...baseSession, totalTokens: 0 }));
+    expect(screen.getByText('0 / 10k (0%)')).toBeInTheDocument();
+    rerender(panel(baseSession));
+    expect(screen.getByText('1k / 10k (12%)')).toBeInTheDocument();
+  });
+
   it('does not open the popup immediately on hover', () => {
     vi.useFakeTimers();
     render(

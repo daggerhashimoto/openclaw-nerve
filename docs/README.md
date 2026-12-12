@@ -11,6 +11,7 @@ Start here for setup, operations and contributor guidance.
 
 ## Setup and deployment
 
+- [Hermes Agent (preview)](./HERMES.md): sidecar installation, service and compatibility
 - [AI agent setup](./AI_SETUP.md): let an AI agent install and configure Nerve
 - [Agent install contract](./INSTALL.md): the step-by-step contract an installing agent follows
 - [Installer steps](./INSTALLER-STEPS.md): what `install.sh` does, in order

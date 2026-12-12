@@ -1,7 +1,8 @@
 import { memo, useState, useRef, useEffect, useCallback } from 'react';
 import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
-import { fmtK } from '@/lib/formatting';
+import { contextPercent, fmtK } from '@/lib/formatting';
+import { DEFAULT_CONTEXT_LIMIT } from '@/lib/constants';
 import { cn } from '@/lib/utils';
 import { Pane } from '@/components/ui/Pane';
 import { isSessionLive, paneStateFor, paneStateLabel } from '@/lib/paneState';
@@ -20,11 +21,6 @@ function relativeTime(timestamp: number | string | undefined): string {
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
   return `${Math.floor(diff / 86_400_000)}d ago`;
-}
-
-function tokenPct(used: number | undefined, max: number | undefined): number {
-  if (!used || !max || max === 0) return 0;
-  return Math.min(100, Math.round((used / max) * 100));
 }
 
 /* ─── Types ──────────────────────────────────────────────────────── */
@@ -142,8 +138,8 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
   const model = actualModel ?? session.model ?? 'unknown';
   const thinking = session.thinking ?? session.thinkingLevel;
   const totalTok = session.totalTokens;
-  const ctxTok = session.contextTokens ?? 200_000;
-  const pct = tokenPct(totalTok, ctxTok);
+  const ctxTok = session.contextTokens || DEFAULT_CONTEXT_LIMIT;
+  const pct = contextPercent(totalTok, ctxTok);
   const running = runningProp ?? isSessionLive(session);
   const paneState = paneStateFor({ running });
   const status = paneStateLabel(paneState);
@@ -174,16 +170,18 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
             {thinking && <InfoRow label="Thinking" value={thinking} />}
 
             {/* Tokens with a 2px context track (real data, neutral) */}
-            <div className="pb-1">
-              <InfoRow
-                label="Tokens"
-                mono
-                value={`${totalTok != null ? fmtK(totalTok) : 'n/a'} / ${fmtK(ctxTok)} (${pct}%)`}
-              />
-              <div className="h-[2px] w-full overflow-hidden rounded-[1px] bg-border" aria-hidden="true">
-                <div className="h-full bg-muted-foreground" style={{ width: `${pct}%` }} />
+            {totalTok != null && pct != null && (
+              <div className="pb-1">
+                <InfoRow
+                  label="Tokens"
+                  mono
+                  value={`${fmtK(totalTok)} / ${fmtK(ctxTok)} (${pct}%)`}
+                />
+                <div className="h-[2px] w-full overflow-hidden rounded-[1px] bg-border" aria-hidden="true">
+                  <div className="h-full bg-muted-foreground" style={{ width: `${pct}%` }} />
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Input / Output breakdown */}
             {(session.inputTokens != null ||

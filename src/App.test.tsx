@@ -400,8 +400,10 @@ function seedChatLanding() {
 }
 
 vi.mock('@/components/StatusBar', () => ({
-  StatusBar: ({ showResources, onOpenResources }: { showResources?: boolean; onOpenResources?: () => void }) => (
-    showResources ? <button type="button" onClick={onOpenResources}>Host readout</button> : null
+  StatusBar: ({ contextTokens, showResources, onOpenResources }: { contextTokens?: number; showResources?: boolean; onOpenResources?: () => void }) => (
+    <div data-testid="status-bar" data-context-tokens={contextTokens}>
+      {showResources && <button type="button" onClick={onOpenResources}>Host readout</button>}
+    </div>
   ),
 }));
 
@@ -1665,6 +1667,19 @@ describe('App kanban visibility gating', () => {
 
     await swipeFromLeftEdge(screen.getByTestId('app-shell'), 34);
     expect(await screen.findByTestId('file-tree-panel')).toBeInTheDocument();
+  });
+
+  it('passes the status bar a zero only when the active session reports one', () => {
+    const original = sessionContext.sessions;
+    onTestFinished(() => { sessionContext.sessions = original; });
+    const { rerender } = render(<App />);
+    expect(screen.getByTestId('status-bar')).not.toHaveAttribute('data-context-tokens');
+
+    for (const totalTokens of [0, 12_000]) {
+      sessionContext.sessions = original.map(s => s.key === sessionContext.currentSession ? { ...s, totalTokens } : s);
+      rerender(<App />);
+      expect(screen.getByTestId('status-bar')).toHaveAttribute('data-context-tokens', String(totalTokens));
+    }
   });
 
   it('shows no host readout until the appearance toggle is on', () => {

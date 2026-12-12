@@ -25,7 +25,7 @@ interface SessionNodeProps {
   running: boolean;
   /** Optional pre-resolved pane state from SessionList (shared with fleet counts). */
   paneState?: PaneState;
-  displayTokens: number;
+  activityTokens: number;
   label: string;
   isExpanded: boolean;
   hasChildren: boolean;
@@ -76,7 +76,7 @@ function arePropsEqual(prev: SessionNodeProps, next: SessionNodeProps): boolean 
     prev.isGrowing === next.isGrowing &&
     prev.running === next.running &&
     prev.paneState === next.paneState &&
-    prev.displayTokens === next.displayTokens &&
+    prev.activityTokens === next.activityTokens &&
     prev.label === next.label &&
     prev.isExpanded === next.isExpanded &&
     prev.hasChildren === next.hasChildren &&
@@ -108,7 +108,7 @@ export const SessionNode = memo(function SessionNode({
   isActive,
   running,
   paneState: paneStateProp,
-  displayTokens,
+  activityTokens,
   label,
   isExpanded,
   hasChildren,
@@ -406,7 +406,7 @@ export const SessionNode = memo(function SessionNode({
           state={paneState}
           activity={activity}
           toolSeq={granularStatus?.toolSeq}
-          tokens={displayTokens}
+          tokens={activityTokens}
           hue={hue}
           label={isLive
             ? paneActivityLabel(activity, granularStatus?.toolName)
@@ -468,9 +468,9 @@ export const SessionNode = memo(function SessionNode({
         )}
 
         {/* Right-aligned state: live work shows its token count, unread waits on you, otherwise idle */}
-        {isLive ? (
+        {isLive && session.totalTokens != null ? (
           <AnimatedNumber
-            value={displayTokens}
+            value={activityTokens}
             format={fmtK}
             className="shrink-0 pl-1 text-right font-mono text-[0.8rem] tabular text-live-text"
             duration={700}

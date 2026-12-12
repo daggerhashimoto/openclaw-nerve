@@ -926,7 +926,7 @@ export default function App({ onLogout }: AppProps) {
     return sessions.find(s => getSessionKey(s) === currentSession);
   }, [sessions, currentSession]);
 
-  const contextTokens = currentSessionData?.totalTokens ?? 0;
+  const contextTokens = currentSessionData?.totalTokens;
   const contextLimit = currentSessionData?.contextTokens || getContextLimit(model);
 
   const getWorkspaceSwitchLabel = useCallback((sessionKey: string) => {

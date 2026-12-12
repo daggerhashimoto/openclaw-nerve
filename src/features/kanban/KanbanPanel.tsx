@@ -78,12 +78,16 @@ export function KanbanPanel({
 
   // A summary never seeds an editable form. Keep the last full copy while a new version loads,
   // including when a filter hides the selected task. The drawer preserves any dirty fields.
-  if (liveTask && !liveTask.summary && (!selectedTask || liveTask.version > selectedTask.version)) {
+  // Recreating a task can reuse its slug but resets the version counter.
+  const replaced = !!liveTask && !!selectedTask && liveTask.creationId !== selectedTask.creationId;
+  const changed = !!liveTask && (!selectedTask || replaced || liveTask.version > selectedTask.version);
+  if (liveTask && !liveTask.summary && changed) {
     setSelection({ id: liveTask.id, task: liveTask });
   }
-  const needsDetails = !!selectedId && (!selectedTask || (liveTask && liveTask.version > selectedTask.version));
+  const needsDetails = !!selectedId && (!selectedTask || changed);
   const detailId = needsDetails ? selectedId : null;
   const detailVersion = liveTask?.version;
+  const detailCreationId = liveTask?.creationId;
   const retryDetails = useCallback(() => {
     setSelection(current => current && { ...current, error: undefined });
     setRetryDetail(n => n + 1);
@@ -116,9 +120,11 @@ export function KanbanPanel({
       .then(async res => {
         if (!res.ok) throw new Error(res.status === 404 ? 'Task no longer exists' : `HTTP ${res.status}`);
         const task = await res.json() as KanbanTask;
-        if (task?.id !== detailId || task.summary || task.version < (detailVersion ?? 0)) throw new Error('Task changed');
+        if (task?.id !== detailId || task.summary || task.version < (detailVersion ?? 0)
+          || (detailVersion !== undefined && task.creationId !== detailCreationId)) throw new Error('Task changed');
         if (stale || controller.signal.aborted) return;
-        setSelection(current => current?.id === detailId && (current.task?.version ?? 0) <= task.version
+        setSelection(current => current?.id === detailId
+          && (current.task?.creationId !== task.creationId || (current.task?.version ?? 0) <= task.version)
           ? { id: detailId, task } : current);
       })
       .catch(err => {
@@ -131,7 +137,7 @@ export function KanbanPanel({
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [detailId, detailVersion, retryDetail]);
+  }, [detailId, detailVersion, detailCreationId, retryDetail]);
 
   // The header opens the inbox and marks the proposal; consume once it is in the list, or once
   // the first load shows it is already resolved. A cleared ID makes the next request fresh.
@@ -178,7 +184,8 @@ export function KanbanPanel({
 
   /* ── Workflow actions: keep what they return, unless the drawer closed, moved on or saw a newer copy meanwhile ── */
   const keepSelected = useCallback((next: KanbanTask) => {
-    setSelection(current => current?.task?.id === next.id && next.version >= current.task.version
+    setSelection(current => current?.task?.id === next.id && current.task.creationId === next.creationId
+      && next.version >= current.task.version
       ? { id: next.id, task: next } : current);
     return next;
   }, []);
@@ -290,6 +297,7 @@ export function KanbanPanel({
       {/* Task Detail Drawer */}
       <TaskDetailDrawer
         task={selectedTask}
+        loadingReplacement={replaced}
         refreshError={detailId ? detailError : null}
         onRetryDetails={retryDetails}
         columns={boardConfig?.columns}

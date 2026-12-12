@@ -451,6 +451,25 @@ describe('TaskDetailDrawer', () => {
       expect(onExecute).toHaveBeenCalledWith(original.id, { version: 5, creationId: null });
     });
 
+    it('takes the new identity after replacement and keeps dirty edits off the next card', async () => {
+      const user = userEvent.setup();
+      const onExecute = vi.fn();
+      const props = { onClose: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn(), onExecute };
+      const card = (creationId: string, version: number) => makeTask({ creationId, version, status: 'todo', title: creationId });
+      const view = render(<TaskDetailDrawer task={card('original', 4)} {...props} />);
+      view.rerender(<TaskDetailDrawer task={card('replacement', 1)} {...props} />);
+      const title = screen.getByRole('textbox', { name: 'Title' });
+      expect(title).toHaveValue('replacement');
+      await user.click(screen.getByRole('button', { name: 'Execute' }));
+      expect(onExecute).toHaveBeenCalledWith('task-1', { version: 1, creationId: 'replacement' });
+      await user.type(title, ' edited');
+      view.rerender(<TaskDetailDrawer task={card('another', 1)} {...props} />);
+      expect(title).toHaveValue('replacement edited');
+      expect(screen.getByText(/Copy your edits/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Execute' })).toBeNull();
+    });
+
     it('offers recovery of an unreadable result without executing the task again', async () => {
       const task = makeTask({ run: { sessionKey: 'kb-old', status: 'error', resultUnavailable: true, startedAt: 1 } });
       const onRetryResult = vi.fn(async () => task);

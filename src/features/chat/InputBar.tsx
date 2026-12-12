@@ -382,14 +382,14 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const sendRef = useRef(onSend);
   const draft = useMemo(() => composerDraftFor(currentSession ?? ''), [currentSession]);
   const {
-    text: draftText, stagedAttachments, attachmentError, answering, privateAnswer, privateSpeech: recordings, unknown,
+    text: draftText, stagedAttachments, attachmentError, answering, privateAnswer, recordings, unknown,
     sending: isPreparingInline, staging: stagingUploadCount,
   } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { setAttachments: setStagedAttachments, setError: setAttachmentError, setStaging: setStagingUploadCount } = draft;
   const questionChanged = Boolean((answering && answering !== question?.id) || (privateAnswer && !question?.secret));
-  const recordedId = question?.secret ? question.id : recordings?.keys().next().value;
-  const privateSpeech = recordedId && recordings?.has(recordedId)
-    ? { questionId: recordedId, text: recordings.get(recordedId)! } : undefined;
+  const recordedId = question && (question.secret || recordings?.has(question.id))
+    ? question.id : recordings?.keys().next().value;
+  const recording = recordedId ? recordings?.get(recordedId) : undefined;
   const setDraftText = useCallback((text: string) => {
     const prior = draft.read();
     draft.update({
@@ -662,9 +662,13 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     const hold = (reason: string | null, sent?: Extract<SendResult, { ok: false }>) => {
       if (draft.disposed) return;
       const prior = draft.read();
-      if (question?.secret) {
-        const previous = prior.privateSpeech?.get(question.id);
-        draft.setPrivateSpeech(question.id, previous ? previous + ' ' + text : text);
+      // A late answer never joins text intended for a different prompt.
+      const previous = question && prior.recordings?.get(question.id);
+      if (question && (question.secret || previous || (prior.text.trim() && prior.answering !== question.id))) {
+        draft.setRecording(question.id, {
+          text: previous?.text ? previous.text + ' ' + text : text,
+          secret: Boolean(previous?.secret || question.secret),
+        });
         return;
       }
       draft.update({
@@ -674,7 +678,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         attachmentError: reason,
         ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, sentIds: new Set<string>(), voice: true } } : {}),
       });
-      if (currentVisitRef.current === visit) {
+      if (currentVisitRef.current.room === visit.room) {
+        if (inputHistory.isNavigating()) inputHistory.reset();
         setSlashCommandQuery(null);
         resetTabCompletion();
       }
@@ -1556,20 +1561,22 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               )}
             </div>
           )}
-          {privateSpeech && (
+          {recording && recordedId && (
             <div className="flex flex-wrap items-center gap-2 text-[0.867rem]">
-              <input type="password" aria-label="Recovered private answer" autoComplete="off"
+              {question?.id !== recordedId && !recording.secret && <span>Recording for another question</span>}
+              <input type={recording.secret ? 'password' : 'text'} autoComplete="off"
+                aria-label={recording.secret ? 'Recovered private answer' : 'Recovered voice answer'}
                 className="min-w-0 flex-1 bg-transparent px-2 py-2"
-                value={privateSpeech.text}
-                onChange={e => draft.setPrivateSpeech(privateSpeech.questionId, e.target.value)} />
-              {question?.secret && question.id === privateSpeech.questionId && (
-                <button type="button" disabled={question.busy || !privateSpeech.text} className="min-h-11 underline"
-                  onClick={() => { if (question.route(privateSpeech.text)) draft.setPrivateSpeech(privateSpeech.questionId); }}>
-                  Submit private answer
+                value={recording.text}
+                onChange={e => draft.setRecording(recordedId, { ...recording, text: e.target.value })} />
+              {question && question.id === recordedId && Boolean(question.secret) === recording.secret && (
+                <button type="button" disabled={question.busy || !recording.text} className="min-h-11 underline"
+                  onClick={() => { if (question.route(recording.text)) draft.setRecording(recordedId); }}>
+                  {recording.secret ? 'Submit private answer' : 'Submit recovered answer'}
                 </button>
               )}
-              <button type="button" className="min-h-11 underline" onClick={() => draft.setPrivateSpeech(privateSpeech.questionId)}>
-                Discard private recording
+              <button type="button" className="min-h-11 underline" onClick={() => draft.setRecording(recordedId)}>
+                {recording.secret ? 'Discard private recording' : 'Discard recording'}
               </button>
             </div>
           )}

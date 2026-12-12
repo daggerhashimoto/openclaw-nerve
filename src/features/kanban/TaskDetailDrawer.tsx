@@ -60,6 +60,7 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
 
 interface TaskDetailDrawerProps {
   task: KanbanTask | null;
+  loadingReplacement?: boolean;
   refreshError?: string | null;
   onRetryDetails?: () => void;
   /** The board's columns from its config: the Status choices and the titles they carry. */
@@ -86,7 +87,7 @@ export function TaskDetailDrawer(props: TaskDetailDrawerProps) {
   return <TaskForm key={props.task?.id} {...props} />;
 }
 
-function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpdate, onDelete, onExecute, onRetryResult, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
+function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDetails, onClose, onUpdate, onDelete, onExecute, onRetryResult, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
   const { sessions, agentName } = useSessionContext();
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
@@ -95,6 +96,8 @@ function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpda
   const [editLabels, setEditLabels] = useState('');
   const [editAssignee, setEditAssignee] = useState('');
   const [editVersion, setEditVersion] = useState(0);
+  const [editCreationId, setEditCreationId] = useState(task?.creationId);
+  const replaced = editCreationId !== task?.creationId;
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -122,8 +125,9 @@ function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpda
     }
     const opened = task.id !== shownTaskIdRef.current;
     shownTaskIdRef.current = task.id;
-    if (!opened && (dirty || (formBaseRef.current?.version ?? 0) > task.version)) return;
+    if (!opened && (dirty || (!replaced && (formBaseRef.current?.version ?? 0) > task.version))) return;
     formBaseRef.current = task;
+    setEditCreationId(task.creationId);
     setEditTitle(task.title);
     setEditDescription(task.description || '');
     setEditStatus(task.status);
@@ -131,13 +135,13 @@ function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpda
     setEditLabels(task.labels.join(', '));
     setEditAssignee(task.assignee || '');
     setEditVersion(task.version);
-    if (opened) {
+    if (opened || replaced) {
       setError(null);
       setDirty(false);
       setDescriptionEditing(true);
       setConfirmDelete(false);
     }
-  }, [task, dirty]);
+  }, [task, dirty, replaced]);
 
   /* Safe close: warn on unsaved changes */
   const safeClose = useCallback(() => {
@@ -193,6 +197,10 @@ function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpda
       if (err instanceof Error && err.message === 'version_conflict') {
         const latest = (err as VersionConflictError).latest;
         const base = formBaseRef.current;
+        if (latest && base && latest.creationId !== base.creationId) {
+          setError('This task was replaced. Copy your edits before closing.');
+          return;
+        }
         if (latest) {
           // Keep what the operator typed; a field they did not touch follows the task. Status
           // above all: the old one would pull a task that went on to Review back on the next Save.
@@ -312,7 +320,7 @@ function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpda
     setShowRejectInput(false);
     setRejectNote('');
     setWorkflowLoading(null);
-  }, [task?.id]);
+  }, [task?.id, task?.creationId]);
 
   const isOpen = task !== null;
   const titleFor = useCallback((key: string) => columns?.find(c => c.key === key)?.title, [columns]);
@@ -563,6 +571,11 @@ function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpda
             </div>
 
             {/* Footer: the workflow at the left, Delete and Save at the right */}
+            {loadingReplacement || replaced ? (
+              <div role="status" className="shrink-0 border-t border-border px-3 py-2">
+                {dirty ? 'This task was replaced. Copy your edits before closing.' : 'This task was replaced. Waiting for its details.'}
+              </div>
+            ) : (
             <div className="shrink-0 border-t border-border px-3 py-2">
               {showRejectInput && (
                 <div className="mb-2 flex items-center gap-2">
@@ -664,6 +677,7 @@ function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpda
                 </Button>
               </div>
             </div>
+            )}
           </>
         )}
       </div>

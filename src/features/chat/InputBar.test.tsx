@@ -663,6 +663,47 @@ describe('InputBar', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it.each(['Escape', 'ArrowDown'])('keeps recovered speech after leaving history with %s', key => {
+    let navigating = false;
+    mockUseInputHistory.mockReturnValue({
+      addToHistory: vi.fn(),
+      isNavigating: () => navigating,
+      reset: () => { navigating = false; return ''; },
+      navigateUp: () => { navigating = true; return 'recalled'; },
+      navigateDown: () => '',
+    } as ReturnType<typeof useInputHistory>);
+    const question = { id: 'one', secret: false, busy: true, route: vi.fn() };
+    render(<InputBar onSend={vi.fn()} isGenerating={false} question={question} />);
+    const input = screen.getByLabelText('Message input');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input).toHaveValue('recalled');
+    act(() => voiceMock.onTranscription!('saved speech'));
+    fireEvent.keyDown(input, { key });
+    expect(input).toHaveValue('recalled\n\nsaved speech');
+    expect(question.route).not.toHaveBeenCalled();
+  });
+
+  it('keeps speech for the original prompt separate from the next typed answer', () => {
+    const question = { id: 'a', secret: false, busy: false, route: vi.fn(() => true) };
+    const other = { ...question, id: 'b', route: vi.fn(() => true) };
+    const show = (q: typeof question) => <InputBar onSend={vi.fn()} isGenerating={false} question={q} />;
+    const { rerender } = render(show(question));
+    const finish = voiceMock.onTranscription!;
+    rerender(show(other));
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: 'for B' } });
+    act(() => { finish('first'); finish('second'); });
+    expect(input).toHaveValue('for B');
+    expect(screen.queryByText('Submit recovered answer')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(other.route).toHaveBeenCalledWith('for B');
+    rerender(show(question));
+    expect(screen.getByLabelText('Recovered voice answer')).toHaveValue('first second');
+    fireEvent.click(screen.getByText('Submit recovered answer'));
+    expect(question.route).toHaveBeenCalledWith('first second');
+    expect(screen.queryByLabelText('Recovered voice answer')).toBeNull();
+  });
+
   it('keeps a late private transcript out of the regular composer', () => {
     const onSend = vi.fn();
     const question = { id: 'private', secret: true, busy: false, route: vi.fn(() => true) };

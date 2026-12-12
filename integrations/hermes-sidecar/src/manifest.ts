@@ -118,7 +118,10 @@ export const METHODS: readonly MethodEntry[] = [
   m('agent.wait', 'operator.write', 'unsupported', 'v1-out', 'voice calls only'),
   // Read from the method list by Nerve's partial-gateway support (#584): left out, and said so
   m('gateway.restart.request', 'operator.admin', 'unsupported', 'v1-out', 'restarting is for the service manager that runs the sidecar and Hermes, not for a client'),
-  m('skills.status', 'operator.read', 'unsupported', 'v1-out', 'Hermes keeps its own skills (GET /v1/skills); v1 does not map them to OpenClaw skill status'),
+  // Implemented by HS-14 (methods/skills.ts). Owner `v1-out` while no Nerve code calls or names it: the
+  // drift guard keeps v1-out lines for a method a Nerve change checks for before that change is in
+  // (Nerve's skills route reads it once #584 is in); give it its card's owner then
+  m('skills.status', 'operator.read', 'implemented', 'v1-out', 'implemented (HS-14); Nerve reads it through its skills route once #584 is in'),
   m('tools.invoke', 'operator.write', 'unsupported', 'v1-out', 'the gateway method; Nerve calls tools over POST /tools/invoke, which the tools facade serves'),
 ];
 

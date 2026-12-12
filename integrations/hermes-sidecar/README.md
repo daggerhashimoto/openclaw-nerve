@@ -104,6 +104,10 @@ platform_toolsets:
 
 Hermes picks the change up at its next run; restart the sidecar, which decides at startup whether questions are on (`HERMES_SIDECAR_QUESTIONS=auto` reads Hermes' toolsets; `on` or `off` decide without asking). If you changed Hermes' `agent.clarify_timeout` (90 s by default), set `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` to the same value. Details: [questions](docs/questions.md).
 
+### Skills
+
+Nerve's Skills tab lists Hermes' skills. Without `HERMES_SIDECAR_HERMES_HOME`, it shows the skills Hermes offers to API runs, all active, with source `hermes`. Where each came from, which ones are off, and the skills Hermes does not offer need a sidecar on Hermes' machine with `HERMES_SIDECAR_HERMES_HOME` set. The tab is read-only: turn skills on or off with `hermes skills` or `skills.disabled` in Hermes' `config.yaml`. Nothing needs changing in Hermes' config. Skip Nerve's `npm run skills:install` step; it installs OpenClaw skills, which Hermes does not read. Nerve reads the list through its skills route, which asks the gateway when its host has no OpenClaw CLI of its own. Details: [skills](docs/skills.md).
+
 ### Desk summaries and the day brief (one-shot runs)
 
 Nerve's Desk asks the gateway for short summaries of threads and for a day brief with a bare model call. Hermes has no bare model call: every run through its API is a full agent turn with every tool Hermes enables for API runs (terminal, files, web, browser, memory, skills, cron, delegation and any MCP servers). So these are off by default, and Nerve shows no new summaries. Turn them on with:
@@ -152,6 +156,7 @@ Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking ab
 | Model picker and effort, per session | `models.list`, `status`, `sessions.patch` (`model`, `thinkingLevel`) | `GET /api/model/options`; the model goes in each run body | [sessions lifecycle](docs/sessions.md), [roster, models and status](docs/models-and-status.md) |
 | Desk summaries and day brief (opt-in) | `agent` | one-shot `POST /v1/runs` in a throwaway session | [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) |
 | Crons tab | `cron.list`, `cron.runs`, `cron.add`, `cron.update`, `cron.remove`, `cron.run` | Hermes' own scheduler, `/api/jobs` | [crons](docs/crons.md) |
+| Skills tab (read-only) | `skills.status` | `GET /v1/skills`; with `HERMES_SIDECAR_HERMES_HOME`, also Hermes' `skills/` directory and the `skills:` block of its `config.yaml` | [skills](docs/skills.md) |
 | Attention queue: command approvals | `exec.approval.list`, `exec.approval.resolve`; events `exec.approval.requested`, `exec.approval.resolved` | `approval.request` on the run's stream, `POST /v1/runs/{id}/approval` | [approvals](docs/approvals.md) |
 | Question forms (opt-in in Hermes) | `question.list`, `question.resolve`; events `question.requested`, `question.resolved` | `clarify.request` on the run's stream, `POST /v1/runs/{id}/clarify` | [questions](docs/questions.md) |
 | Usage panel and the Desk's activity | `sessions.usage`, `sessions.usage.logs`, `usage.status` | token and cost columns of `GET /api/sessions`, message pages | [usage](docs/usage.md) |
@@ -188,8 +193,10 @@ Every setting is an environment variable of the sidecar's process. Startup error
 | `HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS` | `session` | What Nerve's "Allow always" sends: `session`, `always` (Hermes' permanent allow-list) or `off` (not offered). |
 | `HERMES_SIDECAR_QUESTIONS` | `auto` | Question forms: `auto` (on when Hermes offers `clarify` to API runs, or when the sidecar cannot tell), `on` or `off`. |
 | `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S` | `90` | Hermes' `agent.clarify_timeout`, in seconds (0 to 86400), for the countdown Nerve shows. `0`: Hermes waits without limit. |
+| `HERMES_SIDECAR_SKILLS_STATUS` | `true` | `false` leaves skill status out altogether. See [Skills](#skills). |
 | `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` | off | Desk summaries and the day brief. Read [Optional features](#desk-summaries-and-the-day-brief-one-shot-runs) first. |
 | `HERMES_SIDECAR_EVENTS` | on | `0` turns off live updates of turns made outside the sidecar; Nerve then shows them at its next history read. |
+| `HERMES_SIDECAR_HERMES_HOME` | unset | Hermes' home directory, as an absolute path (`~/.hermes` written out, or the profile's own directory when you use Hermes profiles). Needs the sidecar on the same machine as Hermes, running as a user that can read that directory. With it, the Skills tab shows every skill, including the ones Hermes does not offer and why, where each came from, and which ones `config.yaml` turns off. The workspace files (memory, SOUL.md) also need it. Unset or unusable: skills come from Hermes' API alone (the startup log says why). |
 
 ### Tuning and debugging
 
@@ -289,7 +296,7 @@ Writes are atomic (temp file, fsync, rename) and debounced; a failed write leave
 
 ## Known limits
 
-- **Not supported:** voice (Hermes reports no audio or realtime voice), Better (an OpenClaw plugin; Nerve hides it), Nerve's remote workspace file editor (Hermes has no file API), creating and deleting agents (Hermes profiles are made with its CLI; one sidecar fronts one profile), artifact downloads, OpenClaw skill status (Hermes keeps its own skills), the `memory_store` tool (Hermes has no memory write API), and restarting the gateway from a client. Nerve hides or falls back for each.
+- **Not supported:** voice (Hermes reports no audio or realtime voice), Better (an OpenClaw plugin; Nerve hides it), Nerve's remote workspace file editor (Hermes has no file API), creating and deleting agents (Hermes profiles are made with its CLI; one sidecar fronts one profile), artifact downloads, the `memory_store` tool (Hermes has no memory write API), and restarting the gateway from a client. Nerve hides or falls back for each.
 - **No attachments on `chat.send`.**
 - **Turns made outside the sidecar** (Hermes' CLI, its apps, its crons) appear in an open tab row by row as Hermes stores them, within a few seconds, not streamed word by word, and with no "running" indicator: nothing in Hermes' HTTP API says such a turn is going.
 - **Approvals and questions only for runs the sidecar started.** A dangerous command or a clarify question in a turn started in Hermes' own apps, its CLI or a cron does not reach Nerve; Hermes has no HTTP feed of other runs' prompts.

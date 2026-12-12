@@ -38,6 +38,24 @@ describe('useWorkspaceFile', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps a file during refresh but clears it while a different file loads', async () => {
+    const next = deferred<FetchResponse>();
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ ok: true, content: 'first' }))
+      .mockReturnValueOnce(next.promise)
+      .mockResolvedValueOnce(jsonResponse({ ok: false }, { ok: false, status: 500 }));
+    const { result } = renderHook(() => useWorkspaceFile('alpha'));
+    await act(async () => { await result.current.load('tools'); });
+    act(() => { void result.current.load('tools'); });
+    expect(result.current.content).toBe('first');
+    act(() => { void result.current.load('soul'); });
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.content).toBeNull();
+    await waitFor(() => expect(result.current.readFailed).toBe(true));
+    next.resolve(jsonResponse({ ok: true, content: 'late' }));
+    expect(result.current.content).toBeNull();
+  });
+
   it('loads the scoped workspace file and ignores stale responses from the previous agent', async () => {
     const alphaLoad = deferred<FetchResponse>();
     const bravoLoad = deferred<FetchResponse>();

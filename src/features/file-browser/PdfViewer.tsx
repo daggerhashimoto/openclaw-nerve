@@ -4,7 +4,8 @@
  * are unreliable in Chrome-based browsers.
  */
 
-import { Loader2, AlertTriangle, ExternalLink } from 'lucide-react';
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
+import { AlertTriangle, ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { OpenFile } from './types';
 
@@ -15,12 +16,7 @@ interface PdfViewerProps {
 
 export function PdfViewer({ file, agentId }: PdfViewerProps) {
   if (file.loading) {
-    return (
-      <div className="flex items-center justify-center h-full text-muted-foreground text-[0.8rem] gap-2">
-        <Loader2 className="animate-spin" size={14} />
-        Loading {file.name}...
-      </div>
-    );
+    return <LoadingStatus label={`Loading ${file.name}...`} fill />;
   }
 
   if (file.error) {

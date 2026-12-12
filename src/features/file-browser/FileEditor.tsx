@@ -6,13 +6,14 @@
  * undo/redo, bracket matching, and Ctrl+S save.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useEffect, useRef } from 'react';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { search, searchKeymap } from '@codemirror/search';
 import { bracketMatching, foldGutter } from '@codemirror/language';
-import { Loader2, AlertTriangle, RotateCw } from 'lucide-react';
+import { AlertTriangle, RotateCw } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { nerveTheme, nerveHighlighting } from './editorTheme';
 import { getLanguageExtension, shouldWrap } from './utils/languageMap';
@@ -167,12 +168,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
 
   // Loading state
   if (file.loading) {
-    return (
-      <div className="flex items-center justify-center h-full text-muted-foreground text-[0.8rem] gap-2">
-        <Loader2 className="animate-spin" size={14} />
-        Loading {file.name}...
-      </div>
-    );
+    return <LoadingStatus label={`Loading ${file.name}...`} fill />;
   }
 
   // Error state

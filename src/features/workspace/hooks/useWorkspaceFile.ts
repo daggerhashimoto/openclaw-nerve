@@ -64,6 +64,7 @@ export function useWorkspaceFile(agentId: string) {
   const recheckSeqRef = useRef(0);
 
   const load = useCallback(async (key: string) => {
+    const switchingFile = lastKeyRef.current !== key;
     lastKeyRef.current = key;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -74,7 +75,8 @@ export function useWorkspaceFile(agentId: string) {
     const requestConnection = gatewayRouteEpochNow();
     const params = new URLSearchParams({ agentId: requestAgentId });
 
-    setState(s => ({ ...s, isLoading: true, missing: false, error: null }));
+    // A refresh can keep the current file. A new selection must never show its predecessor.
+    setState(s => ({ ...(switchingFile ? INITIAL_STATE : s), isLoading: true, missing: false, error: null }));
     try {
       const res = await fetchGatewayRoute(`/api/workspace/${key}?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(requestAgentId));
       if (controller.signal.aborted || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {

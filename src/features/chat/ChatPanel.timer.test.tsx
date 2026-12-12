@@ -55,6 +55,18 @@ describe('ChatPanel thinking elapsed timer', () => {
     historyLoaded: true,
   };
 
+  it('shows progress only for an empty room whose history has not arrived', () => {
+    const { rerender } = render(<ChatPanel {...baseProps} historyLoaded={false} isGenerating={false} />);
+    expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByText('Loading messages').closest('[role="status"]')).toBeTruthy();
+    expect(screen.queryByText(/Nothing said/)).toBeNull();
+    rerender(<ChatPanel {...baseProps} historyLoaded={false} isGenerating />);
+    expect(screen.queryByText('Loading messages')).toBeNull();
+    rerender(<ChatPanel {...baseProps} isGenerating={false} />);
+    expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByText(/Nothing said/)).toBeInTheDocument();
+  });
+
   const clocks = () => {
     const header = screen.getByTestId('chat-run-state');
     const indicator = screen.getByRole('group', { name: 'Jen is working' });

@@ -1,5 +1,6 @@
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { lazy, Suspense, useState } from 'react';
-import { AlertTriangle, Eye, Loader2, PencilLine, RotateCw } from 'lucide-react';
+import { AlertTriangle, Eye, PencilLine, RotateCw } from 'lucide-react';
 import type { OpenFile } from './types';
 
 const MarkdownRenderer = lazy(() =>
@@ -22,15 +23,6 @@ interface MarkdownDocumentViewProps {
   onOpenBeadId?: (target: import('@/features/beads').BeadLinkTarget) => void | Promise<void>;
   pathLinkAliases?: Record<string, string>;
   workspaceAgentId?: string;
-}
-
-function PaneFallback({ label }: { label: string }) {
-  return (
-    <div className="flex h-full items-center justify-center gap-2 text-[0.8rem] text-muted-foreground">
-      <Loader2 className="animate-spin" size={14} />
-      {label}
-    </div>
-  );
 }
 
 export function MarkdownDocumentView({
@@ -78,10 +70,7 @@ export function MarkdownDocumentView({
       {mode === 'preview' ? (
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 md:px-6">
           {file.loading ? (
-            <div className="flex h-full items-center justify-center gap-2 text-[0.8rem] text-muted-foreground">
-              <Loader2 className="animate-spin" size={14} />
-              Loading {file.name}...
-            </div>
+            <LoadingStatus label={`Loading ${file.name}...`} fill />
           ) : file.error ? (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground">
               <AlertTriangle size={16} className="text-destructive" />
@@ -106,7 +95,7 @@ export function MarkdownDocumentView({
               )}
             </div>
           ) : (
-            <Suspense fallback={<PaneFallback label="Loading preview..." />}>
+            <Suspense fallback={<LoadingStatus label="Loading preview" fill />}>
               <MarkdownRenderer
                 content={file.content}
                 className="markdown-document-content"
@@ -122,7 +111,7 @@ export function MarkdownDocumentView({
         </div>
       ) : (
         <div className="flex-1 min-h-0">
-          <Suspense fallback={<PaneFallback label="Loading editor..." />}>
+          <Suspense fallback={<LoadingStatus label="Loading editor" fill />}>
             <FileEditor
               file={file}
               onContentChange={onContentChange}

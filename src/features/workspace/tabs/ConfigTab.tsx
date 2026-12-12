@@ -2,6 +2,7 @@
  * ConfigTab: view and edit workspace config files (SOUL.md, TOOLS.md, etc.)
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { RefreshCw, Pencil, Save, X, CheckCircle, AlertCircle } from 'lucide-react';
 import { InlineSelect } from '@/components/ui/InlineSelect';
@@ -326,6 +327,9 @@ export function ConfigTab({
       )}
 
       <div className="flex-1 overflow-y-auto">
+        {isLoading && !editing && !exists && !error && !unavailable && (
+          <LoadingStatus label={`Loading ${selectedLabel}`} />
+        )}
         {unavailable && <GatewayUnavailable what="workspace files" />}
         {missing && !isLoading && !error && !writeAbsent && !editing && (
           <div className="px-3 py-4 text-center text-[0.8rem] text-muted-foreground">

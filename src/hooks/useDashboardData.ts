@@ -47,6 +47,7 @@ export interface DashboardDataOptions {
 export interface DashboardDataState {
   memories: Memory[];
   memoriesLoading: boolean;
+  memoriesFailed: boolean;
   tokenData: TokenData | null;
   /** The date range `tokenData` covers; the usage panel and the top bar share it. */
   tokenRange: TokenRange;
@@ -71,6 +72,8 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const enabled = options.enabled ?? true;
   const [memories, setMemories] = useState<Memory[]>([]);
   const [memoriesLoading, setMemoriesLoading] = useState(true);
+  const [memoriesFailed, setMemoriesFailed] = useState(false);
+  const [memoryOwner, setMemoryOwner] = useState(activeAgentId);
   const [tokenData, setTokenData] = useState<TokenData | null>(null);
   const [tokenRange, setTokenRangeState] = useState<TokenRange>('30d');
   const [remoteWorkspace, setRemoteWorkspace] = useState(false);
@@ -90,12 +93,15 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     const requestAgentId = activeAgentId;
     const rev = claimMemoryRevision(requestAgentId);
     const params = new URLSearchParams({ agentId: requestAgentId });
+    const current = () => !signal?.aborted && agentIdRef.current === requestAgentId && isLatestMemoryRevision(requestAgentId, rev);
+    let received = false;
 
     try {
       const res = await fetch(`/api/memories?${params.toString()}`, { signal });
-      if (!signal?.aborted && res.ok && agentIdRef.current === requestAgentId && isLatestMemoryRevision(requestAgentId, rev)) {
+      if (res.ok && current()) {
         const data: unknown = await res.json();
-        if (!signal?.aborted && agentIdRef.current === requestAgentId && isLatestMemoryRevision(requestAgentId, rev) && Array.isArray(data)) {
+        if (current() && Array.isArray(data)) {
+          received = true;
           setMemories(data as Memory[]);
         }
       }
@@ -104,11 +110,18 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
         console.debug('[DashboardData] Failed to refresh memories:', err.message);
       }
     } finally {
-      if (!signal?.aborted && agentIdRef.current === requestAgentId) {
+      if (current()) {
+        setMemoriesFailed(!received);
         setMemoriesLoading(false);
       }
     }
   }, [activeAgentId]);
+
+  // Only a user request should restart the visible progress indicator. Polls stay quiet.
+  const refreshFromPanel = useCallback((signal?: AbortSignal) => {
+    if (!signal && agentIdRef.current === activeAgentId) setMemoriesLoading(true);
+    return refreshMemories(signal);
+  }, [activeAgentId, refreshMemories]);
 
   const refreshTokens = useCallback(async (signal?: AbortSignal) => {
     const requestRange = tokenRangeRef.current;
@@ -153,10 +166,14 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     setTokenData(null); // Numbers for another range would read as this one's until the answer lands.
   }, []);
 
-  useEffect(() => {
+  // The next panel must never mount with the previous agent's rows or sandbox status.
+  if (memoryOwner !== activeAgentId) {
+    setMemoryOwner(activeAgentId);
     setMemories([]);
     setMemoriesLoading(true);
-  }, [activeAgentId]);
+    setMemoriesFailed(false);
+    setRemoteWorkspace(false);
+  }
 
   // SSE event handler for real-time updates from backend
   const handleSSEEvent = useCallback((event: ServerEvent) => {
@@ -210,6 +227,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       }
       if (Array.isArray(detail.memories)) {
         setMemories(detail.memories);
+        setMemoriesFailed(false);
         setMemoriesLoading(false);
       }
     };
@@ -270,11 +288,12 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   return {
     memories,
     memoriesLoading,
+    memoriesFailed,
     tokenData,
     tokenRange,
     setTokenRange,
     remoteWorkspace,
-    refreshMemories,
+    refreshMemories: refreshFromPanel,
     refreshTokens,
   };
 }

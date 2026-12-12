@@ -28,6 +28,23 @@ describe('MemoryList', () => {
     vi.restoreAllMocks();
   });
 
+  it('distinguishes a pending read from failure, an empty list and a refresh', async () => {
+    const user = userEvent.setup();
+    const props = { agentId: 'alpha', onRefresh: vi.fn(), memories: [] };
+    const { rerender } = render(<MemoryList {...props} isLoading />);
+    expect(screen.getByText('Loading memories').closest('[role="status"]')).toBeTruthy();
+    expect(screen.queryByText('No memories yet')).toBeNull();
+    rerender(<MemoryList {...props} loadFailed />);
+    expect(screen.queryByText('No memories yet')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(props.onRefresh).toHaveBeenCalledOnce();
+    rerender(<MemoryList {...props} />);
+    expect(screen.getByText('No memories yet')).toBeInTheDocument();
+    rerender(<MemoryList {...props} isLoading memories={[{ type: 'section', text: 'Existing' }]} />);
+    expect(await screen.findByText('Existing')).toBeInTheDocument();
+    expect(screen.queryByText('Loading memories')).toBeNull();
+  });
+
   it('preserves an unsaved memory draft when switching away and back to the same agent', async () => {
     const user = userEvent.setup();
     const onRefresh = vi.fn();

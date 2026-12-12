@@ -5,6 +5,7 @@
  * Connection management is handled by useConnectionManager.
  * Dashboard data fetching is handled by useDashboardData.
  */
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { flushSync } from 'react-dom';
 import {
   useState,
@@ -486,7 +487,7 @@ export default function App({ onLogout }: AppProps) {
 
   // Dashboard data (extracted hook) — single SSE connection handles all events.
   // On compact Desk boot, memories/workspace/tokens are off-screen until Chat or a TopBar drawer opens.
-  const { memories, memoriesLoading, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
+  const { memories, memoriesLoading, memoriesFailed, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onServerEvent: incomingCalls.handleServerEvent,
@@ -1443,11 +1444,10 @@ export default function App({ onLogout }: AppProps) {
   ) : null;
 
   const renderRightPanels = (onSelect: (key: string) => Promise<void> | void) => (
-    <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-card text-[0.8rem] text-muted-foreground">Loading…</div>}>
-      {/* Sessions + Memory stacked vertically, split by a 1px rule */}
-      <div className="nerve-right-stack flex-1 flex flex-col min-h-0 bg-background">
-        <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden border-b border-border">
-          <PanelErrorBoundary name="Sessions">
+    <div className="nerve-right-stack flex-1 flex flex-col min-h-0 bg-background">
+      <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden border-b border-border">
+        <PanelErrorBoundary name="Sessions">
+          <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
             <SessionList
               sessions={sessions}
               currentSession={currentSession}
@@ -1468,30 +1468,33 @@ export default function App({ onLogout }: AppProps) {
               isLoading={sessionsLoading}
               agentName={agentName}
             />
-          </PanelErrorBoundary>
-        </div>
-        <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden">
-          <PanelErrorBoundary name="Workspace">
+          </Suspense>
+        </PanelErrorBoundary>
+      </div>
+      <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden">
+        <PanelErrorBoundary name="Workspace">
+          <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
             <WorkspacePanel
               workspaceAgentId={workspaceAgentId}
               memories={memories}
               onRefreshMemories={refreshMemories}
               memoriesLoading={memoriesLoading}
+              memoriesFailed={memoriesFailed}
               remoteWorkspace={remoteWorkspace}
               onOpenBoard={() => setViewMode('kanban')}
               onOpenTask={openTaskInBoard}
               focusRequest={workspaceFocusRequest}
               fileChanges={fileChanges}
             />
-          </PanelErrorBoundary>
-        </div>
+          </Suspense>
+        </PanelErrorBoundary>
       </div>
-    </Suspense>
+    </div>
   );
 
   // Picking a session closes the dropdown, so the room just picked is not left under it
   const compactSessionsPanel = (closePanel: () => void) => (
-    <Suspense fallback={<div className="p-3 text-[0.8rem] text-muted-foreground">Loading sessions…</div>}>
+    <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
       <PanelErrorBoundary name="Sessions">
         <SessionList
           sessions={sessions}
@@ -1522,13 +1525,14 @@ export default function App({ onLogout }: AppProps) {
   );
 
   const compactWorkspacePanel = (
-    <Suspense fallback={<div className="p-3 text-[0.8rem] text-muted-foreground">Loading workspace…</div>}>
+    <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
       <PanelErrorBoundary name="Workspace">
         <WorkspacePanel
           workspaceAgentId={workspaceAgentId}
           memories={memories}
           onRefreshMemories={refreshMemories}
           memoriesLoading={memoriesLoading}
+          memoriesFailed={memoriesFailed}
           remoteWorkspace={remoteWorkspace}
           compact
           onOpenBoard={() => setViewMode('kanban')}
@@ -1753,7 +1757,7 @@ export default function App({ onLogout }: AppProps) {
         {!isCompactLayout && chatMounted && (
           <div className={`nerve-col-left ${fullAreaView ? 'hidden' : fileBrowserCollapsed ? 'contents' : 'h-full min-h-0 bg-background'}`}>
             <PanelErrorBoundary name="File Explorer">
-              <Suspense fallback={null}>
+              <Suspense fallback={fileBrowserCollapsed ? null : <LoadingStatus label="Loading files" />}>
               <FileTreePanel
                 workspaceAgentId={workspaceAgentId}
                 onOpenFile={openFile}
@@ -1786,7 +1790,7 @@ export default function App({ onLogout }: AppProps) {
             <div className={`nerve-mobile-drawer pointer-events-none fixed inset-0 z-40 hidden pb-[calc(var(--row-unit)+env(safe-area-inset-bottom,0px))] max-[900px]:flex ${mobileDrawerTopClass}`}>
               <div className="pointer-events-auto h-full w-[min(86vw,320px)] max-w-full border-r border-border bg-card pl-safe nerve-menu-shadow animate-in slide-in-from-left-4 duration-200">
                 <PanelErrorBoundary name="File Explorer">
-                  <Suspense fallback={null}>
+                  <Suspense fallback={<LoadingStatus label="Loading files" />}>
                   <FileTreePanel
                     workspaceAgentId={workspaceAgentId}
                     onOpenFile={openFile}
@@ -1830,7 +1834,7 @@ export default function App({ onLogout }: AppProps) {
             className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${viewMode === 'attention' ? '' : ' hidden'}`}
           >
             <PanelErrorBoundary name="Desk">
-              <Suspense fallback={null}>
+              <Suspense fallback={<LoadingStatus label="Loading Desk" fill />}>
                 <AttentionView
                   active={viewMode === 'attention'}
                   compact={isCompactLayout}
@@ -1844,7 +1848,7 @@ export default function App({ onLogout }: AppProps) {
         {viewMode === 'kanban' && (
           <div className="nerve-col-center boot-panel flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-background">
             <PanelErrorBoundary name="Tasks">
-              <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-background text-[0.8rem] text-muted-foreground">Loading…</div>}>
+              <Suspense fallback={<LoadingStatus label="Loading tasks" fill />}>
                 <KanbanPanel
                   initialTaskId={pendingTaskId}
                   onInitialTaskConsumed={() => setPendingTaskId(null)}
@@ -1859,7 +1863,7 @@ export default function App({ onLogout }: AppProps) {
         )}
         {chatMounted && (isCompactLayout ? (
           <div className={`nerve-col-center flex-1 min-w-0 min-h-0 overflow-hidden bg-background boot-panel${fullAreaView ? ' hidden' : ''}`}>
-            <Suspense fallback={null}>{chatContent}</Suspense>
+            <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
           </div>
         ) : (
           <div style={{ display: fullAreaView ? 'none' : 'contents' }}>
@@ -1872,7 +1876,7 @@ export default function App({ onLogout }: AppProps) {
               onRightWidthChange={fileBrowserCollapsed ? undefined : setDesktopRightPanelWidth}
               leftClassName="nerve-col-center boot-panel overflow-hidden bg-background"
               rightClassName="nerve-col-right boot-panel flex flex-col bg-background"
-              left={<Suspense fallback={null}>{chatContent}</Suspense>}
+              left={<Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>}
               right={renderRightPanels(handleSessionChange)}
             />
           </div>

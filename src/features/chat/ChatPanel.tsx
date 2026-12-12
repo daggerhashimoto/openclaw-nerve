@@ -1,3 +1,4 @@
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle, type ReactNode } from 'react';
 import type { ProcessingStage, ActivityLogEntry, ChatStreamState } from '@/contexts/ChatContext';
 import { ToolCallBlock } from './ToolCallBlock';
@@ -611,6 +612,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     }
   }, [isGenerating, runStartedAt, roomKey]);
 
+  const loadingRoom = !historyLoaded && messages.length === 0 && !isGenerating && olderHistory.state !== 'error';
   const activeRunStart = isGenerating
     ? (runStartedAt ?? (fallbackStart !== null && fallbackStart.roomKey === roomKey ? fallbackStart.at : null))
     : null;
@@ -834,6 +836,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           onScroll={handleScroll}
           role="log"
           aria-label="Chat messages"
+          aria-busy={loadingRoom}
           className="nerve-room flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6"
           // The panel holds the row in view still itself (see scrollAnchor); the browser must not move it as well
           style={{ overflowAnchor: 'none' }}
@@ -895,6 +898,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           )}
         </div>
         </div>
+
+        {loadingRoom && (
+          <div className="pointer-events-none absolute inset-0">
+            <LoadingStatus label="Loading messages" fill />
+          </div>
+        )}
 
         {/* Scroll-to-bottom button anchored inside the message viewport above QuestionDock and InputBar */}
         {!autoScroll && (

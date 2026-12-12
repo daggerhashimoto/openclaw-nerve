@@ -43,6 +43,8 @@ What you may need from the user, and only when the request does not already say 
 
 You may do these without asking: inspect the machine, install Node.js, npm, git and build tools, run the installer and setup as shown here, let setup change the **local** gateway (device pairing and scopes, then a gateway restart), start and restart Nerve and the local gateway, and run the checks.
 
+The localhost-only install is never an approval point, even when the user asked you to ask before exposure or allowlist changes. Setup adding `http://localhost:3080` and `http://127.0.0.1:3080` to the local gateway's allowed origins exposes nothing. Such a request covers the steps that reach beyond this machine: the Tailscale, LAN or proxy origin, and the exposure itself.
+
 ## 1. Inspect
 
 Run this and keep the output:
@@ -358,7 +360,7 @@ When the user says it is done, run [step 8](#8-validate). Details and limits of 
 
 ## Tailscale
 
-Install Nerve localhost-only first (steps 1 to 8). Then check Tailscale:
+Install Nerve localhost-only first (steps 1 to 8), without asking: that part exposes nothing. Then check Tailscale:
 
 ```bash
 command -v tailscale && tailscale status --json 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const s=JSON.parse(d);console.log(s.BackendState, s.Self && s.Self.DNSName)})'

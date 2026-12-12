@@ -122,7 +122,7 @@ The agent stops once Nerve is installed and gives you three steps to run on the 
 
 ```text
 Install Nerve and make it reachable over Tailscale.
-Ask before making any exposure or gateway allowlist changes.
+Install it localhost-only first. Ask before exposing it or adding its Tailscale origin to the gateway allowlist.
 Use the repo's Tailscale guidance instead of inventing a new flow.
 
 Fetch and follow instructions from:

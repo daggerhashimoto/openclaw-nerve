@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 const hoisted = vi.hoisted(() => ({
   gatewayNames: {} as Record<string, string>,
+  roster: null as Promise<void> | null,
   workspaceName: 'Workspace Ops',
   workspaceStatus: 200,
   sessions: [{ key: 'agent:ops:main' }] as Array<{ key: string }>,
@@ -13,6 +14,7 @@ const rpcMock = vi.hoisted(() => vi.fn(async (method: string) => {
     return { sessions: [...hoisted.sessions] };
   }
   if (method === 'agents.list') {
+    if (hoisted.roster) await hoisted.roster;
     return {
       agents: Object.entries(hoisted.gatewayNames).map(([id, name]) => ({ id, identity: { name } })),
     };
@@ -62,6 +64,7 @@ function json(body: unknown, status = 200): Response {
 describe('SessionContext identity source', () => {
   beforeEach(() => {
     hoisted.gatewayNames = {};
+    hoisted.roster = null;
     hoisted.workspaceName = 'Workspace Ops';
     hoisted.workspaceStatus = 200;
     hoisted.sessions = [{ key: 'agent:ops:main' }];
@@ -82,12 +85,86 @@ describe('SessionContext identity source', () => {
     }) as typeof globalThis.fetch;
   });
 
+  const identityReads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url]) =>
+    String(url).startsWith('/api/workspace/identity'));
+
+  it('waits for gateway names before asking for only the missing files', async () => {
+    let answer!: () => void;
+    hoisted.roster = new Promise<void>(resolve => { answer = resolve; });
+    hoisted.sessions.push({ key: 'agent:other:main' });
+    hoisted.gatewayNames = { ops: 'Gateway Ops' };
+    render(<SessionProvider><Labels /></SessionProvider>);
+    await screen.findByText('ops');
+    expect(identityReads()).toHaveLength(0);
+    await act(async () => answer());
+    await screen.findByText('Gateway Ops (ops)');
+    expect(identityReads().map(([url]) => url)).toEqual(['/api/workspace/identity?agentId=other']);
+  });
+
+  it('falls back if the roster stalls and lets a late gateway name win', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer!: () => void;
+      hoisted.roster = new Promise<void>(resolve => { answer = resolve; });
+      hoisted.gatewayNames = { ops: 'Gateway Ops' };
+      render(<SessionProvider><Labels /></SessionProvider>);
+      await act(() => vi.advanceTimersByTimeAsync(2500));
+      expect(screen.getByText('Workspace Ops (ops)')).toBeInTheDocument();
+      await act(async () => answer());
+      expect(screen.getByText('Gateway Ops (ops)')).toBeInTheDocument();
+      expect(identityReads()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a pending file read when only the child list changes', async () => {
+    const baseFetch = globalThis.fetch;
+    let answer!: (res: Response) => void;
+    const file = new Promise<Response>(resolve => { answer = resolve; });
+    globalThis.fetch = vi.fn((url, init) => String(url).startsWith('/api/workspace/identity')
+      ? file : baseFetch(url, init));
+    render(<SessionProvider><Labels /><Refresh /></SessionProvider>);
+    await waitFor(() => expect(identityReads()).toHaveLength(1));
+    hoisted.sessions.push({ key: 'agent:ops:subagent:child' });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Refresh' })));
+    expect(identityReads()).toHaveLength(1);
+    expect(identityReads()[0][1]?.signal?.aborted).toBe(false);
+    await act(async () => answer(json({ content: '- **Name:** Kept' })));
+    expect(screen.getByText('Kept (ops)')).toBeInTheDocument();
+  });
+
+  it('shares a workspace cooldown across agents and retries on a later identity poll', async () => {
+    vi.useFakeTimers();
+    try {
+      const baseFetch = globalThis.fetch;
+      let limited = true;
+      globalThis.fetch = vi.fn((url, init) => limited && String(url).startsWith('/api/workspace/identity')
+        ? Promise.resolve(new Response(null, { status: 429, headers: { 'Retry-After': '90' } }))
+        : baseFetch(url, init));
+      render(<SessionProvider><Labels /><Refresh /></SessionProvider>);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(identityReads()).toHaveLength(1);
+      limited = false;
+      hoisted.sessions.push({ key: 'agent:other:main' });
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Refresh' })));
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(identityReads()).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(identityReads()).toHaveLength(3);
+      expect(screen.getByText('Workspace Ops (ops)')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('prefers the gateway agents.list identity over a workspace file', async () => {
     hoisted.gatewayNames = { ops: 'Gateway Ops' };
 
     render(<SessionProvider><Labels /></SessionProvider>);
 
     await waitFor(() => expect(screen.getByText('Gateway Ops (ops)')).toBeInTheDocument());
+    expect(identityReads()).toHaveLength(0);
   });
 
   it('clears a stale workspace name when the identity file becomes a 404', async () => {

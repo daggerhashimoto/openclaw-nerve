@@ -1751,26 +1751,32 @@ describe('SessionContext', () => {
       );
     }
 
-    function holdInitialLists() {
+    function holdInitialLists(withHistory = false) {
       const methods = new Set(['sessions.list']);
+      if (withHistory) methods.add('chat.history');
       mockUseGateway.mockImplementation(() => ({ connectionState: connectionStateValue, rpc: rpcMock, subscribe: subscribeMock, methods }));
       const pending = new Map<number, (keys: string[]) => void>();
+      let failPreview!: () => void;
       rpcMock.mockImplementation(async (method: string, params: { limit?: number; spawnedBy?: string }) => {
         if (method !== 'sessions.list') return {};
         if (params.spawnedBy) return { sessions: [] };
-        return new Promise(resolve => {
+        return new Promise((resolve, reject) => {
+          if (params.limit === 16) failPreview = () => reject(new Error('preview failed'));
           pending.set(params.limit!, keys => resolve({ sessions: keys.map(key => ({ key })) }));
         });
       });
       const seen: string[] = [];
       function Ready() {
-        return <span>{useSessionContext().sessionsReady ? 'ready' : 'pending'}</span>;
+        const { sessionsReady, finishOpeningHistory } = useSessionContext();
+        return <button type="button" onClick={finishOpeningHistory}>{sessionsReady ? 'ready' : 'pending'}</button>;
       }
       const view = <SessionProvider><OpenedSessions seen={seen} /><Ready /></SessionProvider>;
       const { rerender } = render(view);
-      expect([...pending.keys()]).toEqual([16, 1000]);
+      expect([...pending.keys()]).toEqual(withHistory ? [16] : [16, 1000]);
       return {
         seen,
+        pending,
+        fail: () => act(async () => failPreview()),
         answer: (limit: number, keys: string[]) => act(async () => { pending.get(limit)!(keys); }),
         disconnect: () => {
           connectionStateValue = 'disconnected';
@@ -1778,6 +1784,85 @@ describe('SessionContext', () => {
         },
       };
     }
+
+    it('lets opening history finish before the full list and still respects a later choice', async () => {
+      vi.useFakeTimers();
+      const { answer, pending, seen } = holdInitialLists(true);
+      await answer(16, ['agent:main:main', 'agent:designer:main']);
+      expect(seen).toEqual(['', 'agent:main:main']);
+      expect(pending.has(1000)).toBe(false);
+      act(() => screen.getByTestId('open-designer').click());
+      await act(async () => screen.getByText('pending').click());
+      expect(pending.has(1000)).toBe(true);
+      await answer(1000, ['agent:main:main', 'agent:designer:main']);
+      expect(screen.getByText('ready')).toBeInTheDocument();
+      expect(seen).toEqual(['', 'agent:main:main', 'agent:designer:main']);
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(rpcMock.mock.calls.filter(([name, params]) => name === 'sessions.list' && params.limit === 1000)).toHaveLength(1);
+    });
+
+    it.each(['success', 'failure'])('releases the sidebar on history %s before the deadline', async outcome => {
+      const { ChatProvider } = await import('./ChatContext');
+      vi.useFakeTimers();
+      const methods = new Set(['sessions.list', 'chat.history']);
+      mockUseGateway.mockReturnValue({ connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, methods });
+      let settleHistory!: () => void;
+      const history = new Promise((resolve, reject) => {
+        settleHistory = () => {
+          if (outcome === 'success') resolve({ messages: [] });
+          else reject(new Error('History unavailable'));
+        };
+      });
+      const reads: number[] = [];
+      rpcMock.mockImplementation(async (method: string, params?: { limit?: number; spawnedBy?: string }) => {
+        if (method === 'chat.history') return history;
+        if (method !== 'sessions.list' || params?.spawnedBy) return {};
+        reads.push(params!.limit!);
+        return { sessions: [{ key: 'agent:main:main' }], hasMore: params?.limit === 16 };
+      });
+      render(<SessionProvider><ChatProvider><SessionLabels /></ChatProvider></SessionProvider>);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(rpcMock).toHaveBeenCalledWith('chat.history', expect.objectContaining({ sessionKey: 'agent:main:main' }));
+      expect(reads).toEqual([16]);
+      await act(async () => settleHistory());
+      expect(reads).toEqual([16, 1000]);
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(reads).toEqual([16, 1000]);
+    });
+
+    it.each(['slow preview', 'slow history'])('uses one bounded wait for %s', async mode => {
+      vi.useFakeTimers();
+      const { answer, pending } = holdInitialLists(true);
+      await act(() => vi.advanceTimersByTimeAsync(450));
+      if (mode === 'slow history') await answer(16, ['agent:main:main']);
+      expect(pending.has(1000)).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(50));
+      expect(pending.has(1000)).toBe(true);
+      await answer(1000, ['agent:main:main']);
+      expect(screen.getByText('ready')).toBeInTheDocument();
+    });
+
+    it.each(['missing', 'failed'])('does not wait for history when the saved room is %s in the preview', async mode => {
+      vi.useFakeTimers();
+      sessionStorage.setItem('nerve:openSession', 'agent:older:main');
+      const { answer, fail, pending, seen } = holdInitialLists(true);
+      if (mode === 'failed') await fail();
+      else await answer(16, ['agent:main:main']);
+      expect(pending.has(1000)).toBe(true);
+      expect(seen).toEqual(['']);
+      await answer(1000, ['agent:main:main', 'agent:older:main']);
+      expect(seen).toEqual(['', 'agent:older:main']);
+    });
+
+    it('does not dispatch the held list to a disconnected gateway', async () => {
+      vi.useFakeTimers();
+      const { answer, disconnect, pending, seen } = holdInitialLists(true);
+      disconnect();
+      await answer(16, ['agent:main:main']);
+      await act(() => vi.advanceTimersByTimeAsync(501));
+      expect(pending.has(1000)).toBe(false);
+      expect(seen).toEqual(['']);
+    });
 
     it('opens the confirmed main room early without declaring the session list ready', async () => {
       const { answer, seen } = holdInitialLists();

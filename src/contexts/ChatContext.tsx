@@ -161,7 +161,7 @@ const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { connectionState, rpc, subscribe } = useGateway();
-  const { currentSession, sessions } = useSessionContext();
+  const { currentSession, sessions, finishOpeningHistory } = useSessionContext();
   const { soundEnabled, speak } = useSettings();
 
   // ─── Shared state ─────────────────────────────────────────────────────────
@@ -690,8 +690,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (connectionState !== 'connected' || !currentSession) return;
-    historyLoadRef.current = loadHistory(currentSession, { startup: historyLoadRef.current === null });
-  }, [connectionState, currentSession, loadHistory]);
+    const startup = historyLoadRef.current === null;
+    historyLoadRef.current = loadHistory(currentSession, { startup });
+    if (startup && finishOpeningHistory) {
+      void historyLoadRef.current.then(finishOpeningHistory, finishOpeningHistory);
+    }
+  }, [connectionState, currentSession, finishOpeningHistory, loadHistory]);
 
   // Rooms kept for quick reopening come from this connection's gateway. A reconnect
   // finds the same one; a new connection (another gateway or sign-in) may not.

@@ -13,6 +13,7 @@
  */
 
 import { Hono, type Context } from 'hono';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { rateLimitGeneral, rateLimitPolling } from '../middleware/rate-limit.js';
 import {
@@ -28,6 +29,7 @@ import {
 import { InvalidKanbanAssigneeError, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { pollDelayMs } from '../lib/gateway-poll.js';
 import { gatewayLacks, gatewayUnsupportedAction } from '../lib/gateway-support.js';
 import { withMutex } from '../lib/mutex.js';
 import { parseKanbanMarkers, stripKanbanMarkers } from '../lib/parseMarkers.js';
@@ -159,6 +161,28 @@ class KanbanExecutionPreflightError extends Error {
     super(message);
     this.name = 'KanbanExecutionPreflightError';
   }
+}
+
+/** Prefer the named assignee. Only legacy gateways without a roster use the historical main root. */
+async function launchRoot(assignee?: TaskActor): Promise<string> {
+  const assigned = resolveKanbanAssigneeRootSessionKey(assignee);
+  if (assigned) return assigned;
+  if (await gatewayLacks('agents.list')) return DEFAULT_KANBAN_ROOT_SESSION_KEY;
+  const select = 'Could not determine the default agent. Choose an assignee before running this task.';
+  const roster = await gatewayRpcCall('agents.list', {}).catch(() => {
+    throw new KanbanExecutionPreflightError(select);
+  }) as { defaultId?: unknown; agents?: Array<{ id?: unknown }> } | null;
+  const id = roster?.defaultId;
+  if (typeof id === 'string' && /^[^:\s]+$/.test(id)) return `agent:${id}:main`;
+  if (id !== undefined || Array.isArray(roster?.agents)) {
+    throw new KanbanExecutionPreflightError(select);
+  }
+  return DEFAULT_KANBAN_ROOT_SESSION_KEY;
+}
+
+function storedRoot(task: KanbanTask): string | null {
+  return task.run?.parentSessionKey ?? resolveKanbanAssigneeRootSessionKey(task.assignee)
+    ?? (task.run?.sessionKey.startsWith('kanban-root:') ? DEFAULT_KANBAN_ROOT_SESSION_KEY : null);
 }
 
 function resolveKanbanLaunchOptions(options: {
@@ -428,7 +452,16 @@ async function readPrimaryChildMessages(childSessionKey: string): Promise<Array<
     sessionKey: childSessionKey,
     limit: 3,
   });
-  return (parseGatewayResponse(histRaw).messages ?? []) as Array<Record<string, unknown>>;
+  return checkedHistory(parseGatewayResponse(histRaw));
+}
+
+function checkedHistory(response: { messages?: unknown; error?: unknown; ok?: unknown }): Array<Record<string, unknown>> {
+  const messages = response.messages;
+  if (response.error || response.ok === false || !Array.isArray(messages)
+    || !messages.every(m => m && typeof m === 'object' && typeof m.role === 'string')) {
+    throw new Error('Missing or malformed task history');
+  }
+  return messages;
 }
 
 /** Last messages of a child session on the assigned-root path, read with `sessions.get`. */
@@ -438,7 +471,98 @@ async function readFallbackChildMessages(childSessionKey: string): Promise<Array
     limit: 3,
     includeTools: true,
   }) as { messages?: Array<Record<string, unknown>> };
-  return Array.isArray(histResponse.messages) ? histResponse.messages : [];
+  return checkedHistory(histResponse);
+}
+
+interface RunEnd {
+  sessionKey: string;
+  childSessionKey?: string;
+  parentSessionKey?: string;
+  messages?: Array<Record<string, unknown>>;
+  error?: string;
+}
+
+async function readResult(end: RunEnd): Promise<string> {
+  if (!end.childSessionKey) throw new Error('Missing child session');
+  const read = end.parentSessionKey ? readFallbackChildMessages : readPrimaryChildMessages;
+  return getLastAssistantText(end.messages ?? await read(end.childSessionKey));
+}
+
+/** Called only after a terminal response. The store rechecks the run and commits its markers too. */
+async function saveRunEnd(
+  store: ReturnType<typeof getKanbanStore>, task: KanbanTask, end: RunEnd,
+  text?: string, retryVersion?: number,
+): Promise<KanbanTask> {
+  const { sessionKey, parentSessionKey, childSessionKey, error } = end;
+  const markers = text && !error ? parseKanbanMarkers(text) : [];
+  const result = markers.length ? stripKanbanMarkers(text!) : text;
+  const proposals: CreateProposalInput[] = [];
+  for (const marker of markers) {
+    const payload = validateMarkerPayload(marker.type, marker.payload);
+    if (payload) proposals.push({
+      type: marker.type, payload,
+      sourceSessionKey: parentSessionKey ? childSessionKey : sessionKey,
+      proposedBy: parentSessionKey ? task.assignee ?? 'operator' : `agent:${sessionKey}`,
+    });
+  }
+  const saved = await store.completeRun(task.id, sessionKey, result, error, {
+    retryVersion, parentSessionKey, childSessionKey, proposals, onApplied: stopAgentIfRunEnded,
+  });
+  if (parentSessionKey && childSessionKey) {
+    await reportKanbanChildCompletionToParent({
+      task: saved, parentSessionKey, childSessionKey, outcome: error ? 'failed' : 'completed', result, error,
+    }).catch(err => console.warn('[kanban] Failed to report child completion:', err));
+  }
+  return saved;
+}
+
+/** Retry a terminal read independently of the run's age. A write retry retains the exact reply
+ * already fetched. Missing/replaced runs stop here and in the store's atomic identity check. */
+async function finishPolledRun(
+  store: ReturnType<typeof getKanbanStore>, taskId: string, end: RunEnd, intervalMs: number,
+) {
+  let reads = 0;
+  let failures = 0;
+  let writes = 0;
+  let text: string | undefined;
+  const retry = (error?: unknown) => {
+    const delay = Math.min(intervalMs * 2 ** Math.min(failures++, 4), 60_000);
+    trackTimeout(attempt, pollDelayMs(delay, error));
+  };
+  const attempt = async () => {
+    try {
+      const task = await store.getTask(taskId);
+      if (task.status !== 'in-progress' || task.run?.status !== 'running' || task.run.sessionKey !== end.sessionKey) return;
+      if (end.childSessionKey && task.run.childSessionKey && task.run.childSessionKey !== end.childSessionKey) return;
+      if (!end.error && text === undefined && reads < 3) {
+        try {
+          text = await readResult(end);
+        } catch (err) {
+          console.warn(`[kanban] Could not fetch result for ${taskId}`, err);
+          if (++reads < 3) {
+            retry(err);
+            return;
+          }
+        }
+      }
+      if (!end.error && (text === undefined || writes >= 3)) {
+        // A smaller recovery marker may fit when the whole result did not. If the disk is
+        // completely unavailable, retain the reply and retry at a capped interval.
+        writes = 0;
+        await store.completeRun(taskId, end.sessionKey, undefined, 'Result unavailable', {
+          childSessionKey: end.childSessionKey, parentSessionKey: end.parentSessionKey, resultUnavailable: true,
+        });
+        return;
+      }
+      writes++;
+      await saveRunEnd(store, task, end, text);
+    } catch (err) {
+      if (err instanceof TaskNotFoundError || err instanceof InvalidTransitionError) return;
+      console.warn(`[kanban] Could not persist completion for ${taskId}, retrying`, err);
+      retry();
+    }
+  };
+  await attempt();
 }
 
 /**
@@ -460,12 +584,12 @@ function pollSessionCompletion(
     attempts++;
     if (attempts > maxAttempts) {
       console.warn(`[kanban] Polling timed out for task ${taskId} (runKey: ${identity.correlationKey})`);
-      await store.completeRun(taskId, identity.correlationKey, undefined, 'Run timed out (polling limit reached)').catch(() => {});
+      await finishPolledRun(store, taskId, { sessionKey: identity.correlationKey, error: 'Run timed out (polling limit reached)' }, intervalMs);
       return;
     }
 
     try {
-      const task = await store.getTask(taskId).catch(() => null);
+      const task = await store.getTask(taskId);
       if (
         !task
         || task.status !== 'in-progress'
@@ -484,7 +608,6 @@ function pollSessionCompletion(
       let match = findGatewayRunMatch(all, identity);
       // The history that showed the run was over, for the completion below to use
       let finalMessages: Array<Record<string, unknown>> | undefined;
-      let childRead = true;
       if (!match && resumed && identity.childSessionKey) {
         // The list holds every run still going and the ones that ended in the last two hours, so a
         // run that finished while Nerve was down has left it and is not running. Only a history that
@@ -497,12 +620,13 @@ function pollSessionCompletion(
             finalMessages = messages;
           }
         } catch (err) {
-          childRead = false;
           console.warn(`[kanban] Could not fetch history for ${identity.correlationKey}:`, err);
+          trackTimeout(poll, pollDelayMs(intervalMs, err));
+          return;
         }
       }
       // A resumed run's age counts once the child has been read
-      if (childRead) attempts = countRunAge(attempts);
+      attempts = countRunAge(attempts);
       if (!match) {
         trackTimeout(poll, intervalMs);
         return;
@@ -517,63 +641,19 @@ function pollSessionCompletion(
             ? match.sessionId
             : identity.childSessionKey;
 
-      if (status === 'done') {
-        let resultText = 'Completed (no result text)';
-        if (!childSessionKey) {
-          console.warn(`[kanban] Run ${identity.correlationKey} completed without a child session key`);
-        } else {
-          try {
-            const messages = finalMessages ?? await readPrimaryChildMessages(childSessionKey);
-            resultText = getLastAssistantText(messages, resultText);
-          } catch (err) {
-            console.warn(`[kanban] Could not fetch history for ${identity.correlationKey}:`, err);
-          }
-        }
-
-        const markers = parseKanbanMarkers(resultText);
-        const cleanResult = markers.length > 0 ? stripKanbanMarkers(resultText) : resultText;
-
-        const completedTask = await store.completeRun(taskId, identity.correlationKey, cleanResult).catch((err) => {
-          console.error(`[kanban] Failed to complete run for task ${taskId}:`, err);
-          return null;
-        });
-        if (!completedTask) return;
-
-        console.log(`[kanban] Run completed for task ${taskId} (runKey: ${identity.correlationKey})`);
-
-        for (const marker of markers) {
-          const safePayload = validateMarkerPayload(marker.type, marker.payload);
-          if (!safePayload) continue;
-          try {
-            await createProposalAndStopAgent(store, {
-              type: marker.type,
-              payload: safePayload,
-              sourceSessionKey: identity.correlationKey,
-              proposedBy: `agent:${identity.correlationKey}`,
-            });
-          } catch (err) {
-            console.warn(`[kanban] Failed to create proposal from marker:`, err);
-          }
-        }
-        return;
-      }
-
-      const errorMsg = unfinishedRunError(match, 'Agent session failed');
-      if (errorMsg) {
-        const failedTask = await store.completeRun(taskId, identity.correlationKey, undefined, errorMsg).catch((err) => {
-          console.error(`[kanban] Failed to complete run for task ${taskId}:`, err);
-          return null;
-        });
-        // A store that could not save the end keeps the run going: poll again, and the task check
-        // above ends this poller once the completion has landed
-        if (!failedTask) trackTimeout(poll, intervalMs);
+      const error = unfinishedRunError(match, 'Agent session failed');
+      if (status === 'done' || error) {
+        await finishPolledRun(store, taskId, {
+          sessionKey: identity.correlationKey, childSessionKey, messages: finalMessages, error: error ?? undefined,
+        }, intervalMs);
         return;
       }
 
       trackTimeout(poll, intervalMs);
     } catch (err) {
+      if (err instanceof TaskNotFoundError) return;
       console.error(`[kanban] Poll error for task ${taskId}:`, err);
-      trackTimeout(poll, intervalMs);
+      trackTimeout(poll, pollDelayMs(intervalMs, err));
     }
   };
 
@@ -595,12 +675,12 @@ function pollFallbackSessionCompletion(
     attempts++;
     if (attempts > maxAttempts) {
       console.warn(`[kanban] Polling timed out for task ${taskId} (runKey: ${identity.correlationKey})`);
-      await store.completeRun(taskId, identity.correlationKey, undefined, 'Run timed out (polling limit reached)').catch(() => {});
+      await finishPolledRun(store, taskId, { sessionKey: identity.correlationKey, error: 'Run timed out (polling limit reached)' }, intervalMs);
       return;
     }
 
     try {
-      const task = await store.getTask(taskId).catch(() => null);
+      const task = await store.getTask(taskId);
       if (
         !task
         || task.status !== 'in-progress'
@@ -646,7 +726,6 @@ function pollFallbackSessionCompletion(
       let session = sessions.find((candidate) => getSessionKey(candidate) === activeSessionKey);
       // The history that showed the run was over, for the completion below to use
       let finalMessages: Array<Record<string, unknown>> | undefined;
-      let childRead = true;
       if (!session && resumed) {
         // The list is a window of recent sessions: a run that finished before it has left it, and
         // the pages above did not have the child. Only a history that ends with the run's final
@@ -659,102 +738,38 @@ function pollFallbackSessionCompletion(
             finalMessages = messages;
           }
         } catch (err) {
-          childRead = false;
           console.warn(`[kanban] Could not fetch history for ${activeSessionKey}:`, err);
+          trackTimeout(poll, pollDelayMs(intervalMs, err));
+          return;
         }
       }
       // A resumed run's age counts once the child has been read
-      if (childRead) attempts = countRunAge(attempts);
+      attempts = countRunAge(attempts);
       if (!session) {
         trackTimeout(poll, intervalMs);
         return;
       }
 
       const status = session.status;
-      const errorMsg = unfinishedRunError(session, 'Session failed');
-      if (errorMsg) {
-        const failedTask = await store.completeRun(taskId, identity.correlationKey, undefined, errorMsg).catch(() => null);
-        // A store that could not save the end keeps the run going: poll again, and the task check
-        // above ends this poller once the completion has landed
-        if (!failedTask) {
-          trackTimeout(poll, intervalMs);
-          return;
-        }
-        // A Stop sends the parent no report: the operator already knows, and it would wake the agent for nothing
-        if (runStatusWord(session) !== 'killed') {
-          try {
-            await reportKanbanChildCompletionToParent({
-              task: failedTask,
-              parentSessionKey: identity.parentSessionKey,
-              childSessionKey: activeSessionKey,
-              outcome: 'failed',
-              error: errorMsg,
-            });
-          } catch (err) {
-            console.warn(`[kanban] Failed to report child failure back to ${identity.parentSessionKey}:`, err);
-          }
-        }
-        return;
-      }
-
-      const agentState = session.agentState;
-      const busy = session.busy;
-      const processing = session.processing;
-      const isDone = status === 'done' || (agentState === 'idle' && !busy && !processing);
-
-      if (isDone) {
-        let resultText = 'Completed (no result text)';
-        try {
-          const messages = finalMessages ?? await readFallbackChildMessages(activeSessionKey);
-          resultText = getLastAssistantText(messages, resultText);
-        } catch (err) {
-          console.warn(`[kanban] Could not fetch history for ${activeSessionKey}:`, err);
-        }
-
-        const markers = parseKanbanMarkers(resultText);
-        const cleanResult = markers.length > 0 ? stripKanbanMarkers(resultText) : resultText;
-
-        const completedTask = await store.completeRun(taskId, identity.correlationKey, cleanResult).catch((err) => {
-          console.error(`[kanban] Failed to complete run for task ${taskId}:`, err);
-          return null;
-        });
-        if (!completedTask) return;
-
-        console.log(`[kanban] Run completed for task ${taskId} (runKey: ${identity.correlationKey}, child: ${activeSessionKey})`);
-
-        for (const marker of markers) {
-          const safePayload = validateMarkerPayload(marker.type, marker.payload);
-          if (!safePayload) continue;
-          try {
-            await createProposalAndStopAgent(store, {
-              type: marker.type,
-              payload: safePayload,
-              sourceSessionKey: activeSessionKey,
-              proposedBy: task.assignee ?? 'operator',
-            });
-          } catch (err) {
-            console.warn(`[kanban] Failed to create proposal from marker:`, err);
-          }
-        }
-
-        try {
-          await reportKanbanChildCompletionToParent({
-            task: completedTask,
-            parentSessionKey: identity.parentSessionKey,
-            childSessionKey: activeSessionKey,
-            outcome: 'completed',
-            result: cleanResult,
-          });
-        } catch (err) {
-          console.warn(`[kanban] Failed to report child completion back to ${identity.parentSessionKey}:`, err);
-        }
+      const error = unfinishedRunError(session, 'Session failed');
+      const done = status === 'done' || (session.agentState === 'idle' && !session.busy && !session.processing);
+      if (error || done) {
+        await finishPolledRun(store, taskId, {
+          sessionKey: identity.correlationKey,
+          childSessionKey: activeSessionKey,
+          // Stop is already known to the operator. Do not wake the parent agent.
+          parentSessionKey: runStatusWord(session) === 'killed' ? undefined : identity.parentSessionKey,
+          messages: finalMessages,
+          error: error ?? undefined,
+        }, intervalMs);
         return;
       }
 
       trackTimeout(poll, intervalMs);
     } catch (err) {
+      if (err instanceof TaskNotFoundError) return;
       console.error(`[kanban] Poll error for task ${taskId}:`, err);
-      trackTimeout(poll, intervalMs);
+      trackTimeout(poll, pollDelayMs(intervalMs, err));
     }
   };
 
@@ -782,7 +797,12 @@ const resumedRunKeys = new Set<string>();
 export async function resumeKanbanRuns(): Promise<number> {
   try {
     const store = getKanbanStore();
-    const { items } = await store.listTasks({ status: ['in-progress'], limit: 200 });
+    const items: KanbanTask[] = [];
+    for (;;) {
+      const page = await store.listTasks({ status: ['in-progress'], limit: 200, offset: items.length });
+      items.push(...page.items);
+      if (!page.hasMore || !page.items.length) break;
+    }
 
     let resumed = 0;
     for (const task of items) {
@@ -794,8 +814,7 @@ export async function resumeKanbanRuns(): Promise<number> {
       const childSessionKey = run.childSessionKey ?? run.sessionId;
       // A `kanban-root:` run is a child of an agent root: the assignee's, or the main agent's for an
       // unassigned task. Any other run was launched with sessions_spawn before unassigned tasks moved to the main root.
-      const parentSessionKey = resolveKanbanAssigneeRootSessionKey(task.assignee)
-        ?? (run.sessionKey.startsWith('kanban-root:') ? DEFAULT_KANBAN_ROOT_SESSION_KEY : null);
+      const parentSessionKey = storedRoot(task);
       if (parentSessionKey) {
         pollFallbackSessionCompletion(store, task.id, {
           correlationKey: run.sessionKey,
@@ -909,6 +928,7 @@ const reorderSchema = z.object({
   version: z.number().int().min(1),
   targetStatus: taskStatusSchema,
   targetIndex: z.number().int().min(0),
+  anchor: z.object({ id: z.string().min(1), side: z.enum(['before', 'after']) }).optional(),
 });
 
 const columnSchema = z.object({
@@ -984,6 +1004,7 @@ function validateMarkerPayload(
 // ── Workflow schemas ─────────────────────────────────────────────────
 
 const executeSchema = z.object({
+  version: z.number().int().positive().optional(),
   model: z.string().max(200).optional(),
   thinking: thinkingSchema.optional(),
 });
@@ -1013,6 +1034,21 @@ function parseArray(value: string | string[] | undefined): string[] {
 
 // ── Routes ───────────────────────────────────────────────────────────
 
+/** One board revision spans both collections. A validator only covers one view, query and offset. */
+function boardValidator(c: Context, url: URL) {
+  const key = createHash('sha256').update(url.pathname + url.search).digest('hex');
+  const prefix = `"${key}.`;
+  const tag = c.req.header('If-None-Match');
+  return {
+    knownRevision: tag?.startsWith(prefix) && tag.endsWith('"') ? tag.slice(prefix.length, -1) : undefined,
+    stamp(revision: string) {
+      c.header('Cache-Control', 'private, no-store');
+      c.header('ETag', `${prefix}${revision}"`);
+      c.header('X-Kanban-Revision', revision);
+    },
+  };
+}
+
 // GET /api/kanban/tasks
 app.get('/api/kanban/tasks', rateLimitPolling, async (c) => {
   const store = getKanbanStore();
@@ -1029,12 +1065,26 @@ app.get('/api/kanban/tasks', rateLimitPolling, async (c) => {
   ) as TaskPriority[];
 
   const assignee = url.searchParams.get('assignee') || undefined;
-  const label = url.searchParams.get('label') || undefined;
+  const labels = url.searchParams.getAll('label').filter(Boolean);
   const q = url.searchParams.get('q') || undefined;
   const limit = url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined;
   const offset = url.searchParams.get('offset') ? Number(url.searchParams.get('offset')) : undefined;
 
-  const result = await store.listTasks({ status, priority, assignee, label, q, limit, offset });
+  const validator = boardValidator(c, url);
+  const { revision, result, config } = await store.readTaskPage(
+    { status, priority, assignee, labels, q, limit, offset }, validator.knownRevision,
+  );
+  validator.stamp(revision);
+  if (!result) return c.body(null, 304);
+  if (url.searchParams.get('view') === 'board') {
+    // The drawer fetches the complete task by id before allowing editing. Never put a shortened
+    // description in the editable field. Desk's evidence and timeline still request full results.
+    const items = result.items.map(task => ({
+      ...task, summary: true, descriptionPreview: task.description?.slice(0, 180),
+      description: undefined, result: undefined, feedback: [],
+    }));
+    return c.json({ ...result, items, config: result.offset === 0 ? config : undefined });
+  }
   return c.json(result);
 });
 
@@ -1221,6 +1271,7 @@ app.post('/api/kanban/tasks/:id/reorder', rateLimitGeneral, async (c) => {
       parsed.data.targetStatus,
       parsed.data.targetIndex,
       'operator',
+      parsed.data.anchor,
     );
     stopAgentIfRunEnded(before, task);
     return c.json(task);
@@ -1293,7 +1344,10 @@ app.get('/api/kanban/proposals', rateLimitPolling, async (c) => {
     }
   }
 
-  const proposals = await store.listProposals(statusParam ?? undefined);
+  const validator = boardValidator(c, url);
+  const { revision, proposals } = await store.readProposalList(statusParam ?? undefined, validator.knownRevision);
+  validator.stamp(revision);
+  if (!proposals) return c.body(null, 304);
   return c.json({ proposals });
 });
 
@@ -1524,10 +1578,14 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
       if (existing.status === 'in-progress') {
         return { duplicate: true } as const;
       }
+      if (existing.run?.resultUnavailable) {
+        throw new KanbanExecutionPreflightError('The agent finished. Open the task and retry fetching its result.');
+      }
 
-      // An unassigned or operator task runs under the main agent's root, the same way as an assigned one
-      const parentSessionKey = resolveKanbanAssigneeRootSessionKey(existing.assignee)
-        ?? DEFAULT_KANBAN_ROOT_SESSION_KEY;
+      if (parsed.data.version !== undefined && parsed.data.version !== existing.version) {
+        throw new VersionConflictError(existing.version, existing);
+      }
+      const parentSessionKey = await launchRoot(existing.assignee);
       const recentSessionsResponse = await gatewayRpcCall('sessions.list', {
         activeMinutes: PARENT_ROOT_LOOKUP_ACTIVE_MINUTES,
         limit: PARENT_ROOT_LOOKUP_SESSIONS_LIMIT,
@@ -1565,6 +1623,9 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
         id,
         {
           sessionKey,
+          parentSessionKey,
+          // Even legacy API callers must not launch under a root chosen before a concurrent edit.
+          version: existing.version,
           model: persistedModel,
           thinking: persistedThinking,
         },
@@ -1618,14 +1679,10 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : String(err);
         console.error(`[kanban] Failed to launch assignee subagent for task ${id}:`, err);
-        await store.completeRun(
-          id,
-          fallbackLaunch.sessionKey,
-          undefined,
-          `Spawn failed: ${errorMessage}`,
-        ).catch((completeErr) => {
-          console.warn(`[kanban] Failed to mark spawn failure for task ${id}:`, completeErr);
-        });
+        await finishPolledRun(store, id, {
+          sessionKey: fallbackLaunch.sessionKey,
+          error: `Spawn failed: ${errorMessage}`,
+        }, 5_000);
         return;
       }
 
@@ -1671,6 +1728,35 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
     if (err instanceof KanbanExecutionPreflightError) {
       return c.json({ error: 'invalid_execution_target', details: err.message }, 409);
     }
+    if (err instanceof VersionConflictError) {
+      return c.json({ error: 'version_conflict', details: 'This task changed. Review it before running.', latest: err.latest }, 409);
+    }
+    return handleWorkflowError(c, err);
+  }
+});
+
+// A result retry reads the original child only. No session creation or task launch.
+app.post('/api/kanban/tasks/:id/retry-result', rateLimitGeneral, async (c) => {
+  const parsed = z.object({ version: z.number().int().positive(), sessionKey: z.string().min(1) })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'validation_error', details: 'Expected task version and run key.' }, 400);
+  const store = getKanbanStore();
+  try {
+    const task = await store.getTask(c.req.param('id'));
+    const run = task.run;
+    if (task.version !== parsed.data.version || !['todo', 'backlog'].includes(task.status) || !run?.resultUnavailable
+      || run.status !== 'error' || run.sessionKey !== parsed.data.sessionKey) {
+      return c.json({ error: 'version_conflict', details: 'The task or run has changed. Refresh and try again.' }, 409);
+    }
+    const end = {
+      sessionKey: run.sessionKey,
+      childSessionKey: run.childSessionKey ?? run.sessionId,
+      parentSessionKey: storedRoot(task) ?? undefined,
+    };
+    const text = await readResult(end).catch(() => null);
+    if (text === null) return c.json({ error: 'result_unavailable', details: 'Result unavailable. Try again later.' }, 503);
+    return c.json(await saveRunEnd(store, task, end, text, parsed.data.version));
+  } catch (err) {
     return handleWorkflowError(c, err);
   }
 });
@@ -1801,27 +1887,8 @@ app.post('/api/kanban/tasks/:id/complete', rateLimitGeneral, async (c) => {
 
   try {
     const { sessionKey, error } = parsed.data;
-    const resultText = parsed.data.result;
-    const markers = resultText && !error ? parseKanbanMarkers(resultText) : [];
-    const cleanResult = markers.length > 0 ? stripKanbanMarkers(resultText!) : resultText;
-
-    const task = await store.completeRun(id, sessionKey, cleanResult, error);
-
-    for (const marker of markers) {
-      const safePayload = validateMarkerPayload(marker.type, marker.payload);
-      if (!safePayload) continue;
-      try {
-        await createProposalAndStopAgent(store, {
-          type: marker.type,
-          payload: safePayload,
-          sourceSessionKey: sessionKey,
-          proposedBy: `agent:${sessionKey}`,
-        });
-      } catch (err) {
-        console.warn(`[kanban] Failed to create proposal from marker in complete:`, err);
-      }
-    }
-
+    const current = await store.getTask(id);
+    const task = await saveRunEnd(store, current, { sessionKey, error }, parsed.data.result);
     return c.json(task);
   } catch (err) {
     return handleWorkflowError(c, err);

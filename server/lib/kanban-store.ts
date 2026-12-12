@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { canonicalizeKanbanAssignee } from './kanban-assignee.js';
+import { canonicalizeKanbanAssignee, InvalidKanbanAssigneeError } from './kanban-assignee.js';
 import { createMutex } from './mutex.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -94,6 +94,10 @@ export interface TaskFeedback {
 
 export interface TaskRunLink {
   sessionKey: string;
+  /** The actual launch root, independent of later assignee or gateway default changes. */
+  parentSessionKey?: string;
+  /** The worker finished, but its result could not be read. Retry only reads history. */
+  resultUnavailable?: boolean;
   childSessionKey?: string;
   sessionId?: string;
   runId?: string;
@@ -232,6 +236,7 @@ export interface TaskFilters {
   priority?: TaskPriority[];
   assignee?: string;
   label?: string;
+  labels?: string[];
   q?: string;
   limit?: number;
   offset?: number;
@@ -413,6 +418,8 @@ export class KanbanStore {
   private readonly auditPath: string;
   private readonly withLock: ReturnType<typeof createMutex>;
   private readonly legacyCandidatePaths: string[];
+  // Only list reads share this snapshot. Mutations always read a private copy under the lock.
+  private snapshot?: { stamp: string; revision: string; data: StoreData };
 
   constructor(filePath?: string) {
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -453,6 +460,22 @@ export class KanbanStore {
     const tmp = this.filePath + '.tmp';
     await fs.promises.writeFile(tmp, JSON.stringify(data, null, 2));
     await fs.promises.rename(tmp, this.filePath);
+    this.snapshot = undefined;
+  }
+
+  private async fileStamp(): Promise<string> {
+    const stat = await fs.promises.stat(this.filePath, { bigint: true });
+    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+  }
+
+  /** Called under the store lock. Reject a racing external edit rather than caching a torn read. */
+  private async readSnapshot() {
+    const stamp = await this.fileStamp();
+    if (this.snapshot?.stamp === stamp) return this.snapshot;
+    const data = await this.readRaw();
+    if (await this.fileStamp() !== stamp) throw new Error('Board changed during read');
+    this.snapshot = { stamp, data, revision: crypto.randomUUID() };
+    return this.snapshot;
   }
 
   private migrate(data: StoreData): StoreData {
@@ -576,7 +599,8 @@ export class KanbanStore {
       try {
         await fs.promises.access(this.filePath);
         return;
-      } catch {
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
         // canonical store missing, continue
       }
 
@@ -595,9 +619,15 @@ export class KanbanStore {
   // ── Tasks: List ──────────────────────────────────────────────────
 
   async listTasks(filters: TaskFilters = {}): Promise<TaskListResult> {
+    const page = await this.readTaskPage(filters);
+    return page.result!;
+  }
+
+  async readTaskPage(filters: TaskFilters, knownRevision?: string) {
     return this.withStore(async () => {
-      const data = await this.readRaw();
-      let tasks = data.tasks;
+      const { data, revision } = await this.readSnapshot();
+      if (knownRevision === revision) return { revision, result: null };
+      let tasks = data.tasks.slice();
 
       // Apply filters
       if (filters.status?.length) {
@@ -613,6 +643,9 @@ export class KanbanStore {
       }
       if (filters.label) {
         tasks = tasks.filter((t) => t.labels.includes(filters.label!));
+      }
+      for (const label of filters.labels ?? []) {
+        tasks = tasks.filter((task) => task.labels.includes(label));
       }
       if (filters.q) {
         const q = filters.q.toLowerCase();
@@ -641,7 +674,7 @@ export class KanbanStore {
       const offset = Math.max(filters.offset ?? 0, 0);
       const items = tasks.slice(offset, offset + limit);
 
-      return { items, total, limit, offset, hasMore: offset + limit < total };
+      return { revision, config: structuredClone(data.config), result: { items: structuredClone(items), total, limit, offset, hasMore: offset + limit < total } };
     });
   }
 
@@ -823,6 +856,7 @@ export class KanbanStore {
     targetStatus: TaskStatus,
     targetIndex: number,
     actor?: string,
+    anchor?: { id: string; side: 'before' | 'after' },
   ): Promise<KanbanTask> {
     return this.withStore(async () => {
       const data = await this.readRaw();
@@ -845,13 +879,19 @@ export class KanbanStore {
         .filter((t) => t.status === targetStatus && t.id !== id)
         .sort((a, b) => a.columnOrder - b.columnOrder);
 
-      // Clamp index
+      // A filtered list index is relative to visible cards. Locate the neighbouring card
+      // in the full column before assigning the position, keeping hidden cards in order.
+      if (anchor) {
+        const neighbour = columnTasks.findIndex(t => t.id === anchor.id);
+        if (neighbour === -1) throw new VersionConflictError(task.version, task);
+        targetIndex = neighbour + (anchor.side === 'after' ? 1 : 0);
+      }
       const clampedIndex = Math.max(0, Math.min(targetIndex, columnTasks.length));
 
       // Insert at target position and reassign columnOrder sequentially
       columnTasks.splice(clampedIndex, 0, task);
       for (let i = 0; i < columnTasks.length; i++) {
-        const t = data.tasks.find((dt) => dt.id === columnTasks[i].id)!;
+        const t = columnTasks[i];
         t.columnOrder = i;
         if (t.id !== id) {
           t.updatedAt = now;
@@ -936,7 +976,7 @@ export class KanbanStore {
 
   async executeTask(
     id: string,
-    options?: { model?: string; thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'adaptive' | 'max' | 'ultra'; sessionKey?: string },
+    options?: { model?: string; thinking?: KanbanTask['thinking']; sessionKey?: string; parentSessionKey?: string; version?: number },
     actor?: string,
   ): Promise<KanbanTask> {
     return this.withStore(async () => {
@@ -945,6 +985,10 @@ export class KanbanStore {
       if (idx === -1) throw new TaskNotFoundError(id);
 
       const task = data.tasks[idx];
+
+      if (options?.version !== undefined && task.version !== options.version) {
+        throw new VersionConflictError(task.version, task);
+      }
 
       // Idempotency: if already in-progress with an active run, return as-is
       if (task.status === 'in-progress' && task.run?.status === 'running') {
@@ -967,6 +1011,7 @@ export class KanbanStore {
       delete task.completedAt;
       task.run = {
         sessionKey,
+        parentSessionKey: options?.parentSessionKey,
         startedAt: now,
         status: 'running',
       };
@@ -1196,6 +1241,14 @@ export class KanbanStore {
     sessionKey: string,
     result?: string,
     error?: string,
+    options: {
+      childSessionKey?: string;
+      parentSessionKey?: string;
+      resultUnavailable?: boolean;
+      retryVersion?: number;
+      proposals?: CreateProposalInput[];
+      onApplied?: (before: KanbanTask, after: KanbanTask) => void;
+    } = {},
   ): Promise<KanbanTask> {
     return this.withStore(async () => {
       const data = await this.readRaw();
@@ -1204,7 +1257,11 @@ export class KanbanStore {
 
       const task = data.tasks[idx];
 
-      if (!task.run || task.run.status !== 'running') {
+      const recovering = options.retryVersion !== undefined;
+      const eligible = recovering
+        ? task.version === options.retryVersion && ['todo', 'backlog'].includes(task.status) && task.run?.resultUnavailable
+        : task.status === 'in-progress' && task.run?.status === 'running';
+      if (!task.run || !eligible) {
         throw new InvalidTransitionError(
           task.status,
           error ? 'todo' : 'review',
@@ -1212,7 +1269,9 @@ export class KanbanStore {
         );
       }
 
-      if (!matchesRunIdentifier(task.run, sessionKey)) {
+      if (!matchesRunIdentifier(task.run, sessionKey)
+        || ((recovering || options.childSessionKey) && task.run.sessionKey !== sessionKey)
+        || (options.childSessionKey && task.run.childSessionKey && task.run.childSessionKey !== options.childSessionKey)) {
         throw new InvalidTransitionError(
           task.status,
           error ? 'todo' : 'review',
@@ -1221,7 +1280,14 @@ export class KanbanStore {
       }
 
       const now = Date.now();
-      task.run.endedAt = now;
+      task.run.endedAt ??= now;
+      if (options.parentSessionKey) task.run.parentSessionKey = options.parentSessionKey;
+      if (options.childSessionKey) {
+        task.run.childSessionKey = options.childSessionKey;
+        task.run.sessionId = options.childSessionKey;
+      }
+      if (options.resultUnavailable) task.run.resultUnavailable = true;
+      else delete task.run.resultUnavailable;
 
       if (error) {
         // Error path: mark run as error, move back to todo
@@ -1238,6 +1304,7 @@ export class KanbanStore {
       } else {
         // Success path: mark run as done, move to review
         task.run.status = 'done';
+        delete task.run.error;
         task.status = 'review';
         if (result) {
           task.result = result;
@@ -1254,7 +1321,25 @@ export class KanbanStore {
       task.version += 1;
 
       data.tasks[idx] = task;
+      // The result and its proposals commit in a single rename. No marker or agent stop
+      // escapes a failed write, and another completion cannot apply this run twice.
+      const applied: Array<[KanbanTask, KanbanTask]> = [];
+      const created: KanbanProposal[] = [];
+      for (const input of options.proposals ?? []) {
+        try {
+          const change = await this.createProposalUnlocked(data, input);
+          created.push(change.proposal);
+          if (change.previous && change.task) applied.push([change.previous, change.task]);
+        } catch (err) {
+          if (!(err instanceof InvalidTaskStatusError || err instanceof InvalidKanbanAssigneeError || err instanceof TaskNotFoundError)) throw err;
+          console.warn('[kanban] Skipping invalid proposal', err.message);
+        }
+      }
       await this.writeRaw(data);
+      for (const [before, after] of applied) options.onApplied?.(before, after);
+      for (const proposal of created) {
+        await this.audit({ ts: now, action: 'proposal_create', detail: `type=${proposal.type}` });
+      }
       await this.audit({
         ts: now,
         action: 'complete_run',
@@ -1281,51 +1366,56 @@ export class KanbanStore {
   ): Promise<{ proposal: KanbanProposal; task?: KanbanTask; previous?: KanbanTask }> {
     return this.withStore(async () => {
       const data = await this.readRaw();
-      const now = Date.now();
-
-      const payload = canonicalizeProposalPayloadAssignee(input.payload);
-
-      if ('status' in payload && typeof payload.status === 'string' && !isAllowedTaskStatus(payload.status, data.config)) {
-        throw new InvalidTaskStatusError(payload.status, getAllowedTaskStatuses(data.config));
-      }
-
-      const proposal: KanbanProposal = {
-        id: crypto.randomUUID(),
-        type: input.type,
-        payload,
-        sourceSessionKey: input.sourceSessionKey,
-        proposedBy: input.proposedBy,
-        proposedAt: now,
-        status: 'pending',
-        version: 1,
-      };
-
-      let task: KanbanTask | undefined;
-      let previous: KanbanTask | undefined;
-
-      // In auto mode, immediately execute the proposal
-      if (data.config.proposalPolicy === 'auto') {
-        if (input.type === 'create') {
-          task = await this._createTaskUnlocked(data, payload, input.proposedBy);
-          proposal.status = 'approved';
-          proposal.resolvedAt = now;
-          proposal.resolvedBy = input.proposedBy;
-          proposal.resultTaskId = task.id;
-        } else {
-          previous = data.tasks.find((t) => t.id === payload.id);
-          task = await this._applyUpdateUnlocked(data, payload);
-          proposal.status = 'approved';
-          proposal.resolvedAt = now;
-          proposal.resolvedBy = input.proposedBy;
-          proposal.resultTaskId = payload.id as string;
-        }
-      }
-
-      data.proposals.push(proposal);
+      const created = await this.createProposalUnlocked(data, input);
       await this.writeRaw(data);
-      await this.audit({ ts: now, action: 'proposal_create', detail: `type=${input.type}` });
-      return { proposal, task, previous };
+      await this.audit({ ts: created.proposal.proposedAt, action: 'proposal_create', detail: `type=${input.type}` });
+      return created;
     });
+  }
+
+  private async createProposalUnlocked(data: StoreData, input: CreateProposalInput) {
+    const now = Date.now();
+
+    const payload = canonicalizeProposalPayloadAssignee(input.payload);
+
+    if ('status' in payload && typeof payload.status === 'string' && !isAllowedTaskStatus(payload.status, data.config)) {
+      throw new InvalidTaskStatusError(payload.status, getAllowedTaskStatuses(data.config));
+    }
+
+    const proposal: KanbanProposal = {
+      id: crypto.randomUUID(),
+      type: input.type,
+      payload,
+      sourceSessionKey: input.sourceSessionKey,
+      proposedBy: input.proposedBy,
+      proposedAt: now,
+      status: 'pending',
+      version: 1,
+    };
+
+    let task: KanbanTask | undefined;
+    let previous: KanbanTask | undefined;
+
+    // In auto mode, immediately execute the proposal
+    if (data.config.proposalPolicy === 'auto') {
+      if (input.type === 'create') {
+        task = await this._createTaskUnlocked(data, payload, input.proposedBy);
+        proposal.status = 'approved';
+        proposal.resolvedAt = now;
+        proposal.resolvedBy = input.proposedBy;
+        proposal.resultTaskId = task.id;
+      } else {
+        previous = data.tasks.find((t) => t.id === payload.id);
+        task = await this._applyUpdateUnlocked(data, payload);
+        proposal.status = 'approved';
+        proposal.resolvedAt = now;
+        proposal.resolvedBy = input.proposedBy;
+        proposal.resultTaskId = payload.id as string;
+      }
+    }
+
+    data.proposals.push(proposal);
+    return { proposal, task, previous };
   }
 
   /** `previous` is the task as it was before an update proposal was applied, so the route can tell that a run just ended. */
@@ -1388,14 +1478,20 @@ export class KanbanStore {
   }
 
   async listProposals(statusFilter?: ProposalStatus): Promise<KanbanProposal[]> {
+    const list = await this.readProposalList(statusFilter);
+    return list.proposals!;
+  }
+
+  async readProposalList(statusFilter?: ProposalStatus, knownRevision?: string) {
     return this.withStore(async () => {
-      const data = await this.readRaw();
-      let proposals = data.proposals;
+      const { data, revision } = await this.readSnapshot();
+      if (knownRevision === revision) return { revision, proposals: null };
+      let proposals = data.proposals.slice();
       if (statusFilter) {
         proposals = proposals.filter((p) => p.status === statusFilter);
       }
       // Most recent first
-      return proposals.sort((a, b) => b.proposedAt - a.proposedAt);
+      return { revision, proposals: structuredClone(proposals.sort((a, b) => b.proposedAt - a.proposedAt)) };
     });
   }
 

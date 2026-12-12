@@ -35,6 +35,7 @@ vi.mock('./installer.js', () => ({
   requireCleanCheckout: vi.fn(),
   gitFetchTags: vi.fn(),
   gitCheckoutTag: vi.fn(),
+  checkoutRevision: vi.fn(() => 'abcdef1234567890'),
   gitCheckoutLocal: vi.fn(),
   buildProject: vi.fn(),
   refreshBundledSkills: mocks.refreshBundledSkills,
@@ -50,7 +51,7 @@ const { orchestrate } = await import('./orchestrator.js');
 const { EXIT_CODES, UpdateError } = await import('./types.js');
 const { createSnapshot, publishSnapshot } = await import('./snapshot.js');
 const { resolveVersion } = await import('./release-resolver.js');
-const { requireCleanCheckout, gitFetchTags, gitCheckoutTag, gitCheckoutLocal, buildProject } = await import('./installer.js');
+const { checkoutRevision, requireCleanCheckout, gitFetchTags, gitCheckoutTag, gitCheckoutLocal, buildProject } = await import('./installer.js');
 
 function makeReporter(): Reporter {
   return {
@@ -133,6 +134,15 @@ describe('orchestrate', () => {
     expect(gitCheckoutLocal).toHaveBeenCalledWith(options.cwd, 'abcdef1234567890');
     expect(buildProject).not.toHaveBeenCalled();
     expect(mocks.rollback).not.toHaveBeenCalled();
+  });
+
+  it('restores the captured checkout when a hook fails after HEAD moves', async () => {
+    vi.mocked(gitCheckoutTag).mockImplementationOnce(() => { throw new UpdateError('hook failed', 'update', 40); });
+    vi.mocked(checkoutRevision).mockReturnValueOnce('fedcba9876543210');
+    expect(await orchestrate(options, makeReporter())).toBe(EXIT_CODES.BUILD);
+    expect(gitCheckoutLocal).toHaveBeenCalledWith(options.cwd, 'abcdef1234567890');
+    expect(publishSnapshot).not.toHaveBeenCalled();
+    expect(buildProject).not.toHaveBeenCalled();
   });
 
   it('rejects a rollback preview before touching the checkout or service', async () => {

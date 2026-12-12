@@ -85,10 +85,10 @@ function parseGatewayResponse(result: unknown): Record<string, unknown> {
 const activePollTimers = new Set<ReturnType<typeof setTimeout>>();
 const activeBackgroundTasks = new Set<Promise<unknown>>();
 
-function trackTimeout(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
+function trackTimeout(fn: () => Promise<void>, ms: number): ReturnType<typeof setTimeout> {
   const id = setTimeout(() => {
     activePollTimers.delete(id);
-    fn();
+    void trackBackgroundTask(fn()).catch(err => console.warn('[kanban] Poll failed', err));
   }, ms);
   activePollTimers.add(id);
   return id;
@@ -104,13 +104,15 @@ function trackBackgroundTask<T>(task: Promise<T>): Promise<T> {
 
 /** Cancel all active poll timers and await pending async launch bookkeeping (call on shutdown). */
 export async function cleanupKanbanPollers(): Promise<void> {
-  const pendingBackgroundTasks = Array.from(activeBackgroundTasks);
-  if (pendingBackgroundTasks.length > 0) {
-    await Promise.allSettled(pendingBackgroundTasks);
-  }
-
   for (const t of activePollTimers) clearTimeout(t);
   activePollTimers.clear();
+  while (activeBackgroundTasks.size) {
+    await Promise.allSettled([...activeBackgroundTasks]);
+    // A callback already running at shutdown may have scheduled another attempt.
+    for (const t of activePollTimers) clearTimeout(t);
+    activePollTimers.clear();
+  }
+  resumedRunKeys.clear();
 }
 
 interface GatewaySessionSummary {
@@ -447,10 +449,10 @@ async function listPollSessions(
 }
 
 /** Last messages of a child session on the primary path, read with the `sessions_history` tool. */
-async function readPrimaryChildMessages(childSessionKey: string): Promise<Array<Record<string, unknown>>> {
+async function readPrimaryChildMessages(childSessionKey: string, limit = 3): Promise<Array<Record<string, unknown>>> {
   const histRaw = await invokeGatewayTool('sessions_history', {
     sessionKey: childSessionKey,
-    limit: 3,
+    limit,
   });
   return checkedHistory(parseGatewayResponse(histRaw));
 }
@@ -465,10 +467,10 @@ function checkedHistory(response: { messages?: unknown; error?: unknown; ok?: un
 }
 
 /** Last messages of a child session on the assigned-root path, read with `sessions.get`. */
-async function readFallbackChildMessages(childSessionKey: string): Promise<Array<Record<string, unknown>>> {
+async function readFallbackChildMessages(childSessionKey: string, limit = 3): Promise<Array<Record<string, unknown>>> {
   const histResponse = await gatewayRpcCall('sessions.get', {
     key: childSessionKey,
-    limit: 3,
+    limit,
     includeTools: true,
   }) as { messages?: Array<Record<string, unknown>> };
   return checkedHistory(histResponse);
@@ -482,10 +484,33 @@ interface RunEnd {
   error?: string;
 }
 
-async function readResult(end: RunEnd): Promise<string> {
+async function readResult(end: RunEnd, recovery?: KanbanTask['run']): Promise<string> {
   if (!end.childSessionKey) throw new Error('Missing child session');
   const read = end.parentSessionKey ? readFallbackChildMessages : readPrimaryChildMessages;
-  return getLastAssistantText(end.messages ?? await read(end.childSessionKey));
+  const messages = end.messages ?? await read(end.childSessionKey, recovery ? 100 : 3);
+  if (!recovery) return getLastAssistantText(messages);
+
+  // A child can be reused. Never apply another turn's text or proposal markers.
+  const exact = [];
+  const timed = [];
+  let turns = 0;
+  for (const message of messages) {
+    const at = message.timestamp;
+    const duringRun = typeof at === 'number' && at >= recovery.startedAt && at <= (recovery.endedAt ?? 0);
+    if (message.role === 'user' && duringRun) turns++;
+    if (message.role !== 'assistant') continue;
+    const meta = message.__openclaw as { runId?: unknown; runTerminal?: boolean } | undefined;
+    const id = meta?.runId ?? message.runId;
+    if (id && id === recovery.runId && (endsWithFinalReply([message]) || !message.stopReason && meta?.runTerminal === undefined)) {
+      exact.push(message);
+    } else if (!id && duringRun && endsWithFinalReply([message])) {
+      timed.push(message);
+    }
+  }
+  const replies = exact.length ? exact : turns <= 1 ? timed : [];
+  const text = replies.length === 1 && getLastAssistantText(replies, '');
+  if (!text) throw new Error('Missing or ambiguous original result');
+  return text;
 }
 
 /** Called only after a terminal response. The store rechecks the run and commits its markers too. */
@@ -523,7 +548,6 @@ async function finishPolledRun(
 ) {
   let reads = 0;
   let failures = 0;
-  let writes = 0;
   let text: string | undefined;
   const retry = (error?: unknown) => {
     const delay = Math.min(intervalMs * 2 ** Math.min(failures++, 4), 60_000);
@@ -545,16 +569,12 @@ async function finishPolledRun(
           }
         }
       }
-      if (!end.error && (text === undefined || writes >= 3)) {
-        // A smaller recovery marker may fit when the whole result did not. If the disk is
-        // completely unavailable, retain the reply and retry at a capped interval.
-        writes = 0;
+      if (!end.error && text === undefined) {
         await store.completeRun(taskId, end.sessionKey, undefined, 'Result unavailable', {
           childSessionKey: end.childSessionKey, parentSessionKey: end.parentSessionKey, resultUnavailable: true,
         });
         return;
       }
-      writes++;
       await saveRunEnd(store, task, end, text);
     } catch (err) {
       if (err instanceof TaskNotFoundError || err instanceof InvalidTransitionError) return;
@@ -797,12 +817,7 @@ const resumedRunKeys = new Set<string>();
 export async function resumeKanbanRuns(): Promise<number> {
   try {
     const store = getKanbanStore();
-    const items: KanbanTask[] = [];
-    for (;;) {
-      const page = await store.listTasks({ status: ['in-progress'], limit: 200, offset: items.length });
-      items.push(...page.items);
-      if (!page.hasMore || !page.items.length) break;
-    }
+    const items = await store.runningTasks();
 
     let resumed = 0;
     for (const task of items) {
@@ -1040,9 +1055,15 @@ function boardValidator(c: Context, url: URL) {
   const prefix = `"${key}.`;
   // Compression can change the response bytes while keeping the same board
   // revision. Accept the weak tag Hono returns for gzip and older strong tags.
-  const tag = c.req.header('If-None-Match')?.replace(/^W\//, '');
+  const header = c.req.header('If-None-Match')?.trim() ?? '';
+  const revisions = new Set<string>();
+  if (header === '*') revisions.add('*');
+  for (const match of header.matchAll(/(?:^|,)\s*(?:W\/)?("[^"]*")\s*(?=,|$)/g)) {
+    const tag = match[1]!;
+    if (tag.startsWith(prefix)) revisions.add(tag.slice(prefix.length, -1));
+  }
   return {
-    knownRevision: tag?.startsWith(prefix) && tag.endsWith('"') ? tag.slice(prefix.length, -1) : undefined,
+    knownRevision: revisions,
     stamp(revision: string) {
       c.header('Cache-Control', 'private, no-store');
       c.header('ETag', `W/${prefix}${revision}"`);
@@ -1282,7 +1303,8 @@ app.post('/api/kanban/tasks/:id/reorder', rateLimitGeneral, async (c) => {
     if (invalidStatusResponse) return invalidStatusResponse;
     if (err instanceof VersionConflictError) {
       return c.json({
-        error: 'version_conflict',
+        error: err.message,
+        ...(err.message === 'anchor_changed' ? { details: 'The neighboring card moved. Refresh the board and try again.' } : {}),
         serverVersion: err.serverVersion,
         latest: err.latest,
       }, 409);
@@ -1581,7 +1603,7 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
         return { duplicate: true } as const;
       }
       if (existing.run?.resultUnavailable) {
-        throw new KanbanExecutionPreflightError('The agent finished. Open the task and retry fetching its result.');
+        throw new KanbanExecutionPreflightError('The agent finished. Refresh Nerve and use Retry result on the task. Older clients can recover with POST /api/kanban/tasks/:id/retry-result.');
       }
 
       if (parsed.data.version !== undefined && parsed.data.version !== existing.version) {
@@ -1628,6 +1650,7 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
           parentSessionKey,
           // Even legacy API callers must not launch under a root chosen before a concurrent edit.
           version: existing.version,
+          creationId: existing.creationId ?? null,
           model: persistedModel,
           thinking: persistedThinking,
         },
@@ -1755,7 +1778,7 @@ app.post('/api/kanban/tasks/:id/retry-result', rateLimitGeneral, async (c) => {
       childSessionKey: run.childSessionKey ?? run.sessionId,
       parentSessionKey: storedRoot(task) ?? undefined,
     };
-    const text = await readResult(end).catch(() => null);
+    const text = await readResult(end, run).catch(() => null);
     if (text === null) return c.json({ error: 'result_unavailable', details: 'Result unavailable. Try again later.' }, 503);
     return c.json(await saveRunEnd(store, task, end, text, parsed.data.version));
   } catch (err) {

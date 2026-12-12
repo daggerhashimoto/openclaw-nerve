@@ -96,7 +96,7 @@ app.get('/api/auth/status', (c) => {
   return c.json({
     authEnabled: true,
     authenticated: !!session,
-    loginMethod: !config.passwordHash && config.gatewayToken ? 'gateway-token' : 'password',
+    loginMethod: config.passwordHash ? 'password' : config.gatewayToken ? 'gateway-token' : null,
   });
 });
 

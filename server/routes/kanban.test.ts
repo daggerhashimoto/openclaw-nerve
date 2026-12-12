@@ -220,6 +220,9 @@ describe('GET /api/kanban/tasks', () => {
     const unchanged = await app.request(url, conditional);
     expect(unchanged.status).toBe(304);
     expect(await unchanged.text()).toBe('');
+    for (const value of ['*', '"other", ' + tag, tag.replace('W/', '') + ', "other"']) {
+      expect((await app.request(url, { headers: { 'If-None-Match': value } })).status).toBe(304);
+    }
     expect((await app.request(url + '&offset=1', conditional)).status).toBe(200);
     const filtered = await app.request(url + '&label=red&label=green', conditional);
     expect(await filtered.json()).toMatchObject({ total: 0 });
@@ -705,6 +708,11 @@ describe('POST /api/kanban/tasks/:id/reorder', () => {
     const hidden = await createTask(app, { title: 'Hidden', status: 'todo' });
     const visible = await createTask(app, { title: 'Match 1', status: 'todo' });
     const moved = await createTask(app, { title: 'Match 2', status: 'backlog' });
+    const conflict = await app.request(`/api/kanban/tasks/${moved.id}/reorder`, json({
+      version: moved.version, targetStatus: 'todo', targetIndex: 0, anchor: { side: 'before', id: 'missing' },
+    }));
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ error: 'anchor_changed' });
     const res = await app.request(`/api/kanban/tasks/${moved.id}/reorder`, json({
       version: moved.version, targetStatus: 'todo', targetIndex: 0, anchor: { side: 'before', id: visible.id },
     }));
@@ -1982,7 +1990,19 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     return mock.mock.calls.filter(([called]) => called === name).length;
   }
 
-  it('retries storage reads and commits the original result, markers and report once after a failed write', async () => {
+  it('does not start an identically named replacement task at the same version', async () => {
+    const app = await buildApp();
+    const task = await createTask(app, { title: 'Reused', status: 'todo' });
+    const { getKanbanStore } = await import('../lib/kanban-store.js');
+    const store = getKanbanStore();
+    await store.deleteTask(task.id);
+    const replacement = await createTask(app, { title: 'Reused', status: 'todo' });
+    expect(replacement).toMatchObject({ id: task.id, version: task.version });
+    await expect(store.executeTask(task.id, { version: task.version, creationId: task.creationId })).rejects.toThrow('version_conflict');
+    expect((await store.getTask(task.id)).status).toBe('todo');
+  });
+
+  it('retries storage reads and commits the original result, markers and report once after failed writes', async () => {
     const gatewayRpcMock = vi.fn(async (method: string) => {
       if (method === 'sessions.list') return { sessions: [{ key: CHILD, status: 'done' }] };
       if (method === 'sessions.get') return { messages: reply('Finished\n[kanban:create]{"title":"Once"}[/kanban:create]') };
@@ -1996,11 +2016,14 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     const { resumeKanbanRuns } = await import('./kanban.js');
     await resumeKanbanRuns();
     await pollOnce(3_000, () => expect(read).toHaveBeenCalledTimes(1));
-    const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('temporarily unwritable'));
+    const rename = vi.spyOn(fs.promises, 'rename');
+    for (let i = 0; i < 3; i++) rename.mockRejectedValueOnce(new Error('temporarily unwritable'));
     await pollOnce(5_000, () => expect(rename).toHaveBeenCalledTimes(1));
+    await pollOnce(5_000, () => expect(rename).toHaveBeenCalledTimes(2));
+    await pollOnce(10_000, () => expect(rename).toHaveBeenCalledTimes(3));
     expect(await store.listProposals()).toHaveLength(0);
     expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(0);
-    await pollOnce(5_000, () => expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(1));
+    await pollOnce(20_000, () => expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(1));
     expect(await storedTask(task.id)).toMatchObject({ status: 'review', result: expect.stringContaining('Finished') });
     expect(await store.listProposals()).toHaveLength(1);
     expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1);
@@ -2009,12 +2032,12 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
 
   it('marks missing history recoverable and retries the original child on its stored parent, without a new launch', async () => {
     const child = 'agent:hermes:subagent:child';
-    let available = false;
+    let messages: Array<Record<string, unknown>> | undefined;
     const gatewayRpcMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
       if (method === 'sessions.list') return { sessions: [{ key: child, status: 'done' }] };
       if (method === 'sessions.get') {
         expect(params?.key).toBe(child);
-        return available ? { messages: reply('Recovered') } : { error: 'temporarily unavailable' };
+        return messages ? { messages } : { error: 'temporarily unavailable' };
       }
       return {};
     });
@@ -2024,7 +2047,7 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     const store = getKanbanStore();
     const sessionKey = 'kanban-root:stored';
     await store.executeTask(task.id, { sessionKey, parentSessionKey: 'agent:hermes:main' });
-    await store.attachRunIdentifiers(task.id, sessionKey, { childSessionKey: child });
+    await store.attachRunIdentifiers(task.id, sessionKey, { childSessionKey: child, runId: 'original' });
     const { resumeKanbanRuns } = await import('./kanban.js');
     await resumeKanbanRuns();
     await pollOnce(3_000, () => expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1));
@@ -2036,7 +2059,11 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(409);
     const retry = () => app.request(`/api/kanban/tasks/${task.id}/retry-result`, json({ sessionKey, version: failed.version }));
     expect((await retry()).status).toBe(503);
-    available = true;
+    messages = [];
+    expect((await retry()).status).toBe(503);
+    messages = [{ ...reply('Later')[0], runId: 'unrelated' }];
+    expect((await retry()).status).toBe(503);
+    messages.unshift({ ...reply('Recovered')[0], __openclaw: { runId: 'original', runTerminal: true } });
     expect(await (await retry()).json()).toMatchObject({ status: 'review', result: 'Recovered' });
     expect((await retry()).status).toBe(409);
     expect(callsTo(gatewayRpcMock, 'sessions.create')).toBe(0);
@@ -2593,7 +2620,7 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
   it('never rejects, so a store that cannot be read does not stop the server starting', async () => {
     await buildApp();
     const { getKanbanStore } = await import('../lib/kanban-store.js');
-    vi.spyOn(getKanbanStore(), 'listTasks').mockRejectedValue(new Error('tasks.json is corrupt'));
+    vi.spyOn(getKanbanStore(), 'runningTasks').mockRejectedValue(new Error('tasks.json is corrupt'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const mod = await import('./kanban.js');
 

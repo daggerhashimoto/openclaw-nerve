@@ -29,6 +29,7 @@ export interface GatewayFileEntry {
 
 export interface GatewayFileWithContent extends GatewayFileEntry {
   content: string;
+  hash?: string;
 }
 
 // ── Persistent connection ────────────────────────────────────────────
@@ -85,11 +86,13 @@ export class GatewayRpcClosedError extends GatewayRpcTransportError {
 }
 
 export class GatewayRpcResponseError extends Error {
+  readonly fileConflict: boolean;
   readonly retryable?: boolean;
   readonly retryAfterMs?: number;
 
-  constructor(message: string, retry?: { retryable?: boolean; retryAfterMs?: number }) {
+  constructor(message: string, retry?: { retryable?: boolean; retryAfterMs?: number; details?: { type?: string } }) {
     super(message);
+    this.fileConflict = retry?.details?.type === 'agent_file_conflict';
     this.name = 'GatewayRpcResponseError';
     if (typeof retry?.retryable === 'boolean') this.retryable = retry.retryable;
     const delay = retry?.retryAfterMs;
@@ -640,6 +643,10 @@ export async function gatewayFilesGet(agentId: string, name: string): Promise<Ga
 /**
  * Write a top-level workspace file via gateway RPC.
  */
-export async function gatewayFilesSet(agentId: string, name: string, content: string): Promise<void> {
-  await gatewayRpcCall('agents.files.set', { agentId, name, content });
+export async function gatewayFilesSet(agentId: string, name: string, content: string, expectedHash?: string): Promise<GatewayFileWithContent | undefined> {
+  const response = await gatewayRpcCall('agents.files.set', {
+    agentId, name, content, ...(expectedHash ? { expectedHash } : {}),
+  }) as { ok?: boolean; file?: GatewayFileWithContent } | null;
+  if (response?.ok === false) throw new Error('Gateway refused the file write');
+  return response?.file?.name === name ? response.file : undefined;
 }

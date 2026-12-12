@@ -3416,12 +3416,14 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 
 ### `POST /api/kanban/tasks/:id/retry-result`
 
-When a finished run’s result cannot be read or saved after retries, the task
+When a finished run’s result cannot be read after retries, the task
 can carry `run.resultUnavailable: true`. Submit the current task `version` and
 the original `run.sessionKey` as `sessionKey`. This reads the original child
 and returns the updated task on success. It never launches another worker.
 HTTP 409 means the task or run changed. HTTP 503 means the result is still
-unavailable. Refresh the card before trying again.
+unavailable, empty, or cannot be attributed to the original run. Refresh the
+card before trying again. Deploy the matching browser and server together.
+An older browser can use this endpoint until the new action is available.
 
 ### `POST /api/kanban/tasks/:id/complete`
 

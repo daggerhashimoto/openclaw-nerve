@@ -167,6 +167,11 @@ describe('auth routes', () => {
       expect(json.loginMethod).toBe('gateway-token');
     });
 
+    it('reports no login method when neither credential is configured', async () => {
+      const app = await buildApp({ passwordHash: '', gatewayToken: '' });
+      expect(await (await app.request('/api/auth/status')).json()).toMatchObject({ loginMethod: null });
+    });
+
     it('only suggests the configured password when both credentials are present', async () => {
       const app = await buildApp({ passwordHash: 'configured', gatewayToken: 'token' });
       const res = await app.request('/api/auth/status');

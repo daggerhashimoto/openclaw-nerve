@@ -127,12 +127,20 @@ EOF
 # Check if a port is already in use. Returns 0 if port is free, 1 if occupied.
 check_port() {
   local port="$1"
+  local host="${2:-}"
   if command -v ss &>/dev/null; then
-    ss -tlnH "sport = :${port}" 2>/dev/null | grep -q . && return 1
+    # A loopback install can share the port with an unrelated address.
+    ss -tlnH "sport = :${port}" 2>/dev/null | awk -v host="$host" '
+      !host || NF < 4 || $4 ~ /^(0\.0\.0\.0|\*|\[::\]):/ || index($4, host ":") == 1 {busy=1}
+      END {exit !busy}' && return 1
   elif command -v lsof &>/dev/null; then
-    lsof -iTCP:"${port}" -sTCP:LISTEN -P -n &>/dev/null && return 1
+    lsof -iTCP:"${port}" -sTCP:LISTEN -P -n -Fn 2>/dev/null | awk -v host="$host" '
+      /^n/ && (!host || /^n(0\.0\.0\.0|\*|\[::\]):/ || index($0, "n" host ":") == 1) {busy=1}
+      END {exit !busy}' && return 1
   elif command -v netstat &>/dev/null; then
-    netstat -tlnp 2>/dev/null | grep -q ":${port} " && return 1
+    netstat -an 2>/dev/null | awk -v host="$host" -v port="$port" '
+      /LISTEN/ && $4 ~ ("[:.]" port "$") && (!host || $4 ~ /^(0\.0\.0\.0|\*|::)[:.]/ || $4 == host ":" port || $4 == host "." port) {busy=1}
+      END {exit !busy}' && return 1
   fi
   return 0
 }
@@ -1252,7 +1260,11 @@ else
       fi
     elif [[ -n "$ACCESS_MODE" ]]; then
       # No .env yet. Older releases do not check the default port in unattended setup.
-      if ! check_port 3080; then
+      bind_host=""
+      if [[ "$ACCESS_MODE" == local || "$ACCESS_MODE" == tailscale-serve ]]; then
+        bind_host="127.0.0.1"
+      fi
+      if ! check_port 3080 "$bind_host"; then
         fail "Port 3080 is already in use. Set a different PORT in .env or free the port."
         exit 1
       fi

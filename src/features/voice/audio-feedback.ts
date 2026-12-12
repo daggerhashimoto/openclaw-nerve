@@ -25,6 +25,8 @@ export function normalizeUiSoundVolume(volume: number): number {
 export function setUiSoundVolume(volume: number): void {
   uiSoundVolume = normalizeUiSoundVolume(volume);
   if (outputGain) outputGain.gain.value = uiSoundVolume;
+  // SettingsProvider applies the saved volume only after authentication.
+  warmSounds();
 }
 
 /** The one gain node every UI sound passes through on its way to the speakers, created on first use. */
@@ -55,16 +57,16 @@ function preloadSound(path: string): Promise<AudioBuffer | null> {
     } catch {
       return null;
     }
-  })();
+  })().finally(() => loadingCache.delete(path));
 
   loadingCache.set(path, promise);
   return promise;
 }
 
-// Preload all sound effects on module load (OGG/Opus — no MP3 encoder delay artifacts)
 const SOUND_PATHS = ['/sounds/wake.mp3', '/sounds/send.ogg', '/sounds/cancel.ogg', '/sounds/notify.ogg'];
-if (typeof window !== 'undefined') {
-  SOUND_PATHS.forEach(p => void preloadSound(p));
+function warmSounds(): void {
+  if (uiSoundVolume === 0 || typeof window === 'undefined') return;
+  SOUND_PATHS.forEach(path => { if (!bufferCache.has(path)) void preloadSound(path); });
 }
 
 function playSound(path: string, playbackRate = 1): void {
@@ -96,7 +98,7 @@ export function ensureAudioContext(): void {
     if (!audioCtx) audioCtx = new AudioContext(UI_AUDIO_CONTEXT_OPTIONS);
     if (audioCtx.state === 'suspended') audioCtx.resume();
     // Re-trigger preloads if they failed before context existed
-    SOUND_PATHS.forEach(p => { if (!bufferCache.has(p)) preloadSound(p); });
+    warmSounds();
   } catch {
     // AudioContext not available
   }

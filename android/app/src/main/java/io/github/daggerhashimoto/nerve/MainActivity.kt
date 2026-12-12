@@ -231,7 +231,34 @@ class MainActivity : ComponentActivity() {
             load("$origin/")
             return
         }
-        pathFrom(intent)?.let { load(it) }
+        pathFrom(intent)?.let { url ->
+            intent.removeExtra(EXTRA_PATH)
+            openInCurrentPage(url)
+        }
+    }
+
+    private fun openInCurrentPage(url: String) {
+        val target = origin
+        val id = NerveOrigin.answerId(target, url)
+        if (id == null || failedUrl != null || !NerveOrigin.isSameOrigin(target, webView.url)) {
+            load(url)
+            return
+        }
+        // Check again in the document: a navigation could land while the callback
+        // is queued. A mounted calls handler cancels the event to acknowledge it.
+        val script = """
+            location.origin === ${JSONObject.quote(target)} &&
+              !window.dispatchEvent(new CustomEvent('nerve-android:answer', {
+                detail: ${JSONObject.quote(id)}, cancelable: true
+              }))
+        """.trimIndent()
+        webView.evaluateJavascript(script) { accepted ->
+            if (accepted == "false" && !isDestroyed && !isFinishing && !webViewGone &&
+                origin == target && NerveOrigin.isSameOrigin(target, webView.url)) {
+                // The app is still starting up, signed out or on an older build.
+                load(url)
+            }
+        }
     }
 
     private fun pathFrom(intent: Intent): String? {

@@ -38,6 +38,8 @@ export interface TaskFeedback {
 
 export interface TaskRunLink {
   sessionKey: string;
+  parentSessionKey?: string;
+  resultUnavailable?: boolean;
   /** Worker session spawned for the run, when it differs from sessionKey. */
   childSessionKey?: string;
   sessionId?: string;
@@ -49,6 +51,10 @@ export interface TaskRunLink {
 }
 
 export interface KanbanTask {
+  creationId?: string;
+  /** Lightweight board cards must be opened by id before editing or running them. */
+  summary?: true;
+  descriptionPreview?: string;
   id: string;
   title: string;
   description?: string;

@@ -70,6 +70,15 @@ function createRecordingNavigator() {
 }
 
 describe('KanbanHeader', () => {
+  it('distinguishes a failed proposal request from an empty inbox', () => {
+    const retry = vi.fn();
+    renderHeader({ proposalError: 'HTTP 503', proposals: [], pendingProposalCount: 0, onRetryProposals: retry });
+    fireEvent.click(screen.getByRole('button', { name: 'Agent proposals unavailable' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('HTTP 503');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
   it('empties the search box when the board clears the search', () => {
     const { rerender } = renderHeader({ filters: { q: 'invoice', priority: [], assignee: '', labels: [] } });
     expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toHaveValue('invoice');

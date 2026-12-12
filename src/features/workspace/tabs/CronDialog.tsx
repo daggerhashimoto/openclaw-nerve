@@ -159,7 +159,12 @@ function CronSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
 }
 
 /** Modal dialog for creating or editing a cron job (schedule, prompt, model, channel). */
-export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronDialogProps) {
+export function CronDialog(props: CronDialogProps) {
+  // Closing ends this form's lifetime, even when reopening the same job.
+  return props.open ? <CronForm {...props} /> : null;
+}
+
+function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProps) {
   const prefill = mode === 'edit' && initialData ? initialData : null;
   // The catalog strips `@provider:profile` pins, so the select holds the bare model and the
   // job's saved pin is carried back onto whatever same-provider model the operator picks.
@@ -247,9 +252,6 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       .catch(() => setAvailableChannels([]));
   }, [open, savedModel.model]);
 
-  // Form state is initialized from props via useState initializers above.
-  // Parent uses a `key` prop to force remount when mode/job changes.
-
   useEffect(() => {
     if (open) {
       dialogRef.current?.showModal();
@@ -271,6 +273,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
 
   const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError('');
 
     if (!message.trim()) {
@@ -349,7 +352,9 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     if (name.trim()) job.name = name.trim();
 
     setSubmitting(true);
-    const ok = await onSubmit(job);
+    const ok = await onSubmit(job).catch(() => false);
+    // The operator may have closed this instance and opened another during the request.
+    if (!dialogRef.current) return;
     setSubmitting(false);
 
     if (ok) {
@@ -357,7 +362,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     } else {
       setError(`Failed to ${mode === 'edit' ? 'update' : 'create'} cron job`);
     }
-  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, prefill?.delivery?.mode, prefillChannel]);
+  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, submitting, onSubmit, handleClose, mode, prefill?.delivery?.mode, prefillChannel]);
 
   if (!open) return null;
 
@@ -624,10 +629,10 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
             )}
 
             <div className="flex flex-col items-stretch gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-              <p className="text-[0.8rem] leading-relaxed text-muted-foreground">
-                {isEdit
-                  ? 'Save when the timing and delivery look right.'
-                  : 'Create the job when the timing and delivery look right.'}
+              <p className="min-w-0 break-words text-[0.8rem] leading-relaxed text-muted-foreground" aria-live="polite">
+                {deliveryMode === 'announce'
+                  ? `Send to ${deliveryTo.trim() || 'the default recipient'} via ${CHANNEL_LABELS[deliveryChannel] || deliveryChannel || 'the default channel'}`
+                  : 'Keep the result inside Nerve'}
               </p>
               <div className="flex items-center justify-end gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={handleClose} disabled={submitting}>

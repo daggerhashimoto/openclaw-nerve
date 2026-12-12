@@ -23,6 +23,9 @@ interface KanbanHeaderProps {
   onCreateTask: () => void;
   proposals?: KanbanProposal[];
   pendingProposalCount?: number;
+  proposalError?: string | null;
+  proposalsLoading?: boolean;
+  onRetryProposals?: () => void;
   onApproveProposal?: (id: string) => void | Promise<void>;
   onRejectProposal?: (id: string) => void | Promise<void>;
   /** Task titles by id, so an update proposal can name the task it changes. */
@@ -43,6 +46,9 @@ export const KanbanHeader = memo(function KanbanHeader({
   onCreateTask,
   proposals = [],
   pendingProposalCount = 0,
+  proposalError,
+  proposalsLoading,
+  onRetryProposals,
   onApproveProposal,
   onRejectProposal,
   taskTitles,
@@ -188,10 +194,10 @@ export const KanbanHeader = memo(function KanbanHeader({
               className="shell-chip max-sm:min-h-[44px] max-sm:min-w-[44px]"
               data-active={showInbox ? 'true' : 'false'}
               title="Agent proposals"
-              aria-label={proposalsWaiting ? `Agent proposals, ${pendingProposalCount} waiting on you` : 'Agent proposals'}
+              aria-label={proposalError ? 'Agent proposals unavailable' : proposalsWaiting ? `Agent proposals, ${pendingProposalCount} waiting on you` : 'Agent proposals'}
               aria-expanded={showInbox}
             >
-              <Pane state={proposalsWaiting ? 'operator' : 'off'} size="sm" />
+              <Pane state={proposalError ? 'error' : proposalsWaiting ? 'operator' : 'off'} size="sm" />
               {proposalsWaiting && <span className="font-mono text-[0.8rem] tabular">{pendingProposalCount}</span>}
               <span className="hidden sm:inline">Proposals</span>
             </button>
@@ -204,13 +210,20 @@ export const KanbanHeader = memo(function KanbanHeader({
                     <span className="font-mono text-[0.8rem] font-normal text-muted-foreground tabular">{pendingProposalCount} waiting</span>
                   )}
                 </div>
-                <ProposalInbox
+                {proposalError && (
+                  <div role="alert" className="cockpit-note" data-tone="danger">
+                    Could not refresh proposals. {proposalError}{' '}
+                    <button className="underline" onClick={onRetryProposals} disabled={proposalsLoading}>Retry</button>
+                  </div>
+                )}
+                {proposalsLoading && !proposalsWaiting && !proposalError && <div role="status" className="p-3">Loading proposals…</div>}
+                {(proposalsWaiting || (!proposalsLoading && !proposalError)) && <ProposalInbox
                   proposals={proposals}
                   highlightId={markedProposalId}
                   taskTitles={taskTitles}
                   onApprove={(id) => onApproveProposal?.(id)}
                   onReject={(id) => onRejectProposal?.(id)}
-                />
+                />}
               </div>
             )}
           </div>

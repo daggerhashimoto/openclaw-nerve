@@ -70,8 +70,10 @@ export interface AttentionItemDetail {
   ask?: string;
   /** A chat ask from a chat other than the agent's main one: that chat in words. */
   chatName?: string;
-  /** A review: the task version this card shows. Approve sends it, so a newer result is not approved unseen. */
+  /** Approve and Retry send the task version this card shows. */
   version?: number;
+  /** A finished worker with an unavailable result. Retry must read this run, never launch another. */
+  resultRunKey?: string;
   /** Pull request links found in a task's result and notes. */
   links?: EvidenceLink[];
   /** A recovered cron: when the failed run ran. The recovery time is `updatedAt`. */

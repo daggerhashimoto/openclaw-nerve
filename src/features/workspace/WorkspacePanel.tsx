@@ -5,6 +5,7 @@
  * Tab action buttons (add, refresh) render in the tab bar header.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState, useCallback, lazy, Suspense, useEffect } from 'react';
 import { WorkspaceTabs, type TabId } from './WorkspaceTabs';
 import { CronsTab, ConfigTab, SkillsTab } from './tabs';
@@ -149,6 +150,7 @@ interface WorkspacePanelProps {
   memories: Memory[];
   onRefreshMemories: (signal?: AbortSignal) => void | Promise<void>;
   memoriesLoading?: boolean;
+  memoriesFailed?: boolean;
   /** True when the workspace lives in a remote sandbox (gateway RPC mode). */
   remoteWorkspace?: boolean;
   /** Render in compact dropdown mode (chat-first topbar panel). */
@@ -168,6 +170,7 @@ export function WorkspacePanel({
   memories,
   onRefreshMemories,
   memoriesLoading,
+  memoriesFailed,
   remoteWorkspace = false,
   compact = false,
   onOpenBoard,
@@ -238,13 +241,14 @@ export function WorkspacePanel({
       <div className="flex-1 min-h-0 overflow-hidden">
         <div className={activeTab === 'memory' ? 'h-full' : 'hidden'} hidden={activeTab !== 'memory'} role="tabpanel" id="workspace-tabpanel-memory" aria-labelledby="workspace-tab-memory">
           {visitedTabs.has('memory') && (
-            <Suspense fallback={<div className="flex items-center justify-center text-muted-foreground text-[0.8rem] p-4">Loading…</div>}>
+            <Suspense fallback={<LoadingStatus label="Loading memories" />}>
               <MemoryList
                 key={workspaceAgentId}
                 agentId={workspaceAgentId}
                 memories={memories}
                 onRefresh={onRefreshMemories}
                 isLoading={memoriesLoading}
+                loadFailed={memoriesFailed}
                 remoteWorkspace={remoteWorkspace}
                 hideHeader
                 compact={compact}
@@ -263,7 +267,7 @@ export function WorkspacePanel({
         {kanbanVisible && (
           <div className={activeTab === 'kanban' ? 'h-full' : 'hidden'} hidden={activeTab !== 'kanban'} role="tabpanel" id="workspace-tabpanel-kanban" aria-labelledby="workspace-tab-kanban">
             {visitedTabs.has('kanban') && (
-              <Suspense fallback={<div className="flex items-center justify-center text-muted-foreground text-[0.8rem] p-4">Loading...</div>}>
+              <Suspense fallback={<LoadingStatus label="Loading tasks" />}>
                 <KanbanQuickView
                   active={activeTab === 'kanban'}
                   onOpenBoard={onOpenBoard ?? (() => {})}

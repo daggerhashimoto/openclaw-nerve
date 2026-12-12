@@ -146,6 +146,18 @@ describe('postAction', () => {
 });
 
 describe('useItemActions', () => {
+  it('recovers unavailable results without launching the task again', async () => {
+    const failed = item('task-failed', { detail: { version: 7, resultRunKey: 'run-1' } });
+    const { result } = renderHook(() => useItemActions(failed, { kanbanEnabled: true, onDone: vi.fn() }));
+    expect(result.current.labelOf('retry')).toBe('Retry result');
+    await act(async () => result.current.run('retry'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(lastCall()).toMatchObject({
+      url: '/api/kanban/tasks/id%2F1/retry-result', body: { sessionKey: 'run-1', version: 7 },
+    });
+    expect(result.current.labelOf('retry')).toBe('Result recovered');
+  });
+
   it('runs, calls onDone and stays locked after a success', async () => {
     const onDone = vi.fn();
     const { result } = renderHook(() => useItemActions(item('task-failed'), { kanbanEnabled: true, onDone }));

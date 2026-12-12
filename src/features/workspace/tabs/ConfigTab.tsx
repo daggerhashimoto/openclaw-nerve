@@ -83,9 +83,9 @@ export function ConfigTab({
   onViewChange,
 }: ConfigTabProps) {
   const [selectedKey, setSelectedKey] = useState(() => getInitialSelectedKey(agentId));
-  const { content, isLoading, error, exists, load, save, unavailable, readOnly, writeUnavailable } = useWorkspaceFile(agentId);
+  const { content, isLoading, error, exists, missing, load, save, unavailable, readOnly, readFailed, writeUnavailable } = useWorkspaceFile(agentId);
   // A file the server says cannot be saved, or whose save was refused, can be shown but not edited
-  const writeAbsent = Boolean(writeUnavailable) || Boolean(readOnly);
+  const writeAbsent = Boolean(writeUnavailable || readOnly || unavailable || readFailed);
   const initialDraft = readPersistedDraft<string>(getConfigDraftKind(getInitialSelectedKey(agentId)), agentId);
   const [editing, setEditing] = useState(() => initialDraft !== null);
   const [editContent, setEditContent] = useState(() => initialDraft ?? '');
@@ -278,10 +278,10 @@ export function ConfigTab({
           />
         </div>
         {/* Off while a load runs, and while a failed load stands: the text shown may be an old copy */}
-        {exists && !editing && content !== null && !writeAbsent && (
+        {exists && !editing && content !== null && !writeUnavailable && !readOnly && !unavailable && (
           <button
             onClick={handleEdit}
-            disabled={isLoading || error !== null}
+            disabled={isLoading || readFailed || error !== null}
             className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
             title="Edit"
             aria-label="Edit file"
@@ -319,12 +319,15 @@ export function ConfigTab({
       )}
 
       {error && (
-        <div className="border-b border-border bg-destructive/10 px-3 py-2 text-[0.8rem] text-destructive">{error}</div>
+        <div className="border-b border-border bg-destructive/10 px-3 py-2 text-[0.8rem] text-destructive">
+          {error}
+          {readFailed && <button className="ml-2 underline" disabled={isLoading} onClick={refreshFile}>Retry</button>}
+        </div>
       )}
 
       <div className="flex-1 overflow-y-auto">
         {unavailable && <GatewayUnavailable what="workspace files" />}
-        {!exists && !isLoading && !error && !unavailable && (
+        {missing && !isLoading && !error && !writeAbsent && !editing && (
           <div className="px-3 py-4 text-center text-[0.8rem] text-muted-foreground">
             <p>File does not exist yet</p>
             <button

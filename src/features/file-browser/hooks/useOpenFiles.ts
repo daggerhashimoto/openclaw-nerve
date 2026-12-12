@@ -68,6 +68,10 @@ function basename(filePath: string): string {
   return filePath.split('/').pop() || filePath;
 }
 
+function fileSource(data: { remoteWorkspace?: boolean }): NonNullable<OpenFile['source']> {
+  return data.remoteWorkspace ? 'gateway' : 'local';
+}
+
 function matchesPathPrefix(candidatePath: string, prefix: string): boolean {
   return candidatePath === prefix || candidatePath.startsWith(`${prefix}/`);
 }
@@ -94,10 +98,8 @@ function getRestoredActiveTab(persistedTab: string, files: OpenFile[]): string {
     : files.at(-1)?.path ?? 'chat';
 }
 
-interface DirtyFileSnapshot {
-  content: string;
+interface DirtyFileSnapshot extends SaveFileTarget {
   savedContent: string;
-  mtime: number;
   /** The tab's changed-on-disk notice is up, so it comes back with the edits. */
   changedOnDisk?: boolean;
 }
@@ -105,6 +107,7 @@ interface DirtyFileSnapshot {
 interface SaveFileTarget {
   content: string;
   mtime: number;
+  source?: OpenFile['source'];
 }
 
 interface DirtyFileTarget extends SaveFileTarget {
@@ -137,6 +140,7 @@ function createSnapshotBackedOpenFile(filePath: string, snapshot: DirtyFileSnaps
     name: basename(filePath),
     content: snapshot.content,
     savedContent: snapshot.savedContent,
+    source: snapshot.source,
     dirty: snapshot.content !== snapshot.savedContent,
     locked: false,
     mtime: snapshot.mtime,
@@ -182,6 +186,7 @@ function collectDirtyFileTargets(
     dirtyFiles.set(path, {
       content: snapshot.content,
       mtime: snapshot.mtime,
+      source: snapshot.source,
     });
   }
 
@@ -190,6 +195,7 @@ function collectDirtyFileTargets(
     dirtyFiles.set(file.path, {
       content: file.content,
       mtime: file.mtime,
+      source: file.source,
     });
   }
 
@@ -205,6 +211,13 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
   const [activeTab, setActiveTabState] = useState<string>(() => loadPersistedTab(scopedAgentId));
   const [stateOwnerAgentId, setStateOwnerAgentId] = useState(scopedAgentId);
   const [dirtyFilePathsByAgent, setDirtyFilePathsByAgent] = useState<Record<string, string[]>>({});
+  const [tabLimit, setTabLimit] = useState<{
+    agentId: string;
+    requested: string;
+    candidate: string;
+    phase: 'choose' | 'saving' | 'saved' | 'failed';
+  } | null>(null);
+  if (tabLimit && tabLimit.agentId !== scopedAgentId) setTabLimit(null);
   const restoreRequestRef = useRef(0);
   const restorePersistedFilesRef = useRef<(targetAgentId?: string) => Promise<void>>(async () => {});
 
@@ -270,6 +283,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
         content: file.content,
         savedContent: file.savedContent,
         mtime: file.mtime,
+        source: file.source,
         changedOnDisk: file.changedOnDisk,
       });
     }
@@ -300,6 +314,12 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
   const claimStateOwnership = useCallback((targetAgentId: string) => {
     if (stateOwnerAgentIdRef.current === targetAgentId) return;
+    // A click before the restore finishes must not inherit the previous agent's tabs
+    // or replace drafts belonging to the newly selected agent.
+    const drafts = Array.from(dirtyFilesByAgentRef.current.get(targetAgentId) ?? [],
+      ([filePath, snapshot]) => createSnapshotBackedOpenFile(filePath, snapshot));
+    setOpenFiles(drafts);
+    openFilesRef.current = drafts;
     stateOwnerAgentIdRef.current = targetAgentId;
     setStateOwnerAgentId(targetAgentId);
   }, []);
@@ -397,7 +417,10 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
   const restorePersistedFiles = useCallback(async (targetAgentId = scopedAgentId) => {
     const requestId = ++restoreRequestRef.current;
-    const persistedPaths = loadPersistedFiles(targetAgentId);
+    const persistedPaths = new Set([
+      ...loadPersistedFiles(targetAgentId),
+      ...(dirtyFilesByAgentRef.current.get(targetAgentId)?.keys() ?? []),
+    ]);
     const persistedTab = loadPersistedTab(targetAgentId);
     const startBackgroundMutationVersion = getBackgroundMutationVersion(targetAgentId);
     const clearRestore = () => {
@@ -481,6 +504,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
               name: basename(path),
               content: data.content,
               savedContent: data.content,
+              source: fileSource(data),
               dirty: false,
               locked: false,
               mtime: data.mtime,
@@ -566,14 +590,19 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
   }, [claimStateOwnership]);
 
   const openFile = useCallback(async (filePath: string) => {
+    const requestAgentId = agentIdRef.current;
+    claimStateOwnership(requestAgentId);
     if (openFilesRef.current.some((file) => file.path === filePath)) {
       setActiveTab(filePath);
       return;
     }
 
-    const requestAgentId = agentIdRef.current;
+    const tabs = openFilesRef.current;
+    if (tabs.length >= MAX_OPEN_TABS && tabs.every(file => file.dirty)) {
+      setTabLimit({ agentId: requestAgentId, requested: filePath, candidate: tabs[0].path, phase: 'choose' });
+      return;
+    }
     const { scopedPathKey, token } = nextReadRequestToken(requestAgentId, filePath);
-    claimStateOwnership(requestAgentId);
 
     setOpenFiles((prev) => {
       const baseFiles = stateOwnerAgentIdRef.current === requestAgentId ? prev : [];
@@ -583,7 +612,12 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       let nextBase = baseFiles;
       if (nextBase.length >= MAX_OPEN_TABS) {
         const oldest = nextBase.find((file) => !file.dirty);
-        nextBase = oldest ? nextBase.filter((file) => file.path !== oldest.path) : nextBase.slice(1);
+        // Recheck in the updater too: an edit queued in this batch may have dirtied the last clean tab.
+        if (!oldest) {
+          setTabLimit({ agentId: requestAgentId, requested: filePath, candidate: nextBase[0].path, phase: 'choose' });
+          return baseFiles;
+        }
+        nextBase = nextBase.filter((file) => file.path !== oldest.path);
       }
 
       const newFile: OpenFile = {
@@ -627,6 +661,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
           ...file,
           content: data.content,
           savedContent: data.content,
+          source: fileSource(data),
           mtime: data.mtime,
           loading: false,
           error: undefined,
@@ -700,6 +735,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
           path: filePath,
           content: file.content,
           expectedMtime: options?.overwrite ? undefined : file.mtime,
+          source: file.source,
           agentId: requestAgentId,
         }),
       });
@@ -765,6 +801,47 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     return saveFileForAgent(filePath, requestAgentId, undefined, options);
   }, [saveFileForAgent]);
 
+  // Resume only after React has applied the save. An edit that landed while the save
+  // was out keeps the tab dirty, so the original eviction rule must still apply.
+  useEffect(() => {
+    if (tabLimit?.phase !== 'saved') return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || agentIdRef.current !== tabLimit.agentId) return;
+      setTabLimit(null);
+      void openFile(tabLimit.requested);
+    });
+    return () => { cancelled = true; };
+  }, [tabLimit, openFile]);
+
+  const tabLimitDialog = tabLimit && {
+    open: true,
+    title: 'All file tabs have unsaved changes',
+    message: tabLimit.phase === 'failed'
+      ? `Could not save ${tabLimit.candidate}. Cancel to review the file or choose another tab.`
+      : `Save and close ${tabLimit.candidate} to open ${tabLimit.requested}?`,
+    busy: tabLimit.phase === 'saving' || tabLimit.phase === 'saved',
+    confirmLabel: tabLimit.phase === 'saving' ? 'Saving…' : 'Save and close',
+    alternateLabel: 'Next tab',
+    cancelLabel: 'Cancel',
+    onCancel: () => setTabLimit(null),
+    onAlternate: () => {
+      const tabs = openFilesRef.current;
+      const index = tabs.findIndex(file => file.path === tabLimit.candidate);
+      const next = tabs[(index + 1) % tabs.length];
+      setTabLimit(next ? { ...tabLimit, candidate: next.path, phase: 'choose' } : null);
+    },
+    onConfirm: async () => {
+      if (agentIdRef.current !== tabLimit.agentId) return;
+      setTabLimit({ ...tabLimit, phase: 'saving' });
+      const result = await saveFile(tabLimit.candidate, { reportFailure: true });
+      setTabLimit(current => current?.phase === 'saving' && current.agentId === tabLimit.agentId
+        && current.candidate === tabLimit.candidate && current.requested === tabLimit.requested
+        ? { ...current, phase: result.ok ? 'saved' : 'failed' }
+        : current);
+    },
+  };
+
   /**
    * Reads a tab's file from disk into the tab. With `keepUnsavedEdits` (a change on disk the
    * operator did not ask for), a tab that has unsaved edits by then keeps them and is flagged instead.
@@ -829,12 +906,14 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       setOpenFiles((prev) => {
         const next = prev.map((file) => {
           if (file.path !== filePath) return file;
-          if (options?.onlyIfChanged && !file.error && file.mtime === data.mtime) return file;
+          const source = fileSource(data);
+          if (options?.onlyIfChanged && !file.error && file.mtime === data.mtime && file.source === source) return file;
           if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
           return {
             ...file,
             content: data.content,
             savedContent: data.content,
+            source,
             dirty: false,
             mtime: data.mtime,
             error: undefined,
@@ -1124,6 +1203,8 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     remapOpenPaths,
     closeOpenPathsByPrefix,
     hasDirtyFiles: visibleOpenFiles.some((file) => file.dirty) || visibleDirtyFilePaths.length > 0,
+    hasAnyDirtyFiles: visibleOpenFiles.some(file => file.dirty) || Object.values(dirtyFilePathsByAgent).some(paths => paths.length > 0),
+    tabLimitDialog,
     getDirtyFilePaths,
     saveAllDirtyFiles,
     discardAllDirtyFiles,

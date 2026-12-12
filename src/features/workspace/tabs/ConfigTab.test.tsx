@@ -80,6 +80,22 @@ describe('ConfigTab', () => {
     });
   });
 
+  it('offers Retry on failed reads and only offers Create for an explicit missing file', async () => {
+    const user = userEvent.setup();
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ ok: false, error: 'Gateway timeout' }, { ok: false, status: 502 }))
+      .mockResolvedValueOnce(jsonResponse(null, { ok: false, status: 404 }))
+      .mockResolvedValueOnce(jsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 }));
+    render(<ConfigTab agentId="alpha" />);
+    for (const message of ['Gateway timeout', 'Failed to load']) {
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /create/i })).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+    }
+    expect(await screen.findByRole('button', { name: /create soul/i })).toBeInTheDocument();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+  });
+
   it('creates CHAT_PATH_LINKS.json with the shared template seeded from browser/workspace context', async () => {
     const user = userEvent.setup();
     let putBody: string | undefined;

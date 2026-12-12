@@ -92,12 +92,18 @@ const SessionList = lazy(() => import('@/features/sessions/SessionList').then(m 
 const WorkspacePanel = lazy(() => import('@/features/workspace/WorkspacePanel').then(m => ({ default: m.WorkspacePanel })));
 
 // Lazy-loaded view modes & heavy surfaces (keeps Desk boot bundle small)
-const loadAttentionView = () => import('@/features/attention').then(m => ({ default: m.AttentionView }));
-const AttentionView = lazy(loadAttentionView);
-const BoardFleetReader = lazy(() => import('@/features/attention').then(m => ({ default: m.BoardFleetReader })));
-const ChatPanel = lazy(() => import('@/features/chat/ChatPanel').then(m => ({ default: m.ChatPanel })));
+// Keep the Desk UI out of Chat and Tasks when only the counts are needed.
+const AttentionView = lazy(() => import('@/features/attention/AttentionView').then(m => ({ default: m.AttentionView })));
+const BoardFleetReader = lazy(() => import('@/features/attention/BoardFleetReader').then(m => ({ default: m.BoardFleetReader })));
+const loadChatPanel = () => import('@/features/chat/ChatPanel');
+const ChatPanel = lazy(() => loadChatPanel().then(m => ({ default: m.ChatPanel })));
 const FileTreePanel = lazy(() => import('@/features/file-browser/FileTreePanel').then(m => ({ default: m.FileTreePanel })));
-const TabbedContentArea = lazy(() => import('@/features/file-browser/TabbedContentArea').then(m => ({ default: m.TabbedContentArea })));
+const TabbedContentArea = lazy(() => {
+  // The tab area always mounts Chat. Start both downloads together and let
+  // Chat's own error boundary handle a failed import without blocking file tabs.
+  void loadChatPanel().catch(() => {});
+  return import('@/features/file-browser/TabbedContentArea').then(m => ({ default: m.TabbedContentArea }));
+});
 const WorkspaceSwitchDialog = lazy(() => import('@/components/WorkspaceSwitchDialog').then(m => ({ default: m.WorkspaceSwitchDialog })));
 const SpawnAgentDialog = lazy(() => import('@/features/sessions/SpawnAgentDialog').then(m => ({ default: m.SpawnAgentDialog })));
 const IncomingCallSheet = lazy(() => import('@/features/calls/IncomingCallSheet').then(m => ({ default: m.IncomingCallSheet })));
@@ -1825,11 +1831,13 @@ export default function App({ onLogout }: AppProps) {
          * See: https://github.com/.../issues/64
          */}
         {/* While another view is open, the board is read in the background so the top bar keeps the Desk's counts */}
-        <SilentBoundary name="BoardFleetReader">
-          <Suspense fallback={null}>
-            <BoardFleetReader active={viewMode !== 'attention'} kanbanEnabled={kanbanVisible} />
-          </Suspense>
-        </SilentBoundary>
+        {viewMode !== 'attention' && (
+          <SilentBoundary name="BoardFleetReader">
+            <Suspense fallback={null}>
+              <BoardFleetReader active kanbanEnabled={kanbanVisible} />
+            </Suspense>
+          </SilentBoundary>
+        )}
         {/* Attention stays mounted after its first showing and is only hidden while another view is open */}
         {attentionMounted && (
           <div

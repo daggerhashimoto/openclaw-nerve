@@ -379,8 +379,11 @@ vi.mock('@/components/TopBar', () => ({
   },
 }));
 
-vi.mock('@/features/attention', () => ({
-  BoardFleetReader: () => null,
+vi.mock('@/features/attention/BoardFleetReader', () => ({
+  BoardFleetReader: ({ active }: { active: boolean }) => active ? <div data-testid="background-counts" /> : null,
+}));
+
+vi.mock('@/features/attention/AttentionView', () => ({
   AttentionView: ({ active, onOpen }: {
     active: boolean;
     onOpen: (target: { type: string; [key: string]: unknown }) => void;
@@ -2012,6 +2015,20 @@ describe('App Desk landing', () => {
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'true');
+    expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('chat-room-names')).not.toBeInTheDocument();
+  });
+
+  it('opens a saved chat with background counts and hands them over when Desk opens', async () => {
+    seedChatLanding();
+    render(<App />);
+    expect(await screen.findByTestId('chat-room-names')).toBeInTheDocument();
+    expect(await screen.findByTestId('background-counts')).toBeInTheDocument();
+    expect(screen.queryByTestId('attention-view')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(await screen.findByTestId('attention-view')).toHaveAttribute('data-active', 'true');
+    expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
   });
 
   it('opens a session from the brief on the Chat tab, and back returns to the Desk', async () => {

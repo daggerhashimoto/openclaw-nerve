@@ -24,6 +24,27 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    {
+      name: 'preload-authenticated-app',
+      apply: 'build',
+      transformIndexHtml: {
+        order: 'post',
+        handler(_html, { path, bundle }) {
+          if (path !== '/index.html' || !bundle) return
+          // AuthGate already loads this chunk on every visit. Let the HTML
+          // parser discover it alongside React without executing it early.
+          const app = Object.values(bundle).find(file =>
+            file.type === 'chunk' && file.facadeModuleId?.endsWith('/src/features/auth/AuthenticatedApp.tsx'),
+          )
+          if (!app) return
+          return [{
+            tag: 'link',
+            attrs: { rel: 'modulepreload', crossorigin: true, href: `/${app.fileName}` },
+            injectTo: 'head',
+          }]
+        },
+      },
+    },
     // injectManifest keeps the worker source in src/sw so push can be added
     // later without touching the caching policy (docs/PWA.md).
     VitePWA({

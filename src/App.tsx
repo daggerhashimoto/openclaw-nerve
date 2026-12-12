@@ -55,7 +55,7 @@ import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/se
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { createAgentSwitchCommands, createCommands, createSessionCommands } from '@/features/command-palette/commands';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
-import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig } from '@/features/chat/chatPathLinks';
+import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig, type ChatPathLinksConfig } from '@/features/chat/chatPathLinks';
 import { useOpenFiles } from '@/features/file-browser/hooks/useOpenFiles';
 import type { FileTreeChangeEvent } from '@/features/file-browser/FileTreePanel';
 import { useEdgeSwipeToOpen } from '@/features/file-browser/hooks/useEdgeSwipeToOpen';
@@ -68,7 +68,7 @@ import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/feature
 import { isRawAssetFile } from '@/features/file-browser/utils/fileTypes';
 import { buildAgentRootSessionKey, getAgentDisplayName, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
-import { getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
+import { getListedWorkspaceAgentId, getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
 import type { VoiceCallTarget } from '@/features/voice-call/useVoiceCall';
 import { MissedCallsButton, type AgentIdentity } from '@/features/calls/MissedCallsButton';
 import { useIncomingCalls } from '@/features/calls/useIncomingCalls';
@@ -177,7 +177,7 @@ export default function App({ onLogout }: AppProps) {
   const {
     sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
     busyState, agentStatus, streamedTokens, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
-    agentName,
+    agentName, defaultSessionKey,
   } = useSessionContext();
 
   // Chat state
@@ -403,7 +403,10 @@ export default function App({ onLogout }: AppProps) {
     setFileBrowserCollapsed(prev => !prev);
   }, [setFileBrowserCollapsed]);
 
-  const workspaceAgentId = useMemo(() => getWorkspaceAgentId(currentSession), [currentSession]);
+  const workspaceAgentId = useMemo(
+    () => getListedWorkspaceAgentId(currentSession, sessions, defaultSessionKey),
+    [currentSession, sessions, defaultSessionKey],
+  );
   // Any room of the workspace's agent family at work lights the file it touches, not only the open chat.
   const workspaceAgentRunning = useMemo(
     () => isGenerating || sessions.some((session) => (
@@ -631,40 +634,26 @@ export default function App({ onLogout }: AppProps) {
     setPendingTaskId(taskId);
     setViewMode('kanban', options);
   }, [setViewMode]);
-  const [chatPathLinkPrefixes, setChatPathLinkPrefixes] = useState<string[]>(
-    DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes,
-  );
-  const [chatPathLinkAliases, setChatPathLinkAliases] = useState<Record<string, string>>(
-    DEFAULT_CHAT_PATH_LINKS_CONFIG.aliases,
-  );
+  const [chatLinks, setChatLinks] = useState<{ agentId: string; config: ChatPathLinksConfig } | null>(null);
+  const { prefixes: chatPathLinkPrefixes, aliases: chatPathLinkAliases } =
+    chatLinks?.agentId === workspaceAgentId ? chatLinks.config : DEFAULT_CHAT_PATH_LINKS_CONFIG;
   const [addToChatEnabled, setAddToChatEnabled] = useState(false);
 
   useEffect(() => {
+    if (!workspaceAgentId) return;
     const params = new URLSearchParams({ agentId: workspaceAgentId });
     const controller = new AbortController();
 
     void fetchGatewayRoute(`/api/workspace/chatPathLinks?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(workspaceAgentId))
       .then(async (res) => {
-        if (res.status === 404) {
-          setChatPathLinkPrefixes(DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes);
-          setChatPathLinkAliases(DEFAULT_CHAT_PATH_LINKS_CONFIG.aliases);
-          return;
-        }
+        if (!res.ok) return DEFAULT_CHAT_PATH_LINKS_CONFIG;
         const data = await res.json() as { ok: boolean; content?: string };
-        if (!data.ok || !data.content) {
-          setChatPathLinkPrefixes(DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes);
-          setChatPathLinkAliases(DEFAULT_CHAT_PATH_LINKS_CONFIG.aliases);
-          return;
-        }
-        const parsed = parseChatPathLinksConfig(data.content);
-        setChatPathLinkPrefixes(parsed.prefixes);
-        setChatPathLinkAliases(parsed.aliases);
+        return data.ok && data.content ? parseChatPathLinksConfig(data.content) : DEFAULT_CHAT_PATH_LINKS_CONFIG;
       })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setChatPathLinkPrefixes(DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes);
-          setChatPathLinkAliases(DEFAULT_CHAT_PATH_LINKS_CONFIG.aliases);
-        }
+      .catch(() => DEFAULT_CHAT_PATH_LINKS_CONFIG)
+      .then(config => {
+        if (controller.signal.aborted) return;
+        setChatLinks(config === DEFAULT_CHAT_PATH_LINKS_CONFIG ? null : { agentId: workspaceAgentId, config });
       });
 
     return () => controller.abort();
@@ -821,6 +810,7 @@ export default function App({ onLogout }: AppProps) {
   const openWorkspacePath = useCallback(async (targetPath: string, basePath?: string) => {
     const epoch = workspaceEpoch.current;
     const params = new URLSearchParams({ path: targetPath, agentId: workspaceAgentId });
+    if (!workspaceAgentId) return;
     if (basePath) {
       params.set('relativeTo', basePath);
     }
@@ -1763,7 +1753,7 @@ export default function App({ onLogout }: AppProps) {
       
       <main id="main-content" tabIndex={-1} className="nerve-shell-main flex-1 flex overflow-hidden min-h-0 outline-none">
         {/* File tree: desktop inline, mobile drawer */}
-        {!isCompactLayout && chatMounted && (
+        {workspaceAgentId && !isCompactLayout && chatMounted && (
           <div className={`nerve-col-left ${fullAreaView ? 'hidden' : fileBrowserCollapsed ? 'contents' : 'h-full min-h-0 bg-background'}`}>
             <PanelErrorBoundary name="File Explorer">
               <Suspense fallback={fileBrowserCollapsed ? null : <LoadingStatus label="Loading files" />}>
@@ -1788,7 +1778,7 @@ export default function App({ onLogout }: AppProps) {
           </div>
         )}
 
-        {showCompactFileBrowser && chatMounted && (
+        {workspaceAgentId && showCompactFileBrowser && chatMounted && (
           <>
             <button
               type="button"

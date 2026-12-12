@@ -59,6 +59,15 @@ describe('WorkspacePanel', () => {
     mockUseSettings.mockClear();
   });
 
+  it('waits for a workspace before mounting a remembered Config tab', () => {
+    localStorage.setItem('nerve-workspace-tab', 'config');
+    const props = { memories: [], onRefreshMemories: vi.fn() };
+    const { rerender } = render(<WorkspacePanel {...props} workspaceAgentId="" />);
+    expect(configTabRenderLog).toEqual([]);
+    rerender(<WorkspacePanel {...props} workspaceAgentId="ops" />);
+    expect(configTabRenderLog).toEqual([{ agentId: 'ops' }]);
+  });
+
   it('recomputes the config subview from storage on agent switch before mounting the child tab', async () => {
     localStorage.setItem('nerve-workspace-tab', 'config');
     localStorage.setItem('nerve-config-view', 'skills');

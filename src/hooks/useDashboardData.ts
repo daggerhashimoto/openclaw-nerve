@@ -68,7 +68,7 @@ interface FileChangedEventData {
 
 export function useDashboardData(options: DashboardDataOptions = {}): DashboardDataState {
   const { subscribe, connectionState } = useGateway();
-  const activeAgentId = options.agentId ?? 'main';
+  const activeAgentId = options.agentId ?? '';
   const enabled = options.enabled ?? true;
   const [memories, setMemories] = useState<Memory[]>([]);
   const [memoriesLoading, setMemoriesLoading] = useState(true);
@@ -91,6 +91,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const memoryRequestRef = useRef(0);
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
+    if (!activeAgentId || agentIdRef.current !== activeAgentId) return;
     const requestAgentId = activeAgentId;
     if (agentIdRef.current !== requestAgentId || signal?.aborted) return;
     const rev = claimMemoryRevision(requestAgentId);
@@ -238,9 +239,9 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     return () => window.removeEventListener(MEMORIES_SYNC_EVENT, handleMemoriesSync);
   }, []);
 
-  // Initial fetch and polling
+  // Usage and the shared event stream can start before a workspace is known.
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !activeAgentId) return;
     const controller = new AbortController();
     
     // Initial fetch

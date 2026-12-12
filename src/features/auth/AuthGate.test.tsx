@@ -1,8 +1,11 @@
 import '@testing-library/jest-dom';
-import { StrictMode, useContext, useEffect, useRef } from 'react';
+import { lazy, StrictMode, useContext, useEffect, useRef, type ComponentType } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginPage } from './LoginPage';
+
+let MockApp: ComponentType = () => null;
+vi.mock('./AuthenticatedApp', () => ({ default: () => <MockApp /> }));
 
 describe('LoginPage focus restoration', () => {
   it('only offers token guidance for servers configured for token sign-in', () => {
@@ -49,12 +52,11 @@ describe('AuthGate startup', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch;
     vi.resetModules();
-    vi.doMock('./AuthenticatedApp', () => ({ default: () => null }));
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
-    vi.doUnmock('./AuthenticatedApp');
+    MockApp = () => null;
     vi.restoreAllMocks();
   });
 
@@ -92,7 +94,7 @@ describe('AuthGate startup', () => {
     globalThis.fetch = vi.fn().mockReturnValueOnce(status)
       .mockImplementation(async () => new Response(JSON.stringify({ wsUrl: 'ws://official' })));
     const { InitialConnectDefaults } = await import('./connectDefaults');
-    vi.doMock('./AuthenticatedApp', async () => {
+    MockApp = lazy(async () => {
       await chunk;
       function AppProbe() {
         const take = useContext(InitialConnectDefaults);

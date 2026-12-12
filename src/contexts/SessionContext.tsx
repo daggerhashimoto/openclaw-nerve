@@ -39,8 +39,10 @@ const TERMINAL_PING_DEDUP_MS = 5_000;
 
 // Use the full session list for the sidebar so older root chats stay visible.
 const FULL_SESSIONS_LIMIT = 1000;
-// Enough recent rows to confirm a common opening room while the full list is in flight.
+// Enough recent rows to confirm a common opening room before the full list.
 const RECENT_SESSIONS_LIMIT = 16;
+// One budget for both preview and history, including a slow or missing reply.
+const OPENING_HISTORY_BUDGET_MS = 500;
 const MAIN_SESSION_KEY = 'agent:main:main';
 /**
  * The chat open in this browser tab, so a reload reopens it. Per tab (sessionStorage), so two tabs
@@ -89,6 +91,7 @@ function coversKnownSessions(
 const HIDDEN_STORE_RECHECK_MS = 5 * 60_000;
 /** How often agent identities are re-read, so a rename reaches labels without a reload. */
 const IDENTITY_REFRESH_MS = 60_000;
+const ROSTER_WAIT_MS = 2500;
 /** A workspace identity file stays fresh this long before it is read again. */
 const IDENTITY_FILE_TTL_MS = 5 * 60_000;
 /** A file with no usable Name is retried this often, in case it is filled in later. */
@@ -225,6 +228,8 @@ interface SessionContextValue {
   /** Time of the last good list when a refresh failed. */
   sessionsUpdatedAt?: number | null;
   currentSession: string;
+  /** Release the full list as soon as the first conversation has loaded or failed. */
+  finishOpeningHistory: () => void;
   setCurrentSession: (key: string) => void;
   busyState: Record<string, boolean>;
   agentStatus: Record<string, GranularAgentState>;
@@ -279,6 +284,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // What agents.list reports, by agent id: the gateway's own view outranks a workspace file.
   const [gatewayIdentityNames, setGatewayIdentityNames] = useState<Record<string, string>>({});
   const identityAttemptedAtRef = useRef<Record<string, number>>({});
+  const identityRetryAfter = useRef(0);
+  const [rosterReady, setRosterReady] = useState<number | null>(null);
   // Bumped by the poll and by a refresh, so identities are re-read without waiting for a reload.
   const [identityRevision, setIdentityRevision] = useState(0);
   const [unreadSessionKeys, setUnreadSessionKeys] = useState<Set<string>>(new Set());
@@ -307,12 +314,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // their effects. A zero-delay timer can fire before React mounts the chat.
   const initialRoomCommit = useRef<((committed: boolean) => void) | null>(null);
   const requestedRecent = useRef(false);
+  const resumeList = useRef<(() => void) | null>(null);
+  const finishOpeningHistory = useCallback(() => {
+    resumeList.current?.();
+    resumeList.current = null;
+  }, []);
   useEffect(() => {
     if (!currentSession) return;
     initialRoomCommit.current?.(true);
     initialRoomCommit.current = null;
   }, [currentSession]);
   const invalidateRefreshes = useCallback(() => {
+    finishOpeningHistory();
     initialRoomCommit.current?.(false);
     initialRoomCommit.current = null;
     refreshLandedRef.current = ++refreshStartedRef.current;
@@ -320,7 +333,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     refreshingRef.current.clear();
     eventRefreshDue.current = false;
     lastGoodSessionsAt.current = null;
-  }, []);
+  }, [finishOpeningHistory]);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
   // Statuses read from a run's snapshot rather than brought by a frame (see the seeding effect),
   // and the sessions read for the run they have going, each with the token of its read and what the
@@ -466,8 +479,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // agents.list reports the identity the gateway itself holds. It outranks a workspace file and
   // reaches the labels without that file being fetched again.
   useEffect(() => {
-    if (connectionState !== 'connected') return;
+    if (connectionState !== 'connected') {
+      setRosterReady(null);
+      return;
+    }
     let cancelled = false;
+    // Let missing names fall back to files even if agents.list hangs.
+    const fallback = setTimeout(() => setRosterReady(identityRevision), ROSTER_WAIT_MS);
     void (async () => {
       try {
         const answer = await rpc('agents.list', {});
@@ -480,23 +498,36 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       } catch {
         if (!cancelled) setDefaultSessionKey(previous => previous ?? null);
         // Keep the names from the last answer; the workspace fallback still covers unknown agents.
+      } finally {
+        clearTimeout(fallback);
+        if (!cancelled) setRosterReady(identityRevision);
       }
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(fallback); };
   }, [connectionState, identityRevision, rpc]);
+
+  // Token updates and a reordered sidebar should not abort and restart file
+  // requests. A root id is one colon-delimited segment of the session key.
+  const identityRoots = useMemo(() => {
+    const roots = new Set<string>();
+    for (const row of sessions) {
+      const key = getSessionKey(row);
+      if (!isTopLevelAgentSessionKey(key)) continue;
+      const id = getRootAgentId(key);
+      if (id && id !== 'main') roots.add(id);
+    }
+    return [...roots].sort().join(':');
+  }, [sessions]);
 
   // Workspace identity files are the fallback for agents the gateway does not register. A read
   // stays fresh for a while and a missing Name is retried on a bounded interval, so a placeholder
   // or an old name is never kept forever. Neither source may store template text.
   useEffect(() => {
+    if (connectionState !== 'connected' || rosterReady !== identityRevision || !identityRoots) return;
+    if (!sessionsReady && !sessionsFailure) return;
     const now = Date.now();
-    const rootAgentIds = Array.from(new Set(
-      sessions
-        .map((session) => getSessionKey(session))
-        .filter(isTopLevelAgentSessionKey)
-        .map((sessionKey) => getRootAgentId(sessionKey))
-        .filter((rootId): rootId is string => Boolean(rootId) && rootId !== 'main'),
-    )).filter((rootId) => {
+    if (now < identityRetryAfter.current) return;
+    const rootAgentIds = identityRoots.split(':').filter((rootId) => {
       if (gatewayIdentityNames[rootId]) return false;
       const attemptedAt = identityAttemptedAtRef.current[rootId] ?? 0;
       const freshFor = rootIdentityNames[rootId] ? IDENTITY_FILE_TTL_MS : IDENTITY_FILE_RETRY_MS;
@@ -510,6 +541,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       try {
         const params = new URLSearchParams({ agentId: rootId });
         const res = await fetchGatewayRoute(`/api/workspace/identity?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(rootId));
+        // The server shares this read budget across agents. Keep existing
+        // labels and let the regular identity poll retry after the cooldown.
+        if (res.status === 429 && !controller.signal.aborted) {
+          const seconds = Number(res.headers?.get('Retry-After'));
+          const wait = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : IDENTITY_FILE_RETRY_MS;
+          identityRetryAfter.current = Math.max(identityRetryAfter.current, Date.now() + wait);
+          return null;
+        }
         // No way to read the agent's files on this gateway answers 200 with a typed body and no
         // content, which reads below as a miss, as a missing file does here.
         if (res.status === 404) {
@@ -574,7 +613,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
 
     return () => controller.abort();
-  }, [gatewayIdentityNames, identityRevision, rootIdentityMisses, rootIdentityNames, sessions]);
+  }, [connectionState, gatewayIdentityNames, identityRevision, identityRoots, rosterReady, rootIdentityMisses, rootIdentityNames, sessionsFailure, sessionsReady]);
 
   // A gateway name outranks a workspace file; either is dropped when it is only template text.
   const resolvedIdentityNames = useMemo(() => {
@@ -808,14 +847,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
       };
 
-      // Never make the full read wait for the optional preview. It alone decides
-      // readiness, missing rooms and removal. Older gateways keep a single read.
+      // The full list can overtake history even when sent second. Give the
+      // opening chat a bounded head start. Only the full list decides readiness.
       if (!requestedRecent.current && methods?.has('sessions.list') && !currentSessionRef.current && initial()) {
         requestedRecent.current = true;
         void rpc('sessions.list', { limit: RECENT_SESSIONS_LIMIT }).then((result) => {
-          const rows = (result as SessionsListResponse | null)?.sessions;
+          const page = result as SessionsListResponse | null;
+          const rows = page?.sessions;
           if (!fullListArrived && refreshingRef.current.has(refreshId) && Array.isArray(rows)) openRoom(rows, true);
-        }).catch(() => { /* The full list is already on its way. */ });
+          // No confirmed room, or the whole list fits in the preview.
+          if (!opening || page?.hasMore === false) finishOpeningHistory();
+        }).catch(finishOpeningHistory);
+        if (methods.has('chat.history')) {
+          await new Promise<void>(resolve => {
+            const deadline = setTimeout(finishOpeningHistory, OPENING_HISTORY_BUDGET_MS);
+            resumeList.current = () => { clearTimeout(deadline); resolve(); };
+          });
+          if (!mountedRef.current || refreshId !== refreshStartedRef.current) return;
+        }
       }
       const answer = await fetchAuthoritativeSessions(rows => {
         fullListArrived = true;
@@ -917,7 +966,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         void refreshSessionsRef.current();
       }
     }
-  }, [connectionState, fetchAuthoritativeSessions, methods, reportSessions, rpc, setCurrentSession]);
+  }, [connectionState, fetchAuthoritativeSessions, finishOpeningHistory, methods, reportSessions, rpc, setCurrentSession]);
 
   const refreshSessionsRef = useRef(refreshSessions);
   // Coalesce scheduled reads only. A manual refresh after a write must be
@@ -1517,6 +1566,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     sessionsError: sessionsFailure ? 'Can’t load agents' : null,
     sessionsUpdatedAt: sessionsFailure?.updatedAt ?? null,
     currentSession,
+    finishOpeningHistory,
     setCurrentSession,
     busyState,
     agentStatus,
@@ -1534,7 +1584,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     agentName,
     defaultSessionKey,
   }), [
-    displaySessions, sessionsLoading, sessionsReady, sessionsFailure, currentSession, setCurrentSession, busyState, agentStatus, streamedTokens,
+    displaySessions, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead,
     abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     updateSessionFromEvent, agentName, defaultSessionKey,

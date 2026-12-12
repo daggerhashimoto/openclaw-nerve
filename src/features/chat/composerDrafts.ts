@@ -27,7 +27,7 @@ interface Snapshot {
   attachmentError: string | null;
   answering?: string;
   privateAnswer?: boolean;
-  privateSpeech?: ReadonlyMap<string, string>;
+  recordings?: ReadonlyMap<string, { text: string; secret: boolean }>;
   sending: boolean;
   staging: number;
   unknown?: UnknownDelivery;
@@ -75,11 +75,11 @@ class ComposerDraft {
   };
 
   setError = (attachmentError: string | null) => this.update({ attachmentError });
-  setPrivateSpeech = (id: string, text?: string) => {
-    const recordings = new Map(this.value.privateSpeech);
-    if (text === undefined) recordings.delete(id);
-    else recordings.set(id, text);
-    this.update({ privateSpeech: recordings.size ? recordings : undefined });
+  setRecording = (id: string, answer?: { text: string; secret: boolean }) => {
+    const recordings = new Map(this.value.recordings);
+    if (answer === undefined) recordings.delete(id);
+    else recordings.set(id, answer);
+    this.update({ recordings: recordings.size ? recordings : undefined });
   };
   setStaging = (change: (count: number) => number) => this.update({ staging: change(this.value.staging) });
 
@@ -112,7 +112,7 @@ export function composerDraftFor(room: string) {
     const inactive = [...rooms].filter(([, entry]) => !entry.visible && entry !== draft);
     const evicted = inactive.find(([, entry]) => {
       const snap = entry.read();
-      return !snap.text && !snap.privateSpeech && !snap.stagedAttachments.length && !snap.unknown && !snap.sending && !snap.staging;
+      return !snap.text && !snap.recordings && !snap.stagedAttachments.length && !snap.unknown && !snap.sending && !snap.staging;
     });
     if (evicted) {
       rooms.delete(evicted[0]);

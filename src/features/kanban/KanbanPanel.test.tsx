@@ -159,6 +159,19 @@ describe('KanbanPanel initial task', () => {
     expect(screen.getByText('drawer: Second')).toBeInTheDocument();
   });
 
+  it.each([1, 4])('loads the replacement of an open version %i task even when its version restarts', async version => {
+    board.tasks = [makeTask({ creationId: 'old', version })];
+    const view = render(<KanbanPanel />);
+    await userEvent.setup().click(screen.getByText('open task-1'));
+    expect(screen.getByText('drawer: Task on the board')).toBeInTheDocument();
+    const replacement = makeTask({ creationId: 'new', version: 1, title: 'Replacement' });
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(replacement)));
+    board.tasks = [{ ...replacement, summary: true }];
+    view.rerender(<KanbanPanel />);
+    expect(await screen.findByText('drawer: Replacement')).toBeInTheDocument();
+    expect(screen.getByText('version: 1')).toBeInTheDocument();
+  });
+
   it('shows what an action returns for a task beyond the loaded page', async () => {
     const user = userEvent.setup();
     const farTodo = makeTask({ id: 'task-301', title: 'Task beyond the first page', status: 'todo' });

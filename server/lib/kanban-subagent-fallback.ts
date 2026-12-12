@@ -13,7 +13,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { resolveKanbanAssigneeRootSessionKey } from './kanban-assignee.js';
+import { kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from './kanban-assignee.js';
 import { gatewayRpcCall } from './gateway-rpc.js';
 
 export interface KanbanFallbackLaunchResult {
@@ -51,11 +51,11 @@ export function resolveKanbanFallbackParentSessionKey(assignee?: string): string
 }
 
 function buildChildSessionKey(parentSessionKey: string): string {
-  const match = parentSessionKey.match(/^agent:([^:]+):main$/);
-  if (!match) {
+  const agentId = kanbanRootAgentId(parentSessionKey);
+  if (!agentId) {
     throw new Error(`Parent agent session must be a top-level root: ${parentSessionKey}`);
   }
-  return `agent:${match[1]}:subagent:${randomUUID()}`;
+  return `agent:${agentId}:subagent:${randomUUID()}`;
 }
 
 /**

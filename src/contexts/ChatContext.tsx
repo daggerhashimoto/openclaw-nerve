@@ -59,6 +59,7 @@ import {
   QUIET_RUN_READ_ROWS,
 } from '@/features/chat/operations';
 import { systemNotice } from '@/features/chat/types';
+import { reconcileComposerDelivery } from '@/features/chat/composerDrafts';
 import { chatErrorText } from '@/features/chat/operations/chatError';
 import { isSessionLive } from '@/lib/paneState';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
@@ -157,7 +158,6 @@ function showsRunGoing(classified: NonNullable<ReturnType<typeof classifyStreamE
 
 /** What the socket rejects a request with when it went out and its answer was lost (see useWebSocket). */
 const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected', 'Timeout']);
-const MAY_HAVE_GONE_THROUGH = 'It may have gone through: check the chat before sending it again.';
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { connectionState, rpc, subscribe } = useGateway();
@@ -324,6 +324,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     readsApplied,
     stageRead,
   } = msgHook;
+  // History loads on room entry and reconnect. A recorded send resolves only its own draft.
+  useEffect(() => {
+    reconcileComposerDelivery(currentSession, getAllMessages());
+  }, [currentSession, msgHook.messages, getAllMessages]);
   const {
     triggerRecovery,
     clearDisconnectState,
@@ -1479,15 +1483,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       // The message went out and its answer was lost: the gateway may have taken it.
       const unconfirmed = UNCONFIRMED_SEND_ERRORS.has(errMsg);
       if (sendSession === currentSessionRef.current) {
-        const failMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: true } : m;
+        const failMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: !unconfirmed, unconfirmed } : m;
         msgHook.setAllMessages(prev => prev.map(failMsg));
         msgHook.setMessages((prev: ChatMsg[]) => prev.map(failMsg));
 
-        const errMsgBubble = systemNotice(unconfirmed
-          ? `Send error: no answer came from the Gateway for this message. ${MAY_HAVE_GONE_THROUGH}`
-          : `Send error: ${errMsg}`);
-        msgHook.setAllMessages(prev => [...prev, errMsgBubble]);
-        msgHook.setMessages((prev: ChatMsg[]) => [...prev, errMsgBubble]);
+        if (!unconfirmed) {
+          const errMsgBubble = systemNotice(`Send error: ${errMsg}`);
+          msgHook.setAllMessages(prev => [...prev, errMsgBubble]);
+          msgHook.setMessages((prev: ChatMsg[]) => [...prev, errMsgBubble]);
+        }
       }
       // A run that was on screen before this send is still going
       if (!runOnScreen) {
@@ -1497,7 +1501,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           setRunStartedAt(null);
         }
       }
-      return unconfirmed ? { ok: false, error: errMsg, unconfirmed: true } : { ok: false, error: errMsg };
+      return unconfirmed ? { ok: false, error: errMsg, unconfirmed: true, sendKey: idempotencyKey } : { ok: false, error: errMsg };
     }
   }, [rpc, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking, runClocks, readTail, stageRead, restoreRun, recordHistoryHeartbeat, getGeneration, scheduleHistoryRefresh, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
 

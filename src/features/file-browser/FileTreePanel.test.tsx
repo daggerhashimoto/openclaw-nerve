@@ -232,6 +232,16 @@ describe('FileTreePanel', () => {
   });
 
   describe('context menu add to chat', () => {
+    it('keeps compact rows usable after a failed revalidation and offers a retry', () => {
+      mockUseFileTree.mockReturnValue({ ...defaultMockHook, error: 'Failed to load file tree' });
+      render(<FileTreePanel workspaceAgentId="agent-a" onOpenFile={mockOnOpenFile} isCompactLayout collapsed={false} onCollapseChange={vi.fn()} />);
+      expect(screen.getByRole('alert')).toHaveTextContent('Could not refresh');
+      const item = screen.getByText('package.json').closest('[role="treeitem"]');
+      expect(item?.closest('[style*="height: 44px"]')).toBeTruthy();
+      fireEvent.click(screen.getByText('Retry'));
+      expect(defaultMockHook.refresh).toHaveBeenCalledWith('agent-a');
+    });
+
     it('opens the shared row menu from a compact actions button without selecting the row', async () => {
       render(
         <FileTreePanel

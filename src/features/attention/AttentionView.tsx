@@ -330,7 +330,7 @@ export interface AttentionViewProps {
 
 export const AttentionView = memo(function AttentionView({ active, compact, kanbanEnabled, onOpen }: AttentionViewProps) {
   const { tasks, proposals, crons, sources: polled, refresh } = useAttentionSources({ active, kanbanEnabled });
-  const { sessions, sessionsLoading, agentStatus, streamedTokens, busyState } = useSessionContext();
+  const { sessions, sessionsLoading, sessionsReady, sessionsError, sessionsUpdatedAt, refreshSessions, agentStatus, streamedTokens, busyState } = useSessionContext();
   const questions = useQuestionsContext();
   const gateway = useGateway();
   const { connectionState } = gateway;
@@ -542,14 +542,17 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   }, [active, nextBoundary]);
 
   const outage = !connected && link.lostAt !== null;
+  const agentsUnavailable = sessionsError || (!sessionsLoading && sessionsReady === false ? 'Can’t load agents' : null);
   // The gate holds the order, not the board: asked again, a source keeps its last answer on screen.
   const effectiveSources = useMemo<AttentionSources>(() => ({
     tasks: polled.tasks,
     proposals: polled.proposals,
     crons: polled.crons,
-    sessions: outage ? DISCONNECTED : sessionsLoading ? LOADING : SESSIONS_LIVE,
+    sessions: outage ? DISCONNECTED : sessionsLoading ? LOADING : agentsUnavailable
+      ? { state: 'error', error: agentsUnavailable, checkedAt: sessionsUpdatedAt ?? undefined }
+      : SESSIONS_LIVE,
     approvals: approvals.status.state === 'off' ? approvals.status : outage ? DISCONNECTED : approvals.status,
-  }), [polled, sessionsLoading, outage, approvals.status]);
+  }), [polled, sessionsLoading, outage, agentsUnavailable, sessionsUpdatedAt, approvals.status]);
 
 
   const agentNames = useMemo(() => {
@@ -945,7 +948,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
 
   const askTargets = useMemo<AskTarget[]>(() => {
     // A new gateway lists no chat until the first message, yet its default agent is there to ask.
-    if (topSessions.length === 0) return sessionsLoading ? [] : [{ sessionKey: DEFAULT_AGENT_MAIN_KEY, agentId: 'main' }];
+    if (topSessions.length === 0) return sessionsLoading || agentsUnavailable ? [] : [{ sessionKey: DEFAULT_AGENT_MAIN_KEY, agentId: 'main', initial: true }];
     return topSessions.flatMap((session) => {
       const sessionKey = getSessionKey(session);
       if (!sessionKey) return [];
@@ -959,7 +962,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             : agentId;
       return [{ sessionKey, agentId, name, hue: agentId ? hueFor(agentId) : undefined }];
     });
-  }, [topSessions, agentNames, hueFor, sessionsLoading]);
+  }, [topSessions, agentNames, hueFor, sessionsLoading, agentsUnavailable]);
 
   const [selectedAskKey, setSelectedAskKey] = useState<string>('');
   // On phones the box under the lead question answers it: an `ask_user` prompt from an agent's
@@ -971,7 +974,13 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const leadPromptAgent = leadPrompt
     ? leadPrompt.agentId ?? (leadPrompt.sessionKey ? getSessionAgentId(leadPrompt.sessionKey) ?? undefined : undefined)
     : undefined;
+  const [draftOwner, setDraftOwner] = useState<{ target: AskTarget; promptId?: string } | null>(null);
+  // A bootstrap fallback is not evidence that a formerly listed main agent still exists.
+  const owner = draftOwner && askTargets.find((t) =>
+    t.sessionKey === draftOwner.target.sessionKey && (!t.initial || draftOwner.target.initial));
+  const ownerMissing = Boolean(draftOwner && !owner);
   const askTarget: AskTarget | null = useMemo(() => {
+    if (draftOwner) return owner ?? draftOwner.target;
     if (askTargets.length === 0) return null;
     return (
       askTargets.find((t) => t.sessionKey === selectedAskKey) ??
@@ -979,7 +988,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       (leadPromptAgent ? askTargets.find((t) => t.agentId === leadPromptAgent) : undefined) ??
       askTargets[0]
     );
-  }, [askTargets, selectedAskKey, leadPromptKey, leadPromptAgent]);
+  }, [askTargets, selectedAskKey, leadPromptKey, leadPromptAgent, draftOwner, owner]);
 
   // The box's text lives here, so it survives the box moving between the all-clear card and the
   // dock. While it holds text its recipient holds too: typing pins the agent it was written for, so
@@ -993,14 +1002,20 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   }, [askDraft]);
   const readAskDraft = useCallback(() => askDraftRef.current, []);
   const pinnedByDraft = useRef(false);
+  const replyToRef = useRef(new Map<string, string>());
   const pickAskTarget = useCallback((sessionKey: string) => {
+    const target = askTargets.find((t) => t.sessionKey === sessionKey);
+    if (!target) return;
+    if (askDraftRef.current.trim()) setDraftOwner({ target, promptId: replyToRef.current.get(sessionKey) });
     pinnedByDraft.current = false;
     setSelectedAskKey(sessionKey);
-  }, []);
+  }, [askTargets]);
   const askDraftStateRef = useRef({ selectedAskKey, askTarget });
   const setAskDraft = useCallback((text: string) => {
     setAskDraftText(text);
     const { selectedAskKey: curSelected, askTarget: curTarget } = askDraftStateRef.current;
+    if (!text.trim()) setDraftOwner(null);
+    else if (curTarget) setDraftOwner((prev) => prev ?? { target: curTarget, promptId: replyToRef.current.get(curTarget.sessionKey) });
     if (text.trim() && !curSelected && curTarget) {
       pinnedByDraft.current = true;
       setSelectedAskKey(curTarget.sessionKey);
@@ -1015,7 +1030,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   // even when an older one of that session sits parked.
   const replyTo = new Map<string, string>();
   for (const p of actionableQuestions) if (p.sessionKey && !replyTo.has(p.sessionKey)) replyTo.set(p.sessionKey, p.id);
-  const replyToRef = useRef(replyTo);
   const hasQuestions = Boolean(questions);
   const routeAsk = useMemo(
     () =>
@@ -1027,7 +1041,10 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         : undefined,
     [hasQuestions],
   );
-  const askReplying = Boolean(askTarget && replyTo.has(askTarget.sessionKey));
+  const askPromptId = askTarget ? replyTo.get(askTarget.sessionKey) : undefined;
+  const askReplying = Boolean(askPromptId);
+  const questionChanged = Boolean(draftOwner?.promptId && draftOwner.promptId !== askPromptId);
+  const questionBusy = Boolean(askPromptId && questions?.state.submitting[askPromptId]);
 
   const baseViewByKey = useMemo(() => {
     const map = new Map<string, Omit<ItemView, 'isNew'>>();
@@ -1356,9 +1373,10 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     setGate({ armed: true, baseline: refreshStateRef.current.polled, awaitSessions: false });
     setStaleSummaries(refreshStateRef.current.summaries);
     setRefreshSignal((n) => n + 1);
+    void refreshSessions?.();
     refresh();
     void questionsRef.current?.refresh();
-  }, [refresh]);
+  }, [refresh, refreshSessions]);
 
   useEffect(() => {
     newLook.current = () => {
@@ -1977,6 +1995,9 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           config={replies}
           target={askTarget}
           targets={askTargets}
+          ownerMissing={ownerMissing}
+          questionChanged={questionChanged}
+          questionBusy={questionBusy}
           onSelectTarget={pickAskTarget}
           onRouteQuestion={routeAsk}
           draft={askDraft}
@@ -2430,6 +2451,12 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   );
 
   const handled = deferred.handled();
+  const agentNotice = isOnline && connected && agentsUnavailable && (
+    <div className="flex flex-wrap items-center gap-2 text-[0.867rem] text-foreground" role="status">
+      <span>{agentsUnavailable}{sessionsUpdatedAt != null && `. Showing the list from ${new Date(sessionsUpdatedAt).toLocaleString()}.`}</span>
+      <button type="button" className="shell-chip max-sm:min-h-11" onClick={onRefresh}>Retry</button>
+    </div>
+  );
   const refreshButton = (
     // The board stays on screen while its sources are read again, so the button itself shows the read is out
     <button
@@ -2506,6 +2533,9 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           config={replies}
           target={askTarget}
           targets={askTargets}
+          ownerMissing={ownerMissing}
+          questionChanged={questionChanged}
+          questionBusy={questionBusy}
           onSelectTarget={pickAskTarget}
           onRouteQuestion={routeAsk}
           draft={askDraft}
@@ -2613,6 +2643,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {helpButton}
           </div>
 
+          {agentNotice}
           <SourceLine
             sources={boardSources}
             cronRuns={cronRuns.status}
@@ -2789,6 +2820,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
               headlineText
             )}
           </h1>
+          {agentNotice}
           <SourceLine
             sources={boardSources}
             cronRuns={cronRuns.status}

@@ -2,6 +2,7 @@
  * SkillsTab: browse installed skills and their status.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState, useCallback, type ReactNode } from 'react';
 import { RefreshCw, ExternalLink, ChevronDown, ChevronRight, Puzzle } from 'lucide-react';
 import { useSkills, type Skill, type SkillMissing } from '../hooks/useSkills';
@@ -146,9 +147,7 @@ export function SkillsTab({ agentId, picker }: SkillsTabProps) {
 
         {/* Loading */}
         {isLoading && !skills.length && !error && (
-          <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">
-            Loading skills…
-          </div>
+          <LoadingStatus label="Loading skills…" />
         )}
 
         {/* Empty state */}

@@ -3,6 +3,7 @@
  * Zero changes to the underlying memory feature.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { lazy, Suspense } from 'react';
 import type { Memory } from '@/types';
 
@@ -20,7 +21,7 @@ interface MemoryTabProps {
 /** Workspace tab displaying agent memories with add/refresh actions. */
 export function MemoryTab({ agentId, memories, onRefresh, isLoading, compact = false }: MemoryTabProps) {
   return (
-    <Suspense fallback={<div className="flex items-center justify-center text-muted-foreground text-[0.8rem] p-4">Loading…</div>}>
+    <Suspense fallback={<LoadingStatus label="Loading memories" />}>
       <MemoryList agentId={agentId} memories={memories} onRefresh={onRefresh} isLoading={isLoading} hideHeader compact={compact} />
     </Suspense>
   );

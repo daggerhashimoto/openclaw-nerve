@@ -31,6 +31,7 @@ export function AddMemoryDialog({ open, onOpenChange, onAdd, sections = [], isLo
   const [section, setSection] = useState('');
   const [sectionDropdownOpen, setSectionDropdownOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [failed, setFailed] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -55,8 +56,9 @@ export function AddMemoryDialog({ open, onOpenChange, onAdd, sections = [], isLo
     if (!text.trim() || submitting) return;
 
     setSubmitting(true);
-    const success = await onAdd(text.trim(), section.trim() || 'General');
+    const success = await onAdd(text.trim(), section.trim() || 'General').catch(() => false);
     setSubmitting(false);
+    setFailed(!success);
 
     if (success) {
       setText('');
@@ -67,6 +69,7 @@ export function AddMemoryDialog({ open, onOpenChange, onAdd, sections = [], isLo
 
   const handleClose = () => {
     if (!submitting) {
+      setFailed(false);
       setText('');
       setSection('');
       onOpenChange(false);
@@ -175,6 +178,7 @@ export function AddMemoryDialog({ open, onOpenChange, onAdd, sections = [], isLo
             <p className="cockpit-field-hint">Write the durable fact or preference you want the agent to recall later.</p>
           </div>
 
+          {failed && <p role="alert" className="text-sm text-destructive">Could not store this memory. Your text is still here.</p>}
           <DialogFooter className="gap-2">
             <Button
               type="button"
@@ -189,7 +193,7 @@ export function AddMemoryDialog({ open, onOpenChange, onAdd, sections = [], isLo
               disabled={!text.trim() || submitting || isLoading}
               className="min-w-[124px]"
             >
-              {submitting ? 'Storing…' : 'Store memory'}
+              {submitting ? 'Storing…' : failed ? 'Retry' : 'Store memory'}
             </Button>
           </DialogFooter>
         </form>

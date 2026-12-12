@@ -59,8 +59,8 @@ const READ_AHEAD_ROWS = 60;
 const MAX_EMPTY_PAGES = 12;
 /** Pages read back from a read of the newest entries that joins nothing held, before the loaded pages are given up. */
 export const MAX_JOIN_PAGES = 5;
-/** A room read this recently (by a hover) is not read again before it opens. */
-const PREFETCH_FRESH_MS = 30_000;
+// A pointer crossing the session list must leave room for the selected room's own read.
+const PREFETCH_LIMIT = 2;
 
 /** A row worth showing again when its room reopens: not a prompt still sending, a live stream or a local notice. */
 function isSettledRow(msg: ChatMsg): boolean {
@@ -76,7 +76,7 @@ interface HistoryPage {
 
 interface CachedRoom {
   rows: ChatMsg[];
-  at: number;
+  speculative: boolean;
   /** How many of the newest rows the room showed when it was left */
   visible: number;
   /** The transcript with its older pages, for a room left with some loaded */
@@ -339,9 +339,6 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   const prefetchesRef = useRef(new Map<string, Promise<HistoryPage | null>>());
   // Bumped when kept rooms are forgotten, so a read started before cannot keep one again
   const keptEpochRef = useRef(0);
-  // How many times each room has opened: a hover read keeps its answer only for a room
-  // not opened since it started (the room may have been reset meanwhile)
-  const roomOpensRef = useRef(new Map<string, number>());
 
   /** The transcript held for `room`, when it is the room on screen. */
   const heldFor = useCallback((room: string | null): RoomHistory | null => {
@@ -424,7 +421,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
    * Keep the last screen of `room`'s rows, or forget the room when none is worth keeping (after a reset).
    * A room left with older pages loaded keeps them all, for the few rooms that can afford it.
    */
-  const rememberRoom = useCallback((room: string | null, rows: ChatMsg[], history: RoomHistory | null, visible = DEFAULT_VISIBLE_COUNT) => {
+  const rememberRoom = useCallback((room: string | null, rows: ChatMsg[], history: RoomHistory | null, visible = DEFAULT_VISIBLE_COUNT, speculative = false) => {
     if (!room) return;
     const cache = roomCacheRef.current;
     cache.delete(room);
@@ -432,8 +429,11 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     const paged = history !== null && history.pages > 0;
     const kept = paged ? settled : settled.slice(-CACHED_ROWS);
     if (kept.length === 0) return;
-    cache.set(room, { rows: kept, at: Date.now(), visible, history: paged ? history : null });
-    while (cache.size > CACHED_ROOMS) cache.delete(cache.keys().next().value as string);
+    cache.set(room, { rows: kept, speculative, visible, history: paged ? history : null });
+    const previews = [...cache].filter(([, value]) => value.speculative);
+    if (previews.length > PREFETCH_LIMIT || cache.size > CACHED_ROOMS) {
+      cache.delete(previews[0]?.[0] ?? cache.keys().next().value as string);
+    }
     // Older pages are kept for the rooms left most recently; the rest keep their last screen
     const pagedRooms = [...cache.entries()].filter(([, value]) => value.history !== null);
     for (const [key, value] of pagedRooms.slice(0, Math.max(0, pagedRooms.length - CACHED_PAGED_ROOMS))) {
@@ -582,6 +582,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     try {
       // A hover may have started this room's first page already
       const pending = prefetchesRef.current.get(sk);
+      // The room now owns this request. A late hover completion cannot repopulate
+      // the cache after a reset or keep a counter for every room ever visited.
+      if (pending) prefetchesRef.current.delete(sk);
       const first = pending ? await pending : onScreen ? null : await readHistory(sk, FIRST_PAGE_LIMIT);
       if (!isCurrent()) return;
       if (first) {
@@ -786,7 +789,6 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     heldEpochRef.current += 1;
     walkRef.current = null;
     bufferRoomRef.current = room ?? null;
-    if (room) roomOpensRef.current.set(room, (roomOpensRef.current.get(room) ?? 0) + 1);
     setHistoryLoaded(false);
     const kept = room ? roomCacheRef.current.get(room) : undefined;
     heldRef.current = room && kept?.history ? { room, history: kept.history } : null;
@@ -818,19 +820,17 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
    */
   const prefetchHistory = useCallback((room: string) => {
     if (!room || room === currentSessionRef.current || prefetchesRef.current.has(room)) return;
-    const kept = roomCacheRef.current.get(room);
-    // A room kept with its older pages shows them all when it opens: a first page would only replace them
-    if (kept && (kept.history || Date.now() - kept.at < PREFETCH_FRESH_MS)) return;
+    if (roomCacheRef.current.has(room) || prefetchesRef.current.size >= PREFETCH_LIMIT) return;
+    if (document.visibilityState === 'hidden' || navigator.onLine === false) return;
     const epoch = keptEpochRef.current;
-    const opens = roomOpensRef.current.get(room) ?? 0;
     const read = readHistory(room, FIRST_PAGE_LIMIT)
       .then((page) => {
         // A room opened meanwhile takes this page through its load, and keeps what it shows when left
-        if (prefetchesRef.current.get(room) === read && epoch === keptEpochRef.current && opens === (roomOpensRef.current.get(room) ?? 0) && !roomCacheRef.current.get(room)?.history) {
+        if (prefetchesRef.current.get(room) === read && epoch === keptEpochRef.current && !roomCacheRef.current.has(room)) {
           const rows = hasEntryIds(page.read.raw)
             ? historyRows(startHistory(page.read, { sessionKey: room }))
             : processChatMessages(page.read.raw, { sessionKey: room });
-          rememberRoom(room, rows, null);
+          rememberRoom(room, rows, null, DEFAULT_VISIBLE_COUNT, true);
         }
         return page;
       })

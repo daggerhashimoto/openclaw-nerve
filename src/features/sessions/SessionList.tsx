@@ -1,3 +1,4 @@
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useRef, useEffect, useMemo, useState, useCallback } from 'react';
 import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
@@ -429,7 +430,10 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
       </div>
       <div className={compact ? 'overflow-y-auto' : 'flex-1 overflow-y-auto'}>
         {isLoading && flatNodes.length === 0 ? (
-          <SessionSkeletonGroup count={4} />
+          <>
+            <LoadingStatus label="Loading sessions" />
+            <SessionSkeletonGroup count={4} />
+          </>
         ) : flatNodes.length === 0 ? (
           <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">No active sessions</div>
         ) : flatNodes.map((node) => {

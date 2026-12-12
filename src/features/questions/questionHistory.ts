@@ -109,9 +109,12 @@ export class QuestionHistory {
     const raw = args?.questions;
     // A requiredAction handoff is a different contract, not a list of questions.
     if (args?.requiredAction && !raw) return block;
+    // The row is searchable before a result or live event can flag the answer
+    // as private. Never carry raw arguments (including defaults) into it.
+    const row = { type: block.type, name: block.name, id };
     if (!args || !Array.isArray(raw) || !raw.every(record)) {
       if (id) this.calls.set(id, null);
-      return { ...block, input: {} };
+      return { ...row, input: {} };
     }
     const questions = raw.map((q) => {
       const key = q.id ?? q.questionId;
@@ -134,7 +137,10 @@ export class QuestionHistory {
       });
       this.calls.set(id, prompt ? { tool, prompt } : null);
     }
-    return questions.some((q) => q.isSecret) ? { ...block, input: { questions } } : block;
+    return {
+      ...row,
+      input: { questions: questions.map(({ questionId, question }) => ({ questionId, question })) },
+    };
   }
 
   /** undefined: not a question result. Never put raw question results in searchable tool rows. */

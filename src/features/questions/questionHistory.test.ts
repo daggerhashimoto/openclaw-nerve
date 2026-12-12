@@ -26,7 +26,7 @@ const result: ChatMessage = {
 const reply: ChatMessage = { role: 'assistant', timestamp: 4000, content: 'Done', __openclaw: { id: 'b', runId: 'run' } };
 const live = {
   ...parseQuestionRecord({
-    id: 'ask_123', runId: 'run', sessionKey, createdAtMs: 1100, status: 'answered',
+    id: 'ask_123', runId: 'run', sessionKey, createdAtMs: 1100, expiresAtMs: 4000, status: 'answered',
     questions: [{ ...question, questionId: 'colour' }], answers: { answers: { colour: ['Green (Recommended)'] } },
   })!,
   resolvedAtMs: 5000,
@@ -350,6 +350,39 @@ describe('question summaries from chat.history', () => {
       expect(summaries(visible)).toHaveLength(1);
       expect(summaries(visible)[0].rawText).toContain('Hidden');
     }
+  });
+
+  it.each([0, 50])('keeps a missing gateway expiry open after %i newer resolutions', (count) => {
+    const prompt = parseQuestionRecord({ ...secretPrompt, expiresAtMs: undefined })!;
+    const later = prompt.expiresAtMs + 1000; // even beyond the dock's local timeout
+    const raw = [{ ...call, timestamp: later }, { ...secretResult, timestamp: later + 100 }];
+    const rows = reload(raw);
+    let state = applyRequested(EMPTY_QUESTIONS_STATE, prompt);
+    state = applyResolved(state, { id: prompt.id, status: 'answered' }, 3000);
+    for (let i = 0; i < count; i++) {
+      const id = 'new-' + i;
+      state = applyRequested(state, { ...live, id, status: 'pending', sessionKey: 'agent:other:main' });
+      state = applyResolved(state, { id, status: 'expired' }, 4000 + i);
+    }
+    expect(Boolean(state.prompts[prompt.id])).toBe(count === 0);
+    const visible = projectSession(state, rows).chatMessages;
+    const above = projectSession(state, [], reload(raw)).searchRowsAbove;
+    // Privacy is open-ended, but the earlier resolution still belongs to a separate request.
+    expect(summaries(visible)).toHaveLength(count ? 1 : 2);
+    for (const projected of [visible, above]) {
+      const recorded = projected.find((row) => row.msgId === 'h-r-0')!;
+      expect(recorded.rawText).toBe('Answered a question\nWhich colour? Hidden');
+      expect(recorded.questionSummary?.answers).toEqual({});
+      expect(projected.some((row) => holdsQuery(row, 'private-answer'))).toBe(false);
+      expect(JSON.stringify(projected)).not.toContain('private-');
+    }
+    const otherRun = reload(raw.map((m) => ({ ...m, __openclaw: { ...m.__openclaw, runId: 'other' } })));
+    const earlier = reload([{ ...call, timestamp: 100 }, { ...result, timestamp: 200 }]);
+    for (const unaffected of [earlier, otherRun]) {
+      expect(projectSession(state, [], unaffected).searchRowsAbove).toEqual(unaffected);
+    }
+    const otherRoom = processChatMessages(raw, { sessionKey: 'agent:other:room' });
+    expect(questionTranscript(otherRoom, [], state, 'agent:other:room').chatMessages).toEqual(otherRoom);
   });
 
   it('does not narrow privacy with a local fallback clock or consume a separate earlier request', () => {

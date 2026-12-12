@@ -74,11 +74,11 @@ export interface QuestionRedaction extends QuestionWindow {
 export function questionRedactions(prompt: QuestionPrompt): QuestionRedaction[] {
   const secretIds = prompt.questions.filter((q) => q.isSecret).map((q) => q.questionId);
   if (!secretIds.length) return [];
-  // Only gateway times can bound a mask. The request instant belongs to
-  // the call even without an expiry. With neither time, err on the private side.
+  // Only gateway times bound privacy. A local dock timeout says nothing
+  // about when the answer will be recorded, so leave that end open.
   const { sessionKey, runId } = prompt;
   const createdAtMs = prompt.localCreatedAt ? 0 : prompt.createdAtMs;
-  const expiresAtMs = prompt.localExpiry ? (createdAtMs || Number.MAX_SAFE_INTEGER) : prompt.expiresAtMs;
+  const expiresAtMs = prompt.localExpiry ? Number.MAX_SAFE_INTEGER : prompt.expiresAtMs;
   return [{ sessionKey, runId, createdAtMs, expiresAtMs, secretIds }];
 }
 

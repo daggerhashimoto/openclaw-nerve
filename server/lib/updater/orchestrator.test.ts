@@ -30,6 +30,7 @@ vi.mock('./release-resolver.js', () => ({
 vi.mock('./snapshot.js', () => ({
   createSnapshot: vi.fn(() => ({ ref: 'abcdef1234567890', version: '1.0.0' })),
   publishSnapshot: vi.fn(),
+  reconcileCheckout: vi.fn(() => false),
 }));
 vi.mock('./installer.js', () => ({
   requireCleanCheckout: vi.fn(),
@@ -130,8 +131,20 @@ describe('orchestrate', () => {
 
   it('returns to the captured revision if the recovery point cannot be published', async () => {
     vi.mocked(publishSnapshot).mockImplementationOnce(() => { throw new Error('disk full'); });
-    expect(await orchestrate(options, makeReporter())).toBe(EXIT_CODES.BUILD);
+    const reporter = makeReporter();
+    expect(await orchestrate(options, reporter)).toBe(EXIT_CODES.BUILD);
+    expect(reporter.fail).toHaveBeenCalledWith(expect.stringContaining('disk full'));
     expect(gitCheckoutLocal).toHaveBeenCalledWith(options.cwd, 'abcdef1234567890');
+    expect(buildProject).not.toHaveBeenCalled();
+    expect(mocks.rollback).not.toHaveBeenCalled();
+  });
+
+  it('reports both failures when the checkout cannot be restored', async () => {
+    vi.mocked(publishSnapshot).mockImplementationOnce(() => { throw new Error('disk full'); });
+    vi.mocked(gitCheckoutLocal).mockImplementationOnce(() => { throw new Error('refused checkout'); });
+    const reporter = makeReporter();
+    expect(await orchestrate(options, reporter)).toBe(EXIT_CODES.ROLLBACK);
+    expect(reporter.fail).toHaveBeenCalledWith(expect.stringMatching(/disk full.*abcdef1234567890.*refused checkout/));
     expect(buildProject).not.toHaveBeenCalled();
     expect(mocks.rollback).not.toHaveBeenCalled();
   });

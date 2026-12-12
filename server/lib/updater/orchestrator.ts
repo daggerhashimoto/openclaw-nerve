@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { acquireLock, releaseLock } from './lock.js';
 import { runPreflight } from './preflight.js';
 import { resolveVersion } from './release-resolver.js';
-import { createSnapshot, publishSnapshot } from './snapshot.js';
+import { createSnapshot, publishSnapshot, reconcileCheckout } from './snapshot.js';
 import { checkoutRevision, requireCleanCheckout, gitFetchTags, gitCheckoutTag, gitCheckoutLocal, buildProject, refreshBundledSkills } from './installer.js';
 import { detectServiceManager } from './service-manager.js';
 import { checkHealth, resolveHealthCheckBaseUrl } from './health.js';
@@ -60,6 +60,9 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
     reporter.ok(`npm ${preflight.npmVersion}`);
 
     // ── 3. Resolve version ─────────────────────────────────────────
+    if (!options.dryRun && reconcileCheckout(options.cwd)) {
+      reporter.warn('Recovered the previous revision after an interrupted checkout. The build may be incomplete. Use --rollback to restore it.');
+    }
     stageNum++;
     reporter.stage('Resolving version', stageNum, totalStages);
     const resolved = await resolveVersion(options.cwd, options.version);
@@ -126,30 +129,39 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
     reporter.verbose('git fetch --tags origin');
     gitFetchTags(options.cwd);
     requireCleanCheckout(options.cwd);
-    const snapshot = createSnapshot(options.cwd);
+    const snapshot = createSnapshot(options.cwd, resolved.tag);
     reporter.ok(`Snapshot prepared (ref: ${snapshot.ref.slice(0, 8)})`);
 
     // ── 6. Update (git checkout) ───────────────────────────────────
     stageNum++;
     reporter.stage('Updating', stageNum, totalStages);
     reporter.verbose(`git checkout --detach ${resolved.tag}`);
+    const restoreCheckout = (cause: unknown) => {
+      try {
+        gitCheckoutLocal(options.cwd, snapshot.ref);
+      } catch (failure) {
+        const original = cause instanceof Error ? cause.message : String(cause);
+        const recovery = failure instanceof Error ? failure.message : String(failure);
+        throw new UpdateError(`${original}. Could not restore ${snapshot.ref}: ${recovery}`, 'update', EXIT_CODES.ROLLBACK);
+      }
+    };
     try {
       gitCheckoutTag(options.cwd, resolved.tag);
     } catch (err) {
       // A post-checkout hook can fail after Git has switched HEAD.
       if (checkoutRevision(options.cwd) !== snapshot.ref) {
         reporter.fail(`Checkout failed after HEAD moved. Returning to ${snapshot.ref}.`);
-        gitCheckoutLocal(options.cwd, snapshot.ref);
+        restoreCheckout(err);
       }
       throw err;
     }
     try {
-      publishSnapshot(snapshot);
+      publishSnapshot(options.cwd);
     } catch (err) {
       // No build or service action has run yet. Return to the captured revision
       // directly, since last-good still refers to an earlier update.
       reporter.fail(`Could not save the recovery point. Returning to ${snapshot.ref}.`);
-      gitCheckoutLocal(options.cwd, snapshot.ref);
+      restoreCheckout(err);
       throw new UpdateError(`Update stopped before the build. Could not publish the recovery point: ${err instanceof Error ? err.message : String(err)}`, 'update', EXIT_CODES.BUILD);
     }
     checkedOut = true;
@@ -315,6 +327,7 @@ async function handleManualRollback(
 
     reporter.stage('Rolling back', 2, 2);
     requireCleanCheckout(options.cwd);
+    reconcileCheckout(options.cwd);
     const serviceManager = options.noRestart ? null : detectServiceManager(options.cwd);
     const manualRestart = serviceManager?.manualRestartCommand() ?? null;
     if (manualRestart) {

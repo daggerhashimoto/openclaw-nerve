@@ -3007,14 +3007,14 @@ describe('SessionContext', () => {
     // Per session, what its row would show: the gateway's total plus the estimate. Every render is kept,
     // so a dip between two reads cannot pass unseen.
     function RowCounts({ keys, shown }: { keys: string[]; shown: Record<string, number[]> }) {
-      const { streamedTokens, sessions } = useSessionContext();
+      const { streamedTokens, sessions, sessionsReady } = useSessionContext();
       const counts = keys.map((key) => {
         const total = sessions.find((session) => getSessionKey(session) === key)?.totalTokens ?? 0;
         const count = total + (streamedTokens[key] ?? 0);
         (shown[key] ??= []).push(count);
         return `${streamedTokens[key] ?? 0}|${total}`;
       });
-      return <div data-testid="rows">{counts.join(' ')}</div>;
+      return <div data-testid="rows" data-ready={sessionsReady}>{counts.join(' ')}</div>;
     }
     const rows = () => screen.getByTestId('rows').textContent;
     const emit = (key: string, payload: Record<string, unknown>) => {
@@ -3030,6 +3030,57 @@ describe('SessionContext', () => {
     };
     const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
+    it('keeps a finished turn’s estimate when the opening list finishes discovering children late', async () => {
+      let finishDiscovery!: () => void;
+      const discovery = new Promise<void>(resolve => { finishDiscovery = resolve; });
+      let total = 12_000;
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        if (method !== 'sessions.list') return {};
+        if (params?.spawnedBy) {
+          await discovery;
+          return { sessions: [] };
+        }
+        return { sessions: [{ sessionKey: MAIN, totalTokens: total }] };
+      });
+      const shown: Record<string, number[]> = {};
+      render(<SessionProvider><RowCounts keys={[MAIN]} shown={shown} /></SessionProvider>);
+      await waitFor(() => expect(rows()).toBe('0|12000'));
+      expect(screen.getByTestId('rows')).toHaveAttribute('data-ready', 'false');
+      vi.useFakeTimers();
+      emit(MAIN, { state: 'started' });
+      write(MAIN, 6_000);
+      total = 18_000;
+      emit(MAIN, { state: 'final' });
+      expect(rows()).toBe('6000|12000');
+      await act(async () => { finishDiscovery(); });
+      expect(screen.getByTestId('rows')).toHaveAttribute('data-ready', 'true');
+      expect(rows()).toBe('6000|12000');
+      await settle(300);
+      expect(rows()).toBe('0|18000');
+    });
+
+    it('accepts an updated total from a read already in flight when the turn finishes', async () => {
+      let finish!: () => void;
+      const pending = new Promise<void>(resolve => { finish = resolve; });
+      let reads = 0;
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        if (method !== 'sessions.list' || params?.limit !== 1000) return { sessions: [] };
+        if (++reads > 1) await pending;
+        return { sessions: [{ sessionKey: MAIN, totalTokens: reads === 1 ? 12_000 : 18_000 }] };
+      });
+      render(<SessionProvider><RowCounts keys={[MAIN]} shown={{}} /><SessionRefreshProbe /></SessionProvider>);
+      await waitFor(() => expect(screen.getByTestId('rows')).toHaveAttribute('data-ready', 'true'));
+      vi.useFakeTimers();
+      emit(MAIN, { state: 'started' });
+      write(MAIN, 6_000);
+      act(() => { screen.getByTestId('refresh-sessions').click(); });
+      expect(reads).toBe(2);
+      emit(MAIN, { state: 'final' });
+      expect(rows()).toBe('6000|12000');
+      await act(async () => { finish(); });
+      expect(rows()).toBe('0|18000');
+    });
+
     it('keeps the estimate on the row through a turn end until the list read that brings the new total lands', async () => {
       let total = 12_000;
       let listFails = false;
@@ -3040,6 +3091,7 @@ describe('SessionContext', () => {
       });
       const shown: Record<string, number[]> = {};
       render(<SessionProvider><RowCounts keys={[MAIN]} shown={shown} /></SessionProvider>);
+      await waitFor(() => expect(screen.getByTestId('rows')).toHaveAttribute('data-ready', 'true'));
       await waitFor(() => expect(rows()).toBe('0|12000'));
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
@@ -3071,6 +3123,7 @@ describe('SessionContext', () => {
       ));
       const shown: Record<string, number[]> = {};
       render(<SessionProvider><RowCounts keys={[MAIN]} shown={shown} /></SessionProvider>);
+      await waitFor(() => expect(screen.getByTestId('rows')).toHaveAttribute('data-ready', 'true'));
       await waitFor(() => expect(rows()).toBe('0|12000'));
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));

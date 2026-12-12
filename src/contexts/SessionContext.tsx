@@ -305,7 +305,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const removedAgentsBeforeRefreshRef = useRef(new Map<string, number>());
   const refreshStartedRef = useRef(0);
   const refreshLandedRef = useRef(0);
-  const refreshingRef = useRef(new Set<number>());
+  // Each pending list remembers the old totals for turns that ended during its read.
+  const refreshingRef = useRef(new Map<number, Map<string, number | undefined>>());
   const eventRefreshDue = useRef(false);
   // A failed read needs discovery at the next opportunity, but must never
   // trigger the immediate follow-up reserved for an event during a refresh.
@@ -765,7 +766,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // What a run streamed counts for that run only: a run start or the end of the work starts the count
     // of its text over. The estimate itself outlives a run's end: it stands in for the total the gateway
     // has not reported yet, so it goes when a list read lands (refreshSessions), not before.
-    if (runStart || !isGranularLive(state)) delete streamedTextRef.current[sessionKey];
+    if (runStart || !isGranularLive(state)) {
+      if (!runStart && streamedTextRef.current[sessionKey] && refreshingRef.current.size) {
+        // The opening list can already be on screen while child discovery is pending.
+        const total = sessionsRef.current.find(row => getSessionKey(row) === sessionKey)?.totalTokens;
+        for (const ended of refreshingRef.current.values()) ended.set(sessionKey, total);
+      }
+      delete streamedTextRef.current[sessionKey];
+    }
     if (runStart) {
       setStreamedTokens(prev => {
         if (!(sessionKey in prev)) return prev;
@@ -826,7 +834,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!mountedRef.current || connectionState !== 'connected') return;
     eventRefreshDue.current = false;
     const refreshId = ++refreshStartedRef.current;
-    refreshingRef.current.add(refreshId);
+    const endedDuringRead = new Map<string, number | undefined>();
+    refreshingRef.current.set(refreshId, endedDuringRead);
     try {
       const initial = () => mountedRef.current && refreshId === refreshStartedRef.current
         && lastGoodSessionsAt.current === null && !deletedBeforeRefreshRef.current.size
@@ -908,6 +917,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         for (const key of Object.keys(prev)) {
           const row = newSessions.find((session) => getSessionKey(session) === key);
           if (row && isSessionLive(row, undefined, agentStatusRef.current)) continue;
+          // An older snapshot still showing the pre-turn total cannot replace the estimate.
+          if (row && endedDuringRead.has(key) && row.totalTokens === endedDuringRead.get(key)) continue;
           if (next === prev) next = { ...prev };
           delete next[key];
         }

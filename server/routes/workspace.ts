@@ -12,9 +12,9 @@
  */
 
 import { Hono, type Context } from 'hono';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { readText } from '../lib/files.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { InvalidAgentIdError, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { invalidateWorkspaceDetectCache, isWorkspaceLocal } from '../lib/workspace-detect.js';
@@ -65,14 +65,13 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
 
   if (workspaceIsLocal) {
     try {
-      await fs.access(filePath);
-      const content = await readText(filePath);
+      const content = await fs.readFile(filePath, 'utf8');
       return c.json({ ok: true, content });
     } catch (err) {
-      const isMissingChatPathLinks = key === 'chatPathLinks'
-        && (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-
-      if (isMissingChatPathLinks) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 500);
+      }
+      if (key === 'chatPathLinks') {
         const content = createChatPathLinksTemplate({
           platform: process.platform,
           homeDir: process.env.HOME,
@@ -82,15 +81,30 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
 
         try {
           await fs.mkdir(path.dirname(filePath), { recursive: true });
-          await fs.writeFile(filePath, content, 'utf-8');
+          // Readers must see the whole template or the operator's winning file.
+          const temp = filePath + '.' + randomUUID() + '.tmp';
+          try {
+            await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+            await fs.link(temp, filePath);
+          } finally {
+            await fs.unlink(temp).catch(() => undefined);
+          }
           invalidateWorkspaceDetectCache(workspace.workspaceRoot);
           console.warn(`[workspace] Missing ${filename}; regenerated local default template at ${filePath}`);
           return c.json({ ok: true, content });
         } catch (writeErr) {
+          if ((writeErr as NodeJS.ErrnoException).code === 'EEXIST') {
+            // Another read or an operator created the file after our first check.
+            try {
+              return c.json({ ok: true, content: await fs.readFile(filePath, 'utf8') });
+            } catch {
+              return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 500);
+            }
+          }
           console.warn('[workspace] Failed to regenerate local chat path links config:', (writeErr as Error).message);
+          return c.json({ ok: false, error: 'Could not create the default file. Try again.' }, 500);
         }
       }
-      // Local failed — try gateway fallback
     }
   }
 
@@ -99,16 +113,31 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
     return gatewayUnsupportedRead(c, 'agents.files.get', { remoteWorkspace: true });
   }
 
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
-    const file = await gatewayFilesGet(workspace.agentId, filename);
+    // A local workspace can still have a gateway-provided template. Bound this
+    // optional read so an unavailable gateway cannot block local creation.
+    const read = gatewayFilesGet(workspace.agentId, filename);
+    const file = workspaceIsLocal ? await Promise.race([
+      read, new Promise<null>(resolve => { deadline = setTimeout(() => resolve(null), 1500); }),
+    ]) : await read;
     if (file) {
-      // A save goes where the workspace is: to this host when it is here, through agents.files.set
-      // when it is not. Say so when that save cannot happen, so the page offers no Edit.
       const readOnly = !workspaceIsLocal && await gatewayLacks('agents.files.set');
       return c.json({ ok: true, content: file.content, remoteWorkspace: true, ...(readOnly ? { readOnly: true } : {}) });
     }
   } catch (err) {
+    if (workspaceIsLocal) return c.json({ ok: false, error: 'File not found' }, 404);
+    const missing = unsupportedRequirement(err);
+    if (missing) return gatewayUnsupportedRead(c, missing, { remoteWorkspace: !workspaceIsLocal });
+    // Hermes only serves a subset of the config files. Keep its 404 distinct
+    // from a missing, creatable file and leave other workspace tabs available.
+    if (err instanceof Error && err.name === 'GatewayRpcResponseError' && err.message === `unsupported file "${filename}"`) {
+      return c.json({ ok: false, error: `This gateway does not support ${filename}.`, code: 'UNSUPPORTED_FILE' }, 404);
+    }
     console.warn('[workspace] Gateway fallback failed:', (err as Error).message);
+    return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 502);
+  } finally {
+    clearTimeout(deadline);
   }
 
   return c.json({ ok: false, error: 'File not found' }, 404);

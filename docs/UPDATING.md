@@ -1,6 +1,6 @@
 # Updating Nerve
 
-Nerve ships a built-in updater. One command pulls the latest published release from GitHub, rebuilds, restarts the service, and checks that the new version is serving. If the update, build, service restart or health check fails after the snapshot, it tries to roll back to the previous version.
+Nerve’s updater fetches a release from GitHub, rebuilds, restarts the service and checks that the expected version is serving. After a successful checkout it attempts rollback if the build, restart or health check fails.
 
 When a newer release exists, the status bar shows an **Update** button (checked hourly). It opens a dialog with the command below for your install directory. When Nerve runs as a systemd system service under a user other than root, the dialog shows the `--no-restart` command with `sudo systemctl restart` from the next paragraph instead.
 
@@ -39,14 +39,14 @@ The updater:
 2. Runs preflight checks: `git`, `node` and `npm` exist, Node is 22 or later, the directory is a git repository, `origin` is HTTPS, and the directory is writable.
 3. Resolves the target version: the latest published GitHub release, or the latest semver tag if the release lookup fails. `--version` pins a version instead. Unless `--no-restart` is given, it then checks that the service can be restarted without a password, and stops with exit 10 if not (a dry run only warns).
 4. Asks for confirmation (skipped with `--yes`).
-5. Snapshots the current state for rollback.
-6. Runs `git fetch --tags origin`, then `git checkout --force <tag>`, which leaves the checkout on a detached HEAD at the tag.
+5. Checks for staged or unstaged changes to tracked files, runs `git fetch --tags origin`, checks again and snapshots the current state for rollback.
+6. Runs `git checkout --detach <tag>`, leaving the checkout on the tagged commit.
 7. Runs `npm install` and `npm run build` (which includes `build:server`; on older tags whose `build` script does not call `build:server`, it also runs `npm run build:server`).
 8. Restarts the systemd or launchd service.
 9. Polls `/health` and `/api/version` until the new version is serving.
 10. Refreshes the bundled agent skills (`nerve-kanban`, `nerve-rich-output`, `nerve-questions`) in OpenClaw's shared skills directory with `npm run skills:install` from the new checkout. This runs only after a healthy update, so a rollback never leaves the new release's skills behind, and a failure only prints a warning and the command to run by hand. With `--no-restart` it runs right after the build. The updater that runs is the one you already have, so the update that first brings this step runs the old updater without it: after that one update, run `npm run skills:install` once.
 
-`git checkout --force` runs without a dirty check, so uncommitted edits to tracked files are discarded. Your `.env` is untracked and is never modified.
+Commit or stash changes to tracked files before updating or rolling back. `--yes` skips only the prompt. Git will also stop a checkout that would overwrite an untracked file. The updater keeps your `.env` in place.
 
 If the resolved version equals the version in `package.json`, the updater exits with "Already up to date" (exit code 1). Pinning an older version with `--version` is allowed and acts as a downgrade.
 
@@ -62,7 +62,7 @@ If the resolved version equals the version in `package.json`, the updater exits 
 | `--no-restart` | Skip the service restart and the health checks. |
 | `--help`, `-h` | Show help. |
 
-`--rollback` honors `--no-restart` and runs the same sudo preflight check before modifying the checkout (exiting with code 10 if restarting the service would need a password). It ignores `--dry-run` and `--yes`, does not ask for confirmation, and restarts the service unless `--no-restart` is given.
+`--rollback` runs without confirmation. It restarts the service unless you use `--no-restart`. Combining `--rollback` with `--dry-run` exits with code 10 before any changes.
 
 ```bash
 # Preview what an update would do
@@ -84,9 +84,9 @@ npm run update -- --yes --no-restart
 |------|---------|
 | 0 | Success. Also returned for a dry run, a declined confirmation, and a finished `--rollback`. |
 | 1 | Already up to date. Also returned for an unknown option, a missing `--version` value, and an uncaught fatal error. |
-| 10 | Preflight failure: `git`, `node` or `npm` missing, Node below 22, not a git repository, `origin` not HTTPS, or no write permission. Also returned, after the target version is resolved and before anything changes, when sudo would need a password to restart a system service (see [Quick start](#quick-start)). |
+| 10 | A preflight check failed. Check prerequisites, write and restart permissions, and local changes to tracked files. Also returned for `--rollback --dry-run`. |
 | 20 | Version resolution failure: `package.json` unreadable, no release or semver tags found, or `--version` invalid or not an existing tag. |
-| 40 | Update or build failure: `git fetch`, `git checkout`, `npm install` or a build step failed (rollback attempted). Also returned for an unexpected error outside the tracked stages (no rollback). |
+| 40 | Fetch or checkout failed before the version changed, or a build failed afterward. Only a failed build triggers rollback here. Also returned for unexpected errors outside the tracked stages. |
 | 50 | The service restart command failed, or the service was not active after the restart (rollback attempted). |
 | 60 | Health check failure: `/health` never returned 2xx, or `/api/version` never reported the target version (rollback attempted). |
 | 70 | Rollback failure (needs manual intervention), or `--rollback` found no snapshot. |
@@ -98,20 +98,20 @@ When a rollback succeeds, the exit code is still the code of the failure that tr
 
 ### Snapshots
 
-Before changing anything, the updater writes `~/.nerve/updater/last-good.json` with:
+After fetching tags and checking for edits, the updater prepares `~/.nerve/updater/last-good.json` with the following information.
 
 - the current git commit hash,
 - the current version from `package.json`,
 - a timestamp,
 - a SHA-256 hash of `.env`.
 
-If `.env` exists, a copy also goes to `~/.nerve/updater/snapshots/<timestamp>/.env` (mode `0600`). Each update overwrites `last-good.json`, so it always describes the state just before the most recent update attempt.
+If `.env` exists, a copy also goes to `~/.nerve/updater/snapshots/<timestamp>/.env` (mode `0600`). The updater moves the prepared snapshot into place only after checkout succeeds. Local edits, failed downloads and refused checkouts leave the previous recovery point in place.
 
 ### Rollback
 
-Rollback restores the snapshot commit, moves `node_modules` aside for a clean rebuild (restoring it if the rebuild fails), rebuilds, and restarts the service unless `--no-restart` is set. It runs automatically when the git update, a build step, the service restart command, the service-active check after the restart, or the health check fails, or manually with `--rollback`.
+Rollback restores the snapshot commit and rebuilds. It runs automatically after a successful checkout if a build step, service restart, service-active check or health check fails. To start it manually, use `--rollback`.
 
-1. `git checkout --force <snapshot-commit>` (local, no fetch).
+1. Check tracked files for changes and run `git checkout --detach <snapshot-commit>` locally.
 2. Move `node_modules` aside into a temporary backup directory (restored if step 3 fails; deleted once step 3 succeeds).
 3. `npm install && npm run build` (plus `npm run build:server` on older tags whose `build` script does not run it).
 4. Restart the service (unless `--no-restart` was passed to `--rollback`) and check that it is active (retrying once after 2 seconds). Rollback does not re-run the `/health` and `/api/version` checks.
@@ -272,7 +272,7 @@ For a systemd user unit, use `systemctl --user restart nerve.service` instead of
 `npm install` or a build step failed on the new version. The updater attempts an automatic rollback. If the rollback also fails (exit 70), restore manually:
 ```bash
 cat ~/.nerve/updater/last-good.json           # Get the snapshot commit ("ref")
-git checkout --force <ref> && npm install && npm run build \
+git checkout --detach <ref> && npm install && npm run build \
   && { npm pkg get scripts.build | grep -q build:server || npm run build:server; } \
   && sudo systemctl restart nerve.service     # user unit: systemctl --user restart nerve.service; macOS: launchctl kickstart -k gui/$(id -u)/com.nerve.server
 ```

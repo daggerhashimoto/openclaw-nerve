@@ -1244,6 +1244,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         input.style.height = 'auto';
       }
       setDraftText('');
+      resetTabCompletion();
       setSlashCommandQuery(null);
       setDismissedSlashQuery(null);
       setSelectedSlashIndex(0);
@@ -1258,6 +1259,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
           const typed = input.value.trim() ? input.value : '';
           input.value = [text, typed].filter(Boolean).join('\n\n');
           input.setSelectionRange(input.value.length, input.value.length);
+          // Escape and ArrowDown must not restore a pre-recovery history snapshot.
+          if (text) inputHistory.reset();
           // A completion started while waiting no longer refers to the same text.
           if (text && typed) {
             syncSlashStateFromInput(input);

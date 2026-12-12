@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import {
   X, Play, CheckCircle2, XCircle, Trash2, Save, Loader2, StopCircle, Pencil,
 } from 'lucide-react';
@@ -110,11 +110,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
      meets the version conflict, which keeps the edits and takes the rest from the latest. */
   const shownTaskIdRef = useRef<string | null>(null);
   const revision = useRef(0);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+  const generation = useRef(0);
   /* The task the fields were last filled from: on a version conflict, a field still equal to it
      was not edited and takes the latest value, and an edited one is kept. */
   const formBaseRef = useRef<KanbanTask | null>(null);
@@ -172,6 +168,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
   const handleSave = useCallback(async () => {
     if (!task || task.summary || saving) return;
     const submitted = revision.current;
+    const owner = generation.current;
     setSaving(true);
     setError(null);
     try {
@@ -189,11 +186,13 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
         assignee: editAssignee.trim() || null,
         version: editVersion,
       });
+      if (owner !== generation.current) return;
       // The board may have shown this save while the form was still dirty; edit on from it.
       formBaseRef.current = saved;
       setEditVersion(saved.version);
       if (revision.current === submitted) setDirty(false);
     } catch (err) {
+      if (owner !== generation.current) return;
       if (err instanceof Error && err.message === 'version_conflict') {
         const latest = (err as VersionConflictError).latest;
         const base = formBaseRef.current;
@@ -218,7 +217,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
         setError(err instanceof Error ? err.message : 'Save failed');
       }
     } finally {
-      setSaving(false);
+      if (owner === generation.current) setSaving(false);
     }
   }, [task, saving, editTitle, editDescription, editStatus, editPriority, editLabels, editAssignee, editVersion, onUpdate]);
 
@@ -226,15 +225,18 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
 
   const handleDelete = useCallback(async () => {
     if (!task || deleting) return;
+    const owner = generation.current;
     setDeleting(true);
     try {
       await onDelete(task.id);
-      if (mounted.current) onClose();
+      if (owner === generation.current) onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Delete failed');
+      if (owner === generation.current) setError(err instanceof Error ? err.message : 'Delete failed');
     } finally {
-      setDeleting(false);
-      setConfirmDelete(false);
+      if (owner === generation.current) {
+        setDeleting(false);
+        setConfirmDelete(false);
+      }
     }
   }, [task, deleting, onDelete, onClose]);
 
@@ -243,84 +245,68 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
   const [rejectNote, setRejectNote] = useState('');
   const [showRejectInput, setShowRejectInput] = useState(false);
 
-  const handleExecute = useCallback(async () => {
-    if (!task || task.summary || !onExecute || workflowLoading || dirty || saving || editVersion !== task.version) return;
-    setWorkflowLoading('execute');
+  // All five workflow buttons share a pending state. Only the task that
+  // started an operation can change that state when its response arrives.
+  const runWorkflow = async (action: string, work: () => Promise<unknown>, fallback: string) => {
+    if (workflowLoading || loadingReplacement || replaced) return;
+    const owner = generation.current;
+    setWorkflowLoading(action);
     setError(null);
     try {
-      await onExecute(task.id, { version: editVersion, creationId: formBaseRef.current?.creationId ?? null });
+      await work();
+      if (owner === generation.current && action === 'reject') {
+        setShowRejectInput(false);
+        setRejectNote('');
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Execute failed');
+      if (owner === generation.current) setError(err instanceof Error ? err.message : fallback);
     } finally {
-      setWorkflowLoading(null);
-    }
-  }, [task, onExecute, workflowLoading, dirty, saving, editVersion]);
-
-  const handleRetryResult = async () => {
-    if (!task?.run?.resultUnavailable || !onRetryResult || workflowLoading || dirty || saving) return;
-    setWorkflowLoading('retry');
-    setError(null);
-    try {
-      await onRetryResult(task.id, task.version, task.run.sessionKey);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Result unavailable. Try again later.');
-    } finally {
-      setWorkflowLoading(null);
+      if (owner === generation.current) setWorkflowLoading(null);
     }
   };
 
-  const handleApprove = useCallback(async () => {
-    if (!task || !onApprove || workflowLoading) return;
-    setWorkflowLoading('approve');
-    setError(null);
-    try {
-      await onApprove(task.id, undefined, task.version);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Approve failed');
-    } finally {
-      setWorkflowLoading(null);
-    }
-  }, [task, onApprove, workflowLoading]);
+  const handleExecute = () => {
+    if (!task || task.summary || !onExecute || dirty || saving || editVersion !== task.version) return;
+    const options = { version: editVersion, creationId: formBaseRef.current?.creationId ?? null };
+    return runWorkflow('execute', () => onExecute(task.id, options), 'Execute failed');
+  };
 
-  const handleReject = useCallback(async () => {
+  const handleRetryResult = () => {
+    if (!task?.run?.resultUnavailable || !onRetryResult || dirty || saving) return;
+    const { sessionKey } = task.run;
+    return runWorkflow('retry', () => onRetryResult(task.id, task.version, sessionKey), 'Result unavailable. Try again later.');
+  };
+
+  const handleApprove = () => {
+    if (task && onApprove) return runWorkflow('approve', () => onApprove(task.id, undefined, task.version), 'Approve failed');
+  };
+
+  const handleReject = () => {
     if (!task || !onReject || workflowLoading) return;
     if (!showRejectInput) {
       setShowRejectInput(true);
       return;
     }
     if (!rejectNote.trim()) return;
-    setWorkflowLoading('reject');
-    setError(null);
-    try {
-      await onReject(task.id, rejectNote.trim());
-      setShowRejectInput(false);
-      setRejectNote('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Reject failed');
-    } finally {
-      setWorkflowLoading(null);
-    }
-  }, [task, onReject, workflowLoading, showRejectInput, rejectNote]);
+    return runWorkflow('reject', () => onReject(task.id, rejectNote.trim()), 'Reject failed');
+  };
 
-  const handleAbort = useCallback(async () => {
-    if (!task || !onAbort || workflowLoading) return;
-    setWorkflowLoading('abort');
-    setError(null);
-    try {
-      await onAbort(task.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Abort failed');
-    } finally {
-      setWorkflowLoading(null);
-    }
-  }, [task, onAbort, workflowLoading]);
+  const handleAbort = () => {
+    if (task && onAbort) return runWorkflow('abort', () => onAbort(task.id), 'Abort failed');
+  };
 
-  /* Reset reject input when task changes */
-  useEffect(() => {
+  // A replacement can reuse the slug and version. Invalidate old completions
+  // during commit, including while the replacement summary awaits details.
+  useLayoutEffect(() => {
     setShowRejectInput(false);
     setRejectNote('');
     setWorkflowLoading(null);
-  }, [task?.id, task?.creationId]);
+    setConfirmDelete(false);
+    setSaving(false);
+    setDeleting(false);
+    setError(null);
+    return () => { generation.current += 1; };
+  }, [task?.id, task?.creationId, loadingReplacement]);
 
   const isOpen = task !== null;
   const titleFor = useCallback((key: string) => columns?.find(c => c.key === key)?.title, [columns]);

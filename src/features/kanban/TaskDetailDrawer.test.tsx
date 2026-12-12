@@ -451,6 +451,46 @@ describe('TaskDetailDrawer', () => {
       expect(onExecute).toHaveBeenCalledWith(original.id, { version: 5, creationId: null });
     });
 
+    it('does not close an edited replacement when deletion of the original finishes', async () => {
+      const user = userEvent.setup();
+      let finish!: () => void;
+      const onDelete = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+      const props = { onClose: vi.fn(), onUpdate: vi.fn(), onDelete };
+      const view = render(<TaskDetailDrawer task={makeTask({ creationId: 'old' })} {...props} />);
+      await user.click(screen.getByRole('button', { name: 'Delete' }));
+      await user.click(screen.getByRole('button', { name: 'Yes' }));
+      expect(onDelete).toHaveBeenCalledOnce();
+      view.rerender(<TaskDetailDrawer task={makeTask({ creationId: 'new', title: 'New' })} {...props} />);
+      const title = screen.getByRole('textbox', { name: 'Title' });
+      await user.type(title, ' edited');
+      await act(async () => finish());
+      expect(props.onClose).not.toHaveBeenCalled();
+      expect(title).toHaveValue('New edited');
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    });
+
+    it('ignores late errors and loading changes from a previous creation', async () => {
+      const user = userEvent.setup();
+      let failOld!: (error: Error) => void;
+      let finishNew!: (task: KanbanTask) => void;
+      const onExecute = vi.fn()
+        .mockImplementationOnce(() => new Promise((_, reject) => { failOld = reject; }))
+        .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+      const props = { onClose: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn(), onExecute };
+      const view = render(<TaskDetailDrawer task={makeTask({ creationId: 'old' })} {...props} />);
+      await user.click(screen.getByRole('button', { name: 'Execute' }));
+      const replacement = makeTask({ creationId: 'new' });
+      view.rerender(<TaskDetailDrawer task={replacement} {...props} />);
+      const execute = screen.getByRole('button', { name: 'Execute' });
+      await user.click(execute);
+      expect(onExecute).toHaveBeenCalledTimes(2);
+      await act(async () => failOld(new Error('Old execution refused')));
+      expect(screen.queryByText('Old execution refused')).toBeNull();
+      expect(execute).toBeDisabled();
+      await act(async () => finishNew(replacement));
+      expect(execute).toBeEnabled();
+    });
+
     it('takes the new identity after replacement and keeps dirty edits off the next card', async () => {
       const user = userEvent.setup();
       const onExecute = vi.fn();

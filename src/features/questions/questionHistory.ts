@@ -27,6 +27,12 @@ export function questionTool(name?: string) {
   return tool === 'ask_user' || tool === 'clarify' ? tool : null;
 }
 
+/** Generic tool labels are not evidence of which tool produced a result. */
+function knownToolName(name?: string): string | undefined {
+  const label = name?.trim();
+  return label && label !== 'tool' && label !== 'unknown' ? label : undefined;
+}
+
 function secret(value: unknown): boolean {
   return record(value) && Boolean(value.isSecret || value.secretStore || value.sensitive || value.isSensitive);
 }
@@ -94,6 +100,7 @@ function clarify(prompt: QuestionPrompt, text: string): QuestionPrompt[] {
 /** Local to one history turn. A page that brings in the other half rebuilds that turn. */
 export class QuestionHistory {
   private readonly calls = new Map<string, { tool: 'ask_user' | 'clarify'; prompt: QuestionPrompt | null; row?: ChatMsg } | null>();
+  private readonly otherCalls = new Set<string>();
   private readonly sessionKey?: string;
 
   constructor(sessionKey?: string) {
@@ -102,9 +109,13 @@ export class QuestionHistory {
 
   /** Remember the question, not arbitrary tool arguments or default answers. */
   call(block: ContentBlock, source: ChatMessage, at: number): ContentBlock {
-    const tool = questionTool(block.name);
-    if (!tool) return block;
     const id = toolBlockId(block);
+    const name = knownToolName(block.name);
+    const tool = questionTool(name);
+    if (!tool) {
+      if (id && name) this.otherCalls.add(id);
+      return block;
+    }
     const args = json(block.input ?? block.arguments);
     const raw = args?.questions;
     // A requiredAction handoff is a different contract, not a list of questions.
@@ -152,15 +163,21 @@ export class QuestionHistory {
   /** undefined: not a question result. Never put raw question results in searchable tool rows. */
   result(block: ContentBlock, source: ChatMessage, at: number): ChatMsg[] | undefined {
     const id = toolBlockId(block);
-    const name = toolResultName(block);
-    if (!id || !this.calls.has(id)) return questionTool(name) ? [] : undefined;
+    const name = knownToolName(toolResultName(block));
+    if (!id || !this.calls.has(id)) {
+      if (questionTool(name)) return [];
+      // A partial page can start with a CLI result identified only by call ID.
+      // Keep it in raw history, not in rows, until a page supplies the call.
+      if (id && !name && !this.otherCalls.has(id)) return [];
+      return undefined;
+    }
     const call = this.calls.get(id);
     this.calls.set(id, null);
     if (!call) return [];
     const { tool } = call;
     const runId = source.__openclaw?.runId ?? call.prompt?.runId;
     if (call.prompt?.runId && runId !== call.prompt.runId) return [];
-    if (name && name !== 'tool' && name !== tool) return [];
+    if (name && name !== tool) return [];
     if (isToolErrorBlock(block)) {
       if (call.row) call.row.toolError = true;
       return [];

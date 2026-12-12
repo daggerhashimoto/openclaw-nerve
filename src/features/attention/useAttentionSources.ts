@@ -246,8 +246,8 @@ export function useAttentionSources(
       void fetchTasks(true, true);
       void fetchProposals(true, true);
       id = setInterval(() => {
-        void fetchTasks(true, false);
-        void fetchProposals(true, false);
+        if (!taskReads.recentlyChecked(tasksUrl)) void fetchTasks(true, false);
+        if (!proposalReads.recentlyChecked(PENDING_PROPOSALS)) void fetchProposals(true, false);
       }, kanbanPollMs);
     };
 

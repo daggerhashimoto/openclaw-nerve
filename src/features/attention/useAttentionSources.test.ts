@@ -152,6 +152,23 @@ describe('useAttentionSources', () => {
     expect(result.current.fleet.tasks).toEqual([TASK]);
   });
 
+  it('coalesces staggered board ticks while letting a manual refresh through', async () => {
+    const fetchMock = installFetch();
+    const fleet = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true, countsOnly: true, kanbanPollMs: 15_000 }));
+    await flush(450);
+    renderHook(() => useKanban());
+    renderHook(() => useProposals());
+    await flush();
+    fetchMock.mockClear();
+    await flush(15_000);
+    expect(countOf(fetchMock, '/api/kanban/tasks')).toBe(3);
+    expect(countOf(fetchMock, '/api/kanban/proposals')).toBe(3);
+    act(() => fleet.result.current.refresh());
+    await flush();
+    expect(countOf(fetchMock, '/api/kanban/tasks')).toBe(4);
+    expect(countOf(fetchMock, '/api/kanban/proposals')).toBe(4);
+  });
+
   it('exposes the fetched tasks, proposals and crons as live', async () => {
     installFetch();
 

@@ -73,7 +73,9 @@ export function useBoardPoll<T>(reader: BoardReads<T>, url: string, active = tru
 
     void refresh();
     const poll = () => { void refresh({ silent: true, automatic: true }); };
-    const id = setInterval(poll, 5_000);
+    const id = setInterval(() => {
+      if (!reader.recentlyChecked(url)) poll();
+    }, 5_000);
     const onChange = () => {
       if (!canReadBoard()) cancel();
       else poll();

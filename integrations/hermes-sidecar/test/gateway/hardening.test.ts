@@ -489,7 +489,7 @@ describe('origins and peers', () => {
 });
 
 describe('secrets', () => {
-  const fixture = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-10-auth-sessions-wrongkey.json'), 'utf8')) as {
+  const fixture = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/security-auth-sessions-wrongkey.json'), 'utf8')) as {
     response: { status: number; body: unknown };
   };
 

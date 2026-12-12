@@ -46,6 +46,9 @@ export interface QuestionPrompt {
   runId?: string;
   createdAtMs: number;
   expiresAtMs: number;
+  /** Distinguish missing gateway times from local defaults used for the dock. */
+  localCreatedAt?: true;
+  localExpiry?: true;
   status: QuestionStatus;
   /** Answers by questionId, present once answered. */
   answers?: Record<string, string[]>;
@@ -61,8 +64,28 @@ export interface QuestionDraft {
 
 export type PromptDrafts = Record<string, QuestionDraft>;
 
+export type QuestionWindow = Pick<QuestionPrompt, 'sessionKey' | 'runId' | 'createdAtMs' | 'resolvedAtMs' | 'expiresAtMs'>;
+
+/** A tab-local privacy decision, without wording, options, defaults or answers. */
+export interface QuestionRedaction extends QuestionWindow {
+  secretIds: string[];
+}
+
+export function questionRedactions(prompt: QuestionPrompt): QuestionRedaction[] {
+  const secretIds = prompt.questions.filter((q) => q.isSecret).map((q) => q.questionId);
+  if (!secretIds.length) return [];
+  // Only gateway times bound privacy. A local dock timeout says nothing
+  // about when the answer will be recorded, so leave that end open.
+  const { sessionKey, runId } = prompt;
+  const createdAtMs = prompt.localCreatedAt ? 0 : prompt.createdAtMs;
+  const expiresAtMs = prompt.localExpiry ? Number.MAX_SAFE_INTEGER : prompt.expiresAtMs;
+  return [{ sessionKey, runId, createdAtMs, expiresAtMs, secretIds }];
+}
+
 export interface QuestionsState {
   prompts: Record<string, QuestionPrompt>;
+  /** Private fields outlive both resolved-prompt eviction and pending-list recovery. */
+  historyRedactions?: QuestionRedaction[];
   drafts: Record<string, PromptDrafts>;
   /** The question each prompt's stepper shows. */
   steps: Record<string, number>;
@@ -173,8 +196,10 @@ export function parseQuestionRecord(raw: unknown): QuestionPrompt | null {
   if (!id || !Array.isArray(raw.questions)) return null;
   const questions = raw.questions.map(parseQuestion);
   if (questions.length === 0 || questions.some((q) => q === null)) return null;
-  const createdAtMs = finiteNumber(raw.createdAtMs) ?? Date.now();
-  const expiresAtMs = finiteNumber(raw.expiresAtMs) ?? createdAtMs + 15 * 60_000;
+  const created = finiteNumber(raw.createdAtMs);
+  const expires = finiteNumber(raw.expiresAtMs);
+  const createdAtMs = created ?? Date.now();
+  const expiresAtMs = expires ?? createdAtMs + 15 * 60_000;
   const agentId = nonEmptyString(raw.agentId) ?? undefined;
   const sessionKey = canonicalQuestionSessionKey(nonEmptyString(raw.sessionKey) ?? undefined, agentId);
   const status = parseStatus(raw.status) ?? 'pending';
@@ -187,6 +212,8 @@ export function parseQuestionRecord(raw: unknown): QuestionPrompt | null {
     ...(nonEmptyString(raw.runId) ? { runId: raw.runId as string } : {}),
     createdAtMs,
     expiresAtMs,
+    ...(created === null ? { localCreatedAt: true as const } : {}),
+    ...(expires === null ? { localExpiry: true as const } : {}),
     status,
     ...(answers ? { answers } : {}),
   };
@@ -376,13 +403,25 @@ function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+/** Keep only field IDs and their windows, never an answer or an inferred outcome. */
+function retainPrivacy(state: QuestionsState, removed: QuestionPrompt[]): QuestionsState {
+  const redactions = removed.flatMap(questionRedactions);
+  return redactions.length
+    ? { ...state, historyRedactions: [...(state.historyRedactions ?? []), ...redactions] }
+    : state;
+}
+
 /** Drop the oldest ended prompts so summaries do not grow without bound. */
 function pruneResolved(state: QuestionsState): QuestionsState {
   const ended = Object.values(state.prompts).filter((p) => p.status !== 'pending');
   if (ended.length <= MAX_RESOLVED_KEPT) return state;
   ended.sort((a, b) => (a.resolvedAtMs ?? 0) - (b.resolvedAtMs ?? 0));
-  const drop = new Set(ended.slice(0, ended.length - MAX_RESOLVED_KEPT).map((p) => p.id));
-  return { ...state, prompts: Object.fromEntries(Object.entries(state.prompts).filter(([id]) => !drop.has(id))) };
+  const evicted = ended.slice(0, ended.length - MAX_RESOLVED_KEPT);
+  const drop = new Set(evicted.map((p) => p.id));
+  return {
+    ...retainPrivacy(state, evicted),
+    prompts: Object.fromEntries(Object.entries(state.prompts).filter(([id]) => !drop.has(id))),
+  };
 }
 
 /** A prompt arrived (question.requested, or recovered from question.list). Drafts are kept. */
@@ -449,10 +488,12 @@ export function applyPendingList(
   return next;
 }
 
-/** Forget a prompt entirely (it is no longer available on the gateway). */
+/** A missing prompt leaves the dock. Its privacy flags still apply to a later history read. */
 export function dropPrompt(state: QuestionsState, id: string): QuestionsState {
-  if (!state.prompts[id]) return state;
+  const prompt = state.prompts[id];
+  if (!prompt) return state;
   return {
+    ...retainPrivacy(state, [prompt]),
     prompts: withoutKey(state.prompts, id),
     drafts: withoutKey(state.drafts, id),
     steps: withoutKey(state.steps, id),
@@ -507,7 +548,7 @@ export function setStep(state: QuestionsState, promptId: string, step: number): 
 // ─── Selectors ──────────────────────────────────────────────────────────────
 
 /** Whether a prompt belongs in a session's dock. Sessionless prompts show wherever the operator is. */
-export function promptBelongsTo(prompt: QuestionPrompt, sessionKey: string): boolean {
+export function promptBelongsTo(prompt: Pick<QuestionPrompt, 'sessionKey'>, sessionKey: string): boolean {
   return !prompt.sessionKey || prompt.sessionKey === sessionKey;
 }
 
@@ -516,6 +557,15 @@ export function pendingForSession(state: QuestionsState, sessionKey: string): Qu
   return Object.values(state.prompts)
     .filter((p) => p.status === 'pending' && promptBelongsTo(p, sessionKey))
     .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
+}
+
+/** Sessionless prompts protect matching history wherever they could appear in the dock.
+ * Unlike summary insertion, privacy does not require an outcome or an explicit room. */
+export function redactionsForSession(state: QuestionsState, sessionKey: string): QuestionRedaction[] {
+  return [
+    ...(state.historyRedactions ?? []).filter((r) => promptBelongsTo(r, sessionKey)),
+    ...Object.values(state.prompts).filter((p) => promptBelongsTo(p, sessionKey)).flatMap(questionRedactions),
+  ];
 }
 
 /** Ended prompts for a session, in the order they ended: the transcript's summaries. */

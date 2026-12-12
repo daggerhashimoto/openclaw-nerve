@@ -4,7 +4,7 @@
  * list's changes, reconnects, and no requests to Hermes while nobody is connected.
  *
  * Turns outside the sidecar are made in the fake with `store.startRun` and `appendRow`, on sessions
- * shaped like the captures in test/fixtures/hs-07-*.json (captured from Hermes v1.0.0 at commit
+ * shaped like the captures in test/fixtures/events-*.json (captured from Hermes v1.0.0 at commit
  * 2e0157dd on 2026-12-09): a CLI session `local-<64 hex>` with `source: "local"`, a cron session
  * with `source: "cron"`.
  */
@@ -21,10 +21,10 @@ const MAIN = 'agent:hermes:main';
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 const captured = (name: string) => (JSON.parse(readFileSync(path.join(FIXTURES, name), 'utf8')) as { response: { body: unknown } }).response.body;
 
-const CLI_PAGE = asMessagesPage(captured('hs-07-cli-session-messages.json'), 'requested');
+const CLI_PAGE = asMessagesPage(captured('events-cli-session-messages.json'), 'requested');
 const CLI_ID = CLI_PAGE.sessionId;
 const CLI_KEY = `agent:hermes:direct:${CLI_ID}`;
-const CRON = asSessionList(captured('hs-07-sessions-source-cron.json')).sessions[0];
+const CRON = asSessionList(captured('events-sessions-source-cron.json')).sessions[0];
 
 interface Entry { role: string; content: Array<{ type: string; text?: string }>; __openclaw: { id: string; runId?: string }; idempotencyKey?: string }
 interface Committed { sessionKey: string; agentId: string; message: Entry; messageId: string; runId?: string }

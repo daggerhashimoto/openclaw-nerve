@@ -1,6 +1,6 @@
 /**
  * HS-07's pure parts: which head rows are new, what changed in the session list, the backoff, and
- * that the fields they read are in Hermes' real answers (test/fixtures/hs-07-*.json, captured from
+ * that the fields they read are in Hermes' real answers (test/fixtures/events-*.json, captured from
  * Hermes v1.0.0 at commit 2e0157dd on 2026-12-09).
  */
 import { readFileSync } from 'node:fs';
@@ -147,7 +147,7 @@ describe('nextInterval', () => {
 
 describe('the fields read, in Hermes\' real answers', () => {
   it('a session list row carries the change fields, for API, CLI (local-…) and cron sessions', () => {
-    for (const name of ['hs-07-sessions-list-with-cli.json', 'hs-07-sessions-source-cron.json']) {
+    for (const name of ['events-sessions-list-with-cli.json', 'events-sessions-source-cron.json']) {
       const file = capture(name);
       expect(file.provenance).toMatchObject({ hermes_version: '1.0.0', hermes_commit: '2e0157dd930767521e3f9ed1a7f61a7b59a0576d' });
       const { sessions } = asSessionList(file.response.body);
@@ -160,13 +160,13 @@ describe('the fields read, in Hermes\' real answers', () => {
       }
       expect(snap(sessions).size).toBe(sessions.length);
     }
-    const sources = asSessionList(capture('hs-07-sessions-list-with-cli.json').response.body).sessions.map((s) => s.source);
+    const sources = asSessionList(capture('events-sessions-list-with-cli.json').response.body).sessions.map((s) => s.source);
     expect(sources).toContain('local');
-    expect(asSessionList(capture('hs-07-sessions-source-cron.json').response.body).sessions[0].source).toBe('cron');
+    expect(asSessionList(capture('events-sessions-source-cron.json').response.body).sessions[0].source).toBe('cron');
   });
 
   it('a CLI turn\'s rows map to the user and assistant entries session.message carries', () => {
-    const body = capture('hs-07-cli-session-messages.json').response.body;
+    const body = capture('events-cli-session-messages.json').response.body;
     const read = asMessagesPage(body, 'requested');
     expect(read.sessionId).toMatch(/^local-[0-9a-f]{64}$/);
     const outcome = rowsAfter(read, 0, 99);

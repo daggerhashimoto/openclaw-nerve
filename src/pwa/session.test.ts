@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { composerDraftFor } from '@/features/chat/composerDrafts';
 import {
   clearClientSessionState,
   clearLocalSensitiveState,
@@ -57,12 +58,27 @@ describe('clearServiceWorkerCaches', () => {
 });
 
 describe('clearClientSessionState', () => {
+  it('disposes draft text, files and preview URLs before another operator signs in', async () => {
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { revokeObjectURL });
+    const room = 'agent:ops:main';
+    const draft = composerDraftFor(room);
+    draft.update({ text: 'private', stagedAttachments: [{
+      id: 'photo', file: new File(['text'], 'file.txt'), previewUrl: 'blob:private', origin: 'upload', mode: 'inline',
+    }] });
+    await clearClientSessionState();
+    draft.update({ text: 'late callback' });
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:private');
+    expect(composerDraftFor(room).read()).toMatchObject({ text: '', stagedAttachments: [] });
+    expect(draft.read().text).toBe('');
+  });
+
   it('sweeps drafts written while the caches were being deleted', async () => {
     localStorage.setItem('nerve:workspace:main:draft:chat', 'before');
     vi.stubGlobal('caches', {
       keys: vi.fn().mockResolvedValue(['workbox-precache-v2']),
       delete: vi.fn(async () => {
-        // The signed-in UI is still editable during the awaited deletion.
+        // A component can flush its final draft during teardown.
         localStorage.setItem('nerve:workspace:main:draft:memory', 'typed meanwhile');
         return true;
       }),
@@ -72,6 +88,20 @@ describe('clearClientSessionState', () => {
 
     expect(localStorage.getItem('nerve:workspace:main:draft:chat')).toBeNull();
     expect(localStorage.getItem('nerve:workspace:main:draft:memory')).toBeNull();
+  });
+
+  it('still clears text and exits if Cache Storage never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem('nerve-input-history', 'private');
+      vi.stubGlobal('caches', { keys: () => new Promise(() => {}) });
+      const done = clearClientSessionState();
+      expect(localStorage.getItem('nerve-input-history')).toBeNull();
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(done).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('still signs out when the Cache API fails', async () => {

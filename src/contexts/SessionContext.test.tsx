@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
 import { SessionProvider, useSessionContext } from './SessionContext';
@@ -148,6 +149,56 @@ describe('SessionContext', () => {
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
+  });
+
+  it('reports a failed first list, recovers on retry and keeps the last good rows on a later failure', async () => {
+    let available = false;
+    rpcMock.mockImplementation(async (method: string) => {
+      if (method !== 'sessions.list') return {};
+      return available ? { sessions: [{ sessionKey: 'agent:main:main', label: 'Main' }] } : {};
+    });
+    function ListState() {
+      const { sessionsReady, sessionsError, sessionsUpdatedAt } = useSessionContext();
+      return <div data-testid="list-state">{sessionsError ? (sessionsUpdatedAt ? 'stale' : 'failed') : sessionsReady ? 'ready' : 'loading'}</div>;
+    }
+    render(<SessionProvider><SessionLabels /><SessionRefreshProbe /><ListState /></SessionProvider>);
+    await waitFor(() => expect(screen.getByTestId('list-state')).toHaveTextContent('failed'));
+    available = true;
+    screen.getByTestId('refresh-sessions').click();
+    await waitFor(() => expect(screen.getByTestId('list-state')).toHaveTextContent('ready'));
+    available = false;
+    screen.getByTestId('refresh-sessions').click();
+    await waitFor(() => expect(screen.getByTestId('list-state')).toHaveTextContent('stale'));
+    expect(screen.getByText('Main')).toBeInTheDocument();
+  });
+
+  it.each([1, 10])('discovers children of all %i listed roots without a synthetic main agent', async count => {
+    const roots = Array.from({ length: count }, (_, i) => ({ key: `agent:ops${i}:main` }));
+    const reportSessions = vi.fn();
+    mockUseGateway.mockReturnValue({ connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, reportSessions });
+    rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+      if (method !== 'sessions.list') return {};
+      const root = params?.spawnedBy;
+      return { sessions: root ? [{ key: root.replace(/:main$/, ':subagent:worker') }] : roots };
+    });
+    render(<SessionProvider><SessionLabels /></SessionProvider>);
+    await screen.findByText('agent:ops0:subagent:worker');
+    expect(reportSessions.mock.calls.at(-1)?.[0]).toHaveLength(count * 2);
+    expect(rpcMock.mock.calls.filter(([method]) => method === 'sessions.list')).toHaveLength(count + 1);
+  });
+
+  it('postpones the scheduled read when busy and shares the in-flight refresh', async () => {
+    vi.useFakeTimers();
+    const isPollDeferred = vi.fn(() => true);
+    mockUseGateway.mockReturnValue({ connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, isPollDeferred });
+    rpcMock.mockImplementation((method: string) => method === 'sessions.list' ? new Promise(() => {}) : Promise.resolve({}));
+    const fullReads = () => rpcMock.mock.calls.filter(([method, params]) => method === 'sessions.list' && !params.spawnedBy);
+    render(<SessionProvider><SessionLabels /></SessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(fullReads()).toHaveLength(0);
+    isPollDeferred.mockReturnValue(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fullReads()).toHaveLength(1);
   });
 
   it('calls agents.create when spawning a root agent', async () => {
@@ -756,9 +807,9 @@ describe('SessionContext', () => {
       expect(onError.mock.calls[0][0].message).toContain('still active');
       expect(deleteCalls()).toEqual(['agent:ops:subagent:helper-a', 'agent:ops:subagent:helper-b']);
       expect(listedKeys()).toEqual(['agent:main:main', 'agent:ops:main', 'agent:ops:subagent:lead', 'agent:ops:subagent:helper-b']);
-      expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main');
+      expect(screen.getByTestId('current-session')).toHaveTextContent('agent:ops:main');
       // A reload then opens the chat Nerve moved to, not the deleted one
-      expect(sessionStorage.getItem('nerve:openSession')).toBe('agent:main:main');
+      expect(sessionStorage.getItem('nerve:openSession')).toBe('agent:ops:main');
     });
 
     it('drops the pins of exactly the sessions it deleted, also when a later delete in the tree fails', async () => {
@@ -1573,6 +1624,61 @@ describe('SessionContext', () => {
       );
     }
 
+    it('lets the initial room request history before any child discovery', async () => {
+      const order: string[] = [];
+      function ChatProbe() {
+        const { currentSession } = useSessionContext();
+        useEffect(() => {
+          if (currentSession) order.push('chat');
+        }, [currentSession]);
+        return null;
+      }
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (params?.spawnedBy) order.push('children');
+        return { sessions: [{ key: 'agent:main:main' }] };
+      });
+      render(<SessionProvider><ChatProbe /></SessionProvider>);
+      await waitFor(() => expect(order).toEqual(['chat', 'children']));
+    });
+
+    it('opens a confirmed room while the child lists are pending and preserves a later choice', async () => {
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      const roots = [{ key: 'agent:main:main' }, { key: 'agent:designer:main' }];
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (!params?.spawnedBy) return { sessions: roots };
+        await pending;
+        return { sessions: [{ key: 'agent:designer:subagent:worker' }] };
+      });
+      const seen: string[] = [];
+      render(<SessionProvider><OpenedSessions seen={seen} /></SessionProvider>);
+      await waitFor(() => expect(seen).toEqual(['', 'agent:main:main']));
+      act(() => screen.getByTestId('open-designer').click());
+      await act(async () => { release(); });
+      expect(seen).toEqual(['', 'agent:main:main', 'agent:designer:main']);
+    });
+
+    it('waits when only the child list can confirm the previously open room', async () => {
+      const key = 'agent:main:subagent:worker';
+      sessionStorage.setItem('nerve:openSession', key);
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (!params?.spawnedBy) return { sessions: [{ key: 'agent:main:main' }] };
+        await pending;
+        return { sessions: [{ key }] };
+      });
+      const seen: string[] = [];
+      render(<SessionProvider><OpenedSessions seen={seen} /></SessionProvider>);
+      await act(async () => { await Promise.resolve(); });
+      expect(seen).toEqual(['']);
+      await act(async () => { release(); });
+      expect(seen).toEqual(['', key]);
+    });
+
     it('reopens the chat that was open, once the list confirms it is still there', async () => {
       render(<SessionProvider><OpenedSessions seen={[]} /></SessionProvider>);
       await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
@@ -1597,6 +1703,20 @@ describe('SessionContext', () => {
       expect(seen).toEqual(['', 'agent:main:main']);
       expect(sessionStorage.getItem('nerve:openSession')).toBe('agent:main:main');
     });
+  });
+
+  it('waits for the gateway default on an empty list instead of opening an unlisted main agent', async () => {
+    let finish!: (answer: unknown) => void;
+    const roster = new Promise(resolve => { finish = resolve; });
+    rpcMock.mockImplementation(async (method: string) => method === 'agents.list' ? roster : { sessions: [] });
+    function Probe() {
+      const { sessionsReady, currentSession } = useSessionContext();
+      return <div>{sessionsReady ? 'ready' : 'pending'}:{currentSession}</div>;
+    }
+    render(<SessionProvider><Probe /></SessionProvider>);
+    await screen.findByText('ready:');
+    await act(async () => finish({ defaultId: 'ops', mainKey: 'desk', agents: [{ id: 'ops' }] }));
+    expect(screen.getByText('ready:agent:ops:desk')).toBeInTheDocument();
   });
 
   it('opens the default agent\'s main chat on a new gateway that lists no session yet, so the first message has a chat to go to', async () => {
@@ -2326,15 +2446,34 @@ describe('SessionContext', () => {
     expect(rpcAfterReconnect).not.toHaveBeenCalledWith('sessions.list', expect.anything());
   });
 
-  it('reads the session list once for a turn end, whose lifecycle end and chat final land together, and once more later', async () => {
-    render(
-      <SessionProvider>
-        <SessionStatusProbe />
-      </SessionProvider>,
-    );
-    await waitFor(() => {
-      expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 });
+  it('catches up once if a slow initial list outlasts both turn-end timers', async () => {
+    let release!: () => void;
+    const initial = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+      if (method !== 'sessions.list' || params?.spawnedBy) return {};
+      if (++reads === 1) await initial;
+      return { sessions: [{ key: 'agent:designer:main', label: reads === 1 ? 'Old' : 'Current' }] };
     });
+    render(<SessionProvider><SessionLabels /></SessionProvider>);
+    await waitFor(() => expect(reads).toBe(1));
+    vi.useFakeTimers();
+    await act(async () => {
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: 'agent:designer:main', runId: 'run-1', state: 'final' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(reads).toBe(1);
+    await act(async () => { release(); });
+    expect(reads).toBe(2);
+    expect(screen.getByText('Current')).toBeInTheDocument();
+  });
+
+  it('reads the session list once for a turn end, whose lifecycle end and chat final land together, and once more later', async () => {
+    function Ready() {
+      return useSessionContext().sessionsReady ? <span>Ready</span> : null;
+    }
+    render(<SessionProvider><Ready /></SessionProvider>);
+    await screen.findByText('Ready');
     vi.useFakeTimers();
     const listReads = () => rpcMock.mock.calls.filter(([method, params]) => method === 'sessions.list' && params?.limit === 1000).length;
     const before = listReads();
@@ -2789,6 +2928,7 @@ describe('SessionContext', () => {
     it('starts from the run the gateway reports, a tool call out included, and reads each running session once', async () => {
       renderRun();
       await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      expect(rpcMock).toHaveBeenCalledWith('chat.history', { sessionKey: KEY, limit: 1 });
       // Only the running chat is read: not the idle one, and not the cron, which has no granular status
       expect(historyCalls()).toEqual([KEY]);
 

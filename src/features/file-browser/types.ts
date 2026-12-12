@@ -25,6 +25,8 @@ export interface OpenFile {
   content: string;
   /** Last saved content, for dirty detection. */
   savedContent: string;
+  /** The workspace used by the read. Keep mine skips the version check only. */
+  source?: 'local' | 'gateway';
   dirty: boolean;
   locked: boolean;
   /** Mtime from last load/save (for conflict detection). */

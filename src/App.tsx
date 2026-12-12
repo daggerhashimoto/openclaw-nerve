@@ -5,6 +5,7 @@
  * Connection management is handled by useConnectionManager.
  * Dashboard data fetching is handled by useDashboardData.
  */
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { flushSync } from 'react-dom';
 import {
   useState,
@@ -54,9 +55,11 @@ import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/se
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { createAgentSwitchCommands, createCommands, createSessionCommands } from '@/features/command-palette/commands';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
-import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig } from '@/features/chat/chatPathLinks';
+import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig, type ChatPathLinksConfig } from '@/features/chat/chatPathLinks';
 import { useOpenFiles } from '@/features/file-browser/hooks/useOpenFiles';
 import type { FileTreeChangeEvent } from '@/features/file-browser/FileTreePanel';
+import type { TreeSnapshot } from '@/features/file-browser/hooks/useFileTree';
+import { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import { useEdgeSwipeToOpen } from '@/features/file-browser/hooks/useEdgeSwipeToOpen';
 import type { OpenTarget } from '@/features/attention';
 import { jumpAttention } from '@/features/attention/attentionSegment';
@@ -67,7 +70,7 @@ import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/feature
 import { isRawAssetFile } from '@/features/file-browser/utils/fileTypes';
 import { buildAgentRootSessionKey, getAgentDisplayName, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
-import { getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
+import { getListedWorkspaceAgentId, getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
 import type { VoiceCallTarget } from '@/features/voice-call/useVoiceCall';
 import { MissedCallsButton, type AgentIdentity } from '@/features/calls/MissedCallsButton';
 import { useIncomingCalls } from '@/features/calls/useIncomingCalls';
@@ -75,9 +78,9 @@ import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls
 
 import type { CallRequest } from '@/features/calls/types';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
-import { withQuestionSummaries } from '@/features/questions/questionSummaryRows';
-import { pendingForSession, resolvedForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
-import type { ImageAttachment, OutgoingUploadPayload } from '@/features/chat/types';
+import { questionTranscript } from '@/features/questions/questionSummaryRows';
+import { pendingForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
+import type { ComposerQuestion } from '@/features/chat/types';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 // Lazy-loaded features (not needed in initial bundle)
@@ -176,7 +179,7 @@ export default function App({ onLogout }: AppProps) {
   const {
     sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
     busyState, agentStatus, streamedTokens, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
-    agentName,
+    agentName, defaultSessionKey,
   } = useSessionContext();
 
   // Chat state
@@ -199,23 +202,20 @@ export default function App({ onLogout }: AppProps) {
     () => (questionState ? pendingForSession(questionState, currentSession) : []),
     [questionState, currentSession],
   );
-  const resolvedQuestions = useMemo(
-    () => (questionState ? resolvedForSession(questionState, currentSession) : []),
-    [questionState, currentSession],
+  const { chatMessages, searchRowsAbove } = useMemo(
+    () => questionTranscript(messages, rowsAbove, questionState, currentSession),
+    [messages, rowsAbove, questionState, currentSession],
   );
-  const chatMessages = useMemo(
-    () => withQuestionSummaries(messages, resolvedQuestions),
-    [messages, resolvedQuestions],
-  );
-  // While a question waits, a message typed into the composer is the operator's answer:
-  // it goes into the dock to check and submit, never to a chat.send the gateway would reject.
-  const routeComposerMessage = questions?.routeComposerMessage;
-  const handleChatSend = useCallback((text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => {
-    const typed = text.startsWith('[voice] ') ? text.slice('[voice] '.length) : text;
-    const plain = typed.trim() && !images?.length && !uploadPayload && !typed.trim().startsWith('/');
-    if (plain && routeComposerMessage?.(currentSession, typed)) return;
-    return handleSend(text, images, uploadPayload);
-  }, [routeComposerMessage, currentSession, handleSend]);
+  // The dock and composer address the same request, even when more than one is waiting.
+  const [selectedQuestion, setSelectedQuestion] = useState<{ room: string; id: string } | null>(null);
+  const activeQuestion = pendingQuestions.find((p) => selectedQuestion?.room === currentSession && p.id === selectedQuestion.id)
+    ?? pendingQuestions[0];
+  const composerQuestion: ComposerQuestion | undefined = activeQuestion && questions ? {
+    id: activeQuestion.id,
+    busy: Boolean(questions.state.submitting[activeQuestion.id]),
+    secret: activeQuestion.questions.some((q) => q.isSecret),
+    route: (text) => questions.routeComposerMessage(currentSession, text, activeQuestion.id),
+  } : undefined;
 
   // The top bar's words and its pane count what the Desk's heading counts, on every view: the
   // Desk publishes its counts while it is on screen and BoardFleetReader keeps them current
@@ -401,7 +401,15 @@ export default function App({ onLogout }: AppProps) {
     setFileBrowserCollapsed(prev => !prev);
   }, [setFileBrowserCollapsed]);
 
-  const workspaceAgentId = useMemo(() => getWorkspaceAgentId(currentSession), [currentSession]);
+  const workspaceAgentId = useMemo(
+    () => getListedWorkspaceAgentId(currentSession, sessions, defaultSessionKey),
+    [currentSession, sessions, defaultSessionKey],
+  );
+  // The phone drawer unmounts on close. Keep its last listings with this signed-in app.
+  const [treeCache] = useState(() => new RecentWorkspaces<TreeSnapshot>());
+  useEffect(() => {
+    if (connectionState === 'disconnected' || connectionState === 'connecting') treeCache.clear();
+  }, [connectionState, treeCache]);
   // Any room of the workspace's agent family at work lights the file it touches, not only the open chat.
   const workspaceAgentRunning = useMemo(
     () => isGenerating || sessions.some((session) => (
@@ -416,7 +424,7 @@ export default function App({ onLogout }: AppProps) {
     openFiles, activeTab, setActiveTab,
     openFile, closeFile, updateContent, saveFile, reloadFile, resyncOpenFiles,
     handleFileChanged, ignorePathChange, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
-    hasDirtyFiles, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
+    hasDirtyFiles, hasAnyDirtyFiles = hasDirtyFiles, tabLimitDialog, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
 
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<PendingWorkspaceSwitch | null>(null);
@@ -424,9 +432,18 @@ export default function App({ onLogout }: AppProps) {
   const [workspaceSwitchAction, setWorkspaceSwitchAction] = useState<'save' | 'discard' | null>(null);
   const workspaceSwitchActionRef = useRef<'save' | 'discard' | null>(null);
   const [workspaceSwitchError, setWorkspaceSwitchError] = useState<string | null>(null);
-  const [pendingTabClosePath, setPendingTabClosePath] = useState<string | null>(null);
-  const [tabCloseSaving, setTabCloseSaving] = useState(false);
-  const [tabCloseSaveFailed, setTabCloseSaveFailed] = useState(false);
+  const [tabClose, setTabClose] = useState<{
+    agentId: string;
+    path: string;
+    phase: 'confirm' | 'saving' | 'failed';
+  } | null>(null);
+  if (tabClose && tabClose.agentId !== workspaceAgentId) setTabClose(null);
+  const tabCloseSaving = tabClose?.phase === 'saving';
+  const workspaceEpoch = useRef(0);
+  const committedFiles = useRef(openFiles);
+  useLayoutEffect(() => { committedFiles.current = openFiles; }, [openFiles]);
+  // Even a round trip back to the same agent opens a different set of tabs.
+  useLayoutEffect(() => () => { workspaceEpoch.current += 1; }, [workspaceAgentId]);
 
   useEffect(() => () => {
     const pending = pendingWorkspaceSwitchRef.current;
@@ -436,13 +453,13 @@ export default function App({ onLogout }: AppProps) {
 
   // The browser asks before a reload or close would drop unsaved edits; the files reopen from disk, not from the edits.
   useEffect(() => {
-    if (!hasDirtyFiles) return;
+    if (!hasAnyDirtyFiles) return;
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [hasDirtyFiles]);
+  }, [hasAnyDirtyFiles]);
 
   // A save that meets a newer version on disk, or fails for another reason, raises the tab's own notice (see
   // useOpenFiles), so nothing to show here.
@@ -485,7 +502,7 @@ export default function App({ onLogout }: AppProps) {
 
   // Dashboard data (extracted hook) — single SSE connection handles all events.
   // On compact Desk boot, memories/workspace/tokens are off-screen until Chat or a TopBar drawer opens.
-  const { memories, memoriesLoading, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
+  const { memories, memoriesLoading, memoriesFailed, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onServerEvent: incomingCalls.handleServerEvent,
@@ -620,40 +637,26 @@ export default function App({ onLogout }: AppProps) {
     setPendingTaskId(taskId);
     setViewMode('kanban', options);
   }, [setViewMode]);
-  const [chatPathLinkPrefixes, setChatPathLinkPrefixes] = useState<string[]>(
-    DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes,
-  );
-  const [chatPathLinkAliases, setChatPathLinkAliases] = useState<Record<string, string>>(
-    DEFAULT_CHAT_PATH_LINKS_CONFIG.aliases,
-  );
+  const [chatLinks, setChatLinks] = useState<{ agentId: string; config: ChatPathLinksConfig } | null>(null);
+  const { prefixes: chatPathLinkPrefixes, aliases: chatPathLinkAliases } =
+    chatLinks?.agentId === workspaceAgentId ? chatLinks.config : DEFAULT_CHAT_PATH_LINKS_CONFIG;
   const [addToChatEnabled, setAddToChatEnabled] = useState(false);
 
   useEffect(() => {
+    if (!workspaceAgentId) return;
     const params = new URLSearchParams({ agentId: workspaceAgentId });
     const controller = new AbortController();
 
     void fetchGatewayRoute(`/api/workspace/chatPathLinks?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(workspaceAgentId))
       .then(async (res) => {
-        if (res.status === 404) {
-          setChatPathLinkPrefixes(DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes);
-          setChatPathLinkAliases(DEFAULT_CHAT_PATH_LINKS_CONFIG.aliases);
-          return;
-        }
+        if (!res.ok) return DEFAULT_CHAT_PATH_LINKS_CONFIG;
         const data = await res.json() as { ok: boolean; content?: string };
-        if (!data.ok || !data.content) {
-          setChatPathLinkPrefixes(DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes);
-          setChatPathLinkAliases(DEFAULT_CHAT_PATH_LINKS_CONFIG.aliases);
-          return;
-        }
-        const parsed = parseChatPathLinksConfig(data.content);
-        setChatPathLinkPrefixes(parsed.prefixes);
-        setChatPathLinkAliases(parsed.aliases);
+        return data.ok && data.content ? parseChatPathLinksConfig(data.content) : DEFAULT_CHAT_PATH_LINKS_CONFIG;
       })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setChatPathLinkPrefixes(DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes);
-          setChatPathLinkAliases(DEFAULT_CHAT_PATH_LINKS_CONFIG.aliases);
-        }
+      .catch(() => DEFAULT_CHAT_PATH_LINKS_CONFIG)
+      .then(config => {
+        if (controller.signal.aborted) return;
+        setChatLinks(config === DEFAULT_CHAT_PATH_LINKS_CONFIG ? null : { agentId: workspaceAgentId, config });
       });
 
     return () => controller.abort();
@@ -764,52 +767,53 @@ export default function App({ onLogout }: AppProps) {
     }
 
     if (openFiles.some((file) => file.path === tabId && file.dirty)) {
-      setTabCloseSaveFailed(false);
-      setPendingTabClosePath(tabId);
+      setTabClose({ agentId: workspaceAgentId, path: tabId, phase: 'confirm' });
       return;
     }
 
     closeFile(tabId);
-  }, [activeTab, closeFile, openFiles, setActiveTab]);
+  }, [activeTab, closeFile, openFiles, setActiveTab, workspaceAgentId]);
 
-  const pendingTabClose = pendingTabClosePath === null
-    ? undefined
-    : openFiles.find((file) => file.path === pendingTabClosePath && file.dirty);
+  const pendingTabClose = tabClose && tabClose.agentId === workspaceAgentId
+    ? openFiles.find((file) => file.path === tabClose.path && file.dirty)
+    : undefined;
 
   const handleCancelTabClose = useCallback(() => {
     if (tabCloseSaving) return;
-    setPendingTabClosePath(null);
+    setTabClose(null);
   }, [tabCloseSaving]);
 
   const handleDiscardTabClose = useCallback(() => {
-    if (tabCloseSaving || pendingTabClosePath === null) return;
-    closeFile(pendingTabClosePath);
-    setPendingTabClosePath(null);
-  }, [closeFile, pendingTabClosePath, tabCloseSaving]);
+    if (tabCloseSaving || !pendingTabClose) return;
+    closeFile(pendingTabClose.path);
+    setTabClose(null);
+  }, [closeFile, pendingTabClose, tabCloseSaving]);
 
   // The tab closes only once the save has gone through. A save that meets a newer version on disk raises
   // its notice on the tab, so the dialog steps aside and brings that tab forward. Any other failure
   // keeps the dialog open, saying so, to retry, discard or cancel.
   const handleSaveTabClose = useCallback(async () => {
-    if (tabCloseSaving || pendingTabClosePath === null) return;
-    const path = pendingTabClosePath;
-    setTabCloseSaving(true);
-    setTabCloseSaveFailed(false);
+    if (tabCloseSaving || !tabClose || !pendingTabClose) return;
+    const { path, content } = pendingTabClose;
+    const epoch = workspaceEpoch.current;
+    setTabClose({ ...tabClose, phase: 'saving' });
     const result = await saveFile(path);
-    setTabCloseSaving(false);
+    if (epoch !== workspaceEpoch.current) return;
     if (result.ok) {
-      closeFile(path);
-      setPendingTabClosePath(null);
+      if (committedFiles.current.some(file => file.path === path && file.content === content)) closeFile(path);
+      setTabClose(null);
     } else if (result.conflict) {
       setActiveTab(path);
-      setPendingTabClosePath(null);
+      setTabClose(null);
     } else {
-      setTabCloseSaveFailed(true);
+      setTabClose({ ...tabClose, phase: 'failed' });
     }
-  }, [closeFile, pendingTabClosePath, saveFile, setActiveTab, tabCloseSaving]);
+  }, [closeFile, pendingTabClose, saveFile, setActiveTab, tabClose, tabCloseSaving]);
 
   const openWorkspacePath = useCallback(async (targetPath: string, basePath?: string) => {
+    const epoch = workspaceEpoch.current;
     const params = new URLSearchParams({ path: targetPath, agentId: workspaceAgentId });
+    if (!workspaceAgentId) return;
     if (basePath) {
       params.set('relativeTo', basePath);
     }
@@ -821,7 +825,7 @@ export default function App({ onLogout }: AppProps) {
       binary?: boolean;
     } | null;
 
-    if (!res.ok || !data?.ok || !data.path || !data.type) return;
+    if (epoch !== workspaceEpoch.current || !res.ok || !data?.ok || !data.path || !data.type) return;
 
     setFileBrowserCollapsed(false);
     setRevealRequest({ id: Date.now(), path: data.path, kind: data.type, agentId: workspaceAgentId });
@@ -922,7 +926,7 @@ export default function App({ onLogout }: AppProps) {
     return sessions.find(s => getSessionKey(s) === currentSession);
   }, [sessions, currentSession]);
 
-  const contextTokens = currentSessionData?.totalTokens ?? 0;
+  const contextTokens = currentSessionData?.totalTokens;
   const contextLimit = currentSessionData?.contextTokens || getContextLimit(model);
 
   const getWorkspaceSwitchLabel = useCallback((sessionKey: string) => {
@@ -1376,7 +1380,8 @@ export default function App({ onLogout }: AppProps) {
             ref={attachChatPanelRef}
             id="main-chat"
             messages={chatMessages}
-            onSend={handleChatSend}
+            onSend={handleSend}
+            question={composerQuestion}
             onAbort={handleAbort}
             isGenerating={isGenerating}
             runStartedAt={runStartedAt}
@@ -1390,7 +1395,7 @@ export default function App({ onLogout }: AppProps) {
             loadMore={loadMore}
             olderHistory={olderHistory}
             onRetryOlder={retryOlderHistory}
-            rowsAbove={rowsAbove}
+            rowsAbove={searchRowsAbove}
             onReadOlder={readOlderHistory}
             onShowRowsFrom={showRowsFrom}
             onShowFullMessage={showFullMessage}
@@ -1415,6 +1420,8 @@ export default function App({ onLogout }: AppProps) {
               <Suspense fallback={null}>
               <QuestionDock
                 prompts={pendingQuestions}
+                selectedId={activeQuestion?.id}
+                onSelectRequest={(id) => setSelectedQuestion({ room: currentSession, id })}
                 drafts={questions.state.drafts}
                 steps={questions.state.steps}
                 submitting={questions.state.submitting}
@@ -1439,11 +1446,10 @@ export default function App({ onLogout }: AppProps) {
   ) : null;
 
   const renderRightPanels = (onSelect: (key: string) => Promise<void> | void) => (
-    <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-card text-[0.8rem] text-muted-foreground">Loading…</div>}>
-      {/* Sessions + Memory stacked vertically, split by a 1px rule */}
-      <div className="nerve-right-stack flex-1 flex flex-col min-h-0 bg-background">
-        <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden border-b border-border">
-          <PanelErrorBoundary name="Sessions">
+    <div className="nerve-right-stack flex-1 flex flex-col min-h-0 bg-background">
+      <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden border-b border-border">
+        <PanelErrorBoundary name="Sessions">
+          <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
             <SessionList
               sessions={sessions}
               currentSession={currentSession}
@@ -1464,30 +1470,33 @@ export default function App({ onLogout }: AppProps) {
               isLoading={sessionsLoading}
               agentName={agentName}
             />
-          </PanelErrorBoundary>
-        </div>
-        <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden">
-          <PanelErrorBoundary name="Workspace">
+          </Suspense>
+        </PanelErrorBoundary>
+      </div>
+      <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden">
+        <PanelErrorBoundary name="Workspace">
+          <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
             <WorkspacePanel
               workspaceAgentId={workspaceAgentId}
               memories={memories}
               onRefreshMemories={refreshMemories}
               memoriesLoading={memoriesLoading}
+              memoriesFailed={memoriesFailed}
               remoteWorkspace={remoteWorkspace}
               onOpenBoard={() => setViewMode('kanban')}
               onOpenTask={openTaskInBoard}
               focusRequest={workspaceFocusRequest}
               fileChanges={fileChanges}
             />
-          </PanelErrorBoundary>
-        </div>
+          </Suspense>
+        </PanelErrorBoundary>
       </div>
-    </Suspense>
+    </div>
   );
 
   // Picking a session closes the dropdown, so the room just picked is not left under it
   const compactSessionsPanel = (closePanel: () => void) => (
-    <Suspense fallback={<div className="p-3 text-[0.8rem] text-muted-foreground">Loading sessions…</div>}>
+    <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
       <PanelErrorBoundary name="Sessions">
         <SessionList
           sessions={sessions}
@@ -1518,13 +1527,14 @@ export default function App({ onLogout }: AppProps) {
   );
 
   const compactWorkspacePanel = (
-    <Suspense fallback={<div className="p-3 text-[0.8rem] text-muted-foreground">Loading workspace…</div>}>
+    <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
       <PanelErrorBoundary name="Workspace">
         <WorkspacePanel
           workspaceAgentId={workspaceAgentId}
           memories={memories}
           onRefreshMemories={refreshMemories}
           memoriesLoading={memoriesLoading}
+          memoriesFailed={memoriesFailed}
           remoteWorkspace={remoteWorkspace}
           compact
           onOpenBoard={() => setViewMode('kanban')}
@@ -1746,11 +1756,12 @@ export default function App({ onLogout }: AppProps) {
       
       <main id="main-content" tabIndex={-1} className="nerve-shell-main flex-1 flex overflow-hidden min-h-0 outline-none">
         {/* File tree: desktop inline, mobile drawer */}
-        {!isCompactLayout && chatMounted && (
+        {workspaceAgentId && !isCompactLayout && chatMounted && (
           <div className={`nerve-col-left ${fullAreaView ? 'hidden' : fileBrowserCollapsed ? 'contents' : 'h-full min-h-0 bg-background'}`}>
             <PanelErrorBoundary name="File Explorer">
-              <Suspense fallback={null}>
+              <Suspense fallback={fileBrowserCollapsed ? null : <LoadingStatus label="Loading files" />}>
               <FileTreePanel
+                treeCache={treeCache}
                 workspaceAgentId={workspaceAgentId}
                 onOpenFile={openFile}
                 onAddToChat={handleAddToChat}
@@ -1771,7 +1782,7 @@ export default function App({ onLogout }: AppProps) {
           </div>
         )}
 
-        {showCompactFileBrowser && chatMounted && (
+        {workspaceAgentId && showCompactFileBrowser && chatMounted && (
           <>
             <button
               type="button"
@@ -1782,8 +1793,9 @@ export default function App({ onLogout }: AppProps) {
             <div className={`nerve-mobile-drawer pointer-events-none fixed inset-0 z-40 hidden pb-[calc(var(--row-unit)+env(safe-area-inset-bottom,0px))] max-[900px]:flex ${mobileDrawerTopClass}`}>
               <div className="pointer-events-auto h-full w-[min(86vw,320px)] max-w-full border-r border-border bg-card pl-safe nerve-menu-shadow animate-in slide-in-from-left-4 duration-200">
                 <PanelErrorBoundary name="File Explorer">
-                  <Suspense fallback={null}>
+                  <Suspense fallback={<LoadingStatus label="Loading files" />}>
                   <FileTreePanel
+                    treeCache={treeCache}
                     workspaceAgentId={workspaceAgentId}
                     onOpenFile={openFile}
                     onAddToChat={handleAddToChat}
@@ -1826,7 +1838,7 @@ export default function App({ onLogout }: AppProps) {
             className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${viewMode === 'attention' ? '' : ' hidden'}`}
           >
             <PanelErrorBoundary name="Desk">
-              <Suspense fallback={null}>
+              <Suspense fallback={<LoadingStatus label="Loading Desk" fill />}>
                 <AttentionView
                   active={viewMode === 'attention'}
                   compact={isCompactLayout}
@@ -1840,7 +1852,7 @@ export default function App({ onLogout }: AppProps) {
         {viewMode === 'kanban' && (
           <div className="nerve-col-center boot-panel flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-background">
             <PanelErrorBoundary name="Tasks">
-              <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-background text-[0.8rem] text-muted-foreground">Loading…</div>}>
+              <Suspense fallback={<LoadingStatus label="Loading tasks" fill />}>
                 <KanbanPanel
                   initialTaskId={pendingTaskId}
                   onInitialTaskConsumed={() => setPendingTaskId(null)}
@@ -1855,7 +1867,7 @@ export default function App({ onLogout }: AppProps) {
         )}
         {chatMounted && (isCompactLayout ? (
           <div className={`nerve-col-center flex-1 min-w-0 min-h-0 overflow-hidden bg-background boot-panel${fullAreaView ? ' hidden' : ''}`}>
-            <Suspense fallback={null}>{chatContent}</Suspense>
+            <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
           </div>
         ) : (
           <div style={{ display: fullAreaView ? 'none' : 'contents' }}>
@@ -1868,7 +1880,7 @@ export default function App({ onLogout }: AppProps) {
               onRightWidthChange={fileBrowserCollapsed ? undefined : setDesktopRightPanelWidth}
               leftClassName="nerve-col-center boot-panel overflow-hidden bg-background"
               rightClassName="nerve-col-right boot-panel flex flex-col bg-background"
-              left={<Suspense fallback={null}>{chatContent}</Suspense>}
+              left={<Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>}
               right={renderRightPanels(handleSessionChange)}
             />
           </div>
@@ -1945,12 +1957,13 @@ export default function App({ onLogout }: AppProps) {
       )}
 
       {/* Close a file tab with unsaved edits */}
+      {tabLimitDialog && <Suspense fallback={null}><ConfirmDialog {...tabLimitDialog} /></Suspense>}
       {pendingTabClose !== undefined && (
         <Suspense fallback={null}>
         <ConfirmDialog
           open={pendingTabClose !== undefined}
           title="Unsaved changes"
-          message={tabCloseSaveFailed
+          message={tabClose?.phase === 'failed'
             ? `Could not save ${pendingTabClose?.name ?? 'this file'}. Try again, or discard its changes.`
             : `${pendingTabClose?.name ?? 'This file'} has unsaved changes. Save them before closing it?`}
           confirmLabel={tabCloseSaving ? 'Saving...' : 'Save'}

@@ -1801,6 +1801,35 @@ describe('SessionContext', () => {
       expect(rpcMock.mock.calls.filter(([name, params]) => name === 'sessions.list' && params.limit === 1000)).toHaveLength(1);
     });
 
+    it.each(['success', 'failure'])('releases the sidebar on history %s before the deadline', async outcome => {
+      const { ChatProvider } = await import('./ChatContext');
+      vi.useFakeTimers();
+      const methods = new Set(['sessions.list', 'chat.history']);
+      mockUseGateway.mockReturnValue({ connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, methods });
+      let settleHistory!: () => void;
+      const history = new Promise((resolve, reject) => {
+        settleHistory = () => {
+          if (outcome === 'success') resolve({ messages: [] });
+          else reject(new Error('History unavailable'));
+        };
+      });
+      const reads: number[] = [];
+      rpcMock.mockImplementation(async (method: string, params?: { limit?: number; spawnedBy?: string }) => {
+        if (method === 'chat.history') return history;
+        if (method !== 'sessions.list' || params?.spawnedBy) return {};
+        reads.push(params!.limit!);
+        return { sessions: [{ key: 'agent:main:main' }], hasMore: params?.limit === 16 };
+      });
+      render(<SessionProvider><ChatProvider><SessionLabels /></ChatProvider></SessionProvider>);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(rpcMock).toHaveBeenCalledWith('chat.history', expect.objectContaining({ sessionKey: 'agent:main:main' }));
+      expect(reads).toEqual([16]);
+      await act(async () => settleHistory());
+      expect(reads).toEqual([16, 1000]);
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(reads).toEqual([16, 1000]);
+    });
+
     it.each(['slow preview', 'slow history'])('uses one bounded wait for %s', async mode => {
       vi.useFakeTimers();
       const { answer, pending } = holdInitialLists(true);

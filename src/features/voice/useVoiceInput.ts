@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { buildPrimaryWakePhrase, buildStopPhrasesRegex, buildTrailingPhraseRegex } from '@/lib/constants';
 import { playWakePing, playSubmitPing, playCancelPing, ensureAudioContext } from './audio-feedback';
 import type { STTInputMode } from '@/contexts/SettingsContext';
@@ -256,6 +256,7 @@ export function useVoiceInput(
   language: string = 'en',
   phrasesVersion: number = 0,
   sttInputMode: STTInputMode = 'hybrid',
+  roomKey?: string,
 ) {
   const [state, setState] = useState<VoiceState>('idle');
   const stateRef = useRef<VoiceState>('idle');
@@ -271,7 +272,13 @@ export function useVoiceInput(
   const streamRef = useRef<MediaStream | null>(null);
   const lastCapsTimeRef = useRef(0);
   const onTranscriptionRef = useRef(onTranscription);
-  onTranscriptionRef.current = onTranscription;
+  const recordingRecipient = useRef(onTranscription);
+  const currentRoom = useRef(roomKey);
+  const [recordingRoom, setRecordingRoom] = useState(roomKey);
+  useLayoutEffect(() => {
+    onTranscriptionRef.current = onTranscription;
+    currentRoom.current = roomKey;
+  }, [onTranscription, roomKey]);
   const sttInputModeRef = useRef(sttInputMode);
   sttInputModeRef.current = sttInputMode;
 
@@ -582,6 +589,9 @@ export function useVoiceInput(
     recognitionRef.current = null;
 
     const startGen = ++dictationGenRef.current;
+    // Capture the room's callback before waiting on permission, recording or transcription.
+    recordingRecipient.current = onTranscriptionRef.current;
+    setRecordingRoom(currentRoom.current);
     isStartingRef.current = true;
     setIsStarting(true);
     let stream: MediaStream | null = null;
@@ -815,7 +825,7 @@ export function useVoiceInput(
         }
 
         if (isStaleDictation()) return;
-        if (cleaned) onTranscriptionRef.current(cleaned);
+        if (cleaned) recordingRecipient.current(cleaned);
         setError(null);
       } catch (err) {
         if (isStaleDictation()) return;
@@ -1070,7 +1080,7 @@ export function useVoiceInput(
   return {
     voiceState: state,
     isStarting,
-    interimTranscript,
+    interimTranscript: recordingRoom === roomKey ? interimTranscript : '',
     startRecording: doStartRecording,
     stopAndTranscribe: doStopAndTranscribe,
     discardRecording: doDiscard,

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi, Mock } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { LANG_TO_BCP47, resolveRecognitionLang, useVoiceInput } from './useVoiceInput';
 import * as audioFeedback from './audio-feedback';
@@ -168,7 +168,7 @@ describe('useVoiceInput', () => {
         ok: true,
         json: () => Promise.resolve({}),
       });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     vi.clearAllMocks();
     MockMediaRecorder.isTypeSupported.mockReset().mockReturnValue(true);
@@ -664,6 +664,25 @@ describe('useVoiceInput', () => {
 
       expect(onTranscription).toHaveBeenCalledWith('hello world');
       expect(hasTranscribeRequest(globalThis.fetch as Mock)).toBe(false);
+    });
+
+    it('keeps the original recording recipient and hides the transcript in another room', async () => {
+      const original = vi.fn();
+      const other = vi.fn();
+      const { result, rerender } = renderHook(({ room }) => useVoiceInput(
+        room === 'A' ? original : other, 'Agent', 'en', 0, 'browser', room,
+      ), { initialProps: { room: 'A' } });
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      act(() => { mockRecognition?.simulateResult('for room A'); });
+      rerender({ room: 'B' });
+      expect(result.current.interimTranscript).toBe('');
+      act(() => { result.current.stopAndTranscribe(); });
+      await act(async () => { await vi.runAllTimersAsync(); });
+      expect(original).toHaveBeenCalledWith('for room A');
+      expect(other).not.toHaveBeenCalled();
     });
 
     it('should always use backend transcription in local mode', async () => {

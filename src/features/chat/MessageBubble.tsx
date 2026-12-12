@@ -5,7 +5,7 @@ import { Pane } from '@/components/ui/Pane';
 import type { PaneState } from '@/lib/paneState';
 import { MemoriesSection } from './MemoriesSection';
 import { ImageLightbox } from './ImageLightbox';
-import { isMessageCollapsible } from './types';
+import { isMessageCollapsible, UNKNOWN_DELIVERY } from './types';
 import { useInboundDownloads } from './useInboundDownloads';
 import { extractMemories } from './utils';
 import { SearchHighlight } from './components/SearchHighlight';
@@ -110,7 +110,7 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
           type="button"
           onClick={() => onToggleCollapse(index)}
           aria-expanded={sysExpanded}
-          className={`${headerRowClass} w-full cursor-pointer rounded-sm border-0 bg-transparent text-left text-[0.8rem] text-muted-foreground transition-colors duration-[120ms] hover:text-foreground`}
+          className={`${headerRowClass} max-sm:min-h-[44px] w-full cursor-pointer rounded-sm border-0 bg-transparent text-left text-[0.8rem] text-muted-foreground transition-colors duration-[120ms] hover:text-foreground`}
         >
           <Pane state={failed ? 'error' : 'off'} size="sm" label={failed ? 'Failed' : undefined} />
           <span className="min-w-0 truncate font-medium">{msg.systemLabel || 'System notification'}</span>
@@ -182,7 +182,7 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
           role="button"
           tabIndex={0}
           aria-expanded={!isCollapsed}
-          className={`${headerRowClass} cursor-pointer select-none rounded-sm text-[0.8rem] text-muted-foreground transition-colors duration-[120ms] hover:text-foreground`}
+          className={`${headerRowClass} max-sm:min-h-[44px] cursor-pointer select-none rounded-sm text-[0.8rem] text-muted-foreground transition-colors duration-[120ms] hover:text-foreground`}
           onClick={() => onToggleCollapse(index)}
           onKeyDown={toggleOnKey}
         >
@@ -223,7 +223,7 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
           role="button"
           tabIndex={0}
           aria-expanded={!isCollapsed}
-          className="flex min-h-[var(--row-unit)] cursor-pointer select-none items-start gap-2 rounded-sm py-[5px] text-[0.8rem] leading-[18px] text-muted-foreground transition-colors duration-[120ms] hover:text-foreground"
+          className="flex min-h-[var(--row-unit)] max-sm:min-h-[44px] cursor-pointer select-none items-start gap-2 rounded-sm py-[5px] text-[0.8rem] leading-[18px] text-muted-foreground transition-colors duration-[120ms] hover:text-foreground"
           onClick={() => onToggleCollapse(index)}
           onKeyDown={toggleOnKey}
         >
@@ -351,7 +351,9 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
             </span>
           )}
           {msg.pending && <span className="shrink-0 text-[0.8rem] text-muted-foreground">Sending</span>}
-          {msg.failed && <span className="shrink-0 text-[0.8rem] text-destructive">Not sent</span>}
+          {msg.unconfirmed ? (
+            <span role="status" className="min-w-0 whitespace-normal text-[0.8rem] text-operator-text">{UNKNOWN_DELIVERY}</span>
+          ) : msg.failed && <span className="shrink-0 text-[0.8rem] text-destructive">Not sent</span>}
           {isCollapsed && preview && (
             <span className="flex min-w-0 flex-1 items-center gap-1 text-[0.8rem] text-muted-foreground">
               {isSystem && msg.rawText && CODE_FENCE.test(msg.rawText) && (
@@ -458,6 +460,7 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   if (prev.msg.tempId !== next.msg.tempId) return false;
   if (prev.msg.pending !== next.msg.pending) return false;
   if (prev.msg.failed !== next.msg.failed) return false;
+  if (prev.msg.unconfirmed !== next.msg.unconfirmed) return false;
   if (prev.msg.streaming !== next.msg.streaming) return false;
   if (prev.msg.intermediate !== next.msg.intermediate) return false;
   if (prev.msg.isVoice !== next.msg.isVoice) return false;

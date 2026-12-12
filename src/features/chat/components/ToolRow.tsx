@@ -12,7 +12,7 @@ export const toolRowClass =
 
 /** Hover and focus treatment for tool rows that expand. */
 export const toolRowButtonClass =
-  'cursor-pointer transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised';
+  'max-sm:min-h-[44px] cursor-pointer transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised';
 
 /** One plate that holds consecutive tool rows, separated by hairlines (see .tool-stack in index.css). */
 export const toolStackClass = 'tool-stack divide-y divide-border';

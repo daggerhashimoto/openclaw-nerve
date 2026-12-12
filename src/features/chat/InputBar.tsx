@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo, useSyncExternalStore } from 'react';
+import { useRef, useEffect, useLayoutEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo, useSyncExternalStore } from 'react';
 import { Mic, Paperclip, X, Loader2, ArrowUp, FileText, Command, Square, Sparkles } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { useVoiceInput } from '@/features/voice/useVoiceInput';
@@ -16,6 +16,8 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 import { MAX_ATTACHMENTS } from '@/lib/constants';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
 import type { GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
+import { clearComposerDrafts, composerDraftFor, revokeAttachmentPreview, type StagedAttachment } from './composerDrafts';
+import { UNKNOWN_DELIVERY, type ComposerQuestion } from './types';
 import type {
   FileUploadReference,
   ImageAttachment,
@@ -23,7 +25,6 @@ import type {
   OutgoingUploadPayload,
   UploadAttachmentDescriptor,
   UploadPreparationMetadata,
-  UploadMode,
   SendResult,
 } from './types';
 import {
@@ -44,11 +45,12 @@ import {
 /** What the composer says under the draft when a send did not go through. */
 function sendFailureText(sent: Extract<SendResult, { ok: false }>): string {
   return sent.unconfirmed
-    ? 'No answer came from the Gateway for this message. It may have gone through: check the chat before sending it again.'
+    ? UNKNOWN_DELIVERY
     : `The Gateway did not take this message: ${sent.error}`;
 }
 
 interface InputBarProps {
+  question?: ComposerQuestion;
   /** Sends the message. A result that says it was not sent keeps the text and the files in the composer. */
   onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
   /** Whether the agent is answering. The composer sends either way: a message sent mid-run goes into the run or after it. */
@@ -196,33 +198,6 @@ function getFlatIndexFromGrouped(grouped: Map<SlashCommandCategory, SlashCommand
   return flatIndex + itemIndex;
 }
 
-interface StagedAttachment {
-  id: string;
-  file: File;
-  origin: 'upload' | 'server_path';
-  mode: UploadMode;
-  previewUrl?: string;
-  relativePath?: string;
-  /** A `gateway_attachment` from the clipboard rather than the picker or a drop. */
-  fromPaste?: boolean;
-  /** Why this file cannot be sent (over a Gateway limit); it stays in the composer, marked, until removed. */
-  error?: string;
-}
-
-interface ComposerSnapshot {
-  text: string;
-  stagedAttachments: StagedAttachment[];
-  attachmentError: string | null;
-}
-
-function createEmptyComposerSnapshot(): ComposerSnapshot {
-  return {
-    text: '',
-    stagedAttachments: [],
-    attachmentError: null,
-  };
-}
-
 /**
  * The staged files marked again for the message they would go in now, as staging marks them:
  * each alone, then with the files before it that fit, beside the text. A mark says what a file
@@ -240,11 +215,9 @@ function markGatewayFiles(items: StagedAttachment[], textBytes: number, policy: 
   });
 }
 
-let persistedComposerSnapshot: ComposerSnapshot = createEmptyComposerSnapshot();
-
 // eslint-disable-next-line react-refresh/only-export-components -- test helper export is intentional
 export function resetInputBarComposerSnapshotForTests() {
-  persistedComposerSnapshot = createEmptyComposerSnapshot();
+  clearComposerDrafts();
 }
 
 interface CanonicalUploadReference {
@@ -321,12 +294,6 @@ function createServerPathBackedFile(params: { name: string; absolutePath: string
   return file;
 }
 
-function revokeAttachmentPreview(previewUrl?: string) {
-  if (previewUrl?.startsWith('blob:')) {
-    URL.revokeObjectURL(previewUrl);
-  }
-}
-
 function resolveFileReference(file: File): FileUploadReference {
   const fileWithPath = file as File & { path?: string; webkitRelativePath?: string };
   const maybePath = fileWithPath.path || fileWithPath.webkitRelativePath;
@@ -394,6 +361,7 @@ async function resolveWorkspacePathToCanonicalReference(
 /** Chat input bar with file attachments, voice input, and model effort selector. */
 export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function InputBar({
   onSend,
+  question,
   onWakeWordState,
   agentName = 'Agent',
   showCommandPaletteButton = false,
@@ -407,20 +375,31 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const focusRingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sendErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Set from the moment a send starts until onSend answers. A ref, not state, so a
-  // second Enter in the same frame (before React re-renders) sees it too.
-  const sendInFlightRef = useRef(false);
-  const [draftText, setDraftText] = useState(() => persistedComposerSnapshot.text);
-  const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>(() => persistedComposerSnapshot.stagedAttachments);
+  const { sessions, agentName: ctxAgentName, currentSession } = useSessionContext();
+  const visit = useMemo(() => ({ room: currentSession }), [currentSession]);
+  const currentVisitRef = useRef(visit);
+  const questionRef = useRef(question);
+  const sendRef = useRef(onSend);
+  const draft = useMemo(() => composerDraftFor(currentSession ?? ''), [currentSession]);
+  const {
+    text: draftText, stagedAttachments, attachmentError, answering, privateAnswer, unknown,
+    sending: isPreparingInline, staging: stagingUploadCount,
+  } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const { setAttachments: setStagedAttachments, setError: setAttachmentError, setStaging: setStagingUploadCount } = draft;
+  const questionChanged = Boolean((answering && answering !== question?.id) || (privateAnswer && !question?.secret));
+  const setDraftText = useCallback((text: string) => {
+    const prior = draft.read();
+    draft.update({
+      text,
+      answering: text.trim() ? prior.answering ?? question?.id : undefined,
+      privateAnswer: Boolean(text.trim() && (prior.privateAnswer || question?.secret)),
+    });
+  }, [draft, question?.id, question?.secret]);
   const [uploadConfig, setUploadConfig] = useState<UploadFeatureConfig>(DEFAULT_UPLOAD_FEATURE_CONFIG);
-  const [attachmentError, setAttachmentError] = useState<string | null>(() => persistedComposerSnapshot.attachmentError);
   const [offlineSendBlocked, setOfflineSendBlocked] = useState(false);
-  // Count, not a boolean: a second picker/paste can start while the first upload is in flight.
-  const [stagingUploadCount, setStagingUploadCount] = useState(0);
   const isStagingAttachments = stagingUploadCount > 0;
   const online = useOnlineStatus();
   const [isDragging, setIsDragging] = useState(false);
-  const [isPreparingInline, setIsPreparingInline] = useState(false);
   const [sendPulse, setSendPulse] = useState(false);
   const [sendError, setSendError] = useState(false);
   const [slashCommandQuery, setSlashCommandQuery] = useState<string | null>(null);
@@ -444,12 +423,6 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const inputHistory = useInputHistory();
 
   // Tab completion for session names
-  const { sessions, agentName: ctxAgentName, currentSession } = useSessionContext();
-  // The room the operator is in now, read after a send answers: the composer is not keyed by room
-  const currentSessionRef = useRef(currentSession);
-  useEffect(() => {
-    currentSessionRef.current = currentSession;
-  }, [currentSession]);
   const { liveTranscriptionPreview, sttInputMode, sttProvider } = useSettings();
   const getSessionLabels = useMemo(() => {
     // Build a closure that returns current session labels
@@ -544,26 +517,26 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     }
   }, []);
 
-  useEffect(() => {
-    persistedComposerSnapshot = {
-      text: draftText,
-      stagedAttachments,
-      attachmentError,
-    };
-  }, [
-    attachmentError,
-    draftText,
-    stagedAttachments,
-  ]);
+  useLayoutEffect(() => {
+    questionRef.current = question;
+    sendRef.current = onSend;
+    if (currentVisitRef.current === visit) return;
+    currentVisitRef.current = visit;
+    setSlashCommandQuery(null);
+    setDismissedSlashQuery(null);
+    setOfflineSendBlocked(false);
+    resetTabCompletion();
+    if (inputHistory.isNavigating()) inputHistory.reset();
+  }, [visit, question, onSend, inputHistory, resetTabCompletion]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input) return;
     if (input.value !== draftText) {
       input.value = draftText;
     }
     resizeInput();
-  }, [draftText, resizeInput]);
+  }, [draft, draftText, resizeInput]);
 
   const ensureUploadConfigLoaded = useCallback((): Promise<boolean> => {
     if (uploadConfigPromiseRef.current) return uploadConfigPromiseRef.current;
@@ -610,12 +583,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   useEffect(() => {
     if (uploadsEnabled) return;
     if (stagedAttachments.length > 0) {
-      stagedAttachments.forEach((item) => {
-        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      });
+      stagedAttachments.forEach((item) => revokeAttachmentPreview(item.previewUrl));
       setStagedAttachments([]);
     }
-  }, [uploadsEnabled, stagedAttachments]);
+  }, [uploadsEnabled, stagedAttachments, setStagedAttachments]);
 
   const syncSlashStateFromInput = useCallback((input: HTMLTextAreaElement) => {
     const nextQuery = getSlashCommandQuery(input.value, input.selectionStart ?? input.value.length);
@@ -638,7 +609,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     scheduleDeferredResize();
     input.setSelectionRange(input.value.length, input.value.length);
     resetTabCompletion();
-  }, [focusInput, resetTabCompletion, resizeInput, scheduleDeferredResize, syncSlashStateFromInput]);
+  }, [focusInput, resetTabCompletion, resizeInput, scheduleDeferredResize, setDraftText, syncSlashStateFromInput]);
 
   // Fetch current language for voice phrase matching
   const [voiceLang, setVoiceLang] = useState('en');
@@ -681,32 +652,39 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
   const effectiveSttInputMode = sttProvider === 'openai' ? 'local' : sttInputMode;
 
-  // Voice never writes into the textarea: the box only ever holds the typed draft.
-  // A finished transcription goes out as its own message straight through onSend
-  // (not handleSend, which reads the draft and staged attachments), so the draft,
-  // attachments, history and slash state stay exactly as the user left them.
+  // The recorder captures this visit before requesting permission. Recover speech here if the
+  // operator changes rooms, even when they come back to this room before transcription finishes.
   const { voiceState, isStarting: voiceIsStarting, interimTranscript, startRecording, stopAndTranscribe, discardRecording, wakeWordEnabled, toggleWakeWord, error: voiceError, clearError: clearVoiceError } = useVoiceInput((text) => {
-    const sendRoom = currentSessionRef.current;
-    void Promise.resolve(onSend('[voice] ' + text)).then((sent) => {
-      // The message was refused: the spoken words join the draft, after anything typed, as a typed
-      // message comes back, so they are not lost. Not in a composer taken to another room.
-      if (!sent || sent.ok !== false || currentSessionRef.current !== sendRoom) return;
-      const input = inputRef.current;
-      if (input) {
-        input.value = [input.value.trim() ? input.value : '', text].filter(Boolean).join('\n\n');
-        input.setSelectionRange(input.value.length, input.value.length);
-        // A programmatic value change fires no onChange: re-read the slash query, so a menu opened
-        // for an earlier `/` draft cannot apply its command over the recovered words.
-        syncSlashStateFromInput(input);
-        // Likewise a Tab completion started before: its Escape would put back the text from
-        // before the completion and drop the recovered words.
+    if (draft.disposed) return;
+    const hold = (reason: string | null, sent?: Extract<SendResult, { ok: false }>) => {
+      if (draft.disposed) return;
+      const prior = draft.read();
+      draft.update({
+        text: [prior.text.trim() ? prior.text : '', text].filter(Boolean).join('\n\n'),
+        answering: prior.answering ?? question?.id,
+        privateAnswer: prior.privateAnswer || question?.secret,
+        attachmentError: reason,
+        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, sentIds: new Set<string>(), voice: true } } : {}),
+      });
+      if (currentVisitRef.current === visit) {
+        setSlashCommandQuery(null);
         resetTabCompletion();
-        setDraftText(input.value);
-        resizeInput();
       }
-      setAttachmentError(sendFailureText(sent));
-    });
-  }, agentName, voiceLang, voicePhrasesVersion, effectiveSttInputMode);
+    };
+    const active = questionRef.current;
+    const pending = draft.read().unknown;
+    if (currentVisitRef.current !== visit || active?.id !== question?.id || (pending && !pending.checked)) {
+      hold('Voice draft saved here. Review it before sending.');
+      return;
+    }
+    if (active) {
+      if (active.busy || !active.route(text)) hold('The question is busy or closed. Your voice draft is here.');
+      return;
+    }
+    void Promise.resolve(sendRef.current('[voice] ' + text)).then((sent) => {
+      if (sent && sent.ok === false) hold(sent.unconfirmed ? null : sendFailureText(sent), sent);
+    }, () => hold('Could not send your voice message. Your words are saved here.'));
+  }, agentName, voiceLang, voicePhrasesVersion, effectiveSttInputMode, currentSession);
 
   // Phones and tablets have no Left-Shift key, so expose a visible mic control there.
   const showVoiceControls = useCoarsePointer();
@@ -724,10 +702,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     getDraft: useCallback(() => inputRef.current?.value ?? '', []),
     setDraft: useCallback((text: string) => injectComposerText(text, 'replace'), [injectComposerText]),
     getComposer: useCallback(() => inputRef.current, []),
-    isLocked: useCallback(() => isRecording, [isRecording]),
+    isLocked: useCallback(() => isRecording || Boolean(question?.secret) || questionChanged, [isRecording, question?.secret, questionChanged]),
   });
 
-  const showSlashMenu = isSlashMenuOpen && !isRecording;
+  const showSlashMenu = isSlashMenuOpen && !isRecording && !question?.secret && !questionChanged;
   // Back mirrors Escape: dismiss the menu without touching the draft or the view.
   const dismissSlashMenu = useCallback(() => {
     setDismissedSlashQuery(slashCommandQuery);
@@ -735,7 +713,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   }, [slashCommandQuery]);
   useBackHandler(showSlashMenu && backEnabled, dismissSlashMenu);
   // Mobile users get the interim transcript even with the desktop-only preview preference off.
-  const voicePreviewText = (liveTranscriptionPreview || showVoiceControls) && isRecording ? interimTranscript : '';
+  const voicePreviewText = (liveTranscriptionPreview || showVoiceControls) && isRecording && !question?.secret ? interimTranscript : '';
 
   const voiceCallActive = useSyncExternalStore(subscribeVoiceCallActive, isVoiceCallActive, () => false);
 
@@ -814,7 +792,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     if (existingError) {
       setAttachmentError(existingError);
     }
-  }, []);
+  }, [setAttachmentError, setStagedAttachments]);
 
   const processFiles = useCallback(async (files: FileList | File[], options: { fromPaste?: boolean } = {}) => {
     const selected = Array.from(files);
@@ -948,7 +926,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
     const next = filesToStage.flatMap((file) => stagedByFile.get(file) ?? []);
     appendStagedAttachments(next, firstError);
-  }, [appendStagedAttachments, stagedAttachments, uploadConfig, uploadsEnabled, attachmentPolicy]);
+  }, [appendStagedAttachments, stagedAttachments, uploadConfig, uploadsEnabled, attachmentPolicy, setAttachmentError, setStagingUploadCount]);
 
   // Drag & drop handlers (exposed via className on parent)
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -1035,17 +1013,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       return markGatewayFiles(rest, textBytes, attachmentPolicy);
     });
     setAttachmentError(null);
-  }, [attachmentPolicy]);
-
-  // Only what a send carried leaves the composer; a file staged while it was going out stays.
-  const clearSentAttachments = useCallback((sentIds: ReadonlySet<string>) => {
-    setStagedAttachments((prev) => {
-      prev.forEach((item) => {
-        if (sentIds.has(item.id)) revokeAttachmentPreview(item.previewUrl);
-      });
-      return prev.filter((item) => !sentIds.has(item.id));
-    });
-  }, []);
+  }, [attachmentPolicy, setAttachmentError, setStagedAttachments]);
 
   const stageWorkspaceFileReference = useCallback(async (path: string, agentId?: string) => {
     let enabled = attachByPathEnabled || attachByPathEnabledRef.current;
@@ -1073,7 +1041,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       mimeType,
     });
     const previewUrl = mimeType.startsWith('image/')
-      ? `/api/files/raw?path=${encodeURIComponent(reference.canonicalPath)}`
+      ? `/api/files/raw?path=${encodeURIComponent(reference.canonicalPath)}${agentId ? '&agentId=' + encodeURIComponent(agentId) : ''}`
       : undefined;
 
     appendStagedAttachments([{
@@ -1084,8 +1052,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       previewUrl,
       relativePath: reference.canonicalPath,
     }]);
-    focusInput();
-  }, [appendStagedAttachments, attachByPathEnabled, ensureUploadConfigLoaded, focusInput, stagedAttachments.length]);
+    if (currentVisitRef.current === visit) focusInput();
+  }, [appendStagedAttachments, attachByPathEnabled, ensureUploadConfigLoaded, focusInput, stagedAttachments.length, setAttachmentError, visit]);
 
   // Expose focus/add-to-chat methods to parent
   useImperativeHandle(ref, () => ({
@@ -1133,12 +1101,14 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     if (isRecording) return;
     // A picker/paste upload has not reached the composer yet. Sending now
     // would omit it; wait for processFiles to stage it.
-    if (isStagingAttachments) return;
+    if (isStagingAttachments || draft.read().staging > 0) return;
     // The last send is still going out (files being read, `chat.send` not answered).
     // Its files stay in the composer until it answers, so sending now would send
     // them again as a second message.
-    if (sendInFlightRef.current) return;
-    const text = inputRef.current?.value.trim();
+    const delivery = draft.read().unknown;
+    if (draft.disposed || draft.read().sending || (delivery && !delivery.checked) || questionChanged || question?.busy) return;
+    const rawText = inputRef.current?.value ?? '';
+    const text = rawText.trim();
     if (!text && stagedAttachments.length === 0) {
       // Shake on empty send attempt
       setSendError(true);
@@ -1160,12 +1130,30 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     }
     setOfflineSendBlocked(false);
 
+    // Route before history. If the chosen prompt was just resolved, keep the answer in place.
+    if (question && (question.secret || (!stagedAttachments.length && text && !text.startsWith('/')))) {
+      if (stagedAttachments.length) {
+        setAttachmentError('Remove the files or enter your private answer in the masked field.');
+        return;
+      }
+      if (!text || !question.route(question.secret ? rawText : text)) {
+        setAttachmentError('This question is busy or closed. Your answer is saved here.');
+        return;
+      }
+      setDraftText('');
+      setAttachmentError(null);
+      setSlashCommandQuery(null);
+      resetTabCompletion();
+      if (inputHistory.isNavigating()) inputHistory.reset();
+      return;
+    }
+
     // A file the Gateway would refuse stays marked in the composer; nothing is sent until it is removed.
     // A mark that says the message is too large was made beside the text of that moment, so each file
     // is marked again for the message that is about to go out: text deleted since leaves it unmarked.
     let marked = stagedAttachments;
     if (attachmentPolicy && stagedAttachments.some((item) => item.mode === 'gateway_attachment')) {
-      marked = markGatewayFiles(stagedAttachments, new TextEncoder().encode(text ?? '').length, attachmentPolicy);
+      marked = markGatewayFiles(stagedAttachments, new TextEncoder().encode(text).length, attachmentPolicy);
       const errors = new Map(marked.map((item) => [item.id, item.error]));
       setStagedAttachments((prev) => prev.map((item) => (
         item.mode === 'gateway_attachment' && errors.has(item.id) && errors.get(item.id) !== item.error
@@ -1178,12 +1166,17 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       return;
     }
 
-    // Add to persistent command history (deduplication handled by hook)
-    if (text) inputHistory.addToHistory(text);
-
-    sendInFlightRef.current = true;
-    setIsPreparingInline(true);
+    draft.update({ sending: true });
     const sentIds = new Set(stagedAttachments.map((item) => item.id));
+    let dispatched = false;
+    const recover = (reason: string | null, sent?: Extract<SendResult, { ok: false }>) => {
+      const typed = draft.read().text;
+      draft.update({
+        text: [text, typed.trim() ? typed : ''].filter(Boolean).join('\n\n'),
+        attachmentError: reason,
+        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, sentIds, voice: false } } : {}),
+      });
+    };
     try {
       const descriptors: UploadAttachmentDescriptor[] = [];
       const gatewayFiles: GatewayUploadFile[] = [];
@@ -1226,7 +1219,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         }
         : undefined;
 
-      // Trigger pulse animation on successful send
+      // File preparation may have yielded while the operator changed rooms, drafts or prompts.
+      if (draft.disposed || currentVisitRef.current !== visit || questionRef.current?.id !== question?.id ||
+        inputRef.current?.value !== rawText) return;
+      if (text) inputHistory.addToHistory(text);
       setSendPulse(true);
       if (sendPulseTimerRef.current !== null) {
         clearTimeout(sendPulseTimerRef.current);
@@ -1246,35 +1242,28 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       setDismissedSlashQuery(null);
       setSelectedSlashIndex(0);
 
-      const sendRoom = currentSessionRef.current;
-      const sent = await onSend(text || '', undefined, uploadPayload);
-      // The Gateway refused the message: bring the draft back with its files, and say why. A
-      // composer the operator has taken to another room is not given the first room's draft.
-      if (sent && sent.ok === false && currentSessionRef.current === sendRoom) {
-        if (input) {
-          // What the operator typed while the send was out stays, after the message that came back
-          const typed = input.value.trim() ? input.value : '';
-          input.value = [text, typed].filter(Boolean).join('\n\n');
-          input.setSelectionRange(input.value.length, input.value.length);
-          setDraftText(input.value);
-          resizeInput();
-        }
-        setAttachmentError(sendFailureText(sent));
+      dispatched = true;
+      if (delivery) draft.update({ unknown: undefined });
+      const sent = await onSend(text, undefined, uploadPayload);
+      if (draft.disposed) return;
+      if (sent && sent.ok === false) {
+        recover(sent.unconfirmed ? null : sendFailureText(sent), sent);
         return;
       }
-      clearSentAttachments(sentIds);
+      draft.removeSent(sentIds);
       setAttachmentError(null);
-      clearVoiceError();
+      if (currentVisitRef.current === visit) clearVoiceError();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to prepare attachment payload.';
-      if (message.includes('does not expose a local path')) {
+      if (dispatched) {
+        recover(message);
+      } else if (message.includes('does not expose a local path')) {
         setAttachmentError(`${message} Choose inline mode when available or attach from a local workspace path.`);
       } else {
         setAttachmentError(message);
       }
     } finally {
-      sendInFlightRef.current = false;
-      setIsPreparingInline(false);
+      draft.update({ sending: false });
     }
   }, [
     isRecording,
@@ -1285,9 +1274,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     online,
     buildFileReferenceDescriptor,
     onSend,
-    clearSentAttachments,
     clearVoiceError,
-    resizeInput,
+    draft, visit, question, questionChanged,
+    setAttachmentError, setDraftText, setStagedAttachments, resetTabCompletion,
   ]);
 
   const applySlashCommand = useCallback((option: SlashCommandOption) => {
@@ -1302,7 +1291,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     setSlashCommandQuery(null);
     setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
-  }, []);
+  }, [setDraftText]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // IME composition guard: during active CJK composition the browser may
@@ -1320,7 +1309,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     }
 
     // Slash command menu keyboard handling
-    if (isSlashMenuOpen) {
+    if (showSlashMenu) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         setSelectedSlashIndex((index) => (index + 1) % slashSuggestions.length);
@@ -1344,14 +1333,15 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       }
     }
 
-    // Tab completion for session names (Tab cycles, Escape cancels)
-    if (e.key === 'Tab' || e.key === 'Escape') {
+    // A private draft also stays out of the tab-completion and recall buffers.
+    const sensitive = privateAnswer || question?.secret;
+    if (!sensitive && (e.key === 'Tab' || e.key === 'Escape')) {
       const consumed = handleTabKey(e as React.KeyboardEvent<HTMLTextAreaElement>);
       if (consumed) return;
     }
 
     // Escape leaves history navigation and puts back the draft that was there before it
-    if (e.key === 'Escape' && inputHistory.isNavigating()) {
+    if (!sensitive && e.key === 'Escape' && inputHistory.isNavigating()) {
       e.preventDefault();
       const draft = inputHistory.reset();
       const input = inputRef.current;
@@ -1379,6 +1369,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       return;
     }
 
+    if (sensitive) return;
     // Up arrow history behavior for single-line inputs:
     // 1) caret not at start -> move caret to start
     // 2) caret already at start -> load older history entry
@@ -1458,6 +1449,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       : !draftText.trim()
         ? 'Better: type a prompt first'
         : 'Better: deepen this draft with the helper (read-only)';
+  const allowBetter = better.available && !question?.secret && !questionChanged;
+  const sendDisabled = isPreparingInline || isStagingAttachments || isRecording || Boolean((unknown && !unknown.checked) || question?.busy || questionChanged);
 
   return (
     <>
@@ -1499,7 +1492,16 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
                     <div className="flex items-center gap-2 pr-6">
                       {item.previewUrl ? (
-                        <img src={item.previewUrl} alt={item.file.name} className="size-10 rounded-[3px] border border-border object-cover" />
+                        <img
+                          src={item.previewUrl}
+                          alt={item.file.name}
+                          className="size-10 rounded-[3px] border border-border object-cover"
+                          onError={() => {
+                            if (item.origin !== 'server_path') return;
+                            setStagedAttachments((items) => items.map((entry) => entry.id === item.id
+                              ? { ...entry, previewUrl: undefined, previewFailed: true } : entry));
+                          }}
+                        />
                       ) : (
                         <div className="flex size-10 items-center justify-center rounded-[3px] border border-border bg-raised">
                           <FileText size={14} className="text-muted-foreground" />
@@ -1511,6 +1513,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                           <span className="font-mono tabular">{formatFileSize(item.file.size)}</span>
                           <span>{item.origin === 'server_path' ? 'Local file' : item.mode === 'gateway_attachment' ? fileTypeLabel(item.file) : 'Upload'}</span>
                         </div>
+                        {item.previewFailed && <div className="text-[0.8rem] text-muted-foreground">Preview unavailable</div>}
                         {item.error && (
                           <div role="alert" className="mt-0.5 text-[0.733rem] text-destructive">{item.error}</div>
                         )}
@@ -1527,12 +1530,40 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
           {attachmentError && (
             <div aria-live="polite" className="text-[0.8rem] text-destructive">{attachmentError}</div>
           )}
+          {unknown && (
+            <div role="status" className="text-[0.867rem] text-foreground">
+              {UNKNOWN_DELIVERY}{' '}
+              {!unknown.checked && (
+                <button type="button" className="min-h-11 cursor-pointer underline sm:min-h-8" onClick={() => draft.update({ unknown: { ...unknown, checked: true } })}>
+                  I checked chat
+                </button>
+              )}
+            </div>
+          )}
+          {questionChanged ? (
+            <div role="status" className="text-[0.867rem] text-foreground">
+              The question changed. Your draft is still here.{' '}
+              {privateAnswer && !question?.secret ? (
+                <button type="button" className="min-h-11 cursor-pointer underline sm:min-h-8" onClick={() => setDraftText('')}>
+                  Clear private answer
+                </button>
+              ) : (
+                <button type="button" className="min-h-11 cursor-pointer underline sm:min-h-8" onClick={() => draft.update({ answering: question?.id, attachmentError: null })}>
+                  {question ? 'Use for this question' : 'Use as a new message'}
+                </button>
+              )}
+            </div>
+          ) : question?.busy ? (
+            <div role="status" className="text-[0.867rem] text-muted-foreground">Submitting the answer. You can keep typing.</div>
+          ) : question?.secret && (
+            <div role="status" className="text-[0.867rem] text-muted-foreground">Use the masked field above for private answers.</div>
+          )}
           {!online && offlineSendBlocked && (
             <div role="alert" aria-live="polite" className="text-[0.8rem] text-destructive">
               You are offline. This message was not sent.
             </div>
           )}
-          {better.available && better.run && (
+          {allowBetter && better.run && (
             <BetterCard
               run={better.run}
               onCancel={better.cancel}
@@ -1718,7 +1749,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                     </span>
                   )}
               </span>
-              {better.available && (
+              {allowBetter && (
                 <button
                   type="button"
                   onClick={better.start}
@@ -1735,10 +1766,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               <button
                 type="button"
                 onClick={() => { void handleSend(); }}
-                disabled={isPreparingInline || isStagingAttachments || isRecording}
+                disabled={sendDisabled}
                 aria-label={isPreparingInline || isStagingAttachments ? 'Preparing attachments...' : 'Send message'}
                 aria-busy={isPreparingInline || isStagingAttachments}
-                className={`send-btn ${better.available ? '' : 'ml-auto'} inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 sm:min-w-0 ${isPreparingInline || isStagingAttachments || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
+                className={`send-btn ${allowBetter ? '' : 'ml-auto'} inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 sm:min-w-0 ${sendDisabled ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
               >
                 Send
                 {isPreparingInline || isStagingAttachments ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}

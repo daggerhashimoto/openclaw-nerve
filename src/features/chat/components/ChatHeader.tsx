@@ -4,7 +4,8 @@ import type { ProcessingStage } from '@/contexts/ChatContext';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Pane } from '@/components/ui/Pane';
-import { formatClock, runStateLabel } from '../utils';
+import { runStateLabel } from '../utils';
+import { RunTime } from './RunClock';
 import { useModelEffort } from './useModelEffort';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
 
@@ -251,7 +252,7 @@ export function ChatHeader({
                   {currentToolDescription}
                 </span>
               )}
-              <span className="ml-auto shrink-0 font-mono tabular text-live-text">{formatClock(elapsedMs)}</span>
+              <span className="ml-auto shrink-0 font-mono tabular text-live-text"><RunTime fallback={elapsedMs} /></span>
               <button
                 type="button"
                 onClick={onAbort}

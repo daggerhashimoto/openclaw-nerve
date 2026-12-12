@@ -77,7 +77,7 @@ import type { CallRequest } from '@/features/calls/types';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { withQuestionSummaries } from '@/features/questions/questionSummaryRows';
 import { pendingForSession, resolvedForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
-import type { ImageAttachment, OutgoingUploadPayload } from '@/features/chat/types';
+import type { ComposerQuestion } from '@/features/chat/types';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 // Lazy-loaded features (not needed in initial bundle)
@@ -207,15 +207,16 @@ export default function App({ onLogout }: AppProps) {
     () => withQuestionSummaries(messages, resolvedQuestions),
     [messages, resolvedQuestions],
   );
-  // While a question waits, a message typed into the composer is the operator's answer:
-  // it goes into the dock to check and submit, never to a chat.send the gateway would reject.
-  const routeComposerMessage = questions?.routeComposerMessage;
-  const handleChatSend = useCallback((text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => {
-    const typed = text.startsWith('[voice] ') ? text.slice('[voice] '.length) : text;
-    const plain = typed.trim() && !images?.length && !uploadPayload && !typed.trim().startsWith('/');
-    if (plain && routeComposerMessage?.(currentSession, typed)) return;
-    return handleSend(text, images, uploadPayload);
-  }, [routeComposerMessage, currentSession, handleSend]);
+  // The dock and composer address the same request, even when more than one is waiting.
+  const [selectedQuestion, setSelectedQuestion] = useState<{ room: string; id: string } | null>(null);
+  const activeQuestion = pendingQuestions.find((p) => selectedQuestion?.room === currentSession && p.id === selectedQuestion.id)
+    ?? pendingQuestions[0];
+  const composerQuestion: ComposerQuestion | undefined = activeQuestion && questions ? {
+    id: activeQuestion.id,
+    busy: Boolean(questions.state.submitting[activeQuestion.id]),
+    secret: activeQuestion.questions.some((q) => q.isSecret),
+    route: (text) => questions.routeComposerMessage(currentSession, text, activeQuestion.id),
+  } : undefined;
 
   // The top bar's words and its pane count what the Desk's heading counts, on every view: the
   // Desk publishes its counts while it is on screen and BoardFleetReader keeps them current
@@ -416,7 +417,7 @@ export default function App({ onLogout }: AppProps) {
     openFiles, activeTab, setActiveTab,
     openFile, closeFile, updateContent, saveFile, reloadFile, resyncOpenFiles,
     handleFileChanged, ignorePathChange, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
-    hasDirtyFiles, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
+    hasDirtyFiles, hasAnyDirtyFiles = hasDirtyFiles, tabLimitDialog, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
 
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<PendingWorkspaceSwitch | null>(null);
@@ -436,13 +437,13 @@ export default function App({ onLogout }: AppProps) {
 
   // The browser asks before a reload or close would drop unsaved edits; the files reopen from disk, not from the edits.
   useEffect(() => {
-    if (!hasDirtyFiles) return;
+    if (!hasAnyDirtyFiles) return;
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [hasDirtyFiles]);
+  }, [hasAnyDirtyFiles]);
 
   // A save that meets a newer version on disk, or fails for another reason, raises the tab's own notice (see
   // useOpenFiles), so nothing to show here.
@@ -1376,7 +1377,8 @@ export default function App({ onLogout }: AppProps) {
             ref={attachChatPanelRef}
             id="main-chat"
             messages={chatMessages}
-            onSend={handleChatSend}
+            onSend={handleSend}
+            question={composerQuestion}
             onAbort={handleAbort}
             isGenerating={isGenerating}
             runStartedAt={runStartedAt}
@@ -1415,6 +1417,8 @@ export default function App({ onLogout }: AppProps) {
               <Suspense fallback={null}>
               <QuestionDock
                 prompts={pendingQuestions}
+                selectedId={activeQuestion?.id}
+                onSelectRequest={(id) => setSelectedQuestion({ room: currentSession, id })}
                 drafts={questions.state.drafts}
                 steps={questions.state.steps}
                 submitting={questions.state.submitting}
@@ -1945,6 +1949,7 @@ export default function App({ onLogout }: AppProps) {
       )}
 
       {/* Close a file tab with unsaved edits */}
+      {tabLimitDialog && <Suspense fallback={null}><ConfirmDialog {...tabLimitDialog} /></Suspense>}
       {pendingTabClose !== undefined && (
         <Suspense fallback={null}>
         <ConfirmDialog

@@ -8,8 +8,10 @@ import { render, act, screen, within } from '@testing-library/react';
 import { forwardRef } from 'react';
 import { ChatPanel } from './ChatPanel';
 
+const { composerRender } = vi.hoisted(() => ({ composerRender: vi.fn() }));
 vi.mock('./InputBar', () => ({
   InputBar: forwardRef(function InputBarStub() {
+    composerRender();
     return <div data-testid="input-bar" />;
   }),
 }));
@@ -61,6 +63,22 @@ describe('ChatPanel thinking elapsed timer', () => {
       indicator: within(indicator).getByText(/^\d{2}:\d{2}$/).textContent,
     };
   };
+
+  it('ticks without rendering the panel and suspends the clock behind another view', () => {
+    const view = (visible: boolean) => (
+      <ChatPanel {...baseProps} isGenerating runStartedAt={NOW - 1000} backEnabled={visible} />
+    );
+    const { rerender } = render(view(true));
+    composerRender.mockClear();
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(composerRender).not.toHaveBeenCalled();
+    expect(clocks().header).toBe('00:04');
+    rerender(view(false));
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(clocks().header).toBe('00:04');
+    rerender(view(true));
+    expect(clocks().header).toBe('00:07');
+  });
 
   it('shows the elapsed duration immediately from runStartedAt without a 00:00 flash', () => {
     const startedAt = NOW - 45_000;

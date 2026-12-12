@@ -1,5 +1,5 @@
 /**
- * Protocol hardening (HS-10): who may reach the sidecar, with which credentials, and how much.
+ * Protocol hardening: who may reach the sidecar, with which credentials, and how much.
  *
  * The endpoint and the HTTP server ask these hooks at each door:
  *

@@ -334,7 +334,7 @@ scripts/extract-protocol-subset.mjs  extract-group-schemas.mjs
 
 ## Extending it
 
-A method group is advertised only when its module exports handlers (and it is enabled). [docs/extending.md](docs/extending.md) is the contributor guide: the seams a group builds on (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each group's own schema file), and which files each group owns. Each group writes up what it adds, its settings and its limits in its own file:
+The sidecar advertises a method only if its group is enabled and provides a handler. The [contributor guide](docs/extending.md) explains how to register a group, test it against the fake Hermes and the published protocol, and document its settings and limits.
 
 - [Sessions lifecycle](docs/sessions.md): new chats, rename, delete, reset, models and effort, subagents and Kanban runs
 - [Roster, models and status](docs/models-and-status.md): the model catalog, status, the agent's name, Desk summaries
@@ -345,6 +345,7 @@ A method group is advertised only when its module exports handlers (and it is en
 - [Session events](docs/session-events.md): turns made outside the sidecar
 - [Tools facade](docs/tools.md): `POST /tools/invoke`
 - [Workspace files and memory](docs/workspace.md): Hermes' `SOUL.md`, `MEMORY.md` and `USER.md` in Nerve, on Hermes' machine
+- [Skills](docs/skills.md): offered skills and the local catalog
 - [Conformance and drift guard](docs/conformance.md): startup checks, `/health` checks, and what to do when a guard fires
 - [Security hardening](docs/security.md): the threat model, devices, peers, origins and limits
 

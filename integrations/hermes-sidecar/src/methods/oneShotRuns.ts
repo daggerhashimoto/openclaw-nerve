@@ -1,5 +1,5 @@
 /**
- * One-shot model runs for the `agent` method (HS-02, methods/agentRuns.ts): what Nerve's Desk
+ * One-shot model runs for the `agent` method (methods/agentRuns.ts): what Nerve's Desk
  * thread summaries and day brief ask for (server/lib/attention-summaries.ts `runModel`,
  * attention-day-summary.ts).
  *

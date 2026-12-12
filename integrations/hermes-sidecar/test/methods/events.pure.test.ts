@@ -1,5 +1,5 @@
 /**
- * HS-07's pure parts: which head rows are new, what changed in the session list, the backoff, and
+ * Session event helpers: which head rows are new, what changed in the session list, the backoff, and
  * that the fields they read are in Hermes' real answers (test/fixtures/events-*.json, captured from
  * Hermes v1.0.0 at commit 2e0157dd on 2026-12-09).
  */

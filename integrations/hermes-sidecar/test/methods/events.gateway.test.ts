@@ -1,5 +1,5 @@
 /**
- * HS-07 through the real sidecar and the fake Hermes: subscriptions, rows of a turn sent from
+ * Session events through the real sidecar and the fake Hermes: subscriptions, rows of a turn sent from
  * another client and of turns made "by someone else" in Hermes (its CLI, its cron), the session
  * list's changes, reconnects, and no requests to Hermes while nobody is connected.
  *
@@ -152,7 +152,7 @@ describe('a turn sent from one client, in a second client on the same session', 
     expect(seen.map(idNumber)).toEqual([...seen.map(idNumber)].sort((x, y) => x - y));
     expect((await history(b, MAIN)).map((m) => m.__openclaw.id)).toEqual(seen);
     expect(ids(a)).toEqual(seen);
-    // The run's end nudge is the core's (it names the run); this card sends no second one
+    // The run's end nudge is the core's (it names the run); this group sends no second one
     expect(changes(b).filter((c) => c.runId === undefined && c.phase === 'message')).toEqual([]);
   });
 });
@@ -356,7 +356,7 @@ describe('cost', () => {
 describe('frames', () => {
   it('are valid protocol frames, and session.message carries what chat.history shows for the row', async () => {
     const dir = await import('node:os').then((os) => os.tmpdir());
-    const log = path.join(dir, `hs07-frames-${process.pid}-${Date.now()}.jsonl`);
+    const log = path.join(dir, `events-frames-${process.pid}-${Date.now()}.jsonl`);
     try {
       // Inside the try: the sidecar makes the log before it listens, so a failed start leaves one too
       await start({ HERMES_SIDECAR_FRAME_LOG: log }, { seed: seedCli });

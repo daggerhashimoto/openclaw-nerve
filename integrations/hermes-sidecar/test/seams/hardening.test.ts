@@ -1,7 +1,7 @@
 /**
  * The hardening and probes seams (src/protocol/hardening.ts, src/probes.ts): every door asks its
  * hook, and the limits and health checks come from them. Tests replace the hooks through
- * `startSidecar({ hardening, probes })`; HS-10 and HS-09 fill the modules themselves.
+ * `startSidecar({ hardening, probes })`; the defaults are the real hardening and probes.
  */
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';

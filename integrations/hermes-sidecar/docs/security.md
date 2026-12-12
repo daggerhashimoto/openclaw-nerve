@@ -1,8 +1,6 @@
 # Security hardening
 
-Written by the security hardening group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
-
-The sidecar holds a Hermes API key, and that key can run shell commands as the user Hermes runs as, read and change every session, and schedule jobs. Hermes has one key for everything: no scopes, no device pairing. This card makes the sidecar's own door as strong as it honestly can be, and says what it does not protect.
+The sidecar holds a Hermes API key, and that key can run shell commands as the user Hermes runs as, read and change every session, and schedule jobs. Hermes has one key for everything: no scopes, no device pairing. This guide explains what the sidecar protects and where that protection stops.
 
 ## What it adds
 

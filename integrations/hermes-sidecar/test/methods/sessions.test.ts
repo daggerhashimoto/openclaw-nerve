@@ -1,5 +1,5 @@
 /**
- * HS-01: the session lifecycle (`sessions.create`, `.patch`, `.delete`, `.reset`, `.get`, `.send`)
+ * The session lifecycle (`sessions.create`, `.patch`, `.delete`, `.reset`, `.get`, `.send`)
  * and the `sessions.list` fields they change, against the fake Hermes.
  *
  * The params are the ones Nerve sends (src/features/chat/components/useModelEffort.ts,

@@ -32,7 +32,7 @@ export interface SessionMapEntry {
   sessionId: string | null;
   /** The compression lineage root: stays the same when `sessionId` rotates. */
   lineageRootId: string | null;
-  /** An `X-Hermes-Session-Key` the sidecar declared for this conversation, if any (HS-01). */
+  /** An `X-Hermes-Session-Key` the sidecar declared for this conversation, if any. */
   hermesSessionKey: string | null;
   createdBySidecar: boolean;
   /** The newest Hermes row id bound to a send in this session. */
@@ -256,7 +256,7 @@ function isMainKey(key: string): boolean {
 
 /**
  * A persistent key → value table of one owner (a method group, the tools, the hardening), kept in
- * the state file under `ext.<owner>`: HS-01's per-session model, HS-07's poll cursors, and so on.
+ * the state file under `ext.<owner>`: the per-session model, poll cursors, and so on.
  * Bounded (oldest set first is dropped); values are JSON and never hold a credential.
  */
 export interface ExtensionTable<T> {

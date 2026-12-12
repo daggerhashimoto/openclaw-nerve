@@ -1,5 +1,5 @@
 /**
- * HS-10: the peer, origin and Host rules (src/protocol/peers.ts), as pure functions.
+ * The peer, origin and Host rules (src/protocol/peers.ts), as pure functions.
  */
 import type { IncomingMessage } from 'node:http';
 import { describe, expect, it } from 'vitest';

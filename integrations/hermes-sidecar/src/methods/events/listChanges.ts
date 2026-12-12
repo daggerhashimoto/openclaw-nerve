@@ -1,5 +1,5 @@
 /**
- * What changed between two reads of Hermes' session list (HS-07).
+ * What changed between two reads of Hermes' session list.
  *
  * `GET /api/sessions` (gateway/platforms/api_server.py:2518) lists sessions by last activity, up to
  * 200, without hidden, archived and delegate-child sessions (core/sessionDirectory.ts filters the

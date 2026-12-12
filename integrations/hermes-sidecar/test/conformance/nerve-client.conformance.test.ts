@@ -172,7 +172,7 @@ describe('useWebSocket through Nerve\'s /ws proxy to the sidecar', () => {
   });
 
   it('rejects an unsupported method with a GatewayRequestError Nerve\'s fallbacks recognise', async () => {
-    // A method v1 leaves out (manifest `v1-out`), so no card makes it known
+    // A method v1 leaves out (manifest `v1-out`), so no group makes it known
     const err = await rpc('agents.create', {}).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(GatewayRequestError);
     expect((err as Error).message).toBe('unknown method: agents.create');

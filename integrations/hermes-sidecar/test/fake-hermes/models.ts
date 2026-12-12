@@ -1,5 +1,5 @@
 /**
- * Fake Hermes models routes (HS-02).
+ * Fake Hermes models routes.
  *
  * - `GET /api/model/options` (gateway/platforms/api_server.py:2335) answers with the body of
  *   test/fixtures/models-models-options.json, captured from Hermes v1.0.0: every provider Hermes

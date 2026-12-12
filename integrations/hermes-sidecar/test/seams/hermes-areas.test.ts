@@ -40,8 +40,8 @@ async function waitFor<T>(read: () => Promise<T>, test: (value: T) => boolean): 
 }
 
 const approvalStep = {
-  tool: 'terminal', preview: 'rm -r hs-scratch', result: '',
-  control: { kind: 'approval' as const, fields: { command: 'rm -r hs-scratch', description: 'recursive delete', choices: ['once', 'deny', 'session', 'always'] } },
+  tool: 'terminal', preview: 'rm -r test-scratch', result: '',
+  control: { kind: 'approval' as const, fields: { command: 'rm -r test-scratch', description: 'recursive delete', choices: ['once', 'deny', 'session', 'always'] } },
 };
 
 describe('approval answers', () => {
@@ -52,7 +52,7 @@ describe('approval answers', () => {
     const waiting = await waitFor(() => client.runs.status(run.runId), (s) => (s.pending_controls ?? []).length > 0);
     expect(waiting.status).toBe('waiting_for_approval');
     const [prompt] = waiting.pending_controls!;
-    expect(prompt).toMatchObject({ kind: 'approval', execution_generation: 1, command: 'rm -r hs-scratch', choices: ['once', 'deny', 'session', 'always'] });
+    expect(prompt).toMatchObject({ kind: 'approval', execution_generation: 1, command: 'rm -r test-scratch', choices: ['once', 'deny', 'session', 'always'] });
     // Hermes' refusals, as captured
     await expect(client.runs.approval('run_nope', { promptId: prompt.prompt_id, executionGeneration: 1, choice: 'once' })).rejects.toMatchObject({ status: 404, code: 'run_not_found' });
     await expect(client.runs.approval(run.runId, { promptId: prompt.prompt_id, executionGeneration: 7, choice: 'once' })).rejects.toMatchObject({ status: 409, code: 'stale_generation' });
@@ -206,7 +206,7 @@ describe('the fake\'s generic hooks', () => {
     expect(err).toMatchObject({ status: 503, code: 'busy' });
     await expect(client.sessions.messages('extra_1', { limit: 5 })).resolves.toMatchObject({ rows: [] });
     expect(await client.sessions.get('extra_1')).toMatchObject({ estimated_cost_usd: 0, cost_status: 'unknown' });
-    // An area name no card's area file uses
+    // An area name no group's area file uses
     const area = fake.area('seam-test', () => new Map<string, string>());
     area.set('j1', 'every 2h');
     expect(fake.area('seam-test', () => new Map<string, string>()).get('j1')).toBe('every 2h');

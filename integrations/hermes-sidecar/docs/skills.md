@@ -18,9 +18,7 @@ When the home is set, the sidecar checks it at startup: it must exist, be readab
 
 ## Nerve and `skills.status`
 
-Nerve's Skills tab reads `GET /api/skills` (`server/routes/skills.ts`). At the foundation's base that route runs the OpenClaw CLI on Nerve's own host (`openclaw skills list --json --agent <id>`) and does not call `skills.status`; Nerve's partial-gateway support (#584) makes it ask the gateway for `skills.status` when the gateway lists it and either the host has no OpenClaw CLI of its own or the gateway is a loopback one on another port than the host's OpenClaw. The answer is in the form the route reads, since the CLI prints the same report: `test/conformance/skills.conformance.test.ts` runs Nerve's real route with the CLI swapped for a call to `skills.status` through Nerve's own RPC client, in both modes, and checks what the tab would show; it holds for the route before #584 and with it.
-
-A Nerve without that change, with no OpenClaw CLI on its host, shows the CLI's error ("openclaw CLI not found in PATH") once `skills.status` is listed, where it would otherwise say the tab is not available on this gateway. `HERMES_SIDECAR_SKILLS_STATUS=false` is for that case.
+Nerve's Skills tab reads `GET /api/skills` (`server/routes/skills.ts`). Nerve asks the gateway for `skills.status` when it advertises the method and either the host has no OpenClaw CLI or the gateway is on loopback on another port than the host's OpenClaw. Otherwise the route uses the local OpenClaw CLI. If an older Nerve reports a missing CLI, upgrade Nerve or hide this feature with `HERMES_SIDECAR_SKILLS_STATUS=false`.
 
 ## What it reports (the full picture)
 

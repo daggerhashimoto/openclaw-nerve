@@ -1,7 +1,5 @@
 # Approvals
 
-Written by the approvals group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
-
 ## What it adds
 
 When a Hermes run stops to ask whether it may run a command, the request shows in Nerve's Attention queue, and the operator's answer goes back to Hermes.

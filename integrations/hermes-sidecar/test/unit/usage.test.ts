@@ -1,5 +1,5 @@
 /**
- * Usage (HS-06), the pure part: reading Hermes' usage columns, the days a request covers, the
+ * Usage, the pure part: reading Hermes' usage columns, the days a request covers, the
  * report built from session rows, and log entries built from transcript rows. Rows come from
  * captures of Hermes v1.0.0 (test/fixtures/usage-*.json).
  */

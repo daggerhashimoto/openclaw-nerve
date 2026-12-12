@@ -1,7 +1,5 @@
 # Roster, models and status
 
-Written by the roster and models group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
-
 ## What it adds
 
 | Method | Nerve uses it for | Hermes behind it |

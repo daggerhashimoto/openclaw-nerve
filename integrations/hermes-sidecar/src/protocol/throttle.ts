@@ -1,5 +1,5 @@
 /**
- * Counting at the sidecar's doors (HS-10): authentication failures per client, with a lockout, the
+ * Counting at the sidecar's doors: authentication failures per client, with a lockout, the
  * handshakes a client has open, and token buckets for request rates.
  *
  * Nothing here starts a timer: entries expire when they are next looked at, and the tables are

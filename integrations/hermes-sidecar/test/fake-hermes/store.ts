@@ -41,7 +41,7 @@ export interface FakeSession {
   outputTokens: number;
   /**
    * More fields for this session's rows in `GET /api/sessions[/{id}]` (cost columns, `pinned`,
-   * `parent_session_id`, ...): a card sets them here rather than editing the sessions area.
+   * `parent_session_id`, ...): a group sets them here rather than editing the sessions area.
    */
   extra: Record<string, unknown>;
 }
@@ -237,7 +237,7 @@ export class FakeStore {
         finish_reason: row.finish_reason,
         reasoning: row.reasoning,
         reasoning_content: row.reasoning_content,
-        // The copies of prompts lose `internal_notification` (compression-inplace-after-messages-old-id.json)
+        // The copies of prompts lose `internal_notification` (sessions-compression-inplace-after-messages-old-id.json)
         display_kind: row.display_kind === 'internal_notification' ? null : row.display_kind,
       }));
   }

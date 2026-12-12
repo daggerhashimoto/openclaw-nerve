@@ -95,7 +95,7 @@ export function checkVersion(reported: string | null): VersionCheck {
 
 // ─── The routes ────────────────────────────────────────────────────────────────
 
-/** A feature of the sidecar and the card that owns it; `chat` is the core every turn needs. */
+/** A feature of the sidecar and the group that owns it; `chat` is the core every turn needs. */
 export type ProbeFeature = 'chat' | 'sessions' | 'models' | 'crons' | 'approvals' | 'questions';
 
 export interface RouteProbe extends RouteProbeRequest {

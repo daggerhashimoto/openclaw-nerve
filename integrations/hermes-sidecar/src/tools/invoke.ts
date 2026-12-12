@@ -16,7 +16,7 @@
  * | 500 | the tool failed unexpectedly (`tool_error`, "tool execution failed"; the cause is logged, not sent) |
  * | 503 | Hermes did not answer, or too many tool calls are in flight (`unavailable`) |
  *
- * The tools (HS-08) are the ones Nerve's server uses: `sessions_history` (a run's result, Kanban),
+ * The tools are the ones Nerve's server uses: `sessions_history` (a run's result, Kanban),
  * `subagents` (run tracking, Kanban), `sessions_list` and `session_status` (a session's model and
  * effort, server/routes/gateway.ts). Each stands for gateway methods and calls them with
  * `ctx.invoke`, so it gets their checks; the sidecar token is the operator's, with every scope, as

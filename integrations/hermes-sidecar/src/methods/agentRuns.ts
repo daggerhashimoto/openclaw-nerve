@@ -1,7 +1,7 @@
 /**
- * `agent` (HS-02): one-shot model runs for Nerve's Desk thread summaries and day brief
+ * `agent`: one-shot model runs for Nerve's Desk thread summaries and day brief
  * (server/lib/attention-summaries.ts), in a group of its own so that it can be off while the rest
- * of HS-02's methods are on. It is off unless `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` turns it on; off,
+ * of the model methods are on. It is off unless `HERMES_SIDECAR_ALLOW_ONESHOT_RUNS` turns it on; off,
  * `agent` is not advertised, answers `unknown method: agent`, and Nerve shows no summaries.
  *
  * Why off: Nerve calls `agent` with `modelRun: true, promptMode: 'none'`, a bare model call without

@@ -87,7 +87,7 @@ const TIMEZONE = /^[A-Za-z0-9_+\-/]{1,64}$/;
 /**
  * How long after a run's session ends Hermes stamps the job's last run. Only bookkeeping runs in
  * between for a job that keeps its result inside (captured: about one second,
- * hs-03-jobs-get-after-run.json against hs-03-jobs-sessions-source-cron.json); a delivering job
+ * cron-jobs-get-after-run.json against cron-jobs-sessions-source-cron.json); a delivering job
  * sends its result first (cron/scheduler.py:2997-3010), each send bounded by a 60 s timeout by
  * default (cron/scheduler_delivery.py:758-770).
  */

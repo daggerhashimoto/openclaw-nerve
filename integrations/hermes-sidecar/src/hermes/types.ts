@@ -10,7 +10,7 @@
  */
 import { HermesError } from './http.js';
 
-/** Every field `_session_response` returns (api_server.py:2438), all optional: cards read what they need. */
+/** Every field `_session_response` returns (api_server.py:2438), all optional: groups read what they need. */
 export interface HermesSession {
   id: string;
   source?: string | null;

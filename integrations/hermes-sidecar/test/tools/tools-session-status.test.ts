@@ -1,6 +1,6 @@
 /**
  * `session_status` over HTTP against the sidecar and the fake: the status card from a session's
- * row, and a model change through `sessions.patch` (HS-01's, a stand-in here), as Nerve's
+ * row, and a model change through `sessions.patch` (a stand-in here), as Nerve's
  * session-patch route uses it.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -19,7 +19,7 @@ async function setup(options: { patch?: boolean } = {}): Promise<void> {
   h = await startHarness({
     sidecar: { groups: withGroups(standIn.group) },
     seed: (fake) => {
-      // A session as Hermes lists it, with the bare model id most captured rows carry (sessions-list.json)
+      // A session as Hermes lists it, with the bare model id most captured rows carry (usage-sessions-list.json)
       fake.store.createSession({ id: 'seeded', title: 'Seeded', model: 'deepseek-v4.1-flash' });
       fake.store.seedTurn('seeded', 'hi', 'hello');
     },

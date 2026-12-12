@@ -1,5 +1,5 @@
 /**
- * `skills.status` (HS-14) through the sidecar, against the fake Hermes and a sample Hermes home
+ * `skills.status` through the sidecar, against the fake Hermes and a sample Hermes home
  * (a copy of test/fixtures/skills-hermes-home): when it is advertised, what it answers, in the
  * shape Nerve reads (server/routes/skills.ts `RawSkill`, src/features/workspace/hooks/useSkills.ts
  * `Skill`), and how it refuses.

@@ -1,5 +1,5 @@
 /**
- * Sessions: the list (HS-00) and the lifecycle of a conversation (HS-01).
+ * Sessions: the list and the lifecycle of a conversation.
  *
  * - `sessions.list` holds `agent:<agentId>:main` (the default conversation, made in Hermes on its
  *   first send) and every Hermes session Hermes lists (up to 200, newest activity first, hidden,
@@ -1207,7 +1207,7 @@ const reset: Handler = async (params, ctx) => {
     const entry = await ctx.directory.resolve(key);
     if (!entry?.sessionId && !ctx.keys.isMain(key)) throw notFound(key, entry);
     if (expected && entry?.sessionId !== expected) throw changed(key);
-    // A key that names its Hermes session (a direct key, a card's key rule) names that one session
+    // A key that names its Hermes session (a direct key, a group's key rule) names that one session
     // only: the directory finds it again by its id (core/sessionDirectory.ts resolve, keyFor), so it
     // cannot move to another. Only main and conversations made here start over under their key.
     if (!ctx.keys.isMain(key) && (ctx.keys.isDirect(key) || entry?.createdBySidecar !== true)) {

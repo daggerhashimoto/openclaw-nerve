@@ -1,5 +1,5 @@
 /**
- * Usage (HS-06), the pure part: the date range a `sessions.usage` request names, the report built
+ * Usage, the pure part: the date range a `sessions.usage` request names, the report built
  * from Hermes session rows, and the `sessions.usage.logs` entries built from Hermes messages.
  *
  * Shapes follow OpenClaw's own answers (openclaw 2026.12.2: src/gateway/server-methods/usage.ts and

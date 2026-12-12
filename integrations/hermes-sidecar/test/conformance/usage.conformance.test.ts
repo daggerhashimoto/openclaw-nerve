@@ -1,5 +1,5 @@
 /**
- * Conformance for usage (HS-06): Nerve's own server code against the sidecar and a fake Hermes.
+ * Conformance for usage: Nerve's own server code against the sidecar and a fake Hermes.
  *
  * Nerve asks for usage from its server, not the browser: `/api/tokens` (server/routes/tokens.ts)
  * through `fetchUsageReport` and `fetchUsageStatus` (server/lib/gateway-usage.ts), and the Desk's

@@ -1,11 +1,11 @@
 import '@testing-library/jest-dom';
+import { lazy, StrictMode, useContext, useEffect, useRef, type ComponentType } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginPage } from './LoginPage';
 
-vi.mock('./AuthenticatedApp', () => ({
-  default: () => <div data-testid="authenticated-app" />,
-}));
+let MockApp: ComponentType = () => null;
+vi.mock('./AuthenticatedApp', () => ({ default: () => <MockApp /> }));
 
 describe('LoginPage focus restoration', () => {
   it('only offers token guidance for servers configured for token sign-in', () => {
@@ -46,7 +46,7 @@ describe('LoginPage focus restoration', () => {
   });
 });
 
-describe('AuthGate boot network error', () => {
+describe('AuthGate startup', () => {
   let originalFetch: typeof globalThis.fetch;
 
   beforeEach(() => {
@@ -56,6 +56,7 @@ describe('AuthGate boot network error', () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    MockApp = () => null;
     vi.restoreAllMocks();
   });
 
@@ -81,5 +82,48 @@ describe('AuthGate boot network error', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Password')).toBeInTheDocument();
     });
+    expect(vi.mocked(globalThis.fetch).mock.calls.map(([url]) => url)).toEqual(['/api/auth/status', '/api/auth/status']);
+  });
+
+  it('starts settings after authentication and hands the one request to the lazy app', async () => {
+    let authenticate!: (response: Response) => void;
+    let loadApp!: () => void;
+    const status = new Promise<Response>(resolve => { authenticate = resolve; });
+    const chunk = new Promise<void>(resolve => { loadApp = resolve; });
+    const consumed = vi.fn();
+    globalThis.fetch = vi.fn().mockReturnValueOnce(status)
+      .mockImplementation(async () => new Response(JSON.stringify({ wsUrl: 'ws://official' })));
+    const { InitialConnectDefaults } = await import('./connectDefaults');
+    MockApp = lazy(async () => {
+      await chunk;
+      function AppProbe() {
+        const take = useContext(InitialConnectDefaults);
+        const started = useRef(false);
+        useEffect(() => {
+          if (started.current) return;
+          started.current = true;
+          void take().then(consumed);
+        }, [take]);
+        return null;
+      }
+      return { default: AppProbe };
+    });
+    const { AuthGate } = await import('./AuthGate');
+    const gate = <StrictMode><AuthGate /></StrictMode>;
+    const view = render(gate);
+    const requests = () => vi.mocked(globalThis.fetch).mock.calls.map(([url]) => url);
+    expect(requests()).toEqual(['/api/auth/status']);
+    await act(async () => authenticate(new Response(JSON.stringify({ authEnabled: true, authenticated: true }))));
+    expect(requests()).toEqual(['/api/auth/status', '/api/connect-defaults']);
+    expect(consumed).not.toHaveBeenCalled();
+    await act(async () => loadApp());
+    await waitFor(() => expect(consumed).toHaveBeenCalledExactlyOnceWith({
+      defaults: { wsUrl: 'ws://official' }, timedOut: false,
+    }));
+    expect(requests()).toHaveLength(2);
+    view.unmount();
+    render(gate);
+    await waitFor(() => expect(consumed).toHaveBeenCalledTimes(2));
+    expect(requests()).toEqual(['/api/auth/status', '/api/connect-defaults', '/api/connect-defaults']);
   });
 });

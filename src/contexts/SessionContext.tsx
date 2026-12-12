@@ -67,6 +67,24 @@ function readStoredOpenSession(): string {
   }
 }
 const SESSIONS_SPAWNED_LIMIT = 500;
+
+// A complete page of roots alone doesn't prove the gateway lists children.
+// Only the primary page can prove completeness. Include hidden cron rows
+// when checking whether anything from the sidebar would disappear.
+function coversKnownSessions(
+  page: SessionsListResponse, merged: Session[], known: Session[], preferred: string,
+): boolean {
+  const rows = page.sessions;
+  if (!rows || page.hasMore !== false || page.nextOffset != null
+    || page.count !== rows.length || page.totalCount !== rows.length
+    || !rows.some(row => typeof row.spawnedBy === 'string' && row.spawnedBy.length > 0)) return false;
+
+  const keys = new Set(merged.map(getSessionKey));
+  return !keys.has('') && keys.size === merged.length
+    && (!preferred || keys.has(preferred))
+    && known.every(row => keys.has(getSessionKey(row)));
+}
+
 /** How long a reported missing sessions.json holds before the hidden cron list is asked again. */
 const HIDDEN_STORE_RECHECK_MS = 5 * 60_000;
 /** How often agent identities are re-read, so a rename reaches labels without a reload. */
@@ -281,7 +299,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshStartedRef = useRef(0);
   const refreshLandedRef = useRef(0);
   const refreshingRef = useRef(new Set<number>());
-  const turnRefreshDue = useRef(false);
+  const eventRefreshDue = useRef(false);
   // Resolve only after the new room has committed and its children have run
   // their effects. A zero-delay timer can fire before React mounts the chat.
   const initialRoomCommit = useRef<((committed: boolean) => void) | null>(null);
@@ -296,7 +314,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     initialRoomCommit.current = null;
     refreshLandedRef.current = ++refreshStartedRef.current;
     refreshingRef.current.clear();
-    turnRefreshDue.current = false;
+    eventRefreshDue.current = false;
     lastGoodSessionsAt.current = null;
   }, []);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
@@ -639,6 +657,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Null when the gateway could not be asked, so a refresh can tell a failure from an answer.
   const fetchAuthoritativeSessions = useCallback(async (
     openListedRoom?: (rows: Session[]) => Promise<boolean> | undefined,
+    trigger?: 'poll',
   ): Promise<Session[] | null> => {
     if (connectionState !== 'connected') return null;
     try {
@@ -648,6 +667,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const commit = openListedRoom?.(res.sessions);
       if (commit && !await commit) return null;
       const baseSessions = mergeSessionLists(res.sessions, await hidden);
+      // Writes, missing-session events and explicit refreshes still discover
+      // children independently, even when the gateway reports a complete page.
+      if (trigger === 'poll' && coversKnownSessions(
+        res, baseSessions, sessionsRef.current, currentSessionRef.current || readStoredOpenSession(),
+      )) return baseSessions;
+
       const spawnedByRoots = new Set<string>();
       for (const rootSession of getTopLevelAgentSessions(baseSessions)) {
         spawnedByRoots.add(getSessionKey(rootSession));
@@ -751,9 +776,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStreamedTokens(prev => ({ ...prev, [sessionKey]: (prev[sessionKey] ?? 0) + tokens }));
   }, []);
 
-  const refreshSessions = useCallback(async (): Promise<void> => {
+  const refreshSessions = useCallback(async (trigger?: 'poll'): Promise<void> => {
     if (!mountedRef.current || connectionState !== 'connected') return;
-    turnRefreshDue.current = false;
+    eventRefreshDue.current = false;
     const refreshId = ++refreshStartedRef.current;
     refreshingRef.current.add(refreshId);
     try {
@@ -790,7 +815,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (opening && initial()) setSessions(rows);
         else openRoom(rows, false);
         return opening;
-      });
+      }, trigger);
       if (!mountedRef.current || refreshId <= refreshLandedRef.current) return;
       if (!answer) {
         if (refreshId === refreshStartedRef.current) setSessionsFailure({ updatedAt: lastGoodSessionsAt.current });
@@ -880,8 +905,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (mountedRef.current && refreshId >= refreshLandedRef.current) {
         setSessionsLoading(false);
       }
-      if (turnRefreshDue.current && refreshingRef.current.size === 0) {
-        turnRefreshDue.current = false;
+      if (eventRefreshDue.current && refreshingRef.current.size === 0) {
+        eventRefreshDue.current = false;
         void refreshSessionsRef.current();
       }
     }
@@ -890,10 +915,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshSessionsRef = useRef(refreshSessions);
   // Coalesce scheduled reads only. A manual refresh after a write must be
   // allowed to take a newer snapshot even if an earlier read is in flight.
-  refreshSessionsRef.current = async () => {
+  refreshSessionsRef.current = async (trigger) => {
     if (refreshingRef.current.size > 0 || isPollDeferred?.()) return;
-    await refreshSessions();
+    await refreshSessions(trigger);
   };
+
+  // A snapshot already in flight can predate a new child or a turn's final
+  // totals. Keep one follow-up for these events without queuing ordinary polls.
+  const refreshAfterEvent = useCallback(() => {
+    if (refreshingRef.current.size) eventRefreshDue.current = true;
+    else void refreshSessionsRef.current();
+  }, []);
 
   // Update session in list from WebSocket event data
   const updateSessionFromEvent = useCallback((sessionKey: string, updates: Partial<Session>) => {
@@ -905,7 +937,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (missingSessionRefreshTimeoutRef.current === null) {
           missingSessionRefreshTimeoutRef.current = setTimeout(() => {
             missingSessionRefreshTimeoutRef.current = null;
-            void refreshSessionsRef.current();
+            refreshAfterEvent();
           }, 100);
         }
         return prev;
@@ -926,7 +958,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return { ...s, ...updates, lastActivity: Date.now() };
       });
     });
-  }, []);
+  }, [refreshAfterEvent]);
 
   // Extract session updates (state + token data) from a typed agent event payload
   const extractSessionUpdates = useCallback((state: string | undefined, payload: AgentEventPayload | ChatEventPayload): Partial<Session> => {
@@ -943,12 +975,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     delayedRefreshTimeoutRef.current = setTimeout(() => {
       delayedRefreshTimeoutRef.current = null;
-      // The snapshot in flight predates the end of the turn. Coalesce missed
-      // final reads, but keep ordinary polling from queuing work.
-      if (refreshingRef.current.size) turnRefreshDue.current = true;
-      else void refreshSessionsRef.current();
+      refreshAfterEvent();
     }, 1500);
-  }, []);
+  }, [refreshAfterEvent]);
 
   // A turn's lifecycle end and its chat final land together, and agents often finish close together:
   // one read for all of them a moment later, then the delayed one for token totals that come late.
@@ -1233,10 +1262,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const start = () => {
       if (iv !== null) return;
       paused = false;
-      void refreshSessionsRef.current();
+      void refreshSessionsRef.current('poll');
       // Polling is now just a fallback for catching missed updates
       iv = setInterval(() => {
-        void refreshSessionsRef.current();
+        void refreshSessionsRef.current('poll');
       }, 30000);
     };
 

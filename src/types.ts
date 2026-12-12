@@ -417,6 +417,10 @@ export interface ErrorEventPayload {
 /** Sessions list RPC response */
 export interface SessionsListResponse {
   sessions?: Session[];
+  count?: number;
+  totalCount?: number;
+  hasMore?: boolean;
+  nextOffset?: number | null;
 }
 
 /** Chat history RPC response */

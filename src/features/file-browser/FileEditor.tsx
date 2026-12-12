@@ -7,7 +7,7 @@
  */
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
@@ -31,20 +31,13 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
   const viewRef = useRef<EditorView | null>(null);
   const readOnlyCompartment = useRef(new Compartment());
   const languageCompartment = useRef(new Compartment());
-  // Stable callback refs to avoid recreating the editor on every render
-  const onContentChangeRef = useRef(onContentChange);
-  const onSaveRef = useRef(onSave);
-  onContentChangeRef.current = onContentChange;
-  onSaveRef.current = onSave;
-  const filePathRef = useRef(file.path);
-  filePathRef.current = file.path;
-  const latestContentRef = useRef(file.content);
-  latestContentRef.current = file.content;
-  const latestLockedRef = useRef(file.locked);
-  latestLockedRef.current = file.locked;
+  const latest = useRef({ file, onContentChange, onSave });
+  useLayoutEffect(() => {
+    latest.current = { file, onContentChange, onSave };
+  }, [file, onContentChange, onSave]);
 
   // Mount the editable document without waiting for a syntax bundle.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (file.loading || file.error || !containerRef.current) return;
 
     const extensions: Extension[] = [
@@ -63,7 +56,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
         {
           key: 'Mod-s',
           run: () => {
-            onSaveRef.current(filePathRef.current);
+            latest.current.onSave(file.path);
             return true;
           },
         },
@@ -72,14 +65,11 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
       nerveHighlighting,
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
-          onContentChangeRef.current(
-            filePathRef.current,
-            update.state.doc.toString(),
-          );
+          latest.current.onContentChange(file.path, update.state.doc.toString());
         }
       }),
       // readOnly via compartment: can be reconfigured without recreating
-      readOnlyCompartment.current.of(EditorState.readOnly.of(latestLockedRef.current)),
+      readOnlyCompartment.current.of(EditorState.readOnly.of(latest.current.file.locked)),
     ];
 
     if (shouldWrap(file.name)) {
@@ -87,7 +77,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     }
 
     const view = new EditorView({
-      state: EditorState.create({ doc: latestContentRef.current, extensions }),
+      state: EditorState.create({ doc: latest.current.file.content, extensions }),
       parent: containerRef.current,
     });
     viewRef.current = view;
@@ -105,7 +95,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     const view = viewRef.current;
     if (!view) return;
     let cancelled = false;
-    void getLanguageExtension(file.name, latestContentRef.current).then((extension) => {
+    void getLanguageExtension(file.name, latest.current.file.content).then((extension) => {
       if (cancelled || viewRef.current !== view) return;
       view.dispatch({ effects: languageCompartment.current.reconfigure(extension ?? []) });
     });

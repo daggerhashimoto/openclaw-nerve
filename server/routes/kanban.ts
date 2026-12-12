@@ -26,7 +26,7 @@ import {
   ProposalNotFoundError,
   ProposalAlreadyResolvedError,
 } from '../lib/kanban-store.js';
-import { InvalidKanbanAssigneeError, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
+import { InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
 import { pollDelayMs } from '../lib/gateway-poll.js';
@@ -175,10 +175,14 @@ async function launchRoot(assignee?: TaskActor): Promise<string> {
     if (err instanceof Error && (/^unknown method:\s*agents\.list$/i.test(err.message)
       || ('gatewayUnsupported' in err && err.gatewayUnsupported === 'agents.list'))) return null;
     throw new KanbanExecutionPreflightError(select);
-  }) as { defaultId?: unknown; agents?: Array<{ id?: unknown }> } | null;
+  }) as { defaultId?: unknown; mainKey?: unknown; agents?: Array<{ id?: unknown }> } | null;
   const id = roster?.defaultId;
-  if (typeof id === 'string' && /^[^:\s]+$/.test(id)) return `agent:${id}:main`;
-  if (id !== undefined || Array.isArray(roster?.agents)) {
+  const root = roster?.mainKey === undefined ? 'main' : roster.mainKey;
+  if (typeof id === 'string' && typeof root === 'string') {
+    const key = `agent:${id}:${root}`;
+    if (kanbanRootAgentId(key)) return key;
+  }
+  if (id !== undefined || roster?.mainKey !== undefined || Array.isArray(roster?.agents)) {
     throw new KanbanExecutionPreflightError(select);
   }
   return DEFAULT_KANBAN_ROOT_SESSION_KEY;
@@ -232,9 +236,8 @@ function getSessionKey(session: GatewaySessionSummary): string | null {
 }
 
 function isFallbackChildSession(sessionKey: string, parentSessionKey: string): boolean {
-  const parentMatch = parentSessionKey.match(/^agent:([^:]+):main$/);
-  if (!parentMatch) return false;
-  return sessionKey.startsWith(`agent:${parentMatch[1]}:subagent:`);
+  const agentId = kanbanRootAgentId(parentSessionKey);
+  return !!agentId && sessionKey.startsWith(`agent:${agentId}:subagent:`);
 }
 
 function pickSpawnedChildSession(

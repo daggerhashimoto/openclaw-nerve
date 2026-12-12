@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { nameHueStyle } from '@/lib/agentColors';
 import { Pane } from '@/components/ui/Pane';
 import { sanitizeHtml } from '@/lib/sanitize';
@@ -17,6 +18,9 @@ interface StreamingMessageProps {
  * (.streaming .msg-body::after).
  */
 export function StreamingMessage({ html, elapsedMs, agentName = 'Agent', agentHue }: StreamingMessageProps) {
+  // A fresh innerHTML object on each clock tick replaces the DOM, losing selection and focus.
+  const body = useMemo(() => ({ __html: sanitizeHtml(html) }), [html]);
+
   return (
     <div className="msg msg-assistant streaming relative max-w-full break-words pb-1 pl-6 pt-2">
       <div className="flex min-h-[var(--row-unit)] items-center gap-2 text-[0.867rem]">
@@ -29,7 +33,7 @@ export function StreamingMessage({ html, elapsedMs, agentName = 'Agent', agentHu
       </div>
       <div
         className="msg-body mt-0.5 whitespace-pre-wrap text-foreground"
-        dangerouslySetInnerHTML={{ __html: sanitizeHtml(html) }}
+        dangerouslySetInnerHTML={body}
       />
     </div>
   );

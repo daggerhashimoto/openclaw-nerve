@@ -258,6 +258,7 @@ export function useVoiceInput(
   sttInputMode: STTInputMode = 'hybrid',
   roomKey?: string,
   retainRecipient?: () => () => void,
+  privatePrompt = false,
 ) {
   const [state, setState] = useState<VoiceState>('idle');
   const stateRef = useRef<VoiceState>('idle');
@@ -277,12 +278,15 @@ export function useVoiceInput(
   const retainRef = useRef(retainRecipient);
   const releaseRef = useRef<(() => void) | undefined>(undefined);
   const currentRoom = useRef(roomKey);
+  const currentPrivate = useRef(privatePrompt);
+  const [privateRecording, setPrivateRecording] = useState(false);
   const [recordingRoom, setRecordingRoom] = useState(roomKey);
   useLayoutEffect(() => {
     onTranscriptionRef.current = onTranscription;
     retainRef.current = retainRecipient;
     currentRoom.current = roomKey;
-  }, [onTranscription, roomKey, retainRecipient]);
+    currentPrivate.current = privatePrompt;
+  }, [onTranscription, roomKey, retainRecipient, privatePrompt]);
   useEffect(() => {
     if (!isStarting && !isStartingRef.current && state !== 'recording' && state !== 'transcribing') {
       releaseRef.current?.();
@@ -605,6 +609,7 @@ export function useVoiceInput(
     releaseRef.current?.();
     releaseRef.current = retainRef.current?.();
     setRecordingRoom(currentRoom.current);
+    setPrivateRecording(currentPrivate.current);
     isStartingRef.current = true;
     setIsStarting(true);
     let stream: MediaStream | null = null;
@@ -1093,7 +1098,7 @@ export function useVoiceInput(
   return {
     voiceState: state,
     isStarting,
-    interimTranscript: recordingRoom === roomKey ? interimTranscript : '',
+    interimTranscript: recordingRoom === roomKey && !privateRecording ? interimTranscript : '',
     startRecording: doStartRecording,
     stopAndTranscribe: doStopAndTranscribe,
     discardRecording: doDiscard,

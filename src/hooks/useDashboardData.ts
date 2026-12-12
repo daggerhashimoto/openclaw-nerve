@@ -92,6 +92,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
     const requestAgentId = activeAgentId;
+    if (agentIdRef.current !== requestAgentId || signal?.aborted) return;
     const rev = claimMemoryRevision(requestAgentId);
     const request = ++memoryRequestRef.current;
     const params = new URLSearchParams({ agentId: requestAgentId });

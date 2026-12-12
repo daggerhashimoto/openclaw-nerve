@@ -170,7 +170,7 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
 
   /* ── Workflow mutations ── */
 
-  const executeTask = useCallback(async (id: string, options?: { model?: string; thinking?: string; version?: number }): Promise<KanbanTask> => {
+  const executeTask = useCallback(async (id: string, options?: { model?: string; thinking?: string; version?: number; creationId?: string | null }): Promise<KanbanTask> => {
     const res = await fetch(`/api/kanban/tasks/${encodeURIComponent(id)}/execute`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

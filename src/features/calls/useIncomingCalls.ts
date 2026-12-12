@@ -114,7 +114,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   const answerHandledRef = useRef(new Set<string>());
   // Advances on every change to call state, so a slower snapshot cannot overwrite a newer one.
   const generationRef = useRef(0);
-  const pendingLinkRef = useRef<CallDeepLink | null>(null);
+  const pendingLinksRef = useRef(new Map<string, CallDeepLink>());
   // The URL deep link is read once per page load. Reading it again on a
   // re-enable would let a link that waited through a disable act after all in
   // browsers that refuse `replaceState` and keep it in the URL.
@@ -377,11 +377,9 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       if (snapshot) applySnapshot(snapshot);
       loadedRef.current = true;
       if (isStopped()) return;
-      const link = pendingLinkRef.current;
-      if (link) {
-        pendingLinkRef.current = null;
-        await act(link.callId, link.action);
-      }
+      const links = Array.from(pendingLinksRef.current.values());
+      pendingLinksRef.current.clear();
+      await Promise.all(links.map(link => act(link.callId, link.action)));
     } catch (error) {
       console.warn('[calls] could not load call requests:', error);
       const delay = REFRESH_RETRY_DELAYS_MS[retry];
@@ -450,8 +448,8 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     if (loadedRef.current) {
       void act(link.callId, link.action);
     } else {
-      pendingLinkRef.current = link;
-      if (!loadingCount.current && !retryTimerRef.current) void loadRef.current(0);
+      if (!pendingLinksRef.current.has(link.callId)) pendingLinksRef.current.set(link.callId, link);
+      if (!loadingCount.current) void loadRef.current(0);
     }
   }, [act]);
 
@@ -462,7 +460,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     if (!urlLinkTakenRef.current) {
       urlLinkTakenRef.current = true;
       const link = takeCallDeepLink();
-      if (link) pendingLinkRef.current = link;
+      if (link) pendingLinksRef.current.set(link.callId, link);
     }
     void refresh();
   }, [enabled, refresh]);
@@ -495,7 +493,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     if (enabled) return;
     generationRef.current += 1;
     clearRetry();
-    pendingLinkRef.current = null;
+    pendingLinksRef.current.clear();
   }, [enabled, clearRetry]);
 
   const unseenMissed = missed.filter((entry) => !entry.seenAt).length;

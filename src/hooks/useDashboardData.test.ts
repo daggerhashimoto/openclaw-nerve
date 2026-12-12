@@ -87,6 +87,20 @@ describe('useDashboardData', () => {
     vi.restoreAllMocks();
   });
 
+  it('ignores a previous workspace callback while the new agent loads an empty list', async () => {
+    const fresh = deferred<FetchResponse>();
+    const reads = vi.fn().mockResolvedValueOnce(jsonResponse([])).mockReturnValueOnce(fresh.promise);
+    globalThis.fetch = vi.fn(input => String(input).startsWith('/api/memories')
+      ? reads() : Promise.resolve(jsonResponse({}))) as typeof globalThis.fetch;
+    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId }), { initialProps: 'a' });
+    await waitFor(() => expect(result.current.memoriesLoading).toBe(false));
+    const stale = result.current.refreshMemories;
+    rerender('b');
+    await act(async () => { await stale(); fresh.resolve(jsonResponse([])); });
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(result.current.memoriesLoading).toBe(false);
+  });
+
   it('waits for the latest read and lets a failed memory request recover', async () => {
     const first = deferred<FetchResponse>();
     const second = deferred<FetchResponse>();

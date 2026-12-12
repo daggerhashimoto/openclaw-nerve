@@ -679,6 +679,21 @@ describe('InputBar', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it('restores two private recordings only with their own prompts', () => {
+    const q = (id: string) => <InputBar onSend={vi.fn()} isGenerating={false} question={{ id, secret: true, busy: false, route: vi.fn() }} />;
+    const { rerender } = render(q('a'));
+    const first = voiceMock.onTranscription!;
+    rerender(q('b'));
+    const second = voiceMock.onTranscription!;
+    act(() => first('one'));
+    rerender(q('a'));
+    act(() => second('two'));
+    expect(screen.getByLabelText('Recovered private answer')).toHaveValue('one');
+    rerender(q('b'));
+    expect(screen.getByLabelText('Recovered private answer')).toHaveValue('two');
+    expect(screen.getByLabelText('Message input')).toHaveValue('');
+  });
+
   it('does not offer to send a private draft as a new chat after the question closes', () => {
     const onSend = vi.fn();
     const question = { id: 'private', secret: true, busy: true, route: vi.fn(() => true) };

@@ -338,12 +338,35 @@ xml_escape() {
   printf '%s' "$out"
 }
 
-# Poll a /health URL once a second, for up to 20 tries or 30 seconds. Each try
-# allows 5 seconds because /health itself waits up to 3 seconds on its gateway probe.
+# A different service can also answer /health. Check both public endpoints,
+# require a fresh process, and reject redirects even when curl considers one successful.
+nerve_service_ready() {
+  local url="$1" health version
+  health=$(curl -q -sf --max-time 5 --max-filesize 16384 -w '\n%{http_code}' "$url") || return 1
+  [[ "$health" == *$'\n200' ]] || return 1
+  version=$(curl -q -sf --max-time 5 --max-filesize 16384 -w '\n%{http_code}' "${url%/health}/api/version") || return 1
+  [[ "$version" == *$'\n200' ]] || return 1
+  printf '%s\0%s' "${health%$'\n200'}" "${version%$'\n200'}" | node -e '
+    try {
+      const [health, version] = require("node:fs").readFileSync(0, "utf8").split("\0").map(s => JSON.parse(s));
+      const expected = require("./package.json");
+      if (health.status !== "ok" || !Number.isFinite(health.uptime) || health.uptime < 0 ||
+          health.uptime > Number(process.argv[1]) || !expected.name || !expected.version ||
+          version.name !== expected.name || version.version !== expected.version) process.exit(1);
+    } catch { process.exit(1); }
+  ' "$((SECONDS - SERVICE_START_SECONDS + 2))" || return 1
+  if $IS_MAC; then
+    launchctl print "gui/$(id -u)/com.nerve.server" 2>/dev/null | grep -E '^[[:space:]]*state = running$' >/dev/null
+  else
+    systemctl is-active --quiet nerve.service
+  fi
+}
+
+# Poll for up to 20 tries or 30 seconds. /health waits up to 3 seconds on the gateway.
 wait_for_nerve() {
   local url="$1" deadline=$((SECONDS + 30))
   for _ in $(seq 1 20); do
-    curl -sf --max-time 5 -o /dev/null "$url" && return 0
+    nerve_service_ready "$url" && return 0
     (( SECONDS < deadline )) || return 1
     sleep 1
   done
@@ -1228,6 +1251,11 @@ else
         ok "Existing .env found — keeping current configuration"
       fi
     elif [[ -n "$ACCESS_MODE" ]]; then
+      # No .env yet. Older releases do not check the default port in unattended setup.
+      if ! check_port 3080; then
+        fail "Port 3080 is already in use. Set a different PORT in .env or free the port."
+        exit 1
+      fi
       info "Explicit access mode requested — running non-interactive setup wizard..."
       NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup -- --defaults --access-mode "$ACCESS_MODE" || {
         fail "Setup failed for --access-mode ${ACCESS_MODE}"
@@ -1251,6 +1279,15 @@ else
     else
       info "Non-interactive mode — generating .env from gateway config..."
       generate_env_from_gateway
+    fi
+  fi
+
+  # A retained .env or an older release's wizard may still specify all interfaces.
+  if [[ "$ACCESS_MODE" == "tailscale-serve" && -f .env ]]; then
+    serve_host=$(env_file_value HOST)
+    if [[ "${serve_host:-127.0.0.1}" != "127.0.0.1" ]]; then
+      fail "Tailscale Serve needs HOST=127.0.0.1. Check Serve and the HOST setting in .env before starting Nerve."
+      exit 1
     fi
   fi
 fi
@@ -1378,8 +1415,9 @@ setup_systemd() {
   if [[ "$unit_installed" == "true" ]]; then
     LOGS_HINT="${ROOT_PREFIX}journalctl -u nerve.service -n 50 --no-pager"
     if [[ -f "${working_dir}/.env" ]]; then
+      SERVICE_START_SECONDS=$SECONDS
       if run_with_dots "Starting systemd service" as_root bash -c "systemctl daemon-reload && systemctl enable nerve.service &>/dev/null && systemctl restart nerve.service"; then
-        ok "Systemd service installed and started"
+        info "Systemd accepted the start request. Checking Nerve..."
         SERVICE_STARTED=true
       else
         warn "Systemd service failed to start"
@@ -1505,12 +1543,13 @@ EOF
 
   if [[ -f "${working_dir}/.env" ]]; then
     # launchctl bootstrap (modern) with fallback to load (legacy)
+    SERVICE_START_SECONDS=$SECONDS
     if launchctl bootstrap "gui/${uid}" "$plist_file" 2>/dev/null; then
-      ok "launchd service installed and started"
+      info "launchd accepted the start request. Checking Nerve..."
       info "Nerve will start automatically on login"
       SERVICE_STARTED=true
     elif launchctl load "$plist_file" 2>/dev/null; then
-      ok "launchd service installed and started (legacy loader)"
+      info "launchd accepted the start request (legacy loader). Checking Nerve..."
       info "Nerve will start automatically on login"
       SERVICE_STARTED=true
     else
@@ -1625,9 +1664,9 @@ if [[ "$SERVICE_STARTED" == "true" ]]; then
     ok "Nerve is responding at ${health_url}"
     NERVE_RUNNING=true
   else
-    warn "Nerve did not respond at ${health_url}"
+    warn "Could not verify the newly installed Nerve service. Check for a port conflict and review the service logs."
     SERVICE_INCOMPLETE=true
-    NOT_RUNNING_HEADLINE="Nerve was started but did not respond at ${health_url}."
+    NOT_RUNNING_HEADLINE="Could not confirm this version of Nerve at ${health_url}."
     START_STEPS=("$RESTART_CMD")
   fi
 fi

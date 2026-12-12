@@ -104,8 +104,8 @@ async function ask(c: GatewayClient, runId: string, steps: Step[] = [approvalSte
 /** The request and its presentation validate against the published definitions (the entry itself has none). */
 function expectSchemaValid(entry: Seen): void {
   const { allowedDecisions, ...request } = entry.raw.request;
-  expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
-  expectValidPayload('hs-04', 'ExecApprovalPresentation', {
+  expectValidPayload('approvals', 'ExecApprovalRequestParams', request);
+  expectValidPayload('approvals', 'ExecApprovalPresentation', {
     kind: 'exec',
     commandText: request.command,
     warningText: request.warningText ?? null,

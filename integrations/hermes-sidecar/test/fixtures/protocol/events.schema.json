@@ -1,7 +1,7 @@
 {
- "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for hs-07, written by scripts/extract-card-schemas.mjs from test/fixtures/protocol/hs-07.roots.json: 3 definitions named there and what they reference, and the methods map entries of the manifest methods owned by HS-07. Definitions are copied unchanged.",
+ "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for events, written by scripts/extract-group-schemas.mjs from test/fixtures/protocol/events.roots.json: 3 definitions named there and what they reference, and the methods map entries of the manifest methods owned by events. Definitions are copied unchanged.",
  "$schema": "http://json-schema.org/draft-07/schema#",
- "$id": "https://openclaw.ai/protocol.schema.json#hs-07",
+ "$id": "https://openclaw.ai/protocol.schema.json#events",
  "methods": {
   "sessions.messages.subscribe": {
    "since": "<=2026.7",

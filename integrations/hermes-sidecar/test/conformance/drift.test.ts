@@ -384,9 +384,9 @@ describe('the published protocol', () => {
 
   it('names a vendored file left on another release', () => {
     const behind = structuredClone(vendored);
-    behind.cards[3].schema['x-provenance'] = String(behind.cards[3].schema['x-provenance']).replace(/gateway-protocol \S+?([,\s])/, 'gateway-protocol 2026.11.0$1');
+    behind.groups[3].schema['x-provenance'] = String(behind.groups[3].schema['x-provenance']).replace(/gateway-protocol \S+?([,\s])/, 'gateway-protocol 2026.11.0$1');
     const releases = vendoredReleases(behind);
-    expect(releases.filter((entry) => entry.release !== releases[0].release)).toEqual([{ file: behind.cards[3].file, release: '2026.11.0' }]);
+    expect(releases.filter((entry) => entry.release !== releases[0].release)).toEqual([{ file: behind.groups[3].file, release: '2026.11.0' }]);
   });
 
   it.runIf(Boolean(process.env.HERMES_SIDECAR_PROTOCOL_SCHEMA))('has not changed what the sidecar relies on (HERMES_SIDECAR_PROTOCOL_SCHEMA)', async () => {
@@ -440,10 +440,10 @@ describe('planted drift in a protocol release', () => {
     return [...new Set(out)].sort();
   }
 
-  /** What is vendored, as one release: the subset, every card's definitions, every method name. */
+  /** What is vendored, as one release: the subset, every group's definitions, every method name. */
   const whole = (): ProtocolSchema => {
     const copy = structuredClone(vendored.subset) as ProtocolSchema;
-    copy.definitions = { ...Object.fromEntries(vendored.cards.flatMap(({ schema }) => Object.entries(structuredClone(schema.definitions ?? {})))), ...copy.definitions };
+    copy.definitions = { ...Object.fromEntries(vendored.groups.flatMap(({ schema }) => Object.entries(structuredClone(schema.definitions ?? {})))), ...copy.definitions };
     copy.methods = Object.fromEntries(Object.entries(vendored.names.methods).map(([name, scope]) => [name, scope === null ? {} : { scope }]));
     return copy;
   };
@@ -490,9 +490,9 @@ describe('planted drift in a protocol release', () => {
     expect(diffMatters(diff)).toBe(true);
   });
 
-  it('a definition of another card\'s payloads changed', () => {
-    const card = vendored.cards.find(({ schema }) => 'CronJob' in (schema.definitions ?? {}));
-    expect(card).toBeDefined();
+  it('a definition of another group\'s payloads changed', () => {
+    const group = vendored.groups.find(({ schema }) => 'CronJob' in (schema.definitions ?? {}));
+    expect(group).toBeDefined();
     const planted = release((s) => {
       s.definitions.CronJob = { type: 'object', required: ['id', 'region'], properties: { id: { type: 'string' }, region: { type: 'string' } } };
     });
@@ -500,8 +500,8 @@ describe('planted drift in a protocol release', () => {
   });
 
   it('one vendored copy of a shared definition that differs, though another matches the release', () => {
-    // HelloOk is vendored in the core subset and in card files: the subset's copy is the one frames are checked with
-    const files = [SUBSET_FILE, ...vendored.cards.filter(({ schema }) => 'HelloOk' in (schema.definitions ?? {})).map(({ file }) => file)];
+    // HelloOk is vendored in the core subset and in group files: the subset's copy is the one frames are checked with
+    const files = [SUBSET_FILE, ...vendored.groups.filter(({ schema }) => 'HelloOk' in (schema.definitions ?? {})).map(({ file }) => file)];
     expect(files.length).toBeGreaterThan(1);
     const stale = structuredClone(vendored);
     (stale.subset.definitions.HelloOk as { required: string[] }).required.push('region');

@@ -207,7 +207,7 @@ describe('server: models route, agent names, Desk summaries', () => {
   });
 });
 
-describe('every HS-02 payload of this session against @openclaw/gateway-protocol 2026.12.2', () => {
+describe('every models payload of this session against @openclaw/gateway-protocol 2026.12.2', () => {
   it('validates the params Nerve sent and the results it got', async () => {
     await sidecar.close();
     const frames = readFrameLog(frameLog);
@@ -220,7 +220,7 @@ describe('every HS-02 payload of this session against @openclaw/gateway-protocol
         methodOf.set(`${conn}:${String(frame.id)}`, frame.method);
         const definition = PARAMS[frame.method];
         if (definition) {
-          expectValidPayload('hs-02', definition, frame.params ?? {});
+          expectValidPayload('models', definition, frame.params ?? {});
           checked[`params:${frame.method}`] = (checked[`params:${frame.method}`] ?? 0) + 1;
         }
       }
@@ -228,7 +228,7 @@ describe('every HS-02 payload of this session against @openclaw/gateway-protocol
         const method = methodOf.get(`${conn}:${String(frame.id)}`);
         const definition = method ? RESULTS[method] : undefined;
         if (definition) {
-          expectValidPayload('hs-02', definition, frame.payload);
+          expectValidPayload('models', definition, frame.payload);
           checked[`result:${method}`] = (checked[`result:${method}`] ?? 0) + 1;
         }
       }

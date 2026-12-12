@@ -119,13 +119,13 @@ What the tests validate against the release, and what they do not:
 
 - **Frames**: every frame the tests record is checked against the root frame union.
 - **Payloads in the frame log** (`test/helpers/schema.ts` `validateFrames`): only these definitions are checked. Params: `connect`, `chat.send`, `chat.history`, `chat.abort`, `chat.message.get`, `sessions.list`, `agents.list`. Results: `connect` (`HelloOk`), `agents.list`, `chat.message.get`. Events: `chat`, `agent`, `tick`, `shutdown`. Other results and events, such as the `chat.send` acknowledgement and `sessions.changed`, get the root frame check only.
-- **Card payloads**: each card's own tests check its payloads with `validatePayload`, which uses the release when the variable is set. They cover what each card wrote tests for, not every payload.
+- **Group payloads**: each group's own tests check its payloads with `validatePayload`, which uses the release when the variable is set. They cover what each group wrote tests for, not every payload.
 - **The agent-event exception**: `validateFrames` checks an `agent` event without its `sessionKey` and `agentId`, which Nerve requires and the published `AgentEvent` does not allow. This applies to frame validation only. A release that changed just those two fields would pass the tests, but the definition comparison still reports `definition changed: AgentEvent`, and the command still exits 1.
 
 1. A scope changed: update the manifest line (the registry enforces it) and check Nerve still asks for that scope.
-2. A method the manifest lists is gone: find what replaced it in the release notes; mark it `unsupported` until a card implements the new one.
-3. A definition changed: read the change. New optional fields (most changes) need nothing unless Nerve starts sending or reading them; check whether the sidecar should honour them. A new required field, a renamed field or a new enum value needs a fix in the card that owns the payload.
-4. To move to the release (a test checks that every vendored file names the same release, and names the one left behind): regenerate the core subset (`scripts/extract-protocol-subset.mjs`), each card's file (`scripts/extract-card-schemas.mjs … <card>`), and the method names (`protocol-release.ts <version> --write-names`), together, in one change.
+2. A method the manifest lists is gone: find what replaced it in the release notes; mark it `unsupported` until a group implements the new one.
+3. A definition changed: read the change. New optional fields (most changes) need nothing unless Nerve starts sending or reading them; check whether the sidecar should honour them. A new required field, a renamed field or a new enum value needs a fix in the group that owns the payload.
+4. To move to the release (a test checks that every vendored file names the same release, and names the one left behind): regenerate the core subset (`scripts/extract-protocol-subset.mjs`), each group's file (`scripts/extract-group-schemas.mjs … <group>`), and the method names (`protocol-release.ts <version> --write-names`), together, in one change.
 
 Checked on 2026-12-10 against 2026.12.6-beta.2: no manifest method gone and no scope changed; 16 vendored definitions changed, all by new optional fields (for example `ChatSendParams.expectedSessionId`, `ChatHistoryParams.restoreRange`, `SessionsPatchParams.requestArchiveUndo`), and 7 methods added.
 

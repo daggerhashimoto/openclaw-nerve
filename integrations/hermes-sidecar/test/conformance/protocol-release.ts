@@ -8,10 +8,10 @@
  * - It prints what changed for the sidecar (protocol-diff.ts): manifest methods gone or with
  *   another scope, vendored definitions changed or gone, methods added or removed.
  * - `--test` then runs the sidecar's tests with `HERMES_SIDECAR_PROTOCOL_SCHEMA` set to the release,
- *   so every frame, result and event the tests record, the manifest's scopes and each card's
+ *   so every frame, result and event the tests record, the manifest's scopes and each group's
  *   payloads are validated against it (test/helpers/schema.ts).
  * - `--write-names` rewrites test/fixtures/protocol/method-names.json from the release: do it
- *   when the sidecar moves to that release, together with the subset and the cards' schema files.
+ *   when the sidecar moves to that release, together with the subset and the groups' schema files.
  *
  * It exits 1 when something the sidecar relies on changed or a test failed. It needs the network
  * only to fetch a release by version; it never runs as part of the test suite. See docs/conformance.md.

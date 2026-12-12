@@ -22,9 +22,9 @@ describe('models.list', () => {
     h = await startHarness();
     const c = await h.client();
     const params = { includeDetails: true, agentId: 'hermes' };
-    expectValidPayload('hs-02', 'ModelsListParams', params);
+    expectValidPayload('models', 'ModelsListParams', params);
     const result = await c.request('models.list', params) as { models: Row[] };
-    expectValidPayload('hs-02', 'ModelsListResult', result);
+    expectValidPayload('models', 'ModelsListResult', result);
     expect(result.models).toHaveLength(63);
     expect(result.models.every((m) => m.provider === 'opencode-go' && m.id === `opencode-go/${m.name}` && m.available === true)).toBe(true);
     expect(result.models.every((m) => m.providerName === 'OpenCode Go')).toBe(true);

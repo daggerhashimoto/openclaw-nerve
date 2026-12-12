@@ -2,7 +2,7 @@
 
 Written by the conformance group (see [conformance.md](conformance.md), "OpenClaw publishes a new `@openclaw/gateway-protocol`"). The sidecar's vendored schema files come from 2026.12.2. This is what 2026.12.6 changes for the sidecar and for Nerve, and what to do about it.
 
-Method: `protocol-release.ts 2026.12.6`, which compares the release's `protocol.schema.json` with every vendored file (the core subset and each card's schema file), and a definition-by-definition diff of the two releases. Nerve's calls were checked on `master` at `35e6202` (2026-12-10).
+Method: `protocol-release.ts 2026.12.6`, which compares the release's `protocol.schema.json` with every vendored file (the core subset and each group's schema file), and a definition-by-definition diff of the two releases. Nerve's calls were checked on `master` at `35e6202` (2026-12-10).
 
 **In short:** nothing in 2026.12.6 breaks the sidecar or Nerve. The seven new methods are ones Nerve does not call. The seventeen changed definitions only add optional fields or widen a type. Every frame and payload the sidecar sends still validates against 2026.12.6, and Nerve sends none of the new fields. The drift guard fails only because the vendored files name 2026.12.2.
 
@@ -45,7 +45,7 @@ No Nerve version breaks against a sidecar built on either release. Nerve speaks 
 **v1 targets protocol v4, tested against 2026.12.6, with 2026.12.2 kept as the floor.** The sidecar's frames already validate against both releases, so v1 supports both.
 
 - Move the vendored files to 2026.12.6 in one coordinated change. Otherwise the drift guard keeps failing on the release OpenClaw gateways now run, and a real change in the next release would be lost in that noise.
-- Each card regenerates only its own file with `scripts/extract-card-schemas.mjs … 2026.12.6 <card>`. The foundation regenerates the core subset. The conformance group regenerates the method names (`protocol-release.ts 2026.12.6 --write-names`).
+- Each group regenerates only its own file with `scripts/extract-group-schemas.mjs … 2026.12.6 <group>`. The foundation regenerates the core subset. The conformance group regenerates the method names (`protocol-release.ts 2026.12.6 --write-names`).
 - The release check then passes, and `vendoredReleases` confirms that every file names 2026.12.6.
 - To keep the floor tested, run `protocol-release.ts 2026.12.2 --test` before each release. It still reports the differences, which are now in the other direction.
 
@@ -60,12 +60,12 @@ All of them only regenerate vendored files; no code change is needed for 2026.12
 | Card | Change |
 |---|---|
 | Foundation | Regenerate `test/fixtures/protocol-subset.schema.json` (`ChatSendParams`, `ChatHistoryParams`, `HelloOk`). |
-| Sessions | Regenerate `hs-01.schema.json` (`SessionRow`, `SessionsCreateParams`, `SessionsSendParams`, `SessionsDeleteParams`, `SessionsPatchParams`). |
-| Roster, models, status | Regenerate `hs-02.schema.json` (`AgentParams`). |
-| Crons | Regenerate `hs-03.schema.json` (`CronJob`, `CronAddJobResult`, `CronAddResult`, `CronAddParams`). |
-| Questions | Regenerate `hs-05.schema.json` (the four `Question*` definitions). |
-| Conformance | Regenerate `hs-09.schema.json` (`HelloOk`) and `method-names.json`. |
-| Security | Regenerate `hs-10.schema.json` (`HelloOk`). |
+| Sessions | Regenerate `sessions.schema.json` (`SessionRow`, `SessionsCreateParams`, `SessionsSendParams`, `SessionsDeleteParams`, `SessionsPatchParams`). |
+| Roster, models, status | Regenerate `models.schema.json` (`AgentParams`). |
+| Crons | Regenerate `cron.schema.json` (`CronJob`, `CronAddJobResult`, `CronAddResult`, `CronAddParams`). |
+| Questions | Regenerate `questions.schema.json` (the four `Question*` definitions). |
+| Conformance | Regenerate `conformance.schema.json` (`HelloOk`) and `method-names.json`. |
+| Security | Regenerate `security.schema.json` (`HelloOk`). |
 | Approvals, usage, session events, tools | Regenerate their files too, for the release they name: none of their definitions changed, but every vendored file must name the same release (`drift.test.ts` checks it). |
 
 Follow-ups for when Nerve adopts a 2026.12.6 field (not needed for v1):

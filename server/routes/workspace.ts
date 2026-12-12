@@ -14,7 +14,6 @@
 import { Hono, type Context } from 'hono';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { readText } from '../lib/files.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { InvalidAgentIdError, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { invalidateWorkspaceDetectCache, isWorkspaceLocal } from '../lib/workspace-detect.js';
@@ -65,14 +64,13 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
 
   if (workspaceIsLocal) {
     try {
-      await fs.access(filePath);
-      const content = await readText(filePath);
+      const content = await fs.readFile(filePath, 'utf8');
       return c.json({ ok: true, content });
     } catch (err) {
-      const isMissingChatPathLinks = key === 'chatPathLinks'
-        && (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-
-      if (isMissingChatPathLinks) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 500);
+      }
+      if (key === 'chatPathLinks') {
         const content = createChatPathLinksTemplate({
           platform: process.platform,
           homeDir: process.env.HOME,
@@ -82,12 +80,13 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
 
         try {
           await fs.mkdir(path.dirname(filePath), { recursive: true });
-          await fs.writeFile(filePath, content, 'utf-8');
+          await fs.writeFile(filePath, content, { encoding: 'utf8', flag: 'wx' });
           invalidateWorkspaceDetectCache(workspace.workspaceRoot);
           console.warn(`[workspace] Missing ${filename}; regenerated local default template at ${filePath}`);
           return c.json({ ok: true, content });
         } catch (writeErr) {
           console.warn('[workspace] Failed to regenerate local chat path links config:', (writeErr as Error).message);
+          return c.json({ ok: false, error: 'Could not create the default file. Try again.' }, 500);
         }
       }
       // Local failed — try gateway fallback
@@ -108,7 +107,10 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
       return c.json({ ok: true, content: file.content, remoteWorkspace: true, ...(readOnly ? { readOnly: true } : {}) });
     }
   } catch (err) {
+    const missing = unsupportedRequirement(err);
+    if (missing) return gatewayUnsupportedRead(c, missing, { remoteWorkspace: !workspaceIsLocal });
     console.warn('[workspace] Gateway fallback failed:', (err as Error).message);
+    return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 502);
   }
 
   return c.json({ ok: false, error: 'File not found' }, 404);

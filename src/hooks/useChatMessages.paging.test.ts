@@ -85,6 +85,30 @@ describe('reading older pages', () => {
     expect(gateway.historyRequests.every(request => request.limit !== HISTORY_LIMIT)).toBe(true);
   });
 
+  it.each([false, true])('reports a heartbeat just beyond the startup page (linked result on first page: %s)', async linked => {
+    const timestamp = Date.parse('2026-11-24T19:05:00Z');
+    const newest: ChatMessage[] = Array.from({ length: 12 }, (_, i) => ({
+      role: 'user', content: 'Prompt', __openclaw: { id: `p-${i}` },
+    }));
+    if (linked) newest[0] = {
+      role: 'toolResult', toolCallId: 'hb', timestamp: timestamp + 1000,
+      content: [{ type: 'text', text: 'accepted' }], __openclaw: { id: 'result' },
+    };
+    const gateway = pagedGateway([{
+      role: 'assistant', timestamp, __openclaw: { id: 'call' },
+      content: [{ type: 'toolCall', id: 'hb', name: 'heartbeat_respond', arguments: {} }],
+    }, ...newest]);
+    const onLatestHeartbeat = vi.fn();
+    const hook = renderHook(() => useChatMessages({ rpc: gateway.rpc, currentSessionRef: { current: ROOM }, onLatestHeartbeat }));
+    act(() => {
+      hook.result.current.resetMessageState(ROOM);
+      void hook.result.current.loadHistory(ROOM, { startup: true });
+    });
+    await pump(gateway);
+    expect(gateway.historyRequests).toHaveLength(2);
+    expect(onLatestHeartbeat).toHaveBeenLastCalledWith(linked ? timestamp + 1000 : timestamp);
+  });
+
   it('keeps the loader up when only hidden entries arrived before the next page', async () => {
     let finish!: (answer: unknown) => void;
     const older = new Promise(resolve => { finish = resolve; });

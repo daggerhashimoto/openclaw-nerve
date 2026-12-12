@@ -860,7 +860,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           )}
 
           {/* The empty room: said only once history has been fetched, never while it loads */}
-          {historyLoaded && messages.length === 0 && !isGenerating && (
+          {historyLoaded && !hasMore && olderHistory.state === 'idle' && messages.length === 0 && !isGenerating && (
             <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 py-16 text-center select-none">
               <p className="text-[0.933rem] text-foreground">Nothing said here yet.</p>
               <p className="text-[0.867rem] text-muted-foreground">

@@ -21,6 +21,7 @@ import {
   uniteEntries,
   withEntry,
 } from '@/features/chat/operations/historyPaging';
+import { latestHeartbeatAt } from '@/features/chat/operations/loadHistory';
 import { clearRecoveredRows, clearSessionRecoveredRows, readWholeMessage } from '@/features/chat/operations/oversizedRows';
 import type { ChatHistoryRead, RoomHistory } from '@/features/chat/operations/historyPaging';
 import { generateMsgId, systemNotice } from '@/features/chat/types';
@@ -668,6 +669,11 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
         if (!now || now.cursor !== before.cursor) continue;
         const joined = prependPage(now, page, { sessionKey: room });
         if (!joined) throw new Error('older messages came without ids');
+        if (room === currentSessionRef.current && page.heartbeatAt !== null) {
+          // The first page can start with a result whose heartbeat call is on
+          // the next page. Match them once without rescanning on every scroll.
+          onLatestHeartbeat?.(now.pages === 0 ? latestHeartbeatAt(joined.raw) : page.heartbeatAt);
+        }
         const rowsBefore = historyRows(now).length;
         heldRef.current = { room, history: joined };
         applyMessageWindow(screenRows(allMessagesRef.current, joined), false);
@@ -680,7 +686,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     } finally {
       if (pageEpochRef.current === epoch) pageEpochRef.current = null;
     }
-  }, [applyMessageWindow, heldFor, rpc, syncOlder]);
+  }, [applyMessageWindow, currentSessionRef, heldFor, onLatestHeartbeat, rpc, syncOlder]);
   fetchOlderRef.current = fetchOlder;
   const loadHistoryRef = useRef(loadHistory);
   loadHistoryRef.current = loadHistory;

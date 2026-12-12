@@ -43,9 +43,9 @@ function timeoutSignal(ms: number): AbortSignal {
 }
 
 /** Fetch gateway connection defaults from the Nerve server. */
-async function fetchConnectDefaults(): Promise<{ wsUrl: string; token: string | null; authEnabled?: boolean; serverSideAuth?: boolean } | null> {
+async function fetchConnectDefaults(signal: AbortSignal): Promise<{ wsUrl: string; token: string | null; authEnabled?: boolean; serverSideAuth?: boolean } | null> {
   try {
-    const resp = await fetch('/api/connect-defaults', { signal: timeoutSignal(3000) });
+    const resp = await fetch('/api/connect-defaults', { signal });
     if (!resp.ok) return null;
     return await resp.json();
   } catch {
@@ -142,8 +142,18 @@ export function useConnectionManager(): ConnectionManagerState {
     // the answer must not start an automatic connect over their typing.
     const genBeforeDefaults = autoConnectGenRef.current;
 
-    // Always fetch defaults once on mount to establish serverSideAuth and officialUrl
-    fetchConnectDefaults().then((defaults) => {
+    const stillAutomatic = () => mountedRef.current && genBeforeDefaults === autoConnectGenRef.current;
+    async function loadDefaults() {
+      const deadline = timeoutSignal(3000);
+      let defaults = await fetchConnectDefaults(deadline);
+      // A slow first load can time out before the socket retry loop even starts.
+      // Keep manual connection available while giving this read one longer attempt.
+      if (!defaults && deadline.aborted && stillAutomatic()) {
+        setDialogOpen(true);
+        defaults = await fetchConnectDefaults(timeoutSignal(12_000));
+        if (!stillAutomatic()) return;
+      }
+      if (!mountedRef.current) return;
       const isServerSideAuth = defaults?.serverSideAuth ?? false;
       setServerSideAuth(isServerSideAuth);
 
@@ -175,15 +185,15 @@ export function useConnectionManager(): ConnectionManagerState {
         isServerSideAuth &&
         officialWsUrl &&
         (!savedUrl || savedMatchesOfficial) &&
-        genBeforeDefaults === autoConnectGenRef.current &&
-        mountedRef.current
+        stillAutomatic()
       ) {
         startAutoConnect(officialWsUrl);
       } else {
         // Nothing to connect to by itself: the form is how the operator connects.
         setDialogOpen(true);
       }
-    });
+    }
+    void loadDefaults();
   }, [startAutoConnect]);
 
   const handleReconnect = useCallback(async () => {

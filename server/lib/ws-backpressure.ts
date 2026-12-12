@@ -5,13 +5,14 @@ type WebSocketData = Buffer | string;
 interface WebSocketFrame {
   data: WebSocketData;
   isBinary: boolean;
+  compress: boolean;
   bytes: number;
 }
 
 interface WebSocketLike {
   readonly readyState: number;
   readonly bufferedAmount: number;
-  send(data: WebSocketData, options: { binary?: boolean }, callback?: (err?: Error) => void): void;
+  send(data: WebSocketData, options: { binary?: boolean; compress?: boolean }, callback?: (err?: Error) => void): void;
   close(code?: number, reason?: string): void;
 }
 
@@ -68,7 +69,7 @@ export class BoundedWebSocketSender {
     this.logger = options.logger ?? console;
   }
 
-  send(data: Buffer | string, isBinary: boolean): boolean {
+  send(data: Buffer | string, isBinary: boolean, compress = true): boolean {
     if (this.closed || this.socket.readyState !== WebSocket.OPEN) return false;
 
     // ws uses the explicit binary flag for the opcode. Keep text as UTF-8 bytes
@@ -76,6 +77,7 @@ export class BoundedWebSocketSender {
     const frame: WebSocketFrame = {
       data,
       isBinary,
+      compress,
       bytes: frameBytes(data),
     };
 
@@ -141,7 +143,7 @@ export class BoundedWebSocketSender {
 
   private sendNow(frame: WebSocketFrame): void {
     try {
-      this.socket.send(frame.data, { binary: frame.isBinary }, (err?: Error) => {
+      this.socket.send(frame.data, { binary: frame.isBinary, compress: frame.compress }, (err?: Error) => {
         if (err) {
           this.closeForSendError(err);
           return;

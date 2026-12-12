@@ -20,11 +20,11 @@ afterEach(async () => {
 });
 
 describe('POST /tools/invoke', () => {
-  it('has the four tools Nerve\'s server uses, and answers memory_store and unknown tools 404', async () => {
-    expect(Object.keys(TOOL_HANDLERS).sort()).toEqual(['session_status', 'sessions_history', 'sessions_list', 'subagents']);
+  it('has the tools Nerve\'s server uses, and answers unknown tools 404', async () => {
+    expect(Object.keys(TOOL_HANDLERS).sort()).toEqual(['memory_store', 'session_status', 'sessions_history', 'sessions_list', 'subagents']);
     h = await startHarness();
     const port = h.sidecar.port;
-    for (const tool of ['memory_store', 'cron', 'exec', 'sessions_spawn', 'toString', 'constructor']) {
+    for (const tool of ['memory_recall', 'cron', 'exec', 'sessions_spawn', 'toString', 'constructor']) {
       const answer = await invokeTool(port, { tool, args: {}, sessionKey: 'main' });
       expect(answer.status, tool).toBe(404);
       expect(answer.body).toEqual({ ok: false, error: { type: 'not_found', message: `unsupported tool: ${tool}` } });
@@ -82,8 +82,8 @@ describe('POST /tools/invoke', () => {
   it('takes `name` over `tool`, `action` into the args of a tool that has one, and `sessionKey: main` or an own key', async () => {
     h = await startHarness();
     const port = h.sidecar.port;
-    expect(detailsOf(await invokeTool(port, { name: 'sessions_list', tool: 'memory_store' }))).toMatchObject({ count: 1 });
-    expect((await invokeTool(port, { name: 'memory_store', tool: 'sessions_list' })).status).toBe(404);
+    expect(detailsOf(await invokeTool(port, { name: 'sessions_list', tool: 'memory_recall' }))).toMatchObject({ count: 1 });
+    expect((await invokeTool(port, { name: 'memory_recall', tool: 'sessions_list' })).status).toBe(404);
     // `action` in the body is the subagents action when args have none; args win
     expect(detailsOf(await invokeTool(port, { tool: 'subagents', action: 'list', args: {} }))).toMatchObject({ status: 'ok', action: 'list' });
     expect((await invokeTool(port, { tool: 'subagents', action: 'cancel', args: {} })).status).toBe(400);

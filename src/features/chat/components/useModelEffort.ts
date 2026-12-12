@@ -18,6 +18,14 @@ import { getSessionKey } from '@/types';
 import { getSessionType } from '@/features/sessions/sessionTree';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { isGatewayRefusal } from '@/lib/gatewayRequestError';
+import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
+
+/** The model catalog; its "not available" answer holds for every agent on one connection. */
+const MODELS_URL = '/api/gateway/models';
+
+/** The HTTP fallback for a model change; it answers "not available" when the gateway has no way to change it. */
+const SESSION_PATCH_URL = '/api/gateway/session-patch';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
 import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
 import {
@@ -94,6 +102,8 @@ export type GatewayModelInfo = ModelLabelSource & {
 type GatewayModelsResponse = {
   models: GatewayModelInfo[];
   error: string | null;
+  /** The gateway has no catalog to give (a typed 501): follow-ups would only ask again. */
+  unsupported?: boolean;
 };
 
 /** Extract the base model name from a "provider/model" ref. */
@@ -203,9 +213,13 @@ function newChildSessionId(): string {
 
 async function fetchGatewayModels(agentId?: string | null): Promise<GatewayModelsResponse | null> {
   try {
-    const res = await fetch(gatewayModelsUrl(agentId));
+    // One answer for every agent: "not available" holds for all of them until the next connection
+    const res = await fetchGatewayRoute(gatewayModelsUrl(agentId));
     if (!res.ok) return null;
     const data = (await res.json()) as { models?: GatewayModelInfo[]; error?: string | null };
+    // No catalog on this gateway, and no OpenClaw config to read one from: the picker shows the
+    // session's model alone, with no error under it.
+    if (isGatewayUnsupported(data)) return { models: [], error: null, unsupported: true };
     return {
       models: Array.isArray(data.models) ? data.models : [],
       error: typeof data.error === 'string' ? data.error : null,
@@ -249,6 +263,10 @@ export interface UseModelEffortReturn {
   handleModelChange: (next: string) => Promise<void>;
   handleEffortChange: (next: string) => Promise<void>;
   controlsDisabled: boolean;
+  /** The gateway takes no model change: no sessions.patch, and its HTTP fallback answered "not available". */
+  modelChangeUnavailable?: boolean;
+  /** The gateway takes no effort change: it listed its methods without sessions.patch. */
+  effortChangeUnavailable?: boolean;
   uiError: string | null;
   /**
    * A native agent cannot run under this chat's permissions and the gateway lets the operator move
@@ -302,6 +320,10 @@ export function useModelEffort(): UseModelEffortReturn {
   const catalogAgentId = currentSession ? getSessionAgentId(currentSession) : null;
   // Agents whose catalog this page has asked for, so the follow-up requests happen once per agent.
   const requestedCatalogAgentsRef = useRef(new Set<string>());
+  // Set while the catalog answered "not available" on this connection. The load below runs again
+  // when it clears (a new connection), so a catalog that came back is read; on a gateway that has
+  // one this never changes.
+  const catalogUnsupported = useGatewayRouteUnsupported(MODELS_URL);
 
   // Fix 1: Optimistic lock: timestamp until which we ignore sync-back updates
   const modelLockUntilRef = useRef<number>(0);
@@ -549,6 +571,7 @@ export function useModelEffort(): UseModelEffortReturn {
             return;
           }
           newestApplied = request;
+          if (result.unsupported) for (const timer of timers) clearTimeout(timer);
           // A follow-up answer that changed nothing keeps the list as it is, so nothing that depends
           // on it runs again.
           setGatewayModels((prev) => (sameCatalog(prev, result.models) ? prev : result.models));
@@ -582,7 +605,7 @@ export function useModelEffort(): UseModelEffortReturn {
       // Follow-ups that never ran are owed to the next visit (and to React's dev-mode remount).
       if (followsUp && followUpsLeft > 0) requestedAgents.delete(agentKey);
     };
-  }, [catalogAgentId]);
+  }, [catalogAgentId, catalogUnsupported]);
 
   // Fetch per-session info when session changes
   useEffect(() => {
@@ -624,7 +647,7 @@ export function useModelEffort(): UseModelEffortReturn {
         const jobIdMatch = currentSession.match(/:cron:([^:]+)$/);
         if (jobIdMatch) {
           try {
-            const res = await fetch('/api/crons');
+            const res = await fetchGatewayRoute('/api/crons');
             if (signal.cancelled) return;
             const data = await res.json();
             if (data.ok) {
@@ -648,6 +671,14 @@ export function useModelEffort(): UseModelEffortReturn {
     return () => { signal.cancelled = true; };
   }, [currentSession, modelOptionsList]);
 
+  // A gateway that listed its methods without sessions.patch cannot take a model or effort change.
+  // Without sessions.patch the effort cannot change. The model still can, through the HTTP fallback
+  // (the gateway's session_status tool), until that answers "not available" on this connection.
+  const patchAbsent = useGatewayLacks('sessions.patch');
+  const httpPatchUnsupported = useGatewayRouteUnsupported(SESSION_PATCH_URL);
+  const modelChangeUnavailable = patchAbsent && httpPatchUnsupported;
+  // A chat that starts on another model needs sessions.create; without it no such chat is offered.
+  const createAbsent = useGatewayLacks('sessions.create');
   const controlsDisabled = connectionState !== 'connected' || !currentSession;
 
   // Model change strategy:
@@ -670,7 +701,7 @@ export function useModelEffort(): UseModelEffortReturn {
 
   const handleModelChange = useCallback(async (nextInput: string) => {
     let next = nextInput;
-    if (controlsDisabled) return;
+    if (controlsDisabled || modelChangeUnavailable) return;
     setUiError(null);
     setNewChatOffer(null);
     setPendingNativePermissions(null);
@@ -692,7 +723,7 @@ export function useModelEffort(): UseModelEffortReturn {
     const pickedRow = sessions.find((s) => getSessionKey(s) === pickedInRoom);
     if (pickedRow?.modelSelectionLocked === true) {
       setUiError(`This chat's model is fixed by its harness, so it can't switch to ${pickedName}.`);
-      if (!selectingInheritedPrimary) setNewChatOffer({ model: next, name: pickedName });
+      if (!selectingInheritedPrimary && !createAbsent) setNewChatOffer({ model: next, name: pickedName });
       return;
     }
 
@@ -774,7 +805,7 @@ export function useModelEffort(): UseModelEffortReturn {
         if (!fallbackModel) {
           throw new Error('No primary model is available to apply inherited default model state');
         }
-        const res = await fetch('/api/gateway/session-patch', {
+        const res = await fetchGatewayRoute(SESSION_PATCH_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ sessionKey: currentSession, model: fallbackModel }),
@@ -856,9 +887,9 @@ export function useModelEffort(): UseModelEffortReturn {
       }
       setUiError(`Model: ${errMsg}`);
       // The gateway refused to move this chat to a native agent: a chat that starts on it can work.
-      if (refusal && nativePick) setNewChatOffer({ model: next, name: pickedName });
+      if (refusal && nativePick && !createAbsent) setNewChatOffer({ model: next, name: pickedName });
     }
-  }, [controlsDisabled, selectedModel, rpc, currentSession, sessions, recordPickedModel, refreshSessions, modelOptionsList, primaryModel, primaryModelId, model]);
+  }, [controlsDisabled, modelChangeUnavailable, createAbsent, selectedModel, rpc, currentSession, sessions, recordPickedModel, refreshSessions, modelOptionsList, primaryModel, primaryModelId, model]);
 
   const confirmNativePermissions = useCallback(async () => {
     const pending = pendingNativePermissions;
@@ -941,7 +972,7 @@ export function useModelEffort(): UseModelEffortReturn {
   const handleEffortChange = useCallback(async (next: string) => {
     // The gateway would store a level for a native agent that chooses its own, and the agent would
     // never see it: send nothing.
-    if (controlsDisabled || effortUnavailableReason) return;
+    if (controlsDisabled || patchAbsent || effortUnavailableReason) return;
     setUiError(null);
 
     const prev = selectedEffort;
@@ -995,7 +1026,7 @@ export function useModelEffort(): UseModelEffortReturn {
       effortLockUntilRef.current = 0;
       setUiError(`Effort: ${errMsg}`);
     }
-  }, [controlsDisabled, effortUnavailableReason, selectedEffort, rpc, currentSession, updateSession]);
+  }, [controlsDisabled, patchAbsent, effortUnavailableReason, selectedEffort, rpc, currentSession, updateSession]);
 
   // The button and the list's inherited option name the same model: the primary's own text when
   // the catalog says which it is, else the plain word. The raw value `primary` is never shown.
@@ -1062,6 +1093,8 @@ export function useModelEffort(): UseModelEffortReturn {
     handleModelChange,
     handleEffortChange,
     controlsDisabled,
+    modelChangeUnavailable,
+    effortChangeUnavailable: patchAbsent,
     uiError: uiError ?? catalogError,
     nativePermissionsPrompt,
     confirmNativePermissions,

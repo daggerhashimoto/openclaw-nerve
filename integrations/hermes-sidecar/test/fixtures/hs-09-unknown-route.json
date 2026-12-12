@@ -1,0 +1,29 @@
+{
+  "capture": "auth-unknown-route",
+  "area": "auth",
+  "captured_at": "2026-12-09T21:20:34.308006Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "aiohttp router",
+  "note": "Unknown path, no key.",
+  "request": {
+    "method": "GET",
+    "path": "/nonexistent-route",
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Length": "14",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 8,
+    "body": "404: Not Found"
+  }
+}

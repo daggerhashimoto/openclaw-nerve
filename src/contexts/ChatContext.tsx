@@ -16,6 +16,7 @@
  */
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
 import { useGateway } from './GatewayContext';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { useSessionContext } from './SessionContext';
 import { useSettings } from './SettingsContext';
 import { getSessionKey, type ChatEventPayload, type GatewayEvent } from '@/types';
@@ -699,9 +700,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // The gateway sends a run started outside the Control UI (a Telegram or
   // Discord message, a heartbeat) only to connections subscribed to its
   // session, along with the rows it commits (`session.message`). A new
-  // connection starts with no subscriptions, so subscribe on every connect.
+  // connection starts with no subscriptions, so subscribe on every connect. A gateway that listed its
+  // methods without the subscription has no such rows to send, so nothing is asked.
+  const subscribeAbsent = useGatewayLacks('sessions.messages.subscribe');
   useEffect(() => {
-    if (connectionState !== 'connected' || !currentSession) return;
+    if (connectionState !== 'connected' || !currentSession || subscribeAbsent) return;
     const key = currentSession;
     let current = true;
     rpc('sessions.messages.subscribe', { key })
@@ -718,7 +721,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       current = false;
       rpc('sessions.messages.unsubscribe', { key }).catch(() => { /* gone with the connection */ });
     };
-  }, [connectionState, currentSession, rpc, scheduleHistoryRefresh]);
+  }, [connectionState, currentSession, subscribeAbsent, rpc, scheduleHistoryRefresh]);
 
   // ─── Periodic history poll for sub-agent sessions ─────────────────────────
   // Only a sub-agent the session list reports as running is read again: the gateway's rows carry

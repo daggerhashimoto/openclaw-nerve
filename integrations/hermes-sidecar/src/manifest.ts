@@ -65,42 +65,42 @@ export const METHODS: readonly MethodEntry[] = [
   m('agents.list', 'operator.read', 'implemented', 'HS-00'),
 
   // HS-01: sessions lifecycle
-  m('sessions.create', 'dynamic', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.delete', 'dynamic', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.reset', 'operator.admin', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.patch', 'dynamic', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.get', 'operator.read', 'unsupported', 'HS-01', NOT_YET),
-  m('sessions.send', 'operator.write', 'unsupported', 'HS-01', NOT_YET),
+  m('sessions.create', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.delete', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.reset', 'operator.admin', 'implemented', 'HS-01'),
+  m('sessions.patch', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.get', 'operator.read', 'implemented', 'HS-01'),
+  m('sessions.send', 'operator.write', 'implemented', 'HS-01'),
 
   // HS-02: roster, models, status
-  m('models.list', 'operator.read', 'unsupported', 'HS-02', NOT_YET),
-  m('status', 'operator.read', 'unsupported', 'HS-02', NOT_YET),
-  m('agent', 'dynamic', 'unsupported', 'HS-02', NOT_YET),
+  m('models.list', 'operator.read', 'implemented', 'HS-02'),
+  m('status', 'operator.read', 'implemented', 'HS-02'),
+  m('agent', 'dynamic', 'implemented', 'HS-02'),
 
   // HS-03: crons
-  m('cron.list', 'operator.read', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.runs', 'operator.read', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.add', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.update', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.remove', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.run', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
+  m('cron.list', 'operator.read', 'implemented', 'HS-03'),
+  m('cron.runs', 'operator.read', 'implemented', 'HS-03'),
+  m('cron.add', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.update', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.remove', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.run', 'operator.admin', 'implemented', 'HS-03'),
 
   // HS-04: approvals
-  m('exec.approval.list', 'operator.approvals', 'unsupported', 'HS-04', NOT_YET),
-  m('exec.approval.resolve', 'operator.approvals', 'unsupported', 'HS-04', NOT_YET),
+  m('exec.approval.list', 'operator.approvals', 'implemented', 'HS-04'),
+  m('exec.approval.resolve', 'operator.approvals', 'implemented', 'HS-04'),
 
   // HS-05: questions
-  m('question.list', 'operator.questions', 'unsupported', 'HS-05', NOT_YET),
-  m('question.resolve', 'operator.questions', 'unsupported', 'HS-05', NOT_YET),
+  m('question.list', 'operator.questions', 'implemented', 'HS-05'),
+  m('question.resolve', 'operator.questions', 'implemented', 'HS-05'),
 
   // HS-06: usage (sessions.usage.logs feeds Desk activity, server/lib/attention-activity.ts)
-  m('sessions.usage', 'operator.read', 'unsupported', 'HS-06', NOT_YET),
-  m('sessions.usage.logs', 'operator.read', 'unsupported', 'HS-06', NOT_YET),
-  m('usage.status', 'operator.read', 'unsupported', 'HS-06', NOT_YET),
+  m('sessions.usage', 'operator.read', 'implemented', 'HS-06'),
+  m('sessions.usage.logs', 'operator.read', 'implemented', 'HS-06'),
+  m('usage.status', 'operator.read', 'implemented', 'HS-06'),
 
   // HS-07: session events
-  m('sessions.messages.subscribe', 'operator.read', 'unsupported', 'HS-07', NOT_YET),
-  m('sessions.messages.unsubscribe', 'operator.read', 'unsupported', 'HS-07', NOT_YET),
+  m('sessions.messages.subscribe', 'operator.read', 'implemented', 'HS-07'),
+  m('sessions.messages.unsubscribe', 'operator.read', 'implemented', 'HS-07'),
 
   // HS-13: workspace files (Hermes' SOUL.md and memory, read from its home on this machine)
   m('agents.files.list', 'operator.read', 'implemented', 'HS-13'),
@@ -121,7 +121,10 @@ export const METHODS: readonly MethodEntry[] = [
   m('agent.wait', 'operator.write', 'unsupported', 'v1-out', 'voice calls only'),
   // Read from the method list by Nerve's partial-gateway support (#584): left out, and said so
   m('gateway.restart.request', 'operator.admin', 'unsupported', 'v1-out', 'restarting is for the service manager that runs the sidecar and Hermes, not for a client'),
-  m('skills.status', 'operator.read', 'unsupported', 'v1-out', 'Hermes keeps its own skills (GET /v1/skills); v1 does not map them to OpenClaw skill status'),
+  // Implemented by HS-14 (methods/skills.ts). Owner `v1-out` while no Nerve code calls or names it: the
+  // drift guard keeps v1-out lines for a method a Nerve change checks for before that change is in
+  // (Nerve's skills route reads it once #584 is in); give it its card's owner then
+  m('skills.status', 'operator.read', 'implemented', 'v1-out', 'implemented (HS-14); Nerve reads it through its skills route once #584 is in'),
   m('tools.invoke', 'operator.write', 'unsupported', 'v1-out', 'the gateway method; Nerve calls tools over POST /tools/invoke, which the tools facade serves'),
 ];
 
@@ -143,15 +146,15 @@ export const EVENTS: readonly EventEntry[] = [
   { kind: 'event', name: 'sessions.changed', status: 'implemented', owner: 'HS-00', reason: 'HS-00 sends it at the end of runs the sidecar started; HS-07 adds the rest' },
 
   // HS-07: session events
-  { kind: 'event', name: 'session.message', status: 'unsupported', owner: 'HS-07', reason: NOT_YET },
+  { kind: 'event', name: 'session.message', status: 'implemented', owner: 'HS-07' },
 
   // HS-04: approvals
-  { kind: 'event', name: 'exec.approval.requested', status: 'unsupported', owner: 'HS-04', reason: NOT_YET },
-  { kind: 'event', name: 'exec.approval.resolved', status: 'unsupported', owner: 'HS-04', reason: NOT_YET },
+  { kind: 'event', name: 'exec.approval.requested', status: 'implemented', owner: 'HS-04' },
+  { kind: 'event', name: 'exec.approval.resolved', status: 'implemented', owner: 'HS-04' },
 
   // HS-05: questions
-  { kind: 'event', name: 'question.requested', status: 'unsupported', owner: 'HS-05', reason: NOT_YET },
-  { kind: 'event', name: 'question.resolved', status: 'unsupported', owner: 'HS-05', reason: NOT_YET },
+  { kind: 'event', name: 'question.requested', status: 'implemented', owner: 'HS-05' },
+  { kind: 'event', name: 'question.resolved', status: 'implemented', owner: 'HS-05' },
 
   // Left out of v1
   { kind: 'event', name: 'cron', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },

@@ -98,6 +98,22 @@ describe('useModelEffort', () => {
     globalThis.fetch = originalFetch;
   });
 
+  it('keeps the inherited model when a Hermes transcript still names its first model', async () => {
+    const key = 'agent:hermes:main';
+    mockUseSessionContext.mockReturnValue({
+      currentSession: key, sessions: [{ key, modelInherited: true }],
+      updateSession: vi.fn(), refreshSessions: vi.fn(),
+    });
+    const request = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: string | URL | Request) =>
+      String(url).startsWith('/api/sessions/runtime?')
+        ? jsonResponse({ ok: true, model: CONFIGURED_MODELS[1].id })
+        : request(url)) as typeof globalThis.fetch;
+    const { result } = renderHook(() => useModelEffort());
+    await waitFor(() => expect(result.current.modelOptions).toHaveLength(3));
+    expect(result.current.selectedModel).toBe('primary');
+  });
+
   it('keeps the current session model visible when the gateway context model belongs to a different session', async () => {
     const { result } = renderHook(() => useModelEffort());
 
@@ -1140,6 +1156,27 @@ describe('useModelEffort', () => {
       rooms.sessions = rooms.sessions.map((row) => (row.key === OTHER ? { ...row, thinkingLevel: 'low' } : row));
       rerender();
       expect(result.current.selectedEffort).toBe('medium');
+    });
+
+    it('drops a failed earlier pick instead of retrying it over a newer saved choice', async () => {
+      stubRuntime({ [MAIN]: GLM.id });
+      const rpc = vi.fn().mockRejectedValueOnce(new Error('busy')).mockResolvedValue({ ok: true });
+      const rooms = useRooms([{ key: MAIN, model: GLM.id, thinkingLevel: 'low' }], rpc);
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => expect(result.current.selectedEffort).toBe('low'));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let first: Promise<void> = Promise.resolve();
+      await act(async () => { first = result.current.handleEffortChange('medium'); });
+      await act(async () => { await result.current.handleEffortChange('high'); });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+        await first;
+      });
+      expect(rpc).toHaveBeenCalledTimes(2);
+      expect(rooms.sessions[0].thinkingLevel).toBe('high');
+      rerender();
+      expect(result.current.selectedEffort).toBe('high');
+      expect(result.current.uiError).toBeNull();
     });
 
     it('cancels an earlier overlapping effort unlock timer before scheduling a newer one', async () => {

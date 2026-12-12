@@ -331,6 +331,11 @@ export function useModelEffort(): UseModelEffortReturn {
   // Track pending confirmation timers so we can clean them up
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const effortUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const effortPicks = useRef(new Map<string, symbol>());
+  useEffect(() => {
+    const picks = effortPicks.current;
+    return () => picks.clear();
+  }, []);
 
   // The room open right now, for answers that come back after the operator has moved on.
   const currentSessionRef = useRef(currentSession);
@@ -355,6 +360,7 @@ export function useModelEffort(): UseModelEffortReturn {
   // for rows without a model (cron and subagent rooms).
   const rawCurrentSessionModel = useMemo(() => {
     const s = sessions.find(sess => getSessionKey(sess) === currentSession);
+    if (s?.modelInherited) return null;
     return sessionModelRef(s?.model, s?.modelProvider, gatewayModels) || resolvedSessionModels[currentSession] || null;
   }, [sessions, currentSession, resolvedSessionModels, gatewayModels]);
 
@@ -400,6 +406,7 @@ export function useModelEffort(): UseModelEffortReturn {
   // Priority: session.model from gateway → resolved cache (from transcript/cron, for rows without one)
   const currentSessionModel = useMemo(() => {
     const sessionRecord = sessions.find(sess => getSessionKey(sess) === currentSession);
+    if (sessionRecord?.modelInherited) return INHERITED_MODEL_VALUE;
     const raw = sessionModelRef(sessionRecord?.model, sessionRecord?.modelProvider, modelOptionsList)
       || resolvedSessionModels[currentSession];
     if (!raw) return null;
@@ -691,7 +698,7 @@ export function useModelEffort(): UseModelEffortReturn {
   // does not undo it.
   const recordPickedModel = useCallback((room: string, pickedModel: string | undefined) => {
     if (!room) return;
-    updateSession(room, { model: pickedModel });
+    updateSession(room, { model: pickedModel, modelInherited: undefined });
     // A row without a model falls back to the cache, so the cache learns the switch too.
     if (pickedModel) {
       pickedSessionModelsRef.current[room] = pickedModel;
@@ -977,6 +984,9 @@ export function useModelEffort(): UseModelEffortReturn {
 
     const prev = selectedEffort;
     const pickedInRoom = currentSession;
+    const pick = Symbol();
+    effortPicks.current.set(pickedInRoom, pick);
+    const currentPick = () => effortPicks.current.get(pickedInRoom) === pick;
     const stillInRoom = () => currentSessionRef.current === pickedInRoom;
     const nextEffort = next as EffortSelection;
     setSelectedEffort(nextEffort);
@@ -994,11 +1004,18 @@ export function useModelEffort(): UseModelEffortReturn {
       try {
         await rpc('sessions.patch', { key: pickedInRoom, thinkingLevel: thinkingValue });
       } catch (wsErr) {
+        if (!currentPick()) return;
         // WS failed: effort doesn't have an HTTP fallback (session_status
         // doesn't support thinkingLevel), so retry WS once after a short delay
         console.info('[useModelEffort] WS effort change failed, retrying:', (wsErr as Error).message);
         await new Promise(r => setTimeout(r, 1000));
+        if (!currentPick()) return;
         await rpc('sessions.patch', { key: pickedInRoom, thinkingLevel: thinkingValue });
+      }
+      if (!currentPick()) {
+        // An older answer landed late. Read what the gateway kept without replaying a write.
+        void refreshSessions();
+        return;
       }
       if (pickedInRoom) {
         updateSession(pickedInRoom, {
@@ -1014,10 +1031,12 @@ export function useModelEffort(): UseModelEffortReturn {
           effortUnlockTimerRef.current = null;
           if (currentSessionRef.current === pickedInRoom) {
             effortLockUntilRef.current = 0;
+            setPrevEffortSource(null);
           }
         }, CONFIRM_POLL_DELAY_MS);
       }
     } catch (err) {
+      if (!currentPick()) return;
       const errMsg = (err as Error).message || 'Unknown error';
       console.warn('[useModelEffort] All effort change attempts failed:', errMsg);
       try { localStorage.setItem(getEffortKey(pickedInRoom), prev); } catch { /* ignore */ }
@@ -1025,8 +1044,10 @@ export function useModelEffort(): UseModelEffortReturn {
       setSelectedEffort(prev);
       effortLockUntilRef.current = 0;
       setUiError(`Effort: ${errMsg}`);
+    } finally {
+      if (currentPick()) effortPicks.current.delete(pickedInRoom);
     }
-  }, [controlsDisabled, patchAbsent, effortUnavailableReason, selectedEffort, rpc, currentSession, updateSession]);
+  }, [controlsDisabled, patchAbsent, effortUnavailableReason, selectedEffort, rpc, currentSession, updateSession, refreshSessions]);
 
   // The button and the list's inherited option name the same model: the primary's own text when
   // the catalog says which it is, else the plain word. The raw value `primary` is never shown.

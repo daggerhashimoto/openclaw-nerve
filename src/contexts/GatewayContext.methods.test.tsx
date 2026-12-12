@@ -1,21 +1,23 @@
 /** A component can ask whether this connection's Gateway listed one optional method. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { GatewayProvider, useGatewayMethod } from './GatewayContext';
+import { act, render, renderHook, screen } from '@testing-library/react';
+import { GatewayProvider, useGateway, useGatewayMethod } from './GatewayContext';
 
 const { wsMock } = vi.hoisted(() => ({
   wsMock: {
     methods: null as ReadonlySet<string> | null,
+    state: 'connected',
+    rpc: vi.fn(async () => ({})),
   },
 }));
 
 vi.mock('@/hooks/useWebSocket', () => ({
   useWebSocket: () => ({
-    connectionState: 'connected',
+    connectionState: wsMock.state,
     connect: vi.fn(),
     disconnect: vi.fn(),
     retryNow: vi.fn(),
-    rpc: vi.fn(async () => ({})),
+    rpc: wsMock.rpc,
     onEvent: { current: null },
     connectError: '',
     reconnectAttempt: 0,
@@ -31,6 +33,30 @@ function Probe({ name }: { name: string }) {
 describe('useGatewayMethod', () => {
   beforeEach(() => {
     wsMock.methods = null;
+    wsMock.state = 'connected';
+    wsMock.rpc.mockReset().mockResolvedValue({});
+  });
+
+  it('uses the existing root effort with no extra list read, then forgets it on disconnect', async () => {
+    vi.useFakeTimers();
+    try {
+      wsMock.rpc.mockResolvedValue({ model: 'provider/default' });
+      const { result, rerender } = renderHook(() => useGateway(), { wrapper: GatewayProvider });
+      await act(async () => {
+        result.current.reportSessions([{ key: 'agent:hermes:main', thinkingLevel: 'HIGH' }]);
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      expect(result.current.thinking).toBe('high');
+      expect(result.current.model).toBe('provider/default');
+      expect(wsMock.rpc).toHaveBeenCalledTimes(4);
+      expect(wsMock.rpc).not.toHaveBeenCalledWith('sessions.list', expect.anything());
+      wsMock.state = 'disconnected';
+      rerender();
+      expect(result.current.thinking).toBe('--');
+      expect(result.current.model).toBe('--');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is true only for a method this connection listed', () => {

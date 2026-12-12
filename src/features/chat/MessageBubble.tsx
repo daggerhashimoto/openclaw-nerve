@@ -62,7 +62,7 @@ const headerRowClass = 'flex min-h-[var(--row-unit)] min-w-0 items-center gap-2'
 
 /** Expand/collapse toggle surface inside a header line. */
 const headerToggleClass =
-  'flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-sm';
+  'flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-sm max-sm:min-h-[44px]';
 
 const timeClass = 'shrink-0 font-mono text-[0.8rem] tabular text-muted-foreground';
 

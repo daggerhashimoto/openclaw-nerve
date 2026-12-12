@@ -155,11 +155,13 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   { command: '/restart', description: 'Restart OpenClaw', keywords: ['restart', 'reload', 'refresh'], category: 'tools' },
 ];
 
+function slashTokenEnd(text: string): number {
+  const separator = text.search(/\s/);
+  return separator === -1 ? text.length : separator;
+}
+
 function getSlashCommandQuery(text: string, cursor: number): string | null {
-  if (!text.startsWith('/')) return null;
-  const commandEnd = text.search(/\s/);
-  const tokenEnd = commandEnd === -1 ? text.length : commandEnd;
-  if (cursor > tokenEnd) return null;
+  if (!text.startsWith('/') || cursor > slashTokenEnd(text)) return null;
   const query = text.slice(0, cursor).trim().toLowerCase();
   return query.startsWith('/') ? query : null;
 }
@@ -1256,6 +1258,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
           const typed = input.value.trim() ? input.value : '';
           input.value = [text, typed].filter(Boolean).join('\n\n');
           input.setSelectionRange(input.value.length, input.value.length);
+          // A completion started while waiting no longer refers to the same text.
+          if (text && typed) {
+            syncSlashStateFromInput(input);
+            resetTabCompletion();
+          }
           setDraftText(input.value);
           resizeInput();
         }
@@ -1288,21 +1295,27 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     clearSentAttachments,
     clearVoiceError,
     resizeInput,
+    syncSlashStateFromInput,
+    resetTabCompletion,
   ]);
 
   const applySlashCommand = useCallback((option: SlashCommandOption) => {
     const input = inputRef.current;
     if (!input) return;
-    input.value = `${option.command} `;
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+    // The caret can be inside an existing command. Keep everything from
+    // its first separator onward, adding a space only for a bare command.
+    const suffix = input.value.slice(slashTokenEnd(input.value)) || ' ';
+    input.value = option.command + suffix;
+    resizeInput();
     input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
+    const caret = option.command.length + 1;
+    input.setSelectionRange(caret, caret);
+    resetTabCompletion();
     setDraftText(input.value);
     setSlashCommandQuery(null);
     setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
-  }, []);
+  }, [resizeInput, resetTabCompletion]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // IME composition guard: during active CJK composition the browser may

@@ -362,6 +362,52 @@ describe('InputBar', () => {
     expect(screen.queryByText(/Ctrl\+F search/i)).not.toBeInTheDocument();
   });
 
+  it.each(['Tab', 'Enter'])('keeps the multiline draft after a slash command completed with %s', async (key) => {
+    const onSend = vi.fn();
+    render(<InputBar onSend={onSend} isGenerating={false} />);
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    const question = 'How should we test this?\nKeep both lines.';
+    fireEvent.input(input, { target: { value: `/bt ${question}`, selectionStart: 3, selectionEnd: 3 } });
+
+    fireEvent.keyDown(input, { key });
+    expect(input.value).toBe(`/btw ${question}`);
+    expect(input.selectionStart).toBe('/btw '.length);
+    expect(input.selectionEnd).toBe(input.selectionStart);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    expect(onSend.mock.calls[0][0]).toBe(`/btw ${question}`);
+  });
+
+  it.each([
+    ['/mo', '/model '],
+    ['/moodel\n  example', '/model\n  example'],
+  ])('replaces the whole command token but not its arguments when picking /model in %j', async (draft, expected) => {
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: draft, selectionStart: 3, selectionEnd: 3 } });
+
+    fireEvent.click(await screen.findByRole('option', { name: '/model' }));
+    expect(input).toHaveFocus();
+    expect(input.value).toBe(expected);
+    expect(input.selectionStart).toBe('/model '.length);
+  });
+
+  it('closes the slash menu when a refused message comes back before the slash draft', async () => {
+    const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' });
+    render(<InputBar onSend={onSend} isGenerating={false} />);
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: 'Please keep this' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.input(input, { target: { value: '/mo' } });
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+
+    await waitFor(() => expect(input.value).toBe('Please keep this\n\n/mo'));
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
+
   it('keeps the selected slash command visible while navigating with arrow keys', async () => {
     render(<InputBar onSend={vi.fn()} isGenerating={false} />);
 

@@ -85,7 +85,7 @@ export function entryFor(row: Row, send: SendRecord | null, now: number): Omit<S
   const runtimeMs = startedAt !== undefined ? Math.max(0, (endedAt ?? now) - startedAt) : undefined;
   const label = (str(row, 'label') ?? str(row, 'displayName') ?? (row.key as string)).slice(0, LABEL_MAX);
   const error = going ? undefined : str(row, 'error') ?? str(row, 'lastRunError');
-  const model = modelRefOf(row);
+  const model = modelRefOf(row) ?? (going ? undefined : str(row, 'recordedModel'));
   return {
     ...(send ? { runId: send.key } : {}),
     sessionKey: row.key as string,

@@ -60,7 +60,7 @@ Non-interactive, with Serve already running (`tailscale serve --bg http://127.0.
 npm run setup -- --defaults --access-mode tailscale-serve
 ```
 
-If setup cannot confirm the Serve hostname, it falls back to tailnet IP access, or keeps localhost-only access if Tailscale is not connected, and prints what is left to do. Use `--access-mode tailscale-ip` for the tailnet IP.
+If unattended setup cannot confirm the Serve hostname, Nerve stays on `127.0.0.1`. Complete the printed steps and run setup again. Choose `--access-mode tailscale-ip` explicitly for direct tailnet IP access.
 
 Setup rewrites the settings it manages, such as `ALLOWED_ORIGINS` and `CSP_CONNECT_EXTRA`, and keeps the rest as written (the previous file is saved as `.env.backup`). Other settings, such as `NERVE_PUBLIC_ORIGIN`, `TRUSTED_PROXIES` or `NERVE_WORKSPACE_REMOTE`, stay under a `# Preserved from your previous .env (not managed by setup)` heading, unless you choose Start fresh.
 

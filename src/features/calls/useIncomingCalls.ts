@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CallsApiError, callsApi } from './api';
-import { subscribeToCallActionMessages, takeCallDeepLink } from './deepLink';
+import { subscribeToAndroidAnswers, subscribeToCallActionMessages, takeCallDeepLink } from './deepLink';
 import type { CallDeepLink, CallRequest, CallsSnapshot } from './types';
 
 /** How long a call that stopped ringing stays on screen before the sheet closes. */
@@ -114,12 +114,13 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   const answerHandledRef = useRef(new Set<string>());
   // Advances on every change to call state, so a slower snapshot cannot overwrite a newer one.
   const generationRef = useRef(0);
-  const pendingLinkRef = useRef<CallDeepLink | null>(null);
+  const pendingLinksRef = useRef(new Map<string, CallDeepLink>());
   // The URL deep link is read once per page load. Reading it again on a
   // re-enable would let a link that waited through a disable act after all in
   // browsers that refuse `replaceState` and keep it in the URL.
   const urlLinkTakenRef = useRef(false);
   const loadedRef = useRef(false);
+  const loadingCount = useRef(0);
   // Dismissals the server confirmed (a `dismissedAt` from an event or a list).
   // A dismissal never undoes, so an older copy that arrives later (a slow
   // response) must not put the call back.
@@ -356,6 +357,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   /** Load the list. A failure is retried a few times, so a queued link or action still runs. */
   const load = useCallback(async (retry: number) => {
     clearRetry();
+    loadingCount.current++;
     // A list that was already out when the hook was switched off or went away
     // must not land: nothing it carries is wanted any more, and a queued link
     // must not act from it.
@@ -375,11 +377,9 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       if (snapshot) applySnapshot(snapshot);
       loadedRef.current = true;
       if (isStopped()) return;
-      const link = pendingLinkRef.current;
-      if (link) {
-        pendingLinkRef.current = null;
-        await act(link.callId, link.action);
-      }
+      const links = Array.from(pendingLinksRef.current.values());
+      pendingLinksRef.current.clear();
+      await Promise.all(links.map(link => act(link.callId, link.action)));
     } catch (error) {
       console.warn('[calls] could not load call requests:', error);
       const delay = REFRESH_RETRY_DELAYS_MS[retry];
@@ -392,6 +392,8 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
           void loadRef.current(retry + 1);
         }, delay);
       }
+    } finally {
+      loadingCount.current--;
     }
   }, [act, applySnapshot, clearRetry]);
   useEffect(() => {
@@ -442,10 +444,12 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   }, [applyRequest, enabled, refresh]);
 
   const runLink = useCallback((link: CallDeepLink) => {
+    if (actedHereRef.current.has(link.callId) || answerHandledRef.current.has(link.callId)) return;
     if (loadedRef.current) {
       void act(link.callId, link.action);
     } else {
-      pendingLinkRef.current = link;
+      if (!pendingLinksRef.current.has(link.callId)) pendingLinksRef.current.set(link.callId, link);
+      if (!loadingCount.current) void loadRef.current(0);
     }
   }, [act]);
 
@@ -456,16 +460,17 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     if (!urlLinkTakenRef.current) {
       urlLinkTakenRef.current = true;
       const link = takeCallDeepLink();
-      if (link) pendingLinkRef.current = link;
+      if (link) pendingLinksRef.current.set(link.callId, link);
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the initial fetch sets state only after the request resolves
     void refresh();
   }, [enabled, refresh]);
 
-  // The service worker may hand an action to an already-open window.
+  // A notification can reach the current document without discarding its drafts.
   useEffect(() => {
     if (!enabled) return;
-    return subscribeToCallActionMessages(runLink);
+    const stopWorker = subscribeToCallActionMessages(runLink);
+    const stopAndroid = subscribeToAndroidAnswers(runLink);
+    return () => { stopWorker(); stopAndroid(); };
   }, [enabled, runLink]);
 
   useEffect(() => clearFlash, [clearFlash]);
@@ -488,7 +493,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     if (enabled) return;
     generationRef.current += 1;
     clearRetry();
-    pendingLinkRef.current = null;
+    pendingLinksRef.current.clear();
   }, [enabled, clearRetry]);
 
   const unseenMissed = missed.filter((entry) => !entry.seenAt).length;

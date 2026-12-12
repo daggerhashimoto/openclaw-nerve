@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildAccessPlan, applyAccessPlanToConfig, isWildcardHost, requiresAuthentication, serveTargetPort } from './access-plan.js';
+import { buildAccessPlan, buildDefaultsAccessPlan, applyAccessPlanToConfig, isWildcardHost, requiresAuthentication, serveTargetPort } from './access-plan.js';
 
 const EXAMPLE_TS_DNS = 'example-node.tail0000.ts.net';
 const EXAMPLE_TS_IPV4 = '100.64.0.42';
@@ -11,6 +11,24 @@ const connectedTailscale = {
   dnsName: EXAMPLE_TS_DNS,
   serveOrigins: [`https://${EXAMPLE_TS_DNS}`],
 };
+
+describe('unattended Tailscale access', () => {
+  it.each([true, false])('preserves authenticated loopback even with a tailnet IP (Serve confirmed=%s)', confirmed => {
+    const tailscale = { ...connectedTailscale, serveOrigins: confirmed ? connectedTailscale.serveOrigins : [] };
+    const plan = buildDefaultsAccessPlan({ profile: 'tailscale-serve', port: '3080', tailscale });
+    const config = applyAccessPlanToConfig({ HOST: '0.0.0.0', ALLOWED_ORIGINS: 'http://old' }, plan);
+    expect(config.HOST).toBe('127.0.0.1');
+    expect(requiresAuthentication(config, plan)).toBe(true);
+    expect(config.ALLOWED_ORIGINS).toBe(confirmed ? connectedTailscale.serveOrigins[0] : undefined);
+    expect(plan.followUpSteps.length > 0).toBe(!confirmed);
+  });
+
+  it('only widens the listener for a requested, available tailnet IP', () => {
+    const request = { profile: 'tailscale-ip' as const, port: '3080' };
+    expect(buildDefaultsAccessPlan({ ...request, tailscale: connectedTailscale }).bindHost).toBe('0.0.0.0');
+    expect(buildDefaultsAccessPlan(request).bindHost).toBe('127.0.0.1');
+  });
+});
 
 describe('buildAccessPlan', () => {
   it('builds a tailscale-ip plan with network bind and IP origin', () => {

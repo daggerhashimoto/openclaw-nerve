@@ -55,10 +55,8 @@ export interface QuestionsApi {
   skip: (promptId: string) => Promise<boolean>;
   /**
    * A message typed into the normal composer while a question waits: fill the
-   * dock with it instead of sending it, so it is never lost. Returns false when
-   * the session has no pending question (the caller sends normally). A caller that shows one
-   * question (the Desk) names it, so the text lands in the question it shows, or nowhere once
-   * that question has ended.
+   * dock with it instead of sending it. Callers targeting a specific prompt retain the text
+   * when false is returned, including while the prompt is busy or when it just ended.
    */
   routeComposerMessage: (sessionKey: string, text: string, promptId?: string) => boolean;
   dismissNotice: (promptId: string) => void;
@@ -76,11 +74,10 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   useEffect(() => { nowRef.current = now; rpcRef.current = rpc; }, [now, rpc]);
 
   const update = useCallback((fn: (s: QuestionsState) => QuestionsState) => {
-    setState((prev) => {
-      const next = fn(prev);
-      stateRef.current = next;
-      return next;
-    });
+    // Two actions in the same frame must see one another before React commits the rerender.
+    const next = fn(stateRef.current);
+    stateRef.current = next;
+    setState(next);
   }, []);
 
   // Prompts that arrived while a list request was in flight are newer than its snapshot.
@@ -206,12 +203,17 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   const routeComposerMessage = useCallback((sessionKey: string, text: string, promptId?: string) => {
     const pending = pendingForSession(stateRef.current, sessionKey);
     const prompt = promptId === undefined ? pending[0] : pending.find((p) => p.id === promptId);
-    if (!prompt || !text.trim()) return false;
+    if (!prompt || !text.trim() || stateRef.current.submitting[prompt.id]) return false;
     update((st) => {
       const routed = routeTypedMessage(prompt, st.drafts[prompt.id], st.steps[prompt.id] ?? 0, text);
       const nextErrors = { ...st.errors };
       delete nextErrors[prompt.id];
       let next: QuestionsState = { ...st, drafts: { ...st.drafts, [prompt.id]: routed.drafts }, errors: nextErrors };
+      // A private answer belongs only in its masked form field, including keyed multi-line replies.
+      const secret = prompt.questions.findIndex((q) => q.isSecret && routed.filled.includes(q.questionId));
+      if (secret >= 0) {
+        return setNotice(setStepState(next, prompt.id, secret), prompt.id, 'Private answer moved to the masked field. Check it, then submit.');
+      }
       const firstFilled = prompt.questions.findIndex((q) => q.questionId === routed.filled[0]);
       if (firstFilled >= 0) next = setStepState(next, prompt.id, firstFilled);
       return setNotice(next, prompt.id, routed.filled.length > 1

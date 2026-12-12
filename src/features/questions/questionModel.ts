@@ -152,7 +152,7 @@ function parseQuestion(raw: unknown): QuestionItem | null {
     ...(raw.multiSelect === true ? { multiSelect: true } : {}),
     ...(raw.allowEmpty === true ? { allowEmpty: true } : {}),
     ...(raw.answerFormat === 'lines' ? { answerFormat: 'lines' as const } : {}),
-    ...(defaults && defaults.length > 0 ? { defaultAnswers: defaults } : {}),
+    ...(raw.isSecret !== true && defaults && defaults.length > 0 ? { defaultAnswers: defaults } : {}),
     ...(raw.isSecret === true ? { isSecret: true } : {}),
   };
 }
@@ -305,6 +305,7 @@ export function setFreeText(question: QuestionItem, draft: QuestionDraft | undef
 
 /** One typed value as an answer: an option number or label picks that option, anything else is free text. */
 export function draftFromTypedAnswer(question: QuestionItem, typed: string): QuestionDraft {
+  if (question.isSecret) return { selected: [], freeText: typed };
   const text = typed.trim();
   const parts = question.multiSelect ? text.split(/\s*,\s*/u).filter(Boolean) : [text];
   const selected: string[] = [];
@@ -377,7 +378,7 @@ export function routeTypedMessage(
 
   const index = Math.min(Math.max(currentIndex, 0), prompt.questions.length - 1);
   const question = prompt.questions[index];
-  next[question.questionId] = draftFromTypedAnswer(question, text);
+  next[question.questionId] = draftFromTypedAnswer(question, question.isSecret ? message : text);
   filled.push(question.questionId);
   return { drafts: next, filled };
 }
@@ -430,6 +431,13 @@ export function applyResolved(state: QuestionsState, event: QuestionResolvedEven
     ...(event.status === 'answered' && event.answers ? { answers: event.answers } : {}),
     resolvedAtMs: nowMs,
   };
+  // Summaries and search rows carry the ended prompt. Drop the value, even when the gateway
+  // echoed it back, so an export or preview cannot expose what the masked field held.
+  if (ended.answers) {
+    for (const question of ended.questions) {
+      if (question.isSecret) ended.answers = withoutKey(ended.answers, question.questionId);
+    }
+  }
   return pruneResolved({
     ...state,
     prompts: { ...state.prompts, [event.id]: ended },

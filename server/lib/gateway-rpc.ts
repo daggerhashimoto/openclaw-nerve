@@ -29,6 +29,7 @@ export interface GatewayFileEntry {
 
 export interface GatewayFileWithContent extends GatewayFileEntry {
   content: string;
+  hash?: string;
 }
 
 // ── Persistent connection ────────────────────────────────────────────
@@ -85,9 +86,17 @@ export class GatewayRpcClosedError extends GatewayRpcTransportError {
 }
 
 export class GatewayRpcResponseError extends Error {
-  constructor(message: string) {
+  readonly fileConflict: boolean;
+  readonly retryable?: boolean;
+  readonly retryAfterMs?: number;
+
+  constructor(message: string, retry?: { retryable?: boolean; retryAfterMs?: number; details?: { type?: string } }) {
     super(message);
+    this.fileConflict = retry?.details?.type === 'agent_file_conflict';
     this.name = 'GatewayRpcResponseError';
+    if (typeof retry?.retryable === 'boolean') this.retryable = retry.retryable;
+    const delay = retry?.retryAfterMs;
+    if (typeof delay === 'number' && Number.isSafeInteger(delay) && delay >= 0) this.retryAfterMs = delay;
   }
 }
 
@@ -420,7 +429,7 @@ function ensureConnection(): void {
         clearTimeout(call.timer);
         if (msg.ok === false) {
           noteRefusal(call.method, String(msg.error?.message ?? ''));
-          call.reject(new GatewayRpcResponseError(msg.error?.message || 'RPC error'));
+          call.reject(new GatewayRpcResponseError(msg.error?.message || 'RPC error', msg.error));
         } else {
           call.resolve(msg.payload ?? msg.result ?? msg);
         }
@@ -589,29 +598,55 @@ export async function gatewayFilesList(agentId: string): Promise<GatewayFileEntr
   return result.files ?? [];
 }
 
+// Hermes accepts "main" as an alias but returns the configured id. Only
+// accept that alias when this connection identifies a single default agent.
+const pendingDefaultAgent = new WeakMap<WebSocket, Promise<string | null>>();
+
+async function matchesDefaultAgent(returned: unknown): Promise<boolean> {
+  const socket = ws;
+  if (!socket || typeof returned !== 'string' || !returned) return false;
+  let lookup = pendingDefaultAgent.get(socket);
+  if (!lookup) {
+    lookup = gatewayRpcCall('agents.list', {}).then(reply => {
+      const roster = reply as { defaultId?: string; mainKey?: string; agents?: { id?: string }[] } | null;
+      return roster?.mainKey === 'main' && Array.isArray(roster.agents) && roster.agents.length === 1
+        && roster.agents[0]?.id === roster.defaultId ? roster.defaultId ?? null : null;
+    }).finally(() => pendingDefaultAgent.delete(socket));
+    pendingDefaultAgent.set(socket, lookup);
+  }
+  return await lookup === returned && ws === socket;
+}
+
 /**
  * Read a top-level workspace file via gateway RPC.
- * Returns null if the file is not found or unsupported.
+ * Only an explicit missing response is safe to treat as a new file. Propagate
+ * refusals, transport errors and unsupported methods to the calling route.
  *
  * Gateway response shape: `{ agentId, workspace, file: { name, content, ... } }`
  */
 export async function gatewayFilesGet(agentId: string, name: string): Promise<GatewayFileWithContent | null> {
-  try {
-    const result = await gatewayRpcCall('agents.files.get', { agentId, name }) as {
-      file?: GatewayFileWithContent;
-    } & GatewayFileWithContent;
-    const file = result.file ?? result;
-    if (!file || file.missing) return null;
-    return file;
-  } catch (err) {
-    if (!(err instanceof GatewayMethodUnsupportedError)) console.debug('[gateway-rpc] filesGet error:', (err as Error).message);
-    return null;
+  const result = await gatewayRpcCall('agents.files.get', { agentId, name }) as
+    (GatewayFileWithContent & { agentId?: string; file?: GatewayFileWithContent }) | null;
+  const file = result && typeof result === 'object' && 'file' in result ? result.file : result;
+  const returned = result?.agentId;
+  if (!file || file.name !== name || (returned !== undefined && returned !== agentId
+    && !(agentId === 'main' && await matchesDefaultAgent(returned)))) {
+    throw new Error('Gateway returned an invalid file or the wrong workspace');
   }
+  if (file.missing === true && (file.content === undefined || file.content === '')) return null;
+  if ((file.missing !== undefined && file.missing !== false) || typeof file.content !== 'string') {
+    throw new Error('Gateway returned an incomplete file');
+  }
+  return file;
 }
 
 /**
  * Write a top-level workspace file via gateway RPC.
  */
-export async function gatewayFilesSet(agentId: string, name: string, content: string): Promise<void> {
-  await gatewayRpcCall('agents.files.set', { agentId, name, content });
+export async function gatewayFilesSet(agentId: string, name: string, content: string, expectedHash?: string): Promise<GatewayFileWithContent | undefined> {
+  const response = await gatewayRpcCall('agents.files.set', {
+    agentId, name, content, ...(expectedHash ? { expectedHash } : {}),
+  }) as { ok?: boolean; file?: GatewayFileWithContent } | null;
+  if (response?.ok === false) throw new Error('Gateway refused the file write');
+  return response?.file?.name === name ? response.file : undefined;
 }

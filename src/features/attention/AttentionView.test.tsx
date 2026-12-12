@@ -1288,7 +1288,7 @@ describe('AttentionView', () => {
     });
 
     it('a failed run can be retried from its plate', async () => {
-      const value = setSources({ tasks: [failedTask()] });
+      const value = setSources({ tasks: [failedTask({ version: 7 })] });
       const { onOpen } = renderView();
 
       const lead = screen.getByRole('region', { name: 'Start here' });
@@ -1298,7 +1298,7 @@ describe('AttentionView', () => {
       await pass();
 
       expect(value.refresh).toHaveBeenCalledTimes(1);
-      expect(calls()).toEqual([{ url: '/api/kanban/tasks/f1/execute', method: 'POST', body: {} }]);
+      expect(calls()).toEqual([{ url: '/api/kanban/tasks/f1/execute', method: 'POST', body: { version: 7 } }]);
       expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
       expect(onOpen).not.toHaveBeenCalled();
     });

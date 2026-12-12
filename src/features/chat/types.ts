@@ -107,7 +107,16 @@ export interface OutgoingUploadPayload {
  * `unconfirmed`: the message went out but its answer was lost (the connection dropped, or no
  * answer came in time), so the Gateway may have taken it.
  */
-export type SendResult = { ok: true } | { ok: false; error: string; unconfirmed?: true };
+export type SendResult = { ok: true } | { ok: false; error: string; unconfirmed?: true; sendKey?: string };
+export const UNKNOWN_DELIVERY = 'Delivery unknown · Check chat before resending';
+
+/** The prompt displayed beside the composer. A refused route keeps the original draft. */
+export interface ComposerQuestion {
+  id: string;
+  busy: boolean;
+  secret: boolean;
+  route: (text: string) => boolean;
+}
 
 export type ChatMsgRole = 'user' | 'assistant' | 'tool' | 'toolResult' | 'system' | 'event';
 
@@ -187,6 +196,8 @@ export interface ChatMsg {
   plainText?: boolean;
   /** Optimistic: message send failed */
   failed?: boolean;
+  /** Awaiting proof from history after the gateway response was lost. */
+  unconfirmed?: boolean;
   /** Temporary ID for optimistic updates; also the idempotency key chat.send carried */
   tempId?: string;
   /** On a prompt from history: the key the gateway recorded it under (see recordsPrompt) */

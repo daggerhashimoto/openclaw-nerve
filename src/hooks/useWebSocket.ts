@@ -14,6 +14,7 @@ interface PendingReq {
 }
 
 interface UseWebSocketReturn {
+  isPollDeferred: () => boolean;
   connectionState: ConnectionState;
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
@@ -120,6 +121,8 @@ export function useWebSocket(): UseWebSocketReturn {
   const doConnectRef = useRef<((url: string, token: string, isReconnect: boolean) => Promise<void>) | null>(null);
   const instanceIdRef = useRef(getOrCreateInstanceId());
   const connectionGenRef = useRef(0);
+  const pollAfterRef = useRef(0);
+  const isPollDeferred = useCallback(() => Date.now() < pollAfterRef.current, []);
 
   const rejectPending = useCallback((reason: Error) => {
     const pending = pendingRef.current;
@@ -203,6 +206,7 @@ export function useWebSocket(): UseWebSocketReturn {
   const doConnect = useCallback((url: string, token: string, isReconnect: boolean): Promise<void> => {
     return new Promise((resolve, reject) => {
       const gen = ++connectionGenRef.current;
+      pollAfterRef.current = 0;
       if (!isReconnect) {
         setConnectError('');
       }
@@ -332,11 +336,18 @@ export function useWebSocket(): UseWebSocketReturn {
             }
             if (response.ok) p.resolve(response.payload);
             else {
-              p.reject(new GatewayRequestError(
+              const refusal = new GatewayRequestError(
                 response.error?.message || 'request failed',
                 response.error?.code,
                 response.error?.details,
-              ));
+                response.error,
+              );
+              // Back off scheduled reads on this connection. A refused write
+              // still goes straight to its caller, never into a retry queue.
+              if (refusal.retryable !== false && refusal.retryAfterMs) {
+                pollAfterRef.current = Math.max(pollAfterRef.current, Date.now() + refusal.retryAfterMs);
+              }
+              p.reject(refusal);
             }
           }
           return;
@@ -494,5 +505,5 @@ export function useWebSocket(): UseWebSocketReturn {
     };
   }, [clearReconnectTimeout, retryNow]);
 
-  return { connectionState, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods };
+  return { connectionState, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
 }

@@ -1,4 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useCallback } from 'react';
+import { useBoardPoll } from './useBoardPoll';
+import { proposalReads, PENDING_PROPOSALS } from '../lib/boardReads';
 
 /* ── Proposal types (frontend-only, mirrors backend KanbanProposal) ── */
 
@@ -17,10 +19,6 @@ export interface KanbanProposal {
   resultTaskId?: string;
 }
 
-interface ProposalsResponse {
-  proposals: KanbanProposal[];
-}
-
 /** The server's reason a proposal answer failed, or null when it was already handled elsewhere (the phone, Attention). */
 async function answerFailure(res: Response): Promise<Error | null> {
   const body = await res.json().catch(() => ({}));
@@ -29,38 +27,14 @@ async function answerFailure(res: Response): Promise<Error | null> {
 }
 
 export function useProposals() {
-  const [proposals, setProposals] = useState<KanbanProposal[]>([]);
-  const [loading, setLoading] = useState(true);
-  const abortRef = useRef<AbortController | null>(null);
+  const { rows: proposals, setRows: setProposals, loading, error, refresh: fetchProposals, cancel } =
+    useBoardPoll(proposalReads, PENDING_PROPOSALS);
 
-  const fetchProposals = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    if (!silent) setLoading(true);
-    try {
-      const res = await fetch('/api/kanban/proposals?status=pending', { signal: controller.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: ProposalsResponse = await res.json();
-      setProposals(data.proposals);
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      // Silent errors on polls
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
-
-  /* Initial fetch + poll every 5s */
-  useEffect(() => {
-    fetchProposals();
-    const id = setInterval(() => fetchProposals({ silent: true }), 5_000);
-    return () => {
-      clearInterval(id);
-      abortRef.current?.abort();
-    };
-  }, [fetchProposals]);
+  const removeHandled = useCallback((id: string) => {
+    cancel();
+    proposalReads.invalidate();
+    setProposals(prev => prev.filter(p => p.id !== id));
+  }, [cancel, setProposals]);
 
   const pendingCount = proposals.length;
 
@@ -77,9 +51,9 @@ export function useProposals() {
       if (failure) throw failure;
     }
     // Remove from local state immediately; a proposal handled elsewhere goes too
-    setProposals((prev) => prev.filter((p) => p.id !== id));
+    removeHandled(id);
     return data;
-  }, []);
+  }, [removeHandled]);
 
   const rejectProposal = useCallback(async (id: string, reason?: string) => {
     const res = await fetch(`/api/kanban/proposals/${encodeURIComponent(id)}/reject`, {
@@ -92,13 +66,14 @@ export function useProposals() {
       if (failure) throw failure;
     }
     // Remove from local state immediately; a proposal handled elsewhere goes too
-    setProposals((prev) => prev.filter((p) => p.id !== id));
-  }, []);
+    removeHandled(id);
+  }, [removeHandled]);
 
   return {
     proposals,
     pendingCount,
     loading,
+    error,
     approveProposal,
     rejectProposal,
     refetch: fetchProposals,

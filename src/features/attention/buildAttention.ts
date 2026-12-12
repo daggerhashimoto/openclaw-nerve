@@ -220,7 +220,10 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
           kind: 'task-failed',
           section: 'blocked',
           updatedAt: endedAt,
-          detail: { runStatus: run.status, runEndedAt: run.endedAt, sessionKey: linkedKey, error: run.error },
+          detail: {
+            runStatus: run.status, runEndedAt: run.endedAt, sessionKey: linkedKey, error: run.error,
+            version: task.version, resultRunKey: run.resultUnavailable ? run.sessionKey : undefined,
+          },
         });
       }
       continue;

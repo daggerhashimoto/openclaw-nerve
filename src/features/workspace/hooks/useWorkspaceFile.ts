@@ -11,6 +11,8 @@ interface WorkspaceFileState {
   isLoading: boolean;
   error: string | null;
   exists: boolean;
+  missing?: boolean;
+  readFailed?: boolean;
   /** The workspace is on the gateway, and the gateway does not offer its files. */
   unavailable?: boolean;
   /** The server says a save of this file cannot happen: it lives on a gateway that takes no writes. */
@@ -62,6 +64,7 @@ export function useWorkspaceFile(agentId: string) {
   const recheckSeqRef = useRef(0);
 
   const load = useCallback(async (key: string) => {
+    const switchingFile = lastKeyRef.current !== key;
     lastKeyRef.current = key;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -72,19 +75,25 @@ export function useWorkspaceFile(agentId: string) {
     const requestConnection = gatewayRouteEpochNow();
     const params = new URLSearchParams({ agentId: requestAgentId });
 
-    setState(s => ({ ...s, isLoading: true, error: null }));
+    // A refresh can keep the current file. A new selection must never show its predecessor.
+    setState(s => ({ ...(switchingFile ? INITIAL_STATE : s), isLoading: true, missing: false, error: null }));
     try {
       const res = await fetchGatewayRoute(`/api/workspace/${key}?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(requestAgentId));
       if (controller.signal.aborted || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
         return;
       }
 
-      if (res.status === 404) {
-        setState({ content: null, isLoading: false, error: null, exists: false });
+      const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; code?: string; readOnly?: boolean } | null;
+      if (controller.signal.aborted || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return;
+      if (res.status === 404 && data?.ok === false && data.code === 'UNSUPPORTED_FILE') {
+        setState({ ...INITIAL_STATE, error: data.error || 'This gateway does not support this file.' });
+        return;
+      }
+      if (res.status === 404 && data?.ok === false && data.error === 'File not found') {
+        setState({ content: null, isLoading: false, error: null, exists: false, missing: true });
         return;
       }
 
-      const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; readOnly?: boolean } | null;
       // What an earlier connection's gateway said about this file ("not available", read-only) does not
       // hold on this one: read it again here instead. Any other answer is shown as before.
       if (requestConnection !== gatewayRouteEpochNow() && (isGatewayUnsupported(data) || data?.readOnly === true)) {
@@ -95,11 +104,7 @@ export function useWorkspaceFile(agentId: string) {
         setState({ content: null, isLoading: false, error: null, exists: false, unavailable: true });
         return;
       }
-      if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to load');
-
-      if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
-        return;
-      }
+      if (!res.ok || !data?.ok || typeof data.content !== 'string') throw new Error(data?.error || 'Failed to load');
 
       setState(s => ({
         content: data.content ?? '', isLoading: false, error: null, exists: true,
@@ -111,7 +116,7 @@ export function useWorkspaceFile(agentId: string) {
       if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
         return;
       }
-      setState(s => ({ ...s, isLoading: false, error: (err as Error).message }));
+      setState(s => ({ ...s, isLoading: false, readFailed: true, error: (err as Error).message }));
     }
   }, [agentId]);
 

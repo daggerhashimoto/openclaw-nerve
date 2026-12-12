@@ -379,8 +379,11 @@ vi.mock('@/components/TopBar', () => ({
   },
 }));
 
-vi.mock('@/features/attention', () => ({
-  BoardFleetReader: () => null,
+vi.mock('@/features/attention/BoardFleetReader', () => ({
+  BoardFleetReader: ({ active }: { active: boolean }) => active ? <div data-testid="background-counts" /> : null,
+}));
+
+vi.mock('@/features/attention/AttentionView', () => ({
   AttentionView: ({ active, onOpen }: {
     active: boolean;
     onOpen: (target: { type: string; [key: string]: unknown }) => void;
@@ -2012,6 +2015,20 @@ describe('App Desk landing', () => {
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'true');
+    expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('chat-room-names')).not.toBeInTheDocument();
+  });
+
+  it('opens a saved chat with background counts and hands them over when Desk opens', async () => {
+    seedChatLanding();
+    render(<App />);
+    expect(await screen.findByTestId('chat-room-names')).toBeInTheDocument();
+    expect(await screen.findByTestId('background-counts')).toBeInTheDocument();
+    expect(screen.queryByTestId('attention-view')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(await screen.findByTestId('attention-view')).toHaveAttribute('data-active', 'true');
+    expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
   });
 
   it('opens a session from the brief on the Chat tab, and back returns to the Desk', async () => {
@@ -2146,6 +2163,27 @@ describe('App entry links', () => {
     window.history.replaceState(null, '', '/');
   });
 
+  it('lands directly in Chat on a first visit to /chat without mounting Desk', async () => {
+    localStorage.clear();
+    window.history.replaceState(null, '', '/chat');
+    render(<StrictMode><App /></StrictMode>);
+
+    expect(await screen.findByTestId('chat-room-names')).toBeInTheDocument();
+    expect(screen.queryByTestId('attention-view')).not.toBeInTheDocument();
+    expect(localStorage.getItem('nerve:viewMode')).toBe('chat');
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('opens a Desk link without mounting the saved Chat', async () => {
+    window.history.replaceState(null, '', '/?view=desk');
+    render(<App />);
+
+    expect(await screen.findByTestId('attention-view')).toHaveAttribute('data-active', 'true');
+    expect(screen.queryByTestId('chat-room-names')).not.toBeInTheDocument();
+    expect(localStorage.getItem('nerve:viewMode')).toBe('attention');
+    expect(window.location.search).toBe('');
+  });
+
   it('cold-starts a task link into the board and selects the task when no view is named', async () => {
     window.history.replaceState(null, '', '/task/kb-123');
 
@@ -2186,6 +2224,7 @@ describe('App entry links', () => {
     render(<App />);
 
     expect(await screen.findByTestId('kanban-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-room-names')).not.toBeInTheDocument();
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
     expect(screen.getByTestId('topbar-show-kanban')).toHaveTextContent('false');
     expect(window.location.pathname).toBe('/');
@@ -2258,7 +2297,7 @@ describe('App entry links', () => {
   });
 
   it('keeps a session link pending until the gateway answers a session list', async () => {
-    window.history.replaceState(null, '', '/?session=agent%3Abravo%3Amain');
+    window.history.replaceState(null, '', '/?session=agent%3Abravo%3Amain&view=desk');
     const sessions = sessionContext.sessions;
     // A refresh the gateway did not answer: loading is over, the list is empty.
     sessionContext.sessions = [];
@@ -2268,6 +2307,7 @@ describe('App entry links', () => {
       const { rerender } = render(<App />);
 
       expect(window.location.search).toBe('');
+      expect(screen.queryByTestId('attention-view')).not.toBeInTheDocument();
       expect(sessionContext.setCurrentSession).not.toHaveBeenCalledWith('agent:bravo:main');
 
       // A later poll lands the list, and the link still applies.

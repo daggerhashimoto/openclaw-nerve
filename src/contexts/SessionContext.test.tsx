@@ -1611,6 +1611,65 @@ describe('SessionContext', () => {
     await waitFor(() => expect(screen.getByTestId('worker-row')).toHaveTextContent('failed@2000'));
   });
 
+  describe('polling a gateway that reports a complete session list', () => {
+    const root = 'agent:main:main';
+    const child = { key: 'agent:main:subagent:listed', spawnedBy: root };
+    const late = { key: 'agent:main:subagent:late', spawnedBy: root };
+    const complete = {
+      sessions: [{ key: root }, child], count: 2, totalCount: 2, hasMore: false, nextOffset: null,
+    };
+
+    function serve(page: object) {
+      const discovery = vi.fn();
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (!params?.spawnedBy) return page;
+        discovery(params.spawnedBy);
+        return { sessions: [child, late] };
+      });
+      render(<SessionProvider><SessionLabels /><SessionRefreshProbe /></SessionProvider>);
+      return discovery;
+    }
+
+    it('skips duplicate discovery on startup and polls but rechecks on refresh and before dropping a known child', async () => {
+      vi.useFakeTimers();
+      const discovery = serve(complete);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText(child.key)).toBeInTheDocument();
+      expect(discovery).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(rpcMock.mock.calls.filter(([name]) => name === 'sessions.list')).toHaveLength(2);
+      expect(discovery).not.toHaveBeenCalled();
+      await act(async () => screen.getByTestId('refresh-sessions').click());
+      expect(screen.getByText(late.key)).toBeInTheDocument();
+      expect(discovery).toHaveBeenCalledExactlyOnceWith(root);
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(discovery).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(late.key)).toBeInTheDocument();
+    });
+
+    it.each([
+      { hasMore: true },
+      { nextOffset: 2 },
+      { totalCount: 3 },
+      { count: 1 },
+      { hasMore: undefined },
+      { sessions: [{ key: root }, { key: 'agent:main:other' }] },
+      { sessions: [{ key: root }, { key: root, spawnedBy: root }] },
+    ])('keeps child discovery for ambiguous pages (%j)', async override => {
+      const discovery = serve({ ...complete, ...override });
+      expect(await screen.findByText(late.key)).toBeInTheDocument();
+      expect(discovery).toHaveBeenCalledWith(root);
+    });
+
+    it('checks for a saved chat missing from an otherwise complete list before selecting a fallback', async () => {
+      sessionStorage.setItem('nerve:openSession', late.key);
+      const discovery = serve(complete);
+      await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent(late.key));
+      expect(discovery).toHaveBeenCalledExactlyOnceWith(root);
+    });
+  });
+
   describe('the chat open in this tab, after a reload', () => {
     /** Every chat the provider has had open, in order, as its consumers saw it. */
     function OpenedSessions({ seen }: { seen: string[] }) {

@@ -1036,14 +1036,20 @@ export function detectNeededConfigChanges(opts: {
  * Attempt to restart the OpenClaw gateway so config changes take effect.
  * Tries `openclaw gateway restart` first, falls back to kill + start.
  */
-export function restartGateway(): { ok: boolean; message: string } {
+export function restartGateway(): { ok: boolean; message: string; stoppedOnly?: boolean } {
   try {
     execSync('openclaw gateway restart', { timeout: 15000, stdio: 'pipe' });
     return { ok: true, message: 'Gateway restarted' };
   } catch {
     try {
       execSync('pkill -f "openclaw gateway" || true', { timeout: 5000, stdio: 'pipe' });
-      return { ok: true, message: 'Gateway process killed (should auto-restart if supervised)' };
+      // `openclaw gateway restart` refuses a gateway no service manager owns (one started with
+      // `openclaw gateway run`), so this only stopped it. Only a supervisor brings it back.
+      return {
+        ok: true,
+        stoppedOnly: true,
+        message: 'Stopped the gateway process because `openclaw gateway restart` failed. A service manager restarts it; otherwise start it again (for example `openclaw gateway run` in the background), then run `npm run setup -- --check`.',
+      };
     } catch {
       return { ok: false, message: 'Could not restart gateway — restart it manually' };
     }

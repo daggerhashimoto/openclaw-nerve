@@ -2,7 +2,7 @@
 
 An opt-in sidecar that lets Nerve run on top of [Hermes Agent](https://github.com/NousResearch/hermes-agent) instead of an OpenClaw gateway. It speaks OpenClaw gateway protocol v4 to Nerve and drives a Hermes API server over HTTP.
 
-Nothing in Nerve's own install, build, start or UI changes. The sidecar runs only when you start it, and one sidecar fronts one Hermes profile for one Nerve.
+The sidecar runs only when you start it. One sidecar fronts one Hermes profile for one Nerve. See [installation, systemd and compatibility](../../docs/HERMES.md).
 
 ```
 browser ── Nerve (/ws proxy) ──ws── nerve-hermes-sidecar ──http── Hermes API server
@@ -57,12 +57,10 @@ Check it: `curl -s http://127.0.0.1:8642/health` answers without a key.
 
 ### 2. Start the sidecar
 
-From the root of the Nerve checkout:
+From the Nerve checkout root, use Node.js 22+ and `npm ci --include=dev`. Give the sidecar **only in its own environment** `HERMES_API_KEY` (Hermes' `API_SERVER_KEY`) and `HERMES_SIDECAR_TOKEN` (a separate random token). [Enter the secrets privately](../../docs/HERMES.md#install-from-a-checkout) or install the [systemd user service](../../docs/HERMES.md#systemd-user-service).
 
 ```bash
-export HERMES_API_KEY='<the Hermes API_SERVER_KEY>'
-export HERMES_SIDECAR_TOKEN="$(openssl rand -hex 32)"
-npm run hermes-sidecar
+./bin/nerve-hermes-sidecar    # or: npm run hermes-sidecar
 # [hermes-sidecar] info listening on ws://127.0.0.1:18791
 ```
 
@@ -70,24 +68,15 @@ Set `HERMES_URL` if Hermes is not on `http://127.0.0.1:8642`. The startup log sa
 
 ### 3. Point Nerve at the sidecar
 
-In Nerve's `.env`, then restart Nerve:
+In another shell **without the Hermes key**, run `npm run setup` and select **Hermes Agent via the sidecar (preview)**. The wizard checks connectivity and the sidecar token without configuring OpenClaw or installing its skills. To configure Nerve manually instead, set these in its `.env`:
 
 ```bash
 GATEWAY_URL=http://127.0.0.1:18791
 GATEWAY_TOKEN=<the same value as HERMES_SIDECAR_TOKEN>
+NERVE_WORKSPACE_REMOTE=true
 ```
 
-Nerve treats the sidecar as its gateway: nothing else in Nerve is configured for Hermes. Nerve names the agent from the sidecar (`Hermes` by default, `HERMES_SIDECAR_AGENT_NAME`), so its own `AGENT_NAME` does not matter here.
-
-**Nerve's setup wizard** (`npm run setup`) checks that the gateway answers and takes the token (it prints "Gateway reachable and token validated"). It is written for OpenClaw, so some of what it prints does not apply to the sidecar. Skip these:
-
-- adding origins to `gateway.controlUi.allowedOrigins` in `~/.openclaw/openclaw.json`, and `openclaw gateway restart`. Nerve on the same host works from any origin with no setting; for Nerve on another host see [Nerve on another host](#nerve-on-another-host);
-- `openclaw devices list` and `openclaw devices approve`. The sidecar has no pairing; use the device allow-list instead;
-- "Remote gateway detected: run `npm run skills:install` on the gateway host", and the bundled skills it installs into `~/.openclaw/skills`. Hermes does not read OpenClaw skills; it keeps its own;
-- "the gateway at 127.0.0.1 is forwarded from elsewhere (an SSH tunnel or a container)": the sidecar is simply not OpenClaw;
-- finding the token in `~/.openclaw/openclaw.json` or with `openclaw gateway status`. The token is your `HERMES_SIDECAR_TOKEN`.
-
-The wizard keeps `GATEWAY_TOKEN` in Nerve's `.env` (and a `.env.backup`), both mode 0600.
+With either approach, set `NERVE_WORKSPACE_REMOTE=true` in Nerve's `.env` to route workspace requests through the sidecar rather than a local OpenClaw workspace. Protect the file and its backups (mode 0600). Run `npm run prod` or restart Nerve. The agent's name comes from the sidecar (`Hermes` by default, `HERMES_SIDECAR_AGENT_NAME`).
 
 ## Optional features
 
@@ -173,7 +162,7 @@ Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking ab
 | Usage panel and the Desk's activity | `sessions.usage`, `sessions.usage.logs`, `usage.status` | token and cost columns of `GET /api/sessions`, message pages | [usage](docs/usage.md) |
 | Turns from Hermes' CLI, apps and crons in an open tab | `sessions.messages.subscribe`, `sessions.messages.unsubscribe`; event `session.message` | polling the session's newest rows and the session list | [session events](docs/session-events.md) |
 | Config panel, Memory panel and file browser: `SOUL.md`, `MEMORY.md`, `USER.md` (sidecar on Hermes' machine) | `agents.files.list`, `agents.files.get`, `agents.files.set` | Hermes' files under its home, memory changed under Hermes' own lock | [workspace files and memory](docs/workspace.md) |
-| Nerve's server: Kanban results, session info | `POST /tools/invoke` with `sessions_history`, `subagents`, `sessions_list`, `session_status` | the same methods, inside the sidecar | [tools](docs/tools.md) |
+| Nerve's server: Kanban results, session info | `POST /tools/invoke` with `sessions_history`, `subagents`, `sessions_list`, `session_status` and `memory_store` | the same methods, inside the sidecar; adding to memory needs local access to Hermes’ home | [tools](docs/tools.md) |
 | Health and compatibility | `GET /health` (with `checks`) | Hermes' `/health`, and route probes when the version is in doubt | [conformance](docs/conformance.md) |
 | Access control | token, device signatures and allow-list, peers, origins, rate limits, lockout | | [security](docs/security.md) |
 
@@ -345,7 +334,7 @@ scripts/extract-protocol-subset.mjs  extract-group-schemas.mjs
 
 ## Extending it
 
-A method group is advertised only when its module exports handlers (and it is enabled). [docs/extending.md](docs/extending.md) is the contributor guide: the seams a group builds on (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each group's own schema file), and which files each group owns. Each group writes up what it adds, its settings and its limits in its own file:
+A method group is advertised only when its module exports handlers (and it is enabled). [docs/extending.md](docs/extending.md) is the contributor guide: the seams a group builds on (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each group's own schema file), and how to test a new method. Feature guides:
 
 - [Sessions lifecycle](docs/sessions.md): new chats, rename, delete, reset, models and effort, subagents and Kanban runs
 - [Roster, models and status](docs/models-and-status.md): the model catalog, status, the agent's name, Desk summaries

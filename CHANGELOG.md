@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Run `./bin/nerve-hermes-sidecar` from a checkout or use the example systemd user service. Standalone `npm run setup` now offers a Hermes sidecar connection without configuring OpenClaw. See the [installation and compatibility guide](docs/HERMES.md).
+
 ## [1.7.0] - 2026-12-09
 
 ### Highlights

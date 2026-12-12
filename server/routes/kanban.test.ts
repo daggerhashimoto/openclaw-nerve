@@ -918,11 +918,12 @@ describe('PUT /api/kanban/config', () => {
 
 describe('POST /api/kanban/tasks/:id/execute', () => {
   it.each([
-    ['hermes', undefined], ['custom', 'operator'], ['main', undefined],
-  ])('uses and stores the advertised %s parent for unassigned or operator work', async (agent, assignee) => {
-    const parentSessionKey = `agent:${agent}:main`;
+    ['hermes', undefined, 'main'], ['custom', 'operator', 'desk'], ['main', undefined, undefined],
+    ['reviewer', undefined, 'work-inbox'],
+  ])('uses and stores the advertised %s parent for unassigned or operator work', async (agent, assignee, mainKey) => {
+    const parentSessionKey = `agent:${agent}:${mainKey ?? 'main'}`;
     const app = await buildApp({ gatewayRpcMock: async method => method === 'agents.list'
-      ? { defaultId: agent, agents: [{ id: agent }] }
+      ? { defaultId: agent, mainKey, agents: [{ id: agent }] }
       : { sessions: [{ key: 'agent:main:main' }, { key: parentSessionKey }] } });
     const task = await createTask(app, { assignee, status: 'todo' });
     const response = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({ version: task.version }));
@@ -943,8 +944,12 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
     expect(await (await execute(task.creationId!)).json()).toMatchObject({ run: { parentSessionKey: 'agent:main:main' } });
   });
 
-  it('requires a selection when the gateway advertises multiple agents without a default', async () => {
-    const app = await buildApp({ gatewayRpcMock: async () => ({ agents: [{ id: 'a' }, { id: 'b' }] }) });
+  it.each([
+    { agents: [{ id: 'a' }, { id: 'b' }] },
+    { defaultId: 'main', mainKey: 'subagent:child' },
+    { defaultId: 'main', mainKey: '' },
+  ])('requires a selection when the gateway advertises no usable root: %j', async roster => {
+    const app = await buildApp({ gatewayRpcMock: async () => roster });
     const task = await createTask(app, { status: 'todo' });
     const response = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
     expect(response.status).toBe(409);
@@ -2943,6 +2948,23 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
       const completed = await storedTask(stranded.id);
       expect(completed.result).toBe('Its own result');
       expect(completed.run?.childSessionKey).toBe(CHILD);
+    });
+
+    it('reconnects to the labeled child of a custom default root and reports to that root', async () => {
+      const parentSessionKey = 'agent:reviewer:work-inbox';
+      const gatewayRpcMock = vi.fn(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [{ key: CHILD, label: 'kb-custom', status: 'done' }] };
+        if (method === 'sessions.get') return { messages: cliFinalReply('Recovered') };
+        return {};
+      });
+      const app = await buildApp({ gatewayRpcMock });
+      const task = await createTask(app, { status: 'todo' });
+      const { getKanbanStore } = await import('../lib/kanban-store.js');
+      await getKanbanStore().executeTask(task.id, { sessionKey: 'kanban-root:kb-custom', parentSessionKey });
+      const { resumeKanbanRuns } = await import('./kanban.js');
+      await resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(gatewayRpcMock).toHaveBeenCalledWith('sessions.send', expect.objectContaining({ key: parentSessionKey })));
+      expect(await storedTask(task.id)).toMatchObject({ result: 'Recovered', run: { childSessionKey: CHILD } });
     });
 
     it('looks on later pages of the list for the run\'s own child', async () => {

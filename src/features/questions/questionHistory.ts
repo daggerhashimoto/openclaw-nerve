@@ -93,7 +93,7 @@ function clarify(prompt: QuestionPrompt, text: string): QuestionPrompt[] {
 
 /** Local to one history turn. A page that brings in the other half rebuilds that turn. */
 export class QuestionHistory {
-  private readonly calls = new Map<string, { tool: 'ask_user' | 'clarify'; prompt: QuestionPrompt } | null>();
+  private readonly calls = new Map<string, { tool: 'ask_user' | 'clarify'; prompt: QuestionPrompt | null; row?: ChatMsg } | null>();
   private readonly sessionKey?: string;
 
   constructor(sessionKey?: string) {
@@ -113,7 +113,7 @@ export class QuestionHistory {
     // as private. Never carry raw arguments (including defaults) into it.
     const row = { type: block.type, name: block.name, id };
     if (!args || !Array.isArray(raw) || !raw.every(record)) {
-      if (id) this.calls.set(id, null);
+      if (id) this.calls.set(id, { tool, prompt: null });
       return { ...row, input: {} };
     }
     const questions = raw.map((q) => {
@@ -135,12 +135,18 @@ export class QuestionHistory {
         id: `history:${tool}:${id}`, questions, runId: source.__openclaw?.runId,
         sessionKey: this.sessionKey, createdAtMs: at,
       });
-      this.calls.set(id, prompt ? { tool, prompt } : null);
+      this.calls.set(id, { tool, prompt });
     }
     return {
       ...row,
       input: { questions: questions.map(({ questionId, question }) => ({ questionId, question })) },
     };
+  }
+
+  /** Keep the call row until its result arrives, possibly in a later entry of this turn. */
+  attachCallRow(id: string, row: ChatMsg): void {
+    const call = this.calls.get(id);
+    if (call) call.row = row;
   }
 
   /** undefined: not a question result. Never put raw question results in searchable tool rows. */
@@ -150,11 +156,16 @@ export class QuestionHistory {
     if (!id || !this.calls.has(id)) return questionTool(name) ? [] : undefined;
     const call = this.calls.get(id);
     this.calls.set(id, null);
-    if (!call || isToolErrorBlock(block) || source.__openclaw?.truncated) return [];
+    if (!call) return [];
     const { tool } = call;
-    const runId = source.__openclaw?.runId ?? call.prompt.runId;
-    if (call.prompt.runId && runId !== call.prompt.runId) return [];
+    const runId = source.__openclaw?.runId ?? call.prompt?.runId;
+    if (call.prompt?.runId && runId !== call.prompt.runId) return [];
     if (name && name !== 'tool' && name !== tool) return [];
+    if (isToolErrorBlock(block)) {
+      if (call.row) call.row.toolError = true;
+      return [];
+    }
+    if (!call.prompt || source.__openclaw?.truncated) return [];
     const prompt = { ...call.prompt, runId, resolvedAtMs: at, expiresAtMs: at };
     if (secret(block) || secret(source)) {
       for (const q of prompt.questions) q.isSecret = true;

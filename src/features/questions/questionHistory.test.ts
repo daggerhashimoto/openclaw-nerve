@@ -3,8 +3,9 @@ import type { ChatMessage, ContentBlock } from '@/types';
 import type { ChatMsg } from '@/features/chat/types';
 import { processChatMessages } from '@/features/chat/operations/loadHistory';
 import { absorbTail, historyRows, prependPage, screenRows, startHistory } from '@/features/chat/operations/historyPaging';
-import { parseQuestionRecord } from './questionModel';
-import { withQuestionSummaries } from './questionSummaryRows';
+import { holdsQuery } from '@/features/chat/useMessageSearch';
+import { applyRequested, applyResolved, EMPTY_QUESTIONS_STATE, parseQuestionRecord, resolvedForSession } from './questionModel';
+import { questionTranscript, withQuestionSummaries } from './questionSummaryRows';
 
 const sessionKey = 'agent:main:main';
 const question = { id: 'colour', header: 'Colour', question: 'Which colour?', options: [
@@ -61,6 +62,18 @@ describe('question summaries from chat.history', () => {
     expect(summaries(withQuestionSummaries(noRun, [{ ...again, createdAtMs: 4500 }]))).toHaveLength(2);
   });
 
+  it('requires overlap at both ends even when the same run repeats a question', () => {
+    const later = reload([{ ...call, timestamp: 3000 }, { ...result, timestamp: 4000 }]);
+    const earlier = { ...live, resolvedAtMs: 2000, answers: { colour: ['Blue'] } };
+    const rows = withQuestionSummaries(later, [earlier]);
+    expect(summaries(rows).map((row) => row.rawText)).toEqual([
+      'Answered a question\nWhich colour? Blue', 'Answered a question\nWhich colour? Green',
+    ]);
+    expect(withQuestionSummaries(later, [{ ...earlier, resolvedAtMs: 3000 }])).toEqual(later);
+    expect(withQuestionSummaries(later, [{ ...live, createdAtMs: 4000 }])).toEqual(later);
+    expect(summaries(withQuestionSummaries(later, [{ ...live, createdAtMs: 4001 }]))).toHaveLength(2);
+  });
+
   it('rehydrates when an older page supplies the call, and reconciles a refreshed or removed result by entry id', () => {
     const tail = startHistory(page([result, reply]), { sessionKey });
     expect(summaries(historyRows(tail))).toEqual([]);
@@ -92,6 +105,32 @@ describe('question summaries from chat.history', () => {
     ] }]);
     expect(rows[0].toolGroup?.[1].result).toEqual('read me');
     expect(summaries(rows)[0]).toMatchObject({ timestamp: new Date(3000), msgId: 'h-u-0', rawText: expect.stringContaining('Purple') });
+  });
+
+  it('keeps a failed nested question marked without exposing its result', () => {
+    const nested: ContentBlock[] = [
+      { type: 'toolCall', name: 'ask_user', id: 'call', arguments: { questions: [question] } },
+      { type: 'toolResult', toolCallId: 'call', isError: true, content: 'private-error' },
+    ];
+    const rows = reload([{ ...call, role: 'custom', customType: 'openclaw.nested-tool.v1', content: nested }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].toolError).toBe(true);
+    expect(rows[0].toolResult).toBeUndefined();
+    expect(JSON.stringify(rows)).not.toContain('private-error');
+  });
+
+  it('marks only the failed question across entries, including grouped CLI tools', () => {
+    const rows = reload([call, { ...result, isError: true, content: 'private-error' }]);
+    expect(rows[0].toolError).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain('private-error');
+    const grouped = reload([{ ...call, content: [
+      { type: 'tool_use', name: 'clarify', id: 'call', input: { questions: [question] } },
+      { type: 'tool_use', name: 'read', id: 'other', input: { path: 'README.md' } },
+    ] }, { role: 'user', timestamp: 3000, content: [
+      { type: 'tool_result', tool_use_id: 'call', is_error: true, content: 'private-error' },
+    ] }]);
+    expect(grouped[0].toolGroup?.map((entry) => entry.error)).toEqual([true, undefined]);
+    expect(JSON.stringify(grouped)).not.toContain('private-error');
   });
 
   it('does not infer an outcome from missing, failed, ambiguous, unrelated or incomplete data', () => {
@@ -143,6 +182,41 @@ describe('question summaries from chat.history', () => {
     expect(summaries(merged)).toHaveLength(1);
     expect(summaries(merged)[0].rawText).toContain('Hidden');
     expect(JSON.stringify(merged)).not.toContain('private-');
+  });
+
+  it('keeps live-only secrets hidden on cached and rebuilt rows after 50 newer resolutions', () => {
+    const answers = { colour: ['private-answer'] };
+    const raw = [withDefaults, { ...result, content: answered(answers) }];
+    const cached = reload(raw);
+    let state = applyRequested(EMPTY_QUESTIONS_STATE, {
+      ...live, status: 'pending', questions: live.questions.map((q) => ({ ...q, isSecret: true })),
+    });
+    state = applyResolved(state, { id: live.id, status: 'answered', answers }, 3000);
+    const project = (rows: ChatMsg[], above: ChatMsg[] = []) =>
+      questionTranscript(rows, above, resolvedForSession(state, sessionKey), state.historyRedactions);
+    expect(summaries(project(cached).chatMessages)[0].rawText).toContain('Hidden');
+    expect(JSON.stringify(project([], cached).searchRowsAbove)).not.toContain('private-');
+    for (let i = 0; i < 50; i++) {
+      const id = 'new-' + i;
+      state = applyRequested(state, { ...live, id, status: 'pending', sessionKey: 'agent:other:main' });
+      state = applyResolved(state, { id, status: 'expired' }, 4000 + i);
+    }
+    expect(state.prompts[live.id]).toBeUndefined();
+    expect(resolvedForSession(state, sessionKey)).toEqual([]);
+    expect(JSON.stringify(state)).not.toContain('private-');
+    const offscreen = project([], reload(raw));
+    expect(offscreen.chatMessages).toEqual([]);
+    expect(offscreen.searchRowsAbove).toHaveLength(cached.length);
+    for (const rows of [project(cached).chatMessages, project(reload(raw)).chatMessages, offscreen.searchRowsAbove]) {
+      expect(summaries(rows)).toHaveLength(1);
+      expect(summaries(rows)[0]).toMatchObject({ msgId: 'h-r-0', rawText: 'Answered a question\nWhich colour? Hidden' });
+      expect(rows.some((row) => holdsQuery(row, 'private-answer'))).toBe(false);
+      expect(JSON.stringify(rows)).not.toContain('private-');
+    }
+    const later = reload([{ ...call, timestamp: 5000 }, { ...result, timestamp: 6000 }]);
+    expect(project(later).chatMessages).toEqual(later);
+    const other = processChatMessages([call, result], { sessionKey: 'agent:other:main' });
+    expect(project(other).chatMessages).toEqual(other);
   });
 
   it('restores only the Hermes questions actually asked, including a multi-select, a skip and the first timeout', () => {

@@ -61,8 +61,24 @@ export interface QuestionDraft {
 
 export type PromptDrafts = Record<string, QuestionDraft>;
 
+export type QuestionWindow = Pick<QuestionPrompt, 'sessionKey' | 'runId' | 'createdAtMs' | 'resolvedAtMs' | 'expiresAtMs'>;
+
+/** A tab-local privacy decision, without wording, options, defaults or answers. */
+export interface QuestionRedaction extends QuestionWindow {
+  secretIds: string[];
+}
+
+export function questionRedactions(prompt: QuestionPrompt): QuestionRedaction[] {
+  const secretIds = prompt.questions.filter((q) => q.isSecret).map((q) => q.questionId);
+  if (!secretIds.length) return [];
+  const { sessionKey, runId, createdAtMs, resolvedAtMs, expiresAtMs } = prompt;
+  return [{ sessionKey, runId, createdAtMs, resolvedAtMs, expiresAtMs, secretIds }];
+}
+
 export interface QuestionsState {
   prompts: Record<string, QuestionPrompt>;
+  /** Private fields from evicted prompts still apply when older history is loaded again. */
+  historyRedactions?: QuestionRedaction[];
   drafts: Record<string, PromptDrafts>;
   /** The question each prompt's stepper shows. */
   steps: Record<string, number>;
@@ -380,8 +396,14 @@ function pruneResolved(state: QuestionsState): QuestionsState {
   const ended = Object.values(state.prompts).filter((p) => p.status !== 'pending');
   if (ended.length <= MAX_RESOLVED_KEPT) return state;
   ended.sort((a, b) => (a.resolvedAtMs ?? 0) - (b.resolvedAtMs ?? 0));
-  const drop = new Set(ended.slice(0, ended.length - MAX_RESOLVED_KEPT).map((p) => p.id));
-  return { ...state, prompts: Object.fromEntries(Object.entries(state.prompts).filter(([id]) => !drop.has(id))) };
+  const evicted = ended.slice(0, ended.length - MAX_RESOLVED_KEPT);
+  const drop = new Set(evicted.map((p) => p.id));
+  const redactions = evicted.flatMap(questionRedactions);
+  return {
+    ...state,
+    prompts: Object.fromEntries(Object.entries(state.prompts).filter(([id]) => !drop.has(id))),
+    ...(redactions.length ? { historyRedactions: [...(state.historyRedactions ?? []), ...redactions] } : {}),
+  };
 }
 
 /** A prompt arrived (question.requested, or recovered from question.list). Drafts are kept. */
@@ -445,6 +467,7 @@ export function applyPendingList(
 export function dropPrompt(state: QuestionsState, id: string): QuestionsState {
   if (!state.prompts[id]) return state;
   return {
+    ...state,
     prompts: withoutKey(state.prompts, id),
     drafts: withoutKey(state.drafts, id),
     steps: withoutKey(state.steps, id),

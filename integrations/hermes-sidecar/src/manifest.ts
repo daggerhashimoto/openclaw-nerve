@@ -20,6 +20,7 @@
 
 export type ManifestStatus = 'implemented' | 'unsupported';
 export type ManifestOwner =
+  | 'HS-13'
   | 'HS-00' | 'HS-01' | 'HS-02' | 'HS-03' | 'HS-04' | 'HS-05' | 'HS-06' | 'HS-07' | 'HS-08' | 'HS-10'
   | 'v1-out';
 
@@ -101,12 +102,14 @@ export const METHODS: readonly MethodEntry[] = [
   m('sessions.messages.subscribe', 'operator.read', 'implemented', 'HS-07'),
   m('sessions.messages.unsubscribe', 'operator.read', 'implemented', 'HS-07'),
 
+  // HS-13: workspace files (Hermes' SOUL.md and memory, read from its home on this machine)
+  m('agents.files.list', 'operator.read', 'implemented', 'HS-13'),
+  m('agents.files.get', 'operator.read', 'implemented', 'HS-13'),
+  m('agents.files.set', 'operator.admin', 'implemented', 'HS-13'),
+
   // Left out of v1
   m('agents.create', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are created with its CLI; one sidecar fronts one profile'),
   m('agents.delete', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are removed with its CLI'),
-  m('agents.files.list', 'operator.read', 'unsupported', 'v1-out', 'Hermes has no file API; remote workspace editing is left out'),
-  m('agents.files.get', 'operator.read', 'unsupported', 'v1-out', 'Hermes has no file API; remote workspace editing is left out'),
-  m('agents.files.set', 'operator.admin', 'unsupported', 'v1-out', 'Hermes has no file API; remote workspace editing is left out'),
   m('artifacts.download', 'operator.read', 'unsupported', 'v1-out', 'Hermes inlines media in run output; no artifact store'),
   m('better-prompt.session.v1', 'operator.write', 'unsupported', 'v1-out', 'Better is an OpenClaw plugin; Nerve hides it when unadvertised'),
   m('talk.catalog', 'operator.read', 'unsupported', 'v1-out', 'voice: Hermes reports audio_api:false'),

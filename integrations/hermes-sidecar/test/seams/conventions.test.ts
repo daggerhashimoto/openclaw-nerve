@@ -46,6 +46,12 @@ describe('each card\'s schema file', () => {
     }
   });
 
+  it('holds the workspace card\'s file, with the scopes of its methods', () => {
+    expect(cards).toContain('hs-13');
+    const file = JSON.parse(readFileSync(path.join(dir, 'hs-13.schema.json'), 'utf8')) as { methods: Record<string, { scope: string }> };
+    for (const method of METHODS.filter((m) => m.owner === 'HS-13')) expect(file.methods[method.name]?.scope, method.name).toBe(method.scope);
+  });
+
   it('validates a payload by definition name, with readable errors', () => {
     expect(validatePayload('hs-05', 'QuestionListParams', {})).toEqual([]);
     expect(validatePayload('hs-01', 'SessionsDeleteParams', { key: 'agent:hermes:direct:x', surprise: 1 })).toEqual([expect.stringMatching(/additional properties \(surprise\)/)]);

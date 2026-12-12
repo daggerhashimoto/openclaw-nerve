@@ -339,7 +339,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
             <p>No memories yet</p>
             <button
               onClick={() => setAddDialogOpen(true)}
-              className="mt-2 text-foreground underline decoration-pane-edge underline-offset-4 hover:decoration-operator bg-transparent border-0 cursor-pointer rounded-[2px]"
+              className="mt-2 min-h-[var(--row-unit)] text-foreground underline decoration-pane-edge underline-offset-4 hover:decoration-operator bg-transparent border-0 cursor-pointer rounded-[2px]"
             >
               Add your first memory
             </button>

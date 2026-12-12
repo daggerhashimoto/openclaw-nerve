@@ -106,8 +106,7 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
         ? 'opacity-70'
         : '';
 
-  const ghostAction =
-    'grid size-6 shrink-0 place-items-center rounded-[3px] text-muted-foreground transition-colors duration-[120ms] hover:bg-raised';
+  const ghostAction = `grid ${compact ? 'size-[44px]' : 'size-6'} shrink-0 place-items-center rounded-[3px] text-muted-foreground transition-colors duration-[120ms] hover:bg-raised`;
 
   return (
     <div
@@ -118,7 +117,11 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
       role={isClickable ? 'button' : undefined}
       tabIndex={isClickable ? 0 : undefined}
       aria-expanded={memory.type === 'section' ? isExpanded : undefined}
-      onKeyDown={isClickable ? (e) => e.key === 'Enter' && handleClick() : undefined}
+      onKeyDown={isClickable ? (e) => {
+        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        handleClick();
+      } : undefined}
     >
       {memory.type === 'section' ? (
         <>

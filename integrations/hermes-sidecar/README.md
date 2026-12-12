@@ -181,7 +181,7 @@ Every setting is an environment variable of the sidecar's process. Startup error
 | `HERMES_SIDECAR_TOKEN` | (required) | What Nerve sends as `GATEWAY_TOKEN`. At least 16 characters, and different from the Hermes key. |
 | `HERMES_SIDECAR_HOST` | `127.0.0.1` | Bind address. A non-loopback address needs `HERMES_SIDECAR_ALLOW_NON_LOOPBACK=1`. |
 | `HERMES_SIDECAR_PORT` | `18791` | Port for the WebSocket, `/health` and `/tools/invoke`. |
-| `HERMES_SIDECAR_STATE_DIR` | `~/.nerve/hermes-sidecar` | Where `state.json` lives. The directory is set to `0700` and the file to `0600` at every start, also when they existed with wider modes; when that fails, the sidecar does not start. |
+| `HERMES_SIDECAR_STATE_DIR` | `~/.nerve/hermes-sidecar` | Directory containing `state.json`. Use an absolute path or `~/`; [keep existing state when upgrading](../../docs/HERMES.md#keep-existing-state-when-upgrading) from a relative path. The directory is set to `0700` and the file to `0600` at every start, also when they existed with wider modes; when that fails, the sidecar does not start. |
 | `HERMES_SIDECAR_AGENT_ID` | `hermes` | The agent id Nerve sees. Sessions are `agent:<id>:…`. |
 | `HERMES_SIDECAR_AGENT_NAME` | `Hermes` | The agent's name in Nerve (at most 64 printable characters). |
 | `HERMES_SIDECAR_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs go to stderr, with credentials scrubbed. |

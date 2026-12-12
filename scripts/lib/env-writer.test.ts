@@ -1,17 +1,26 @@
 /* @vitest-environment node */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, {
+  chmodSync, existsSync, fstatSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync,
+  rmSync, statSync, writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parse as parseDotenv } from 'dotenv';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  backupExistingEnv,
   MANAGED_ENV_KEYS,
   generateEnvContent,
   loadExistingEnv,
   writeEnvFile,
   type EnvConfig,
 } from './env-writer.js';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, openSync: vi.fn(fs.openSync), writeFileSync: vi.fn(fs.writeFileSync), renameSync: vi.fn(fs.renameSync) };
+});
 
 const PRESERVED_HEADER = '# Preserved from your previous .env (not managed by setup)';
 
@@ -394,10 +403,63 @@ describe('writeEnvFile with an existing .env', () => {
     expect(readFileSync(envPath, 'utf-8')).toContain('FOO=2\n');
   });
 
-  it('leaves no .env.tmp behind', () => {
-    rewrite('FOO=1\n');
+  it('never reuses a permissive leftover .env.tmp', () => {
+    const stale = `${envPath}.tmp`;
+    writeFileSync(stale, 'old');
+    chmodSync(stale, 0o644);
+    writeEnvFile(envPath, BASE_CONFIG);
 
-    expect(existsSync(`${envPath}.tmp`)).toBe(false);
+    expect(readFileSync(stale, 'utf8')).toBe('old');
+    expect(loadExistingEnv(envPath).GATEWAY_TOKEN).toBe(BASE_CONFIG.GATEWAY_TOKEN);
+    expect(readdirSync(dir).sort()).toEqual(['.env', '.env.tmp']);
+  });
+
+  it.skipIf(process.platform === 'win32')('creates .env and backups privately before writing any data', () => {
+    writeFileSync(envPath, 'GATEWAY_TOKEN=previous\n');
+    chmodSync(envPath, 0o644);
+    const modes: number[] = [];
+    const inspect = (file: Parameters<typeof writeFileSync>[0]) => {
+      if (typeof file === 'number') modes.push(fstatSync(file).mode & 0o777);
+      throw new Error('write failed');
+    };
+    for (const write of [() => writeEnvFile(envPath, BASE_CONFIG), () => backupExistingEnv(envPath)]) {
+      vi.mocked(writeFileSync).mockImplementationOnce(inspect);
+      expect(write).toThrow('write failed');
+      expect(readdirSync(dir)).toEqual(['.env']);
+      expect(readFileSync(envPath, 'utf8')).toBe('GATEWAY_TOKEN=previous\n');
+    }
+    expect(modes).toEqual([0o600, 0o600]);
+  });
+
+  it.skipIf(process.platform === 'win32')('publishes private files and keeps both backup copies intact', () => {
+    writeFileSync(envPath, 'GATEWAY_TOKEN=previous\n');
+    chmodSync(envPath, 0o644);
+    const first = backupExistingEnv(envPath);
+    writeEnvFile(envPath, BASE_CONFIG);
+    const dated = backupExistingEnv(envPath);
+    expect(readFileSync(first, 'utf8')).toBe('GATEWAY_TOKEN=previous\n');
+    expect(readFileSync(dated)).toEqual(readFileSync(envPath));
+    for (const file of [envPath, first, dated]) expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dir)).toHaveLength(3);
+  });
+
+  it('does not overwrite or unlink a file that wins a temp name collision', () => {
+    vi.mocked(openSync).mockImplementationOnce((name, flags, mode) => {
+      writeFileSync(name, 'another writer');
+      return fs.openSync(name, flags, mode);
+    });
+    expect(() => writeEnvFile(envPath, BASE_CONFIG)).toThrow(/EEXIST/);
+    const files = readdirSync(dir);
+    expect(files).toHaveLength(1);
+    expect(readFileSync(path.join(dir, files[0]), 'utf8')).toBe('another writer');
+  });
+
+  it('removes only its own temp file if publishing fails', () => {
+    writeFileSync(envPath, 'GATEWAY_TOKEN=previous\n');
+    vi.mocked(renameSync).mockImplementationOnce(() => { throw new Error('rename failed'); });
+    expect(() => writeEnvFile(envPath, BASE_CONFIG)).toThrow('rename failed');
+    expect(readFileSync(envPath, 'utf8')).toBe('GATEWAY_TOKEN=previous\n');
+    expect(readdirSync(dir)).toEqual(['.env']);
   });
 });
 

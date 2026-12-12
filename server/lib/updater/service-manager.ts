@@ -7,6 +7,11 @@ import { execSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import type { ServiceManager } from './types.js';
 
+// The Hermes sidecar can share Nerve's working directory, but restarting it won't update Nerve.
+function isNerveService(name: string): boolean {
+  return /nerve/i.test(name) && !/hermes[-_.]sidecar/i.test(name);
+}
+
 // ── Systemd adapter ──────────────────────────────────────────────────
 
 class SystemdManager implements ServiceManager {
@@ -107,7 +112,7 @@ class SystemdManager implements ServiceManager {
         const trimmed = line.trim();
         if (!trimmed) continue;
         const unit = trimmed.split(/\s+/)[0];
-        if (unit && /nerve/i.test(unit)) {
+        if (unit && isNerveService(unit)) {
           candidates.push(unit);
         }
       }
@@ -165,13 +170,10 @@ class LaunchdManager implements ServiceManager {
     try {
       const output = execSync('launchctl list', { stdio: 'pipe' }).toString();
       for (const line of output.split('\n')) {
-        if (/nerve/i.test(line)) {
-          const parts = line.trim().split(/\s+/);
-          const candidate = parts[parts.length - 1];
-          if (candidate) {
-            this.label = candidate;
-            return true;
-          }
+        const candidate = line.trim().split(/\s+/).at(-1);
+        if (candidate && isNerveService(candidate)) {
+          this.label = candidate;
+          return true;
         }
       }
     } catch {

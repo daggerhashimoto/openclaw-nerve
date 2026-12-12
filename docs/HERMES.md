@@ -4,6 +4,12 @@ Instead of an OpenClaw gateway, Nerve can talk to a local `nerve-hermes-sidecar`
 
 > **Treat access to Nerve as access to the Hermes account.** The Hermes API key can run shell commands as the Hermes user and change sessions and cron jobs. Hermes has no per-client scopes or device pairing. Keep the key out of Nerve, browsers, command lines and logs. Protect the separate sidecar token too: it lets Nerve drive the agent. Keep both services on loopback. If anyone else can reach Nerve, require authentication and use a private, encrypted connection. See the [threat model](../integrations/hermes-sidecar/docs/security.md).
 
+## Keep existing state when upgrading
+
+The default `~/.nerve/hermes-sidecar` is unchanged. If you set `HERMES_SIDECAR_STATE_DIR`, use an absolute directory or a path starting with `~/` (the sidecar user's home). The bin, npm command and service reject relative paths before opening a store.
+
+If you used a relative path, stop the old sidecar and locate its `state.json` **relative to the old process's working directory**. For example, if you started it in `/srv/nerve` with `./data/hermes`, verify that `/srv/nerve/data/hermes/state.json` exists. Set `HERMES_SIDECAR_STATE_DIR=/srv/nerve/data/hermes` in the sidecar's environment, including the service environment file if switching to systemd. Use the same account and directory for every launch. Do not unset the variable or point it at an empty directory: that would start a new store instead of resuming sessions and queued sends. No files are moved automatically.
+
 ## Install from a checkout
 
 1. Use Node.js 22 or later. From the Nerve repository root, run `npm ci --include=dev`. Keep the dev dependencies: the bin uses the checkout's `tsx` to load TypeScript, without a separate build or global install.

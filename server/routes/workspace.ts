@@ -97,22 +97,28 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
           return c.json({ ok: false, error: 'Could not create the default file. Try again.' }, 500);
         }
       }
-      return c.json({ ok: false, error: 'File not found' }, 404);
     }
   }
 
   // A remote workspace on a gateway without agents.files.get cannot be read at all.
-  if (await gatewayLacks('agents.files.get')) {
+  if (!workspaceIsLocal && await gatewayLacks('agents.files.get')) {
     return gatewayUnsupportedRead(c, 'agents.files.get', { remoteWorkspace: true });
   }
 
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
-    const file = await gatewayFilesGet(workspace.agentId, filename);
+    // A local workspace can still have a gateway-provided template. Bound this
+    // optional read so an unavailable gateway cannot block local creation.
+    const read = gatewayFilesGet(workspace.agentId, filename);
+    const file = workspaceIsLocal ? await Promise.race([
+      read, new Promise<null>(resolve => { deadline = setTimeout(() => resolve(null), 1500); }),
+    ]) : await read;
     if (file) {
-      const readOnly = await gatewayLacks('agents.files.set');
+      const readOnly = !workspaceIsLocal && await gatewayLacks('agents.files.set');
       return c.json({ ok: true, content: file.content, remoteWorkspace: true, ...(readOnly ? { readOnly: true } : {}) });
     }
   } catch (err) {
+    if (workspaceIsLocal) return c.json({ ok: false, error: 'File not found' }, 404);
     const missing = unsupportedRequirement(err);
     if (missing) return gatewayUnsupportedRead(c, missing, { remoteWorkspace: !workspaceIsLocal });
     // Hermes only serves a subset of the config files. Keep its 404 distinct
@@ -122,6 +128,8 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
     }
     console.warn('[workspace] Gateway fallback failed:', (err as Error).message);
     return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 502);
+  } finally {
+    clearTimeout(deadline);
   }
 
   return c.json({ ok: false, error: 'File not found' }, 404);

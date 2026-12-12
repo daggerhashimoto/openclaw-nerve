@@ -169,7 +169,7 @@ describe('Nerve\'s Kanban poller on the sidecar', () => {
   function kanbanStore(tasks: Task[]) {
     const completed: Array<{ taskId: string; key: string; result?: string; error?: string }> = [];
     const store = {
-      async listTasks() { return { items: tasks.filter((t) => t.status === 'in-progress'), total: tasks.length }; },
+      async runningTasks() { return tasks.filter((t) => t.status === 'in-progress' && t.run.status === 'running'); },
       async getTask(id: string) { return tasks.find((t) => t.id === id) ?? null; },
       async attachRunIdentifiers() { return null; },
       async completeRun(taskId: string, key: string, result?: string, error?: string) {

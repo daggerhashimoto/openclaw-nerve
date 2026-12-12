@@ -1,5 +1,5 @@
 /**
- * HS-09: what Nerve's chat view gets from `useGateway()` (connection state, `rpc`, `subscribe`),
+ * What Nerve's chat view gets from `useGateway()` (connection state, `rpc`, `subscribe`),
  * backed by a real protocol v4 connection to the sidecar instead of Nerve's simulator
  * (src/test/sim/gatewaySim.ts). It answers as Nerve's `useWebSocket` does: a refusal rejects with
  * a `GatewayRequestError`, a request out when the socket drops rejects with a plain `Error`, a
@@ -131,7 +131,7 @@ export class LiveGateway {
       params: {
         minProtocol: 4,
         maxProtocol: 4,
-        client: { id: 'openclaw-control-ui', version: '0.1.0', platform: 'web', mode: 'webchat', instanceId: 'hs09' },
+        client: { id: 'openclaw-control-ui', version: '0.1.0', platform: 'web', mode: 'webchat', instanceId: 'conformance' },
         role: 'operator',
         scopes: ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals'],
         auth: { token: TEST_TOKEN },

@@ -1,6 +1,6 @@
 /**
- * HS-09: compaction and rotation under the sidecar, at the protocol level (the captures' Surprises
- * 22 to 24). Nerve's view of the same cases is in hs09-chat-view.conformance.test.ts.
+ * Compaction and rotation under the sidecar, at the protocol level (the captures' Surprises
+ * 22 to 24). Nerve's view of the same cases is in chat-view.conformance.test.ts.
  *
  * - Hermes v1.0.0 compacts in place by default: same session id, the active rows written again
  *   under new ids (hermes_cli/config_defaults.py:668-672).

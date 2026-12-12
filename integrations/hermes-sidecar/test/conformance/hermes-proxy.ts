@@ -1,5 +1,5 @@
 /**
- * HS-09: a Hermes that misbehaves. An HTTP proxy in front of the fake Hermes that passes every
+ * A Hermes that misbehaves. An HTTP proxy in front of the fake Hermes that passes every
  * request through, except those a rule takes: an answer that is garbage, cut short, huge, late
  * forever, a redirect, an unexpected status, or an event stream that repeats, garbles or drops its
  * frames. The sidecar is pointed at the proxy (`HERMES_URL`), so it meets these answers exactly as

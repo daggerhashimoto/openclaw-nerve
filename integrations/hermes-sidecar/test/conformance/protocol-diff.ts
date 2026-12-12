@@ -1,15 +1,15 @@
 /**
- * HS-09 drift guard, OpenClaw side: what changed in a `@openclaw/gateway-protocol` release for this
+ * Conformance drift guard, OpenClaw side: what changed in a `@openclaw/gateway-protocol` release for this
  * sidecar, against what is vendored here from 2026.12.2:
  *
  * - `test/fixtures/protocol-subset.schema.json`: the frames, the definitions the chat core uses, and
  *   the `methods` entries (scopes) of every manifest method;
  * - `test/fixtures/protocol/*.schema.json`: each group's definitions;
- * - `test/fixtures/protocol/hs-09.method-names.json`: every published method name and scope, which
- *   the code scan (hs09-drift-scan.ts) uses to recognise a method named in Nerve's code.
+ * - `test/fixtures/protocol/method-names.json`: every published method name and scope, which
+ *   the code scan (drift-scan.ts) uses to recognise a method named in Nerve's code.
  *
- * Pure: it takes the parsed files. `hs09-protocol-release.ts` is the command that fetches a release
- * and runs it; hs09-drift.test.ts checks it on planted changes.
+ * Pure: it takes the parsed files. `protocol-release.ts` is the command that fetches a release
+ * and runs it; drift.test.ts checks it on planted changes.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -151,7 +151,7 @@ export function vendoredReleases(vendored: Vendored): Array<{ file: string; rele
   return [
     { file: SUBSET_FILE, release: releaseOf(vendored.subset) },
     ...vendored.groups.map(({ file, schema }) => ({ file, release: releaseOf(schema) })),
-    { file: 'protocol/hs-09.method-names.json', release: releaseOf(vendored.names) },
+    { file: 'protocol/method-names.json', release: releaseOf(vendored.names) },
   ];
 }
 
@@ -165,7 +165,7 @@ export function methodNamesOf(release: ProtocolSchema, version: string): MethodN
   const methods: Record<string, string | null> = {};
   for (const name of Object.keys(release.methods ?? {}).sort()) methods[name] = release.methods[name].scope ?? null;
   return {
-    'x-provenance': `Every method name and scope in protocol.schema.json of @openclaw/gateway-protocol ${version}, written by test/conformance/hs09-protocol-release.ts --write-names. The code scan (test/conformance/hs09-drift-scan.ts) uses it to recognise a method named in Nerve's code.`,
+    'x-provenance': `Every method name and scope in protocol.schema.json of @openclaw/gateway-protocol ${version}, written by test/conformance/protocol-release.ts --write-names. The code scan (test/conformance/drift-scan.ts) uses it to recognise a method named in Nerve's code.`,
     version,
     methods,
   };
@@ -174,7 +174,7 @@ export function methodNamesOf(release: ProtocolSchema, version: string): MethodN
 // ─── The vendored files ───────────────────────────────────────────────────────
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
-export const METHOD_NAMES_FILE = path.join(FIXTURES, 'protocol/hs-09.method-names.json');
+export const METHOD_NAMES_FILE = path.join(FIXTURES, 'protocol/method-names.json');
 
 export function readVendored(): Vendored {
   const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as ProtocolSchema;

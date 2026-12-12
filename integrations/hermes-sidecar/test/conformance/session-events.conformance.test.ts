@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3999/"}
 /**
- * Conformance for HS-07: Nerve's own chat code, two tabs of it, against the sidecar and a fake
+ * Conformance for events: Nerve's own chat code, two tabs of it, against the sidecar and a fake
  * Hermes.
  *
  * Each tab is Nerve's real `GatewayProvider` (its `useWebSocket` hook, through Nerve's real `/ws`
@@ -208,9 +208,9 @@ beforeAll(async () => {
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = NodeWebSocket;
   // Each directory is registered as soon as it is made, so a later failure still removes it
-  const dataDir = await makeTempDir('hs07-nerve-data');
+  const dataDir = await makeTempDir('events-nerve-data');
   dirs.push(dataDir);
-  const stateDir = await makeTempDir('hs07-state');
+  const stateDir = await makeTempDir('events-state');
   dirs.push(stateDir);
   frameLog = path.join(dataDir, 'frames.jsonl');
   process.env.NERVE_DATA_DIR = dataDir;
@@ -346,7 +346,7 @@ describe('Nerve\'s chat on a session someone else uses in Hermes', () => {
     // The list's first read is the start the changes are told against: wait until it is in
     await waitFor(() => expect(sessionEventsOf(sidecar!.ctx)?.listStarted).toBe(true), { timeout: 5_000, interval: 20 });
     // A session made in Hermes meanwhile, for a create notice
-    hermes().store.createSession({ id: 'hs07_conf_new', title: 'Made in Hermes' });
+    hermes().store.createSession({ id: 'events_conf_new', title: 'Made in Hermes' });
     await act(async () => { hermes().store.deleteSession(CLI_ID); });
     await waitFor(() => expect(texts(c)).toEqual([]), { timeout: 8_000, interval: 20 });
     const reads = () => hermes().requests.filter((r) => r.path.includes(CLI_ID)).map((r) => `${r.method} ${r.path}`);
@@ -364,7 +364,7 @@ describe('Nerve\'s chat on a session someone else uses in Hermes', () => {
 describe('every frame of these sessions against @openclaw/gateway-protocol 2026.12.2', () => {
   // Last in the file: it closes the sidecar. It makes its own rows first, so it also runs on its own
   it('validates, except agent events for the sessionKey/agentId Nerve needs', async () => {
-    const id = 'hs07_conf_frames';
+    const id = 'events_conf_frames';
     hermes().store.createSession({ id, title: 'Frames' });
     const tab = await openTab(`agent:hermes:direct:${id}`);
     hermes().store.appendRow(id, { role: 'user', content: 'a row for the frame log' });

@@ -1,16 +1,16 @@
 /**
- * HS-09: check a `@openclaw/gateway-protocol` release against this sidecar.
+ * Check a `@openclaw/gateway-protocol` release against this sidecar.
  *
- *   npx tsx integrations/hermes-sidecar/test/conformance/hs09-protocol-release.ts <version | protocol.schema.json> [--test] [--write-names] [--keep]
+ *   npx tsx integrations/hermes-sidecar/test/conformance/protocol-release.ts <version | protocol.schema.json> [--test] [--write-names] [--keep]
  *
  * - With a version, it packs that release from the npm registry into a temp directory (under
  *   TMPDIR) and unpacks it; with a path, it reads that `protocol.schema.json`.
- * - It prints what changed for the sidecar (hs09-protocol-diff.ts): manifest methods gone or with
+ * - It prints what changed for the sidecar (protocol-diff.ts): manifest methods gone or with
  *   another scope, vendored definitions changed or gone, methods added or removed.
  * - `--test` then runs the sidecar's tests with `HERMES_SIDECAR_PROTOCOL_SCHEMA` set to the release,
  *   so every frame, result and event the tests record, the manifest's scopes and each group's
  *   payloads are validated against it (test/helpers/schema.ts).
- * - `--write-names` rewrites test/fixtures/protocol/hs-09.method-names.json from the release: do it
+ * - `--write-names` rewrites test/fixtures/protocol/method-names.json from the release: do it
  *   when the sidecar moves to that release, together with the subset and the groups' schema files.
  *
  * It exits 1 when something the sidecar relies on changed or a test failed. It needs the network
@@ -21,13 +21,13 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describeDiff, diffMatters, diffProtocol, localRelease, METHOD_NAMES_FILE, methodNamesOf, readVendored, releaseProblems, type ProtocolSchema } from './hs09-protocol-diff.js';
+import { describeDiff, diffMatters, diffProtocol, localRelease, METHOD_NAMES_FILE, methodNamesOf, readVendored, releaseProblems, type ProtocolSchema } from './protocol-diff.js';
 
 const PACKAGE = '@openclaw/gateway-protocol';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 function usage(): never {
-  process.stderr.write('usage: hs09-protocol-release.ts <version | path/to/protocol.schema.json> [--test] [--write-names] [--keep]\n');
+  process.stderr.write('usage: protocol-release.ts <version | path/to/protocol.schema.json> [--test] [--write-names] [--keep]\n');
   process.exit(2);
 }
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
 const { mockUseGateway, mockUseSessionContext } = vi.hoisted(() => ({
   mockUseGateway: vi.fn(),
@@ -1156,6 +1157,20 @@ describe('useModelEffort', () => {
       rooms.sessions = rooms.sessions.map((row) => (row.key === OTHER ? { ...row, thinkingLevel: 'low' } : row));
       rerender();
       expect(result.current.selectedEffort).toBe('medium');
+    });
+
+    it('never replays a busy model or effort write via WebSocket or HTTP', async () => {
+      stubRuntime({ [MAIN]: GLM.id });
+      const busy = new GatewayRequestError('busy', 'UNAVAILABLE', undefined, { retryable: true, retryAfterMs: 40_000 });
+      const rpc = vi.fn().mockRejectedValue(busy);
+      useRooms([{ key: MAIN, model: GLM.id, thinkingLevel: 'low' }], rpc);
+      const { result } = renderHook(() => useModelEffort());
+      await waitFor(() => expect(result.current.modelOptions).toHaveLength(3));
+      await act(async () => { await result.current.handleModelChange(QWEN.id); });
+      await act(async () => { await result.current.handleEffortChange('high'); });
+      expect(rpc).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).includes('/session-patch'))).toBe(false);
+      expect(result.current.selectedEffort).toBe('low');
     });
 
     it('drops a failed earlier pick instead of retrying it over a newer saved choice', async () => {

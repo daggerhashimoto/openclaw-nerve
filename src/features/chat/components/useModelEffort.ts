@@ -17,7 +17,7 @@ import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
 import { getSessionType } from '@/features/sessions/sessionTree';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
-import { isGatewayRefusal } from '@/lib/gatewayRequestError';
+import { isGatewayBusy, isGatewayRefusal } from '@/lib/gatewayRequestError';
 import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 
 /** The model catalog; its "not available" answer holds for every agent on one connection. */
@@ -763,6 +763,7 @@ export function useModelEffort(): UseModelEffortReturn {
           : patchOnce());
         wsSucceeded = true;
       } catch (patchErr) {
+        if (isGatewayBusy(patchErr)) throw patchErr;
         // The gateway's own answer about a native agent is the answer: the fallbacks below would
         // only hide it, or move the room to the same model on another harness.
         if (readRuntimeRestriction(patchErr) || (nativePick && (isGatewayRefusal(patchErr) || unknownProviderOf(patchErr)))) {
@@ -776,7 +777,8 @@ export function useModelEffort(): UseModelEffortReturn {
             await rpc('sessions.patch', { key: currentSession, model: primaryModelId });
             patchModel = primaryModelId;
             wsSucceeded = true;
-          } catch {
+          } catch (primaryErr) {
+            if (isGatewayBusy(primaryErr)) throw primaryErr;
             // Keep failing through to HTTP fallback.
           }
         }
@@ -795,7 +797,8 @@ export function useModelEffort(): UseModelEffortReturn {
               if (currentSessionRef.current === pickedInRoom) setSelectedModel(next);
               try { localStorage.setItem(MODEL_KEY, next); } catch { /* ignore */ }
               wsSucceeded = true;
-            } catch {
+            } catch (alternativeErr) {
+              if (isGatewayBusy(alternativeErr)) throw alternativeErr;
               // WS completely broken: fall through to HTTP
             }
           }
@@ -1005,6 +1008,7 @@ export function useModelEffort(): UseModelEffortReturn {
         await rpc('sessions.patch', { key: pickedInRoom, thinkingLevel: thinkingValue });
       } catch (wsErr) {
         if (!currentPick()) return;
+        if (isGatewayRefusal(wsErr)) throw wsErr;
         // WS failed: effort doesn't have an HTTP fallback (session_status
         // doesn't support thinkingLevel), so retry WS once after a short delay
         console.info('[useModelEffort] WS effort change failed, retrying:', (wsErr as Error).message);

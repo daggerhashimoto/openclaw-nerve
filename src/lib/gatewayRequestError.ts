@@ -25,3 +25,8 @@ export class GatewayRequestError extends Error {
 export function isGatewayRefusal(err: unknown): err is GatewayRequestError {
   return err instanceof GatewayRequestError;
 }
+
+/** A busy gateway hasn't asked the client to try another model or transport. */
+export function isGatewayBusy(err: unknown): boolean {
+  return isGatewayRefusal(err) && (err.retryAfterMs !== undefined || err.retryable === true);
+}

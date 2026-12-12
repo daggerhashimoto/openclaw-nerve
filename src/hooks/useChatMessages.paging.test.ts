@@ -78,7 +78,7 @@ describe('reading older pages', () => {
     const gateway = pagedGateway(entries, 512_000);
     const { open, scrollBack, all } = setup(gateway);
     await open(ROOM, true);
-    expect(gateway.historyRequests[0]).toEqual({ sessionKey: ROOM, limit: 24 });
+    expect(gateway.historyRequests[0]).toEqual({ sessionKey: ROOM, limit: 12 });
     expect(gateway.historyRequests[1]).toMatchObject({ limit: 50, maxBytes: FIRST_PAGE_MAX_BYTES * 2 });
     await scrollBack();
     expect(shape(all())).toEqual(rowsOf(entries));
@@ -117,7 +117,7 @@ describe('reading older pages', () => {
     const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
     act(() => { hook.result.current.resetMessageState(ROOM); });
     await act(async () => { await hook.result.current.loadHistory(ROOM, { startup: true }); });
-    expect(rpc.mock.calls.map(([, params]) => params?.limit)).toEqual([24, HISTORY_LIMIT]);
+    expect(rpc.mock.calls.map(([, params]) => params?.limit)).toEqual([12, HISTORY_LIMIT]);
     expect(shape(hook.result.current.getAllMessages())).toEqual(rowsOf(entries.slice(-HISTORY_LIMIT)));
   });
 

@@ -261,6 +261,8 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   const requestVersionRef = useRef(0);
   /** Latest refresh number per directory, so a slow answer cannot replace a newer one. */
   const refreshVersionsRef = useRef<Map<string, number>>(new Map());
+  // Listings completed by clicks and file events while the initial tree is being restored.
+  const duringRestoreRef = useRef<Map<string, TreeEntry[]> | null>(null);
   const expandedPathsRef = useRef(expandedPaths);
   agentIdRef.current = scopedAgentId;
   expandedPathsRef.current = expandedPaths;
@@ -363,6 +365,8 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     const current = () => mountedRef.current && requestVersionRef.current === requestVersion && agentIdRef.current === requestAgentId;
     const snapshot = recent.get(listingKey);
     const initial = snapshot ? clearClosedChildren(snapshot.entries, persistedExpandedPaths) : [];
+    const newer = new Map<string, TreeEntry[]>();
+    duringRestoreRef.current = newer;
     refreshVersionsRef.current.clear();
     stateOwnerAgentRef.current = requestAgentId;
     setOwnerKey(listingKey);
@@ -379,41 +383,33 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     const children = await fetchChildren('', requestAgentId, current);
     if (!current()) return;
 
-    if (children) {
-      let tree = children;
+    if (children || newer.has('')) {
+      const paths = orderedExpansionPaths(persistedExpandedPaths);
+      const restored = new Map<string, TreeEntry[]>();
+      await mapWithConcurrency(paths, RESTORE_EXPANSION_CONCURRENCY, async (path) => {
+        if (!current() || newer.has(path)) return;
+        const listing = await fetchChildren(path, requestAgentId, current);
+        if (listing) restored.set(path, listing);
+      });
+      if (!current()) return;
 
-      if (persistedExpandedPaths.size > 0) {
-        const hydrationPaths = orderedExpansionPaths(persistedExpandedPaths);
-        const results = await mapWithConcurrency(hydrationPaths, RESTORE_EXPANSION_CONCURRENCY, async (path) => {
-          if (!current()) return null;
-          const dirChildren = await fetchChildren(path, requestAgentId, current);
-          return dirChildren ? { path, children: dirChildren } : null;
-        });
-        if (!mountedRef.current || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return;
-
-        for (const result of results) {
-          if (result) {
-            tree = mergeChildren(tree, result.path, result.children);
-          }
-        }
+      // Only the newest root decides what exists. A click on one folder must
+      // not replace a sibling's fresh listing with its cached children.
+      let tree = newer.get('') ?? children!;
+      for (const path of orderedExpansionPaths(expandedPathsRef.current)) {
+        const listing = newer.get(path) ?? restored.get(path);
+        if (listing) tree = mergeChildren(tree, path, listing);
       }
-
-      // A file event or a folder click may have provided a newer listing while
-      // the cached tree was on screen. Keep that listing and the latest open state.
-      if (!refreshVersionsRef.current.has('')) {
-        if (snapshot && entriesRef.current !== initial) {
-          tree = keepLoadedChildren(entriesRef.current, tree, expandedPathsRef.current);
-        }
-        entriesRef.current = tree;
-        entryIndexRef.current = indexEntries(tree);
-        setEntries(tree);
-      }
+      entriesRef.current = tree;
+      entryIndexRef.current = indexEntries(tree);
+      setEntries(tree);
     } else {
       // Keep the same dated listing through a failed refresh. The panel
       // shows a retry action and expiry still applies to the next visit.
       setError('Failed to load file tree');
     }
 
+    duringRestoreRef.current = null;
     setLoading(false);
   }, [fetchChildren, listingKey, recent, scopedAgentId]);
 
@@ -445,6 +441,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
       });
 
       if (children) {
+        duringRestoreRef.current?.set(path, children);
         setEntries((prev) => {
           const next = mergeChildren(prev, path, children);
           entriesRef.current = next;
@@ -518,6 +515,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     // Which folders are open is read when the answer lands: one closed meanwhile starts over.
     const expanded = expandedPathsRef.current;
 
+    duringRestoreRef.current?.set(dirPath, children);
     if (!dirPath) {
       setEntries((prev) => {
         const next = keepLoadedChildren(prev, children, expanded);

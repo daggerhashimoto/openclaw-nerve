@@ -936,6 +936,24 @@ describe('useWebSocket', () => {
       expect(sockets[1].close).toHaveBeenCalledOnce();
     });
 
+    it('allows three advertised intervals after the last frame on a slow heartbeat', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      await loseSocket(sockets);
+      await settle(1001);
+      act(() => simulateAuthHandshake(sockets[1], 'test', 30_000));
+      await settle(30_000);
+      expect(result.current.connectionState).toBe('connected');
+      act(() => sockets[1].simulateMessage({ type: 'event', event: 'tick' }));
+      await settle(89_999);
+      expect(result.current.connectionState).toBe('connected');
+      expect(sockets).toHaveLength(2);
+      await settle(1);
+      expect(result.current.connectionState).toBe('reconnecting');
+      await settle(1_000);
+      expect(sockets).toHaveLength(3);
+    });
+
     it('uses the advertised heartbeat to recover a silent socket without new polls or replaying writes', async () => {
       const sockets = trackSockets();
       const { result } = await connectHook(sockets);

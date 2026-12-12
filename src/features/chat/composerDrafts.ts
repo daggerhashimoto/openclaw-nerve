@@ -41,19 +41,23 @@ export function revokeAttachmentPreview(url?: string) {
   if (url?.startsWith('blob:')) URL.revokeObjectURL?.(url);
 }
 
+const REATTACH = 'Draft restored. Reattach your files before sending.';
+
 /** Async callbacks hold the draft they started in, even when its composer has moved away. */
 class ComposerDraft {
   private value = emptyDraft();
   private listeners = new Set<() => void>();
   disposed = false;
   private room: string;
+  private missingFiles = false;
 
   constructor(room: string) {
     this.room = room;
     const saved = savedDrafts().get(room);
     if (saved) {
       this.value.text = saved.text;
-      if (saved.hadFiles) this.value.attachmentError = 'Draft restored. Reattach your files before sending.';
+      this.missingFiles = saved.hadFiles;
+      if (this.missingFiles) this.value.attachmentError = REATTACH;
     }
   }
 
@@ -72,7 +76,11 @@ class ComposerDraft {
       patch = { ...patch, unknown: { ...this.value.unknown, edited: true } };
     }
     this.value = { ...this.value, ...patch };
-    rememberDraft(this.room, this.value);
+    if (this.missingFiles && (!this.value.text.trim() || this.value.stagedAttachments.length)) {
+      this.missingFiles = false;
+      if (this.value.attachmentError === REATTACH) this.value.attachmentError = null;
+    }
+    rememberDraft(this.room, this.value, this.missingFiles);
     this.listeners.forEach((listener) => listener());
   };
 
@@ -152,7 +160,7 @@ function flushDrafts() {
   }
 }
 
-function rememberDraft(room: string, draft: Snapshot) {
+function rememberDraft(room: string, draft: Snapshot, missingFiles: boolean) {
   if (!room) return;
   const drafts = savedDrafts();
   // Question answers never become ordinary chat text on reload. Uncertain sends
@@ -162,7 +170,7 @@ function rememberDraft(room: string, draft: Snapshot) {
     return;
   }
   drafts.delete(room);
-  drafts.set(room, { text: draft.text, hadFiles: draft.stagedAttachments.length > 0 });
+  drafts.set(room, { text: draft.text, hadFiles: missingFiles || draft.stagedAttachments.length > 0 });
   if (drafts.size > MAX_ROOMS) drafts.delete(drafts.keys().next().value as string);
   clearTimeout(pendingWrite);
   pendingWrite = setTimeout(flushDrafts, 250);

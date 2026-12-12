@@ -139,7 +139,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
         console.debug('[DashboardData] Failed to refresh memories:', err.message);
       }
     } finally {
-      if (request === memoryRequestRef.current && agentIdRef.current === requestAgentId) {
+      if (!signal?.aborted && request === memoryRequestRef.current && agentIdRef.current === requestAgentId) {
         if (current()) setMemoriesFailed(!received);
         setMemoriesLoading(false);
       }

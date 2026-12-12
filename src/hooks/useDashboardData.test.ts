@@ -137,6 +137,25 @@ describe('useDashboardData', () => {
     expect(result.current.memories).toEqual([]);
   });
 
+  it('keeps the initial memory read pending across a hidden tab without flashing an empty state', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const first = deferred<FetchResponse>();
+    const second = deferred<FetchResponse>();
+    const reads = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    globalThis.fetch = vi.fn(url => String(url).startsWith('/api/memories')
+      ? reads() : Promise.resolve(jsonResponse({}))) as typeof fetch;
+    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    visibility.mockReturnValue('hidden');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { first.resolve(jsonResponse([])); });
+    visibility.mockReturnValue('visible');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(result.current.memoriesLoading).toBe(true);
+    await act(async () => { second.resolve(jsonResponse([])); });
+    expect(result.current.memoriesLoading).toBe(false);
+  });
+
   it('pauses dashboard reads while hidden and refreshes the selected agent once on return', async () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     const calls: string[] = [];

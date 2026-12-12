@@ -32,7 +32,19 @@ describe('composer recovery', () => {
     expect(restored.composerDraftFor('agent:a:main').read()).toMatchObject({
       text: 'unsent\nnotes', stagedAttachments: [], attachmentError: expect.stringMatching(/reattach/i),
     });
-    restored.clearComposerDrafts();
+    restored.composerDraftFor('agent:a:main').update({ text: 'edited' });
+    window.dispatchEvent(new Event('pagehide'));
+    vi.resetModules();
+    const again = await import('./composerDrafts');
+    const edited = again.composerDraftFor('agent:a:main');
+    expect(edited.read()).toMatchObject({ text: 'edited', attachmentError: expect.stringMatching(/reattach/i) });
+    edited.setAttachments([file('replacement')]);
+    edited.setAttachments([]);
+    window.dispatchEvent(new Event('pagehide'));
+    vi.resetModules();
+    const resolved = await import('./composerDrafts');
+    expect(resolved.composerDraftFor('agent:a:main').read().attachmentError).toBeNull();
+    resolved.clearComposerDrafts();
     expect(sessionStorage.getItem('nerve:chat-drafts')).toBeNull();
   });
 

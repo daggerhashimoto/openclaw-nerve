@@ -22,6 +22,7 @@ export function useBoardPoll<T>(reader: BoardReads<T>, url: string, active = tru
   }
   const pending = useRef<AbortController | null>(null);
   const current = useRef<string | null>(null);
+  const healthy = useRef(false);
 
   const cancel = useCallback(() => {
     pending.current?.abort();
@@ -45,10 +46,12 @@ export function useBoardPoll<T>(reader: BoardReads<T>, url: string, active = tru
       const next = await Promise.race([reader.read(query, request.signal), stop]);
       if (pending.current !== request || request.signal.aborted) return 'superseded';
       setRows(next);
+      healthy.current = true;
       setError(null);
       return 'ok';
     } catch (err) {
       if (pending.current !== request || (err instanceof Error && err.name === 'AbortError')) return 'superseded';
+      healthy.current = false;
       setError(err instanceof Error ? err.message : 'Could not load the board');
       return 'failed';
     } finally {
@@ -63,8 +66,10 @@ export function useBoardPoll<T>(reader: BoardReads<T>, url: string, active = tru
   useEffect(() => {
     if (!active) return;
     current.current = url;
+    healthy.current = false;
     const unsubscribe = reader.observe(url, (next) => {
       if (!pending.current && canReadBoard()) {
+        healthy.current = true;
         setRows(next);
         setError(null);
         setLoading(false);
@@ -74,7 +79,7 @@ export function useBoardPoll<T>(reader: BoardReads<T>, url: string, active = tru
     void refresh();
     const poll = () => { void refresh({ silent: true, automatic: true }); };
     const id = setInterval(() => {
-      if (!reader.recentlyChecked(url)) poll();
+      if (!healthy.current || !reader.recentlyChecked(url)) poll();
     }, 5_000);
     const onChange = () => {
       if (!canReadBoard()) cancel();

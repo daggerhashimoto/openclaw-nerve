@@ -193,6 +193,22 @@ describe('useKanban polling', () => {
     expect((failedErr as { refreshOutcome?: string }).refreshOutcome).toBe('failed');
   });
 
+  it('recovers a failed reader even when a sibling keeps receiving 304s', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({
+      items: [{ id: 'r', title: 'Review', status: 'review' }], total: 1,
+    }, { headers: { ETag: '"board"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementation(async () => new Response(null, { status: 304 }));
+    renderHook(() => useKanban());
+    await advance(500);
+    const { result } = renderHook(() => useKanban());
+    await advance(0);
+    expect(result.current.error).toBe('HTTP 503');
+    await advance(POLL_MS);
+    expect(result.current.error).toBeNull();
+    expect(result.current.statusCounts.review).toBe(1);
+  });
+
   it('a failed load recovers on an eight second poll, with no overlapping reads', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(

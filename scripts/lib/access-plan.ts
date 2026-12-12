@@ -279,6 +279,16 @@ export function buildAccessPlan(input: BuildAccessPlanInput): AccessPlan {
   }
 }
 
+/** Only an explicit IP request may bind to all interfaces in unattended Tailscale setup. */
+export function buildDefaultsAccessPlan(input: BuildAccessPlanInput): AccessPlan {
+  const plan = buildAccessPlan(input);
+  if (plan.profile === 'tailscale-ip' && plan.followUpSteps.length) {
+    return { ...buildAccessPlan({ profile: 'local', port: input.port }), followUpSteps: plan.followUpSteps };
+  }
+  // Keeping the Serve profile also keeps authentication on while the operator finishes setup.
+  return plan;
+}
+
 export function applyAccessPlanToConfig(config: EnvConfig, plan: AccessPlan): EnvConfig {
   const next: EnvConfig = {
     ...config,

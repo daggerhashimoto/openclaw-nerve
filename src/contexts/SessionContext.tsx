@@ -78,7 +78,7 @@ const IDENTITY_FILE_RETRY_MS = 60_000;
 // column, the fleet pane and the session info panel read has to be here (run state included).
 const DIFFED_SESSION_FIELDS = [
   'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'startedAt', 'updatedAt',
-  'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'modelProvider', 'thinking', 'thinkingLevel', 'thinkingDefault',
+  'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'modelProvider', 'modelInherited', 'thinking', 'thinkingLevel', 'thinkingDefault',
   'label', 'displayName', 'channel', 'parentSessionKey', 'parentId', 'endedAt',
 ] as const satisfies readonly (keyof Session)[];
 
@@ -200,6 +200,10 @@ interface SessionContextValue {
    * for a specific session can tell "not in the list" from "the list never came".
    */
   sessionsReady: boolean;
+  /** A failed list refresh leaves the last known rows in place. */
+  sessionsError?: string | null;
+  /** Time of the last good list when a refresh failed. */
+  sessionsUpdatedAt?: number | null;
   currentSession: string;
   setCurrentSession: (key: string) => void;
   busyState: Record<string, boolean>;
@@ -230,12 +234,14 @@ interface SessionContextValue {
 const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { connectionState, rpc, subscribe } = useGateway();
+  const { connectionState, rpc, subscribe, reportSessions, isPollDeferred } = useGateway();
   const { soundEnabled } = useSettings();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const hadConnectAttemptRef = useRef(false);
   const [sessionsReady, setSessionsReady] = useState(false);
+  const lastGoodSessionsAt = useRef<number | null>(null);
+  const [sessionsFailure, setSessionsFailure] = useState<{ updatedAt: number | null } | null>(null);
   // A listed chat opens immediately. Only the synthetic first chat (null) needs the roster.
   // Legacy gateways without a roster retain the chat fallback, not a workspace assignment.
   const [selectedSession, setCurrentSessionRaw] = useState<string | null>('');
@@ -272,6 +278,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const removedAgentsBeforeRefreshRef = useRef(new Map<string, number>());
   const refreshStartedRef = useRef(0);
   const refreshLandedRef = useRef(0);
+  const refreshingRef = useRef(new Set<number>());
+  const invalidateRefreshes = useCallback(() => {
+    refreshLandedRef.current = ++refreshStartedRef.current;
+    refreshingRef.current.clear();
+    lastGoodSessionsAt.current = null;
+  }, []);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
   // Statuses read from a run's snapshot rather than brought by a frame (see the seeding effect),
   // and the sessions read for the run they have going, each with the token of its read and what the
@@ -353,7 +365,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         activeMinutes: String(activeMinutes),
         limit: String(limit),
       });
-      const res = await fetch(`/api/sessions/hidden?${params.toString()}`);
+      const res = await fetch(`/api/sessions/hidden?${params.toString()}`, { signal: AbortSignal.timeout(5_000) });
       if (!res.ok) return [];
       const data = await res.json() as { ok?: boolean; sessions?: Session[]; storeMissing?: boolean };
       if (!data.storeMissing) hiddenStoreSeenRef.current = true;
@@ -408,9 +420,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Identities are re-read on a timer: a rename in config or in IDENTITY.md must not need a reload.
   useEffect(() => {
     if (connectionState !== 'connected') return;
-    const iv = setInterval(() => setIdentityRevision((value) => value + 1), IDENTITY_REFRESH_MS);
+    const iv = setInterval(() => {
+      if (!isPollDeferred?.()) setIdentityRevision((value) => value + 1);
+    }, IDENTITY_REFRESH_MS);
     return () => clearInterval(iv);
-  }, [connectionState]);
+  }, [connectionState, isPollDeferred]);
 
   // agents.list reports the identity the gateway itself holds. It outranks a workspace file and
   // reaches the labels without that file being fetched again.
@@ -616,11 +630,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         fetchHiddenCronSessions(24 * 60, FULL_SESSIONS_LIMIT),
       ]);
 
-      const baseSessions = mergeSessionLists(res?.sessions ?? [], hiddenCronSessions);
-      const spawnedByRoots = new Set<string>([MAIN_SESSION_KEY]);
+      if (!Array.isArray(res?.sessions)) return null;
+      const baseSessions = mergeSessionLists(res.sessions, hiddenCronSessions);
+      const spawnedByRoots = new Set<string>();
       for (const rootSession of getTopLevelAgentSessions(baseSessions)) {
         spawnedByRoots.add(getSessionKey(rootSession));
       }
+      // A fresh OpenClaw gateway may have no rows yet. A gateway that lists
+      // its own roots (e.g. Hermes) need not have an agent named main.
+      if (spawnedByRoots.size === 0) spawnedByRoots.add(MAIN_SESSION_KEY);
 
       // Keep active child sessions visible even when the full sessions.list
       // result lags behind the recent spawn/discovery flow.
@@ -720,10 +738,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshSessions = useCallback(async () => {
     if (!mountedRef.current || connectionState !== 'connected') return;
     const refreshId = ++refreshStartedRef.current;
+    refreshingRef.current.add(refreshId);
     try {
       const answer = await fetchAuthoritativeSessions();
-      if (!mountedRef.current || !answer || refreshId <= refreshLandedRef.current) return;
+      if (!mountedRef.current || refreshId <= refreshLandedRef.current) return;
+      if (!answer) {
+        if (refreshId === refreshStartedRef.current) setSessionsFailure({ updatedAt: lastGoodSessionsAt.current });
+        return;
+      }
       refreshLandedRef.current = refreshId;
+      lastGoodSessionsAt.current = Date.now();
+      setSessionsFailure(null);
       setSessionsReady(true);
       const deletedBefore = deletedBeforeRefreshRef.current;
       const removedAgentsBefore = removedAgentsBeforeRefreshRef.current;
@@ -733,6 +758,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return refreshId > (deletedBefore.get(key) ?? 0)
           && refreshId > ((agentId && removedAgentsBefore.get(agentId)) || 0);
       });
+      reportSessions?.(newSessions);
       for (const [key, startedBy] of deletedBefore) {
         if (startedBy <= refreshId) deletedBefore.delete(key);
       }
@@ -796,15 +822,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       else setCurrentSession(nextCurrentSession);
     } catch (err) {
       console.debug('[SessionContext] Failed to refresh sessions:', err);
+      if (mountedRef.current && refreshId === refreshStartedRef.current) {
+        setSessionsFailure({ updatedAt: lastGoodSessionsAt.current });
+      }
     } finally {
-      if (mountedRef.current) {
+      refreshingRef.current.delete(refreshId);
+      if (mountedRef.current && refreshId >= refreshLandedRef.current) {
         setSessionsLoading(false);
       }
     }
-  }, [connectionState, fetchAuthoritativeSessions, setCurrentSession]);
+  }, [connectionState, fetchAuthoritativeSessions, reportSessions, setCurrentSession]);
 
   const refreshSessionsRef = useRef(refreshSessions);
-  refreshSessionsRef.current = refreshSessions;
+  // Coalesce scheduled reads only. A manual refresh after a write must be
+  // allowed to take a newer snapshot even if an earlier read is in flight.
+  refreshSessionsRef.current = async () => {
+    if (refreshingRef.current.size > 0 || isPollDeferred?.()) return;
+    await refreshSessions();
+  };
 
   // Update session in list from WebSocket event data
   const updateSessionFromEvent = useCallback((sessionKey: string, updates: Partial<Session>) => {
@@ -1169,8 +1204,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisibility);
       unsubscribeOnline();
       if (iv !== null) clearInterval(iv);
+      // A read from the previous gateway must never populate this connection.
+      invalidateRefreshes();
     };
-  }, [connectionState]);
+  }, [connectionState, invalidateRefreshes]);
 
   // Drops sessions the gateway no longer has: their rows, pins and unread marks, and the current
   // session when it was one of them.
@@ -1209,7 +1246,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // list falls back to the default agent's main chat, so a message there creates it, unless
       // that chat is among the deleted (the main agent removed with its chats): then nothing is
       // open until the next list picks a chat, never a chat that was just deleted.
-      const fallback = remaining.length > 0 ? pickDefaultSessionKey(remaining) : (defaultSessionKey ?? MAIN_SESSION_KEY);
+      const currentAgent = getRootAgentId(currentSessionRef.current);
+      const sameAgent = currentAgent
+        ? remaining.filter(session => getRootAgentId(getSessionKey(session)) === currentAgent)
+        : [];
+      const fallback = pickDefaultSessionKey(sameAgent) || pickDefaultSessionKey(remaining) || (defaultSessionKey ?? MAIN_SESSION_KEY);
       setCurrentSession(deletedKeys.includes(fallback) ? pickDefaultSessionKey(remaining) : fallback);
     }
   }, [defaultSessionKey, setCurrentSession]);
@@ -1377,6 +1418,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     sessions: displaySessions,
     sessionsLoading,
     sessionsReady,
+    sessionsError: sessionsFailure ? 'Can’t load agents' : null,
+    sessionsUpdatedAt: sessionsFailure?.updatedAt ?? null,
     currentSession,
     setCurrentSession,
     busyState,
@@ -1395,7 +1438,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     agentName,
     defaultSessionKey,
   }), [
-    displaySessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession, busyState, agentStatus, streamedTokens,
+    displaySessions, sessionsLoading, sessionsReady, sessionsFailure, currentSession, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead,
     abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     updateSessionFromEvent, agentName, defaultSessionKey,

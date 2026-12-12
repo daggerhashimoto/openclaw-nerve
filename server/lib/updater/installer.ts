@@ -2,17 +2,27 @@
  * Git checkout + npm install + build, and the bundled skills refresh.
  */
 
-import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, execSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXIT_CODES, UpdateError } from './types.js';
 
 const EXEC_TIMEOUT = 300_000; // 5 minutes
 
-/**
- * Fetch tags and checkout the target tag (detached HEAD).
- */
-export function gitFetchAndCheckout(cwd: string, tag: string): void {
+/** Staged and unstaged changes are absent from the recovery snapshot. */
+export function requireCleanCheckout(cwd: string): void {
+  let changes: string;
+  try {
+    changes = execSync('git status --porcelain --untracked-files=no', { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT }).toString();
+  } catch (err) {
+    throw new UpdateError(`Could not check local changes: ${errorMessage(err)}`, 'preflight', EXIT_CODES.PREFLIGHT);
+  }
+  if (changes.trim()) {
+    throw new UpdateError('Local changes found. Commit or stash your edits before updating or rolling back.', 'preflight', EXIT_CODES.PREFLIGHT);
+  }
+}
+
+export function gitFetchTags(cwd: string): void {
   try {
     execSync('git fetch --tags origin', { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
   } catch (err) {
@@ -22,9 +32,15 @@ export function gitFetchAndCheckout(cwd: string, tag: string): void {
       EXIT_CODES.BUILD,
     );
   }
+}
 
+export function checkoutRevision(cwd: string): string {
+  return execFileSync('git', ['rev-parse', 'HEAD'], { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT }).toString().trim();
+}
+
+export function gitCheckoutTag(cwd: string, tag: string): void {
   try {
-    execSync(`git checkout --force ${tag}`, { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
+    execFileSync('git', ['checkout', '--detach', `refs/tags/${tag}`], { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
   } catch (err) {
     throw new UpdateError(
       `git checkout ${tag} failed: ${errorMessage(err)}`,
@@ -38,8 +54,10 @@ export function gitFetchAndCheckout(cwd: string, tag: string): void {
  * Checkout a local ref without fetching from remote. Used for rollback.
  */
 export function gitCheckoutLocal(cwd: string, ref: string): void {
+  requireCleanCheckout(cwd);
   try {
-    execSync(`git checkout --force ${ref}`, { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
+    if (!/^[0-9a-f]{7,64}$/i.test(ref)) throw new Error('Invalid recovery revision');
+    execFileSync('git', ['checkout', '--detach', ref], { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
   } catch (err) {
     throw new UpdateError(
       `git checkout ${ref} failed: ${errorMessage(err)}`,
@@ -68,7 +86,8 @@ function buildScriptRunsServerBuild(cwd: string): boolean {
  */
 export function buildProject(cwd: string): void {
   const steps: [string, string][] = [
-    ['npm install', 'npm install failed'],
+    // Never turn a clean checkout into a dirty one before a possible rollback.
+    [existsSync(join(cwd, 'package-lock.json')) ? 'npm ci' : 'npm install --no-package-lock', 'Dependency installation failed'],
     ['npm run build', 'Project build failed'],
   ];
   if (!buildScriptRunsServerBuild(cwd)) {

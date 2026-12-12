@@ -521,6 +521,20 @@ describe('mergeRecoveredTail', () => {
     ]);
   });
 
+  it('settles unknown delivery only by the original key, even when the same message appears twice', () => {
+    const anchor = historyRow('user', 'Question', 'e1', T);
+    const unknown = { ...localPrompt('yes', 'k-unknown', T + 1000, 'sent'), unconfirmed: true };
+    const unkeyed = historyRow('user', 'yes', 'e0', T + 1001);
+    expect(mergeRecoveredTail([anchor, unknown], [anchor, unkeyed])).toHaveLength(3);
+    const other = historyRow('user', 'yes', 'e2', T + 1001, { idempotencyKey: 'other:user' });
+    const interim = mergeRecoveredTail([anchor, unknown], [anchor, other]);
+    expect(interim).toContainEqual(unknown);
+    const accepted = historyRow('user', 'yes', 'e3', T + 1010, { idempotencyKey: 'k-unknown:user' });
+    const settled = mergeRecoveredTail(interim, [anchor, other, accepted]);
+    expect(settled.some((row) => row.unconfirmed)).toBe(false);
+    expect(settled.filter((row) => row.rawText === 'yes')).toHaveLength(2);
+  });
+
   it('keeps the send error for a failed prompt when another send has the same text', () => {
     const existing = [
       historyRow('user', 'Question', 'e1', T),

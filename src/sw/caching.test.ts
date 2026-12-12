@@ -142,9 +142,14 @@ describe('navigation policy', () => {
     expect(response.headers.get('Cache-Control')).toBe('no-store');
   });
 
-  it('ships an offline page that names the gateway, not a fake conversation', () => {
+  it('retries the original navigation without guessing which service is down', () => {
     const html = readFileSync(resolve(__dirname, '../../public/offline.html'), 'utf8');
-    expect(html).toContain('reach the gateway');
+    expect(html).toContain('Can’t reach Nerve');
+    expect(html).not.toContain('gateway');
+    expect(html).toContain('min-height: 44px');
+    expect(html).toContain('href=""');
+    expect(html).toContain('/offline-retry.js');
+    expect(readFileSync(resolve(__dirname, '../../public/offline-retry.js'), 'utf8')).toContain('window.location.reload()');
     expect(html).toContain('Try again');
     expect(html).not.toContain('id="root"');
   });

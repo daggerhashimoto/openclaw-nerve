@@ -342,6 +342,14 @@ html[data-theme="light"] {
 }
 /* A quarter turn lands on the same square, so the loop has no seam */
 @keyframes pane-turn { 0% { transform: rotate(0deg); } 40%, 100% { transform: rotate(90deg); } }
+
+/* A cached panel can settle inside one switch. Never delay the content itself. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-performance="on"]) .nerve-loading {
+    animation: loading-appear 120ms ease-out 120ms backwards;
+  }
+}
+@keyframes loading-appear { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pane-fill { 0% { transform: translateY(100%); } 55% { transform: translateY(0); } 100% { transform: translateY(-100%); } }
 @keyframes pane-write { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.7); } }
 /* The pop widens the 6px bar to 10px and settles back; two names so the next call restarts it */

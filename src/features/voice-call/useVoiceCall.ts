@@ -347,14 +347,12 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     // eslint-disable-next-line react-hooks/exhaustive-deps -- start once per mounted call target
   }, []);
 
-  // Closing the tab or navigating away must always close the Gateway session.
+  // A dirty editor can cancel beforeunload. Only tear down on actual departure.
   useEffect(() => {
     const effectGeneration = ++mountEffectRef.current;
     window.addEventListener('pagehide', hardClose);
-    window.addEventListener('beforeunload', hardClose);
     return () => {
       window.removeEventListener('pagehide', hardClose);
-      window.removeEventListener('beforeunload', hardClose);
       // React StrictMode runs cleanup and setup back to back in development.
       // Defer the teardown one task so a remount (which increments the token)
       // keeps the call that the first effect already started.

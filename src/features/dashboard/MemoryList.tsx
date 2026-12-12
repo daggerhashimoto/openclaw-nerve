@@ -5,6 +5,7 @@
  * add new memories, edit sections inline, and delete via the OpenClaw gateway.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { Plus, RefreshCw, AlertCircle, CheckCircle, ChevronRight, X } from 'lucide-react';
 import { MemoryItem, AddMemoryDialog, ConfirmDeleteDialog, MemoryEditor, useMemories } from '@/features/memory';
@@ -19,6 +20,7 @@ interface MemoryListProps {
   memories: Memory[];
   onRefresh: (signal?: AbortSignal) => void | Promise<void>;
   isLoading?: boolean;
+  loadFailed?: boolean;
   hideHeader?: boolean;
   /** True when the workspace lives in a remote sandbox. */
   remoteWorkspace?: boolean;
@@ -53,7 +55,7 @@ interface EditingMemoryState {
 const MEMORY_EDITOR_STATE_KIND = 'memory-editor:active';
 
 /** Searchable, editable list of agent memories with add/delete support. */
-export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLoading: initialLoading, hideHeader, remoteWorkspace = false, compact = false }: MemoryListProps) {
+export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLoading: initialLoading, loadFailed, hideHeader, remoteWorkspace = false, compact = false }: MemoryListProps) {
   // useMemories provides optimistic state that reflects pending operations
   const { memories, addMemory, deleteMemory, error, clearError, isLoading } = useMemories(initialMemories, agentId);
   const filesAbsent = useGatewayLacks('agents.files.get');
@@ -316,8 +318,22 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
       ) : (
       /* Memory list */
       <div className="flex-1 overflow-y-auto">
+        {loadFailed && memories.length > 0 && !initialLoading && (
+          <div className="px-3 py-2 text-[0.8rem] text-destructive" role="alert">
+            Could not refresh. Showing saved memories.
+            <button className="ml-2 underline" onClick={() => void onRefresh()}>Retry</button>
+          </div>
+        )}
         {initialLoading && !memories.length ? (
-          <MemorySkeletonGroup count={6} />
+          <>
+            <LoadingStatus label="Loading memories" />
+            <MemorySkeletonGroup count={6} />
+          </>
+        ) : loadFailed && !memories.length ? (
+          <div className="px-3 py-2 text-[0.8rem] text-destructive" role="alert">
+            Could not load memories.
+            <button className="ml-2 underline" onClick={() => void onRefresh()}>Retry</button>
+          </div>
         ) : !memories.length ? (
           <div className="text-muted-foreground px-3 py-4 text-[0.8rem] text-center">
             <p>No memories yet</p>
@@ -341,12 +357,12 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
             </button>
             <button
               onClick={() => { clearError(); onRefresh(); }}
-              disabled={isLoading}
+              disabled={isLoading || initialLoading}
               className="shell-icon-button shrink-0 disabled:opacity-50"
               title="Refresh memories"
               aria-label="Refresh memories"
             >
-              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} aria-hidden="true" />
+              <RefreshCw size={14} className={isLoading || initialLoading ? 'motion-safe:animate-spin' : ''} aria-hidden="true" />
             </button>
           </div>
           {listMemories.map((m, i) => (

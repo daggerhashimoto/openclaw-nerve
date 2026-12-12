@@ -20,6 +20,10 @@ entries belonging to the previous build, and the page reloads exactly once
 on `controllerchange` (a page the worker never controlled reloads when the
 worker reports `activated`, because it gets no `controllerchange`).
 
+If an unsaved file causes the operator to cancel navigation, Reload remains
+available and goes directly to the new build on the next attempt. The call
+stays connected until the page actually leaves or the call screen closes.
+
 Registration re-checks for a new worker hourly and whenever the tab becomes
 visible again, so a long-lived installed window still learns about a deploy.
 
@@ -92,7 +96,7 @@ reloading in a loop.
 ## What the worker caches
 
 - **Precache (install time):** the build output — `index.html`,
-  `offline.html`, hashed JS/CSS chunks, self-hosted fonts, icons, the
+  `offline.html`, `offline-retry.js`, hashed JS/CSS chunks, self-hosted fonts, icons, the
   manifest and highlight.js themes. Each entry is revised by content hash
   and any single file above 4 MB is skipped with a build warning.
 - **Runtime, fonts:** `/fonts/*` and `fonts.gstatic.com` are
@@ -120,19 +124,20 @@ also asserted by unit tests over the exported route policy:
 
 Because no API response is ever stored, a shared or installed client cannot
 serve another user's chat or auth data from a cache. In addition, signing out
-deletes all service-worker caches and clears locally persisted sensitive
-state (input history, drafts), so a handed-over device does not retain the
-previous session's text. The HTTP session cookie is untouched by the worker:
-opening the installed app while the cookie is valid keeps the session.
+locks the screen, clears input history and drafts, disposes in-memory
+attachment previews and removes service-worker caches. Only the server can
+clear the HTTP session cookie. When sign-out fails, the client keeps a pending
+marker in browser storage and retries on reconnect, manual retry or next load.
+Wait for confirmation before handing over the device. If the browser blocks
+both local and session storage the lock can only protect the current page.
 
 ## Offline behavior
 
 When a navigation fails because the network is down, the worker returns the
 precached `offline.html` (looked up with Workbox's revision-aware
-`matchPrecache`). That page states that the gateway is unreachable and
-offers Retry; it does not render the chat shell with an empty or stale
-conversation. When connectivity returns, Retry performs a normal navigation
-and the app loads from the network.
+`matchPrecache`). That page reports the connection problem without showing
+any conversation. Try again reloads the same address, preserving the path,
+query and fragment.
 
 `/api/*` requests are not answered from cache while offline; the app sees a
 network error and its existing disconnected state, rather than fabricated

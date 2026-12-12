@@ -8,6 +8,16 @@ vi.mock('./AuthenticatedApp', () => ({
 }));
 
 describe('LoginPage focus restoration', () => {
+  it('only offers token guidance for servers configured for token sign-in', () => {
+    const props = { onLogin: vi.fn(), error: '' };
+    const { rerender } = render(<LoginPage {...props} />);
+    expect(screen.queryByText(/gateway token/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toHaveClass('min-h-[44px]');
+    rerender(<LoginPage {...props} usesGatewayToken />);
+    expect(screen.getByLabelText('Gateway token')).toHaveAttribute('type', 'password');
+    expect(screen.getByText(/use the gateway token/i)).toBeInTheDocument();
+  });
+
   it('restores focus to the password input after a failed login attempt', async () => {
     let resolveLogin: (() => void) | null = null;
     const onLogin = vi.fn(

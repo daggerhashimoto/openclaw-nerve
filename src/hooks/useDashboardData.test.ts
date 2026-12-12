@@ -87,6 +87,40 @@ describe('useDashboardData', () => {
     vi.restoreAllMocks();
   });
 
+  it('ignores a previous workspace callback while the new agent loads an empty list', async () => {
+    const fresh = deferred<FetchResponse>();
+    const reads = vi.fn().mockResolvedValueOnce(jsonResponse([])).mockReturnValueOnce(fresh.promise);
+    globalThis.fetch = vi.fn(input => String(input).startsWith('/api/memories')
+      ? reads() : Promise.resolve(jsonResponse({}))) as typeof globalThis.fetch;
+    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId }), { initialProps: 'a' });
+    await waitFor(() => expect(result.current.memoriesLoading).toBe(false));
+    const stale = result.current.refreshMemories;
+    rerender('b');
+    await act(async () => { await stale(); fresh.resolve(jsonResponse([])); });
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(result.current.memoriesLoading).toBe(false);
+  });
+
+  it('waits for the latest read and lets a failed memory request recover', async () => {
+    const first = deferred<FetchResponse>();
+    const second = deferred<FetchResponse>();
+    const memories = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+      .mockResolvedValueOnce(jsonResponse([]));
+    globalThis.fetch = vi.fn((url) => String(url).startsWith('/api/memories')
+      ? memories() : Promise.resolve(jsonResponse({}))) as typeof globalThis.fetch;
+    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    act(() => { void result.current.refreshMemories(); });
+    await act(async () => { first.resolve(jsonResponse([{ type: 'section', text: 'Old' }])); });
+    expect(result.current.memoriesLoading).toBe(true);
+    expect(result.current.memories).toEqual([]);
+    await act(async () => { second.resolve(jsonResponse({}, { ok: false, status: 503 })); });
+    expect(result.current.memoriesLoading).toBe(false);
+    expect(result.current.memoriesFailed).toBe(true);
+    await act(async () => { await result.current.refreshMemories(); });
+    expect(result.current.memoriesFailed).toBe(false);
+    expect(result.current.memories).toEqual([]);
+  });
+
   it('threads scoped memory fetches and ignores stale responses from the previous agent', async () => {
     const alphaMemories = deferred<FetchResponse>();
     const bravoMemories = deferred<FetchResponse>();

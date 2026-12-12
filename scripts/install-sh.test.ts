@@ -72,7 +72,9 @@ interface Scenario {
   skills?: 'ok' | 'fail' | 'absent';
   serviceStart?: 'ok' | 'fail';
   launchd?: 'ok' | 'fail';
-  nerveHealth?: 'up' | 'down';
+  nerveHealth?: 'up' | 'down' | 'redirect' | 'unrelated' | 'old-version' | 'old-process' | 'inactive';
+  portBusy?: boolean;
+  setupHost?: string;
   /** Seconds Nerve's /health takes to answer (it waits on its own gateway probe). */
   healthDelaySeconds?: number;
   /** Contents of an .env that already exists in the install directory. */
@@ -114,7 +116,7 @@ interface InstallRun {
 const STUBS: Record<string, string> = {
   uname: 'echo "$STUB_PLATFORM"',
   openclaw: 'echo "OpenClaw 2026.6.11 (test)"',
-  ss: 'exit 0',
+  ss: 'if [ "$STUB_BUSY" = true ]; then echo LISTEN; fi',
   make: 'exit 0',
   'g++': 'exit 0',
   // The installer polls once a second; real waits would only slow the suite down.
@@ -124,8 +126,8 @@ case "$1" in
   --version) echo "git version 2.43.0" ;;
   clone) for last in "$@"; do :; done; mkdir -p "$last"
     # The release's package.json: current releases have the skills:install script, older ones do not.
-    if [ "$STUB_SKILLS" = absent ]; then echo '{"scripts":{}}' > "$last/package.json"
-    else echo '{"scripts":{"skills:install":"tsx scripts/install-skills.ts"}}' > "$last/package.json"; fi ;;
+    if [ "$STUB_SKILLS" = absent ]; then echo '{"name":"openclaw-nerve","version":"1.7.0","scripts":{}}' > "$last/package.json"
+    else echo '{"name":"openclaw-nerve","version":"1.7.0","scripts":{"skills:install":"tsx scripts/install-skills.ts"}}' > "$last/package.json"; fi ;;
 esac`,
   npm: `echo "npm $*" >> "$STUB_CALLS"
 # Logs every npm call that can see the installer's gateway token.
@@ -139,7 +141,7 @@ case "$1" in
     if [ "$3" = skills:install ] && [ "$STUB_SKILLS" = fail ]; then echo "tsx: command not found"; exit 1; fi
     if [ "$2" = setup ] && [ -n "$STUB_SETUP_EXIT" ]; then
       case "$STUB_SETUP_EXIT" in
-        0) printf 'GATEWAY_TOKEN=wizard-token\nPORT=3080\n' > .env ;;
+        0) printf 'GATEWAY_TOKEN=wizard-token\nPORT=3080\nHOST=%s\n' "$STUB_SETUP_HOST" > .env ;;
         130) echo "  Setup cancelled." ;;
         *) echo "  Setup failed: gateway token rejected" >&2 ;;
       esac
@@ -161,9 +163,21 @@ case "$url" in
   *huggingface.co*)
     if [ "$STUB_SPEECH_MODEL" = download-fails ]; then printf partial > "$out"; exit 18; fi ;;
   */health)
-    [ "$STUB_NERVE_HEALTH" = up ] || exit 7
+    [ "$STUB_NERVE_HEALTH" != down ] || exit 7
     # A --max-time shorter than the time /health takes to answer is a curl timeout.
     if [ -n "$max_time" ] && [ "$max_time" -lt "$STUB_HEALTH_DELAY" ]; then exit 28; fi
+    case "$STUB_NERVE_HEALTH" in
+      redirect) printf '{"status":"ok","uptime":0}\\n302' ;;
+      old-process) printf '{"status":"ok","uptime":4000}\\n200' ;;
+      *) printf '{"status":"ok","uptime":0}\\n200' ;;
+    esac
+    exit 0 ;;
+  */api/version)
+    case "$STUB_NERVE_HEALTH" in
+      unrelated) printf '{"name":"other","version":"1.7.0"}\\n200' ;;
+      old-version) printf '{"name":"openclaw-nerve","version":"1.6.0"}\\n200' ;;
+      *) printf '{"name":"openclaw-nerve","version":"1.7.0"}\\n200' ;;
+    esac
     exit 0 ;;
 esac
 exit 7`,
@@ -178,9 +192,11 @@ while [ $# -gt 0 ]; do
 done
 exec env "$@"`,
   systemctl: `echo "systemctl $*" >> "$STUB_CALLS"
+if [ "$1" = is-active ] && [ "$STUB_NERVE_HEALTH" = inactive ]; then exit 3; fi
 if [ "$1" = restart ] && [ "$STUB_SERVICE_START" = fail ]; then echo "Job for nerve.service failed." >&2; exit 1; fi`,
   launchctl: `echo "launchctl $*" >> "$STUB_CALLS"
 case "$1" in
+  print) echo "state = running" ;;
   bootstrap|load) if [ "$STUB_LAUNCHD" = fail ]; then echo "Load failed: 5: Input/output error" >&2; exit 5; fi ;;
 esac`,
   'apt-get': `echo "apt-get $*" >> "$STUB_CALLS"
@@ -307,6 +323,8 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     serviceStart: 'ok',
     launchd: 'ok',
     nerveHealth: 'up',
+    portBusy: false,
+    setupHost: '',
     healthDelaySeconds: 0,
     env: undefined,
     args: [],
@@ -387,6 +405,8 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     STUB_SERVICE_START: s.serviceStart,
     STUB_LAUNCHD: s.launchd,
     STUB_NERVE_HEALTH: s.nerveHealth,
+    STUB_BUSY: String(s.portBusy),
+    STUB_SETUP_HOST: s.setupHost,
     STUB_HEALTH_DELAY: String(s.healthDelaySeconds),
     STUB_PRIMARY_GROUP: s.primaryGroup,
     STUB_SETUP_EXIT: s.setupExit === undefined ? '' : String(s.setupExit),
@@ -765,6 +785,7 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
         'systemctl daemon-reload',
         'systemctl enable nerve.service',
         'systemctl restart nerve.service',
+        'systemctl is-active --quiet nerve.service',
       ]);
       expect(run.installedUnit).toContain(`User=${USERNAME}`);
       expect(run.installedUnit).toContain(`WorkingDirectory=${run.installDir}`);
@@ -788,10 +809,48 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
 
       expect(run.code).toBe(2);
       expect(healthChecks(run).length).toBeGreaterThan(1);
-      expect(run.output).toContain(`Nerve was started but did not respond at ${NERVE_HEALTH_URL}`);
+      expect(run.output).toContain(`Could not confirm this version of Nerve at ${NERVE_HEALTH_URL}`);
       expect(run.output).toContain('sudo journalctl -u nerve.service -n 50 --no-pager');
       expect(run.output).toContain('sudo systemctl restart nerve.service');
       expect(run.output).not.toContain(SUCCESS_BANNER);
+    }, TEST_TIMEOUT_MS);
+
+    for (const nerveHealth of ['redirect', 'unrelated', 'old-version', 'old-process', 'inactive'] as const) {
+      it(`withholds the success message when the service check finds ${nerveHealth}`, async ({ expect }) => {
+        const run = await install({ nerveHealth });
+        expect(run.code).toBe(2);
+        expect(run.output).not.toContain(SUCCESS_BANNER);
+        expect(run.output).toContain('Could not confirm this version');
+      }, TEST_TIMEOUT_MS);
+    }
+
+    it('stops on a busy port before configuring a new unattended installation', async ({ expect }) => {
+      const run = await install({ portBusy: true, args: ['--non-interactive', '--access-mode', 'local'] });
+      expect(run.code).toBe(1);
+      expect(run.output).toContain('Port 3080 is already in use');
+      expect(run.calls.some(call => call.startsWith('npm run setup'))).toBe(false);
+      expect(systemctlCalls(run)).toEqual([]);
+    }, TEST_TIMEOUT_MS);
+
+    it('allows an existing installation to restart on its own port', async ({ expect }) => {
+      const run = await install({ existingUnit: true, portBusy: true, env: 'PORT=3080\n', args: ['--non-interactive', '--access-mode', 'local'] });
+      expect(run.code).toBe(0);
+      expect(systemctlCalls(run)).toContain('systemctl restart nerve.service');
+      expect(run.output).toContain(SUCCESS_BANNER);
+    }, TEST_TIMEOUT_MS);
+
+    it('refuses to start an older Serve setup that bound to every interface', async ({ expect }) => {
+      const run = await install({ setupExit: 0, setupHost: '0.0.0.0', args: ['--non-interactive', '--access-mode', 'tailscale-serve'] });
+      expect(run.code).toBe(1);
+      expect(run.output).toContain('Tailscale Serve needs HOST=127.0.0.1');
+      expect(systemctlCalls(run)).toEqual([]);
+    }, TEST_TIMEOUT_MS);
+
+    it('checks the retained HOST as well on a repeated Serve request', async ({ expect }) => {
+      const run = await install({ env: 'HOST=0.0.0.0\n', args: ['--non-interactive', '--access-mode', 'tailscale-serve'] });
+      expect(run.code).toBe(1);
+      expect(run.output).toContain('Tailscale Serve needs HOST=127.0.0.1');
+      expect(systemctlCalls(run)).toEqual([]);
     }, TEST_TIMEOUT_MS);
 
     it('reports a service that fails to start and exits 2 instead of claiming success', async ({ expect }) => {
@@ -833,6 +892,7 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
         'systemctl daemon-reload',
         'systemctl enable nerve.service',
         'systemctl restart nerve.service',
+        'systemctl is-active --quiet nerve.service',
       ]);
       expect(run.installedUnit).toContain(`WorkingDirectory=${run.installDir}`);
       expect(run.output).toContain(SUCCESS_BANNER);
@@ -1221,7 +1281,7 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.code).toBe(0);
       expect(run.installDir).toContain('&<>');
       expect(run.calls.filter((call) => call.startsWith('launchctl ')).map((call) => call.split(' ')[1]))
-        .toEqual(['bootout', 'bootstrap']);
+        .toEqual(['bootout', 'bootstrap', 'print']);
       expect(parsePlist(readFileSync(plist, 'utf8'))).toEqual({
         Label: 'com.nerve.server',
         ProgramArguments: [path.join(run.installDir, 'start.sh')],

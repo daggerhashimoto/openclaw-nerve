@@ -7,6 +7,7 @@
  * carries every action so touch devices reach them too.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw, Play, Plus, Trash2, Pencil, History, Loader2, Settings2 } from 'lucide-react';
 import { cronRunsUrl, type CronJob, type CronRun, type CronsState } from '../hooks/useCrons';
@@ -521,9 +522,7 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
         </div>
 
         {isLoading && !jobs.length && !error && (
-          <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">
-            Loading crons…
-          </div>
+          <LoadingStatus label="Loading crons…" />
         )}
 
         {!isLoading && !jobs.length && !error && (

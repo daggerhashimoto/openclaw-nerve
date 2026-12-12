@@ -25,7 +25,7 @@ describe('useAuth logout and push', () => {
     }));
     globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
       if (url.includes('/api/auth/logout')) order.push('logout-request');
-      return { ok: true, json: async () => ({ authEnabled: true, authenticated: true }) };
+      return { ok: true, json: async () => ({ ok: true, authEnabled: true, authenticated: true }) };
     });
 
     const { useAuth } = await import('./useAuth.js');
@@ -48,7 +48,7 @@ describe('useAuth logout and push', () => {
     }));
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ authEnabled: true, authenticated: true }),
+      json: async () => ({ ok: true, authEnabled: true, authenticated: true }),
     });
 
     const { useAuth } = await import('./useAuth.js');

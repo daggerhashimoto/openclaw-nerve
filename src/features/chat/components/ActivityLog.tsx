@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
 import type { ActivityLogEntry } from '@/contexts/ChatContext';
-import { formatClock, formatDuration } from '../utils';
+import { formatDuration } from '../utils';
+import { RunTime } from './RunClock';
 import { ToolRowContent, toolRowClass, toolStackClass } from './ToolRow';
 
 interface ActivityLogProps {
@@ -14,16 +14,6 @@ interface ActivityLogProps {
  * dark and shows how long it took.
  */
 export function ActivityLog({ entries, maxVisible = 4 }: ActivityLogProps) {
-  const hasRunning = entries.some((entry) => entry.phase === 'running');
-  // Lazy initializer avoids an impure Date.now() call during render.
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!hasRunning) return;
-    const iv = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(iv);
-  }, [hasRunning]);
-
   if (entries.length === 0) return null;
 
   const visible = entries.slice(-maxVisible);
@@ -33,7 +23,7 @@ export function ActivityLog({ entries, maxVisible = 4 }: ActivityLogProps) {
       {visible.map((entry) => {
         const running = entry.phase === 'running';
         const meta = running
-          ? formatClock(now - entry.startedAt)
+          ? <RunTime startedAt={entry.startedAt} />
           : entry.completedAt
             ? formatDuration(entry.completedAt - entry.startedAt)
             : undefined;

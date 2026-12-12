@@ -22,6 +22,11 @@ export function canonicalizeKanbanAssignee(
   return `agent:${match[1]}`;
 }
 
+/** A gateway can name the root something other than "main". Never accept a nested session. */
+export function kanbanRootAgentId(sessionKey: string): string | undefined {
+  return /^agent:([^:\s]+):[^:\s]+$/.exec(sessionKey)?.[1];
+}
+
 export function resolveKanbanAssigneeRootSessionKey(value?: string | null): string | null {
   if (value == null || value === 'operator') return null;
 

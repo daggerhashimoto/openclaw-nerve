@@ -91,9 +91,9 @@ function CardContent({
           {task.title}
         </span>
 
-        {task.description && (
+        {(task.descriptionPreview || task.description) && (
           <span className="mt-0.5 block truncate text-[0.8rem] leading-5 text-muted-foreground">
-            {task.description}
+            {task.descriptionPreview ?? task.description}
           </span>
         )}
 
@@ -117,7 +117,7 @@ function CardContent({
               </span>
             )}
             {priority && <span className={priority.className}>{priority.word}</span>}
-            {runStatus && <span className={RUN_WORD_CLASS[runStatus]}>{RUN_WORD[runStatus]}</span>}
+            {runStatus && <span className={RUN_WORD_CLASS[runStatus]}>{task.run?.resultUnavailable ? 'Result unavailable' : RUN_WORD[runStatus]}</span>}
             {runStatus === 'running' && task.run?.startedAt && (
               <span className="font-mono text-live-text tabular">
                 <ElapsedTime since={task.run.startedAt} />

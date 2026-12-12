@@ -81,7 +81,7 @@ Open `http://localhost:3080` in your browser. Nerve connects without asking for 
 
 After an OpenClaw update or re-onboard, the connect dialog may fail with auth errors because `GATEWAY_TOKEN` in `.env` no longer matches the gateway.
 
-**Fix:** Run `npm run setup`, choose **Update existing configuration**, answer **No** to "Keep existing gateway token", and enter the gateway's current token. Setup keeps the stored token by default, so a plain re-run does not change it. Then restart Nerve and open a fresh browser tab. You can also edit `GATEWAY_TOKEN` in `.env` by hand. Find the token in `~/.openclaw/openclaw.json` or with `openclaw gateway status`.
+**Fix:** Run `npm run setup`, choose **Update existing configuration**, answer **No** to "Keep existing gateway token", and enter the gateway's current token. Setup keeps the stored token by default, so a plain re-run does not change it. Then restart Nerve and open a fresh browser tab. You can also edit `GATEWAY_TOKEN` in `.env` by hand. Find the token as `gateway.auth.token` in `~/.openclaw/openclaw.json`, or run `openclaw gateway auth-token --show` in a terminal. Without a terminal, delete the `GATEWAY_TOKEN` line from `.env` and run `npm run setup -- --defaults`, which reads the local gateway's token again and tests it.
 
 ### Missing scopes after first connect
 

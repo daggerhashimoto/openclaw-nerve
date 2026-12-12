@@ -1,8 +1,8 @@
 # AI agent setup
 
-Nerve can be installed, configured, and validated by an AI agent that can read files and run shell commands on a macOS or Linux machine.
+An AI agent that can read files and run shell commands can install, configure, repair and validate Nerve on macOS or Linux.
 
-The agent follows [`INSTALL.md`](./INSTALL.md), the install contract. This page is the human-readable summary: the prompt to paste, what the agent will and will not do on its own, and where to go for other setups.
+The agent follows [`INSTALL.md`](./INSTALL.md), the install contract. This page is for you: the prompt to paste, what the agent does on its own, where it stops to ask, and how you know it worked.
 
 - Contract: [`INSTALL.md`](./INSTALL.md)
 - Raw URL: `https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md`
@@ -16,53 +16,71 @@ Fetch and follow instructions from:
 https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md
 ```
 
+For a remote gateway, Tailscale or a repair, use one of the [example prompts](#example-prompts) instead. They carry the details the agent would otherwise have to ask for.
+
 ## What to expect
 
 Unless you say otherwise, the agent works local-first:
 
-1. Looks for an existing OpenClaw gateway and prefers it.
-2. Runs `install.sh`, which installs Nerve in `~/nerve` and starts it as a service.
-3. Runs the setup wizard, keeping Nerve on localhost only.
-4. Checks that Nerve responds and is connected to the gateway.
+1. Inspects the machine: Node.js, git, build tools, OpenClaw, an existing `~/nerve`, systemd or launchd.
+2. Installs missing prerequisites (Node.js, git, build tools).
+3. Runs `install.sh --non-interactive --access-mode local`. It clones the latest release into `~/nerve`, builds it (3 to 10 minutes), writes `.env`, pairs Nerve with the local gateway and restarts the gateway.
+4. Starts Nerve: as a systemd or launchd service where one runs, otherwise as a background process.
+5. Validates: `/health`, `npm run setup -- --check`, a gateway call through Nerve (`/api/crons`), and one message to the gateway's agent.
+6. Reports the URL, how Nerve runs, what it changed, and anything left for you.
 
-Nerve is not standalone. It needs an OpenClaw gateway. If the agent finds none, it explains the dependency and asks before installing OpenClaw.
+The agent never starts a step that waits for input, so it does not hang on a prompt. Nerve stays on `http://localhost:3080`.
+
+Nerve is not standalone. It needs an OpenClaw gateway. If there is none, the agent explains this and asks before installing OpenClaw.
 
 ## What the agent does without asking
 
-On the default local path it may:
-- inspect the machine, an existing `~/nerve`, and the local OpenClaw install
-- install missing core prerequisites (Node.js 22 or later, npm, git, build tools)
-- run the installer and the setup wizard, and write a minimal local `.env` if the wizard cannot run
-- apply the small local OpenClaw changes setup makes: device pairing and scopes, followed by a local gateway restart
-- restart local services and run its checks
+- inspects the machine, an existing `~/nerve`, and the local OpenClaw install
+- installs Node.js (24 when OpenClaw runs on the same machine, since OpenClaw needs 24.16 or later), npm, git and build tools
+- runs the installer and setup in their non-interactive modes
+- lets setup change the local gateway: device pairing and scopes, then a gateway restart
+- starts or restarts Nerve and the local gateway
+- repairs an existing install in place: a missing `.env`, a changed gateway token, a missing build, a stopped service
+- runs the checks
 
 ## What needs your approval
 
-The agent asks before anything that changes exposure, trust, or ownership of the install:
-- installing OpenClaw
-- exposing Nerve beyond localhost (LAN, Tailscale, or the public internet), or setting up a reverse proxy
-- reinstalling, replacing, or deleting an existing install
-- changing the config of a remote gateway (setup never edits one: it prints the steps for you)
-- cloud-hosted setups that change the security posture
+The agent stops and asks before anything that changes exposure, trust or ownership:
+- installing OpenClaw (it also asks which model provider and API key to use, unless your prompt says)
+- exposing Nerve beyond localhost: LAN, Tailscale, a reverse proxy, public DNS or TLS
+- any Tailscale change, such as `tailscale up` or `tailscale serve`
+- reinstalling, replacing, deleting or resetting an existing install, including re-running the installer over it, or updating it
+- changing a gateway on another machine: setup never touches one, so the agent gives you the exact steps to run there
 
-Short version: local repair and local setup can be automated. Public or destructive changes need your consent.
+Some steps only you can do: logging in to Tailscale (`tailscale up` prints a URL to open), accepting the Xcode Command Line Tools dialog on a Mac, and entering a sudo password when the agent has no passwordless sudo.
 
 ## How you know it worked
 
-The agent reports success only when Nerve is installed, running, connected to the intended gateway, and answering its health check. A script finishing is not enough. If a step fails, it reports which step failed, what it checked and changed, and what still needs you.
+The agent reports success only when all of these pass, and its report lists each one. The commands use port 3080; with another port (`PORT` in `.env`), the agent uses that one:
+- `curl http://127.0.0.1:3080/health` returns `"status":"ok"` and `"gateway":"ok"`
+- `npm run setup -- --check` ends with `Configuration looks good!`
+- `curl http://127.0.0.1:3080/api/crons` returns `{"ok":true,...}`, so Nerve's own gateway connection is paired. With authentication on (Tailscale, LAN), the agent logs in from the shell first and sends the session cookie
+- the web UI answers on its URL
+- the gateway's agent answers one message (`openclaw agent`), on a local gateway with no main chat session yet. When that session exists the agent skips this check, so nothing lands in your chat, and says so
+
+Then check the part the agent cannot see: open the URL, wait for **Connected**, and send a message. If a step fails, the report names it, what the agent checked and changed, and what still needs you.
+
+If Nerve runs as a background process (a container or a host without systemd), it stops at reboot. The report says so and gives the start command.
 
 ## Choose your setup
 
-Pick the guide that matches your topology. Local is the recommended default.
+Local is the recommended default.
 
 - **Local, same machine:** [DEPLOYMENT-A.md](./DEPLOYMENT-A.md)
 - **Hybrid, local Nerve with a remote gateway:** [DEPLOYMENT-B.md](./DEPLOYMENT-B.md)
 - **Cloud, remote Nerve:** [DEPLOYMENT-C.md](./DEPLOYMENT-C.md)
 - **Add Tailscale to an existing install:** [TAILSCALE.md](./TAILSCALE.md)
 
-To see exactly what the installer does, read [INSTALLER-STEPS.md](./INSTALLER-STEPS.md). To update a running install later, see [UPDATING.md](./UPDATING.md).
+To see exactly what the installer does, read [INSTALLER-STEPS.md](./INSTALLER-STEPS.md). To update a running install, see [UPDATING.md](./UPDATING.md).
 
 ## Example prompts
+
+Replace the parts in angle brackets.
 
 ### Default local install
 
@@ -74,27 +92,44 @@ Fetch and follow instructions from:
 https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md
 ```
 
-### Local Nerve with an existing remote gateway
+### Fresh machine without OpenClaw
 
 ```text
-Install Nerve on this machine and connect it to my existing remote OpenClaw gateway.
-Do not expose Nerve beyond localhost unless I approve it.
-If remote gateway config needs changing, tell me before you do it.
+Install, configure, and validate Nerve on this machine.
+Keep it localhost-only. You may install OpenClaw if it is missing.
+For its model, use <provider and model, e.g. opencode-go/glm-5.3>; the API key is in <file path or environment variable>.
 
 Fetch and follow instructions from:
 https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md
 ```
+
+### Local Nerve with an existing remote gateway
+
+```text
+Install Nerve on this machine and connect it to my existing remote OpenClaw gateway.
+Gateway URL: <http://gateway-host:18789>
+Gateway token: in <file path or environment variable>
+Do not expose Nerve beyond localhost unless I approve it.
+If remote gateway config needs changing, tell me the exact steps instead of doing it.
+
+Fetch and follow instructions from:
+https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md
+```
+
+The agent stops once Nerve is installed and gives you three steps to run on the gateway host: allow Nerve's origins, restart the gateway, and approve Nerve's device. Tell it when they are done and it finishes the checks.
 
 ### Tailscale setup
 
 ```text
 Install Nerve and make it reachable over Tailscale.
-Ask before making any exposure or gateway allowlist changes.
+Install it localhost-only first. Ask before exposing it or adding its Tailscale origin to the gateway allowlist.
 Use the repo's Tailscale guidance instead of inventing a new flow.
 
 Fetch and follow instructions from:
 https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md
 ```
+
+The agent installs Nerve localhost-only first, checks Tailscale, then asks you once with the exact plan (Tailscale Serve is the recommended choice). Add `I approve Tailscale Serve.` to the prompt to skip that question.
 
 ### Existing install repair
 

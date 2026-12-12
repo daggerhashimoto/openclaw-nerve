@@ -90,11 +90,14 @@ describe('a send during a reset', () => {
     // The read after the stopped run is held: the run is not over until it answers
     const readBack = h.fake.holdNext('GET', '/api/sessions/:id/messages');
     const resetting = c.request('sessions.reset', { key: MAIN });
+    // The reset may give way as soon as the send is taken, before the read is released
+    resetting.catch(() => {});
     await readBack.reached;
     expect(await c.request('chat.send', { sessionKey: MAIN, message: 'queued during the reset', idempotencyKey: 'w-2' })).toEqual({ runId: 'w-2', status: 'started' });
     readBack.release();
     await expect(resetting).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/Reset again/) });
-    expect(c.runKinds('w-1')).toContain('chat:aborted');
+    // The stopped run ends once its read is answered, which may come after the reset's answer
+    await c.waitFor(() => c.runKinds('w-1').includes('chat:aborted'), 5_000, 'the stopped run to end');
     await c.waitForRunEnd('w-2');
     expect(c.runKinds('w-2')).toContain('chat:final');
     expect(runBodies().at(-1)).toMatchObject({ session_id: old, input: 'queued during the reset' });

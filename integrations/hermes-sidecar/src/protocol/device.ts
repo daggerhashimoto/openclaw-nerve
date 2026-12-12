@@ -1,5 +1,5 @@
 /**
- * The device block a connect request may carry, and its verification (HS-10).
+ * The device block a connect request may carry, and its verification.
  *
  * Nerve's server signs one with its ed25519 device identity on every connect it makes: its /ws proxy
  * for the browser (server/lib/ws-proxy.ts injectDeviceIdentity) and its own gateway RPC client

@@ -18,9 +18,9 @@ afterEach(async () => {
 });
 
 /**
- * The real groups plus test groups. A test group never takes a name a card can own: its group,
+ * The real groups plus test groups. A test group never takes a name a group can own: its group,
  * setting, state, event and key-rule names start with `seam-test`, and its methods are ones v1
- * leaves out (manifest `v1-out`), the only methods with a scope that no card implements.
+ * leaves out (manifest `v1-out`), the only methods with a scope that no group implements.
  */
 function withGroups(...extra: Group[]): readonly Group[] {
   return [...METHOD_GROUPS, ...extra];
@@ -180,7 +180,7 @@ describe('hooks and rules a group adds from attach', () => {
   });
 
   it('lets a key rule name sessions of its kind, and find them again by that key', async () => {
-    // A kind of session no card names (HS-03 names `source: "cron"` sessions with its own rule)
+    // A kind of session no group names (cron names `source: "cron"` sessions with its own rule)
     const rule = defineGroup({
       name: 'seam-test',
       handlers: {},

@@ -152,7 +152,7 @@ describe('chat.send and the run it starts', () => {
     expect(c.streamEvents('f1').at(-1)?.payload).toMatchObject({ state: 'error', errorMessage: 'provider said no' });
   });
 
-  it('sends the model a card supplies for the session in the run body (HS-01\'s seam)', async () => {
+  it('sends the model a group supplies for the session in the run body', async () => {
     const c = await setup();
     h.sidecar.ctx.runs.setRunOptions((key) => (key === MAIN ? { model: 'deepseek-v4.1-flash', provider: 'opencode-go' } : null));
     await c.request('chat.send', { sessionKey: MAIN, message: 'pinned', idempotencyKey: 'pin' });
@@ -160,7 +160,7 @@ describe('chat.send and the run it starts', () => {
     expect(runPosts()[0].body).toEqual({ input: 'pinned', session_id: expect.any(String), model: 'deepseek-v4.1-flash', provider: 'opencode-go' });
   });
 
-  it('asks the card for the options while the send is on record as being posted, and keeps what it gave', async () => {
+  it('asks the group for the options while the send is on record as being posted, and keeps what it gave', async () => {
     const c = await setup();
     const seen: Array<string | undefined> = [];
     h.sidecar.ctx.runs.setRunOptions((key) => {

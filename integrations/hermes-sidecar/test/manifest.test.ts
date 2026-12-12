@@ -66,7 +66,7 @@ describe('manifest', () => {
 
   it('advertises exactly the methods it marks implemented', () => {
     expect(registry.methods()).toEqual(implementedMethods());
-    // The chat core's methods are always there; each card adds its own through the manifest
+    // The chat core's methods are always there; each group adds its own through the manifest
     expect(implementedMethods()).toEqual(expect.arrayContaining(['agents.list', 'chat.abort', 'chat.history', 'chat.message.get', 'chat.send', 'sessions.list']));
   });
 
@@ -108,9 +108,9 @@ describe('manifest', () => {
   });
 
   it('lists the methods Nerve\'s partial-gateway support reads from the method list, as left out', () => {
-    // Nerve checks these in hello-ok's method list without calling them (#584: ConnectionSettings.tsx,
+    // Nerve checks these in hello-ok's method list without calling them (ConnectionSettings.tsx,
     // routes/gateway.ts, routes/skills.ts, lib/gateway-client.ts)
-    // skills.status is implemented by HS-14
+    expect(METHODS.find((m) => m.name === 'skills.status')).toMatchObject({ status: 'implemented', owner: 'skills' });
     for (const name of ['gateway.restart.request', 'tools.invoke']) {
       expect(METHODS.find((m) => m.name === name), name).toMatchObject({ status: 'unsupported', owner: 'v1-out', reason: expect.any(String) });
     }

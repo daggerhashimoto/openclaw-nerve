@@ -1,11 +1,11 @@
 /**
- * HS-01: the session lifecycle (`sessions.create`, `.patch`, `.delete`, `.reset`, `.get`, `.send`)
+ * The session lifecycle (`sessions.create`, `.patch`, `.delete`, `.reset`, `.get`, `.send`)
  * and the `sessions.list` fields they change, against the fake Hermes.
  *
  * The params are the ones Nerve sends (src/features/chat/components/useModelEffort.ts,
  * src/contexts/SessionContext.tsx, src/contexts/ChatContext.tsx, server/lib/subagent-spawn.ts,
  * server/lib/kanban-subagent-fallback.ts, server/routes/kanban.ts), and the answers are checked
- * against the published schema where it has a definition (test/fixtures/protocol/hs-01.schema.json).
+ * against the published schema where it has a definition (test/fixtures/protocol/sessions.schema.json).
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -28,7 +28,7 @@ type List = { count: number; sessions: Row[] };
 
 async function rowOf(c: GatewayClient, key: string, params: Record<string, unknown> = {}): Promise<Row | undefined> {
   const list = await c.request('sessions.list', { limit: 200, ...params }) as List;
-  for (const r of list.sessions) expectValidPayload('hs-01', 'SessionRow', r);
+  for (const r of list.sessions) expectValidPayload('sessions', 'SessionRow', r);
   return list.sessions.find((r) => r.key === key);
 }
 
@@ -60,9 +60,9 @@ describe('sessions.create', () => {
     const key = child();
     // server/lib/kanban-subagent-fallback.ts
     const params = { key, parentSessionKey: MAIN, label: 'kb-fix-login-v1-1796000000000', model: 'opencode-go/glm-5.3' };
-    expectValidPayload('hs-01', 'SessionsCreateParams', params);
+    expectValidPayload('sessions', 'SessionsCreateParams', params);
     const created = await c.request('sessions.create', params) as Record<string, unknown>;
-    expectValidPayload('hs-01', 'SessionsCreateResult', created);
+    expectValidPayload('sessions', 'SessionsCreateResult', created);
     const id = hermesIdOf(key);
     expect(created).toMatchObject({ ok: true, key, sessionId: id });
     expect(h.fake.store.sessions.get(id)?.title).toBe('kb-fix-login-v1-1796000000000');
@@ -96,7 +96,7 @@ describe('sessions.create', () => {
     h.fake.store.scripts.push([{ gate: 'answer' }, { complete: 'The answer is 42.' }]);
     // server/lib/subagent-spawn.ts launchDirect
     const sendParams = { key, message: 'Find the answer.', thinking: 'high', idempotencyKey: `subagent-spawn:${Date.now()}:abcd1234` };
-    expectValidPayload('hs-01', 'SessionsSendParams', sendParams);
+    expectValidPayload('sessions', 'SessionsSendParams', sendParams);
     const ack = await c.request('sessions.send', sendParams) as { runId: string; status: string };
     expect(ack).toEqual({ runId: sendParams.idempotencyKey, status: 'started' });
     expect(runBodies().at(-1)).toMatchObject({
@@ -164,10 +164,10 @@ describe('sessions.patch', () => {
     await c.request('sessions.create', { key, label: 'First name' });
     // src/contexts/SessionContext.tsx renameSession
     const params = { key, label: 'Second name' };
-    expectValidPayload('hs-01', 'SessionsPatchParams', params);
+    expectValidPayload('sessions', 'SessionsPatchParams', params);
     const answer = await c.request('sessions.patch', params) as { ok: boolean; entry: Row };
     expect(answer).toMatchObject({ ok: true, key, entry: { label: 'Second name' } });
-    expectValidPayload('hs-01', 'SessionRow', answer.entry);
+    expectValidPayload('sessions', 'SessionRow', answer.entry);
     expect(h.fake.store.sessions.get(hermesIdOf(key))?.title).toBe('Second name');
     await expect(c.request('sessions.patch', { key, label: 'Busy name' })).rejects.toMatchObject({
       code: 'INVALID_REQUEST',
@@ -284,9 +284,9 @@ describe('sessions.delete', () => {
     await c.request('sessions.create', { key, parentSessionKey: MAIN, label: 'Done with it', model: 'opencode-go/glm-5.3' });
     const id = hermesIdOf(key);
     const params = { key, deleteTranscript: true };
-    expectValidPayload('hs-01', 'SessionsDeleteParams', params);
+    expectValidPayload('sessions', 'SessionsDeleteParams', params);
     const answer = await c.request('sessions.delete', params);
-    expectValidPayload('hs-01', 'SessionsDeleteResult', answer);
+    expectValidPayload('sessions', 'SessionsDeleteResult', answer);
     expect(answer).toEqual({ ok: true, key, deleted: true, archived: [] });
     expect(h.fake.store.sessions.has(id)).toBe(false);
     expect(h.fake.store.fenced.has(id)).toBe(true);
@@ -347,7 +347,7 @@ describe('sessions.reset', () => {
     expect(held.sessionId).toBe(old);
     // src/contexts/ChatContext.tsx confirmReset
     const params = { key: MAIN };
-    expectValidPayload('hs-01', 'SessionsResetParams', params);
+    expectValidPayload('sessions', 'SessionsResetParams', params);
     const answer = await c.request('sessions.reset', params) as { ok: boolean; sessionId: string };
     expect(answer.ok).toBe(true);
     expect(answer.sessionId).not.toBe(old);

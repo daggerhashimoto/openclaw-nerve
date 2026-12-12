@@ -41,7 +41,7 @@ export interface FakeSession {
   outputTokens: number;
   /**
    * More fields for this session's rows in `GET /api/sessions[/{id}]` (cost columns, `pinned`,
-   * `parent_session_id`, ...): a card sets them here rather than editing the sessions area.
+   * `parent_session_id`, ...): a group sets them here rather than editing the sessions area.
    */
   extra: Record<string, unknown>;
 }

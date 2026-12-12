@@ -1,0 +1,13 @@
+{
+ "group": "security",
+ "what": "security hardening: connect, hello-ok and error shapes",
+ "patterns": [
+  "^ConnectParams$",
+  "^HelloOk$",
+  "^ErrorShape$",
+  "^RequestFrame$",
+  "^ResponseFrame$",
+  "^EventFrame$"
+ ],
+ "note": "Owned by security: add a pattern here and regenerate only security.schema.json (scripts/extract-group-schemas.mjs ... security)."
+}

@@ -264,7 +264,7 @@ describe('every question frame of this session against @openclaw/gateway-protoco
     const methodOf = new Map<string, string>();
     const counts: Record<string, number> = {};
     const check = (definition: string, value: unknown) => {
-      expectValidPayload('hs-05', definition, value);
+      expectValidPayload('questions', definition, value);
       counts[definition] = (counts[definition] ?? 0) + 1;
     };
     for (const { dir, conn, frame } of frames) {

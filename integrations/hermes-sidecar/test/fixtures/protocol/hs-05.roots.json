@@ -1,8 +1,0 @@
-{
- "card": "hs-05",
- "what": "questions: question.list/resolve and the question.requested/resolved events",
- "patterns": [
-  "^Question"
- ],
- "note": "Owned by HS-05: add a pattern here and regenerate only hs-05.schema.json (scripts/extract-card-schemas.mjs ... hs-05)."
-}

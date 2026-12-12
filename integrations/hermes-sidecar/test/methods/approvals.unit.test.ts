@@ -1,5 +1,5 @@
 /**
- * The pure parts of the approvals group (HS-04): reading Hermes' prompts as captured, the decision
+ * The pure parts of the approvals group: reading Hermes' prompts as captured, the decision
  * mapping, the entries Nerve reads (checked with Nerve's own reader,
  * src/features/attention/execApprovals.ts), the persisted record, and the errors a late answer
  * gets. Then the registry on its own, against a stand-in context: which runs a pass reads, a
@@ -48,7 +48,7 @@ function capture(name: string): { request: { body: unknown }; response: { status
   return JSON.parse(readFileSync(path.join(fixtures, name), 'utf8'));
 }
 
-const requestEvent = sseEvents('hs-04-approvals-once.sse').find((e) => e.event === 'approval.request')!;
+const requestEvent = sseEvents('approvals-once.sse').find((e) => e.event === 'approval.request')!;
 
 function pending(overrides: Partial<PendingApproval> = {}): PendingApproval {
   const hermesRunId = overrides.hermesRunId ?? 'run_da25312ec42a4d5e8611345fa1eaf905';
@@ -83,13 +83,13 @@ describe('parseApprovalPrompt', () => {
   });
 
   it('reads the captured pending_controls entry the same way', () => {
-    const [entry] = capture('hs-04-approvals-once-run-waiting.json').response.body.pending_controls as unknown[];
+    const [entry] = capture('approvals-once-run-waiting.json').response.body.pending_controls as unknown[];
     expect(parseApprovalPrompt(entry)).toEqual(parseApprovalPrompt(requestEvent));
   });
 
   it('takes the request id from prompt_id, never from a request_id the event does not have', () => {
-    // test/fixtures/hs-04-approvals-error-null-request-id.json: request_id null is 409 approval_not_pending
-    expect(capture('hs-04-approvals-error-null-request-id.json').response.status).toBe(409);
+    // test/fixtures/approvals-error-null-request-id.json: request_id null is 409 approval_not_pending
+    expect(capture('approvals-error-null-request-id.json').response.status).toBe(409);
     expect(requestEvent).not.toHaveProperty('request_id');
     expect(parseApprovalPrompt({ ...requestEvent, prompt_id: undefined, request_id: 'x' })).toBeNull();
   });
@@ -161,8 +161,8 @@ const ALWAYS_NOTE = 'recursive delete. Allow always saves commands of this kind 
 /** The published definitions the entry's request and presentation have (the list result itself has none). */
 function expectSchemaValid(entry: Record<string, unknown>): void {
   const { allowedDecisions: allowed, ...request } = entry.request as Record<string, unknown> & { command: string; warningText?: string; agentId: string };
-  expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
-  expectValidPayload('hs-04', 'ExecApprovalPresentation', { kind: 'exec', commandText: request.command, warningText: request.warningText ?? null, agentId: request.agentId, allowedDecisions: allowed });
+  expectValidPayload('approvals', 'ExecApprovalRequestParams', request);
+  expectValidPayload('approvals', 'ExecApprovalPresentation', { kind: 'exec', commandText: request.command, warningText: request.warningText ?? null, agentId: request.agentId, allowedDecisions: allowed });
 }
 
 describe('listEntry', () => {
@@ -272,7 +272,7 @@ describe('parsePending', () => {
   });
 
   it('comes back from the state file for such a run id', async () => {
-    const dir = await makeTempDir('hs04-state');
+    const dir = await makeTempDir('approvals-state');
     try {
       const entry = pending({ runId: 'release prep' });
       const first = await SidecarState.open(dir, { log: silentLogger });
@@ -343,7 +343,7 @@ afterEach(async () => {
 });
 
 async function standIn(runs: RunRef[], options: Partial<RegistryOptions> = {}): Promise<Stand> {
-  const dir = await makeTempDir('hs04-registry');
+  const dir = await makeTempDir('approvals-registry');
   const state = await SidecarState.open(dir, { log: silentLogger });
   const stand = {
     reads: [] as string[],

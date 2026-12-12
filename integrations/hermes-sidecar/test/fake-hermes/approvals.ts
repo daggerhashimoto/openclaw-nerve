@@ -1,7 +1,6 @@
 /**
  * Fake Hermes approval answers: `POST /v1/runs/{id}/approval` (gateway/platforms/api_server_runs.py
- * :1396, under the session authority api_server_authority_runs.py:114 `respond_run`). HS-04 owns
- * this area file.
+ * :1396, under the session authority api_server_authority_runs.py:114 `respond_run`).
  *
  * A scripted run raises an approval with a tool step's `control: { kind: 'approval', fields }`
  * (store.ts ControlSpec): it emits `approval.request`, lists the prompt in `pending_controls`, sets
@@ -17,8 +16,8 @@
  *   is checked as Hermes checks any (:106-107): one the prompt does not offer is refused, settles
  *   nothing, and the answer goes on as if no one else had answered.
  *
- * `approvalStep()` builds a tool step that asks as the capture test/fixtures/hs-04-approvals-once.sse
- * does, with the fields of the prompt in test/fixtures/hs-04-approvals-once-run-waiting.json.
+ * `approvalStep()` builds a tool step that asks as the capture test/fixtures/approvals-once.sse
+ * does, with the fields of the prompt in test/fixtures/approvals-once-run-waiting.json.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -27,7 +26,7 @@ import type { FakeHermes } from './server.js';
 import { sendJson } from './server.js';
 import type { ControlSpec, Step } from './store.js';
 
-const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-04-approvals-once-run-waiting.json');
+const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/approvals-once-run-waiting.json');
 const waiting = JSON.parse(readFileSync(fixture, 'utf8')) as { response: { body: { pending_controls: Array<Record<string, unknown>> } } };
 const [captured] = waiting.response.body.pending_controls;
 

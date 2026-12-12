@@ -1,0 +1,9 @@
+{
+ "group": "workspace",
+ "what": "workspace files: agents.files.list, agents.files.get, agents.files.set",
+ "patterns": [
+  "^AgentsFiles(List|Get|Set)(Params|Result)$",
+  "^AgentsFileEntry$"
+ ],
+ "note": "Owned by workspace: add a pattern here and regenerate only workspace.schema.json (scripts/extract-group-schemas.mjs ... workspace)."
+}

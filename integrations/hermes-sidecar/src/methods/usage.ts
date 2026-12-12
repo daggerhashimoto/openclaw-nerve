@@ -1,14 +1,14 @@
 /**
- * Usage (HS-06): `sessions.usage`, `sessions.usage.logs`, `usage.status`.
+ * Usage: `sessions.usage`, `sessions.usage.logs`, `usage.status`.
  *
  * Hermes v1.0.0 keeps token and cost totals per session row (src/hermes/usage.ts says what each
  * column means) and no usage route of its own, so:
  *
  * - `sessions.usage` reads the session list with `include_children=true` (each compression segment,
  *   fork and delegate run as its own row, each with its own totals: captured from Hermes v1.0.0 at
- *   commit 2e0157dd on 2026-12-09, test/fixtures/hs-06-sessions-list-children.json; without
+ *   commit 2e0157dd on 2026-12-09, test/fixtures/usage-sessions-list-children.json; without
  *   children Hermes shows a rotated conversation as its tip carrying the root's totals,
- *   hs-06-sessions-list-rotated.json) and totals the sessions that started in the requested days
+ *   usage-sessions-list-rotated.json) and totals the sessions that started in the requested days
  *   (usageReport.ts says why the start day).
  *   The list comes newest activity first (gateway/platforms/api_server.py:2533-2539,
  *   `SessionOrder.LAST_ACTIVE`), so the read stops at the first page with nothing active since the
@@ -178,7 +178,7 @@ function keyFor(ctx: SidecarContext, record: UsageRecord): string {
  * The records of one conversation: its current Hermes session, and the compression segments
  * before it (a parent that ended with `end_reason: "compression"`; a fork's parent ended
  * `branched` and is another conversation). Captured from Hermes v1.0.0 at commit 2e0157dd on
- * 2026-12-09: test/fixtures/hs-06-sessions-list-children.json.
+ * 2026-12-09: test/fixtures/usage-sessions-list-children.json.
  *
  * Each segment started before the one that continues it (the same capture: the root at
  * 1796852204.6, then 1796852245.8 and 1796852245.9), so once a segment started before `fromMs`,

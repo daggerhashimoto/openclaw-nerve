@@ -1,7 +1,5 @@
 # Tools facade
 
-Written by the tools facade group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
-
 ## What it adds
 
 Nerve's server reads some things through the gateway's HTTP tool API, `POST /tools/invoke` (`server/lib/gateway-client.ts`), rather than the WebSocket. The sidecar answers the four tools Nerve uses there. Each one stands for gateway methods and calls them inside the sidecar, so it reads the same data and gets the same checks as the WebSocket methods:

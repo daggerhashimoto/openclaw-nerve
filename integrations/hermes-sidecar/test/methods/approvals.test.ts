@@ -1,13 +1,13 @@
 /**
- * Approvals end to end (HS-04): a protocol client, the sidecar, and a fake Hermes whose approval
- * prompts follow the captures in test/fixtures/hs-04-* (Hermes v1.0.0 at commit 2e0157dd,
+ * Approvals end to end: a protocol client, the sidecar, and a fake Hermes whose approval
+ * prompts follow the captures in test/fixtures/approvals-* (Hermes v1.0.0 at commit 2e0157dd,
  * 2026-12-09).
  *
  * Every list answer and every `exec.approval.requested` payload is read with Nerve's own reader
  * (`normalizeApproval` / `normalizeApprovalList`, src/features/attention/execApprovals.ts), and
  * the tests check what that reader makes of it: a field Nerve reads differently fails here.
  *
- * Nothing here relies on being the only reader of a Hermes route: other cards read run status too,
+ * Nothing here relies on being the only reader of a Hermes route: other groups read run status too,
  * so a status read is held by wrapping the sidecar's own call (`heldRead`), not by a one-shot delay
  * on the fake's route, and a tab that connects after a restart reads the list rather than waiting
  * for an event that may have gone out before it was there.
@@ -104,8 +104,8 @@ async function ask(c: GatewayClient, runId: string, steps: Step[] = [approvalSte
 /** The request and its presentation validate against the published definitions (the entry itself has none). */
 function expectSchemaValid(entry: Seen): void {
   const { allowedDecisions, ...request } = entry.raw.request;
-  expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
-  expectValidPayload('hs-04', 'ExecApprovalPresentation', {
+  expectValidPayload('approvals', 'ExecApprovalRequestParams', request);
+  expectValidPayload('approvals', 'ExecApprovalPresentation', {
     kind: 'exec',
     commandText: request.command,
     warningText: request.warningText ?? null,
@@ -117,7 +117,7 @@ function expectSchemaValid(entry: Seen): void {
 /**
  * Hold one status read of the approvals registry: Hermes answers with the run as it is now, and the
  * answer reaches the registry on `release()`. The registry's own call is wrapped, so a read another
- * card makes of the same route is neither held nor taken for it.
+ * group makes of the same route is neither held nor taken for it.
  */
 async function heldRead(hermesRunId: string): Promise<{ read: Promise<void>; release: () => void }> {
   const registry = approvalRegistry(h.sidecar.ctx)!;
@@ -337,7 +337,7 @@ describe('when Hermes stops waiting', () => {
   it('an answer Hermes refuses as stale drops the entry with a specific error', async () => {
     const c = await setup();
     const entry = await ask(c, 'stale');
-    // Hermes answered 409 stale_generation (test/fixtures/hs-04-approvals-error-after-stop.json)
+    // Hermes answered 409 stale_generation (test/fixtures/approvals-error-after-stop.json)
     h.fake.failNext('POST', '/v1/runs/:runId/approval', 409, { code: 'stale_generation' });
     await expect(resolve(c, entry.id, 'allow-once')).rejects.toMatchObject({
       code: 'INVALID_REQUEST',
@@ -731,19 +731,19 @@ describe('the captured streams, event by event', () => {
   }
 
   it('once: pending from approval.request to approval.settled', async () => {
-    expect(await replay('hs-04-approvals-once.sse')).toEqual({ pendingAfter: ['approval.request'], leftAt: 'approval.settled' });
+    expect(await replay('approvals-once.sse')).toEqual({ pendingAfter: ['approval.request'], leftAt: 'approval.settled' });
   });
 
   it('deny: pending from approval.request to approval.settled', async () => {
-    expect(await replay('hs-04-approvals-deny.sse')).toEqual({ pendingAfter: ['approval.request'], leftAt: 'approval.settled' });
+    expect(await replay('approvals-deny.sse')).toEqual({ pendingAfter: ['approval.request'], leftAt: 'approval.settled' });
   });
 
   it('nobody answers: leaves when the tool fails closed, long before the late approval.settled', async () => {
-    expect(await replay('hs-04-approvals-nobody.sse')).toEqual({ pendingAfter: ['approval.request'], leftAt: 'tool.completed' });
+    expect(await replay('approvals-nobody.sse')).toEqual({ pendingAfter: ['approval.request'], leftAt: 'tool.completed' });
   });
 
   it('stopped while pending: leaves when the stop ends the tool', async () => {
-    expect(await replay('hs-04-approvals-stop-while-pending.sse')).toEqual({ pendingAfter: ['approval.request'], leftAt: 'tool.completed' });
+    expect(await replay('approvals-stop-while-pending.sse')).toEqual({ pendingAfter: ['approval.request'], leftAt: 'tool.completed' });
   });
 
   it('the fake answers with the captured shape', async () => {
@@ -754,7 +754,7 @@ describe('the captured streams, event by event', () => {
       executionGeneration: 1,
       choice: 'once',
     });
-    const capture = JSON.parse(readFileSync(path.join(fixtures, 'hs-04-approvals-once-respond.json'), 'utf8')) as { request: { body: Record<string, unknown> }; response: { body: Record<string, unknown> } };
+    const capture = JSON.parse(readFileSync(path.join(fixtures, 'approvals-once-respond.json'), 'utf8')) as { request: { body: Record<string, unknown> }; response: { body: Record<string, unknown> } };
     expect(Object.keys(answered).sort()).toEqual(Object.keys(capture.response.body).sort());
     expect(answered.status).toBe(capture.response.body.status);
     expect(Object.keys(approvalPosts()[0].body as object).sort()).toEqual(Object.keys(capture.request.body).sort());

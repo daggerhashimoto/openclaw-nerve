@@ -1,6 +1,6 @@
 /**
  * models.list against the fake Hermes, whose model options are the capture
- * test/fixtures/hs-02-models-options.json (Hermes v1.0.0): OpenCode Go with credentials and 63
+ * test/fixtures/models-models-options.json (Hermes v1.0.0): OpenCode Go with credentials and 63
  * models, every other provider without, default opencode-go / deepseek-v4.1-flash.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -22,9 +22,9 @@ describe('models.list', () => {
     h = await startHarness();
     const c = await h.client();
     const params = { includeDetails: true, agentId: 'hermes' };
-    expectValidPayload('hs-02', 'ModelsListParams', params);
+    expectValidPayload('models', 'ModelsListParams', params);
     const result = await c.request('models.list', params) as { models: Row[] };
-    expectValidPayload('hs-02', 'ModelsListResult', result);
+    expectValidPayload('models', 'ModelsListResult', result);
     expect(result.models).toHaveLength(63);
     expect(result.models.every((m) => m.provider === 'opencode-go' && m.id === `opencode-go/${m.name}` && m.available === true)).toBe(true);
     expect(result.models.every((m) => m.providerName === 'OpenCode Go')).toBe(true);

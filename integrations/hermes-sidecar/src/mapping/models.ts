@@ -1,8 +1,8 @@
 /**
- * Model references, as HS-01 and HS-02 must agree on them.
+ * Model references, as sessions and models must agree on them.
  *
  * A model reference is the string Nerve shows and sends back: `<provider>/<model>`, for example
- * `opencode-go/deepseek-v4.1-flash`. HS-02's `models.list` lists models that way; HS-01 takes one
+ * `opencode-go/deepseek-v4.1-flash`. `models.list` lists models that way; the sessions group takes one
  * from `sessions.patch` and sends it to Hermes split into separate `provider` and `model` fields,
  * on every run body (`/v1/runs` ignores a session's stored model lock) and in a model lock.
  * A lock created with the provider-prefixed form breaks Hermes' own session chat (every turn fails

@@ -1,0 +1,8 @@
+{
+ "group": "usage",
+ "what": "usage: sessions.usage, sessions.usage.logs, usage.status",
+ "patterns": [
+  "^SessionsUsage"
+ ],
+ "note": "Owned by usage: add a pattern here and regenerate only usage.schema.json (scripts/extract-group-schemas.mjs ... usage)."
+}

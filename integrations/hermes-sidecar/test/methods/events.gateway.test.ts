@@ -1,10 +1,10 @@
 /**
- * HS-07 through the real sidecar and the fake Hermes: subscriptions, rows of a turn sent from
+ * Session events through the real sidecar and the fake Hermes: subscriptions, rows of a turn sent from
  * another client and of turns made "by someone else" in Hermes (its CLI, its cron), the session
  * list's changes, reconnects, and no requests to Hermes while nobody is connected.
  *
  * Turns outside the sidecar are made in the fake with `store.startRun` and `appendRow`, on sessions
- * shaped like the captures in test/fixtures/hs-07-*.json (captured from Hermes v1.0.0 at commit
+ * shaped like the captures in test/fixtures/events-*.json (captured from Hermes v1.0.0 at commit
  * 2e0157dd on 2026-12-09): a CLI session `local-<64 hex>` with `source: "local"`, a cron session
  * with `source: "cron"`.
  */
@@ -21,10 +21,10 @@ const MAIN = 'agent:hermes:main';
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 const captured = (name: string) => (JSON.parse(readFileSync(path.join(FIXTURES, name), 'utf8')) as { response: { body: unknown } }).response.body;
 
-const CLI_PAGE = asMessagesPage(captured('hs-07-cli-session-messages.json'), 'requested');
+const CLI_PAGE = asMessagesPage(captured('events-cli-session-messages.json'), 'requested');
 const CLI_ID = CLI_PAGE.sessionId;
 const CLI_KEY = `agent:hermes:direct:${CLI_ID}`;
-const CRON = asSessionList(captured('hs-07-sessions-source-cron.json')).sessions[0];
+const CRON = asSessionList(captured('events-sessions-source-cron.json')).sessions[0];
 
 interface Entry { role: string; content: Array<{ type: string; text?: string }>; __openclaw: { id: string; runId?: string }; idempotencyKey?: string }
 interface Committed { sessionKey: string; agentId: string; message: Entry; messageId: string; runId?: string }
@@ -72,8 +72,8 @@ describe('sessions.messages.subscribe and unsubscribe', () => {
     expect(features.methods).toEqual(expect.arrayContaining(['sessions.messages.subscribe', 'sessions.messages.unsubscribe']));
     expect(features.events).toEqual(expect.arrayContaining(['session.message', 'sessions.changed']));
     const params = { key: MAIN };
-    expectValidPayload('hs-07', 'SessionsMessagesSubscribeParams', params);
-    expectValidPayload('hs-07', 'SessionsMessagesUnsubscribeParams', params);
+    expectValidPayload('events', 'SessionsMessagesSubscribeParams', params);
+    expectValidPayload('events', 'SessionsMessagesUnsubscribeParams', params);
     expect(await c.request('sessions.messages.subscribe', params)).toEqual({ subscribed: true, key: MAIN, agentId: 'hermes' });
     expect(await c.request('sessions.messages.subscribe', { key: MAIN, agentId: 'hermes', subscriptionId: 'tab-1' })).toEqual({ subscribed: true, key: MAIN, agentId: 'hermes' });
     expect(await c.request('sessions.messages.unsubscribe', params)).toEqual({ unsubscribed: true, key: MAIN });
@@ -152,7 +152,7 @@ describe('a turn sent from one client, in a second client on the same session', 
     expect(seen.map(idNumber)).toEqual([...seen.map(idNumber)].sort((x, y) => x - y));
     expect((await history(b, MAIN)).map((m) => m.__openclaw.id)).toEqual(seen);
     expect(ids(a)).toEqual(seen);
-    // The run's end nudge is the core's (it names the run); this card sends no second one
+    // The run's end nudge is the core's (it names the run); this group sends no second one
     expect(changes(b).filter((c) => c.runId === undefined && c.phase === 'message')).toEqual([]);
   });
 });
@@ -356,7 +356,7 @@ describe('cost', () => {
 describe('frames', () => {
   it('are valid protocol frames, and session.message carries what chat.history shows for the row', async () => {
     const dir = await import('node:os').then((os) => os.tmpdir());
-    const log = path.join(dir, `hs07-frames-${process.pid}-${Date.now()}.jsonl`);
+    const log = path.join(dir, `events-frames-${process.pid}-${Date.now()}.jsonl`);
     try {
       // Inside the try: the sidecar makes the log before it listens, so a failed start leaves one too
       await start({ HERMES_SIDECAR_FRAME_LOG: log }, { seed: seedCli });

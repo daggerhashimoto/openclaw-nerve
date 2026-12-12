@@ -1,8 +1,0 @@
-{
- "card": "hs-06",
- "what": "usage: sessions.usage, sessions.usage.logs, usage.status",
- "patterns": [
-  "^SessionsUsage"
- ],
- "note": "Owned by HS-06: add a pattern here and regenerate only hs-06.schema.json (scripts/extract-card-schemas.mjs ... hs-06)."
-}

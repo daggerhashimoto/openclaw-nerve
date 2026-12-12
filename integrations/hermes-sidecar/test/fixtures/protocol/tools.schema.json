@@ -1,0 +1,137 @@
+{
+ "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for tools, written by scripts/extract-group-schemas.mjs from test/fixtures/protocol/tools.roots.json: 3 definitions named there and what they reference, and the methods map entries of the manifest methods owned by tools. Definitions are copied unchanged.",
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$id": "https://openclaw.ai/protocol.schema.json#tools",
+ "methods": {},
+ "roots": [
+  "ToolsInvokeError",
+  "ToolsInvokeParams",
+  "ToolsInvokeResult"
+ ],
+ "definitions": {
+  "ToolsInvokeError": {
+   "type": "object",
+   "required": [
+    "code",
+    "message"
+   ],
+   "properties": {
+    "code": {
+     "type": "string",
+     "minLength": 1
+    },
+    "message": {
+     "type": "string",
+     "minLength": 1
+    },
+    "details": {}
+   },
+   "additionalProperties": false
+  },
+  "ToolsInvokeParams": {
+   "type": "object",
+   "required": [
+    "name"
+   ],
+   "properties": {
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "args": {
+     "type": "object",
+     "patternProperties": {
+      "^.*$": {}
+     }
+    },
+    "sessionKey": {
+     "type": "string",
+     "minLength": 1
+    },
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "confirm": {
+     "type": "boolean"
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "minLength": 1
+    },
+    "conversationReadOrigin": {
+     "type": "string",
+     "const": "direct-operator"
+    }
+   },
+   "additionalProperties": false
+  },
+  "ToolsInvokeResult": {
+   "type": "object",
+   "required": [
+    "ok",
+    "toolName"
+   ],
+   "properties": {
+    "ok": {
+     "type": "boolean"
+    },
+    "toolName": {
+     "type": "string",
+     "minLength": 1
+    },
+    "output": {},
+    "requiresApproval": {
+     "type": "boolean"
+    },
+    "approvalId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "source": {
+     "anyOf": [
+      {
+       "type": "string",
+       "const": "core"
+      },
+      {
+       "type": "string",
+       "const": "plugin"
+      },
+      {
+       "type": "string",
+       "const": "mcp"
+      },
+      {
+       "type": "string",
+       "const": "channel"
+      },
+      {
+       "type": "string"
+      }
+     ]
+    },
+    "error": {
+     "type": "object",
+     "required": [
+      "code",
+      "message"
+     ],
+     "properties": {
+      "code": {
+       "type": "string",
+       "minLength": 1
+      },
+      "message": {
+       "type": "string",
+       "minLength": 1
+      },
+      "details": {}
+     },
+     "additionalProperties": false
+    }
+   },
+   "additionalProperties": false
+  }
+ }
+}

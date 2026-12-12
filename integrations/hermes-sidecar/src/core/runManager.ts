@@ -89,7 +89,7 @@ export interface RunRef {
 }
 
 /**
- * A listener for raw Hermes run events: how HS-04 (approvals) and HS-05 (clarify) see a run.
+ * A listener for raw Hermes run events: how approvals and questions see a run.
  * After a restart, a resumed run's earlier events are delivered again with `replayed: true`, so a
  * listener can rebuild what it held (a pending approval, say).
  *
@@ -125,7 +125,7 @@ export interface RunEventInfo {
 
 /**
  * The model a session's runs use. `/v1/runs` ignores a session's stored model lock, so the model
- * goes in every run body. HS-01 (the model picker) supplies it with `RunManager.setRunOptions`
+ * goes in every run body. The model picker supplies it with `RunManager.setRunOptions`
  * from its group's `attach`; until then runs use Hermes' configured model. The source is asked at a
  * send's first POST, with the send on record as `posting`; a resend of a send whose answer was lost
  * repeats what it gave then (`SendRecord.posted`), as Hermes replays a key only for the same body.
@@ -133,7 +133,7 @@ export interface RunEventInfo {
 export interface RunOptions {
   model?: string;
   provider?: string;
-  /** Hermes `model_options` for the run (HS-01: the reasoning effort). */
+  /** Hermes `model_options` for the run (the reasoning effort). */
   modelOptions?: Record<string, unknown>;
 }
 
@@ -314,7 +314,7 @@ export class RunManager {
     return done;
   }
 
-  /** Where each run's model comes from (HS-01's seam; see RunOptions). */
+  /** Where each run's model comes from (see RunOptions). */
   setRunOptions(source: RunOptionsSource): void {
     this.runOptions = source;
   }
@@ -607,7 +607,7 @@ export class RunManager {
         this.admitting += 1;
         admitted = true;
         this.deps.state.putSend(posting);
-        // The card's options are asked for with the send on record as being posted (HS-01 finds the
+        // The group's options are asked for with the send on record as being posted (the sessions group finds the
         // send's own effort by it), and kept with it before the write: a resend repeats them
         // A copy, taken once: the source may change the object it gave, and the request on disk and the one posted must be the same
         const request: PostedRun = posting.posted ?? snapshot({ sessionId: session.sessionId, ...(this.runOptions(record.sessionKey) ?? {}) });
@@ -624,7 +624,7 @@ export class RunManager {
         // A queued send can be taken off the queue while its own first write is still out; when that
         // write fails, its caller is told it was not taken and the reservation is undone. Never post it then.
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
-        // The key was mapped to another conversation while this waited (a card reset it, say): post
+        // The key was mapped to another conversation while this waited (a group reset it, say): post
         // there instead, with that session's floor. A send posted before stays where Hermes may hold it.
         const now = this.deps.state.session(record.sessionKey);
         const moved = now?.sessionId && now.sessionId !== session.sessionId && now.lineageRootId !== session.lineageRootId;
@@ -753,7 +753,7 @@ export class RunManager {
 
   /**
    * A run's frames (`chat`, `agent`) and its `sessions.changed` nudge carry the conversation: only a
-   * connection with the scope to read a chat gets them, as the cards filter their own events.
+   * connection with the scope to read a chat gets them, as the groups filter their own events.
    */
   private readonly mayRead = (conn: Connection): boolean => scopeAllows(conn.scopes, methodScope('chat.history') ?? 'operator.read');
 

@@ -14,21 +14,21 @@
  *   answer, which Hermes takes as "skipped" (session_pending_controls.py:102-103). A question is
  *   answered once: a second answer while the first is on its way is refused, and Hermes refuses
  *   one for a prompt that is no longer pending (409 `approval_not_pending` or `stale_generation`,
- *   test/fixtures/hs-05-clarify-choice-respond-again.json, hs-05-clarify-error-stale-generation.json).
+ *   test/fixtures/questions-clarify-choice-respond-again.json, questions-clarify-error-stale-generation.json).
  * - A question ends when it is answered or skipped here, when Hermes settles it without an answer
  *   (`clarify.settled`: its clarify timeout, 90 s by default, after which the turn goes on without
- *   an answer, test/fixtures/hs-05-clarify-unanswered.sse; or a stop, which settles the prompt and
+ *   an answer, test/fixtures/questions-clarify-unanswered.sse; or a stop, which settles the prompt and
  *   cancels the run), and when its run ends. An unanswered settle is reported `cancelled` when the
  *   run then ends cancelled (a stop) and `expired` otherwise. A question is reported `answered`
  *   (or skipped) only when Hermes says it took the answer: its 200 `resolved` reply, or, after an
  *   answer it did not reply to, what it recorded (`verify`). `clarify.settled` carries only
  *   `{prompt_id, execution_generation}` whether the prompt was answered or timed out
- *   (test/fixtures/hs-05-clarify-choice.sse, hs-05-clarify-unanswered.sse), so after such an answer
+ *   (test/fixtures/questions-clarify-choice.sse, questions-clarify-unanswered.sse), so after such an answer
  *   only the clarify tool's result in the transcript tells what Hermes took. The next question of
  *   the same call does not: Hermes asks it after any answer or skip, from any client.
  * - After a restart the sidecar resumes its runs, and Hermes replays their events (runManager.ts):
  *   replayed prompts are taken back silently, then checked against the run's `pending_controls`
- *   (GET /v1/runs/{id}, test/fixtures/hs-05-clarify-choice-run-waiting.json), which is what Hermes
+ *   (GET /v1/runs/{id}, test/fixtures/questions-clarify-choice-run-waiting.json), which is what Hermes
  *   still waits on; those are sent again. The runs the sidecar was following are checked that way
  *   at startup too, in case Hermes' 1000-event backlog no longer holds the prompt; at most
  *   MAX_RECONCILES at a time, the rest wait their turn.
@@ -40,7 +40,7 @@
  *
  * The group runs only when clarify can happen (`enabled`): Hermes' API platform leaves the clarify
  * tool out unless its config adds it (tools/toolsets.py:210-213; without it no `clarify.request`
- * ever comes, test/fixtures/hs-05-clarify-default-off-api-server.sse). See docs/questions.md.
+ * ever comes, test/fixtures/questions-clarify-default-off-api-server.sse). See docs/questions.md.
  */
 import { HermesError } from '../hermes/http.js';
 import { TERMINAL_RUN_EVENTS, TERMINAL_RUN_STATUSES, type HermesRunEvent } from '../hermes/types.js';
@@ -356,7 +356,7 @@ class QuestionDesk {
       this.clarifySteps.delete(run.hermesRunId);
     }
     if (this.entries.size === 0) return;
-    // After a stop the run ends cancelled; after a timeout the turn goes on (hs-05-clarify-unanswered.sse)
+    // After a stop the run ends cancelled; after a timeout the turn goes on (questions-clarify-unanswered.sse)
     const stopped = event.event === 'run.cancelled' || event.event === 'run.interrupted';
     const callEnd = event.event === 'tool.completed' && event.tool === 'clarify' ? (typeof event.tool_call_id === 'string' ? event.tool_call_id : '') : null;
     for (const entry of this.ofRun(run.hermesRunId)) {
@@ -461,8 +461,8 @@ class QuestionDesk {
 
   /**
    * End a question Hermes settled after an answer sent here that it did not confirm, as what Hermes
-   * took. The settle event cannot tell (it is the same for an answer and a timeout, hs-05-clarify-
-   * choice.sse and hs-05-clarify-unanswered.sse). Nor can the next question of the same call: Hermes
+   * took. The settle event cannot tell (it is the same for an answer and a timeout, questions-clarify-
+   * choice.sse and questions-clarify-unanswered.sse). Nor can the next question of the same call: Hermes
    * asks it after any answer or skip (gateway/run_turn_runner.py:745-760), from this sidecar or
    * another client (gateway/session_pending_controls.py:76-112), so it does not say which answer
    * counted. What does is the clarify tool's result in the transcript, written when the call ends:

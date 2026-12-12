@@ -71,8 +71,9 @@ describe('audio-feedback', () => {
     setUiSoundVolume = mod.setUiSoundVolume;
     normalizeUiSoundVolume = mod.normalizeUiSoundVolume;
 
-    // Wait for preloads to complete
-    await new Promise(r => setTimeout(r, 10));
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    setUiSoundVolume(1);
+    await vi.waitFor(() => expect(mockDecodeAudioData).toHaveBeenCalledTimes(4));
   });
 
   describe('ensureAudioContext', () => {
@@ -82,7 +83,7 @@ describe('audio-feedback', () => {
   });
 
   describe('preloading', () => {
-    it('should fetch all 4 sound files on module load', () => {
+    it('warms all four sounds after the saved volume is applied', () => {
       const fetchCalls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls;
       const urls = fetchCalls.map((c: string[]) => c[0]);
       expect(urls).toContain('/sounds/wake.mp3');
@@ -93,6 +94,25 @@ describe('audio-feedback', () => {
 
     it('should decode audio data for each file', () => {
       expect(mockDecodeAudioData).toHaveBeenCalled();
+    });
+
+    it('skips muted sounds and retries only the failed load on interaction', async () => {
+      vi.resetModules();
+      const audio = await import('./audio-feedback');
+      const fetchMock = vi.mocked(globalThis.fetch);
+      fetchMock.mockClear();
+      audio.setUiSoundVolume(0);
+      audio.ensureAudioContext();
+      expect(fetchMock).not.toHaveBeenCalled();
+      fetchMock.mockRejectedValueOnce(new Error('offline'));
+      audio.setUiSoundVolume(1);
+      await vi.waitFor(() => expect(mockDecodeAudioData).toHaveBeenCalledTimes(7));
+      audio.ensureAudioContext();
+      audio.ensureAudioContext();
+      await vi.waitFor(() => expect(mockDecodeAudioData).toHaveBeenCalledTimes(8));
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+      audio.playWakePing();
+      expect(mockStart).toHaveBeenCalledOnce();
     });
   });
 

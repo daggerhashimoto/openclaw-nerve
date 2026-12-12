@@ -40,6 +40,8 @@ export interface Session {
   thinkingDefault?: string;
   /** The provider of `model`, which sessions.list reports as a bare id. */
   modelProvider?: string;
+  /** The next run uses the configured default, even when the transcript names a model. */
+  modelInherited?: boolean;
   /** The harness that runs the session, as sessions.list reports it. */
   agentRuntime?: { id: string; source?: string };
   /** The gateway fixed this session's model (a harness-owned session): no model change is accepted. */
@@ -335,7 +337,7 @@ export interface GatewayResponse {
   id: string;
   ok: boolean;
   payload?: unknown;
-  error?: { message: string; code?: string; details?: unknown };
+  error?: { message: string; code?: string; details?: unknown; retryable?: boolean; retryAfterMs?: number };
 }
 
 export type GatewayMessage = GatewayEvent | GatewayRequest | GatewayResponse;

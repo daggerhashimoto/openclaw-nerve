@@ -1,9 +1,11 @@
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useDroppable, useDndContext } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import type { KanbanTask, TaskStatus } from './types';
 import { KanbanCard } from './KanbanCard';
 import { columnTitle } from './tone';
+
+const CARDS_PER_PAGE = 50;
 
 interface KanbanColumnProps {
   status: TaskStatus;
@@ -28,7 +30,9 @@ export const KanbanColumn = memo(function KanbanColumn({ status, tasks, onCardCl
   const { active, over } = useDndContext();
 
   // Stable list of sortable ids for this column
-  const taskIds = useMemo(() => tasks.map((t) => t.id), [tasks]);
+  const [limit, setLimit] = useState(CARDS_PER_PAGE);
+  const visible = useMemo(() => tasks.slice(0, limit), [tasks, limit]);
+  const taskIds = useMemo(() => visible.map((t) => t.id), [visible]);
 
   // Highlight when dragging over this column OR over any card in this column
   const isOverColumn = isDirectlyOver || (
@@ -61,9 +65,15 @@ export const KanbanColumn = memo(function KanbanColumn({ status, tasks, onCardCl
               No tasks
             </div>
           ) : (
-            tasks.map(task => (
+            visible.map(task => (
               <KanbanCard key={task.id} task={task} onClick={onCardClick} hue={hueFor?.(task)} />
             ))
+          )}
+          {tasks.length > limit && (
+            <button type="button" className="min-h-[44px] shrink-0 text-[0.867rem] underline"
+              onClick={() => setLimit(n => n + CARDS_PER_PAGE)}>
+              Show {Math.min(CARDS_PER_PAGE, tasks.length - limit)} more · {tasks.length - limit} remaining
+            </button>
           )}
         </div>
       </SortableContext>

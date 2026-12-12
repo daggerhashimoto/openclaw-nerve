@@ -14,6 +14,17 @@ import type { CallDeepLink, CallDeepLinkAction } from './types';
 const CALL_ID_RE = /^call_[A-Za-z0-9_-]{8,64}$/;
 export const CALL_ACTION_MESSAGE_TYPE = 'nerve:call-action';
 
+/** Acknowledge only answers accepted by a mounted calls handler. */
+export function subscribeToAndroidAnswers(handler: (link: CallDeepLink) => void): () => void {
+  const onAnswer = (event: Event) => {
+    if (!(event instanceof CustomEvent) || typeof event.detail !== 'string' || !CALL_ID_RE.test(event.detail)) return;
+    handler({ callId: event.detail, action: 'answer' });
+    event.preventDefault();
+  };
+  window.addEventListener('nerve-android:answer', onAnswer);
+  return () => window.removeEventListener('nerve-android:answer', onAnswer);
+}
+
 function toAction(value: unknown): CallDeepLinkAction | null {
   return value === 'answer' || value === 'decline' ? value : null;
 }

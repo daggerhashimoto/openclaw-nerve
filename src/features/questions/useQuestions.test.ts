@@ -135,6 +135,19 @@ describe('useQuestions', () => {
     expect(hook.result.current.routeComposerMessage('agent:main:main', 'hi')).toBe(false);
   });
 
+  it('moves a private answer to its masked field and keeps the notice free of its contents', async () => {
+    const { hook, emit, calls } = setup();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    emit('question.requested', lifestyleRecord({ questions: [
+      { questionId: 'code', question: 'Enter your code', isSecret: true, options: [] },
+    ] }));
+    act(() => { hook.result.current.routeComposerMessage(SESSION, ' private-example ', 'q-1'); });
+    const state = hook.result.current.state;
+    expect(state.drafts['q-1'].code.freeText).toBe(' private-example ');
+    expect(state.notices['q-1']).toMatch(/masked field/);
+    expect(state.notices['q-1']).not.toContain('private-example');
+  });
+
   it('routes into the question the caller names, when the session has more than one', async () => {
     const { hook, emit, calls } = setup();
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -170,8 +183,13 @@ describe('useQuestions', () => {
     await waitFor(() => expect(pendingForSession(result.current.state, SESSION)).toHaveLength(1));
 
     act(() => { result.current.toggleOption('q-1', 'use_moment', 'Evenings'); });
-    act(() => { void result.current.submit('q-1'); });
+    act(() => {
+      void result.current.submit('q-1');
+      expect(result.current.routeComposerMessage(SESSION, 'Mornings', 'q-1')).toBe(false);
+    });
     expect(result.current.state.submitting['q-1']).toBe(true);
+    expect(result.current.routeComposerMessage(SESSION, 'Mornings', 'q-1')).toBe(false);
+    expect(result.current.state.drafts['q-1'].use_moment.selected).toEqual(['Evenings']);
 
     rerender({ connectionState: 'reconnecting' });
     await waitFor(() => expect(result.current.state.submitting['q-1']).toBeFalsy());

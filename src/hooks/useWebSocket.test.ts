@@ -1224,6 +1224,19 @@ describe('useWebSocket', () => {
       expect((rpcError as GatewayRequestError).message).toBe('Antigravity uses native tools that can’t run inside the OpenClaw sandbox.');
       expect((rpcError as GatewayRequestError).code).toBe('INVALID_REQUEST');
       expect((rpcError as GatewayRequestError).details).toEqual(details);
+
+      const busy = result.current.rpc('sessions.patch', { key: 'k', model: null });
+      const last = JSON.parse(wsInstances[0].sentMessages.at(-1)!);
+      const sent = wsInstances[0].sentMessages.length;
+      wsInstances[0].simulateMessage({
+        type: 'res', id: last.id, ok: false,
+        error: { message: 'busy', retryable: true, retryAfterMs: 40_000 },
+      });
+      await expect(busy).rejects.toMatchObject({ retryAfterMs: 40_000, retryable: true });
+      expect(result.current.isPollDeferred()).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+      expect(result.current.isPollDeferred()).toBe(false);
+      expect(wsInstances[0].sentMessages).toHaveLength(sent);
     });
 
     it('should reject RPC calls when not connected', async () => {

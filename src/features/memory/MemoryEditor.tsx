@@ -5,6 +5,7 @@
  * save/cancel actions.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Save, X, Loader2, ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -306,9 +307,7 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
       {/* Editor content: the window warms while the operator types in it */}
       <div className="nerve-window flex-1 min-h-0 flex flex-col">
         {isLoading ? (
-          <div className="flex-1 flex items-center justify-center">
-            <Loader2 size={16} className="animate-spin text-muted-foreground" />
-          </div>
+          <LoadingStatus label="Loading memory" fill />
         ) : (
           <textarea
             ref={textareaRef}

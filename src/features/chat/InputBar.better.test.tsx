@@ -257,6 +257,9 @@ describe('InputBar Better button', () => {
 
     sessionMock.currentSession = 'agent:main:chat-b';
     rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    expect(textarea().value).toBe('');
+    expect(betterButton()).toBeDisabled();
+    type('chat b draft');
     expect(betterButton()).toBeEnabled();
     fireEvent.click(betterButton());
 
@@ -439,10 +442,13 @@ describe('InputBar Better button', () => {
     sessionMock.currentSession = 'agent:main:chat-a';
     rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
     expect(await screen.findByRole('button', { name: 'Use this' })).toBeInTheDocument();
-    expect(textarea().value).toBe('draft for chat b');
+    expect(textarea().value).toBe('original prompt');
 
     fireEvent.click(screen.getByRole('button', { name: 'Use this' }));
     expect(textarea().value).toBe('the rewrite');
+    sessionMock.currentSession = 'agent:main:chat-b';
+    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    expect(textarea().value).toBe('draft for chat b');
   });
 
   it('reattaches to a run after a reload', async () => {

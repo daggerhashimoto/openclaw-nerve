@@ -1,3 +1,4 @@
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState, useMemo, useEffect } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { TokenData, TokenEntry, TokenRange } from '@/types';
@@ -422,7 +423,7 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
         {unavailable ? (
           <GatewayUnavailable what="usage" className="text-left" />
         ) : !data ? (
-          <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">Loading usage</div>
+          <LoadingStatus label="Loading usage" />
         ) : entries.length === 0 ? (
           !data.error && (
             <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">

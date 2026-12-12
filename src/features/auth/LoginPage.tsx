@@ -16,9 +16,10 @@ import NerveLogo from '@/components/NerveLogo';
 interface LoginPageProps {
   onLogin: (password: string) => Promise<void>;
   error: string;
+  usesGatewayToken?: boolean;
 }
 
-export function LoginPage({ onLogin, error }: LoginPageProps) {
+export function LoginPage({ onLogin, error, usesGatewayToken }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -67,14 +68,14 @@ export function LoginPage({ onLogin, error }: LoginPageProps) {
             className="nerve-window-frame nerve-login-window overflow-hidden rounded-[4px]"
           >
             <div className="nerve-window">
-              <label htmlFor="nerve-password" className="sr-only">Password</label>
+              <label htmlFor="nerve-password" className="sr-only">{usesGatewayToken ? 'Gateway token' : 'Password'}</label>
               <input
                 ref={inputRef}
                 id="nerve-password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password"
+                placeholder={usesGatewayToken ? 'Gateway token' : 'Password'}
                 autoComplete="current-password"
                 disabled={submitting}
                 spellCheck={false}
@@ -92,7 +93,7 @@ export function LoginPage({ onLogin, error }: LoginPageProps) {
                 <Button
                   type="submit"
                   disabled={!canSubmit}
-                  className="send-btn ml-auto sm:ml-0"
+                  className="send-btn ml-auto min-h-[44px] sm:ml-0"
                 >
                   Sign in
                   <ArrowRight size={14} aria-hidden="true" />
@@ -112,7 +113,7 @@ export function LoginPage({ onLogin, error }: LoginPageProps) {
         </div>
 
         <p className="mt-4 pl-3 text-[0.8rem] leading-relaxed text-muted-foreground">
-          Enter the password configured for this deployment. The gateway token also works where password auth falls back to it.
+          {usesGatewayToken ? 'Use the gateway token for this server.' : 'Use the password for this Nerve server.'}
         </p>
       </div>
     </div>

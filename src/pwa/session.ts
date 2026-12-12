@@ -9,6 +9,7 @@
  * The HTTP session cookie is untouched here; `/api/auth/logout` clears it.
  */
 import { clearBetterClientState } from '@/features/chat/better/store';
+import { clearComposerDrafts } from '@/features/chat/composerDrafts';
 
 const SENSITIVE_STORAGE_PREFIXES = [
   'nerve-input-history',
@@ -77,15 +78,24 @@ export async function clearServiceWorkerCaches(): Promise<string[]> {
 
 /** Sign-out cleanup used by `useAuth.logout`. */
 export async function clearClientSessionState(): Promise<void> {
+  clearComposerDrafts();
   clearBetterClientState();
   clearLocalSensitiveState();
+  // A stalled Cache Storage operation must not keep a confirmed logout locked
+  // indefinitely. No conversation or API data is cached by this worker.
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    await clearServiceWorkerCaches();
+    await Promise.race([
+      clearServiceWorkerCaches(),
+      new Promise<void>(resolve => { timeout = setTimeout(resolve, 3000); }),
+    ]);
   } catch {
     // A cache API failure must not block sign-out.
+  } finally {
+    clearTimeout(timeout);
   }
-  // The signed-in UI stays editable while the caches are deleted, so a draft
-  // can land after the first sweep. Sweep again before the login snapshot.
+  // Unmounting an editor may have flushed a final draft during teardown.
+  clearComposerDrafts();
   clearBetterClientState();
   clearLocalSensitiveState();
 }

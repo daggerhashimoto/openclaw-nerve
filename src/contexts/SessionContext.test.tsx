@@ -150,6 +150,56 @@ describe('SessionContext', () => {
     }) as typeof fetch;
   });
 
+  it('reports a failed first list, recovers on retry and keeps the last good rows on a later failure', async () => {
+    let available = false;
+    rpcMock.mockImplementation(async (method: string) => {
+      if (method !== 'sessions.list') return {};
+      return available ? { sessions: [{ sessionKey: 'agent:main:main', label: 'Main' }] } : {};
+    });
+    function ListState() {
+      const { sessionsReady, sessionsError, sessionsUpdatedAt } = useSessionContext();
+      return <div data-testid="list-state">{sessionsError ? (sessionsUpdatedAt ? 'stale' : 'failed') : sessionsReady ? 'ready' : 'loading'}</div>;
+    }
+    render(<SessionProvider><SessionLabels /><SessionRefreshProbe /><ListState /></SessionProvider>);
+    await waitFor(() => expect(screen.getByTestId('list-state')).toHaveTextContent('failed'));
+    available = true;
+    screen.getByTestId('refresh-sessions').click();
+    await waitFor(() => expect(screen.getByTestId('list-state')).toHaveTextContent('ready'));
+    available = false;
+    screen.getByTestId('refresh-sessions').click();
+    await waitFor(() => expect(screen.getByTestId('list-state')).toHaveTextContent('stale'));
+    expect(screen.getByText('Main')).toBeInTheDocument();
+  });
+
+  it.each([1, 10])('discovers children of all %i listed roots without a synthetic main agent', async count => {
+    const roots = Array.from({ length: count }, (_, i) => ({ key: `agent:ops${i}:main` }));
+    const reportSessions = vi.fn();
+    mockUseGateway.mockReturnValue({ connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, reportSessions });
+    rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+      if (method !== 'sessions.list') return {};
+      const root = params?.spawnedBy;
+      return { sessions: root ? [{ key: root.replace(/:main$/, ':subagent:worker') }] : roots };
+    });
+    render(<SessionProvider><SessionLabels /></SessionProvider>);
+    await screen.findByText('agent:ops0:subagent:worker');
+    expect(reportSessions.mock.calls.at(-1)?.[0]).toHaveLength(count * 2);
+    expect(rpcMock.mock.calls.filter(([method]) => method === 'sessions.list')).toHaveLength(count + 1);
+  });
+
+  it('postpones the scheduled read when busy and shares the in-flight refresh', async () => {
+    vi.useFakeTimers();
+    const isPollDeferred = vi.fn(() => true);
+    mockUseGateway.mockReturnValue({ connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, isPollDeferred });
+    rpcMock.mockImplementation((method: string) => method === 'sessions.list' ? new Promise(() => {}) : Promise.resolve({}));
+    const fullReads = () => rpcMock.mock.calls.filter(([method, params]) => method === 'sessions.list' && !params.spawnedBy);
+    render(<SessionProvider><SessionLabels /></SessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(fullReads()).toHaveLength(0);
+    isPollDeferred.mockReturnValue(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fullReads()).toHaveLength(1);
+  });
+
   it('calls agents.create when spawning a root agent', async () => {
     function Spawn() {
       const { spawnSession } = useSessionContext();
@@ -756,9 +806,9 @@ describe('SessionContext', () => {
       expect(onError.mock.calls[0][0].message).toContain('still active');
       expect(deleteCalls()).toEqual(['agent:ops:subagent:helper-a', 'agent:ops:subagent:helper-b']);
       expect(listedKeys()).toEqual(['agent:main:main', 'agent:ops:main', 'agent:ops:subagent:lead', 'agent:ops:subagent:helper-b']);
-      expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main');
+      expect(screen.getByTestId('current-session')).toHaveTextContent('agent:ops:main');
       // A reload then opens the chat Nerve moved to, not the deleted one
-      expect(sessionStorage.getItem('nerve:openSession')).toBe('agent:main:main');
+      expect(sessionStorage.getItem('nerve:openSession')).toBe('agent:ops:main');
     });
 
     it('drops the pins of exactly the sessions it deleted, also when a later delete in the tree fails', async () => {
@@ -1597,6 +1647,20 @@ describe('SessionContext', () => {
       expect(seen).toEqual(['', 'agent:main:main']);
       expect(sessionStorage.getItem('nerve:openSession')).toBe('agent:main:main');
     });
+  });
+
+  it('waits for the gateway default on an empty list instead of opening an unlisted main agent', async () => {
+    let finish!: (answer: unknown) => void;
+    const roster = new Promise(resolve => { finish = resolve; });
+    rpcMock.mockImplementation(async (method: string) => method === 'agents.list' ? roster : { sessions: [] });
+    function Probe() {
+      const { sessionsReady, currentSession } = useSessionContext();
+      return <div>{sessionsReady ? 'ready' : 'pending'}:{currentSession}</div>;
+    }
+    render(<SessionProvider><Probe /></SessionProvider>);
+    await screen.findByText('ready:');
+    await act(async () => finish({ defaultId: 'ops', mainKey: 'desk', agents: [{ id: 'ops' }] }));
+    expect(screen.getByText('ready:agent:ops:desk')).toBeInTheDocument();
   });
 
   it('opens the default agent\'s main chat on a new gateway that lists no session yet, so the first message has a chat to go to', async () => {

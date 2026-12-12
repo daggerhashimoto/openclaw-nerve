@@ -441,11 +441,14 @@ describe('ChatContext realtime handling (protocol v4)', () => {
     expect(getChat().messages.map((m) => m.rawText)).toEqual(['Earlier', 'Hello']);
   });
 
-  it('keeps a prompt that failed to send through a history reload, still failed', async () => {
+  it.each([
+    { error: 'attachments_invalid_name', failed: true, unconfirmed: false },
+    { error: 'Disconnected', failed: false, unconfirmed: true },
+  ])('preserves delivery state through a history reload after $error', async ({ error, failed, unconfirmed }) => {
     const { getChat, rpcMock } = await setup([earlier]);
     const base = rpcMock.getMockImplementation()!;
     rpcMock.mockImplementation((method: string) => (
-      method === 'chat.send' ? Promise.reject(new Error('Disconnected')) : base(method)
+      method === 'chat.send' ? Promise.reject(new Error(error)) : base(method)
     ));
 
     await act(async () => {
@@ -457,7 +460,9 @@ describe('ChatContext realtime handling (protocol v4)', () => {
 
     const rows = getChat().messages;
     expect(rows.map((m) => m.rawText)).toEqual(['Earlier', 'Hello']);
-    expect(rows[1].failed).toBe(true);
+    expect(rows[1].failed).toBe(failed);
+    expect(Boolean(rows[1].unconfirmed)).toBe(unconfirmed);
+    expect(rpcMock.mock.calls.filter(([method]) => method === 'chat.send')).toHaveLength(1);
   });
 
   it('keeps the live stream intact when history is recovered mid-run', async () => {

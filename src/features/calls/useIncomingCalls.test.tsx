@@ -153,6 +153,47 @@ describe('useIncomingCalls', () => {
     await waitFor(() => expect(onAnswered).toHaveBeenCalledWith(expect.objectContaining({ id: ID })));
   });
 
+  it('acknowledges a warm Android answer without navigating or answering twice', async () => {
+    const calls = mockServer([
+      { method: 'GET', path: '/api/calls', body: EMPTY },
+      { method: 'POST', path: `/api/calls/${ID}/answer`, body: { request: req({ state: 'answered' }) } },
+    ]);
+    const onAnswered = vi.fn();
+    const { unmount } = renderHook(() => useIncomingCalls({ onAnswered }));
+    const url = window.location.href;
+    const send = (detail: string) =>
+      !window.dispatchEvent(new CustomEvent('nerve-android:answer', { detail, cancelable: true }));
+    expect(send('invalid')).toBe(false);
+    await act(async () => {
+      expect(send(ID)).toBe(true);
+      expect(send(ID)).toBe(true);
+    });
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledOnce());
+    expect(send(ID)).toBe(true);
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1);
+    expect(window.location.href).toBe(url);
+    unmount();
+    expect(send(ID)).toBe(false);
+  });
+
+  it('loads immediately during backoff and preserves distinct phone answers', async () => {
+    vi.useFakeTimers();
+    const second = 'call_QrStUv123456';
+    const calls = mockServer([
+      { method: 'GET', path: '/api/calls', body: EMPTY },
+      ...[ID, second].map(id => ({ method: 'POST', path: `/api/calls/${id}/answer`, body: { request: req({ id, state: 'answered' }) } })),
+    ]);
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('connection lost'));
+    renderHook(() => useIncomingCalls({ onAnswered: vi.fn() }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => {
+      for (const detail of [ID, second, ID]) window.dispatchEvent(new CustomEvent('nerve-android:answer', { detail, cancelable: true }));
+    });
+    expect(calls.filter(call => call.method === 'POST').map(call => call.path)).toEqual([
+      `/api/calls/${ID}/answer`, `/api/calls/${second}/answer`,
+    ]);
+  });
+
   it('reports a deep link for a call that already ended', async () => {
     window.history.replaceState(null, '', `/?call=${ID}&action=answer`);
     mockServer([

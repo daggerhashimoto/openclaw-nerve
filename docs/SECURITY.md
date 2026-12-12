@@ -482,9 +482,9 @@ The setup wizard sets `.env` and its backups to mode `600`. Keys saved from Sett
 
 The setup wizard:
 
-1. Writes `.env` through `.env.tmp` and a rename
-2. Sets `.env` and backups to mode `600`
-3. Removes a leftover `.env.tmp` on start and on Ctrl+C
+1. Creates a unique temporary file exclusively with mode `600` on Unix before writing any secrets
+2. Publishes `.env` and backups by renaming each private file into place in the same directory
+3. Tries to remove its temporary file if writing or renaming fails. Treat leftovers from a crash as secrets; setup never reuses them
 4. Backs up an existing `.env` to `.env.backup` (or `.env.backup.YYYY-MM-DD`) before overwriting
 
 ---

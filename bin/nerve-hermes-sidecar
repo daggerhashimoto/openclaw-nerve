@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// Resolve tsx from the checkout, not the caller's PATH. Keep signals in this process.
+import { register } from 'tsx/esm/api';
+
+register();
+await import('../integrations/hermes-sidecar/src/index.ts');

@@ -9,7 +9,7 @@
  *   offers: `sort_skills(find_all_skills(skip_disabled=False))` (tools/skills_tool.py:376-386),
  *   so every loadable skill whose platform, environment and app checks pass, without the skills
  *   config.yaml disables, sorted by category then name. Each row is `{name, description,
- *   category}` only (test/fixtures/hs-14-skills.json). `name` is what Hermes loads the skill by:
+ *   category}` only (test/fixtures/skills.json). `name` is what Hermes loads the skill by:
  *   the declared name, or the path relative to its skills root when two skills of one root share
  *   a name (agent/skill_utils.py:473-514, `load_name`). HS-14 reads it for `skills.status`.
  */

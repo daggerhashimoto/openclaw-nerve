@@ -64,11 +64,11 @@ describe('checkHermesHome', () => {
 
 describe('isInsideHome', () => {
   it('holds the home and what is under it, and nothing else', () => {
-    expect(isInsideHome('/h/home', '/h/home')).toBe(true);
-    expect(isInsideHome('/h/home', '/h/home/memories/MEMORY.md')).toBe(true);
-    expect(isInsideHome('/h/home', '/h/home/..notes')).toBe(true);
-    expect(isInsideHome('/h/home', '/h/home2/x')).toBe(false);
-    expect(isInsideHome('/h/home', '/h')).toBe(false);
-    expect(isInsideHome('/h/home', '/etc/passwd')).toBe(false);
+    expect(isInsideHome('/srv/hermes', '/srv/hermes')).toBe(true);
+    expect(isInsideHome('/srv/hermes', '/srv/hermes/memories/MEMORY.md')).toBe(true);
+    expect(isInsideHome('/srv/hermes', '/srv/hermes/..notes')).toBe(true);
+    expect(isInsideHome('/srv/hermes', '/srv/hermes2/x')).toBe(false);
+    expect(isInsideHome('/srv/hermes', '/srv')).toBe(false);
+    expect(isInsideHome('/srv/hermes', '/etc/passwd')).toBe(false);
   });
 });

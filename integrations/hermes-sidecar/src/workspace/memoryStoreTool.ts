@@ -1,0 +1,39 @@
+/**
+ * The `memory_store` tool for `POST /tools/invoke`, on Hermes' memory: Nerve calls it after it has
+ * written a new memory into MEMORY.md (server/routes/memories.ts POST /api/memories, `{text,
+ * category, importance}`, best effort, its result unread).
+ *
+ * On OpenClaw the tool saves into a vector store beside the file. Hermes has none: its memory is the
+ * file. So the tool is Hermes' own memory `add` on MEMORY.md (memory_tool_store.py:405-421): the text
+ * stripped and scanned, a duplicate left alone, refused over the char limit, written under Hermes'
+ * lock. After Nerve's own write the entry is already there and the tool answers `duplicate`, so a
+ * memory added from Nerve is stored once. Like OpenClaw's memory-lancedb, an exact duplicate is
+ * skipped. `category` and `importance` have no place in Hermes' memory and are not kept.
+ *
+ * Not wired yet: `TOOL_HANDLERS` in src/tools/invoke.ts (the tools facade's file) has to list
+ * `WORKSPACE_TOOL_HANDLERS`, and the manifest's `memory_store` line be flipped with it.
+ */
+import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
+import type { SidecarContext } from '../methods/context.js';
+import { workspaceFor } from '../methods/workspace.js';
+
+/** Nerve caps a memory's text at 10000 characters (server/routes/memories.ts createMemorySchema). */
+const MAX_TEXT = 10_000;
+
+export async function memoryStore(args: Readonly<Record<string, unknown>>, ctx: SidecarContext): Promise<unknown> {
+  const text = args.text;
+  if (typeof text !== 'string' || !text.trim()) throw invalidRequest('text is required');
+  if (text.length > MAX_TEXT) throw invalidRequest(`text is longer than ${MAX_TEXT} characters`);
+  const workspace = workspaceFor(ctx);
+  if (!workspace) throw new MethodError(ErrorCodes.UNAVAILABLE, 'Hermes\' memory is not available: HERMES_SIDECAR_HERMES_HOME is not set to a home this sidecar can read');
+  const added = await workspace.addMemory('memory', text);
+  return {
+    content: [{ type: 'text', text: added.action === 'created' ? `Stored in Hermes' memory (${added.usage}).` : 'Already in Hermes\' memory; no duplicate added.' }],
+    details: { action: added.action, target: 'memory', usage: added.usage },
+  };
+}
+
+/** The tools this card adds to `POST /tools/invoke`. */
+export const WORKSPACE_TOOL_HANDLERS = {
+  memory_store: memoryStore,
+} as const;

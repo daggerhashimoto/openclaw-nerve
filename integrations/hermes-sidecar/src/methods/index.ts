@@ -16,6 +16,7 @@ import { group as sessions } from './sessions.js';
 import { group as skills } from './skills.js';
 import { group as status } from './status.js';
 import { group as usage } from './usage.js';
+import { group as workspace } from './workspace.js';
 
 export const METHOD_GROUPS: readonly Group[] = [
   hermesHome,
@@ -31,4 +32,5 @@ export const METHOD_GROUPS: readonly Group[] = [
   skills,
   usage,
   events,
+  workspace,
 ];

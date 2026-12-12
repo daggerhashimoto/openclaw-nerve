@@ -9,10 +9,20 @@ import { EXIT_CODES, UpdateError } from './types.js';
 
 const EXEC_TIMEOUT = 300_000; // 5 minutes
 
-/**
- * Fetch tags and checkout the target tag (detached HEAD).
- */
-export function gitFetchAndCheckout(cwd: string, tag: string): void {
+/** Staged and unstaged changes are absent from the recovery snapshot. */
+export function requireCleanCheckout(cwd: string): void {
+  let changes: string;
+  try {
+    changes = execSync('git status --porcelain --untracked-files=no', { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT }).toString();
+  } catch (err) {
+    throw new UpdateError(`Could not check local changes: ${errorMessage(err)}`, 'preflight', EXIT_CODES.PREFLIGHT);
+  }
+  if (changes.trim()) {
+    throw new UpdateError('Local changes found. Commit or stash your edits before updating or rolling back.', 'preflight', EXIT_CODES.PREFLIGHT);
+  }
+}
+
+export function gitFetchTags(cwd: string): void {
   try {
     execSync('git fetch --tags origin', { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
   } catch (err) {
@@ -22,9 +32,11 @@ export function gitFetchAndCheckout(cwd: string, tag: string): void {
       EXIT_CODES.BUILD,
     );
   }
+}
 
+export function gitCheckoutTag(cwd: string, tag: string): void {
   try {
-    execSync(`git checkout --force ${tag}`, { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
+    execSync(`git checkout --detach ${tag}`, { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
   } catch (err) {
     throw new UpdateError(
       `git checkout ${tag} failed: ${errorMessage(err)}`,
@@ -38,8 +50,9 @@ export function gitFetchAndCheckout(cwd: string, tag: string): void {
  * Checkout a local ref without fetching from remote. Used for rollback.
  */
 export function gitCheckoutLocal(cwd: string, ref: string): void {
+  requireCleanCheckout(cwd);
   try {
-    execSync(`git checkout --force ${ref}`, { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
+    execSync(`git checkout --detach ${ref}`, { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
   } catch (err) {
     throw new UpdateError(
       `git checkout ${ref} failed: ${errorMessage(err)}`,

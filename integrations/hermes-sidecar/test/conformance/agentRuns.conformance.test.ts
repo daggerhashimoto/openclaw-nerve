@@ -1,5 +1,5 @@
 /**
- * Conformance: Nerve's own server code against the sidecar, with one-shot runs turned on
+ * Conformance (HS-02): Nerve's own server code against the sidecar, with one-shot runs turned on
  * (`HERMES_SIDECAR_ALLOW_ONESHOT_RUNS=1`), and a fake Hermes.
  *
  * Through Nerve's real server client (server/lib/gateway-rpc.ts, `expectFinal`, a real device
@@ -35,7 +35,7 @@ import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
 import { expectValidPayload, readFrameLog } from '../helpers/schema.js';
 
-const SEEDED = 'agent:hermes:direct:models_runs_seed';
+const SEEDED = 'agent:hermes:direct:hs02_runs_seed';
 
 let fake: FakeHermes;
 let sidecar: RunningSidecar;
@@ -49,14 +49,14 @@ const fencedThrowaways = () => [...fake.store.fenced].filter((id) => id.startsWi
 beforeAll(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  dataDir = await makeTempDir('models-runs-nerve-data');
-  stateDir = await makeTempDir('models-runs-state');
+  dataDir = await makeTempDir('hs02-runs-nerve-data');
+  stateDir = await makeTempDir('hs02-runs-state');
   frameLog = path.join(dataDir, 'frames.jsonl');
   process.env.NERVE_DATA_DIR = dataDir;
 
   fake = await startFakeHermes();
   fake.store.stepGapMs = 2;
-  const session = fake.store.createSession({ id: 'models_runs_seed', title: 'Files in the project' });
+  const session = fake.store.createSession({ id: 'hs02_runs_seed', title: 'Files in the project' });
   fake.store.seedTurn(session.id, 'List the files here.', 'There is one file, hello.txt. Shall I open it?');
   const env = { HERMES_SIDECAR_FRAME_LOG: frameLog, HERMES_SIDECAR_ALLOW_ONESHOT_RUNS: '1' };
   sidecar = await startSidecar({ config: testConfig(fake, stateDir, env), env, log: silentLogger, timing: FAST_TIMING });
@@ -89,7 +89,7 @@ describe('Nerve\'s Desk summaries and day brief through agent', () => {
     expect(throwaways()).toEqual([]);
     expect(fencedThrowaways()).toHaveLength(1);
     // The thread it summarised was only read
-    expect(fake.store.rowsOf('models_runs_seed')).toHaveLength(3);
+    expect(fake.store.rowsOf('hs02_runs_seed')).toHaveLength(3);
   });
 
   it('runs the day brief as agent:main:main, with and without a model', async () => {
@@ -130,9 +130,9 @@ describe('every agent request of this session against @openclaw/gateway-protocol
     await sidecar.close();
     const sent = readFrameLog(frameLog).filter(({ dir, frame }) => dir === 'in' && frame.type === 'req' && frame.method === 'agent');
     expect(sent).toHaveLength(5);
-    for (const { frame } of sent) expectValidPayload('models', 'AgentParams', frame.params ?? {});
+    for (const { frame } of sent) expectValidPayload('hs-02', 'AgentParams', frame.params ?? {});
     // What Nerve's buildAgentParams makes, with and without a model, is valid on its own too
-    expectValidPayload('models', 'AgentParams', buildAgentParams(SEEDED, 'p', undefined));
-    expectValidPayload('models', 'AgentParams', buildAgentParams('agent:main:main', 'p', 'opencode-go/glm-5.3'));
+    expectValidPayload('hs-02', 'AgentParams', buildAgentParams(SEEDED, 'p', undefined));
+    expectValidPayload('hs-02', 'AgentParams', buildAgentParams('agent:main:main', 'p', 'opencode-go/glm-5.3'));
   });
 });

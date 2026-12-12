@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3999/"}
 /**
- * Conformance: Nerve's own code drives the session lifecycle against the sidecar and a
+ * Conformance (HS-01): Nerve's own code drives the session lifecycle against the sidecar and a
  * fake Hermes.
  *
  * - Browser: Nerve's real `useWebSocket` through Nerve's real `/ws` proxy (as in
@@ -15,7 +15,7 @@
  *   checks server/routes/kanban.ts makes on the child's row and history.
  * - Compaction and rotation from the fake's scripts: what Nerve holds is replaced, never duplicated.
  *
- * Every sessions call the browser makes has its params, its result and the rows it carries checked
+ * Every HS-01 call the browser makes has its params, its result and the rows it carries checked
  * against the published schema as it happens; the teardown then checks every frame of the run (the
  * server's calls too) against the schema, whichever tests ran.
  */
@@ -87,7 +87,7 @@ function seed(store: FakeHermes['store']): void {
 }
 
 const hook = renderHook(() => useWebSocket());
-/** The schema definitions of a session call's params and result (no published definition: null). */
+/** The schema definitions of an HS-01 call's params and result (no published definition: null). */
 const SCHEMAS: Record<string, [string, string | null]> = {
   'sessions.create': ['SessionsCreateParams', 'SessionsCreateResult'],
   'sessions.patch': ['SessionsPatchParams', null],
@@ -96,15 +96,15 @@ const SCHEMAS: Record<string, [string, string | null]> = {
   'sessions.send': ['SessionsSendParams', null],
 };
 
-/** Nerve's own rpc, with every sessions payload checked against the published schema on the way. */
+/** Nerve's own rpc, with every HS-01 payload checked against the published schema on the way. */
 async function rpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
   const schemas = SCHEMAS[method];
-  if (schemas) expectValidPayload('sessions', schemas[0], params);
+  if (schemas) expectValidPayload('hs-01', schemas[0], params);
   const result = await hook.result.current.rpc(method, params);
-  if (schemas?.[1]) expectValidPayload('sessions', schemas[1], result);
-  if (method === 'sessions.list') for (const row of (result as { sessions: unknown[] }).sessions) expectValidPayload('sessions', 'SessionRow', row);
+  if (schemas?.[1]) expectValidPayload('hs-01', schemas[1], result);
+  if (method === 'sessions.list') for (const row of (result as { sessions: unknown[] }).sessions) expectValidPayload('hs-01', 'SessionRow', row);
   const entry = method.startsWith('sessions.') ? (result as { entry?: unknown } | null)?.entry : undefined;
-  if (entry) expectValidPayload('sessions', 'SessionRow', entry);
+  if (entry) expectValidPayload('hs-01', 'SessionRow', entry);
   return result;
 }
 const rows = async (params: Record<string, unknown> = {}) => ((await rpc('sessions.list', { limit: 200, ...params })) as { sessions: Session[] }).sessions;
@@ -129,17 +129,17 @@ async function readTailAsNerve(sessionKey: string, held: ReturnType<typeof start
 }
 
 /**
- * Session payloads in a frame log against its schema: the params of each call in SCHEMAS, its
+ * HS-01's payloads in a frame log against its schema: the params of each call in SCHEMAS, its
  * result, and every row it answers. The shared checker (validateFrames) knows only the chat
  * core's payloads; this sees the server's calls (Kanban, subagents) too, which `rpc` does not.
  * Answers the failures and how many payloads of each kind were checked.
  */
-function sessionPayloads(frames: readonly LoggedFrame[]): { failures: string[]; checked: Record<string, number> } {
+function hs01Payloads(frames: readonly LoggedFrame[]): { failures: string[]; checked: Record<string, number> } {
   const failures: string[] = [];
   const checked: Record<string, number> = {};
   const check = (definition: string, value: unknown, method: string) => {
     checked[`${method} ${definition}`] = (checked[`${method} ${definition}`] ?? 0) + 1;
-    const errors = validatePayload('sessions', definition, value);
+    const errors = validatePayload('hs-01', definition, value);
     if (errors.length > 0) failures.push(`${method} ${definition}: ${errors.slice(0, 3).join('; ')}`);
   };
   const methodOf = new Map<string, string>();
@@ -210,8 +210,8 @@ function checkFrameLog(file: string): void {
   const frames = readFrameLog(file);
   const failures = validateFrames(frames).failures;
   if (failures.length > 0) throw new Error(`frames off the schema: ${JSON.stringify(failures.slice(0, 3))}`);
-  const sessionCheck = sessionPayloads(frames);
-  if (sessionCheck.failures.length > 0) throw new Error(`sessions payloads off the schema: ${JSON.stringify(sessionCheck.failures.slice(0, 3))}`);
+  const hs01 = hs01Payloads(frames);
+  if (hs01.failures.length > 0) throw new Error(`HS-01 payloads off the schema: ${JSON.stringify(hs01.failures.slice(0, 3))}`);
   // The server's calls are in the log, checked above: each child a server scenario launched was
   // created and sent to on the server's connection
   const missing = missingServerCalls(frames, serverChildren);
@@ -280,7 +280,7 @@ afterAll(async () => {
 });
 
 describe('the frame check', () => {
-  it('checks the sessions payloads of every connection, which the shared checker does not', () => {
+  it('checks the HS-01 payloads of every connection, which the shared checker does not', () => {
     // A create answered without `ok` on a connection the browser's rpc never sees (Nerve's server)
     const frames: LoggedFrame[] = [
       { dir: 'in', conn: 'server', frame: { type: 'req', id: '1', method: 'sessions.create', params: { key: 'agent:hermes:subagent:x', label: 'Task' } } },
@@ -298,7 +298,7 @@ describe('the frame check', () => {
       'no sessions.send to agent:hermes:subagent:x on the connection that created it',
       'no sessions.create answered with agent:hermes:subagent:z',
     ]);
-    const { failures } = sessionPayloads(frames);
+    const { failures } = hs01Payloads(frames);
     expect(failures).toEqual([
       expect.stringMatching(/^sessions\.create SessionsCreateResult: .*ok/),
       expect.stringMatching(/^sessions\.send SessionsSendParams: .*key/),

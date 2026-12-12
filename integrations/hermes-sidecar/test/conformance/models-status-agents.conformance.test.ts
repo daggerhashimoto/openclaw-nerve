@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3997/"}
 /**
- * Conformance: Nerve's own code against the sidecar (default settings) and a fake Hermes, for
+ * Conformance (HS-02): Nerve's own code against the sidecar (default settings) and a fake Hermes, for
  * roster, models and status, and Desk summaries while `agent` is off (agentRuns.conformance.test.ts
  * has them on).
  *
@@ -65,7 +65,7 @@ import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
 import { expectValidPayload, readFrameLog } from '../helpers/schema.js';
 
-const SEEDED = 'agent:hermes:direct:models_seed';
+const SEEDED = 'agent:hermes:direct:hs02_seed';
 
 let fake: FakeHermes;
 let sidecar: RunningSidecar;
@@ -94,8 +94,8 @@ beforeAll(async () => {
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = NodeWebSocket;
-  dataDir = await makeTempDir('models-nerve-data');
-  stateDir = await makeTempDir('models-state');
+  dataDir = await makeTempDir('hs02-nerve-data');
+  stateDir = await makeTempDir('hs02-state');
   created.push(dataDir, stateDir);
   frameLog = path.join(dataDir, 'frames.jsonl');
   process.env.NERVE_DATA_DIR = dataDir;
@@ -104,7 +104,7 @@ beforeAll(async () => {
 
   fake = await startFakeHermes();
   fake.store.stepGapMs = 2;
-  const session = fake.store.createSession({ id: 'models_seed', title: 'Files in the project' });
+  const session = fake.store.createSession({ id: 'hs02_seed', title: 'Files in the project' });
   fake.store.seedTurn(session.id, 'List the files here.', 'There is one file, hello.txt. Shall I open it?');
   // Settings in the process environment must not reach this suite, which tests the defaults
   ambient = { name: process.env.HERMES_SIDECAR_AGENT_NAME, allow: process.env.HERMES_SIDECAR_ALLOW_ONESHOT_RUNS };
@@ -203,11 +203,11 @@ describe('server: models route, agent names, Desk summaries', () => {
     await summaries.whenIdle();
     expect(await summaries.get([SEEDED])).toMatchObject({ [SEEDED]: { status: 'error', lastSpeaker: 'agent' } });
     expect(fake.requests.filter((r) => r.method !== 'GET')).toEqual([]);
-    expect(fake.store.rowsOf('models_seed')).toHaveLength(3);
+    expect(fake.store.rowsOf('hs02_seed')).toHaveLength(3);
   });
 });
 
-describe('every models payload of this session against @openclaw/gateway-protocol 2026.12.2', () => {
+describe('every HS-02 payload of this session against @openclaw/gateway-protocol 2026.12.2', () => {
   it('validates the params Nerve sent and the results it got', async () => {
     await sidecar.close();
     const frames = readFrameLog(frameLog);
@@ -220,7 +220,7 @@ describe('every models payload of this session against @openclaw/gateway-protoco
         methodOf.set(`${conn}:${String(frame.id)}`, frame.method);
         const definition = PARAMS[frame.method];
         if (definition) {
-          expectValidPayload('models', definition, frame.params ?? {});
+          expectValidPayload('hs-02', definition, frame.params ?? {});
           checked[`params:${frame.method}`] = (checked[`params:${frame.method}`] ?? 0) + 1;
         }
       }
@@ -228,7 +228,7 @@ describe('every models payload of this session against @openclaw/gateway-protoco
         const method = methodOf.get(`${conn}:${String(frame.id)}`);
         const definition = method ? RESULTS[method] : undefined;
         if (definition) {
-          expectValidPayload('models', definition, frame.payload);
+          expectValidPayload('hs-02', definition, frame.payload);
           checked[`result:${method}`] = (checked[`result:${method}`] ?? 0) + 1;
         }
       }

@@ -4,7 +4,7 @@
  *
  * Built from Hermes' model options (hermes/models.ts): only providers Hermes holds credentials for
  * (`authenticated: true`), and only model ids that survive the round trip through
- * `formatModelRef` and `parseModelRef`, so every reference listed is one the sessions group can split back into
+ * `formatModelRef` and `parseModelRef`, so every reference listed is one HS-01 can split back into
  * the `provider` and `model` fields of a run body.
  *
  * Nerve asks often (the model picker on every room switch, `status` every 10 s per open tab), so

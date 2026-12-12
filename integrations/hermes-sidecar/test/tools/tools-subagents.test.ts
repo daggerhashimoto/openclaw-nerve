@@ -1,7 +1,7 @@
 /**
  * `subagents` over HTTP against the sidecar and the fake: the child sessions made through the
  * sidecar under the calling session, with runs the sidecar started in them, as Nerve's Kanban
- * poller tracks them. The session methods are a stand-in here (tools-helpers.ts).
+ * poller tracks them. HS-01's session methods are a stand-in here (tools-helpers.ts).
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SendRecord } from '../../src/state/store.js';

@@ -2,7 +2,7 @@
  * Fake Hermes jobs routes (gateway/platforms/api_server.py:1577-1584, handlers :3292-3394, and
  * api_server_cron_jobs.py for PATCH), with the job model in this file.
  *
- * Records and answers have the shapes of the captures in test/fixtures/cron-jobs-*.json: the
+ * Records and answers have the shapes of the captures in test/fixtures/hs-03-jobs-*.json: the
  * record fields and their order (cron/jobs.py:1869-1906 `create_job`), errors as
  * `{"error": "<text>"}` with Hermes' own words, 400 "Invalid job ID format" for an id that is not
  * 12 hex characters (api_server.py:3267), the list leaving disabled jobs out unless
@@ -439,7 +439,7 @@ function isTerminal(job: FakeJob): boolean {
 
 /** The fake's jobs area (one per fake). */
 export function fakeJobs(fake: FakeHermes): FakeJobsArea {
-  return fake.area<FakeJobsArea>('cron-jobs', () => {
+  return fake.area<FakeJobsArea>('hs-03-jobs', () => {
     const area: FakeJobsArea = {
       jobs: new Map(),
       available: true,
@@ -500,7 +500,7 @@ export function fakeJobs(fake: FakeHermes): FakeJobsArea {
           lastActive: endedAt,
         });
         session.startedAt = startedAt;
-        // The row fields of a finished cron run (fixture cron-jobs-sessions-source-cron.json)
+        // The row fields of a finished cron run (fixture hs-03-jobs-sessions-source-cron.json)
         Object.assign(session.extra, {
           user_id: 'cron-owner',
           ended_at: endedAt,

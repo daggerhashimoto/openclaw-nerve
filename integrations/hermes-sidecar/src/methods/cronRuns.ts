@@ -8,7 +8,7 @@
  * - the job's last run: `last_run_at`, `last_status`, `last_error` (cron/jobs.py:2388
  *   `_record_run_outcome`);
  * - one session per agent run, with `source: "cron"` (gateway/session_cron.py:141), which
- *   GET /api/sessions?source=cron lists (fixture cron-jobs-sessions-source-cron.json). The row
+ *   GET /api/sessions?source=cron lists (fixture hs-03-jobs-sessions-source-cron.json). The row
  *   does not name its job (api_server.py:2438 `_session_response` leaves the job id out). Its
  *   title does, once the run ends: "<the job's name, whitespace collapsed, first 60 characters> ·
  *   <Mon DD HH:MM>" (cron/scheduler.py:2058-2059), with " #N" appended when that title is taken

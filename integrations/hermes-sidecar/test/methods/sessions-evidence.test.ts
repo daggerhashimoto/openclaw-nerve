@@ -1,5 +1,5 @@
 /**
- * Session evidence: the captures (test/fixtures/sessions-*.json, captured from Hermes v1.0.0 at
+ * HS-01's evidence: the captures (test/fixtures/hs-01-*.json, captured from Hermes v1.0.0 at
  * commit 2e0157dd on 2026-12-09) say what the sidecar relies on, and the fake answers as they do.
  */
 import { readFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ interface Capture {
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 
 function capture(name: string): Capture {
-  const value = JSON.parse(readFileSync(path.join(FIXTURES, `sessions-${name}.json`), 'utf8')) as Capture;
+  const value = JSON.parse(readFileSync(path.join(FIXTURES, `hs-01-${name}.json`), 'utf8')) as Capture;
   expect(value.provenance).toMatchObject({ hermes_version: '1.0.0', hermes_commit: expect.stringMatching(/^2e0157dd/) });
   return value;
 }
@@ -67,13 +67,13 @@ describe('what the captures show', () => {
   });
 
   it('PATCH takes only six fields, refuses a taken title, and clears one with null', () => {
-    expect(capture('patch-error-unsupported-field').response).toMatchObject({
+    expect(capture('sessions-patch-error-unsupported-field').response).toMatchObject({
       status: 400, body: { error: { code: 'unsupported_session_field', message: 'Unsupported session fields: model' } },
     });
-    expect(capture('patch-error-title-conflict').response).toMatchObject({
+    expect(capture('sessions-patch-error-title-conflict').response).toMatchObject({
       status: 400, body: { error: { code: 'invalid_title', message: expect.stringMatching(/^Title '.+' is already in use by session .+$/) } },
     });
-    expect(capture('patch-title-null').response.body).toMatchObject({ session: { title: null } });
+    expect(capture('sessions-patch-title-null').response.body).toMatchObject({ session: { title: null } });
   });
 });
 
@@ -111,7 +111,7 @@ describe('Hermes names an untitled session itself', () => {
 describe('the fake answers as the captures do', () => {
   it('creates with a title, minting an api_<epoch>_<hex8> id without one', async () => {
     fake = await startFakeHermes();
-    const real = capture('create-autoid');
+    const real = capture('sessions-create-autoid');
     const made = await call('POST', '/api/sessions', { title: 'A title' });
     expect(made.status).toBe(real.response.status);
     expect(Object.keys(made.body).sort()).toEqual(Object.keys(real.response.body).sort());
@@ -142,7 +142,7 @@ describe('the fake answers as the captures do', () => {
     fake.store.createSession({ id: 'one', title: 'One' });
     fake.store.createSession({ id: 'two', title: 'Two' });
     const renamed = await call('PATCH', '/api/sessions/one', { title: 'Renamed' });
-    const real = capture('patch-title');
+    const real = capture('sessions-patch-title');
     expect(renamed.status).toBe(200);
     expect(renamed.body.object).toBe(real.response.body.object);
     expect(Object.keys(renamed.body.session as object)).toEqual(expect.arrayContaining(Object.keys(real.response.body.session as object)));
@@ -151,11 +151,11 @@ describe('the fake answers as the captures do', () => {
     const conflict = await call('PATCH', '/api/sessions/one', { title: 'Two' });
     expect(conflict).toEqual({ status: 400, body: { error: { message: "Title 'Two' is already in use by session two", type: 'invalid_request_error', param: null, code: 'invalid_title' } } });
     const unsupported = await call('PATCH', '/api/sessions/one', { model: 'x' });
-    expect(unsupported).toEqual({ status: 400, body: capture('patch-error-unsupported-field').response.body });
+    expect(unsupported).toEqual({ status: 400, body: capture('sessions-patch-error-unsupported-field').response.body });
     const badType = await call('PATCH', '/api/sessions/one', { pinned: 'yes' });
-    expect(badType).toEqual({ status: 400, body: capture('patch-error-bad-type').response.body });
+    expect(badType).toEqual({ status: 400, body: capture('sessions-patch-error-bad-type').response.body });
     const unknown = await call('PATCH', '/api/sessions/hsr0-does-not-exist', { title: 'x' });
-    expect(unknown).toEqual({ status: 404, body: capture('patch-error-unknown').response.body });
+    expect(unknown).toEqual({ status: 404, body: capture('sessions-patch-error-unknown').response.body });
     const pinned = await call('PATCH', '/api/sessions/one', { pinned: true, unread: true });
     expect(pinned.body.session).toMatchObject({ pinned: true });
     const cleared = await call('PATCH', '/api/sessions/one', { title: null });
@@ -169,11 +169,11 @@ describe('the fake answers as the captures do', () => {
     const root = fake.store.createSession({ id: 'api_1796851589_cf46e863' });
     const tip = fake.store.rotate(root.id);
     const gone = await call('DELETE', `/api/sessions/${root.id}`);
-    expect(gone).toEqual({ status: 200, body: capture('delete').response.body });
+    expect(gone).toEqual({ status: 200, body: capture('sessions-delete').response.body });
     expect(fake.store.sessions.has(tip.id)).toBe(false);
     expect(fake.store.fenced.has(tip.id)).toBe(true);
     const again = await call('DELETE', `/api/sessions/${root.id}`);
-    expect(again).toEqual({ status: 404, body: capture('delete-error-unknown').response.body });
+    expect(again).toEqual({ status: 404, body: capture('sessions-delete-error-unknown').response.body });
   });
 
   it('a delete takes the archived rows of an in-place compaction with it', async () => {

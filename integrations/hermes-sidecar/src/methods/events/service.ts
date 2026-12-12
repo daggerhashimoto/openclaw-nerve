@@ -1,5 +1,5 @@
 /**
- * Session events: `session.message` to the connections subscribed to a session, and
+ * Session events (HS-07): `session.message` to the connections subscribed to a session, and
  * `sessions.changed` when the session list changes, for turns and sessions made anywhere: through
  * the sidecar, in Hermes' own apps, its CLI (`local-…` sessions run inside the Hermes gateway) or
  * its cron (`source: "cron"` sessions).

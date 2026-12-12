@@ -1,6 +1,6 @@
 /**
- * Reading a Hermes home for `skills.status`: what is read, what is refused, the caps.
- * Each test works on a copy of test/fixtures/skills-hermes-home in a temporary directory.
+ * Reading a Hermes home for `skills.status` (HS-14): what is read, what is refused, the caps.
+ * Each test works on a copy of test/fixtures/hs-14-hermes-home in a temporary directory.
  */
 import { promises as fsp } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -11,7 +11,7 @@ import { checkHermesHome, isInsideHome as isInside } from '../../src/hermes/home
 import { DEFAULT_HOME_LIMITS, notAHermesHome, readSkillsHome } from '../../src/methods/skillsHome.js';
 import { makeTempDir, removeDir } from '../helpers/harness.js';
 
-const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/skills-hermes-home');
+const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-14-hermes-home');
 
 let base: string;
 let home: string;

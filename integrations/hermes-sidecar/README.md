@@ -162,7 +162,7 @@ Nerve's "Allow always" sends Hermes `session` by default: Hermes stops asking ab
 | Usage panel and the Desk's activity | `sessions.usage`, `sessions.usage.logs`, `usage.status` | token and cost columns of `GET /api/sessions`, message pages | [usage](docs/usage.md) |
 | Turns from Hermes' CLI, apps and crons in an open tab | `sessions.messages.subscribe`, `sessions.messages.unsubscribe`; event `session.message` | polling the session's newest rows and the session list | [session events](docs/session-events.md) |
 | Config panel, Memory panel and file browser: `SOUL.md`, `MEMORY.md`, `USER.md` (sidecar on Hermes' machine) | `agents.files.list`, `agents.files.get`, `agents.files.set` | Hermes' files under its home, memory changed under Hermes' own lock | [workspace files and memory](docs/workspace.md) |
-| Nerve's server: Kanban results, session info | `POST /tools/invoke` with `sessions_history`, `subagents`, `sessions_list`, `session_status` and `memory_store` | the same methods, inside the sidecar; adding to memory needs local access to Hermes’ home | [tools](docs/tools.md) |
+| Nerve's server: Kanban results, session info, memory | `POST /tools/invoke` with `sessions_history`, `subagents`, `sessions_list`, `session_status` and `memory_store` | gateway methods for sessions; local access to Hermes' home for memory | [tools](docs/tools.md) |
 | Health and compatibility | `GET /health` (with `checks`) | Hermes' `/health`, and route probes when the version is in doubt | [conformance](docs/conformance.md) |
 | Access control | token, device signatures and allow-list, peers, origins, rate limits, lockout | | [security](docs/security.md) |
 
@@ -329,12 +329,12 @@ test/
   fixtures/     live captures from Hermes v1.0.0 (with provenance), the schema subset, one protocol schema file per method group
   unit/ gateway/ schema/ conformance/ seams/ methods/   tests; helpers/ for the harness and schema validation
 docs/           extending.md, and one file per method group
-scripts/extract-protocol-subset.mjs  extract-group-schemas.mjs
+scripts/extract-protocol-subset.mjs  extract-card-schemas.mjs
 ```
 
 ## Extending it
 
-A method group is advertised only when its module exports handlers (and it is enabled). [docs/extending.md](docs/extending.md) is the contributor guide: the seams a group builds on (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each group's own schema file), and how to test a new method. Feature guides:
+A method group is advertised only when its module exports handlers (and it is enabled). [docs/extending.md](docs/extending.md) is the contributor guide: the seams a group builds on (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each group's own schema file), and which files each group owns. Each group writes up what it adds, its settings and its limits in its own file:
 
 - [Sessions lifecycle](docs/sessions.md): new chats, rename, delete, reset, models and effort, subagents and Kanban runs
 - [Roster, models and status](docs/models-and-status.md): the model catalog, status, the agent's name, Desk summaries

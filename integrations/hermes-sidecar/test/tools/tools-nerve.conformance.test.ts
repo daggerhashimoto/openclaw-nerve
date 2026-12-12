@@ -9,7 +9,7 @@
  * reads `subagents` and `sessions_history`. Only Nerve's config (to point GATEWAY_URL at the
  * sidecar), its rate limiter, its WebSocket RPC client and the Kanban store are stand-ins.
  *
- * The session methods are a stand-in too (tools-helpers.ts).
+ * HS-01's session methods are a stand-in too (tools-helpers.ts).
  */
 import { Hono } from 'hono';
 import { CUT_MARKER } from '../../src/mapping/transcript.js';

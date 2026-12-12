@@ -1,5 +1,7 @@
 # Usage
 
+Written by the usage group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
+
 ## What it adds
 
 | Method | Hermes behind it | Nerve reads it in |

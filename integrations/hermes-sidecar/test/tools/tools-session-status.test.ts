@@ -1,6 +1,6 @@
 /**
  * `session_status` over HTTP against the sidecar and the fake: the status card from a session's
- * row, and a model change through `sessions.patch` (a stand-in here), as Nerve's
+ * row, and a model change through `sessions.patch` (HS-01's, a stand-in here), as Nerve's
  * session-patch route uses it.
  */
 import { afterEach, describe, expect, it } from 'vitest';

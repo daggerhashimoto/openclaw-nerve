@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 describe('Hermes approvals in its default smart mode', () => {
   it('ran rm -r with no approval.request on the run stream, so Nerve had nothing to show', () => {
     const parser = new SseParser();
-    const events = parser.push(readFileSync(path.join(here, '../fixtures/security-approvals-smartmode-autoapproved.sse'), 'utf8'))
+    const events = parser.push(readFileSync(path.join(here, '../fixtures/hs-10-approvals-smartmode-autoapproved.sse'), 'utf8'))
       .map((m) => JSON.parse(m.data) as { event: string; tool?: string; preview?: string; error?: boolean });
     parser.end();
     expect(events.map((e) => e.event)).toEqual(['tool.started', 'tool.completed', 'message.delta', 'message.delta', 'message.delta', 'run.completed']);

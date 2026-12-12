@@ -156,7 +156,7 @@ export class FakeHermes {
 
   /**
    * Fail the next `times` requests to a route with `status` (a page that cannot be read, a Hermes
-   * that is busy): conformance's scripted controls, and any group's error paths.
+   * that is busy): HS-09's scripted controls, and any card's error paths.
    */
   failNext(method: string, pattern: string, status: number, options: { code?: string; times?: number } = {}): void {
     this.failures.push({ method, pattern, status, code: options.code ?? 'fake_failure', remaining: options.times ?? 1 });

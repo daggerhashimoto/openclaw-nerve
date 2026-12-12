@@ -34,15 +34,15 @@ type FileShape = { name: string; path: string; missing: boolean; size?: number; 
 
 async function get(client: GatewayClient, name: string): Promise<FileShape> {
   const result = await client.request('agents.files.get', { agentId: AGENT, name }) as { file: FileShape };
-  expectValidPayload('workspace', 'AgentsFilesGetResult', result);
+  expectValidPayload('hs-13', 'AgentsFilesGetResult', result);
   return result.file;
 }
 
 async function set(client: GatewayClient, name: string, content: string, extra: Record<string, unknown> = {}): Promise<FileShape> {
   const params = { agentId: AGENT, name, content, ...extra };
-  expectValidPayload('workspace', 'AgentsFilesSetParams', params);
+  expectValidPayload('hs-13', 'AgentsFilesSetParams', params);
   const result = await client.request('agents.files.set', params) as { ok: true; file: FileShape };
-  expectValidPayload('workspace', 'AgentsFilesSetResult', result);
+  expectValidPayload('hs-13', 'AgentsFilesSetResult', result);
   return result.file;
 }
 
@@ -56,8 +56,8 @@ const memoryFile = (home: string) => path.join(home, 'memories', 'MEMORY.md');
 
 describe('the published shapes', () => {
   it('refuses a payload that does not match', () => {
-    expect(() => expectValidPayload('workspace', 'AgentsFilesGetResult', { agentId: AGENT, workspace: '/w', file: { name: 'SOUL.md' } })).toThrow(/AgentsFilesGetResult \(workspace\)/);
-    expect(() => expectValidPayload('workspace', 'AgentsFilesSetResult', { ok: true, agentId: AGENT, workspace: '/w', file: { name: 'x', path: '/w/x', missing: false, extra: 1 } })).toThrow();
+    expect(() => expectValidPayload('hs-13', 'AgentsFilesGetResult', { agentId: AGENT, workspace: '/w', file: { name: 'SOUL.md' } })).toThrow(/AgentsFilesGetResult \(hs-13\)/);
+    expect(() => expectValidPayload('hs-13', 'AgentsFilesSetResult', { ok: true, agentId: AGENT, workspace: '/w', file: { name: 'x', path: '/w/x', missing: false, extra: 1 } })).toThrow();
   });
 });
 
@@ -82,8 +82,8 @@ describe('agents.files.list and agents.files.get', () => {
   it('lists the three files Hermes reads, under their Nerve names', async () => {
     const { home, client } = await start({ files: { 'SOUL.md': HOME_FILES['SOUL.md'], 'memories/MEMORY.md': HOME_FILES['memories/MEMORY.md'] } });
     const result = await client.request('agents.files.list', { agentId: AGENT }) as { agentId: string; workspace: string; files: FileShape[] };
-    expectValidPayload('workspace', 'AgentsFilesListParams', { agentId: AGENT });
-    expectValidPayload('workspace', 'AgentsFilesListResult', result);
+    expectValidPayload('hs-13', 'AgentsFilesListParams', { agentId: AGENT });
+    expectValidPayload('hs-13', 'AgentsFilesListResult', result);
     expect(result.workspace).toBe(home);
     expect(result.files.map((f) => [f.name, f.path, f.missing])).toEqual([
       ['SOUL.md', path.join(home, 'SOUL.md'), false],

@@ -10,7 +10,7 @@ import { HermesError } from '../../src/hermes/http.js';
 import { asModelOptions, MAX_MODELS_PER_PROVIDER, MAX_PROVIDER_ROWS, type HermesModelOptions } from '../../src/hermes/models.js';
 import { buildCatalog, ModelCatalog, STALE_CATALOG_MS } from '../../src/methods/modelCatalog.js';
 
-const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/models-models-options.json');
+const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-02-models-options.json');
 const captured = (JSON.parse(readFileSync(fixture, 'utf8')) as { response: { body: unknown } }).response.body;
 
 function options(providers: HermesModelOptions['providers'], provider: string | null = null, model: string | null = null): HermesModelOptions {
@@ -62,7 +62,7 @@ describe('buildCatalog', () => {
     expect(catalog.models[0]).toEqual({ ref: 'opencode-go/hy3', provider: 'opencode-go', model: 'hy3', providerName: 'OpenCode Go', isDefault: false });
   });
 
-  it('keeps only ids that make a reference the sessions group can split back, once each', () => {
+  it('keeps only ids that make a reference HS-01 can split back, once each', () => {
     const catalog = buildCatalog(options([
       { slug: 'openrouter', name: 'OpenRouter', isCurrent: false, authenticated: true, models: ['anthropic/claude-x', 'has space', 'trailing/', 'anthropic/claude-x', 'ok:tag@v1'] },
       { slug: 'bad slug', name: null, isCurrent: false, authenticated: true, models: ['m'] },

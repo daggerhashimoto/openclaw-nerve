@@ -4,10 +4,10 @@
  * talks to Hermes.
  *
  * What Hermes sends (gateway/session_pending_controls.py:41-52 `register_clarify`; captured from
- * Hermes v1.0.0 at commit 2e0157dd on 2026-12-09, test/fixtures/questions-clarify-choice.sse):
+ * Hermes v1.0.0 at commit 2e0157dd on 2026-12-09, test/fixtures/hs-05-clarify-choice.sse):
  * `{kind: "clarify", prompt_id, execution_generation, question, choices, multi_select}`, as the
  * `clarify.request` run event and as an entry of `GET /v1/runs/{id}` `pending_controls`
- * (test/fixtures/questions-clarify-choice-run-waiting.json). The prompt is decorated for chat apps:
+ * (test/fixtures/hs-05-clarify-choice-run-waiting.json). The prompt is decorated for chat apps:
  * - the question ends with a line telling a chat user to reply "skip" (gateway/run_turn_runner.py
  *   :741-744, the text `gateway.clarify.skip_hint` of locales/*.yaml);
  * - the first of two or more choices ends with " (Recommended)" (tools/clarify_tool.py:19-25);

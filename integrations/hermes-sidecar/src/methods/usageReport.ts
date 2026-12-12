@@ -1,5 +1,5 @@
 /**
- * Usage, the pure part: the date range a `sessions.usage` request names, the report built
+ * Usage (HS-06), the pure part: the date range a `sessions.usage` request names, the report built
  * from Hermes session rows, and the `sessions.usage.logs` entries built from Hermes messages.
  *
  * Shapes follow OpenClaw's own answers (openclaw 2026.12.2: src/gateway/server-methods/usage.ts and
@@ -298,7 +298,7 @@ function byCostThenTokens<T extends { totals: UsageTotals }>(a: T, b: T): number
  *   mixed usage"), and turns change model freely (a model in each run body, `/model` in the CLI);
  * - message rows carry no model (gateway/platforms/api_server.py:2475-2478 `_message_response`);
  * - a run's `model` echoes the request (api_server_runs.py:894), and its served `runtime` came back
- *   empty from the gateway's own turn path (test/fixtures/usage-run-status.json);
+ *   empty from the gateway's own turn path (test/fixtures/hs-06-run-status.json);
  * - the per-model table (`session_model_usage`) is not in the API.
  * Filing a session under its recorded model put a whole conversation that alternated two models under
  * the first one. Nor is the split by billing provider known: the API returns no `billing_provider`.
@@ -428,7 +428,7 @@ function toolName(value: unknown): string {
 /**
  * One transcript row as a log entry, the way OpenClaw writes them: user, assistant and tool rows,
  * a tool call as `[Tool: name]`, a tool result after `[Tool: name]` and `[Tool Result]`. Hermes
- * keeps no token count or cost per row (`token_count: null`, test/fixtures/usage-messages.json), so
+ * keeps no token count or cost per row (`token_count: null`, test/fixtures/hs-06-messages.json), so
  * entries carry neither. Rows of other roles (`session_meta`) and rows with no text or time are left out.
  */
 export function logEntryOf(row: Readonly<HermesMessageRow>): UsageLogEntry | null {

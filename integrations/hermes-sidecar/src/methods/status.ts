@@ -1,5 +1,5 @@
 /**
- * Status: `status`. (`agent`, the one-shot model runs, is its own group: methods/agentRuns.ts.)
+ * Status (HS-02): `status`. (`agent`, the one-shot model runs, is its own group: methods/agentRuns.ts.)
  *
  * `status` is polled by Nerve every 10 s per open tab (src/contexts/GatewayContext.tsx
  * `updateStatus`), which reads `agent.model || model || config.model || defaultModel` and a thinking

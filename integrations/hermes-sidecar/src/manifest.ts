@@ -1,16 +1,27 @@
 /**
- * Gateway methods, tools and events used by Nerve. The owner identifies the feature for
- * schema extraction. Unsupported calls answer `unknown method: <name>` and are not advertised.
- * The registry enforces the scopes in @openclaw/gateway-protocol 2026.12.2.
+ * Every gateway method, tool and event Nerve uses (Nerve master 6f97c7f, checked against its
+ * source: src/** `rpc(...)`, server/** `gatewayRpcCall(...)` and `invokeGatewayTool(...)`, and its
+ * event listeners), and whether this sidecar implements it.
  *
- * A method of a group that is off (`enabled` false, questions without clarify) stays
+ * - `implemented`: the method has a handler and hello-ok advertises it. A test asserts the
+ *   advertised set equals this set exactly.
+ * - `unsupported`: not advertised; a call answers `unknown method: <name>`. `owner` names the card
+ *   that will implement it, or `v1-out` for what v1 leaves out, with the reason.
+ *
+ * `scope` is the operator scope the published schema gives the method (`methods[<name>].scope` in
+ * @openclaw/gateway-protocol 2026.12.2 protocol.schema.json); the registry enforces it.
+ *
+ * When a card implements a method it flips that method's entry here: the one change in shared
+ * code its PR needs. Entries are grouped by card, each group set apart by a blank line and a
+ * comment, so two cards' changes never touch each other (git merges them without a conflict).
+ * A method of a group that is off (`enabled` false, HS-05's questions without clarify) stays
  * `implemented` here; the startup check allows for it.
  */
 
 export type ManifestStatus = 'implemented' | 'unsupported';
 export type ManifestOwner =
-  | 'workspace' | 'skills'
-  | 'core' | 'sessions' | 'models' | 'cron' | 'approvals' | 'questions' | 'usage' | 'events' | 'tools' | 'security'
+  | 'HS-13'
+  | 'HS-00' | 'HS-01' | 'HS-02' | 'HS-03' | 'HS-04' | 'HS-05' | 'HS-06' | 'HS-07' | 'HS-08' | 'HS-10'
   | 'v1-out';
 
 export interface MethodEntry {
@@ -41,63 +52,60 @@ export interface EventEntry {
 const m = (name: string, scope: string, status: ManifestStatus, owner: ManifestOwner, reason?: string): MethodEntry =>
   ({ kind: 'method', name, scope, status, owner, ...(reason ? { reason } : {}) });
 
-/** Reason reserved for methods not yet implemented. */
+/** The reason of an entry no card has built yet. Exported, so it stays declared once every card has flipped its lines. */
 export const NOT_YET = 'not built yet';
 
 export const METHODS: readonly MethodEntry[] = [
-  // chat core
-  m('chat.send', 'operator.write', 'implemented', 'core'),
-  m('chat.history', 'operator.read', 'implemented', 'core'),
-  m('chat.abort', 'operator.write', 'implemented', 'core'),
-  m('chat.message.get', 'operator.read', 'implemented', 'core'),
-  m('sessions.list', 'operator.read', 'implemented', 'core'),
-  m('agents.list', 'operator.read', 'implemented', 'core'),
+  // HS-00: chat core
+  m('chat.send', 'operator.write', 'implemented', 'HS-00'),
+  m('chat.history', 'operator.read', 'implemented', 'HS-00'),
+  m('chat.abort', 'operator.write', 'implemented', 'HS-00'),
+  m('chat.message.get', 'operator.read', 'implemented', 'HS-00'),
+  m('sessions.list', 'operator.read', 'implemented', 'HS-00'),
+  m('agents.list', 'operator.read', 'implemented', 'HS-00'),
 
-  // sessions lifecycle
-  m('sessions.create', 'dynamic', 'implemented', 'sessions'),
-  m('sessions.delete', 'dynamic', 'implemented', 'sessions'),
-  m('sessions.reset', 'operator.admin', 'implemented', 'sessions'),
-  m('sessions.patch', 'dynamic', 'implemented', 'sessions'),
-  m('sessions.get', 'operator.read', 'implemented', 'sessions'),
-  m('sessions.send', 'operator.write', 'implemented', 'sessions'),
+  // HS-01: sessions lifecycle
+  m('sessions.create', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.delete', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.reset', 'operator.admin', 'implemented', 'HS-01'),
+  m('sessions.patch', 'dynamic', 'implemented', 'HS-01'),
+  m('sessions.get', 'operator.read', 'implemented', 'HS-01'),
+  m('sessions.send', 'operator.write', 'implemented', 'HS-01'),
 
-  // roster, models, status
-  m('models.list', 'operator.read', 'implemented', 'models'),
-  m('status', 'operator.read', 'implemented', 'models'),
-  m('agent', 'dynamic', 'implemented', 'models'),
+  // HS-02: roster, models, status
+  m('models.list', 'operator.read', 'implemented', 'HS-02'),
+  m('status', 'operator.read', 'implemented', 'HS-02'),
+  m('agent', 'dynamic', 'implemented', 'HS-02'),
 
-  // crons
-  m('cron.list', 'operator.read', 'implemented', 'cron'),
-  m('cron.runs', 'operator.read', 'implemented', 'cron'),
-  m('cron.add', 'operator.admin', 'implemented', 'cron'),
-  m('cron.update', 'operator.admin', 'implemented', 'cron'),
-  m('cron.remove', 'operator.admin', 'implemented', 'cron'),
-  m('cron.run', 'operator.admin', 'implemented', 'cron'),
+  // HS-03: crons
+  m('cron.list', 'operator.read', 'implemented', 'HS-03'),
+  m('cron.runs', 'operator.read', 'implemented', 'HS-03'),
+  m('cron.add', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.update', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.remove', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.run', 'operator.admin', 'implemented', 'HS-03'),
 
-  // approvals
-  m('exec.approval.list', 'operator.approvals', 'implemented', 'approvals'),
-  m('exec.approval.resolve', 'operator.approvals', 'implemented', 'approvals'),
+  // HS-04: approvals
+  m('exec.approval.list', 'operator.approvals', 'implemented', 'HS-04'),
+  m('exec.approval.resolve', 'operator.approvals', 'implemented', 'HS-04'),
 
-  // questions
-  m('question.list', 'operator.questions', 'implemented', 'questions'),
-  m('question.resolve', 'operator.questions', 'implemented', 'questions'),
+  // HS-05: questions
+  m('question.list', 'operator.questions', 'implemented', 'HS-05'),
+  m('question.resolve', 'operator.questions', 'implemented', 'HS-05'),
 
-  // usage (sessions.usage.logs feeds Desk activity, server/lib/attention-activity.ts)
-  m('sessions.usage', 'operator.read', 'implemented', 'usage'),
-  m('sessions.usage.logs', 'operator.read', 'implemented', 'usage'),
-  m('usage.status', 'operator.read', 'implemented', 'usage'),
+  // HS-06: usage (sessions.usage.logs feeds Desk activity, server/lib/attention-activity.ts)
+  m('sessions.usage', 'operator.read', 'implemented', 'HS-06'),
+  m('sessions.usage.logs', 'operator.read', 'implemented', 'HS-06'),
+  m('usage.status', 'operator.read', 'implemented', 'HS-06'),
 
-  // session events
-  m('sessions.messages.subscribe', 'operator.read', 'implemented', 'events'),
-  m('sessions.messages.unsubscribe', 'operator.read', 'implemented', 'events'),
+  // HS-07: session events
+  m('sessions.messages.subscribe', 'operator.read', 'implemented', 'HS-07'),
+  m('sessions.messages.unsubscribe', 'operator.read', 'implemented', 'HS-07'),
 
-  // workspace files (Hermes' SOUL.md and memory, read from its home on this machine)
-  m('agents.files.list', 'operator.read', 'implemented', 'workspace'),
-  m('agents.files.get', 'operator.read', 'implemented', 'workspace'),
-  m('agents.files.set', 'operator.admin', 'implemented', 'workspace'),
-
-  // skills
-  m('skills.status', 'operator.read', 'implemented', 'skills'),
+  // HS-13: workspace files (Hermes' SOUL.md and memory, read from its home on this machine)
+  m('agents.files.list', 'operator.read', 'implemented', 'HS-13'),
+  m('agents.files.get', 'operator.read', 'implemented', 'HS-13'),
+  m('agents.files.set', 'operator.admin', 'implemented', 'HS-13'),
 
   // Left out of v1
   m('agents.create', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are created with its CLI; one sidecar fronts one profile'),
@@ -111,38 +119,42 @@ export const METHODS: readonly MethodEntry[] = [
   m('talk.client.toolCall', 'operator.talk', 'unsupported', 'v1-out', 'voice'),
   m('talk.client.transcript', 'operator.talk', 'unsupported', 'v1-out', 'voice'),
   m('agent.wait', 'operator.write', 'unsupported', 'v1-out', 'voice calls only'),
-  // Read from the method list by Nerve's partial-gateway support: left out, and said so
+  // Read from the method list by Nerve's partial-gateway support (#584): left out, and said so
   m('gateway.restart.request', 'operator.admin', 'unsupported', 'v1-out', 'restarting is for the service manager that runs the sidecar and Hermes, not for a client'),
+  // Implemented by HS-14 (methods/skills.ts). Owner `v1-out` while no Nerve code calls or names it: the
+  // drift guard keeps v1-out lines for a method a Nerve change checks for before that change is in
+  // (Nerve's skills route reads it once #584 is in); give it its card's owner then
+  m('skills.status', 'operator.read', 'implemented', 'v1-out', 'implemented (HS-14); Nerve reads it through its skills route once #584 is in'),
   m('tools.invoke', 'operator.write', 'unsupported', 'v1-out', 'the gateway method; Nerve calls tools over POST /tools/invoke, which the tools facade serves'),
 ];
 
 export const TOOLS: readonly ToolEntry[] = [
-  { kind: 'tool', name: 'sessions_history', status: 'implemented', owner: 'tools' },
-  { kind: 'tool', name: 'subagents', status: 'implemented', owner: 'tools' },
-  { kind: 'tool', name: 'sessions_list', status: 'implemented', owner: 'tools' },
-  { kind: 'tool', name: 'session_status', status: 'implemented', owner: 'tools' },
-  { kind: 'tool', name: 'memory_store', status: 'implemented', owner: 'workspace', reason: 'adds to Hermes\' MEMORY.md on disk, as its memory tool does; answers 503 unless HERMES_SIDECAR_HERMES_HOME is set' },
+  { kind: 'tool', name: 'sessions_history', status: 'implemented', owner: 'HS-08' },
+  { kind: 'tool', name: 'subagents', status: 'implemented', owner: 'HS-08' },
+  { kind: 'tool', name: 'sessions_list', status: 'implemented', owner: 'HS-08' },
+  { kind: 'tool', name: 'session_status', status: 'implemented', owner: 'HS-08' },
+  { kind: 'tool', name: 'memory_store', status: 'implemented', owner: 'HS-13', reason: 'adds to Hermes\' MEMORY.md on disk, as its memory tool does; answers 503 unless HERMES_SIDECAR_HERMES_HOME is set' },
 ];
 
 export const EVENTS: readonly EventEntry[] = [
-  // core
-  { kind: 'event', name: 'connect.challenge', status: 'implemented', owner: 'core' },
-  { kind: 'event', name: 'tick', status: 'implemented', owner: 'core' },
-  { kind: 'event', name: 'shutdown', status: 'implemented', owner: 'core' },
-  { kind: 'event', name: 'chat', status: 'implemented', owner: 'core' },
-  { kind: 'event', name: 'agent', status: 'implemented', owner: 'core' },
-  { kind: 'event', name: 'sessions.changed', status: 'implemented', owner: 'core', reason: 'Sent at the end of sidecar runs and on changes detected by polling' },
+  // HS-00
+  { kind: 'event', name: 'connect.challenge', status: 'implemented', owner: 'HS-00' },
+  { kind: 'event', name: 'tick', status: 'implemented', owner: 'HS-00' },
+  { kind: 'event', name: 'shutdown', status: 'implemented', owner: 'HS-00' },
+  { kind: 'event', name: 'chat', status: 'implemented', owner: 'HS-00' },
+  { kind: 'event', name: 'agent', status: 'implemented', owner: 'HS-00' },
+  { kind: 'event', name: 'sessions.changed', status: 'implemented', owner: 'HS-00', reason: 'HS-00 sends it at the end of runs the sidecar started; HS-07 adds the rest' },
 
-  // session events
-  { kind: 'event', name: 'session.message', status: 'implemented', owner: 'events' },
+  // HS-07: session events
+  { kind: 'event', name: 'session.message', status: 'implemented', owner: 'HS-07' },
 
-  // approvals
-  { kind: 'event', name: 'exec.approval.requested', status: 'implemented', owner: 'approvals' },
-  { kind: 'event', name: 'exec.approval.resolved', status: 'implemented', owner: 'approvals' },
+  // HS-04: approvals
+  { kind: 'event', name: 'exec.approval.requested', status: 'implemented', owner: 'HS-04' },
+  { kind: 'event', name: 'exec.approval.resolved', status: 'implemented', owner: 'HS-04' },
 
-  // questions
-  { kind: 'event', name: 'question.requested', status: 'implemented', owner: 'questions' },
-  { kind: 'event', name: 'question.resolved', status: 'implemented', owner: 'questions' },
+  // HS-05: questions
+  { kind: 'event', name: 'question.requested', status: 'implemented', owner: 'HS-05' },
+  { kind: 'event', name: 'question.resolved', status: 'implemented', owner: 'HS-05' },
 
   // Left out of v1
   { kind: 'event', name: 'cron', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },

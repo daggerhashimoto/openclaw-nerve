@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "https://nerve.example/"}
 /**
- * Security conformance: a stock Nerve, co-hosted with the sidecar on loopback, still connects with
+ * HS-10 conformance: a stock Nerve, co-hosted with the sidecar on loopback, still connects with
  * every hardening rule on, the device allow-list included.
  *
  * Both of the connections Nerve's server makes are driven with Nerve's own code:

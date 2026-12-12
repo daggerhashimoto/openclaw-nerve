@@ -1,8 +1,0 @@
-{
- "group": "events",
- "what": "session events: sessions.messages.subscribe/unsubscribe",
- "patterns": [
-  "^Sessions(Messages)?(Subscribe|Unsubscribe)Params$"
- ],
- "note": "Owned by events: add a pattern here and regenerate only events.schema.json (scripts/extract-group-schemas.mjs ... events)."
-}

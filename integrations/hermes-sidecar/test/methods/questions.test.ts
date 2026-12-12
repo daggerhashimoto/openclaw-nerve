@@ -2,7 +2,7 @@
  * Questions (src/methods/questions.ts) against the fake Hermes' clarify scripting: a Hermes run's
  * clarify prompt shown as a question, each kind of answer reaching Hermes, and the timeout, stop,
  * restart and race cases leaving nothing behind. Every question frame is checked against the
- * published schema (test/fixtures/protocol/questions.schema.json).
+ * published schema (test/fixtures/protocol/hs-05.schema.json).
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { QUESTION_ID } from '../../src/methods/clarifyPrompts.js';
@@ -50,27 +50,27 @@ const questionEvents = (c: GatewayClient, name: string): Frame[] => c.events.fil
 async function requested(c: GatewayClient, count = 1): Promise<QuestionRecordShape> {
   await c.waitFor(() => questionEvents(c, 'question.requested').length >= count, 5_000, 'question.requested');
   const payload = questionEvents(c, 'question.requested')[count - 1].payload as QuestionRecordShape;
-  expectValidPayload('questions', 'QuestionRecord', payload);
+  expectValidPayload('hs-05', 'QuestionRecord', payload);
   return payload;
 }
 
 async function resolved(c: GatewayClient, id: string): Promise<Record<string, unknown>> {
   await c.waitFor(() => questionEvents(c, 'question.resolved').some((e) => (e.payload as { id: string }).id === id), 5_000, 'question.resolved');
   const payload = questionEvents(c, 'question.resolved').find((e) => (e.payload as { id: string }).id === id)!.payload as Record<string, unknown>;
-  expectValidPayload('questions', 'QuestionResolvedEvent', payload);
+  expectValidPayload('hs-05', 'QuestionResolvedEvent', payload);
   return payload;
 }
 
 async function list(c: GatewayClient): Promise<QuestionRecordShape[]> {
   const result = await c.request('question.list', {}) as { questions: QuestionRecordShape[] };
-  expectValidPayload('questions', 'QuestionListResult', result);
+  expectValidPayload('hs-05', 'QuestionListResult', result);
   return result.questions;
 }
 
 async function answer(c: GatewayClient, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-  expectValidPayload('questions', 'QuestionResolveParams', params);
+  expectValidPayload('hs-05', 'QuestionResolveParams', params);
   const result = await c.request('question.resolve', params) as Record<string, unknown>;
-  expectValidPayload('questions', 'QuestionResolveResult', result);
+  expectValidPayload('hs-05', 'QuestionResolveResult', result);
   return result;
 }
 

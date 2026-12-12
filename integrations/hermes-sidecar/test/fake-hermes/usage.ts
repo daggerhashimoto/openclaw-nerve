@@ -1,21 +1,21 @@
 /**
- * Fake Hermes usage.
+ * Fake Hermes usage (HS-06).
  *
  * Hermes v1.0.0 has no usage route: usage is the token and cost columns of session rows
  * (gateway/platforms/api_server.py:2438 `_session_response`). So this area adds no route; it puts
  * those columns on fake sessions (`session.extra`, which the sessions area returns on every row),
- * with rows and values copied from captures in test/fixtures (`usage-*.json`, captured from
+ * with rows and values copied from captures in test/fixtures (`hs-06-*.json`, captured from
  * Hermes v1.0.0 at commit 2e0157dd on 2026-12-09).
  *
  * What the captures show, and the fake keeps:
  * - every row carries `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
  *   `reasoning_tokens`, `estimated_cost_usd`, `actual_cost_usd`, `api_call_count`,
- *   `message_count`, `tool_call_count` (usage-session-get.json);
+ *   `message_count`, `tool_call_count` (hs-06-session-get.json);
  * - a provider Hermes has no prices for reads `estimated_cost_usd: 0.0`, `actual_cost_usd: null`
- *   (every row of usage-sessions-list.json; the database says `cost_status: "unknown"`,
- *   usage-state-db-sample.json);
+ *   (every row of hs-06-sessions-list.json; the database says `cost_status: "unknown"`,
+ *   hs-06-state-db-sample.json);
  * - with `include_children=true` each compression segment, fork and delegate run is its own row
- *   with its own totals and a `parent_session_id` (usage-sessions-list-children.json); a segment
+ *   with its own totals and a `parent_session_id` (hs-06-sessions-list-children.json); a segment
  *   that has no calls of its own reads `estimated_cost_usd: null`.
  */
 import { readFileSync } from 'node:fs';

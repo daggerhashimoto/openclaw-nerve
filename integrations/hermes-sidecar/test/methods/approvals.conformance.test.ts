@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3997/"}
 /**
- * Conformance: Nerve's own approval code against the sidecar and a fake Hermes.
+ * Conformance (HS-04): Nerve's own approval code against the sidecar and a fake Hermes.
  *
  * As in test/conformance/nerve-client.conformance.test.ts, the browser side is Nerve's real
  * `useWebSocket` hook through Nerve's real `/ws` proxy (server/lib/ws-proxy.ts) to the sidecar. On
@@ -136,8 +136,8 @@ beforeAll(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = NodeWebSocket;
-  dataDir = await makeTempDir('nerve-data-approvals');
-  stateDir = await makeTempDir('state-approvals');
+  dataDir = await makeTempDir('nerve-data-hs04');
+  stateDir = await makeTempDir('state-hs04');
   frameLog = path.join(dataDir, 'frames.jsonl');
   process.env.NERVE_DATA_DIR = dataDir;
   fake = await startFakeHermes();
@@ -270,7 +270,7 @@ describe('Nerve\'s approval code against the sidecar', () => {
     let resolved = 0;
     for (const { dir, conn, frame } of frames) {
       if (dir === 'in' && frame.type === 'req' && frame.method === 'exec.approval.resolve') {
-        expectValidPayload('approvals', 'ExecApprovalResolveParams', frame.params);
+        expectValidPayload('hs-04', 'ExecApprovalResolveParams', frame.params);
         resolves += 1;
       }
       if (dir === 'in' && frame.type === 'req' && frame.method === 'exec.approval.list') listIds.add(`${conn}:${String(frame.id)}`);
@@ -289,8 +289,8 @@ describe('Nerve\'s approval code against the sidecar', () => {
         expect(read?.expiresAt).toBe((raw as { expiresAtMs?: number }).expiresAtMs);
         const entry = raw as { request: Record<string, unknown> & { command: string; warningText?: string; agentId: string; allowedDecisions: string[] } };
         const { allowedDecisions, ...request } = entry.request;
-        expectValidPayload('approvals', 'ExecApprovalRequestParams', request);
-        expectValidPayload('approvals', 'ExecApprovalPresentation', { kind: 'exec', commandText: entry.request.command, warningText: entry.request.warningText ?? null, agentId: entry.request.agentId, allowedDecisions });
+        expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
+        expectValidPayload('hs-04', 'ExecApprovalPresentation', { kind: 'exec', commandText: entry.request.command, warningText: entry.request.warningText ?? null, agentId: entry.request.agentId, allowedDecisions });
         entries += 1;
       }
     }

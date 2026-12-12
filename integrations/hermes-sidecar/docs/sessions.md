@@ -1,5 +1,7 @@
 # Sessions lifecycle
 
+Written by the sessions group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
+
 ## What it adds
 
 Everything Nerve does to a session besides chatting in it: start a new chat, rename, delete, reset, pick a model and an effort, and the calls Nerve's server makes to run Kanban tasks and subagents.
@@ -99,7 +101,7 @@ A patch, reset or send to a key with no Hermes session is `NOT_FOUND` (the main 
 
 ### Compaction and rotation
 
-What Hermes v1.0.0 does (captures in `test/fixtures/sessions-compression-*.json`):
+What Hermes v1.0.0 does (captures in `test/fixtures/hs-01-compression-*.json`):
 
 - **In place, the default.** The session keeps its id, and the whole active transcript is written again under new row ids (the old rows are archived, shown only with `include_compacted=true`).
 - **Rotation** (`compression.in_place: false`). The conversation moves to a new session id, possibly twice in one turn; the messages endpoint answers with the live id and reads the whole lineage, old rows under their old ids.
@@ -129,4 +131,4 @@ Nothing is required. Worth knowing:
 - **Labels longer than 100 characters, and two sessions with one label.** Hermes refuses both.
 - **`sessions.create` that starts a first turn** (`message`, `task`), and every OpenClaw-only create field (worktrees, projects, devices, permission modes).
 - **Keeping a transcript on delete** (`deleteTranscript: false`).
-- **A run outcome on the main conversation's row**, and on rows of sessions from Hermes' own apps: the core's rows never had one, and nothing in Nerve waits for it there.
+- **A run outcome on the main conversation's row**, and on rows of sessions from Hermes' own apps: the foundation's rows never had one, and nothing in Nerve waits for it there.

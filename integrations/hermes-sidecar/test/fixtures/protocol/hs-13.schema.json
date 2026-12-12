@@ -1,0 +1,336 @@
+{
+ "x-provenance": "Subset of protocol.schema.json from @openclaw/gateway-protocol 2026.12.2 for hs-13, written by scripts/extract-card-schemas.mjs from test/fixtures/protocol/hs-13.roots.json: 7 definitions named there and what they reference, and the methods map entries of the manifest methods owned by HS-13. Definitions are copied unchanged.",
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$id": "https://openclaw.ai/protocol.schema.json#hs-13",
+ "methods": {
+  "agents.files.list": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "agents.files.get": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "agents.files.set": {
+   "since": "<=2026.7",
+   "scope": "operator.admin"
+  }
+ },
+ "roots": [
+  "AgentsFileEntry",
+  "AgentsFilesGetParams",
+  "AgentsFilesGetResult",
+  "AgentsFilesListParams",
+  "AgentsFilesListResult",
+  "AgentsFilesSetParams",
+  "AgentsFilesSetResult"
+ ],
+ "definitions": {
+  "AgentsFileEntry": {
+   "type": "object",
+   "required": [
+    "name",
+    "path",
+    "missing"
+   ],
+   "properties": {
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "path": {
+     "type": "string",
+     "minLength": 1
+    },
+    "missing": {
+     "type": "boolean"
+    },
+    "expectedAbsent": {
+     "type": "boolean"
+    },
+    "size": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "updatedAtMs": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "hash": {
+     "type": "string",
+     "minLength": 64,
+     "maxLength": 64,
+     "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "content": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "AgentsFilesGetParams": {
+   "type": "object",
+   "required": [
+    "agentId",
+    "name"
+   ],
+   "properties": {
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "additionalProperties": false
+  },
+  "AgentsFilesGetResult": {
+   "type": "object",
+   "required": [
+    "agentId",
+    "workspace",
+    "file"
+   ],
+   "properties": {
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "workspace": {
+     "type": "string",
+     "minLength": 1
+    },
+    "file": {
+     "type": "object",
+     "required": [
+      "name",
+      "path",
+      "missing"
+     ],
+     "properties": {
+      "name": {
+       "type": "string",
+       "minLength": 1
+      },
+      "path": {
+       "type": "string",
+       "minLength": 1
+      },
+      "missing": {
+       "type": "boolean"
+      },
+      "expectedAbsent": {
+       "type": "boolean"
+      },
+      "size": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "updatedAtMs": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "hash": {
+       "type": "string",
+       "minLength": 64,
+       "maxLength": 64,
+       "pattern": "^[a-fA-F0-9]{64}$"
+      },
+      "content": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "additionalProperties": false
+  },
+  "AgentsFilesListParams": {
+   "type": "object",
+   "required": [
+    "agentId"
+   ],
+   "properties": {
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "additionalProperties": false
+  },
+  "AgentsFilesListResult": {
+   "type": "object",
+   "required": [
+    "agentId",
+    "workspace",
+    "files"
+   ],
+   "properties": {
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "workspace": {
+     "type": "string",
+     "minLength": 1
+    },
+    "files": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "name",
+       "path",
+       "missing"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "minLength": 1
+       },
+       "path": {
+        "type": "string",
+        "minLength": 1
+       },
+       "missing": {
+        "type": "boolean"
+       },
+       "expectedAbsent": {
+        "type": "boolean"
+       },
+       "size": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "updatedAtMs": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "hash": {
+        "type": "string",
+        "minLength": 64,
+        "maxLength": 64,
+        "pattern": "^[a-fA-F0-9]{64}$"
+       },
+       "content": {
+        "type": "string"
+       }
+      },
+      "additionalProperties": false
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "AgentsFilesSetParams": {
+   "type": "object",
+   "required": [
+    "agentId",
+    "name",
+    "content"
+   ],
+   "properties": {
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "content": {
+     "type": "string"
+    },
+    "expectedWorkspace": {
+     "type": "string",
+     "minLength": 1
+    },
+    "expectedHash": {
+     "type": "string",
+     "minLength": 64,
+     "maxLength": 64,
+     "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "expectedMissing": {
+     "type": "boolean",
+     "const": true
+    }
+   },
+   "additionalProperties": false,
+   "not": {
+    "required": [
+     "expectedHash",
+     "expectedMissing"
+    ]
+   }
+  },
+  "AgentsFilesSetResult": {
+   "type": "object",
+   "required": [
+    "ok",
+    "agentId",
+    "workspace",
+    "file"
+   ],
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "const": true
+    },
+    "agentId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "workspace": {
+     "type": "string",
+     "minLength": 1
+    },
+    "file": {
+     "type": "object",
+     "required": [
+      "name",
+      "path",
+      "missing"
+     ],
+     "properties": {
+      "name": {
+       "type": "string",
+       "minLength": 1
+      },
+      "path": {
+       "type": "string",
+       "minLength": 1
+      },
+      "missing": {
+       "type": "boolean"
+      },
+      "expectedAbsent": {
+       "type": "boolean"
+      },
+      "size": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "updatedAtMs": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "hash": {
+       "type": "string",
+       "minLength": 64,
+       "maxLength": 64,
+       "pattern": "^[a-fA-F0-9]{64}$"
+      },
+      "content": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "additionalProperties": false
+  }
+ }
+}

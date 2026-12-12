@@ -2,16 +2,16 @@
  * Hermes skills and toolsets.
  *
  * - toolsets: GET /v1/toolsets (gateway/platforms/api_server.py:2395) lists the API platform's
- *   toolsets, each with `enabled` and its `tools` (test/fixtures/toolsets.json). The questions group reads it to
+ *   toolsets, each with `enabled` and its `tools` (test/fixtures/toolsets.json). HS-05 reads it to
  *   tell whether `clarify` is on (the `hermes-api-server` toolset leaves it out by default,
- *   tools/toolsets.py:210-213); the startup checks may probe it too.
+ *   tools/toolsets.py:210-213); HS-09 may probe it too. Here so neither edits the other's area.
  * - skills: GET /v1/skills (gateway/platforms/api_server.py:2383-2392) lists the skills Hermes
  *   offers: `sort_skills(find_all_skills(skip_disabled=False))` (tools/skills_tool.py:376-386),
  *   so every loadable skill whose platform, environment and app checks pass, without the skills
  *   config.yaml disables, sorted by category then name. Each row is `{name, description,
- *   category}` only (test/fixtures/skills.json). `name` is what Hermes loads the skill by:
+ *   category}` only (test/fixtures/hs-14-skills.json). `name` is what Hermes loads the skill by:
  *   the declared name, or the path relative to its skills root when two skills of one root share
- *   a name (agent/skill_utils.py:473-514, `load_name`). Used for `skills.status`.
+ *   a name (agent/skill_utils.py:473-514, `load_name`). HS-14 reads it for `skills.status`.
  */
 import type { HermesTransport } from './http.js';
 

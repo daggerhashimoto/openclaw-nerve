@@ -1,7 +1,7 @@
 /**
  * Fake Hermes health and capabilities: `GET /health` (no key, gateway/platforms/api_server.py:2268),
  * `GET /health/detailed` (key, :2273) and `GET /v1/capabilities`, answered with the captures
- * in test/fixtures (health-detailed.json, capabilities.json).
+ * in test/fixtures (health-detailed.json, capabilities.json). HS-09 owns this area file.
  *
  * `fakeHealth(fake)` changes what `/health` says, for the version check: another `version` (a
  * Hermes upgraded under the sidecar), or a whole other body (a Hermes that answers garbage).
@@ -39,7 +39,7 @@ export function register(fake: FakeHermes): void {
       res.end(health.raw.body);
       return;
     }
-    // test/fixtures/conformance-health.json
+    // test/fixtures/hs-09-health.json
     sendJson(res, 200, { status: 'ok', platform: 'hermes-agent', version: version() });
   }, { auth: false });
   fake.route('GET', '/health/detailed', (_req, res) => {

@@ -17,8 +17,8 @@
  *   None as 0, persistence/sqlite/conversation/_store/usage.py:23), so an unpriced session reads
  *   0.0. Hermes marks it `cost_status: "unknown"`, but the API does not return that column (it is
  *   not among `_session_response`'s keys). Captured from Hermes v1.0.0 at commit 2e0157dd on
- *   2026-12-09: 0.0 on every row of test/fixtures/usage-sessions-list.json, and `cost_status:
- *   "unknown"` on the stored row in test/fixtures/usage-state-db-sample.json. A route included in a
+ *   2026-12-09: 0.0 on every row of test/fixtures/hs-06-sessions-list.json, and `cost_status:
+ *   "unknown"` on the stored row in test/fixtures/hs-06-state-db-sample.json. A route included in a
  *   subscription also stores 0.0
  *   (usage_pricing.py:811-815, status "included"), and cannot be told apart from it either.
  * - `actual_cost_usd`: a cost the provider reported afterwards, when there is one (else null).
@@ -29,7 +29,7 @@
  * expose: their tokens are not in any number here.
  *
  * Messages carry no token counts: every row has `token_count: null`
- * (test/fixtures/usage-messages.json).
+ * (test/fixtures/hs-06-messages.json).
  */
 import type { HermesTransport } from './http.js';
 import type { HermesSession } from './types.js';

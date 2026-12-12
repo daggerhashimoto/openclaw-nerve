@@ -13,7 +13,7 @@
  *   `{request_id, execution_generation, choice}` / `{request_id, execution_generation, answer}`
  *   (api_server_authority_runs.py:114 `respond_run`; any other key set is 400 `invalid_params`, an
  *   old generation 409 `stale_generation`, an answered or unknown prompt 409
- *   `approval_not_pending`, also for clarify). Both approvals and questions use these.
+ *   `approval_not_pending`, also for clarify). HS-04 and HS-05 use these; they add nothing here.
  */
 import type { HermesTransport } from './http.js';
 import { HermesError } from './http.js';

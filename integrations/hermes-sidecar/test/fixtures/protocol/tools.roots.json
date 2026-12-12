@@ -1,8 +1,0 @@
-{
- "group": "tools",
- "what": "tools facade: POST /tools/invoke",
- "patterns": [
-  "^ToolsInvoke"
- ],
- "note": "Owned by tools: add a pattern here and regenerate only tools.schema.json (scripts/extract-group-schemas.mjs ... tools)."
-}

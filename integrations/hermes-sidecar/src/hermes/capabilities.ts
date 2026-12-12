@@ -5,7 +5,7 @@
  * `unknown` (api_server.py:164 `_hermes_version`, hermes_cli/version_info.py:305-325).
  *
  * `GET /health/detailed` (:2273, needs the key) reports readiness checks, gateway state and API
- * server metrics (test/fixtures/health-detailed.json): `status` and the startup probes read it.
+ * server metrics (test/fixtures/health-detailed.json): HS-02's `status` and HS-09's probes read it.
  *
  * `probeRoute` asks Hermes one question whose answer at the tested version is known from a capture
  * (an unknown run id, a body without input), and says whether the route answered as tested. The
@@ -59,7 +59,7 @@ export interface CapabilitiesApi {
 /**
  * The verdict for one answer to a probe. Pure, so the table of cases is tested on its own.
  *
- * An unknown path gets aiohttp's own plain-text `404: Not Found` (test/fixtures/conformance-unknown-route.json),
+ * An unknown path gets aiohttp's own plain-text `404: Not Found` (test/fixtures/hs-09-unknown-route.json),
  * which carries no Hermes error code, and a path served for other methods gets 405; a route that is
  * there answers an unknown id with its own code (`run_not_found`, `session_not_found`). So a 404
  * without a code, or a 405, is "missing", and a 404 with another code is "changed".

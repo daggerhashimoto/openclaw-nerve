@@ -1,5 +1,5 @@
 /**
- * Who may reach the sidecar's port: peer addresses, origins and Host headers.
+ * Who may reach the sidecar's port: peer addresses, origins and Host headers (HS-10).
  *
  * Pure functions over what an HTTP request or WebSocket upgrade carries. `hardening.ts` applies them
  * at each door; the rules themselves are described in docs/security.md.

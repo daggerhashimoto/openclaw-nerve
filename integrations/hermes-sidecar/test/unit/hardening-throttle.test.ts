@@ -1,5 +1,5 @@
 /**
- * Authentication lockout, handshake slots and token buckets (src/protocol/throttle.ts), on a fake clock.
+ * HS-10: authentication lockout, handshake slots and token buckets (src/protocol/throttle.ts), on a fake clock.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthThrottle, KeyedBuckets, TokenBucket, type Attempt } from '../../src/protocol/throttle.js';

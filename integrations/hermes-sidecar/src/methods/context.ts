@@ -13,7 +13,7 @@ import type { SessionDirectory } from '../core/sessionDirectory.js';
 
 /**
  * Called with every `chat.history` answer before it goes out; returns a changed copy (or nothing
- * to keep it). For a group that adds a signal to history answers (the compaction signal) without
+ * to keep it). For a card that adds a signal to history answers (HS-01's compaction signal) without
  * editing methods/chat.ts.
  */
 export type HistoryAnswerHook = (

@@ -1,4 +1,7 @@
-/** Register each method group here. */
+/**
+ * Every method group, in one list. This is the only place groups are wired: a later card fills
+ * its own group's module and does not edit this file.
+ */
 import type { Group } from './context.js';
 import { group as hermesHome } from '../hermes/home.js';
 import { group as agentRuns } from './agentRuns.js';

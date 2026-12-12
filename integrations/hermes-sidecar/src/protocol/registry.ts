@@ -28,7 +28,7 @@ export type MethodHandler<Ctx> = (params: Readonly<Record<string, unknown>>, ctx
 export interface MethodGroup<Ctx> {
   /** The group's name, as its module is named (chat, sessions, cron, ...). */
   name: string;
-  /** Its implemented methods. */
+  /** Its implemented methods. Empty until the card that owns the group fills it. */
   handlers: Readonly<Record<string, MethodHandler<Ctx>>>;
   /** Events the group sends, advertised in hello-ok `features.events`. */
   events?: readonly string[];

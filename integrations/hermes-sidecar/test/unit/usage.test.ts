@@ -1,7 +1,7 @@
 /**
- * Usage, the pure part: reading Hermes' usage columns, the days a request covers, the
+ * Usage (HS-06), the pure part: reading Hermes' usage columns, the days a request covers, the
  * report built from session rows, and log entries built from transcript rows. Rows come from
- * captures of Hermes v1.0.0 (test/fixtures/usage-*.json).
+ * captures of Hermes v1.0.0 (test/fixtures/hs-06-*.json).
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,7 @@ const asSession = (row: unknown) => row as HermesSession;
 
 describe('readSessionUsage', () => {
   it('reads every column of a captured session row', () => {
-    const [row] = capturedSessions('usage-session-get.json');
+    const [row] = capturedSessions('hs-06-session-get.json');
     expect(readSessionUsage(asSession(row))).toEqual({
       input: 744, output: 138, cacheRead: 67_200, cacheWrite: 0, reasoning: 0,
       totalTokens: 744 + 138 + 67_200, apiCalls: 6, messages: 13, toolCalls: 3,
@@ -42,7 +42,7 @@ describe('readSessionUsage', () => {
     expect(readSessionUsage(asSession({ ...base, estimated_cost_usd: 0, actual_cost_usd: 0.02 })).cost).toBe(0.02);
     expect(readSessionUsage(asSession({ ...base, estimated_cost_usd: 0, actual_cost_usd: null })).cost).toBeNull();
     expect(readSessionUsage(asSession({ ...base, estimated_cost_usd: null })).cost).toBeNull();
-    // A compression segment with no calls of its own (usage-sessions-list-children.json)
+    // A compression segment with no calls of its own (hs-06-sessions-list-children.json)
     expect(readSessionUsage(asSession({ id: 's', input_tokens: 0, output_tokens: 0, api_call_count: 0, estimated_cost_usd: null })).cost).toBe(0);
   });
 
@@ -128,7 +128,7 @@ const options = { agentId: 'hermes', keyFor: (r: UsageRecord) => `agent:hermes:d
 
 describe('buildUsageReport', () => {
   it('totals captured rows by model, with Hermes\' unknown cost as entries with no price', () => {
-    const rows = records('usage-sessions-list.json');
+    const rows = records('hs-06-sessions-list.json');
     const report = buildUsageReport(rows, ALL, options) as {
       totals: Record<string, number>;
       aggregates: { sessionCount: number; messages: Record<string, number>; byProvider: Array<{ provider: string; count: number; totals: Record<string, number> }>; byChannel: Array<{ channel: string }> };
@@ -167,9 +167,9 @@ describe('buildUsageReport', () => {
   });
 
   it('counts each compression segment, fork and run once, by its own totals', () => {
-    const rows = records('usage-sessions-list-children.json');
+    const rows = records('hs-06-sessions-list-children.json');
     const report = buildUsageReport(rows, ALL, options) as { totals: { input: number }; sessions: Array<{ sessionId: string; usage: { input: number } }>; aggregates: { sessionCount: number } };
-    const sum = capturedSessions('usage-sessions-list-children.json').reduce((n, row) => n + (row.input_tokens ?? 0), 0);
+    const sum = capturedSessions('hs-06-sessions-list-children.json').reduce((n, row) => n + (row.input_tokens ?? 0), 0);
     expect(report.totals.input).toBe(sum);
     // The rotated chain: the root, a segment with no calls, and the tip, each with its own totals
     const byId = new Map(report.sessions.map((s) => [s.sessionId, s.usage.input]));
@@ -180,10 +180,10 @@ describe('buildUsageReport', () => {
   });
 
   it('needs children in the list: without them Hermes shows a rotated conversation\'s tip with the root\'s totals', () => {
-    // Captured from the same Hermes moments apart (usage-sessions-list-rotated.json, default list)
-    const projected = capturedSessions('usage-sessions-list-rotated.json').find((r) => r.id === '20261209_213725_8807bd')!;
-    const root = capturedSessions('usage-sessions-list-children.json').find((r) => r.id === 'run_e9476d7e2b5e4f1e93e4df121a12461e')!;
-    const tip = capturedSessions('usage-sessions-list-children.json').find((r) => r.id === '20261209_213725_8807bd')!;
+    // Captured from the same Hermes moments apart (hs-06-sessions-list-rotated.json, default list)
+    const projected = capturedSessions('hs-06-sessions-list-rotated.json').find((r) => r.id === '20261209_213725_8807bd')!;
+    const root = capturedSessions('hs-06-sessions-list-children.json').find((r) => r.id === 'run_e9476d7e2b5e4f1e93e4df121a12461e')!;
+    const tip = capturedSessions('hs-06-sessions-list-children.json').find((r) => r.id === '20261209_213725_8807bd')!;
     expect(projected.input_tokens).toBe(root.input_tokens);
     expect(projected.started_at).toBe(root.started_at);
     expect(tip.input_tokens).not.toBe(root.input_tokens);
@@ -191,13 +191,13 @@ describe('buildUsageReport', () => {
   });
 
   it('has no per-run model to go by: a captured run reports the virtual model and an empty runtime', () => {
-    const capture = JSON.parse(readFileSync(path.join(FIXTURES, 'usage-run-status.json'), 'utf8')) as { response: { body: { model: string; runtime: Record<string, string> } } };
+    const capture = JSON.parse(readFileSync(path.join(FIXTURES, 'hs-06-run-status.json'), 'utf8')) as { response: { body: { model: string; runtime: Record<string, string> } } };
     expect(capture.response.body.model).toBe('hermes-agent');
     expect(capture.response.body.runtime).toMatchObject({ provider: '', model: '' });
   });
 
   it('counts a session on the day it started, as Hermes\' own dashboard does', () => {
-    const rows = records('usage-sessions-list.json');
+    const rows = records('hs-06-sessions-list.json');
     const day = Date.UTC(2026, 11, 9);
     // hsr0-seed-runs started 2026-12-09 21:28 UTC and was last active 21:42; the rest started later
     const before = buildUsageReport(rows, { startMs: day, endMs: 1_796_851_699_000, startDate: '2026-12-09', endDate: '2026-12-09' }, options) as { aggregates: { sessionCount: number } };
@@ -207,7 +207,7 @@ describe('buildUsageReport', () => {
   });
 
   it('lists session rows newest activity first, paged, under their keys', () => {
-    const rows = records('usage-sessions-list.json');
+    const rows = records('hs-06-sessions-list.json');
     const page = buildUsageReport(rows, ALL, { ...options, limit: 2, offset: 1 }) as { sessions: Array<Record<string, unknown>> };
     expect(page.sessions).toHaveLength(2);
     expect(page.sessions[0]).toMatchObject({
@@ -232,7 +232,7 @@ describe('buildUsageReport', () => {
 });
 
 describe('logEntryOf', () => {
-  const capture = JSON.parse(readFileSync(path.join(FIXTURES, 'usage-messages.json'), 'utf8')) as { response: { body: { data: HermesMessageRow[] } } };
+  const capture = JSON.parse(readFileSync(path.join(FIXTURES, 'hs-06-messages.json'), 'utf8')) as { response: { body: { data: HermesMessageRow[] } } };
   const rows = capture.response.body.data;
 
   it('writes captured rows the way OpenClaw writes its logs, with no tokens or cost', () => {

@@ -1,5 +1,7 @@
 # Crons
 
+Written by the crons group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
+
 ## What it adds
 
 Nerve's Crons tab on Hermes' own scheduler. Six methods, all on Hermes' jobs API (`/api/jobs`):

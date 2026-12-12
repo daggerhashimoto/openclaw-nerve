@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3995/"}
 /**
- * Security conformance: a Nerve whose device block does not verify, against the sidecar, with Nerve's
+ * HS-10 conformance: a Nerve whose device block does not verify, against the sidecar, with Nerve's
  * own code on both of its connections: its `/ws` proxy (server/lib/ws-proxy.ts) with the browser's
  * `useWebSocket` hook, and its RPC client (server/lib/gateway-rpc.ts).
  *

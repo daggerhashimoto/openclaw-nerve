@@ -1,5 +1,5 @@
 /**
- * Hermes models API, and the throwaway sessions the `agent` method runs on.
+ * Hermes models API (HS-02), and the throwaway sessions the `agent` method runs on.
  *
  * - options: GET /api/model/options?include_unconfigured=false (gateway/platforms/api_server.py:2335
  *   `_handle_model_options`). The body is `{providers, model, provider}`
@@ -9,21 +9,22 @@
  *   `model.provider`, inventory.py:41 `load_picker_context`). `include_unconfigured=false` leaves
  *   out the empty setup rows of providers that have no credentials (inventory.py:126); a row
  *   Hermes cannot run is `authenticated: false` either way (inventory.py:848
- *   `_apply_picker_hints`). Capture: test/fixtures/models-models-options.json.
+ *   `_apply_picker_hints`). Capture: test/fixtures/hs-02-models-options.json.
  *
  *   `GET /v1/models` (api_server.py:2318) is not used: it lists only the virtual model
  *   `hermes-agent` and `model_routes` aliases, which are not `<provider>/<model>` references.
  *
  * - throwaway.create / throwaway.hide: POST /api/sessions with an explicit `id` (api_server.py:2572
- *   `_handle_create_session`; 201 `{session}`, capture test/fixtures/models-sessions-create.json),
+ *   `_handle_create_session`; 201 `{session}`, capture test/fixtures/hs-02-sessions-create.json),
  *   then PATCH /api/sessions/{id} `{hidden: true}` (api_server.py:2633 `_handle_patch_session`;
- *   capture test/fixtures/models-sessions-patch-hidden.json). The `agent` method runs each one-shot
+ *   capture test/fixtures/hs-02-sessions-patch-hidden.json). The `agent` method runs each one-shot
  *   model run in such a session so that it never shows up in a session list: Hermes' list leaves
  *   hidden sessions out (persistence/sqlite/conversation/_store/sessions.py:1340 in
  *   `list_sessions_rich`), and a run does not unhide them (only a pin does, :1049
  *   `set_session_pinned`). The id is the sidecar's own, chosen before the
  *   session exists, so a session left by a crash is found again from the sidecar's state. These
- *   calls handle explicit ids and hidden sessions for one-shot runs.
+ *   two calls live here, in HS-02's area file, because the shared sessions API creates without an
+ *   id and has no patch; HS-01 adds a general patch to hermes/sessions.ts.
  *
  * - throwaway.transcript: GET /api/sessions/{id}/messages?order=latest (api_server_store.py:98),
  *   read strictly so the `agent` method can tell a whole transcript from one with rows it could not

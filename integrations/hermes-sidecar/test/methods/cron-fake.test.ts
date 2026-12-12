@@ -1,6 +1,6 @@
 /**
  * The fake's jobs routes answer as Hermes v1.0.0 did: each captured request
- * (test/fixtures/cron-jobs-*.json) is sent to the fake, and its answer compared with the captured
+ * (test/fixtures/hs-03-jobs-*.json) is sent to the fake, and its answer compared with the captured
  * one, the error texts exactly.
  */
 import { readFileSync } from 'node:fs';
@@ -47,34 +47,34 @@ const jobOf = (body: Record<string, unknown>) => body.job as FakeJob;
 describe('the fake jobs routes, against the captures', () => {
   it('refuses as Hermes does, word for word', async () => {
     for (const name of [
-      'cron-jobs-create-error-bad-schedule.json',
-      'cron-jobs-create-error-no-name.json',
-      'cron-jobs-create-error-long-prompt.json',
-      'cron-jobs-create-error-bad-timezone.json',
-      'cron-jobs-get-error-bad-id.json',
-      'cron-jobs-get-error-unknown.json',
-      'cron-jobs-delete-error-unknown.json',
-      'cron-jobs-update-error-no-valid-fields.json',
-      'cron-jobs-update-error-unknown.json',
+      'hs-03-jobs-create-error-bad-schedule.json',
+      'hs-03-jobs-create-error-no-name.json',
+      'hs-03-jobs-create-error-long-prompt.json',
+      'hs-03-jobs-create-error-bad-timezone.json',
+      'hs-03-jobs-get-error-bad-id.json',
+      'hs-03-jobs-get-error-unknown.json',
+      'hs-03-jobs-delete-error-unknown.json',
+      'hs-03-jobs-update-error-no-valid-fields.json',
+      'hs-03-jobs-update-error-unknown.json',
     ]) {
       const { status, body, want } = await replay(name);
       expect({ status, body }, name).toEqual({ status: want.status, body: want.body });
     }
-    fakeJobs(fake).seed(capturedJob('cron-jobs-get.json'));
-    const { status, body, want } = await replay('cron-jobs-update-error-bad-schedule.json');
+    fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json'));
+    const { status, body, want } = await replay('hs-03-jobs-update-error-bad-schedule.json');
     expect({ status, body }).toEqual({ status: want.status, body: want.body });
   });
 
   it('creates each schedule form with the record Hermes made', async () => {
     for (const name of [
-      'cron-jobs-create-cron-expr.json',
-      'cron-jobs-create-every-2h.json',
-      'cron-jobs-create-every-monday-9am.json',
-      'cron-jobs-create-weekdays-at-9am.json',
-      'cron-jobs-create-interval-30m.json',
-      'cron-jobs-create-in-45m.json',
-      'cron-jobs-create-iso-timestamp.json',
-      'cron-jobs-create-repeat-timezone.json',
+      'hs-03-jobs-create-cron-expr.json',
+      'hs-03-jobs-create-every-2h.json',
+      'hs-03-jobs-create-every-monday-9am.json',
+      'hs-03-jobs-create-weekdays-at-9am.json',
+      'hs-03-jobs-create-interval-30m.json',
+      'hs-03-jobs-create-in-45m.json',
+      'hs-03-jobs-create-iso-timestamp.json',
+      'hs-03-jobs-create-repeat-timezone.json',
     ]) {
       const { status, body, want } = await replay(name);
       const got = jobOf(body);
@@ -95,11 +95,11 @@ describe('the fake jobs routes, against the captures', () => {
 
   it('updates, pauses, resumes, runs and deletes a job as Hermes did', async () => {
     const jobs = fakeJobs(fake);
-    jobs.seed(capturedJob('cron-jobs-get.json'));
+    jobs.seed(capturedJob('hs-03-jobs-get.json'));
     // The captured sequence: edit, switch off and on by PATCH, pause, resume, run now twice, delete
     for (const name of [
-      'cron-jobs-update.json',
-      'cron-jobs-update-enabled-false.json',
+      'hs-03-jobs-update.json',
+      'hs-03-jobs-update-enabled-false.json',
     ]) {
       const { status, body, want } = await replay(name);
       expect(status, name).toBe(200);
@@ -109,7 +109,7 @@ describe('the fake jobs routes, against the captures', () => {
       for (const key of ['name', 'prompt', 'schedule', 'schedule_display', 'enabled', 'state', 'paused_at', 'next_run_at']) expect(got[key], `${name} ${key}`).toEqual(expected[key]);
     }
     jobs.jobs.get('07ef41b0e7f1')!.enabled = true;
-    for (const name of ['cron-jobs-pause.json', 'cron-jobs-resume.json', 'cron-jobs-run-now.json']) {
+    for (const name of ['hs-03-jobs-pause.json', 'hs-03-jobs-resume.json', 'hs-03-jobs-run-now.json']) {
       const { status, body, want } = await replay(name);
       expect(status, name).toBe(200);
       const got = jobOf(body);
@@ -125,32 +125,32 @@ describe('the fake jobs routes, against the captures', () => {
     }
     // The run finished; then a run now with an extra prompt keeps the same slot to come back to
     jobs.finishRun('07ef41b0e7f1', { endedAt: Date.parse('2026-12-09T21:40:59Z') / 1000, noSession: true });
-    const withPrompt = await replay('cron-jobs-run-now-with-prompt.json');
+    const withPrompt = await replay('hs-03-jobs-run-now-with-prompt.json');
     expect(jobOf(withPrompt.body)).toMatchObject({
       manual_run_prompt: 'Also add the word EXTRA.',
       manual_run_restore_at: jobOf(withPrompt.want.body).manual_run_restore_at,
       enabled: true,
       state: 'scheduled',
     });
-    const deleted = await replay('cron-jobs-delete.json');
+    const deleted = await replay('hs-03-jobs-delete.json');
     expect({ status: deleted.status, body: deleted.body }).toEqual({ status: 200, body: deleted.want.body });
   });
 
   it('lists enabled jobs, and disabled ones only when asked, with the list\'s extra fields', async () => {
-    expect((await replay('cron-jobs-list-empty.json')).body).toEqual({ jobs: [] });
-    const all = capture('cron-jobs-list-include-disabled.json').response.body.jobs as FakeJob[];
+    expect((await replay('hs-03-jobs-list-empty.json')).body).toEqual({ jobs: [] });
+    const all = capture('hs-03-jobs-list-include-disabled.json').response.body.jobs as FakeJob[];
     for (const job of all) {
       const record: FakeJob = { ...job };
       delete record.latest_execution;
       delete record.live_execution;
       fakeJobs(fake).seed(record);
     }
-    const listed = await replay('cron-jobs-list-include-disabled.json');
+    const listed = await replay('hs-03-jobs-list-include-disabled.json');
     expect(listed.body).toEqual(listed.want.body);
     const enabled = await fetch(`${fake.url}/api/jobs`, { headers: { Authorization: `Bearer ${FAKE_API_KEY}` } }).then((r) => r.json()) as { jobs: FakeJob[] };
     expect(enabled.jobs.map((j) => j.id)).toEqual(all.filter((j) => j.enabled).map((j) => j.id));
     // The default list leaves paused jobs out, as captured
-    const captured = capture('cron-jobs-list.json').response.body.jobs as FakeJob[];
+    const captured = capture('hs-03-jobs-list.json').response.body.jobs as FakeJob[];
     expect(captured.every((j) => j.enabled === true)).toBe(true);
     expect(Object.keys(enabled.jobs[0])).toEqual(Object.keys(captured[0]));
   });
@@ -269,7 +269,7 @@ describe('the fake jobs routes, against the captures', () => {
 
   it('leaves out of the default list a job whose `enabled` Python takes as false', async () => {
     const jobs = fakeJobs(fake);
-    const base = capturedJob('cron-jobs-get.json');
+    const base = capturedJob('hs-03-jobs-get.json');
     jobs.seed({ ...base, id: '111111111111', enabled: 0 });
     jobs.seed({ ...base, id: '222222222222', enabled: [] });
     const absent: FakeJob = { ...base, id: '333333333333' };
@@ -282,7 +282,7 @@ describe('the fake jobs routes, against the captures', () => {
 
   it('finishes runs as Hermes does: a stop keeps the streak, a repeat count retires the job, a manual run keeps the slot', () => {
     const jobs = fakeJobs(fake);
-    const base = capturedJob('cron-jobs-get.json');
+    const base = capturedJob('hs-03-jobs-get.json');
     // A stop is not a failure
     const streak = jobs.seed({ ...base, id: '444444444444', failure_streak: 2, schedule: { kind: 'interval', minutes: 60, display: 'every 60m' } });
     jobs.now = () => new Date('2026-12-10T10:00:00Z');

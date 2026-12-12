@@ -1,8 +1,0 @@
-{
- "group": "skills",
- "what": "skills: skills.status (params only; the published schema has no result definition)",
- "patterns": [
-  "^SkillsStatusParams$"
- ],
- "note": "Owned by skills: add a pattern here and regenerate only skills.schema.json (scripts/extract-group-schemas.mjs ... skills)."
-}

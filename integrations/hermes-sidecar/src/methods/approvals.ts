@@ -1,10 +1,10 @@
 /**
- * Approvals: `exec.approval.list`, `exec.approval.resolve`, and the
+ * Approvals (HS-04): `exec.approval.list`, `exec.approval.resolve`, and the
  * `exec.approval.requested` / `exec.approval.resolved` events, on top of Hermes' run approvals.
  *
  * Hermes asks inside a run: the run stream sends `approval.request {prompt_id,
  * execution_generation, command, description, choices}` (gateway/session_pending_controls.py:18-39,
- * as captured in test/fixtures/approvals-once.sse), the run's status turns
+ * as captured in test/fixtures/hs-04-approvals-once.sse), the run's status turns
  * `waiting_for_approval` and lists the prompt in `pending_controls`
  * (gateway/platforms/api_server_authority_runs.py:90-95), and the answer is
  * `POST /v1/runs/{id}/approval` with exactly `{request_id: prompt_id, execution_generation, choice}`
@@ -17,10 +17,10 @@
  * `exec.approval.resolved`, as soon as Hermes is no longer waiting for it:
  * - an answer Hermes took;
  * - `approval.settled` (answered elsewhere, or the run was stopped: test/fixtures/
- *   approvals-stop-while-pending.sse);
+ *   hs-04-approvals-stop-while-pending.sse);
  * - the tool that asked ends: an unanswered approval fails closed after Hermes' `approvals.timeout`
  *   (300 s by default) with `tool.completed {error: true}` and no `approval.settled` until the run
- *   ends (test/fixtures/approvals-nobody.sse);
+ *   ends (test/fixtures/hs-04-approvals-nobody.sse);
  * - the run ends (the run manager tells listeners of every run's end, a synthesized one included),
  *   or the sidecar no longer runs it;
  * - `pending_controls` no longer lists it (checked every few seconds while a tab is connected, at
@@ -228,7 +228,7 @@ export function allowedDecisions(choices: readonly HermesApprovalChoice[], mode:
  * Hermes keeps a `session` answer for the rest of that Hermes session only (approval/gate.py:321-324,
  * in memory), while `always` writes the pattern to `command_allowlist` in its config.yaml for every
  * session (approval/gate.py:492-503). The pattern is the description: an `always` answer wrote
- * `recursive delete` there.
+ * `recursive delete` there (Stage C2, HS-04.5).
  */
 export function warningText(description: string | null, allowed: readonly ApprovalDecision[], mode: AllowAlwaysMode): string | null {
   if (!allowed.includes('allow-always') || mode === 'off') return description;
@@ -344,9 +344,9 @@ export function goneError(reason: GoneReason | null, decision?: ApprovalDecision
 
 /** A Hermes answer that means the prompt can no longer be answered: drop it. */
 function isStale(err: unknown): boolean {
-  // 404 run_not_found (test/fixtures/approvals-error-unknown-run.json); every refusal of a
+  // 404 run_not_found (test/fixtures/hs-04-approvals-error-unknown-run.json); every refusal of a
   // live request other than its shape is 409 (api_server_authority_runs.py:16-20): stale_generation
-  // after a stop (approvals-error-after-stop.json), approval_not_pending once settled
+  // after a stop (hs-04-approvals-error-after-stop.json), approval_not_pending once settled
   return err instanceof HermesError && err.kind === 'http' && (err.status === 404 || err.status === 409);
 }
 
@@ -502,7 +502,7 @@ export class ApprovalRegistry {
 
   /**
    * The deadline of a prompt Hermes raised at `createdAtMs`: Hermes' own `timeout_s` when it sends
-   * one, else the setting (Hermes does not send it on API runs: approvals-once.sse).
+   * one, else the setting (Hermes does not send it on API runs: hs-04-approvals-once.sse).
    */
   private deadline(createdAtMs: number, prompt: ApprovalPrompt): number | null {
     const seconds = prompt.timeoutS ?? (this.options.timeoutS > 0 ? this.options.timeoutS : null);
@@ -640,8 +640,8 @@ export class ApprovalRegistry {
         const rest = entry.toolCallIds.filter((id) => id !== callId);
         // The tool that asked cannot finish while Hermes waits for the answer (approval/gateway_wait.py
         // blocks the call). An unanswered approval fails closed with `tool.completed {error: true}`
-        // and no `approval.settled` until the run ends (approvals-nobody.sse); a stop ends the
-        // tool the same way first (approvals-stop-while-pending.sse). So when the last tool that
+        // and no `approval.settled` until the run ends (hs-04-approvals-nobody.sse); a stop ends the
+        // tool the same way first (hs-04-approvals-stop-while-pending.sse). So when the last tool that
         // may have asked fails, Hermes is no longer waiting. This is an inference: when it is wrong, the
         // next read of `pending_controls` brings the prompt back (see FINAL_REASONS).
         if (rest.length === 0 && error) {

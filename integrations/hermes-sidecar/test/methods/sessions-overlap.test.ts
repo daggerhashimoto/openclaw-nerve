@@ -1,5 +1,5 @@
 /**
- * What a send and a lifecycle change on the same key do when they overlap (src/methods/
+ * HS-01: what a send and a lifecycle change on the same key do when they overlap (src/methods/
  * sessions.ts, "Sends and lifecycle changes on one key"; docs/sessions.md). Each race is pinned with the
  * fake's held requests and gates, not with timing.
  */

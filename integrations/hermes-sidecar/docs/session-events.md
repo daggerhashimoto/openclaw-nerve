@@ -1,5 +1,7 @@
 # Session events
 
+Written by the session events group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
+
 ## What it adds
 
 | Method or event | What it does | Hermes behind it |

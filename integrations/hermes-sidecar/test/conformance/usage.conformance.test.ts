@@ -1,5 +1,5 @@
 /**
- * Conformance for usage: Nerve's own server code against the sidecar and a fake Hermes.
+ * Conformance for usage (HS-06): Nerve's own server code against the sidecar and a fake Hermes.
  *
  * Nerve asks for usage from its server, not the browser: `/api/tokens` (server/routes/tokens.ts)
  * through `fetchUsageReport` and `fetchUsageStatus` (server/lib/gateway-usage.ts), and the Desk's
@@ -51,7 +51,7 @@ let dayStart = 0;
 function seed(f: FakeHermes): void {
   const now = Date.now() / 1000;
   // Several sessions on one model Hermes has no price for, as captured (OpenCode Go)
-  capturedSessions('usage-sessions-list.json').forEach((row, i) => {
+  capturedSessions('hs-06-sessions-list.json').forEach((row, i) => {
     seedCapturedSession(f, row, { started_at: now - 3_600 * (i + 2), last_active: now - 60 * (i + 1) });
   });
   // One on a model it prices

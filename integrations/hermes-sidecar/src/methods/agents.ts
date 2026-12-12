@@ -1,5 +1,5 @@
 /**
- * Agents: `agents.list` answers with the one agent this sidecar fronts. One sidecar runs one
+ * Agents (HS-02): `agents.list` answers with the one agent this sidecar fronts. One sidecar runs one
  * Hermes profile; `agents.create` and `agents.delete` are out of scope in v1.
  *
  * Nerve reads the agent ids (the roster its colours are planned from) and `identity.name` (what it

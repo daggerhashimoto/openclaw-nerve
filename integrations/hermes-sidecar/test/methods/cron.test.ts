@@ -1,7 +1,7 @@
 /**
  * The cron methods against the fake Hermes: what each one asks Hermes, what it answers, and that a
  * job made in Hermes' own apps survives a round trip through Nerve's Crons tab. Jobs are seeded
- * from captures (test/fixtures/cron-jobs-*.json).
+ * from captures (test/fixtures/hs-03-jobs-*.json).
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HermesJob } from '../../src/hermes/jobs.js';
@@ -27,7 +27,7 @@ function lastError(c: GatewayClient): Record<string, unknown> | undefined {
 /** Seed the jobs of the captured include_disabled list (four enabled, four paused). */
 function seedCaptured(fake: FakeHermes): FakeJob[] {
   // The list adds these two to each job; the stored record has neither (cron/jobs.py:1960)
-  return capturedJobs('cron-jobs-list-include-disabled.json').map((job) => {
+  return capturedJobs('hs-03-jobs-list-include-disabled.json').map((job) => {
     const record: FakeJob = { ...job };
     delete record.latest_execution;
     delete record.live_execution;
@@ -60,7 +60,7 @@ describe('cron.list', () => {
     const all = await c.request('cron.list', { includeDisabled: true }) as ListAnswer;
     expect(all.jobs.map((j) => j.id)).toEqual(seeded.map((j) => j.id));
     expect(all).toMatchObject({ total: seeded.length, offset: 0, limit: 200, hasMore: false, nextOffset: null });
-    for (const job of all.jobs) expectValidPayload('cron', 'CronJob', job);
+    for (const job of all.jobs) expectValidPayload('hs-03', 'CronJob', job);
     // The sidecar always reads disabled jobs too, and filters itself
     expect(h.fake.requests.filter((r) => r.path === '/api/jobs').every((r) => r.query.include_disabled === 'true' || r.query.include_disabled === undefined)).toBe(true);
     const enabledOnly = await c.request('cron.list', {}) as ListAnswer;
@@ -102,7 +102,7 @@ describe('cron.add', () => {
       agentId: 'main',
       name: 'Build check',
     }) as Record<string, unknown> & { id: string };
-    expectValidPayload('cron', 'CronAddResult', job);
+    expectValidPayload('hs-03', 'CronAddResult', job);
     const post = h.fake.requests.find((r) => r.method === 'POST' && r.path === '/api/jobs')!;
     expect(post.body).toEqual({ name: 'Build check', schedule: 'every 60m', prompt: 'Check the build.', deliver: 'local' });
     expect(job).toMatchObject({ name: 'Build check', enabled: true, agentId: 'hermes', schedule: { kind: 'every', everyMs: 3_600_000 }, payload: { kind: 'agentTurn', message: 'Check the build.' }, delivery: { mode: 'none' } });
@@ -136,7 +136,7 @@ describe('cron.update', () => {
   /** A job made in Hermes' own app: skills, a delivery target, a repeat count and a pinned model. */
   function richJob(fake: FakeHermes): FakeJob {
     return fakeJobs(fake).seed({
-      ...capturedJob('cron-jobs-get-after-run.json'),
+      ...capturedJob('hs-03-jobs-get-after-run.json'),
       skills: ['github-review'],
       skill: 'github-review',
       model: 'glm-5.3',
@@ -168,7 +168,7 @@ describe('cron.update', () => {
     expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([]);
 
     const renamed = await c.request('cron.update', { id: listed.id, patch: { ...edit, name: 'Review digest', payload: { ...edit.payload, message: 'Summarize open reviews.' } } }) as Record<string, unknown>;
-    expectValidPayload('cron', 'CronJob', renamed);
+    expectValidPayload('hs-03', 'CronJob', renamed);
     const patch = h.fake.requests.find((r) => r.method === 'PATCH')!;
     expect(patch.body).toEqual({ name: 'Review digest', prompt: 'Summarize open reviews.' });
     // Everything Nerve does not show is as Hermes' app left it
@@ -180,7 +180,7 @@ describe('cron.update', () => {
 
   it('switches a job off and on with Hermes\' pause and resume', async () => {
     let id = '';
-    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id; } });
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
     const c = await h.client();
     // Nerve's toggle (server/routes/crons.ts: cron.update with patch { enabled })
     expect(await c.request('cron.update', { id, patch: { enabled: false } })).toMatchObject({ enabled: false });
@@ -199,7 +199,7 @@ describe('cron.update', () => {
     h = await startHarness({
       seed: (fake) => {
         // A paused one-shot whose time has passed: Hermes refuses to resume it with a 500 "Cannot resume"
-        id = fakeJobs(fake).seed({ ...capturedJob('cron-jobs-create-in-45m.json'), schedule: { kind: 'once', run_at: '2026-01-01T09:00:00+00:00', display: 'once at 2026-01-01 09:00' } }).id;
+        id = fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-create-in-45m.json'), schedule: { kind: 'once', run_at: '2026-01-01T09:00:00+00:00', display: 'once at 2026-01-01 09:00' } }).id;
       },
     });
     const c = await h.client();
@@ -208,14 +208,14 @@ describe('cron.update', () => {
     expect(fakeJobs(h.fake).jobs.get(id)).toMatchObject({ name: 'Renamed', enabled: false });
     // Any other 500 from a pause is an exception, which may have come after the save: unconfirmed
     h.fake.failNext('POST', '/api/jobs/:id/pause', 500);
-    const other = fakeJobs(h.fake).seed({ ...capturedJob('cron-jobs-get.json'), id: 'dddddddddddd' }).id;
+    const other = fakeJobs(h.fake).seed({ ...capturedJob('hs-03-jobs-get.json'), id: 'dddddddddddd' }).id;
     await expect(c.request('cron.update', { id: other, patch: { enabled: false } }))
       .rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/^Hermes did not confirm that it paused the job\. Refresh to see its state\./) });
   });
 
   it('says a write is unconfirmed, not refused, when Hermes\' answer was lost', async () => {
     let id = '';
-    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id; } });
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
     const c = await h.client();
     // A gateway in front of Hermes timing out: the pause may have happened
     h.fake.failNext('POST', '/api/jobs/:id/pause', 504);
@@ -254,7 +254,7 @@ describe('cron.update', () => {
 
   it('answers a missing job as OpenClaw does, and refuses what Hermes cannot change', async () => {
     let id = '';
-    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id; } });
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
     const c = await h.client();
     await expect(c.request('cron.update', { id: '0123456789ab', patch: { name: 'x' } }))
       .rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'Automation not found: 0123456789ab. List automations and retry with a current job id.' });
@@ -275,7 +275,7 @@ describe('cron.update', () => {
 
 describe('actions Hermes resolves by id or by name', () => {
   it('never delete, pause or run another job whose name is the id', async () => {
-    const base = capturedJob('cron-jobs-get.json');
+    const base = capturedJob('hs-03-jobs-get.json');
     h = await startHarness({
       seed: (fake) => {
         // Job cccccccccccc is gone (a stale row in Nerve); another job carries its id as its name
@@ -289,7 +289,7 @@ describe('actions Hermes resolves by id or by name', () => {
   });
 
   it('refuse while another job is named like the id, except for what Hermes reaches by id only', async () => {
-    const base = capturedJob('cron-jobs-get.json');
+    const base = capturedJob('hs-03-jobs-get.json');
     let id = '';
     h = await startHarness({
       seed: (fake) => {
@@ -318,7 +318,7 @@ describe('one job\'s changes from this sidecar, one at a time', () => {
 
   it('keeps a pause sent while a run request is on its way', async () => {
     let id = '';
-    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id; } });
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
     const c = await h.client();
     const held = h.fake.holdNext('POST', '/api/jobs/:id/run');
     try {
@@ -339,7 +339,7 @@ describe('one job\'s changes from this sidecar, one at a time', () => {
 
   it('refuses a run asked for while a pause is on its way', async () => {
     let id = '';
-    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id; } });
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
     const c = await h.client();
     const held = h.fake.holdNext('POST', '/api/jobs/:id/pause');
     try {
@@ -359,7 +359,7 @@ describe('one job\'s changes from this sidecar, one at a time', () => {
 
   it('never starts a change that waited past its limit, so a caller that gave up is not overruled', async () => {
     let id = '';
-    h = await startHarness({ env: { HERMES_SIDECAR_CRON_QUEUE_WAIT_MS: '100' }, seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id; } });
+    h = await startHarness({ env: { HERMES_SIDECAR_CRON_QUEUE_WAIT_MS: '100' }, seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
     const c = await h.client();
     const held = h.fake.holdNext('POST', '/api/jobs/:id/run');
     try {
@@ -385,9 +385,9 @@ describe('a Hermes job list larger than the sidecar reads', () => {
     let id = '';
     h = await startHarness({
       seed: (fake) => {
-        id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id;
+        id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id;
         // One job whose prompt alone is past the 32 MiB the transport reads
-        fakeJobs(fake).seed({ ...capturedJob('cron-jobs-get.json'), id: 'eeeeeeeeeeee', name: 'Huge', prompt: 'x'.repeat(33 * 1024 * 1024) });
+        fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-get.json'), id: 'eeeeeeeeeeee', name: 'Huge', prompt: 'x'.repeat(33 * 1024 * 1024) });
       },
     });
     const c = await h.client();
@@ -407,7 +407,7 @@ describe('a Hermes job list larger than the sidecar reads', () => {
 describe('cron.remove', () => {
   it('deletes the job in Hermes', async () => {
     let id = '';
-    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id; } });
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
     const c = await h.client();
     expect(await c.request('cron.remove', { id })).toEqual({ ok: true, removed: true });
     expect(fakeJobs(h.fake).jobs.has(id)).toBe(false);
@@ -420,7 +420,7 @@ describe('cron.remove', () => {
 describe('cron.run', () => {
   it('queues the run with Hermes and answers before it starts', async () => {
     let id = '';
-    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id; } });
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
     const c = await h.client();
     const answer = await c.request('cron.run', { id, mode: 'force' }) as Record<string, unknown>;
     expect(answer).toMatchObject({ ok: true, enqueued: true, jobId: id });
@@ -440,11 +440,11 @@ describe('cron.run', () => {
     h = await startHarness({
       seed: (fake) => {
         const jobs = fakeJobs(fake);
-        paused = jobs.seed(capturedJob('cron-jobs-pause.json')).id;
-        running = jobs.seed({ ...capturedJob('cron-jobs-get.json'), id: 'aaaaaaaaaaaa' }).id;
+        paused = jobs.seed(capturedJob('hs-03-jobs-pause.json')).id;
+        running = jobs.seed({ ...capturedJob('hs-03-jobs-get.json'), id: 'aaaaaaaaaaaa' }).id;
         jobs.claim(running);
-        finished = jobs.seed({ ...capturedJob('cron-jobs-create-iso-timestamp.json'), enabled: false, state: 'completed', next_run_at: null }).id;
-        future = jobs.seed({ ...capturedJob('cron-jobs-get.json'), id: 'bbbbbbbbbbbb', next_run_at: '2099-01-01T00:00:00+00:00' }).id;
+        finished = jobs.seed({ ...capturedJob('hs-03-jobs-create-iso-timestamp.json'), enabled: false, state: 'completed', next_run_at: null }).id;
+        future = jobs.seed({ ...capturedJob('hs-03-jobs-get.json'), id: 'bbbbbbbbbbbb', next_run_at: '2099-01-01T00:00:00+00:00' }).id;
       },
     });
     const c = await h.client();
@@ -464,7 +464,7 @@ describe('cron.run', () => {
 
   it('takes a malformed or future-dated claim as holding nothing, as Hermes does', async () => {
     let id = '';
-    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id; } });
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
     const c = await h.client();
     for (const claim of [['x'], { by: 'host' }, { at: 'soon' }, { at: '2099-01-01T00:00:00+00:00' }]) {
       fakeJobs(h.fake).jobs.get(id)!.fire_claim = claim;
@@ -474,7 +474,7 @@ describe('cron.run', () => {
 
   it('does not run a job switched on that Hermes still holds paused', async () => {
     let id = '';
-    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed({ ...capturedJob('cron-jobs-get.json'), paused_at: '2026-12-09T21:40:51+00:00' }).id; } });
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-get.json'), paused_at: '2026-12-09T21:40:51+00:00' }).id; } });
     const c = await h.client();
     await expect(c.request('cron.run', { id })).rejects.toMatchObject({ message: expect.stringMatching(/^This job is paused/) });
     expect(h.fake.requests.some((r) => r.path.endsWith('/run'))).toBe(false);
@@ -488,8 +488,8 @@ describe('cron.runs', () => {
     h = await startHarness({
       seed: (fake) => {
         const jobs = fakeJobs(fake);
-        id = jobs.seed(capturedJob('cron-jobs-get.json')).id;
-        other = jobs.seed({ ...capturedJob('cron-jobs-get.json'), id: 'cccccccccccc', name: 'Other job', created_at: '2026-12-01T00:00:00+00:00' }).id;
+        id = jobs.seed(capturedJob('hs-03-jobs-get.json')).id;
+        other = jobs.seed({ ...capturedJob('hs-03-jobs-get.json'), id: 'cccccccccccc', name: 'Other job', created_at: '2026-12-01T00:00:00+00:00' }).id;
         const t = Date.parse('2026-12-09T22:00:00Z') / 1000;
         jobs.finishRun(id, { endedAt: t, sessionId: 'local-run-1' });
         jobs.finishRun(other, { endedAt: t + 60, sessionId: 'local-other-1' });
@@ -502,7 +502,7 @@ describe('cron.runs', () => {
     expect(answer).toMatchObject({ total: 2, offset: 0, limit: 10, hasMore: false, nextOffset: null, partial: true });
     expect(answer.entries.map((e) => [e.sessionId, e.status, e.error])).toEqual([['local-run-2', 'error', 'provider timeout'], ['local-run-1', 'ok', undefined]]);
     expect(answer.entries[0]).toMatchObject({ jobId: id, action: 'finished', sessionKey: 'agent:hermes:cron:jobs:run:local-run-2', durationMs: 3_000 });
-    for (const entry of answer.entries) expectValidPayload('cron', 'CronRunLogEntry', entry);
+    for (const entry of answer.entries) expectValidPayload('hs-03', 'CronRunLogEntry', entry);
     // The run's session opens under that key, as listed
     const history = await c.request('chat.history', { sessionKey: 'agent:hermes:cron:jobs:run:local-run-1' }) as { sessionId: string };
     expect(history.sessionId).toBe('local-run-1');
@@ -520,7 +520,7 @@ describe('cron.runs', () => {
     let id = '';
     h = await startHarness({
       seed: (fake) => {
-        id = fakeJobs(fake).seed({ ...capturedJob('cron-jobs-get.json'), no_agent: true, script: 'digest.py' }).id;
+        id = fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-get.json'), no_agent: true, script: 'digest.py' }).id;
         fakeJobs(fake).finishRun(id, { noSession: true, status: 'ok' });
       },
     });
@@ -534,7 +534,7 @@ describe('cron.runs', () => {
     h = await startHarness({
       env: { HERMES_SIDECAR_CRON_RUN_SESSIONS: '50' },
       seed: (fake) => {
-        id = fakeJobs(fake).seed(capturedJob('cron-jobs-get.json')).id;
+        id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id;
         const t = Date.parse('2026-12-09T22:00:00Z') / 1000;
         for (let i = 0; i < 70; i++) fakeJobs(fake).finishRun(id, { endedAt: t + i * 60, sessionId: `local-many-${i}` });
       },
@@ -547,8 +547,8 @@ describe('cron.runs', () => {
   });
 
   it('never moves a job\'s old runs to another job that later takes its name', async () => {
-    const digest = { ...capturedJob('cron-jobs-get.json'), id: 'aaaaaaaaaaaa', name: 'Digest', created_at: '2026-12-01T00:00:00+00:00' };
-    const other = { ...capturedJob('cron-jobs-get.json'), id: 'bbbbbbbbbbbb', name: 'Other', created_at: '2026-12-01T00:00:00+00:00' };
+    const digest = { ...capturedJob('hs-03-jobs-get.json'), id: 'aaaaaaaaaaaa', name: 'Digest', created_at: '2026-12-01T00:00:00+00:00' };
+    const other = { ...capturedJob('hs-03-jobs-get.json'), id: 'bbbbbbbbbbbb', name: 'Other', created_at: '2026-12-01T00:00:00+00:00' };
     h = await startHarness({ seed: (fake) => { fakeJobs(fake).seed(digest); fakeJobs(fake).seed(other); } });
     const c = await h.client();
     await c.request('cron.list', { includeDisabled: true });
@@ -567,7 +567,7 @@ describe('cron.runs', () => {
     let id = '';
     h = await startHarness({
       seed: (fake) => {
-        id = fakeJobs(fake).seed({ ...capturedJob('cron-jobs-get.json'), name: 'Fast', last_run_at: null, last_status: null }).id;
+        id = fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-get.json'), name: 'Fast', last_run_at: null, last_status: null }).id;
         // A full first page of runs, and one listed after them whose session ended last
         for (let i = 0; i < 200; i++) cronSession(fake, `local-fast-${i}`, `Fast · Dec 09 22:${String(i % 60).padStart(2, '0')}`, t0 + i - 1, t0 + i);
         cronSession(fake, 'local-late', 'Fast · Dec 09 22:04', t0 - 2, t0 + 250, t0 - 1);
@@ -585,8 +585,8 @@ describe('cron.runs', () => {
     let id = '';
     h = await startHarness({
       seed: (fake) => {
-        id = fakeJobs(fake).seed({ ...capturedJob('cron-jobs-get.json'), name: 'Digest', last_run_at: null, last_status: null }).id;
-        fakeJobs(fake).seed({ ...capturedJob('cron-jobs-get.json'), id: 'ffffffffffff', name: 'Other', last_run_at: null, last_status: null });
+        id = fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-get.json'), name: 'Digest', last_run_at: null, last_status: null }).id;
+        fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-get.json'), id: 'ffffffffffff', name: 'Other', last_run_at: null, last_status: null });
         // Page one: ten recent runs of Digest and 190 much older runs of Other; page two: an older Digest run
         for (let i = 0; i < 10; i++) cronSession(fake, `local-digest-${i}`, 'Digest · Dec 09 22:00', t0 - i * 60 - 2, t0 - i * 60);
         for (let i = 0; i < 190; i++) cronSession(fake, `local-other-${i}`, 'Other · Dec 01 10:00', t0 - 86_400 - i * 60 - 2, t0 - 86_400 - i * 60);
@@ -608,7 +608,7 @@ describe('cron.runs', () => {
     let id = '';
     h = await startHarness({
       seed: (fake) => {
-        id = fakeJobs(fake).seed({ ...capturedJob('cron-jobs-get.json'), name: 'Hourly', last_run_at: null, last_status: null }).id;
+        id = fakeJobs(fake).seed({ ...capturedJob('hs-03-jobs-get.json'), name: 'Hourly', last_run_at: null, last_status: null }).id;
         for (let i = 0; i < 250; i++) cronSession(fake, `local-hourly-${i}`, 'Hourly · Dec 09 22:00', t0 - i * 3600 - 2, t0 - i * 3600);
       },
     });
@@ -623,7 +623,7 @@ describe('cron.runs', () => {
     let last = '';
     h = await startHarness({
       seed: (fake) => {
-        const base = capturedJob('cron-jobs-get.json');
+        const base = capturedJob('hs-03-jobs-get.json');
         for (let i = 0; i < 2001; i++) fakeJobs(fake).seed({ ...base, id: i.toString(16).padStart(12, '0'), name: `Job ${i}` });
         last = (2000).toString(16).padStart(12, '0');
         fakeJobs(fake).finishRun(last, { sessionId: 'local-beyond' });
@@ -642,7 +642,7 @@ describe('cron.runs', () => {
 
 describe('jobs Hermes stores with values of another type', () => {
   it('lists them, said truthfully, and never fails the list on them', async () => {
-    const base = capturedJob('cron-jobs-get.json');
+    const base = capturedJob('hs-03-jobs-get.json');
     h = await startHarness({
       seed: (fake) => {
         const jobs = fakeJobs(fake);
@@ -660,7 +660,7 @@ describe('jobs Hermes stores with values of another type', () => {
       ['333333333333', false, 'announce'],
       ['legacy-job', true, 'none'],
     ]);
-    for (const job of list.jobs) expectValidPayload('cron', 'CronJob', job);
+    for (const job of list.jobs) expectValidPayload('hs-03', 'CronJob', job);
     expect(list.jobs[0].description).toContain('delivers its result to telegram:1,discord:2');
     expect(list.jobs[1].description).toContain('a target this sidecar cannot read');
     expect(list.jobs[3].description).toContain('its id is not one Hermes\' API can address');

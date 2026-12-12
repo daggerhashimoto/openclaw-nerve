@@ -1,5 +1,5 @@
 /**
- * The pure part of `skills.status`: Hermes' skills config block, SKILL.md front matter,
+ * The pure part of `skills.status` (HS-14): Hermes' skills config block, SKILL.md front matter,
  * the provenance files, the GET /v1/skills body, and how they make one report.
  */
 import { readFileSync } from 'node:fs';
@@ -23,7 +23,7 @@ import {
 } from '../../src/methods/skillsCatalog.js';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
-const sample = (rel: string) => readFileSync(path.join(fixtures, 'skills-hermes-home/skills', rel, 'SKILL.md'), 'utf8');
+const sample = (rel: string) => readFileSync(path.join(fixtures, 'hs-14-hermes-home/skills', rel, 'SKILL.md'), 'utf8');
 
 const names = (set: ReadonlySet<string> | undefined) => [...(set ?? [])].sort();
 
@@ -94,7 +94,7 @@ describe('skills config block', () => {
 
 describe('SKILL.md', () => {
   it('reads name, description and platforms from a bundled skill', () => {
-    // test/fixtures/skills-hermes-home/skills/apple/apple-notes/SKILL.md (Hermes' own)
+    // test/fixtures/hs-14-hermes-home/skills/apple/apple-notes/SKILL.md (Hermes' own)
     const { frontMatter, body } = parseSkillFile(sample('apple/apple-notes'));
     expect(frontMatter).toEqual({ name: 'apple-notes', description: 'Manage Apple Notes via memo CLI: create, search, edit.', platforms: ['macos'] });
     expect(body).toMatch(/^# Apple Notes/);
@@ -139,7 +139,7 @@ describe('SKILL.md', () => {
 
 describe('provenance files and the API listing', () => {
   it('reads the bundled manifest and the hub lock', () => {
-    expect(parseBundledManifest(readFileSync(path.join(fixtures, 'skills-hermes-home/skills/.bundled_manifest'), 'utf8')))
+    expect(parseBundledManifest(readFileSync(path.join(fixtures, 'hs-14-hermes-home/skills/.bundled_manifest'), 'utf8')))
       .toEqual(new Set(['apple-notes', 'arxiv', 'hermes-agent', 'humanizer', 'spike']));
     expect(parseBundledManifest('old-style\nnew:abc\n\n')).toEqual(new Set(['old-style', 'new']));
     expect(parseHubLock(JSON.stringify({ version: 1, installed: { 'hub-skill': { source: 'x' } } }))).toEqual(new Set(['hub-skill']));
@@ -148,7 +148,7 @@ describe('provenance files and the API listing', () => {
   });
 
   it('reads the captured GET /v1/skills body, and drops what Hermes would not send', () => {
-    const body = (JSON.parse(readFileSync(path.join(fixtures, 'skills.json'), 'utf8')) as { response: { body: unknown } }).response.body;
+    const body = (JSON.parse(readFileSync(path.join(fixtures, 'hs-14-skills.json'), 'utf8')) as { response: { body: unknown } }).response.body;
     const listed = parseSkillsList(body);
     expect(listed.truncated).toBe(false);
     expect(listed.skills).toHaveLength(39);

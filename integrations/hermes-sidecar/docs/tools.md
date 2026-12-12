@@ -1,8 +1,10 @@
 # Tools facade
 
+Written by the tools facade group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
+
 ## What it adds
 
-Nerve's server reads some things through the gateway's HTTP tool API, `POST /tools/invoke` (`server/lib/gateway-client.ts`), rather than the WebSocket. The sidecar answers the four tools Nerve uses there. Each one stands for gateway methods and calls them inside the sidecar, so it reads the same data and gets the same checks as the WebSocket methods:
+Nerve's server reads some things through the gateway's HTTP tool API, `POST /tools/invoke` (`server/lib/gateway-client.ts`), rather than the WebSocket. The sidecar provides four session tools. Each one stands for gateway methods and calls them inside the sidecar, so it reads the same data and gets the same checks as the WebSocket methods:
 
 | Tool | Gateway methods behind it | Where Nerve reads it | What Nerve reads |
 |---|---|---|---|
@@ -13,9 +15,9 @@ Nerve's server reads some things through the gateway's HTTP tool API, `POST /too
 
 **When Nerve reaches the two Kanban tools.** Nerve (at the version this was built against) launches every Kanban run with `sessions.create` and `sessions.send` under an agent's main session, and tracks it with `sessions.list` and `sessions.get`: the [sessions lifecycle](sessions.md), not this facade. `subagents` and `sessions_history` are read only by the poller Nerve resumes after a restart for a run launched the older way, with `sessions_spawn`. They are here so that path works too, and for any caller of the HTTP tool API.
 
-Every result has the shape OpenClaw's tools answer with: `{content: [{type: 'text', text}], details}`, where `text` is the details as JSON (for `session_status`, the status card). Nerve parses either part.
+Each session tool result has the shape OpenClaw's tools answer with: `{content: [{type: 'text', text}], details}`, where `text` is the details as JSON (for `session_status`, the status card). Nerve parses either part.
 
-`memory_store` stays unsupported, and so does every other OpenClaw tool: they answer 404.
+A fifth tool, `memory_store`, adds entries to Hermes' `MEMORY.md` on disk, skipping duplicates. It requires [local workspace access](workspace.md) via `HERMES_SIDECAR_HERMES_HOME` and returns 503 if the workspace is unavailable.
 
 ## Settings
 
@@ -31,7 +33,7 @@ Nothing has to be set in Hermes' own config for the tools.
 
 - **Request.** `POST /tools/invoke` with `Authorization: Bearer <sidecar token>`: `HERMES_SIDECAR_TOKEN`, what Nerve sends as `GATEWAY_TOKEN`, compared in constant time. The body is a JSON object, at most 256 KiB: `tool` (or `name`, which wins), `args`, `sessionKey`, and optionally `agentId` and `action` (merged into the args of `subagents` when they have no `action`). `dryRun` and `idempotencyKey` are taken and ignored, as on OpenClaw.
 - **The session a call runs as.** `sessionKey: "main"` (what Nerve sends), an empty one or none is the agent's main conversation, `agent:<agentId>:main`. Another key must be one of this agent's. `subagents` lists the children of this session, and `current` in a tool's arguments names it.
-- **Authority.** The sidecar token is the operator's, with every scope, as a shared-secret bearer is on OpenClaw's endpoint. A tool calls the methods it stands for with `ctx.invoke`, which runs their own parameter checks.
+- **Authority.** The sidecar token is the operator's, with every scope, as a shared-secret bearer is on OpenClaw's endpoint. A session tool calls the methods it stands for with `ctx.invoke`, which runs their own parameter checks.
 - **Answers**, with OpenClaw's status codes and error bodies (`{ok: false, error: {type, message}}`):
 
 | Status | When |
@@ -44,7 +46,7 @@ Nothing has to be set in Hermes' own config for the tools.
 | 405 | Not POST. |
 | 413 | A body over 256 KiB. |
 | 500 | `tool_error`, "tool execution failed": a fault in the sidecar. The cause is logged, never sent. |
-| 503 | `unavailable`: Hermes did not answer, or too many tool calls are in flight. |
+| 503 | `unavailable`: Hermes did not answer, the workspace is unavailable for a memory write, or too many calls are in flight. |
 
 Error messages go through the sidecar's scrubber, so the Hermes key and the sidecar token never reach a caller.
 
@@ -82,7 +84,6 @@ Error messages go through the sidecar's scrubber, so the Hermes key and the side
 
 ## Left out
 
-- **`memory_store`.** Hermes has no memory write API (`memory_write_api: false` in its capabilities). Nerve calls it as a best-effort extra after it has written the memory file, and goes on when it fails.
 - **Every other OpenClaw tool** answers 404, including the ones OpenClaw's endpoint denies by default (`exec`, `cron`, `sessions_spawn`, `sessions_send`, …).
 - **Arguments the sidecar cannot honour are refused by name (400), never ignored:**
   - `sessions_history`: `offset`, `messageId`, `sessionId` (the sidecar pages by cursor only), `pendingBefore` (it keeps no pending-input rows);

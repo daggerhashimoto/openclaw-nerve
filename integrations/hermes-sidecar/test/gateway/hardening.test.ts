@@ -1,5 +1,5 @@
 /**
- * Security against a running sidecar: device signatures, the device allow-list, failed-connect lockout,
+ * HS-10 against a running sidecar: device signatures, the device allow-list, failed-connect lockout,
  * request floods, oversized frames, origins and peers, and what a Hermes auth failure lets out.
  */
 import http from 'node:http';
@@ -16,7 +16,7 @@ import { GatewayClient, RpcError, sleep, startHarness, TEST_TOKEN, type Harness 
 import { makeDevice, signDevice, type TestDevice } from '../unit/hardening-signer.js';
 
 const SCOPES = ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals', 'operator.pairing'];
-const CLIENT = { id: 'openclaw-control-ui', version: '0.1.0', platform: 'web', mode: 'webchat', instanceId: 'security' };
+const CLIENT = { id: 'openclaw-control-ui', version: '0.1.0', platform: 'web', mode: 'webchat', instanceId: 'hs10' };
 
 let h: Harness;
 afterEach(async () => {
@@ -489,7 +489,7 @@ describe('origins and peers', () => {
 });
 
 describe('secrets', () => {
-  const fixture = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/security-auth-sessions-wrongkey.json'), 'utf8')) as {
+  const fixture = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hs-10-auth-sessions-wrongkey.json'), 'utf8')) as {
     response: { status: number; body: unknown };
   };
 

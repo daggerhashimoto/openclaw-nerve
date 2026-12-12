@@ -21,7 +21,7 @@ function answering(body: unknown, status = 200): { transport: HermesTransport; a
   return { transport, asked };
 }
 
-const job = capturedJob('cron-jobs-get.json');
+const job = capturedJob('hs-03-jobs-get.json');
 
 describe('the jobs client', () => {
   it('takes only `{ok: true}` as a confirmed removal', async () => {

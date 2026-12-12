@@ -1,12 +1,12 @@
 /**
  * Helpers for the tools facade's tests: a `POST /tools/invoke` caller, and a stand-in for the
- * sessions group's lifecycle methods, which the tools call with `ctx.invoke`.
+ * sessions group's lifecycle methods (HS-01), which the tools call with `ctx.invoke`.
  *
- * The stand-in keeps the chat core's `sessions.list` and adds the extra session fields, in the same
+ * The stand-in keeps the chat core's `sessions.list` and adds what HS-01's rows add, in the same
  * shape (its `sessions.list` row, `runOutcome` and `sessions.patch` answer): the parent of a
  * session made with `sessions.create` (`parentSessionKey`, `spawnedBy`), how its latest run ended
  * (`status`, `endedAt`, `abortedLastRun`, `error`), and the model and effort chosen for it.
- * `sessions.create` maps the new key before anything is sent to it, as the real group does.
+ * `sessions.create` maps the new key before anything is sent to it, as HS-01 does.
  */
 import http from 'node:http';
 import { defineGroup, type Group, type Handler, type SidecarContext } from '../../src/methods/context.js';
@@ -95,7 +95,7 @@ export interface SessionsStandIn {
   calls: Array<{ method: string; params: Record<string, unknown> }>;
 }
 
-/** Session runOutcome: how a created session's latest run ended, from its newest send. */
+/** HS-01's runOutcome: how a created session's latest run ended, from its newest send. */
 function runOutcome(send: SendRecord | null, prefs: Prefs | undefined): Record<string, unknown> {
   if (!send) return {};
   const ended = send.endedAt !== null ? { endedAt: send.endedAt } : {};
@@ -125,7 +125,7 @@ function newestSend(ctx: SidecarContext, key: string): SendRecord | null {
 }
 
 /**
- * A `sessions` group standing in for the real group: the chat core's list with extra session fields,
+ * A `sessions` group standing in for HS-01: the chat core's list with HS-01's extra row fields,
  * and `sessions.create`, `sessions.send` and `sessions.patch` as far as the tools' tests need them.
  * `options.patch: false` leaves `sessions.patch` out (a sidecar without it).
  */

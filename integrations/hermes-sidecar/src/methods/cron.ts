@@ -61,7 +61,7 @@ const FIRE_CLAIM_TTL_MS = 300_000;
  * How long after its last activity a finished cron session may end. Hermes lists sessions by last
  * activity (api_server.py:2536 `SessionOrder.LAST_ACTIVE`; persistence/sqlite/conversation/_store/
  * sql_common.py:176), and a cron session ends right after its last message (captured: 0.05 s,
- * cron-jobs-sessions-source-cron.json), so a session further down the list ends no later than its
+ * hs-03-jobs-sessions-source-cron.json), so a session further down the list ends no later than its
  * activity plus this margin.
  */
 const END_AFTER_ACTIVITY_MS = 300_000;

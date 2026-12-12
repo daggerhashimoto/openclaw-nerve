@@ -1,5 +1,5 @@
 /**
- * Models: `models.list`, the models Hermes can run with the providers it holds credentials
+ * Models (HS-02): `models.list`, the models Hermes can run with the providers it holds credentials
  * for (methods/modelCatalog.ts, from Hermes `GET /api/model/options`).
  *
  * Nerve reads it in server/routes/gateway.ts (`getGatewayModelCatalog`, `buildCatalogFromModelsList`)

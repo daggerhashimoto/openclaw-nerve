@@ -1,5 +1,5 @@
 /**
- * Session events: `sessions.messages.subscribe` and `sessions.messages.unsubscribe`, and
+ * Session events (HS-07): `sessions.messages.subscribe` and `sessions.messages.unsubscribe`, and
  * the events `session.message` and `sessions.changed`.
  *
  * Nerve subscribes to the session a tab shows, on every connect and every switch

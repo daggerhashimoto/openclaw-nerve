@@ -1,5 +1,5 @@
 /**
- * Reading Hermes' skills from its home directory, for a sidecar on Hermes' own machine.
+ * Reading Hermes' skills from its home directory (HS-14), for a sidecar on Hermes' own machine.
  *
  * Hermes' HTTP API lists the skills it offers (GET /v1/skills) but not the ones it does not, nor
  * where a skill came from, nor what turns one off, so `skills.status` reads those here. What is

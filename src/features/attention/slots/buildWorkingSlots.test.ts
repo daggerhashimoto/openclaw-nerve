@@ -19,6 +19,25 @@ function makeItem(overrides: Partial<AttentionItem> & Pick<AttentionItem, 'key' 
 }
 
 describe('buildWorkingSlots', () => {
+  it.each([
+    { usage: {}, streamed: 0, percent: null },
+    { usage: {}, streamed: 500, percent: null },
+    { usage: { totalTokens: 0 }, streamed: 0, percent: 0 },
+    { usage: { totalTokens: 1 }, streamed: 0, percent: 1 },
+    { usage: { totalTokens: 2_000 }, streamed: 500, percent: 25 },
+  ])('reports $percent% context with $usage and $streamed streamed tokens', ({ usage, streamed, percent }) => {
+    const key = 'agent:linus:main';
+    const board = buildWorkingSlots({
+      brief: { progress: [], blocked: [], seen: { blocked: [], finished: [] } },
+      sessions: [{ key, contextTokens: 10_000, ...usage }],
+      agentStatus: {},
+      busyState: { [key]: true },
+      streamedTokens: { [key]: streamed },
+      agentNames: new Map(),
+    });
+    expect(board.groups[0].contextPct).toBe(percent);
+  });
+
   it('shows no age for a cron run whose start is not known, and the age it has otherwise', () => {
     const cronItem = (detail: AttentionItem['detail']) => makeItem({
       key: 'sessions:agent:linus:cron:job-1:session-running',

@@ -12,8 +12,9 @@
  * shows the form. It opens when there is nothing to connect to by itself, or
  * when that connect fails.
  */
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useRef } from 'react';
 import { useGateway, loadConfig, saveConfig } from '@/contexts/GatewayContext';
+import { fetchConnectDefaults, InitialConnectDefaults } from '@/features/auth/connectDefaults';
 import { DEFAULT_GATEWAY_WS } from '@/lib/constants';
 import { areGatewayUrlsEquivalent } from '@/lib/gatewayUrls';
 import { reconnectDelayMs } from '@/hooks/useWebSocket';
@@ -33,28 +34,9 @@ export interface ConnectionManagerState {
   serverSideAuth: boolean;
 }
 
-/** Create an AbortSignal that times out after `ms` milliseconds. */
-function timeoutSignal(ms: number): AbortSignal {
-  // AbortSignal.timeout() not supported in Safari <16.4
-  if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
-  const controller = new AbortController();
-  setTimeout(() => controller.abort(), ms);
-  return controller.signal;
-}
-
-/** Fetch gateway connection defaults from the Nerve server. */
-async function fetchConnectDefaults(signal: AbortSignal): Promise<{ wsUrl: string; token: string | null; authEnabled?: boolean; serverSideAuth?: boolean } | null> {
-  try {
-    const resp = await fetch('/api/connect-defaults', { signal });
-    if (!resp.ok) return null;
-    return await resp.json();
-  } catch {
-    return null;
-  }
-}
-
 export function useConnectionManager(): ConnectionManagerState {
   const { connectionState, connect, disconnect } = useGateway();
+  const takeInitialDefaults = useContext(InitialConnectDefaults);
 
   const [dialogOpen, setDialogOpen] = useState(false);
 
@@ -144,13 +126,13 @@ export function useConnectionManager(): ConnectionManagerState {
 
     const stillAutomatic = () => mountedRef.current && genBeforeDefaults === autoConnectGenRef.current;
     async function loadDefaults() {
-      const deadline = timeoutSignal(3000);
-      let defaults = await fetchConnectDefaults(deadline);
+      const first = await takeInitialDefaults();
+      let { defaults } = first;
       // A slow first load can time out before the socket retry loop even starts.
       // Keep manual connection available while giving this read one longer attempt.
-      if (!defaults && deadline.aborted && stillAutomatic()) {
+      if (first.timedOut && stillAutomatic()) {
         setDialogOpen(true);
-        defaults = await fetchConnectDefaults(timeoutSignal(12_000));
+        defaults = (await fetchConnectDefaults(12_000)).defaults;
         if (!stillAutomatic()) return;
       }
       if (!mountedRef.current) return;
@@ -194,7 +176,7 @@ export function useConnectionManager(): ConnectionManagerState {
       }
     }
     void loadDefaults();
-  }, [startAutoConnect]);
+  }, [startAutoConnect, takeInitialDefaults]);
 
   const handleReconnect = useCallback(async () => {
     // Don't start a second connect over one in flight. A socket that is reconnecting

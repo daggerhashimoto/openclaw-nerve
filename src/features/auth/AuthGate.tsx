@@ -4,9 +4,10 @@
  * Shows a loading spinner during auth check, the login page when
  * unauthenticated, or renders children (the full app) when authenticated.
  */
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useAuth } from './useAuth';
+import { fetchConnectDefaults, InitialConnectDefaults } from './connectDefaults';
 import { BootMark } from '@/components/BootMark';
 import { Button } from '@/components/ui/button';
 import { Pane } from '@/components/ui/Pane';
@@ -15,6 +16,22 @@ import NerveLogo from '@/components/NerveLogo';
 const loadAuthenticatedApp = () => import('./AuthenticatedApp');
 const AuthenticatedApp = lazy(loadAuthenticatedApp);
 const LoginPage = lazy(() => import('./LoginPage').then((m) => ({ default: m.LoginPage })));
+
+// Mount only after auth succeeds, outside the lazy app's Suspense boundary.
+// Either effect can run first. Hand the request off once, then forget it so
+// a remount or a later sign-in always gets fresh settings.
+function ConnectionStartup({ children }: { children: ReactNode }) {
+  const initial = useRef<ReturnType<typeof fetchConnectDefaults> | 'taken' | null>(null);
+  useEffect(() => {
+    initial.current ??= fetchConnectDefaults();
+  }, []);
+  const take = useCallback(() => {
+    const request = initial.current;
+    initial.current = 'taken';
+    return request && request !== 'taken' ? request : fetchConnectDefaults();
+  }, []);
+  return <InitialConnectDefaults.Provider value={take}>{children}</InitialConnectDefaults.Provider>;
+}
 
 export function AuthGate() {
   const { state, error, login, logout, retry, usesGatewayToken } = useAuth();
@@ -67,8 +84,10 @@ export function AuthGate() {
   }
 
   return (
-    <Suspense fallback={<BootMark />}>
-      <AuthenticatedApp onLogout={logout} />
-    </Suspense>
+    <ConnectionStartup>
+      <Suspense fallback={<BootMark />}>
+        <AuthenticatedApp onLogout={logout} />
+      </Suspense>
+    </ConnectionStartup>
   );
 }

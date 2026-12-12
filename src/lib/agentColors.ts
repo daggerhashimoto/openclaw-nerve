@@ -41,7 +41,7 @@ type Assignments = Readonly<Record<string, string>>;
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 function readJson(key: string): unknown {
-  if (typeof localStorage === 'undefined') return null;
+  // Accessing the storage getter itself can throw, even in a typeof check.
   try {
     const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) as unknown : null;
@@ -51,7 +51,6 @@ function readJson(key: string): unknown {
 }
 
 function writeJson(key: string, value: unknown): void {
-  if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
@@ -151,13 +150,11 @@ export function shadeFor(hex: string, depth: number): string {
 
 /** Test hook: forget every pick, the roster and the ids met. */
 export function resetAgentHues(): void {
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.removeItem(PICKS_KEY);
-      localStorage.removeItem(ROSTER_KEY);
-    } catch {
-      // Nothing stored to clear.
-    }
+  try {
+    localStorage.removeItem(PICKS_KEY);
+    localStorage.removeItem(ROSTER_KEY);
+  } catch {
+    // Nothing stored to clear.
   }
   commit({ picks: {}, roster: null, met: new Set() });
 }

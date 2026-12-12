@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
 import { SessionProvider, useSessionContext } from './SessionContext';
@@ -1623,6 +1624,24 @@ describe('SessionContext', () => {
       );
     }
 
+    it('lets the initial room request history before any child discovery', async () => {
+      const order: string[] = [];
+      function ChatProbe() {
+        const { currentSession } = useSessionContext();
+        useEffect(() => {
+          if (currentSession) order.push('chat');
+        }, [currentSession]);
+        return null;
+      }
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (params?.spawnedBy) order.push('children');
+        return { sessions: [{ key: 'agent:main:main' }] };
+      });
+      render(<SessionProvider><ChatProbe /></SessionProvider>);
+      await waitFor(() => expect(order).toEqual(['chat', 'children']));
+    });
+
     it('opens a confirmed room while the child lists are pending and preserves a later choice', async () => {
       let release!: () => void;
       const pending = new Promise<void>(resolve => { release = resolve; });
@@ -2890,6 +2909,7 @@ describe('SessionContext', () => {
     it('starts from the run the gateway reports, a tool call out included, and reads each running session once', async () => {
       renderRun();
       await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      expect(rpcMock).toHaveBeenCalledWith('chat.history', { sessionKey: KEY, limit: 1 });
       // Only the running chat is read: not the idle one, and not the cron, which has no granular status
       expect(historyCalls()).toEqual([KEY]);
 

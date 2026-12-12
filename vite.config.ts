@@ -33,8 +33,10 @@ export default defineConfig({
           if (path !== '/index.html' || !bundle) return
           // AuthGate already loads this chunk on every visit. Let the HTML
           // parser discover it alongside React without executing it early.
+          // A shared chunk can contain the app without a Rollup facade.
           const app = Object.values(bundle).find(file =>
-            file.type === 'chunk' && file.facadeModuleId?.endsWith('/src/features/auth/AuthenticatedApp.tsx'),
+            file.type === 'chunk' && !file.isEntry &&
+            file.moduleIds.some(id => id.endsWith('/src/features/auth/AuthenticatedApp.tsx')),
           )
           if (!app) return
           return [{

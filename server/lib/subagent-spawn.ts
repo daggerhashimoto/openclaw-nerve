@@ -8,6 +8,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { pollDelayMs } from './gateway-poll.js';
 import {
   GatewayRpcClosedError,
   GatewayRpcTransportError,
@@ -440,7 +441,7 @@ function startCompletionMonitor(params: {
       });
     } catch (error) {
       console.warn(`[subagent-spawn] Poll error for ${params.childSessionKey}:`, error);
-      schedule(() => { void poll(); }, MONITOR_POLL_INTERVAL_MS);
+      schedule(() => { void poll(); }, pollDelayMs(MONITOR_POLL_INTERVAL_MS, error));
     }
   };
 

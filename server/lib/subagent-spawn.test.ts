@@ -283,6 +283,21 @@ describe('subagent-spawn helper', () => {
     expect(String(parentReport?.params.message ?? '')).toContain('Result:\nOK');
   });
 
+  it('waits out a busy gateway on scheduled reads without replaying the launch', async () => {
+    const request = vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async method => {
+      if (method === 'sessions.create') return { key: 'agent:reviewer:subagent:child' };
+      if (method === 'sessions.send') return { runId: 'run-1' };
+      throw new gatewayRpc.GatewayRpcResponseError('busy', { retryable: true, retryAfterMs: 35_000 });
+    });
+    await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Review', cleanup: 'keep' });
+    const count = (name: string) => request.mock.calls.filter(([method]) => method === name).length;
+    await vi.advanceTimersByTimeAsync(37_999);
+    expect(count('sessions.list')).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(count('sessions.list')).toBe(2);
+    expect(count('sessions.send')).toBe(1);
+  });
+
   it('reports failure back to the parent when the child errors', async () => {
     const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
 

@@ -426,9 +426,18 @@ export default function App({ onLogout }: AppProps) {
   const [workspaceSwitchAction, setWorkspaceSwitchAction] = useState<'save' | 'discard' | null>(null);
   const workspaceSwitchActionRef = useRef<'save' | 'discard' | null>(null);
   const [workspaceSwitchError, setWorkspaceSwitchError] = useState<string | null>(null);
-  const [pendingTabClosePath, setPendingTabClosePath] = useState<string | null>(null);
-  const [tabCloseSaving, setTabCloseSaving] = useState(false);
-  const [tabCloseSaveFailed, setTabCloseSaveFailed] = useState(false);
+  const [tabClose, setTabClose] = useState<{
+    agentId: string;
+    path: string;
+    phase: 'confirm' | 'saving' | 'failed';
+  } | null>(null);
+  if (tabClose && tabClose.agentId !== workspaceAgentId) setTabClose(null);
+  const tabCloseSaving = tabClose?.phase === 'saving';
+  const workspaceEpoch = useRef(0);
+  const committedFiles = useRef(openFiles);
+  useLayoutEffect(() => { committedFiles.current = openFiles; }, [openFiles]);
+  // Even a round trip back to the same agent opens a different set of tabs.
+  useLayoutEffect(() => () => { workspaceEpoch.current += 1; }, [workspaceAgentId]);
 
   useEffect(() => () => {
     const pending = pendingWorkspaceSwitchRef.current;
@@ -766,51 +775,51 @@ export default function App({ onLogout }: AppProps) {
     }
 
     if (openFiles.some((file) => file.path === tabId && file.dirty)) {
-      setTabCloseSaveFailed(false);
-      setPendingTabClosePath(tabId);
+      setTabClose({ agentId: workspaceAgentId, path: tabId, phase: 'confirm' });
       return;
     }
 
     closeFile(tabId);
-  }, [activeTab, closeFile, openFiles, setActiveTab]);
+  }, [activeTab, closeFile, openFiles, setActiveTab, workspaceAgentId]);
 
-  const pendingTabClose = pendingTabClosePath === null
-    ? undefined
-    : openFiles.find((file) => file.path === pendingTabClosePath && file.dirty);
+  const pendingTabClose = tabClose && tabClose.agentId === workspaceAgentId
+    ? openFiles.find((file) => file.path === tabClose.path && file.dirty)
+    : undefined;
 
   const handleCancelTabClose = useCallback(() => {
     if (tabCloseSaving) return;
-    setPendingTabClosePath(null);
+    setTabClose(null);
   }, [tabCloseSaving]);
 
   const handleDiscardTabClose = useCallback(() => {
-    if (tabCloseSaving || pendingTabClosePath === null) return;
-    closeFile(pendingTabClosePath);
-    setPendingTabClosePath(null);
-  }, [closeFile, pendingTabClosePath, tabCloseSaving]);
+    if (tabCloseSaving || !pendingTabClose) return;
+    closeFile(pendingTabClose.path);
+    setTabClose(null);
+  }, [closeFile, pendingTabClose, tabCloseSaving]);
 
   // The tab closes only once the save has gone through. A save that meets a newer version on disk raises
   // its notice on the tab, so the dialog steps aside and brings that tab forward. Any other failure
   // keeps the dialog open, saying so, to retry, discard or cancel.
   const handleSaveTabClose = useCallback(async () => {
-    if (tabCloseSaving || pendingTabClosePath === null) return;
-    const path = pendingTabClosePath;
-    setTabCloseSaving(true);
-    setTabCloseSaveFailed(false);
+    if (tabCloseSaving || !tabClose || !pendingTabClose) return;
+    const { path, content } = pendingTabClose;
+    const epoch = workspaceEpoch.current;
+    setTabClose({ ...tabClose, phase: 'saving' });
     const result = await saveFile(path);
-    setTabCloseSaving(false);
+    if (epoch !== workspaceEpoch.current) return;
     if (result.ok) {
-      closeFile(path);
-      setPendingTabClosePath(null);
+      if (committedFiles.current.some(file => file.path === path && file.content === content)) closeFile(path);
+      setTabClose(null);
     } else if (result.conflict) {
       setActiveTab(path);
-      setPendingTabClosePath(null);
+      setTabClose(null);
     } else {
-      setTabCloseSaveFailed(true);
+      setTabClose({ ...tabClose, phase: 'failed' });
     }
-  }, [closeFile, pendingTabClosePath, saveFile, setActiveTab, tabCloseSaving]);
+  }, [closeFile, pendingTabClose, saveFile, setActiveTab, tabClose, tabCloseSaving]);
 
   const openWorkspacePath = useCallback(async (targetPath: string, basePath?: string) => {
+    const epoch = workspaceEpoch.current;
     const params = new URLSearchParams({ path: targetPath, agentId: workspaceAgentId });
     if (basePath) {
       params.set('relativeTo', basePath);
@@ -823,7 +832,7 @@ export default function App({ onLogout }: AppProps) {
       binary?: boolean;
     } | null;
 
-    if (!res.ok || !data?.ok || !data.path || !data.type) return;
+    if (epoch !== workspaceEpoch.current || !res.ok || !data?.ok || !data.path || !data.type) return;
 
     setFileBrowserCollapsed(false);
     setRevealRequest({ id: Date.now(), path: data.path, kind: data.type, agentId: workspaceAgentId });
@@ -1959,7 +1968,7 @@ export default function App({ onLogout }: AppProps) {
         <ConfirmDialog
           open={pendingTabClose !== undefined}
           title="Unsaved changes"
-          message={tabCloseSaveFailed
+          message={tabClose?.phase === 'failed'
             ? `Could not save ${pendingTabClose?.name ?? 'this file'}. Try again, or discard its changes.`
             : `${pendingTabClose?.name ?? 'This file'} has unsaved changes. Save them before closing it?`}
           confirmLabel={tabCloseSaving ? 'Saving...' : 'Save'}

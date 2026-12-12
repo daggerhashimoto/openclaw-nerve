@@ -1573,6 +1573,10 @@ describe('useOpenFiles', () => {
       result.current.updateContent('draft.md', 'main later edit');
     });
 
+    // A second save with the first save's old timestamp could arrive out of order.
+    await expect(result.current.saveFile('draft.md')).resolves.toEqual({ ok: false });
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => getRequestUrl(url).pathname === '/api/files/write')).toHaveLength(1);
+
     await act(async () => {
       writeRequest.resolve(createJsonResponse({ ok: true, mtime: 99 }));
       await Promise.resolve();

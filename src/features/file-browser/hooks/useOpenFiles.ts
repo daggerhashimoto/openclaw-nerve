@@ -725,6 +725,10 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
     const scopedPathKey = getAgentScopedPathKey(requestAgentId, filePath);
 
+    if (savingPaths.current.has(scopedPathKey)) {
+      if (options?.reportFailure) setSaveError(requestAgentId, filePath, 'A save is in progress. Save remaining changes when it finishes.');
+      return { ok: false };
+    }
     try {
       savingPaths.current.add(scopedPathKey);
 

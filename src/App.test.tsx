@@ -41,6 +41,7 @@ const {
   setActiveFileTab,
   resyncOpenFiles,
   closeFileSpy,
+  openFileSpy,
   dashboardOptions,
   chatPanelRefReady,
   lastAddToChatPromise,
@@ -101,6 +102,7 @@ const {
   const setActiveFileTab = vi.fn();
   const resyncOpenFiles = vi.fn();
   const closeFileSpy = vi.fn();
+  const openFileSpy = vi.fn();
   const dashboardOptions: {
     current: { onReconnect?: () => void; onFileChanged?: (path: string, agentId: string) => void } | undefined;
   } = { current: undefined };
@@ -111,7 +113,7 @@ const {
     openFiles: [{ path: 'shared.md', name: 'shared.md', content: 'draft', savedContent: 'draft', dirty: dirtyStateByAgent[agentId] ?? false }],
     activeTab: 'shared.md',
     setActiveTab: setActiveFileTab,
-    openFile: vi.fn(),
+    openFile: openFileSpy,
     closeFile: closeFileSpy,
     updateContent: vi.fn(),
     saveFile: saveFileByAgent[agentId as keyof typeof saveFileByAgent] ?? vi.fn().mockResolvedValue({ ok: true }),
@@ -141,6 +143,7 @@ const {
     setActiveFileTab,
     resyncOpenFiles,
     closeFileSpy,
+    openFileSpy,
     dashboardOptions,
     chatPanelRefReady,
     lastAddToChatPromise,
@@ -297,8 +300,9 @@ const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileC
   </>
 );
 
-const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOverwriteFile, chatPanel, openBeads, onOpenBeadId, visible }: {
+const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOpenWorkspacePath, onOverwriteFile, chatPanel, openBeads, onOpenBeadId, visible }: {
   workspaceAgentId: string;
+  onOpenWorkspacePath: (path: string) => Promise<void>;
   onSaveFile: (path: string) => void;
   onCloseTab: (id: string) => void;
   onOverwriteFile?: (path: string) => void;
@@ -310,6 +314,7 @@ const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOve
   <div data-testid="tabbed-content-area" data-visible={String(visible ?? true)}>
     {chatPanel}
     <div data-testid="workspace-agent">{workspaceAgentId}</div>
+    <button type="button" onClick={() => void onOpenWorkspacePath('notes.md')}>Follow file link</button>
     <button type="button" onClick={() => onSaveFile('shared.md')}>Save shared.md</button>
     <button type="button" onClick={() => onCloseTab('shared.md')}>Close shared.md</button>
     <button type="button" onClick={() => onOverwriteFile?.('shared.md')}>Keep mine shared.md</button>
@@ -849,9 +854,45 @@ describe('App closing a file tab with unsaved edits', () => {
     uploadConfigState.fileReferenceEnabled = true;
     Object.values(saveFileByAgent).forEach((mockFn) => mockFn.mockReset());
     closeFileSpy.mockReset();
+    openFileSpy.mockReset();
     setActiveFileTab.mockReset();
     dirtyStateByAgent.alpha = true;
     dirtyStateByAgent.bravo = false;
+  });
+
+  it('ignores a file link that resolves after switching workspaces', async () => {
+    let finish!: (response: Response) => void;
+    const response = new Promise<Response>(resolve => { finish = resolve; });
+    const { rerender } = render(<App />);
+    const link = await screen.findByRole('button', { name: 'Follow file link' });
+    const file = { ok: true, path: 'notes.md', type: 'file' };
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(file));
+    fireEvent.click(link);
+    await waitFor(() => expect(openFileSpy).toHaveBeenCalledWith('notes.md'));
+    openFileSpy.mockClear();
+    vi.mocked(fetch).mockReturnValueOnce(response);
+    fireEvent.click(link);
+    sessionContext.currentSession = 'agent:bravo:main';
+    rerender(<App />);
+    await act(async () => {
+      finish(Response.json(file));
+    });
+    expect(openFileSpy).not.toHaveBeenCalled();
+  });
+
+  it('drops a pending close when another agent also has a dirty tab with that name', async () => {
+    let finish!: (result: SaveResult) => void;
+    saveFileByAgent.alpha.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const { rerender } = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    dirtyStateByAgent.bravo = true;
+    sessionContext.currentSession = 'agent:bravo:main';
+    rerender(<App />);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    await act(async () => { finish({ ok: true }); });
+    expect(closeFileSpy).not.toHaveBeenCalled();
+    expect(saveFileByAgent.bravo).not.toHaveBeenCalled();
   });
 
   it('closes a tab without edits at once', async () => {

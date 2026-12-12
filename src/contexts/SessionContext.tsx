@@ -12,7 +12,7 @@ import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinned
 import { setAgentRoster } from '@/lib/agentColors';
 import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
-import { QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
+import { QUIET_RUN_POLL_MS } from '@/features/chat/operations/inFlightRun';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
@@ -279,9 +279,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshStartedRef = useRef(0);
   const refreshLandedRef = useRef(0);
   const refreshingRef = useRef(new Set<number>());
+  const turnRefreshDue = useRef(false);
+  // Resolve only after the new room has committed and its children have run
+  // their effects. A zero-delay timer can fire before React mounts the chat.
+  const initialRoomCommit = useRef<((committed: boolean) => void) | null>(null);
+  useEffect(() => {
+    if (!currentSession) return;
+    initialRoomCommit.current?.(true);
+    initialRoomCommit.current = null;
+  }, [currentSession]);
   const invalidateRefreshes = useCallback(() => {
+    initialRoomCommit.current?.(false);
+    initialRoomCommit.current = null;
     refreshLandedRef.current = ++refreshStartedRef.current;
     refreshingRef.current.clear();
+    turnRefreshDue.current = false;
     lastGoodSessionsAt.current = null;
   }, []);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
@@ -622,16 +634,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Null when the gateway could not be asked, so a refresh can tell a failure from an answer.
-  const fetchAuthoritativeSessions = useCallback(async (): Promise<Session[] | null> => {
+  const fetchAuthoritativeSessions = useCallback(async (
+    openListedRoom?: (rows: Session[]) => Promise<boolean> | undefined,
+  ): Promise<Session[] | null> => {
     if (connectionState !== 'connected') return null;
     try {
-      const [res, hiddenCronSessions] = await Promise.all([
-        rpc('sessions.list', { limit: FULL_SESSIONS_LIMIT }) as Promise<SessionsListResponse>,
-        fetchHiddenCronSessions(24 * 60, FULL_SESSIONS_LIMIT),
-      ]);
-
+      const hidden = fetchHiddenCronSessions(24 * 60, FULL_SESSIONS_LIMIT);
+      const res = await rpc('sessions.list', { limit: FULL_SESSIONS_LIMIT }) as SessionsListResponse;
       if (!Array.isArray(res?.sessions)) return null;
-      const baseSessions = mergeSessionLists(res.sessions, hiddenCronSessions);
+      const commit = openListedRoom?.(res.sessions);
+      if (commit && !await commit) return null;
+      const baseSessions = mergeSessionLists(res.sessions, await hidden);
       const spawnedByRoots = new Set<string>();
       for (const rootSession of getTopLevelAgentSessions(baseSessions)) {
         spawnedByRoots.add(getSessionKey(rootSession));
@@ -735,12 +748,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStreamedTokens(prev => ({ ...prev, [sessionKey]: (prev[sessionKey] ?? 0) + tokens }));
   }, []);
 
-  const refreshSessions = useCallback(async () => {
+  const refreshSessions = useCallback(async (): Promise<void> => {
     if (!mountedRef.current || connectionState !== 'connected') return;
+    turnRefreshDue.current = false;
     const refreshId = ++refreshStartedRef.current;
     refreshingRef.current.add(refreshId);
     try {
-      const answer = await fetchAuthoritativeSessions();
+      const answer = await fetchAuthoritativeSessions(rows => {
+        // Only the initial list can open a room early. A missing preference might be
+        // a child or hidden cron, so leave it alone until the full answer arrives.
+        if (!mountedRef.current || refreshId !== refreshStartedRef.current || currentSessionRef.current
+          || lastGoodSessionsAt.current !== null || deletedBeforeRefreshRef.current.size
+          || removedAgentsBeforeRefreshRef.current.size) return;
+        const preferred = readStoredOpenSession();
+        const key = openableSessionKey(rows, preferred);
+        if (!key || (preferred && key !== preferred)) return;
+        return new Promise<boolean>(resolve => {
+          initialRoomCommit.current = resolve;
+          setSessions(rows);
+          setCurrentSession(key);
+        });
+      });
       if (!mountedRef.current || refreshId <= refreshLandedRef.current) return;
       if (!answer) {
         if (refreshId === refreshStartedRef.current) setSessionsFailure({ updatedAt: lastGoodSessionsAt.current });
@@ -830,6 +858,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (mountedRef.current && refreshId >= refreshLandedRef.current) {
         setSessionsLoading(false);
       }
+      if (turnRefreshDue.current && refreshingRef.current.size === 0) {
+        turnRefreshDue.current = false;
+        void refreshSessionsRef.current();
+      }
     }
   }, [connectionState, fetchAuthoritativeSessions, reportSessions, setCurrentSession]);
 
@@ -889,7 +921,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     delayedRefreshTimeoutRef.current = setTimeout(() => {
       delayedRefreshTimeoutRef.current = null;
-      void refreshSessionsRef.current();
+      // The snapshot in flight predates the end of the turn. Coalesce missed
+      // final reads, but keep ordinary polling from queuing work.
+      if (refreshingRef.current.size) turnRefreshDue.current = true;
+      else void refreshSessionsRef.current();
     }, 1500);
   }, []);
 
@@ -1093,7 +1128,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // start from the snapshot; any frame replaces that. Crons keep the plain live pane (their frames
   // come under the run's own key), so they are not read.
   useEffect(() => {
-    if (connectionState !== 'connected') return;
+    if (connectionState !== 'connected' || !sessionsReady) return;
     // Each running session with what the list says of its run: it is read again when that changes.
     const running = new Map<string, string>();
     for (const session of sessions) {
@@ -1121,7 +1156,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const token = ++seedTokenRef.current;
       seedAskedRef.current.set(key, { token, listed });
       const current = () => mountedRef.current && seedAskedRef.current.get(key)?.token === token;
-      rpc('chat.history', { sessionKey: key, limit: QUIET_RUN_READ_ROWS })
+      // Only the run snapshot is used here. Do not download ten tool outputs per busy room.
+      rpc('chat.history', { sessionKey: key, limit: 1 })
         .then((res) => {
           if (!current()) return;
           const seed = seededRunStatus(res as ChatHistoryResponse);
@@ -1142,7 +1178,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }, QUIET_RUN_POLL_MS);
         });
     }
-  }, [agentStatus, connectionState, heartbeatRuns, rpc, seedRetries, sessions]);
+  }, [agentStatus, connectionState, heartbeatRuns, rpc, seedRetries, sessions, sessionsReady]);
 
   // Clear initial loading state if the initial WS connect fails so consumers do not spin forever.
   useEffect(() => {

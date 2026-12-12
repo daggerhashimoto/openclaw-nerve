@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
 import { SessionProvider, useSessionContext } from './SessionContext';
@@ -1623,6 +1624,61 @@ describe('SessionContext', () => {
       );
     }
 
+    it('lets the initial room request history before any child discovery', async () => {
+      const order: string[] = [];
+      function ChatProbe() {
+        const { currentSession } = useSessionContext();
+        useEffect(() => {
+          if (currentSession) order.push('chat');
+        }, [currentSession]);
+        return null;
+      }
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (params?.spawnedBy) order.push('children');
+        return { sessions: [{ key: 'agent:main:main' }] };
+      });
+      render(<SessionProvider><ChatProbe /></SessionProvider>);
+      await waitFor(() => expect(order).toEqual(['chat', 'children']));
+    });
+
+    it('opens a confirmed room while the child lists are pending and preserves a later choice', async () => {
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      const roots = [{ key: 'agent:main:main' }, { key: 'agent:designer:main' }];
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (!params?.spawnedBy) return { sessions: roots };
+        await pending;
+        return { sessions: [{ key: 'agent:designer:subagent:worker' }] };
+      });
+      const seen: string[] = [];
+      render(<SessionProvider><OpenedSessions seen={seen} /></SessionProvider>);
+      await waitFor(() => expect(seen).toEqual(['', 'agent:main:main']));
+      act(() => screen.getByTestId('open-designer').click());
+      await act(async () => { release(); });
+      expect(seen).toEqual(['', 'agent:main:main', 'agent:designer:main']);
+    });
+
+    it('waits when only the child list can confirm the previously open room', async () => {
+      const key = 'agent:main:subagent:worker';
+      sessionStorage.setItem('nerve:openSession', key);
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (!params?.spawnedBy) return { sessions: [{ key: 'agent:main:main' }] };
+        await pending;
+        return { sessions: [{ key }] };
+      });
+      const seen: string[] = [];
+      render(<SessionProvider><OpenedSessions seen={seen} /></SessionProvider>);
+      await act(async () => { await Promise.resolve(); });
+      expect(seen).toEqual(['']);
+      await act(async () => { release(); });
+      expect(seen).toEqual(['', key]);
+    });
+
     it('reopens the chat that was open, once the list confirms it is still there', async () => {
       render(<SessionProvider><OpenedSessions seen={[]} /></SessionProvider>);
       await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
@@ -2390,15 +2446,34 @@ describe('SessionContext', () => {
     expect(rpcAfterReconnect).not.toHaveBeenCalledWith('sessions.list', expect.anything());
   });
 
-  it('reads the session list once for a turn end, whose lifecycle end and chat final land together, and once more later', async () => {
-    render(
-      <SessionProvider>
-        <SessionStatusProbe />
-      </SessionProvider>,
-    );
-    await waitFor(() => {
-      expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 });
+  it('catches up once if a slow initial list outlasts both turn-end timers', async () => {
+    let release!: () => void;
+    const initial = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+      if (method !== 'sessions.list' || params?.spawnedBy) return {};
+      if (++reads === 1) await initial;
+      return { sessions: [{ key: 'agent:designer:main', label: reads === 1 ? 'Old' : 'Current' }] };
     });
+    render(<SessionProvider><SessionLabels /></SessionProvider>);
+    await waitFor(() => expect(reads).toBe(1));
+    vi.useFakeTimers();
+    await act(async () => {
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: 'agent:designer:main', runId: 'run-1', state: 'final' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(reads).toBe(1);
+    await act(async () => { release(); });
+    expect(reads).toBe(2);
+    expect(screen.getByText('Current')).toBeInTheDocument();
+  });
+
+  it('reads the session list once for a turn end, whose lifecycle end and chat final land together, and once more later', async () => {
+    function Ready() {
+      return useSessionContext().sessionsReady ? <span>Ready</span> : null;
+    }
+    render(<SessionProvider><Ready /></SessionProvider>);
+    await screen.findByText('Ready');
     vi.useFakeTimers();
     const listReads = () => rpcMock.mock.calls.filter(([method, params]) => method === 'sessions.list' && params?.limit === 1000).length;
     const before = listReads();
@@ -2853,6 +2928,7 @@ describe('SessionContext', () => {
     it('starts from the run the gateway reports, a tool call out included, and reads each running session once', async () => {
       renderRun();
       await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      expect(rpcMock).toHaveBeenCalledWith('chat.history', { sessionKey: KEY, limit: 1 });
       // Only the running chat is read: not the idle one, and not the cron, which has no granular status
       expect(historyCalls()).toEqual([KEY]);
 

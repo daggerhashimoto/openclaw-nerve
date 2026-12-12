@@ -48,11 +48,10 @@ const CACHED_PAGED_ROOMS = 3;
 /** Entries asked for in each older page; the gateway's byte budget usually ends a page sooner. */
 export const OLDER_PAGE_LIMIT = 200;
 /**
- * The byte budget asked of a room's first page, once the gateway has shown it takes
- * cursors (the Control UI asks the same of its initial tail). A smaller first page
- * paints sooner; the rest comes as the reader scrolls.
+ * Bound the first screen and refresh traffic on a gateway known to page.
+ * The next room shares the same socket with previous reads.
  */
-export const FIRST_PAGE_MAX_BYTES = 256 * 1024;
+export const FIRST_PAGE_MAX_BYTES = 64 * 1024;
 /** Older rows left hidden below which the next page is read ahead, so scrolling up does not wait for it. */
 const READ_AHEAD_ROWS = 60;
 /** Pages in a row that bring no row (hidden entries) before the read waits for the reader to scroll again. */
@@ -362,7 +361,11 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     limit: number,
     options: { maxBytes?: number; join?: boolean } = {},
   ): Promise<ChatHistoryRead> => {
-    let read = await readChatHistory({ rpc, sessionKey: room, limit, ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}) });
+    const connection = keptEpochRef.current;
+    const maxBytes = options.maxBytes ?? (options.join === true && cursorsRef.current && heldFor(room)
+      ? FIRST_PAGE_MAX_BYTES : undefined);
+    let read = await readChatHistory({ rpc, sessionKey: room, limit, maxBytes });
+    if (connection !== keptEpochRef.current) return read;
     if (read.olderCursor) cursorsRef.current = true;
     if (options.join === false) return read;
     const epoch = heldEpochRef.current;
@@ -596,12 +599,16 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
         const runToCheck = Boolean(pending && first.read.run.active);
         if (first.read.complete && !runToCheck) return;
         if (first.read.olderCursor && !runToCheck && heldFor(sk)?.cursor) {
-          // Older pages come on scroll; the first one is read ahead so it is there before it is needed
-          void fetchOlderRef.current();
+          // If even the short page hit the gateway's own cap, leave that smaller
+          // budget alone. Otherwise bound the speculative read, not user scrolls.
+          const budget = first.read.raw.length >= FIRST_PAGE_LIMIT ? FIRST_PAGE_MAX_BYTES * 2 : undefined;
+          void fetchOlderRef.current(false, budget);
           return;
         }
       }
-      const full = await readHistory(sk, HISTORY_LIMIT);
+      // A paged room can join its newest entries to the pages already held. A
+      // legacy room or a reset still needs the full window.
+      const full = await readHistory(sk, cursorsRef.current && heldFor(sk) ? FIRST_PAGE_LIMIT : HISTORY_LIMIT);
       if (!isCurrent()) return;
       apply(full);
     } catch (e) {
@@ -616,14 +623,14 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   }, [applyMessageWindow, currentSessionRef, heldFor, onLatestHeartbeat, onRunReport, readHistory, stageRead, syncOlder]);
 
   // The page read goes through a ref: loadHistory is defined first and reads ahead after its own read
-  const fetchOlderRef = useRef<(retry?: boolean) => Promise<void>>(async () => {});
+  const fetchOlderRef = useRef<(retry?: boolean, maxBytes?: number) => Promise<void>>(async () => {});
 
   /**
    * Read the page before the oldest entries held and put it on screen. Pages that bring
    * no row (the gateway hides entries) are followed by the next, up to a point; one
    * page is read at a time, and one that lands after the room changed is dropped.
    */
-  const fetchOlder = useCallback(async (retry = false) => {
+  const fetchOlder = useCallback(async (retry = false, maxBytes?: number) => {
     const room = bufferRoomRef.current;
     if (!room || !heldFor(room)?.cursor) return;
     // After a failure the reader asks again with Retry; scrolling does not
@@ -637,7 +644,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
       for (let empty = 0; empty < MAX_EMPTY_PAGES; empty++) {
         const before = heldFor(room);
         if (!before?.cursor) break;
-        const page = await readChatHistory({ rpc, sessionKey: room, limit: OLDER_PAGE_LIMIT, cursor: before.cursor });
+        const page = await readChatHistory({ rpc, sessionKey: room, limit: OLDER_PAGE_LIMIT, cursor: before.cursor, maxBytes });
         if (!isCurrent()) return;
         if (page.windowReset || (before.sessionId && page.sessionId && before.sessionId !== page.sessionId)) {
           // The conversation changed under the cursor: what is loaded no longer joins it
@@ -844,6 +851,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
    * another gateway, where the same session key holds another conversation.
    */
   const forgetRooms = useCallback(() => {
+    historyRequestRef.current += 1;
     keptEpochRef.current += 1;
     roomCacheRef.current.clear();
     prefetchesRef.current.clear();

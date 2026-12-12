@@ -61,9 +61,6 @@ const CHANNEL_PLACEHOLDERS: Record<string, string> = {
   imessage: '+905551234567',
 };
 
-/** A new job targets the main agent. An edit keeps whichever agent the job already has. */
-const MAIN_ROOT_SESSION_KEY = 'agent:main:main';
-
 function agentIdFromSessionKey(sessionKey: string | undefined): string | undefined {
   return sessionKey?.match(/^agent:([^:]+):/)?.[1];
 }
@@ -166,15 +163,16 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
   const savedModelRef = prefill?.model ?? '';
   const savedModel = splitModelPin(savedModelRef);
   const jobId = prefill?.id ?? '';
-  const { agentName, sessions } = useSessionContext();
+  const { agentName, sessions, defaultSessionKey } = useSessionContext();
 
   // Where the job runs. Saving must not move it: an edit sends back the job's own
   // sessionKey and agentId (or neither, when it has none), and keeps its enabled state.
-  const targetSessionKey = prefill ? prefill.sessionKey : MAIN_ROOT_SESSION_KEY;
+  // When the roster is unavailable, leave the choice to cron.add rather than pinning a guess.
+  const targetSessionKey = prefill ? prefill.sessionKey : defaultSessionKey ?? undefined;
   const targetAgentId = prefill ? prefill.agentId : undefined;
   const jobEnabled = prefill ? prefill.enabled : true;
-  const jobAgentId = (prefill ? targetAgentId ?? agentIdFromSessionKey(targetSessionKey) : undefined) ?? 'main';
-  const jobAgentName = jobAgentId === 'main'
+  const jobAgentId = targetAgentId ?? agentIdFromSessionKey(targetSessionKey ?? defaultSessionKey ?? undefined);
+  const jobAgentName = !jobAgentId || jobAgentId === 'main'
     ? agentName
     : sessions.find(session => getSessionKey(session) === `agent:${jobAgentId}:main`)?.identityName || jobAgentId;
 

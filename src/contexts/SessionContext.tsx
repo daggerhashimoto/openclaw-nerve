@@ -51,9 +51,9 @@ const OPEN_SESSION_STORAGE_KEY = 'nerve:openSession';
  * agent's main chat. With no agent's main chat listed (a new gateway lists none until the first
  * message), the default agent's main chat: a message sent there creates it.
  */
-function openableSessionKey(sessions: Session[], preferredKey?: string): string {
+function openableSessionKey(sessions: Session[], preferredKey?: string): string | null {
   const listed = Boolean(preferredKey) && sessions.some((session) => getSessionKey(session) === preferredKey);
-  if (!listed && getTopLevelAgentSessions(sessions).length === 0) return MAIN_SESSION_KEY;
+  if (!listed && getTopLevelAgentSessions(sessions).length === 0) return null;
   return pickDefaultSessionKey(sessions, preferredKey);
 }
 
@@ -165,6 +165,13 @@ export function readAgentIds(answer: unknown): string[] {
   return ids;
 }
 
+function readDefaultSessionKey(answer: unknown): string | null {
+  const { defaultId, mainKey = 'main' } = (answer ?? {}) as { defaultId?: unknown; mainKey?: unknown };
+  if (typeof defaultId !== 'string' || !/^[^:\s]+$/.test(defaultId)) return null;
+  if (typeof mainKey !== 'string' || !/^[^:\s]+$/.test(mainKey)) return null;
+  return `agent:${defaultId}:${mainKey}`;
+}
+
 /** Agent identity names from an agents.list answer, dropping empty and template stand-ins. */
 export function readAgentIdentityNames(answer: unknown): Record<string, string> {
   const agents = (answer as { agents?: unknown } | null)?.agents;
@@ -216,6 +223,8 @@ interface SessionContextValue {
   renameSession: (sessionKey: string, label: string) => Promise<void>;
   updateSession: (sessionKey: string, updates: Partial<Session>) => void;
   agentName: string;
+  /** From agents.list, never inferred from the active chat. */
+  defaultSessionKey: string | null | undefined;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -227,7 +236,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const hadConnectAttemptRef = useRef(false);
   const [sessionsReady, setSessionsReady] = useState(false);
-  const [currentSession, setCurrentSessionRaw] = useState('');
+  // A listed chat opens immediately. Only the synthetic first chat (null) needs the roster.
+  // Legacy gateways without a roster retain the chat fallback, not a workspace assignment.
+  const [selectedSession, setCurrentSessionRaw] = useState<string | null>('');
+  const [defaultSessionKey, setDefaultSessionKey] = useState<string | null>();
+  const currentSession = selectedSession ?? (defaultSessionKey === undefined ? '' : defaultSessionKey ?? MAIN_SESSION_KEY);
   const [agentStatus, setAgentStatus] = useState<Record<string, GranularAgentState>>({});
   const agentStatusRef = useRef(agentStatus);
   const [streamedTokens, setStreamedTokens] = useState<Record<string, number>>({});
@@ -410,9 +423,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const names = readAgentIdentityNames(answer);
         if (!cancelled) {
           setAgentRoster(readAgentIds(answer));
+          setDefaultSessionKey(readDefaultSessionKey(answer));
           setGatewayIdentityNames((prev) => (sameIdentityNames(prev, names) ? prev : names));
         }
       } catch {
+        if (!cancelled) setDefaultSessionKey(previous => previous ?? null);
         // Keep the names from the last answer; the workspace fallback still covers unknown agents.
       }
     })();
@@ -777,7 +792,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // If nothing changed, return the same array reference
         return hasChanges ? merged : prev;
       });
-      setCurrentSession(nextCurrentSession);
+      if (nextCurrentSession === null) setCurrentSessionRaw(null);
+      else setCurrentSession(nextCurrentSession);
     } catch (err) {
       console.debug('[SessionContext] Failed to refresh sessions:', err);
     } finally {
@@ -1193,10 +1209,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // list falls back to the default agent's main chat, so a message there creates it, unless
       // that chat is among the deleted (the main agent removed with its chats): then nothing is
       // open until the next list picks a chat, never a chat that was just deleted.
-      const fallback = remaining.length > 0 ? pickDefaultSessionKey(remaining) : MAIN_SESSION_KEY;
+      const fallback = remaining.length > 0 ? pickDefaultSessionKey(remaining) : (defaultSessionKey ?? MAIN_SESSION_KEY);
       setCurrentSession(deletedKeys.includes(fallback) ? pickDefaultSessionKey(remaining) : fallback);
     }
-  }, [setCurrentSession]);
+  }, [defaultSessionKey, setCurrentSession]);
 
   const deleteSession = useCallback(async (sessionKey: string) => {
     const authoritativeSessions = await listAuthoritativeSessions();
@@ -1377,11 +1393,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     renameSession,
     updateSession: updateSessionFromEvent,
     agentName,
+    defaultSessionKey,
   }), [
     displaySessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead,
     abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
-    updateSessionFromEvent, agentName,
+    updateSessionFromEvent, agentName, defaultSessionKey,
   ]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

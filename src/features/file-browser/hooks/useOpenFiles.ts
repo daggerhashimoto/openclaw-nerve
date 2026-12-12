@@ -10,13 +10,12 @@ import { getWorkspaceStorageKey } from '@/features/workspace/workspaceScope';
 import { isRawAssetFile } from '../utils/fileTypes';
 import type { OpenFile } from '../types';
 
-const DEFAULT_AGENT_ID = 'main';
 const MAX_OPEN_TABS = 20;
 /** How long the events of the operator's own rename, move or restore are ignored. */
 const OWN_PATH_CHANGE_MS = 2000;
 
-function normalizeAgentId(agentId?: string): string {
-  return agentId?.trim() || DEFAULT_AGENT_ID;
+function normalizeAgentId(agentId: string): string {
+  return agentId.trim();
 }
 
 function getFilesStorageKey(agentId: string): string {
@@ -37,6 +36,7 @@ function loadPersistedFiles(agentId: string): string[] {
 }
 
 function loadPersistedTab(agentId: string): string {
+  if (!agentId) return 'chat';
   try {
     return localStorage.getItem(getActiveTabStorageKey(agentId)) || 'chat';
   } catch {
@@ -199,7 +199,7 @@ function collectDirtyFileTargets(
   }));
 }
 
-export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
+export function useOpenFiles(agentId: string) {
   const scopedAgentId = normalizeAgentId(agentId);
   const [openFiles, setOpenFiles] = useState<OpenFile[]>([]);
   const [activeTab, setActiveTabState] = useState<string>(() => loadPersistedTab(scopedAgentId));
@@ -396,6 +396,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
   }, [setDirtyFilesForAgent]);
 
   const restorePersistedFiles = useCallback(async (targetAgentId = scopedAgentId) => {
+    if (!targetAgentId) return;
     const requestId = ++restoreRequestRef.current;
     const persistedPaths = loadPersistedFiles(targetAgentId);
     const persistedTab = loadPersistedTab(targetAgentId);
@@ -559,6 +560,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
   }, [restorePersistedFiles, scopedAgentId]);
 
   const setActiveTab = useCallback((tab: string) => {
+    if (!agentIdRef.current) return;
     const requestAgentId = agentIdRef.current;
     claimStateOwnership(requestAgentId);
     setActiveTabState(tab);
@@ -570,6 +572,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       setActiveTab(filePath);
       return;
     }
+    if (!agentIdRef.current) return;
 
     const requestAgentId = agentIdRef.current;
     const { scopedPathKey, token } = nextReadRequestToken(requestAgentId, filePath);
@@ -771,6 +774,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
    * With `onlyIfChanged`, a tab whose file has the mtime it already holds is left as it is.
    */
   const reloadFile = useCallback(async (filePath: string, options?: ReloadFileOptions) => {
+    if (!agentIdRef.current) return;
     const requestAgentId = agentIdRef.current;
     const { scopedPathKey, token } = nextReadRequestToken(requestAgentId, filePath);
 

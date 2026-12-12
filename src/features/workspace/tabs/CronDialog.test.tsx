@@ -5,9 +5,10 @@ import { CronDialog } from './CronDialog';
 import type { CronJob } from '../hooks/useCrons';
 
 let sessions: Array<Record<string, unknown>> = [];
+let defaultSessionKey: string | null;
 
 vi.mock('@/contexts/SessionContext', () => ({
-  useSessionContext: () => ({ agentName: 'Nerve', sessions }),
+  useSessionContext: () => ({ agentName: 'Nerve', sessions, defaultSessionKey }),
 }));
 
 const MODEL_WITH_PROFILE = 'anthropic/claude-sonnet-5-5@anthropic:default';
@@ -45,6 +46,7 @@ async function save(label: RegExp) {
 describe('CronDialog', () => {
   beforeEach(() => {
     sessions = [];
+    defaultSessionKey = 'agent:main:main';
     // jsdom does not implement the modal dialog methods.
     HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
       this.setAttribute('open', '');
@@ -143,6 +145,24 @@ describe('CronDialog', () => {
     expect(job.sessionKey).toBe('agent:main:main');
     expect(job.enabled).toBe(true);
     expect(job).not.toHaveProperty('agentId');
+  });
+
+  it('targets the gateway default for new jobs, not the first listed chat', async () => {
+    defaultSessionKey = 'agent:ops:desk';
+    sessions = [{ key: 'agent:other:main' }];
+    const { onSubmit } = renderDialog({ mode: 'create' });
+    await userEvent.type(screen.getByLabelText('Prompt'), 'Check');
+    await save(/create cron/i);
+    expect(onSubmit.mock.calls[0]![0].sessionKey).toBe('agent:ops:desk');
+  });
+
+  it('lets the gateway select its default when no roster is available', async () => {
+    defaultSessionKey = null;
+    const { onSubmit } = renderDialog({ mode: 'create' });
+    await userEvent.type(screen.getByLabelText('Prompt'), 'Check');
+    await save(/create cron/i);
+    expect(onSubmit.mock.calls[0]![0]).not.toHaveProperty('sessionKey');
+    expect(onSubmit.mock.calls[0]![0]).not.toHaveProperty('agentId');
   });
 
   it('round-trips a model with an auth-profile suffix unchanged', async () => {

@@ -424,6 +424,7 @@ vi.mock('@/components/ConfirmDialog', () => ({
 
 vi.mock('@/features/chat/ChatPanel', () => ({
   ChatPanel: forwardRef((props: {
+    pathLinkPrefixes?: string[];
     onOpenBeadId?: (target: { beadId: string; workspaceAgentId?: string }) => void;
     showCommandPaletteButton?: boolean;
     onOpenCommandPalette?: () => void;
@@ -442,6 +443,7 @@ vi.mock('@/features/chat/ChatPanel', () => ({
       <>
         <div
           data-testid="chat-room-names"
+          data-prefixes={props.pathLinkPrefixes?.join(',')}
           data-agent-name={props.agentName ?? ''}
           data-session-name={props.sessionName ?? ''}
           data-agent-hue={props.agentHue ?? ''}
@@ -677,6 +679,52 @@ describe('App file workspace scoping', () => {
         dispatchEvent: vi.fn(),
       })),
     });
+  });
+
+  it.each(['main', 'ops'])('waits for the first list before reading the only workspace (%s)', async (agentId) => {
+    const original = sessionContext.sessions;
+    onTestFinished(() => {
+      sessionContext.sessions = original;
+      sessionContext.sessionsReady = true;
+    });
+    sessionContext.currentSession = '';
+    sessionContext.sessions = [];
+    sessionContext.sessionsReady = false;
+    const { rerender } = render(<App />);
+    await screen.findByTestId('workspace-agent');
+    const reads = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter(url => url.includes('agentId='));
+    expect(reads()).toEqual([]);
+    expect(useOpenFilesMock).toHaveBeenLastCalledWith('');
+    expect(screen.queryByTestId('file-tree-resync-request')).toBeNull();
+
+    sessionContext.sessionsReady = true;
+    sessionContext.currentSession = `agent:${agentId}:main`;
+    sessionContext.sessions = [{ key: sessionContext.currentSession, label: agentId }];
+    rerender(<App />);
+    await screen.findByTestId('file-tree-resync-request');
+    expect(useOpenFilesMock).toHaveBeenLastCalledWith(agentId);
+    expect(reads()).toEqual([`/api/workspace/chatPathLinks?agentId=${agentId}`]);
+  });
+
+  it('ignores a previous workspace’s late link configuration after switching agents', async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const config = (prefix: string) => ({
+      ok: true,
+      json: async () => ({ ok: true, content: JSON.stringify({ prefixes: [prefix] }) }),
+    }) as Response;
+    const fallback = global.fetch;
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('chatPathLinks?agentId=alpha')) return pending;
+      if (String(input).endsWith('chatPathLinks?agentId=bravo')) return config('/bravo/');
+      return fallback(input);
+    });
+    const { rerender } = render(<App />);
+    sessionContext.currentSession = 'agent:bravo:main';
+    rerender(<App />);
+    await waitFor(() => expect(screen.getByTestId('chat-room-names')).toHaveAttribute('data-prefixes', expect.stringContaining('/bravo/')));
+    await act(async () => finish(config('/alpha/')));
+    expect(screen.getByTestId('chat-room-names')).toHaveAttribute('data-prefixes', expect.stringContaining('/bravo/'));
   });
 
   it('passes the active workspace agent through add-to-chat requests from the file tree', async () => {

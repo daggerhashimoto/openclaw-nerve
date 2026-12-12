@@ -141,6 +141,24 @@ describe('useDashboardData', () => {
     });
   });
 
+  it('keeps usage live but defers scoped reads, including event refreshes, until there is an agent', async () => {
+    gatewayState = 'connected';
+    globalThis.fetch = vi.fn(async () => jsonResponse([])) as typeof fetch;
+    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId }), { initialProps: '' });
+
+    await act(async () => {
+      sseHandler?.({ event: 'memory.changed', data: {} });
+      gatewayHandler?.({ event: 'memory.stored' });
+      await result.current.refreshMemories();
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\/api\/tokens/), expect.any(Object));
+
+    await act(async () => rerender('ops'));
+    expect(fetch).toHaveBeenCalledWith('/api/memories?agentId=ops', expect.any(Object));
+    expect(fetch).toHaveBeenCalledWith('/api/workspace?agentId=ops', expect.any(Object));
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it('drops old-agent file.changed events that arrive during the workspace switch render gap', async () => {
     const alphaOnFileChanged = vi.fn();
     const bravoOnFileChanged = vi.fn();

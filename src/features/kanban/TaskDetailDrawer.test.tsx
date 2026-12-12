@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskDetailDrawer } from './TaskDetailDrawer';
@@ -337,7 +337,7 @@ describe('TaskDetailDrawer', () => {
     ];
 
     function renderWithColumns(task: KanbanTask) {
-      const onUpdate = vi.fn(async () => task);
+      const onUpdate = vi.fn<React.ComponentProps<typeof TaskDetailDrawer>['onUpdate']>(async () => task);
       render(
         <TaskDetailDrawer
           task={task}
@@ -419,6 +419,50 @@ describe('TaskDetailDrawer', () => {
   });
 
   describe('when the open task changes underneath', () => {
+    it('keeps typing during Save dirty and only runs a version the operator has saved', async () => {
+      const user = userEvent.setup();
+      const original = makeTask();
+      let finish!: (task: KanbanTask) => void;
+      const onUpdate = vi.fn().mockImplementationOnce(() => new Promise<KanbanTask>(resolve => { finish = resolve; }))
+        .mockResolvedValueOnce(makeTask({ version: 5, description: 'HelloAB' }));
+      const onExecute = vi.fn(async () => original);
+      const props = { onClose: vi.fn(), onUpdate, onDelete: vi.fn(), onExecute };
+      const view = render(<TaskDetailDrawer task={original} {...props} />);
+      const description = screen.getByRole('textbox', { name: 'Description' });
+      const execute = screen.getByRole('button', { name: 'Execute' });
+      const save = screen.getByRole('button', { name: 'Save' });
+      await user.type(description, 'A');
+      expect(execute).toBeDisabled();
+      expect(screen.getByText('Save changes to run this task.')).toBeInTheDocument();
+      await user.click(save);
+      await user.type(description, 'B');
+      await user.click(execute);
+      const submitted = makeTask({ version: 4, description: 'HelloA' });
+      view.rerender(<TaskDetailDrawer task={submitted} {...props} />);
+      await act(async () => finish(submitted));
+      expect(description).toHaveValue('HelloAB');
+      expect(save).toBeEnabled();
+      expect(execute).toBeDisabled();
+      expect(onExecute).not.toHaveBeenCalled();
+      await user.click(save);
+      expect(onUpdate).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ description: 'HelloAB', version: 4 }));
+      view.rerender(<TaskDetailDrawer task={makeTask({ version: 5, description: 'HelloAB' })} {...props} />);
+      await user.click(execute);
+      expect(onExecute).toHaveBeenCalledWith(original.id, { version: 5 });
+    });
+
+    it('offers recovery of an unreadable result without executing the task again', async () => {
+      const task = makeTask({ run: { sessionKey: 'kb-old', status: 'error', resultUnavailable: true, startedAt: 1 } });
+      const onRetryResult = vi.fn(async () => task);
+      const onExecute = vi.fn();
+      render(<TaskDetailDrawer task={task} onClose={vi.fn()} onUpdate={vi.fn()} onDelete={vi.fn()}
+        onRetryResult={onRetryResult} onExecute={onExecute} />);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Result unavailable · Retry' }));
+      expect(onRetryResult).toHaveBeenCalledWith(task.id, task.version, 'kb-old');
+      expect(screen.queryByRole('button', { name: 'Execute' })).toBeNull();
+      expect(onExecute).not.toHaveBeenCalled();
+    });
+
     function renderLive(task: KanbanTask, onUpdate = vi.fn(async () => task)) {
       const props = { onClose: vi.fn(), onUpdate, onDelete: vi.fn(async () => {}), onExecute: vi.fn(async () => task) };
       const view = render(<TaskDetailDrawer task={task} {...props} />);

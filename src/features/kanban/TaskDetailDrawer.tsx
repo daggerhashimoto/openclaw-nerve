@@ -60,12 +60,15 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
 
 interface TaskDetailDrawerProps {
   task: KanbanTask | null;
+  refreshError?: string | null;
+  onRetryDetails?: () => void;
   /** The board's columns from its config: the Status choices and the titles they carry. */
   columns?: BoardColumnConfig[];
   onClose: () => void;
   onUpdate: (id: string, payload: UpdateTaskPayload) => Promise<KanbanTask>;
   onDelete: (id: string) => Promise<void>;
-  onExecute?: (id: string, options?: { model?: string; thinking?: string }) => Promise<KanbanTask>;
+  onExecute?: (id: string, options?: { model?: string; thinking?: string; version?: number }) => Promise<KanbanTask>;
+  onRetryResult?: (id: string, version: number, sessionKey: string) => Promise<KanbanTask>;
   /** `version` is the version of the task the drawer shows, so a newer result is not approved unseen. */
   onApprove?: (id: string, note?: string, version?: number) => Promise<KanbanTask>;
   onReject?: (id: string, note: string) => Promise<KanbanTask>;
@@ -78,7 +81,12 @@ interface TaskDetailDrawerProps {
  * glass), the body is a flat form with the description as an operator window, then the
  * details, the run and the result in sections; the footer holds the workflow actions.
  */
-export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, onExecute, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
+export function TaskDetailDrawer(props: TaskDetailDrawerProps) {
+  // Each opening owns its form and its pending action state, including reopening the same task.
+  return <TaskForm key={props.task?.id} {...props} />;
+}
+
+function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpdate, onDelete, onExecute, onRetryResult, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
   const { sessions, agentName } = useSessionContext();
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
@@ -98,11 +106,15 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
      run, another device), refresh them too, unless the operator has unsaved edits: Save then
      meets the version conflict, which keeps the edits and takes the rest from the latest. */
   const shownTaskIdRef = useRef<string | null>(null);
-  const dirtyRef = useRef(false);
+  const revision = useRef(0);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   /* The task the fields were last filled from: on a version conflict, a field still equal to it
      was not edited and takes the latest value, and an edited one is kept. */
   const formBaseRef = useRef<KanbanTask | null>(null);
-  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   useEffect(() => {
     if (!task) {
       shownTaskIdRef.current = null;
@@ -110,7 +122,7 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
     }
     const opened = task.id !== shownTaskIdRef.current;
     shownTaskIdRef.current = task.id;
-    if (!opened && dirtyRef.current) return;
+    if (!opened && (dirty || (formBaseRef.current?.version ?? 0) > task.version)) return;
     formBaseRef.current = task;
     setEditTitle(task.title);
     setEditDescription(task.description || '');
@@ -125,7 +137,7 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
       setDescriptionEditing(true);
       setConfirmDelete(false);
     }
-  }, [task]);
+  }, [task, dirty]);
 
   /* Safe close: warn on unsaved changes */
   const safeClose = useCallback(() => {
@@ -148,10 +160,14 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
     return () => document.removeEventListener('keydown', handleKey);
   }, [task, safeClose]);
 
-  const markDirty = useCallback(() => setDirty(true), []);
+  const markDirty = useCallback(() => {
+    revision.current += 1;
+    setDirty(true);
+  }, []);
 
   const handleSave = useCallback(async () => {
-    if (!task || saving) return;
+    if (!task || task.summary || saving) return;
+    const submitted = revision.current;
     setSaving(true);
     setError(null);
     try {
@@ -163,7 +179,7 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
         title: editTitle.trim(),
         description: editDescription.trim() || null,
         // Only a move sends the status, so saving an edit never relocates the task
-        ...(editStatus !== task.status ? { status: editStatus } : {}),
+        ...(editStatus !== formBaseRef.current?.status ? { status: editStatus } : {}),
         priority: editPriority,
         labels,
         assignee: editAssignee.trim() || null,
@@ -172,7 +188,7 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
       // The board may have shown this save while the form was still dirty; edit on from it.
       formBaseRef.current = saved;
       setEditVersion(saved.version);
-      setDirty(false);
+      if (revision.current === submitted) setDirty(false);
     } catch (err) {
       if (err instanceof Error && err.message === 'version_conflict') {
         const latest = (err as VersionConflictError).latest;
@@ -180,12 +196,12 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
         if (latest) {
           // Keep what the operator typed; a field they did not touch follows the task. Status
           // above all: the old one would pull a task that went on to Review back on the next Save.
-          if (!base || editTitle === base.title) setEditTitle(latest.title);
-          if (!base || editDescription === (base.description || '')) setEditDescription(latest.description || '');
-          if (!base || editStatus === base.status) setEditStatus(latest.status);
-          if (!base || editPriority === getTaskPriority(base.priority)) setEditPriority(getTaskPriority(latest.priority));
-          if (!base || editLabels === base.labels.join(', ')) setEditLabels(latest.labels.join(', '));
-          if (!base || editAssignee === (base.assignee || '')) setEditAssignee(latest.assignee || '');
+          setEditTitle(value => !base || value === base.title ? latest.title : value);
+          setEditDescription(value => !base || value === (base.description || '') ? latest.description || '' : value);
+          setEditStatus(value => !base || value === base.status ? latest.status : value);
+          setEditPriority(value => !base || value === getTaskPriority(base.priority) ? getTaskPriority(latest.priority) : value);
+          setEditLabels(value => !base || value === base.labels.join(', ') ? latest.labels.join(', ') : value);
+          setEditAssignee(value => !base || value === (base.assignee || '') ? latest.assignee || '' : value);
           setEditVersion(latest.version);
           formBaseRef.current = latest;
         }
@@ -205,7 +221,7 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
     setDeleting(true);
     try {
       await onDelete(task.id);
-      onClose();
+      if (mounted.current) onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed');
     } finally {
@@ -220,17 +236,30 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
   const [showRejectInput, setShowRejectInput] = useState(false);
 
   const handleExecute = useCallback(async () => {
-    if (!task || !onExecute || workflowLoading) return;
+    if (!task || task.summary || !onExecute || workflowLoading || dirty || saving || editVersion !== task.version) return;
     setWorkflowLoading('execute');
     setError(null);
     try {
-      await onExecute(task.id);
+      await onExecute(task.id, { version: editVersion });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Execute failed');
     } finally {
       setWorkflowLoading(null);
     }
-  }, [task, onExecute, workflowLoading]);
+  }, [task, onExecute, workflowLoading, dirty, saving, editVersion]);
+
+  const handleRetryResult = async () => {
+    if (!task?.run?.resultUnavailable || !onRetryResult || workflowLoading || dirty || saving) return;
+    setWorkflowLoading('retry');
+    setError(null);
+    try {
+      await onRetryResult(task.id, task.version, task.run.sessionKey);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Result unavailable. Try again later.');
+    } finally {
+      setWorkflowLoading(null);
+    }
+  };
 
   const handleApprove = useCallback(async () => {
     if (!task || !onApprove || workflowLoading) return;
@@ -351,6 +380,11 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
             </div>
 
             <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
+              {refreshError && (
+                <div role="alert" className="cockpit-note" data-tone="danger">
+                  Could not refresh task. {refreshError} <button className="underline" onClick={onRetryDetails}>Retry</button>
+                </div>
+              )}
               {error && (
                 <div className="cockpit-note" data-tone="danger">
                   {error}
@@ -477,7 +511,7 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
                   <h3 className="settings-heading">Agent run</h3>
                   <div className="flex items-center gap-2 text-[0.867rem]">
                     <Pane state={runPaneState(task.run.status)} size="sm" />
-                    <span className={RUN_WORD_CLASS[runStatus]}>{RUN_WORD[runStatus]}</span>
+                    <span className={RUN_WORD_CLASS[runStatus]}>{task.run.resultUnavailable ? 'Result unavailable' : RUN_WORD[runStatus]}</span>
                     {runStatus === 'running' && task.run.startedAt && (
                       <RunElapsed startedAt={task.run.startedAt} />
                     )}
@@ -493,7 +527,7 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
                       <DetailRow label="Ended">{new Date(task.run.endedAt).toLocaleString()}</DetailRow>
                     )}
                   </div>
-                  {task.run.error && (
+                  {task.run.error && !task.run.resultUnavailable && (
                     <div className="break-words text-[0.8rem] text-destructive">{task.run.error}</div>
                   )}
                 </div>
@@ -546,9 +580,19 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
                 </div>
               )}
 
+              {(task.status === 'backlog' || task.status === 'todo') && onExecute && (dirty || saving) && (
+                <p className="mb-2 text-[0.8rem] text-muted-foreground">
+                  {task.run?.resultUnavailable ? 'Save changes before fetching the result.' : 'Save changes to run this task.'}
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-1.5">
-                {(task.status === 'backlog' || task.status === 'todo') && onExecute && (
-                  <Button size="sm" onClick={handleExecute} disabled={workflowLoading !== null}>
+                {(task.status === 'todo' || task.status === 'backlog') && task.run?.resultUnavailable && onRetryResult ? (
+                  <Button size="sm" onClick={handleRetryResult} disabled={dirty || saving || workflowLoading !== null}>
+                    {workflowLoading === 'retry' && <Loader2 size={14} className="animate-spin" />}
+                    Result unavailable · Retry
+                  </Button>
+                ) : (task.status === 'backlog' || task.status === 'todo') && onExecute && (
+                  <Button size="sm" onClick={handleExecute} disabled={task.summary || dirty || saving || editVersion !== task.version || workflowLoading !== null}>
                     {workflowLoading === 'execute' ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                     Execute
                   </Button>

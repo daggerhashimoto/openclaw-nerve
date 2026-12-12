@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { KanbanTask } from './types';
 import { useKanban } from './hooks/useKanban';
 import { useProposals } from './hooks/useProposals';
+import { BOARD_TIMEOUT_MS } from './lib/boardReads';
 import { KanbanHeader } from './KanbanHeader';
 import { KanbanBoard } from './KanbanBoard';
 import { CreateTaskDialog } from './CreateTaskDialog';
@@ -50,6 +51,7 @@ export function KanbanPanel({
     boardColumns,
     boardConfig,
     executeTask,
+    retryResult,
     approveTask,
     rejectTask,
     abortTask,
@@ -59,46 +61,77 @@ export function KanbanPanel({
     proposals,
     pendingCount: pendingProposalCount,
     loading: proposalsLoading,
+    error: proposalError,
+    refetch: retryProposals,
     approveProposal,
     rejectProposal,
   } = useProposals();
 
   const [createOpen, setCreateOpen] = useState(false);
-  /** The task the drawer opened on, replaced by what Save and the workflow actions return. */
-  const [selectedTask, setSelectedTask] = useState<KanbanTask | null>(null);
+  const [selection, setSelection] = useState<{ id: string; task: KanbanTask | null; error?: string } | null>(null);
+  const selectedTask = selection?.task ?? null;
+  const selectedId = selection?.id;
+  const detailError = selection?.error;
+  const [retryDetail, setRetryDetail] = useState(0);
   const consumedRef = useRef<string | null>(null);
+  const liveTask = useMemo(() => tasks.find(t => t.id === selectedId), [selectedId, tasks]);
 
-  // The drawer shows the board's copy of the open task, so actions, a finished run and changes
-  // from another device land in it. A newer copy is kept, so a task that leaves the loaded
-  // results (or was opened beyond them) still shows the latest state seen.
-  const liveTask = useMemo(
-    () => (selectedTask ? tasks.find((t) => t.id === selectedTask.id) : undefined),
-    [selectedTask, tasks],
-  );
-  if (selectedTask && liveTask && liveTask.version > selectedTask.version) setSelectedTask(liveTask);
-  const drawerTask = selectedTask && liveTask && liveTask.version >= selectedTask.version ? liveTask : selectedTask;
+  // A summary never seeds an editable form. Keep the last full copy while a new version loads,
+  // including when a filter hides the selected task. The drawer preserves any dirty fields.
+  if (liveTask && !liveTask.summary && (!selectedTask || liveTask.version > selectedTask.version)) {
+    setSelection({ id: liveTask.id, task: liveTask });
+  }
+  const needsDetails = !!selectedId && (!selectedTask || (liveTask && liveTask.version > selectedTask.version));
+  const detailId = needsDetails ? selectedId : null;
+  const detailVersion = liveTask?.version;
+  const retryDetails = useCallback(() => {
+    setSelection(current => current && { ...current, error: undefined });
+    setRetryDetail(n => n + 1);
+  }, []);
 
-  // Auto-open drawer for initialTaskId
+  const [requestedId, setRequestedId] = useState<string | null>(null);
+  if (!loading && requestedId !== (initialTaskId ?? null)) {
+    setRequestedId(initialTaskId ?? null);
+    if (initialTaskId) {
+      const match = tasks.find(t => t.id === initialTaskId);
+      setSelection({ id: initialTaskId, task: match && !match.summary ? match : null });
+    }
+  }
   useEffect(() => {
-    if (!initialTaskId || initialTaskId === consumedRef.current) return;
-    const match = tasks.find((t) => t.id === initialTaskId);
-    if (match) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional one-time sync from prop
-      setSelectedTask(match);
-      consumedRef.current = initialTaskId;
-      onInitialTaskConsumed?.();
+    if (!requestedId) {
+      consumedRef.current = null;
       return;
     }
-    if (loading) return;
-    // The board holds one page of tasks; fetch a task beyond it by id.
-    const requested = initialTaskId;
-    consumedRef.current = requested;
-    fetch(`/api/kanban/tasks/${encodeURIComponent(requested)}`)
-      .then((res) => (res.ok ? res.json() as Promise<KanbanTask> : null))
-      .then((task) => { if (consumedRef.current === requested && task?.id === requested) setSelectedTask(task); })
-      .catch(() => { /* leave the board as is */ })
-      .finally(() => onInitialTaskConsumed?.());
-  }, [initialTaskId, tasks, loading, onInitialTaskConsumed]);
+    if (requestedId === consumedRef.current) return;
+    consumedRef.current = requestedId;
+    onInitialTaskConsumed?.();
+  }, [requestedId, onInitialTaskConsumed]);
+
+  useEffect(() => {
+    if (!detailId) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(new Error('Timed out')), BOARD_TIMEOUT_MS);
+    let stale = false;
+    fetch(`/api/kanban/tasks/${encodeURIComponent(detailId)}`, { signal: controller.signal, cache: 'no-store' })
+      .then(async res => {
+        if (!res.ok) throw new Error(res.status === 404 ? 'Task no longer exists' : `HTTP ${res.status}`);
+        const task = await res.json() as KanbanTask;
+        if (task?.id !== detailId || task.summary || task.version < (detailVersion ?? 0)) throw new Error('Task changed');
+        if (stale || controller.signal.aborted) return;
+        setSelection(current => current?.id === detailId && (current.task?.version ?? 0) <= task.version
+          ? { id: detailId, task } : current);
+      })
+      .catch(err => {
+        if (!stale) setSelection(current => current?.id === detailId
+          ? { ...current, error: err instanceof Error ? err.message : 'Could not load task' } : current);
+      })
+      .finally(() => clearTimeout(timeout));
+    return () => {
+      stale = true;
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [detailId, detailVersion, retryDetail]);
 
   // The header opens the inbox and marks the proposal; consume once it is in the list, or once
   // the first load shows it is already resolved. A cleared ID makes the next request fresh.
@@ -109,10 +142,10 @@ export function KanbanPanel({
       return;
     }
     if (initialProposalId === proposalConsumedRef.current) return;
-    if (proposalsLoading && !proposals.some((p) => p.id === initialProposalId)) return;
+    if ((proposalError || proposalsLoading) && !proposals.some((p) => p.id === initialProposalId)) return;
     proposalConsumedRef.current = initialProposalId;
     onInitialProposalConsumed?.();
-  }, [initialProposalId, proposals, proposalsLoading, onInitialProposalConsumed]);
+  }, [initialProposalId, proposals, proposalsLoading, proposalError, onInitialProposalConsumed]);
 
   // Create task from the command palette: the request is held by the app until this panel has
   // mounted after the view switch, so it is not lost to a listener that did not exist yet.
@@ -130,12 +163,12 @@ export function KanbanPanel({
 
   /* ── Card click → open drawer ── */
   const handleCardClick = useCallback((task: KanbanTask) => {
-    setSelectedTask(task);
+    setSelection({ id: task.id, task: task.summary ? null : task });
   }, []);
 
   /* ── Close drawer ── */
   const handleCloseDrawer = useCallback(() => {
-    setSelectedTask(null);
+    setSelection(null);
   }, []);
 
   /* ── Create handler ── */
@@ -143,18 +176,20 @@ export function KanbanPanel({
     await createTask(payload);
   }, [createTask]);
 
-  /* ── Update handler (refreshes selected task) ── */
-  const handleUpdate = useCallback(async (...args: Parameters<typeof updateTask>) => {
-    const updated = await updateTask(...args);
-    setSelectedTask(updated);
-    return updated;
-  }, [updateTask]);
-
   /* ── Workflow actions: keep what they return, unless the drawer closed, moved on or saw a newer copy meanwhile ── */
   const keepSelected = useCallback((next: KanbanTask) => {
-    setSelectedTask((current) => (current?.id === next.id && next.version >= current.version ? next : current));
+    setSelection(current => current?.task?.id === next.id && next.version >= current.task.version
+      ? { id: next.id, task: next } : current);
     return next;
   }, []);
+  const handleUpdate = useCallback(
+    async (...args: Parameters<typeof updateTask>) => keepSelected(await updateTask(...args)),
+    [updateTask, keepSelected],
+  );
+  const handleRetryResult = useCallback(
+    async (...args: Parameters<typeof retryResult>) => keepSelected(await retryResult(...args)),
+    [retryResult, keepSelected],
+  );
   const handleExecute = useCallback(
     async (...args: Parameters<typeof executeTask>) => keepSelected(await executeTask(...args)),
     [executeTask, keepSelected],
@@ -204,6 +239,9 @@ export function KanbanPanel({
         onCreateTask={openCreateDialog}
         proposals={proposals}
         pendingProposalCount={pendingProposalCount}
+        proposalError={proposalError}
+        proposalsLoading={proposalsLoading}
+        onRetryProposals={() => void retryProposals()}
         onApproveProposal={async (id) => { await approveProposal(id); await fetchTasks(); }}
         onRejectProposal={async (id) => { await rejectProposal(id); }}
         taskTitles={taskTitles}
@@ -211,12 +249,25 @@ export function KanbanPanel({
       />
 
       {/* Board body */}
+      {error && tasks.length > 0 && (
+        <div role="alert" className="cockpit-note" data-tone="danger">
+          Showing the last available tasks. {error}{' '}
+          <button className="underline" onClick={() => void fetchTasks({ silent: true })}>Retry</button>
+        </div>
+      )}
+      {detailId && !selectedTask && (
+        <div role="status" className="cockpit-note flex items-center gap-3">
+          {detailError ? `Could not open task. ${detailError}` : 'Loading task…'}
+          {detailError && <button className="underline" onClick={retryDetails}>Retry</button>}
+          <button className="underline" onClick={handleCloseDrawer}>Cancel</button>
+        </div>
+      )}
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
         <KanbanBoard
           tasksByStatus={tasksByStatus}
           onCardClick={handleCardClick}
           loading={loading}
-          error={error}
+          error={tasks.length ? null : error}
           onRetry={() => fetchTasks()}
           hasAnyTasks={tasks.length > 0}
           filtersActive={filtersActive}
@@ -238,12 +289,15 @@ export function KanbanPanel({
 
       {/* Task Detail Drawer */}
       <TaskDetailDrawer
-        task={drawerTask}
+        task={selectedTask}
+        refreshError={detailId ? detailError : null}
+        onRetryDetails={retryDetails}
         columns={boardConfig?.columns}
         onClose={handleCloseDrawer}
         onUpdate={handleUpdate}
         onDelete={handleDelete}
         onExecute={handleExecute}
+        onRetryResult={handleRetryResult}
         onApprove={handleApprove}
         onReject={handleReject}
         onAbort={handleAbort}

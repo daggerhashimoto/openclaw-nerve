@@ -115,6 +115,8 @@ function startSend(config: ReplyConfig | undefined, sessionKey: string | undefin
 
 export interface AskTarget {
   sessionKey: string;
+  /** The bootstrap target before a healthy gateway lists its first session. */
+  initial?: boolean;
   agentId?: string;
   /** The agent's display name, when it has one. */
   name?: string;
@@ -133,6 +135,9 @@ export const AskBox = memo(function AskBox({
   targets,
   onSelectTarget,
   onRouteQuestion,
+  ownerMissing = false,
+  questionChanged = false,
+  questionBusy = false,
   loading,
   compact,
   onOpen,
@@ -146,6 +151,9 @@ export const AskBox = memo(function AskBox({
   target: AskTarget | null;
   targets?: readonly AskTarget[];
   onSelectTarget?: (sessionKey: string) => void;
+  ownerMissing?: boolean;
+  questionChanged?: boolean;
+  questionBusy?: boolean;
   /** Routes typed messages into an open `ask_user` prompt for that session when one is waiting. */
   onRouteQuestion?: (sessionKey: string, text: string) => boolean;
   /** Sessions have not loaded yet, so there is no target to name. */
@@ -165,14 +173,16 @@ export const AskBox = memo(function AskBox({
   /** The caller's text as it is now, for a send that is answered after this box has moved. */
   readDraft?: () => string;
 }) {
-  const sessionKey = target?.sessionKey;
+  const sessionKey = ownerMissing ? undefined : target?.sessionKey;
+  const blocked = ownerMissing || questionChanged || questionBusy;
   const busy = useReplyBusy(config.store, sessionKey);
   const reply = useInlineReply(config.store, sessionKey, 'board');
   const { draft, setDraft, inputRef, submit, onKeyDown } = useComposer(
     BOX_MAX_PX,
     (text) => {
-      if (sessionKey && text.trim() && onRouteQuestion?.(sessionKey, text.trim())) {
-        return Promise.resolve(true);
+      if (blocked) return false;
+      if (replying) {
+        return Promise.resolve(Boolean(sessionKey && text.trim() && onRouteQuestion?.(sessionKey, text.trim())));
       }
       return startSend(config, sessionKey, busy, text, 'board');
     },
@@ -180,8 +190,8 @@ export const AskBox = memo(function AskBox({
   );
   // Send does what Enter does: text for a waiting question goes into its answer even while a reply
   // to this agent is still out; a second plain send waits for the first.
-  const ready = replying && onRouteQuestion ? Boolean(sessionKey && draft.trim()) : canSend(config, sessionKey, busy, draft);
-  const showPicker = Boolean(targets && targets.length > 1 && onSelectTarget && target);
+  const ready = !blocked && (replying && onRouteQuestion ? Boolean(sessionKey && draft.trim()) : canSend(config, sessionKey, busy, draft));
+  const showPicker = Boolean(targets && (targets.length > 1 || ownerMissing) && onSelectTarget && target);
 
   const name = target?.name;
   const label = name ? `${replying ? 'Reply to' : 'Ask'} ${name}` : 'Ask the agent';
@@ -194,6 +204,20 @@ export const AskBox = memo(function AskBox({
 
   return (
     <section aria-label="Ask the agent" className="flex min-w-0 flex-col gap-2">
+      {blocked && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-[0.867rem] text-foreground">
+          {ownerMissing
+            ? `${name ?? target?.agentId ?? 'This agent'} is unavailable. Choose another agent to send this draft.`
+            : questionChanged
+              ? 'The question changed. Your draft is still here.'
+              : 'Submitting the previous answer. Your draft is still here.'}
+          {!ownerMissing && questionChanged && sessionKey && (
+            <button type="button" className="shell-chip max-sm:min-h-11" onClick={() => onSelectTarget?.(sessionKey)}>
+              {replying ? 'Use for this question' : 'Use as a new message'}
+            </button>
+          )}
+        </div>
+      )}
       {reply && (
         <ReplyPanel
           reply={reply}
@@ -240,10 +264,11 @@ export const AskBox = memo(function AskBox({
               <select
                 aria-label="Target agent"
                 data-testid="attention-ask-target"
-                value={target!.sessionKey}
+                value={ownerMissing ? '' : target!.sessionKey}
                 onChange={(event) => onSelectTarget!(event.target.value)}
                 className="absolute -inset-px cursor-pointer opacity-0"
               >
+                {ownerMissing && <option value="" disabled>Choose an agent</option>}
                 {targets!.map((candidate) => (
                   <option key={candidate.sessionKey} value={candidate.sessionKey}>
                     {candidate.name ?? candidate.agentId ?? candidate.sessionKey}

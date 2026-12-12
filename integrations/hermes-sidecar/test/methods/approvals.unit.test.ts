@@ -1,5 +1,5 @@
 /**
- * The pure parts of the approvals group (HS-04): reading Hermes' prompts as captured, the decision
+ * The pure parts of the approvals group: reading Hermes' prompts as captured, the decision
  * mapping, the entries Nerve reads (checked with Nerve's own reader,
  * src/features/attention/execApprovals.ts), the persisted record, and the errors a late answer
  * gets. Then the registry on its own, against a stand-in context: which runs a pass reads, a
@@ -272,7 +272,7 @@ describe('parsePending', () => {
   });
 
   it('comes back from the state file for such a run id', async () => {
-    const dir = await makeTempDir('hs04-state');
+    const dir = await makeTempDir('approvals-state');
     try {
       const entry = pending({ runId: 'release prep' });
       const first = await SidecarState.open(dir, { log: silentLogger });
@@ -343,7 +343,7 @@ afterEach(async () => {
 });
 
 async function standIn(runs: RunRef[], options: Partial<RegistryOptions> = {}): Promise<Stand> {
-  const dir = await makeTempDir('hs04-registry');
+  const dir = await makeTempDir('approvals-registry');
   const state = await SidecarState.open(dir, { log: silentLogger });
   const stand = {
     reads: [] as string[],

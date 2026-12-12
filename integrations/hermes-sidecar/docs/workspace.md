@@ -1,7 +1,5 @@
 # Workspace files (SOUL.md and memory)
 
-Written by the workspace files group, which owns this file (see [extending.md](extending.md)).
-
 ## What it adds
 
 Nerve's config panel, Memory panel and file browser on Hermes' own files. Three methods, for the one agent the sidecar fronts:

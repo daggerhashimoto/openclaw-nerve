@@ -1,8 +1,6 @@
 # Conformance and drift guard
 
-Written by the conformance group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
-
-Two fast release trains meet in this sidecar: OpenClaw's gateway protocol, which Nerve follows, and Hermes' API. This card makes drift on either side show up as a failing test or a clear startup warning, not as a broken chat. It adds no gateway method, tool or event.
+Two fast release trains meet in this sidecar: OpenClaw's gateway protocol, which Nerve follows, and Hermes' API. The suite makes drift on either side show up as a failing test or a clear startup warning, not as a broken chat. It adds no gateway method, tool or event.
 
 ## What it adds
 
@@ -103,7 +101,7 @@ The recognised forms, and what falls outside them:
 Every gateway call in Nerve today goes through `rpc`, `gatewayRpcCall` or `invokeGatewayTool`, which the scan follows.
 
 1. Find the call in Nerve the failure names (file and line).
-2. Add the method, tool or event to `src/manifest.ts`: `unsupported` with the card that will implement it, or `v1-out` with the reason. If the sidecar can serve it, that is a card's work; until then the method answers `unknown method: <name>`, which Nerve's fallbacks handle (check that this new caller has one).
+2. Add the method, tool or event to `src/manifest.ts`: `unsupported` with the group that will implement it, or `v1-out` with the reason. Until a handler is available, check that the new caller handles `unknown method: <name>`.
 3. If the scan says it cannot read a call (`unresolved`), make the method readable (a literal or a constant) or add the call to `UNRESOLVED_OK` in the test with why it is fine. If an event name it found is Nerve's own (not the gateway's), add it to `NOT_GATEWAY_EVENTS` with where it comes from.
 4. If the manifest lists something Nerve no longer uses, remove the line (or mark it `v1-out` with the reason).
 

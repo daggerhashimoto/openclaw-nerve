@@ -1,5 +1,5 @@
 /**
- * HS-10: what the logger and the scrubbers (src/log.ts) catch beyond the plain secrets: encoded
+ * What the logger and the scrubbers (src/log.ts) catch beyond the plain secrets: encoded
  * secrets, echoed auth headers, credential-named fields, and forged lines.
  */
 import { describe, expect, it } from 'vitest';

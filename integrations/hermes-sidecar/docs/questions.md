@@ -1,7 +1,5 @@
 # Questions
 
-Written by the questions group, which owns this file (see [extending.md](extending.md)). The README links every group's file.
-
 ## What it adds
 
 When a Hermes run asks the operator something with its `clarify` tool, Nerve shows the question in its question form above the composer, and the answer goes back to the run.

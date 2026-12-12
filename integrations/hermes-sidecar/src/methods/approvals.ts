@@ -1,5 +1,5 @@
 /**
- * Approvals (HS-04): `exec.approval.list`, `exec.approval.resolve`, and the
+ * Approvals: `exec.approval.list`, `exec.approval.resolve`, and the
  * `exec.approval.requested` / `exec.approval.resolved` events, on top of Hermes' run approvals.
  *
  * Hermes asks inside a run: the run stream sends `approval.request {prompt_id,
@@ -228,7 +228,7 @@ export function allowedDecisions(choices: readonly HermesApprovalChoice[], mode:
  * Hermes keeps a `session` answer for the rest of that Hermes session only (approval/gate.py:321-324,
  * in memory), while `always` writes the pattern to `command_allowlist` in its config.yaml for every
  * session (approval/gate.py:492-503). The pattern is the description: an `always` answer wrote
- * `recursive delete` there (Stage C2, HS-04.5).
+ * `recursive delete` there.
  */
 export function warningText(description: string | null, allowed: readonly ApprovalDecision[], mode: AllowAlwaysMode): string | null {
   if (!allowed.includes('allow-always') || mode === 'off') return description;

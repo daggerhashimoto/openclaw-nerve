@@ -168,7 +168,7 @@ describe('at startup', () => {
     for (const route of ['GET /api/sessions/{session_id}', 'GET /health/detailed', 'POST /v1/runs/{run_id}/approval', 'POST /v1/runs/{run_id}/clarify', 'GET /v1/toolsets']) {
       expect(compat.routes.verdicts[route], route).toBe('ok');
     }
-    // Routes of cards whose fake areas may not be in this tree: there as tested, or not served by the fake
+    // These routes may not be registered on the fake. If present, they should answer as tested.
     for (const route of ['GET /api/model/options', 'GET /api/jobs']) expect(['ok', 'missing'], route).toContain(compat.routes.verdicts[route]);
     expect(featureRoutesOk(h.sidecar.ctx, 'chat')).toBe(true);
 

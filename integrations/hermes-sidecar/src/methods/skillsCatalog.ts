@@ -1,5 +1,5 @@
 /**
- * Hermes skills as OpenClaw skill status (HS-14): the pure part. Reading the files is
+ * Hermes skills as OpenClaw skill status: the pure part. Reading the files is
  * skillsHome.ts; the method is skills.ts.
  *
  * What Hermes keeps, at commit 2e0157dd:

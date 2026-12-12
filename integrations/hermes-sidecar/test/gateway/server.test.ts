@@ -48,7 +48,7 @@ describe('GET /health', () => {
 describe('POST /tools/invoke', () => {
   it('needs the sidecar token, and answers a tool it does not have as unsupported', async () => {
     h = await startHarness();
-    // A tool the sidecar does not have (an OpenClaw memory tool), so no card makes it known
+    // A tool the sidecar does not have (an OpenClaw memory tool), so no group makes it known
     const body = JSON.stringify({ tool: 'memory_recall', args: {}, sessionKey: 'main' });
     const port = h.sidecar.port;
     expect((await call(port, 'POST', '/tools/invoke', { body })).status).toBe(401);

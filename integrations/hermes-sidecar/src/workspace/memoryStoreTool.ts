@@ -43,7 +43,7 @@ export async function memoryStore(args: Readonly<Record<string, unknown>>, ctx: 
   };
 }
 
-/** The tools this card adds to `POST /tools/invoke`. */
+/** The tools this group adds to `POST /tools/invoke`. */
 export const WORKSPACE_TOOL_HANDLERS = {
   memory_store: memoryStore,
 } as const;

@@ -1,5 +1,5 @@
 /**
- * Usage (HS-06): `sessions.usage`, `sessions.usage.logs`, `usage.status`.
+ * Usage: `sessions.usage`, `sessions.usage.logs`, `usage.status`.
  *
  * Hermes v1.0.0 keeps token and cost totals per session row (src/hermes/usage.ts says what each
  * column means) and no usage route of its own, so:

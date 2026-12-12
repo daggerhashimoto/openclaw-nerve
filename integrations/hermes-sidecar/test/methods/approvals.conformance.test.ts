@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3997/"}
 /**
- * Conformance (HS-04): Nerve's own approval code against the sidecar and a fake Hermes.
+ * Conformance: Nerve's own approval code against the sidecar and a fake Hermes.
  *
  * As in test/conformance/nerve-client.conformance.test.ts, the browser side is Nerve's real
  * `useWebSocket` hook through Nerve's real `/ws` proxy (server/lib/ws-proxy.ts) to the sidecar. On
@@ -136,8 +136,8 @@ beforeAll(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = NodeWebSocket;
-  dataDir = await makeTempDir('nerve-data-hs04');
-  stateDir = await makeTempDir('state-hs04');
+  dataDir = await makeTempDir('nerve-data-approvals');
+  stateDir = await makeTempDir('state-approvals');
   frameLog = path.join(dataDir, 'frames.jsonl');
   process.env.NERVE_DATA_DIR = dataDir;
   fake = await startFakeHermes();

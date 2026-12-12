@@ -1,5 +1,5 @@
 /**
- * Approvals end to end (HS-04): a protocol client, the sidecar, and a fake Hermes whose approval
+ * Approvals end to end: a protocol client, the sidecar, and a fake Hermes whose approval
  * prompts follow the captures in test/fixtures/approvals-* (Hermes v1.0.0 at commit 2e0157dd,
  * 2026-12-09).
  *
@@ -7,7 +7,7 @@
  * (`normalizeApproval` / `normalizeApprovalList`, src/features/attention/execApprovals.ts), and
  * the tests check what that reader makes of it: a field Nerve reads differently fails here.
  *
- * Nothing here relies on being the only reader of a Hermes route: other cards read run status too,
+ * Nothing here relies on being the only reader of a Hermes route: other groups read run status too,
  * so a status read is held by wrapping the sidecar's own call (`heldRead`), not by a one-shot delay
  * on the fake's route, and a tab that connects after a restart reads the list rather than waiting
  * for an event that may have gone out before it was there.
@@ -117,7 +117,7 @@ function expectSchemaValid(entry: Seen): void {
 /**
  * Hold one status read of the approvals registry: Hermes answers with the run as it is now, and the
  * answer reaches the registry on `release()`. The registry's own call is wrapped, so a read another
- * card makes of the same route is neither held nor taken for it.
+ * group makes of the same route is neither held nor taken for it.
  */
 async function heldRead(hermesRunId: string): Promise<{ read: Promise<void>; release: () => void }> {
   const registry = approvalRegistry(h.sidecar.ctx)!;

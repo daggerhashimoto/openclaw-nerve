@@ -28,7 +28,7 @@
  *
  * Ids are 12 lowercase hex characters; any other id is 400 "Invalid job ID format" before a
  * lookup (api_server.py:3242 `_JOB_ID_RE`, :3267). Errors are `{"error": "<text>"}`, not the
- * sessions envelope (fixtures hs-03-jobs-get-error-unknown.json, hs-03-jobs-get-error-bad-id.json);
+ * sessions envelope (fixtures cron-jobs-get-error-unknown.json, cron-jobs-get-error-bad-id.json);
  * the transport reads both. A Hermes without the cron module answers 501 "Cron module not
  * available" on every jobs route (:3260).
  */
@@ -75,7 +75,7 @@ export interface HermesJobSchedule {
 
 /**
  * A job as the API returns it (cron/jobs.py:1869-1906 `create_job`, read through
- * `_normalize_job_record` at :508; fixtures hs-03-jobs-*.json). Every field the sidecar does not
+ * `_normalize_job_record` at :508; fixtures cron-jobs-*.json). Every field the sidecar does not
  * translate is kept as Hermes sent it and never written back.
  *
  * The types say what Hermes writes, not what a record holds: Hermes stores most fields as it was

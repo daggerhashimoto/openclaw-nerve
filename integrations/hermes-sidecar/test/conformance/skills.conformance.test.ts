@@ -1,12 +1,12 @@
 /**
- * Conformance: `skills.status` (HS-14) read through Nerve's real code.
+ * Conformance: `skills.status` read through Nerve's real code.
  *
  * Nerve's Skills tab reads `GET /api/skills` (server/routes/skills.ts). That route has two forms,
  * and this test holds for both:
  *
- * - Before #584 it runs the OpenClaw CLI on Nerve's own host (`openclaw skills list --json --agent
+ * - The local path runs the OpenClaw CLI on Nerve's own host (`openclaw skills list --json --agent
  *   <id>`), whose output is OpenClaw's skill status report, the shape `skills.status` answers.
- * - With #584 it asks the connected gateway's `skills.status` itself, through its RPC client, when
+ * - The gateway path asks the connected gateway's `skills.status` itself, through its RPC client, when
  *   the gateway lists the method and is not this host's OpenClaw (a loopback gateway on another
  *   port than OpenClaw's own, as here) or there is no CLI.
  *

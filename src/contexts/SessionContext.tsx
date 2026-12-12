@@ -299,7 +299,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshStartedRef = useRef(0);
   const refreshLandedRef = useRef(0);
   const refreshingRef = useRef(new Set<number>());
-  const turnRefreshDue = useRef(false);
+  const eventRefreshDue = useRef(false);
   // Resolve only after the new room has committed and its children have run
   // their effects. A zero-delay timer can fire before React mounts the chat.
   const initialRoomCommit = useRef<((committed: boolean) => void) | null>(null);
@@ -314,7 +314,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     initialRoomCommit.current = null;
     refreshLandedRef.current = ++refreshStartedRef.current;
     refreshingRef.current.clear();
-    turnRefreshDue.current = false;
+    eventRefreshDue.current = false;
     lastGoodSessionsAt.current = null;
   }, []);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
@@ -778,7 +778,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refreshSessions = useCallback(async (trigger?: 'poll'): Promise<void> => {
     if (!mountedRef.current || connectionState !== 'connected') return;
-    turnRefreshDue.current = false;
+    eventRefreshDue.current = false;
     const refreshId = ++refreshStartedRef.current;
     refreshingRef.current.add(refreshId);
     try {
@@ -905,8 +905,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (mountedRef.current && refreshId >= refreshLandedRef.current) {
         setSessionsLoading(false);
       }
-      if (turnRefreshDue.current && refreshingRef.current.size === 0) {
-        turnRefreshDue.current = false;
+      if (eventRefreshDue.current && refreshingRef.current.size === 0) {
+        eventRefreshDue.current = false;
         void refreshSessionsRef.current();
       }
     }
@@ -920,6 +920,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await refreshSessions(trigger);
   };
 
+  // A snapshot already in flight can predate a new child or a turn's final
+  // totals. Keep one follow-up for these events without queuing ordinary polls.
+  const refreshAfterEvent = useCallback(() => {
+    if (refreshingRef.current.size) eventRefreshDue.current = true;
+    else void refreshSessionsRef.current();
+  }, []);
+
   // Update session in list from WebSocket event data
   const updateSessionFromEvent = useCallback((sessionKey: string, updates: Partial<Session>) => {
     setSessions(prev => {
@@ -930,7 +937,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (missingSessionRefreshTimeoutRef.current === null) {
           missingSessionRefreshTimeoutRef.current = setTimeout(() => {
             missingSessionRefreshTimeoutRef.current = null;
-            void refreshSessionsRef.current();
+            refreshAfterEvent();
           }, 100);
         }
         return prev;
@@ -951,7 +958,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return { ...s, ...updates, lastActivity: Date.now() };
       });
     });
-  }, []);
+  }, [refreshAfterEvent]);
 
   // Extract session updates (state + token data) from a typed agent event payload
   const extractSessionUpdates = useCallback((state: string | undefined, payload: AgentEventPayload | ChatEventPayload): Partial<Session> => {
@@ -968,12 +975,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     delayedRefreshTimeoutRef.current = setTimeout(() => {
       delayedRefreshTimeoutRef.current = null;
-      // The snapshot in flight predates the end of the turn. Coalesce missed
-      // final reads, but keep ordinary polling from queuing work.
-      if (refreshingRef.current.size) turnRefreshDue.current = true;
-      else void refreshSessionsRef.current();
+      refreshAfterEvent();
     }, 1500);
-  }, []);
+  }, [refreshAfterEvent]);
 
   // A turn's lifecycle end and its chat final land together, and agents often finish close together:
   // one read for all of them a moment later, then the delayed one for token totals that come late.

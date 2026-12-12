@@ -1619,11 +1619,14 @@ describe('SessionContext', () => {
       sessions: [{ key: root }, child], count: 2, totalCount: 2, hasMore: false, nextOffset: null,
     };
 
-    function serve(page: object) {
+    function serve(page: object, firstRead?: Promise<void>) {
       const discovery = vi.fn();
       rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
         if (method !== 'sessions.list') return {};
-        if (!params?.spawnedBy) return page;
+        if (!params?.spawnedBy) {
+          await firstRead;
+          return page;
+        }
         discovery(params.spawnedBy);
         return { sessions: [child, late] };
       });
@@ -1645,6 +1648,24 @@ describe('SessionContext', () => {
       expect(discovery).toHaveBeenCalledExactlyOnceWith(root);
       await act(() => vi.advanceTimersByTimeAsync(30_000));
       expect(discovery).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(late.key)).toBeInTheDocument();
+    });
+
+    it('rechecks a missing child reported while the initial snapshot was in flight', async () => {
+      vi.useFakeTimers();
+      let finish!: () => void;
+      const discovery = serve(complete, new Promise<void>(resolve => { finish = resolve; }));
+      for (let i = 0; i < 2; i++) {
+        act(() => subscribedHandler?.({
+          type: 'event', event: 'chat', payload: { sessionKey: late.key, state: 'started' },
+        }));
+        await act(() => vi.advanceTimersByTimeAsync(150));
+      }
+      const lists = () => rpcMock.mock.calls.filter(([name]) => name === 'sessions.list');
+      expect(lists()).toHaveLength(1);
+      await act(async () => finish());
+      expect(discovery).toHaveBeenCalledExactlyOnceWith(root);
+      expect(lists()).toHaveLength(3);
       expect(screen.getByText(late.key)).toBeInTheDocument();
     });
 

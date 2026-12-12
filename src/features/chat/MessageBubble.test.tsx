@@ -61,7 +61,9 @@ describe('MessageBubble', () => {
     expect(bubble).toBeTruthy();
     expect(getByText('You')).toBeTruthy();
     expect(getByText('You').closest('[role="button"]')).toHaveClass('max-sm:min-h-[44px]');
-    expect(bubble?.querySelector('.pane[data-state="operator"]')).toBeTruthy();
+    const pane = bubble?.querySelector('.pane[data-state="operator"]');
+    expect(pane).toHaveClass('sm:top-[1.1rem]');
+    expect(pane).not.toHaveClass('top-[1.1rem]');
     expect(plate).toBeTruthy();
     expect(plate?.className).toContain('w-full');
     // The operator's whole turn sits on the plate: the name line is inside it

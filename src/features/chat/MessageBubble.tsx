@@ -338,9 +338,9 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
           onClick={() => onToggleCollapse(index)}
           onKeyDown={toggleOnKey}
         >
-          {/* The pane sits in the gutter so every message's text shares one left edge */}
+          {/* On phones the auto top lets the flex row center the gutter pane with the speaker. */}
           {paneState && (
-            <Pane state={paneState} size="sm" className="absolute left-0 top-[1.1rem]" hue={isAssistant ? agentHue : undefined} label={isAssistant ? ASSISTANT_PANE_LABEL[paneState] : undefined} />
+            <Pane state={paneState} size="sm" className="absolute left-0 sm:top-[1.1rem]" hue={isAssistant ? agentHue : undefined} label={isAssistant ? ASSISTANT_PANE_LABEL[paneState] : undefined} />
           )}
           <span className={`msg-speaker ${speakerClass} ${isAssistant && agentHue ? 'name-hued' : ''}`} style={isAssistant ? nameHueStyle(agentHue) : undefined}>{speaker}</span>
           <span className={timeClass}>{timeStr}</span>

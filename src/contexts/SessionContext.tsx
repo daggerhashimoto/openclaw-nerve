@@ -300,6 +300,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshLandedRef = useRef(0);
   const refreshingRef = useRef(new Set<number>());
   const eventRefreshDue = useRef(false);
+  // A failed read needs discovery at the next opportunity, but must never
+  // trigger the immediate follow-up reserved for an event during a refresh.
+  const retryDiscovery = useRef(false);
   // Resolve only after the new room has committed and its children have run
   // their effects. A zero-delay timer can fire before React mounts the chat.
   const initialRoomCommit = useRef<((committed: boolean) => void) | null>(null);
@@ -313,6 +316,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     initialRoomCommit.current?.(false);
     initialRoomCommit.current = null;
     refreshLandedRef.current = ++refreshStartedRef.current;
+    if (eventRefreshDue.current || refreshingRef.current.size) retryDiscovery.current = true;
     refreshingRef.current.clear();
     eventRefreshDue.current = false;
     lastGoodSessionsAt.current = null;
@@ -658,7 +662,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const fetchAuthoritativeSessions = useCallback(async (
     openListedRoom?: (rows: Session[]) => Promise<boolean> | undefined,
     trigger?: 'poll',
-  ): Promise<Session[] | null> => {
+  ): Promise<{ rows: Session[]; discoveryFailed: boolean } | null> => {
     if (connectionState !== 'connected') return null;
     try {
       const hidden = fetchHiddenCronSessions(24 * 60, FULL_SESSIONS_LIMIT);
@@ -671,7 +675,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // children independently, even when the gateway reports a complete page.
       if (trigger === 'poll' && coversKnownSessions(
         res, baseSessions, sessionsRef.current, currentSessionRef.current || readStoredOpenSession(),
-      )) return baseSessions;
+      )) return { rows: baseSessions, discoveryFailed: false };
 
       const spawnedByRoots = new Set<string>();
       for (const rootSession of getTopLevelAgentSessions(baseSessions)) {
@@ -687,18 +691,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         [...spawnedByRoots].map(async (rootSessionKey) => {
           try {
             const spawnedRes = await rpc('sessions.list', { spawnedBy: rootSessionKey, limit: SESSIONS_SPAWNED_LIMIT }) as SessionsListResponse;
-            return spawnedRes?.sessions ?? [];
+            return Array.isArray(spawnedRes?.sessions) ? spawnedRes.sessions : null;
           } catch (err) {
             console.debug('[SessionContext] Failed to fetch spawned sessions for root:', rootSessionKey, err);
-            return [];
+            return null;
           }
         }),
       );
 
-      return spawnedSessionLists.reduce(
-        (acc, spawnedSessions) => mergeSessionLists(acc, spawnedSessions),
-        baseSessions,
-      );
+      return {
+        rows: spawnedSessionLists.reduce<Session[]>(
+          (acc, children) => children ? mergeSessionLists(acc, children) : acc,
+          baseSessions,
+        ),
+        discoveryFailed: spawnedSessionLists.includes(null),
+      };
     } catch (err) {
       console.debug('[SessionContext] Failed to fetch authoritative session list:', err);
       return null;
@@ -707,7 +714,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Spawn and delete fall back to the list on screen when the gateway cannot be asked.
   const listAuthoritativeSessions = useCallback(
-    async () => (await fetchAuthoritativeSessions()) ?? sessionsRef.current,
+    async () => (await fetchAuthoritativeSessions())?.rows ?? sessionsRef.current,
     [fetchAuthoritativeSessions],
   );
 
@@ -817,6 +824,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return opening;
       }, trigger);
       if (!mountedRef.current || refreshId <= refreshLandedRef.current) return;
+      if (refreshId === refreshStartedRef.current) retryDiscovery.current = !answer || answer.discoveryFailed;
       if (!answer) {
         if (refreshId === refreshStartedRef.current) setSessionsFailure({ updatedAt: lastGoodSessionsAt.current });
         return;
@@ -827,7 +835,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSessionsReady(true);
       const deletedBefore = deletedBeforeRefreshRef.current;
       const removedAgentsBefore = removedAgentsBeforeRefreshRef.current;
-      const newSessions = answer.filter((session) => {
+      const newSessions = answer.rows.filter((session) => {
         const key = getSessionKey(session);
         const agentId = getSessionAgentId(key);
         return refreshId > (deletedBefore.get(key) ?? 0)
@@ -918,7 +926,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (refreshingRef.current.size > 0 || isPollDeferred?.()) return;
     // Only an accepted refresh clears the pending event. The first poll
     // after gateway backoff must still look for children independently.
-    await refreshSessions(eventRefreshDue.current ? undefined : trigger);
+    await refreshSessions(eventRefreshDue.current || retryDiscovery.current ? undefined : trigger);
   };
 
   // A snapshot already in flight can predate a new child or a turn's final

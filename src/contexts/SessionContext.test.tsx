@@ -1687,6 +1687,35 @@ describe('SessionContext', () => {
       expect(screen.getByText(late.key)).toBeInTheDocument();
     });
 
+    it.each(['full', 'children', 'invalid children'])('retries a failed %s read on the next poll without spinning', async failure => {
+      vi.useFakeTimers();
+      let reads = 0;
+      const discovery = vi.fn();
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (!params?.spawnedBy) {
+          if (++reads === 2 && failure === 'full') throw new Error('unavailable');
+          return complete;
+        }
+        discovery(params.spawnedBy);
+        if (reads === 2 && failure === 'children') throw new Error('unavailable');
+        if (reads === 2) return {};
+        return { sessions: [late] };
+      });
+      render(<SessionProvider><SessionLabels /></SessionProvider>);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      act(() => subscribedHandler?.({
+        type: 'event', event: 'chat', payload: { sessionKey: late.key, state: 'started' },
+      }));
+      await act(() => vi.advanceTimersByTimeAsync(29_999));
+      expect(reads).toBe(2);
+      expect(screen.queryByText(late.key)).toBeNull();
+      discovery.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(discovery).toHaveBeenCalledExactlyOnceWith(root);
+      expect(screen.getByText(late.key)).toBeInTheDocument();
+    });
+
     it.each([
       { hasMore: true },
       { nextOffset: 2 },

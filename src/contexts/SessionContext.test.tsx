@@ -1624,6 +1624,87 @@ describe('SessionContext', () => {
       );
     }
 
+    function holdInitialLists() {
+      const methods = new Set(['sessions.list']);
+      mockUseGateway.mockImplementation(() => ({ connectionState: connectionStateValue, rpc: rpcMock, subscribe: subscribeMock, methods }));
+      const pending = new Map<number, (keys: string[]) => void>();
+      rpcMock.mockImplementation(async (method: string, params: { limit?: number; spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (params.spawnedBy) return { sessions: [] };
+        return new Promise(resolve => {
+          pending.set(params.limit!, keys => resolve({ sessions: keys.map(key => ({ key })) }));
+        });
+      });
+      const seen: string[] = [];
+      function Ready() {
+        return <span>{useSessionContext().sessionsReady ? 'ready' : 'pending'}</span>;
+      }
+      const view = <SessionProvider><OpenedSessions seen={seen} /><Ready /></SessionProvider>;
+      const { rerender } = render(view);
+      expect([...pending.keys()]).toEqual([16, 1000]);
+      return {
+        seen,
+        answer: (limit: number, keys: string[]) => act(async () => { pending.get(limit)!(keys); }),
+        disconnect: () => {
+          connectionStateValue = 'disconnected';
+          rerender(<SessionProvider><OpenedSessions seen={seen} /><Ready /></SessionProvider>);
+        },
+      };
+    }
+
+    it('opens the confirmed main room early without declaring the session list ready', async () => {
+      const { answer, seen } = holdInitialLists();
+      await answer(16, ['agent:main:main', 'agent:designer:main']);
+      expect(seen).toEqual(['', 'agent:main:main']);
+      expect(screen.getByText('pending')).toBeInTheDocument();
+      act(() => screen.getByTestId('open-designer').click());
+      await answer(1000, ['agent:main:main', 'agent:designer:main', 'agent:older:main']);
+      expect(screen.getByText('ready')).toBeInTheDocument();
+      expect(seen).toEqual(['', 'agent:main:main', 'agent:designer:main']);
+    });
+
+    it('honours a remembered room in recent rows even when another root is listed first', async () => {
+      sessionStorage.setItem('nerve:openSession', 'agent:designer:main');
+      const { answer, seen } = holdInitialLists();
+      await answer(16, ['agent:main:main', 'agent:designer:main']);
+      expect(seen).toEqual(['', 'agent:designer:main']);
+      await answer(1000, ['agent:main:main', 'agent:designer:main']);
+      expect(screen.getByText('ready')).toBeInTheDocument();
+    });
+
+    it('does not guess an alternative default from a partial list', async () => {
+      const { answer, seen } = holdInitialLists();
+      await answer(16, ['agent:designer:main']);
+      expect(seen).toEqual(['']);
+      await answer(1000, ['agent:designer:main', 'agent:main:main']);
+      expect(seen).toEqual(['', 'agent:main:main']);
+    });
+
+    it('waits for a remembered chat missing from the recent rows', async () => {
+      sessionStorage.setItem('nerve:openSession', 'agent:older:main');
+      const { answer, seen } = holdInitialLists();
+      await answer(16, ['agent:main:main']);
+      expect(seen).toEqual(['']);
+      await answer(1000, ['agent:main:main', 'agent:older:main']);
+      expect(seen).toEqual(['', 'agent:older:main']);
+    });
+
+    it('finishes without a preview and ignores one that arrives after the full list', async () => {
+      const { answer, seen } = holdInitialLists();
+      await answer(1000, ['agent:designer:main']);
+      expect(screen.getByText('ready')).toBeInTheDocument();
+      await answer(16, ['agent:main:main']);
+      expect(seen).toEqual(['', 'agent:designer:main']);
+    });
+
+    it('drops both initial reads on a disconnect', async () => {
+      const { answer, disconnect, seen } = holdInitialLists();
+      disconnect();
+      await answer(16, ['agent:main:main']);
+      await answer(1000, ['agent:main:main']);
+      expect(seen).toEqual(['']);
+    });
+
     it('lets the initial room request history before any child discovery', async () => {
       const order: string[] = [];
       function ChatProbe() {

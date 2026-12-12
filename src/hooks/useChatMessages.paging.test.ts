@@ -44,13 +44,13 @@ async function pump(gateway: SimGateway) {
 function setup(gateway: SimGateway, room = ROOM) {
   const currentSessionRef = { current: room };
   const hook = renderHook(() => useChatMessages({ rpc: gateway.rpc, currentSessionRef }));
-  const open = async (next = room) => {
+  const open = async (next = room, startup = false) => {
     act(() => {
       currentSessionRef.current = next;
       hook.result.current.resetMessageState(next);
     });
     let load!: Promise<void>;
-    act(() => { load = hook.result.current.loadHistory(next); });
+    act(() => { load = hook.result.current.loadHistory(next, { startup }); });
     await pump(gateway);
     await load;
   };
@@ -73,6 +73,29 @@ const rowsOf = (entries: ChatMessage[]) => shape(keepUnsentMessages([], processC
 
 describe('reading older pages', () => {
   const entries = longTranscript(5);
+
+  it('starts with a small page before cursor support is known and reaches every older row once', async () => {
+    const gateway = pagedGateway(entries, 512_000);
+    const { open, scrollBack, all } = setup(gateway);
+    await open(ROOM, true);
+    expect(gateway.historyRequests[0]).toEqual({ sessionKey: ROOM, limit: 24 });
+    expect(gateway.historyRequests[1]).toMatchObject({ limit: OLDER_PAGE_LIMIT, maxBytes: FIRST_PAGE_MAX_BYTES * 2 });
+    await scrollBack();
+    expect(shape(all())).toEqual(rowsOf(entries));
+    expect(gateway.historyRequests.every(request => request.limit !== HISTORY_LIMIT)).toBe(true);
+  });
+
+  it('follows a short startup read with a full window on a gateway without cursors', async () => {
+    const rpc = vi.fn(async (_method: string, params?: Record<string, unknown>) => ({
+      messages: entries.slice(-Number(params?.limit)),
+      hasMore: true,
+    }));
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
+    act(() => { hook.result.current.resetMessageState(ROOM); });
+    await act(async () => { await hook.result.current.loadHistory(ROOM, { startup: true }); });
+    expect(rpc.mock.calls.map(([, params]) => params?.limit)).toEqual([24, HISTORY_LIMIT]);
+    expect(shape(hook.result.current.getAllMessages())).toEqual(rowsOf(entries.slice(-HISTORY_LIMIT)));
+  });
 
   it('opens with the first page alone, reads the next page ahead, and asks for no full read', async () => {
     const gateway = pagedGateway(entries, 20_000);

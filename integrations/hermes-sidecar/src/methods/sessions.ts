@@ -432,7 +432,11 @@ function row(ctx: SidecarContext, key: string, session: HermesSession | null, fa
     ...(session ? { sessionId: session.id } : {}),
     // Hermes' session.model describes past runs. A run without an override
     // follows the configured default, even if the conversation began elsewhere.
-    ...(chosen ? { model: chosen.model, modelProvider: chosen.provider } : { modelInherited: true }),
+    ...(chosen ? { model: chosen.model, modelProvider: chosen.provider } : {
+      modelInherited: true,
+      // Read-only reporting tools still describe the recorded session.
+      ...(session?.model ? { recordedModel: session.model } : {}),
+    }),
     // Hermes' efforts for every model: it does not say which ones a model has. No default level
     // is known (Hermes reads it from its config per model), so Nerve shows its plain "Default".
     thinkingLevels: EFFORT_LEVELS.map((id) => ({ id, label: id })),

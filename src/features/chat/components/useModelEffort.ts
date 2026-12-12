@@ -754,7 +754,7 @@ export function useModelEffort(): UseModelEffortReturn {
       // room's agent yet is tried again while it looks.
       try {
         const patchOnce = () => rpc('sessions.patch', { key: currentSession, model: patchModel });
-        await (nativePick
+        const applied = await (nativePick
           ? withNativeModelDiscovery(patchOnce, {
             provider: pickedEntry?.provider ?? providerOfModelRef(next),
             requestAgentCatalog: () => fetchGatewayModels(pickedAgentId),
@@ -762,6 +762,14 @@ export function useModelEffort(): UseModelEffortReturn {
           })
           : patchOnce());
         wsSucceeded = true;
+        // A confirmed reset is authoritative. The session-info tool may
+        // describe the model in the transcript instead of the next run.
+        if (selectingInheritedPrimary && (applied as { entry?: { modelInherited?: boolean } } | null)?.entry?.modelInherited === true) {
+          updateSession(pickedInRoom, { model: undefined, modelProvider: undefined, modelInherited: true });
+          if (stillInRoom()) modelLockUntilRef.current = 0;
+          void refreshSessions();
+          return;
+        }
       } catch (patchErr) {
         if (isGatewayBusy(patchErr)) throw patchErr;
         // The gateway's own answer about a native agent is the answer: the fallbacks below would
@@ -899,7 +907,7 @@ export function useModelEffort(): UseModelEffortReturn {
       // The gateway refused to move this chat to a native agent: a chat that starts on it can work.
       if (refusal && nativePick && !createAbsent) setNewChatOffer({ model: next, name: pickedName });
     }
-  }, [controlsDisabled, modelChangeUnavailable, createAbsent, selectedModel, rpc, currentSession, sessions, recordPickedModel, refreshSessions, modelOptionsList, primaryModel, primaryModelId, model]);
+  }, [controlsDisabled, modelChangeUnavailable, createAbsent, selectedModel, rpc, currentSession, sessions, recordPickedModel, updateSession, refreshSessions, modelOptionsList, primaryModel, primaryModelId, model]);
 
   const confirmNativePermissions = useCallback(async () => {
     const pending = pendingNativePermissions;

@@ -1254,6 +1254,22 @@ describe('useModelEffort', () => {
       expect(result.current.selectedEffort).toBe('medium');
     });
 
+    it('keeps an acknowledged Hermes reset even when the session report names an old model', async () => {
+      const runtimeCalls = stubRuntime({ [MAIN]: QWEN.id });
+      const rpc = vi.fn().mockResolvedValue({ ok: true, entry: { modelInherited: true } });
+      const rooms = useRooms([{ key: MAIN, model: QWEN.id }], rpc);
+      const { result } = renderHook(() => useModelEffort());
+      await runtimeAskedAgain(runtimeCalls, MAIN, 0);
+      await waitFor(() => expect(result.current.selectedModel).toBe(QWEN.id));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await act(async () => { await result.current.handleModelChange('primary'); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(rpc).toHaveBeenCalledWith('sessions.patch', { key: MAIN, model: null });
+      expect(rooms.sessions[0]).toMatchObject({ modelInherited: true });
+      expect(result.current.selectedModel).toBe('primary');
+      expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).startsWith('/api/gateway/session-info'))).toBe(false);
+    });
+
     it('still lets the confirmation poll set the model of the room the pick was made in', async () => {
       const runtimeCalls = stubRuntime({ [MAIN]: GLM.id });
       const rpc = vi.fn().mockResolvedValue({ ok: true });

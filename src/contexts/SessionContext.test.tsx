@@ -2446,15 +2446,34 @@ describe('SessionContext', () => {
     expect(rpcAfterReconnect).not.toHaveBeenCalledWith('sessions.list', expect.anything());
   });
 
-  it('reads the session list once for a turn end, whose lifecycle end and chat final land together, and once more later', async () => {
-    render(
-      <SessionProvider>
-        <SessionStatusProbe />
-      </SessionProvider>,
-    );
-    await waitFor(() => {
-      expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 });
+  it('catches up once if a slow initial list outlasts both turn-end timers', async () => {
+    let release!: () => void;
+    const initial = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+      if (method !== 'sessions.list' || params?.spawnedBy) return {};
+      if (++reads === 1) await initial;
+      return { sessions: [{ key: 'agent:designer:main', label: reads === 1 ? 'Old' : 'Current' }] };
     });
+    render(<SessionProvider><SessionLabels /></SessionProvider>);
+    await waitFor(() => expect(reads).toBe(1));
+    vi.useFakeTimers();
+    await act(async () => {
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: 'agent:designer:main', runId: 'run-1', state: 'final' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(reads).toBe(1);
+    await act(async () => { release(); });
+    expect(reads).toBe(2);
+    expect(screen.getByText('Current')).toBeInTheDocument();
+  });
+
+  it('reads the session list once for a turn end, whose lifecycle end and chat final land together, and once more later', async () => {
+    function Ready() {
+      return useSessionContext().sessionsReady ? <span>Ready</span> : null;
+    }
+    render(<SessionProvider><Ready /></SessionProvider>);
+    await screen.findByText('Ready');
     vi.useFakeTimers();
     const listReads = () => rpcMock.mock.calls.filter(([method, params]) => method === 'sessions.list' && params?.limit === 1000).length;
     const before = listReads();

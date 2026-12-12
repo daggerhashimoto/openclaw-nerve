@@ -279,6 +279,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshStartedRef = useRef(0);
   const refreshLandedRef = useRef(0);
   const refreshingRef = useRef(new Set<number>());
+  const turnRefreshDue = useRef(false);
   // Resolve only after the new room has committed and its children have run
   // their effects. A zero-delay timer can fire before React mounts the chat.
   const initialRoomCommit = useRef<((committed: boolean) => void) | null>(null);
@@ -292,6 +293,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     initialRoomCommit.current = null;
     refreshLandedRef.current = ++refreshStartedRef.current;
     refreshingRef.current.clear();
+    turnRefreshDue.current = false;
     lastGoodSessionsAt.current = null;
   }, []);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
@@ -746,8 +748,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStreamedTokens(prev => ({ ...prev, [sessionKey]: (prev[sessionKey] ?? 0) + tokens }));
   }, []);
 
-  const refreshSessions = useCallback(async () => {
+  const refreshSessions = useCallback(async (): Promise<void> => {
     if (!mountedRef.current || connectionState !== 'connected') return;
+    turnRefreshDue.current = false;
     const refreshId = ++refreshStartedRef.current;
     refreshingRef.current.add(refreshId);
     try {
@@ -855,6 +858,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (mountedRef.current && refreshId >= refreshLandedRef.current) {
         setSessionsLoading(false);
       }
+      if (turnRefreshDue.current && refreshingRef.current.size === 0) {
+        turnRefreshDue.current = false;
+        void refreshSessionsRef.current();
+      }
     }
   }, [connectionState, fetchAuthoritativeSessions, reportSessions, setCurrentSession]);
 
@@ -914,7 +921,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     delayedRefreshTimeoutRef.current = setTimeout(() => {
       delayedRefreshTimeoutRef.current = null;
-      void refreshSessionsRef.current();
+      // The snapshot in flight predates the end of the turn. Coalesce missed
+      // final reads, but keep ordinary polling from queuing work.
+      if (refreshingRef.current.size) turnRefreshDue.current = true;
+      else void refreshSessionsRef.current();
     }, 1500);
   }, []);
 

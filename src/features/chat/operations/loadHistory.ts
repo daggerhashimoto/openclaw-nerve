@@ -654,7 +654,10 @@ function appendToolBlock(
   if (isToolCallBlock(block)) {
     const row = toolCallRow(options.questions.call(block, options.source, timestamp.getTime()), timestamp);
     const id = toolBlockId(block);
-    if (id) calls.set(id, row);
+    if (id) {
+      calls.set(id, row);
+      if (questionTool(block.name)) options.questions.attachCallRow(id, row);
+    }
     rows.push(row);
     return;
   }
@@ -1407,7 +1410,12 @@ function withCutShort(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
 function withSourceIds(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   const sourceId = source.__openclaw?.id;
   if (!sourceId) return parts;
-  return parts.map((part, k) => (part.msgId && !part.questionSummary ? part : { ...part, msgId: `${TRANSCRIPT_ID_PREFIX}${sourceId}-${k}` }));
+  // These rows are fresh. Preserve their identity so a later question result
+  // can flag its call as failed without attaching the private result text.
+  parts.forEach((part, k) => {
+    if (!part.msgId || part.questionSummary) part.msgId = `${TRANSCRIPT_ID_PREFIX}${sourceId}-${k}`;
+  });
+  return parts;
 }
 
 /**

@@ -2,7 +2,10 @@
  * Transcript rows for ended questions, from live events and recorded tool results.
  */
 import type { ChatMsg } from '@/features/chat/types';
-import { answerLabel, outcomeWords, type QuestionPrompt } from './questionModel';
+import {
+  answerLabel, outcomeWords, questionRedactions,
+  type QuestionPrompt, type QuestionRedaction, type QuestionWindow,
+} from './questionModel';
 
 /** One question's answer in words, or null when the prompt was not answered. */
 export function summaryAnswerText(prompt: QuestionPrompt, questionIndex: number): string | null {
@@ -50,37 +53,66 @@ export function questionSummaryMessage(prompt: QuestionPrompt): ChatMsg {
   };
 }
 
-/**
- * Tool results don't record question.requested's id. Match one live prompt to
- * one record, never just by the wording (an agent can repeat a question).
- * Without run metadata, require the live request to overlap the recorded call.
- */
-function sameRequest(history: QuestionPrompt, live: QuestionPrompt): boolean {
+/** Even a single run can ask the same question more than once. */
+function overlaps(history: QuestionWindow, live: QuestionWindow): boolean {
   if (history.sessionKey && live.sessionKey && history.sessionKey !== live.sessionKey) return false;
-  if (history.id === live.id) return true;
   if (history.runId && live.runId && history.runId !== live.runId) return false;
-  if (live.createdAtMs > (history.resolvedAtMs ?? history.expiresAtMs)) return false;
-  if ((!history.runId || !live.runId) && history.createdAtMs > (live.resolvedAtMs ?? live.expiresAtMs)) return false;
+  return live.createdAtMs <= (history.resolvedAtMs ?? history.expiresAtMs)
+    && history.createdAtMs <= (live.resolvedAtMs ?? live.expiresAtMs);
+}
+
+/** Tool results don't record question.requested's id. Match one live prompt to one record. */
+function sameRequest(history: QuestionPrompt, live: QuestionPrompt): boolean {
+  if (!overlaps(history, live)) return false;
+  if (history.id === live.id) return true;
   return history.questions.length === live.questions.length && history.questions.every((question, i) =>
     question.questionId === live.questions[i].questionId && question.question === live.questions[i].question);
 }
 
+/** Mask matching fields even if the live summary has been evicted. Never insert rows here. */
+function redactHistory(messages: ChatMsg[], redactions: QuestionRedaction[]): ChatMsg[] {
+  if (!redactions.length) return messages;
+  return messages.map((row) => {
+    const history = row.questionSummary;
+    if (!history) return row;
+    const masks = redactions.filter((r) => overlaps(history, r));
+    if (!masks.length) return row;
+    const questions = history.questions.map((q) =>
+      !q.isSecret && masks.some((r) => r.secretIds.includes(q.questionId)) ? { ...q, isSecret: true } : q);
+    if (questions.every((q, i) => q === history.questions[i])) return row;
+    return { ...questionSummaryMessage({ ...history, questions }), msgId: row.msgId };
+  });
+}
+
+/** Search also sees rows above the visible window. Redact both without changing paging offsets. */
+export function questionTranscript(
+  messages: ChatMsg[],
+  rowsAbove: ChatMsg[],
+  resolved: QuestionPrompt[],
+  evicted: QuestionRedaction[] = [],
+) {
+  const redactions = [...evicted, ...resolved.flatMap(questionRedactions)];
+  return {
+    chatMessages: withQuestionSummaries(messages, resolved, redactions),
+    searchRowsAbove: redactHistory(rowsAbove, redactions),
+  };
+}
+
 /** Recorded summaries stay at their result, even when the live event reached us after the next reply. */
-export function withQuestionSummaries(messages: ChatMsg[], resolved: QuestionPrompt[]): ChatMsg[] {
-  if (resolved.length === 0) return messages;
-  const result = [...messages];
-  const recorded = messages.filter((m) => m.questionSummary);
+export function withQuestionSummaries(
+  messages: ChatMsg[],
+  resolved: QuestionPrompt[],
+  redactions = resolved.flatMap(questionRedactions),
+): ChatMsg[] {
+  const safe = redactHistory(messages, redactions);
+  if (resolved.length === 0) return safe;
+  const result = [...safe];
+  const recorded = safe.filter((m) => m.questionSummary);
   for (const prompt of resolved) {
     if (prompt.status === 'pending') continue;
     const match = recorded.findIndex((m) => sameRequest(m.questionSummary!, prompt));
     if (match >= 0) {
-      const [row] = recorded.splice(match, 1);
-      const history = row.questionSummary!;
-      // Never let a less specific history record unhide a live secret.
-      if (prompt.questions.some((q, i) => q.isSecret && !history.questions[i]?.isSecret)) {
-        const questions = history.questions.map((q, i) => prompt.questions[i]?.isSecret ? { ...q, isSecret: true } : q);
-        result[result.indexOf(row)] = { ...questionSummaryMessage({ ...history, questions }), msgId: row.msgId };
-      }
+      recorded.splice(match, 1);
       continue;
     }
     const row = questionSummaryMessage(prompt);

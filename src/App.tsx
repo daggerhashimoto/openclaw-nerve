@@ -78,7 +78,7 @@ import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls
 
 import type { CallRequest } from '@/features/calls/types';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
-import { withQuestionSummaries } from '@/features/questions/questionSummaryRows';
+import { questionTranscript } from '@/features/questions/questionSummaryRows';
 import { pendingForSession, resolvedForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
 import type { ComposerQuestion } from '@/features/chat/types';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
@@ -202,13 +202,13 @@ export default function App({ onLogout }: AppProps) {
     () => (questionState ? pendingForSession(questionState, currentSession) : []),
     [questionState, currentSession],
   );
-  const resolvedQuestions = useMemo(
-    () => (questionState ? resolvedForSession(questionState, currentSession) : []),
-    [questionState, currentSession],
-  );
-  const chatMessages = useMemo(
-    () => withQuestionSummaries(messages, resolvedQuestions),
-    [messages, resolvedQuestions],
+  const { chatMessages, searchRowsAbove } = useMemo(
+    () => questionTranscript(
+      messages, rowsAbove,
+      questionState ? resolvedForSession(questionState, currentSession) : [],
+      questionState?.historyRedactions?.filter((r) => r.sessionKey === currentSession),
+    ),
+    [messages, rowsAbove, questionState, currentSession],
   );
   // The dock and composer address the same request, even when more than one is waiting.
   const [selectedQuestion, setSelectedQuestion] = useState<{ room: string; id: string } | null>(null);
@@ -1399,7 +1399,7 @@ export default function App({ onLogout }: AppProps) {
             loadMore={loadMore}
             olderHistory={olderHistory}
             onRetryOlder={retryOlderHistory}
-            rowsAbove={rowsAbove}
+            rowsAbove={searchRowsAbove}
             onReadOlder={readOlderHistory}
             onShowRowsFrom={showRowsFrom}
             onShowFullMessage={showFullMessage}

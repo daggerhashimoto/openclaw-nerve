@@ -18,6 +18,8 @@ import type { FakeHermes } from '../fake-hermes/index.js';
 import { capturedSessions, seedCapturedSession, setUsage } from '../fake-hermes/usage.js';
 import { startHarness, type Harness } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
+import type { SidecarContext } from '../../src/methods/context.js';
+import { readListing } from '../../src/methods/usage.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -296,6 +298,24 @@ describe('sessions.usage', () => {
     await expect(c.request('sessions.usage', nerveRequest(30))).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.not.stringMatching(/unknown method|not implemented/) });
     const report = await c.request('sessions.usage', nerveRequest(30)) as Report;
     expect(report.aggregates.sessionCount).toBe(6);
+  });
+});
+
+describe('the session list read', () => {
+  it('reads on past a full window that Hermes says has no more: its has_more counts unpinned rows only', async () => {
+    const template = capturedSessions('hs-06-sessions-list.json')[0];
+    const now = nowSec();
+    // 201 sessions active today; one of the newest 200 is pinned, so Hermes' window holds 199 unpinned rows
+    const rows = Array.from({ length: 201 }, (_, i) => ({ ...template, id: `w${i}`, pinned: i === 5, started_at: now - 600, last_active: now - i }));
+    const offsets: number[] = [];
+    const list = async ({ limit, offset }: { limit: number; offset: number }) => {
+      offsets.push(offset);
+      return { sessions: rows.slice(offset, offset + limit), hasMore: false };
+    };
+    const listing = await readListing({ hermes: { sessions: { list } } } as unknown as SidecarContext, (now - DAY) * 1000, 10_000);
+    expect(offsets).toEqual([0, 200]);
+    expect(listing.records).toHaveLength(201);
+    expect(listing.truncated).toBe(false);
   });
 });
 

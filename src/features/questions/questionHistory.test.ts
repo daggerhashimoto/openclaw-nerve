@@ -120,17 +120,29 @@ describe('question summaries from chat.history', () => {
     expect(JSON.stringify(withQuestionSummaries([], [prompt]))).not.toContain('private-');
   });
 
-  it('honours a privacy flag even when only the live event or only the result supplies it', () => {
+  const withDefaults: ChatMessage = { ...call, content: [{
+    type: 'toolCall', id: 'call', name: 'ask_user',
+    arguments: { questions: [{ ...question, defaultAnswers: ['private-default'] }] },
+  }] };
+
+  it('keeps the question searchable without exposing defaults before any result arrives', () => {
+    const rows = reload([withDefaults]);
+    expect(rows[0].rawText).toContain('Which colour?');
+    expect(JSON.stringify(rows)).not.toContain('private-default');
+    expect(summaries(rows)).toEqual([]);
+  });
+
+  it.each(['live event', 'result'])('hides defaults and answers when only the %s supplies the privacy flag', (source) => {
     const answers = { colour: ['private-answer'] };
-    const rows = reload([call, { ...result, content: answered(answers) }]);
+    const content = source === 'result'
+      ? JSON.stringify({ status: 'answered', sensitive: true, answers: { answers } })
+      : answered(answers);
+    const rows = reload([withDefaults, { ...result, content }]);
     const privateLive = { ...live, answers, questions: live.questions.map((q) => ({ ...q, isSecret: true })) };
-    const merged = withQuestionSummaries(rows, [privateLive]);
+    const merged = withQuestionSummaries(rows, source === 'live event' ? [privateLive] : []);
+    expect(summaries(merged)).toHaveLength(1);
     expect(summaries(merged)[0].rawText).toContain('Hidden');
-    expect(JSON.stringify(merged)).not.toContain('private-answer');
-    const privateResult = JSON.stringify({ status: 'answered', sensitive: true, answers: { answers } });
-    const hidden = reload([call, { ...result, content: privateResult }]);
-    expect(summaries(hidden)[0].rawText).toContain('Hidden');
-    expect(JSON.stringify(hidden)).not.toContain('private-answer');
+    expect(JSON.stringify(merged)).not.toContain('private-');
   });
 
   it('restores only the Hermes questions actually asked, including a multi-select, a skip and the first timeout', () => {

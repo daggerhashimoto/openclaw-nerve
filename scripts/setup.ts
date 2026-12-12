@@ -63,6 +63,7 @@ import { detectAgentDisplayNameDefault } from './lib/agent-name-default.js';
 import { printDeploymentGuides, shouldPrintDeploymentGuides } from './lib/deployment-guides.js';
 import { printNextSteps } from './lib/next-steps.js';
 import { installBundledSkills } from './lib/openclaw-skills.js';
+import { MISSING_ACCESS_MODE_LINES, NO_TTY_LINES, resolveSetupMode } from './lib/setup-mode.js';
 
 const PROJECT_ROOT = resolve(process.cwd());
 const ENV_PATH = resolve(PROJECT_ROOT, '.env');
@@ -72,9 +73,17 @@ const SKILLS_SRC = resolve(PROJECT_ROOT, 'skills');
 const TOTAL_SECTIONS = 6;
 
 const args = process.argv.slice(2);
-const isHelp = args.includes('--help') || args.includes('-h');
-const isCheck = args.includes('--check');
-const isDefaults = args.includes('--defaults');
+const setupMode = resolveSetupMode(args, Boolean(process.stdin.isTTY));
+const isHelp = setupMode === 'help';
+const isCheck = setupMode === 'check';
+// --access-mode implies --defaults: it is the non-interactive access choice.
+const isDefaults = setupMode === 'defaults';
+
+if (setupMode === 'missing-access-mode') {
+  fail(MISSING_ACCESS_MODE_LINES[0]);
+  for (const line of MISSING_ACCESS_MODE_LINES.slice(1)) console.log(`  ${line}`);
+  process.exit(1);
+}
 
 type AccessMode = 'local' | 'network' | 'custom' | 'tailscale-ip' | 'tailscale-serve';
 
@@ -167,7 +176,7 @@ async function main(): Promise<void> {
   Options:
     --check                   Validate existing .env config and test gateway connection
     --defaults                Non-interactive setup using auto-detected values
-    --access-mode <mode>      Explicit non-interactive access mode
+    --access-mode <mode>      Explicit non-interactive access mode (implies --defaults)
     --help, -h                Show this help message
 
   Access modes:
@@ -192,6 +201,13 @@ async function main(): Promise<void> {
     npm run setup -- --defaults --access-mode tailscale-serve
 `);
     return;
+  }
+
+  if (setupMode === 'no-tty') {
+    fail(NO_TTY_LINES[0]);
+    for (const line of NO_TTY_LINES.slice(1)) console.log(`  ${line}`);
+    console.log('');
+    process.exit(1);
   }
 
   printBanner(); // no-ops when NERVE_INSTALLER is set

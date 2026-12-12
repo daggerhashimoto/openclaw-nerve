@@ -92,9 +92,10 @@ export async function notAHermesHome(root: string): Promise<string | null> {
 /**
  * Read a regular file inside `within` (real path) whose name is fixed by the caller: at most
  * `maxBytes`, or null when it is missing, not a regular file, leads out of `within`, or is larger
- * than `maxBytes` and `whole` is asked.
+ * than `maxBytes` and `whole` is asked. With `sameName`, a link must also lead to a file of the
+ * name asked for, so a skill's `SKILL.md` cannot stand in for another file of the home (a `.env`).
  */
-async function readContained(file: string, within: string, maxBytes: number, whole: boolean): Promise<string | null> {
+async function readContained(file: string, within: string, maxBytes: number, whole: boolean, sameName = false): Promise<string | null> {
   let real: string;
   try {
     real = await fs.realpath(file);
@@ -102,6 +103,7 @@ async function readContained(file: string, within: string, maxBytes: number, who
     return null;
   }
   if (!isInside(within, real)) return null;
+  if (sameName && path.basename(real) !== path.basename(file)) return null;
   let handle: fs.FileHandle | undefined;
   try {
     handle = await fs.open(real, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
@@ -170,7 +172,7 @@ export async function readSkillsHome(home: string, limits: HomeLimits = DEFAULT_
         result.truncated = true;
         break;
       }
-      const text = await readContained(path.join(dir, 'SKILL.md'), root, limits.maxSkillBytes, false);
+      const text = await readContained(path.join(dir, 'SKILL.md'), root, limits.maxSkillBytes, false, true);
       if (text !== null) {
         const { frontMatter, body } = parseSkillFile(text.slice(0, SKILL_TEXT_CHARS));
         const { name, description } = skillIdentity(frontMatter, body, path.posix.basename(rel));

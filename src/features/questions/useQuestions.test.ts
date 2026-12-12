@@ -210,6 +210,48 @@ describe('useQuestions', () => {
     }
   });
 
+  it('recovers a missed renewal on reconnect after a local timeout, with fresh drafts and a new timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const list = [lifestyleRecord({ expiresAtMs: 20_000 })];
+      const { hook, clock, initialProps } = setup({ list });
+      await act(async () => { await Promise.resolve(); });
+      act(() => { hook.result.current.setFreeText('q-1', 'use_moment', 'Old answer'); });
+      hook.rerender({ ...initialProps, connectionState: 'reconnecting' });
+      clock.t = 23_000;
+      act(() => { vi.advanceTimersByTime(13_000); });
+      expect(resolvedForSession(hook.result.current.state, SESSION)[0].status).toBe('expired');
+
+      list[0] = lifestyleRecord({ expiresAtMs: 40_000 });
+      await act(async () => { hook.rerender(initialProps); });
+      const state = hook.result.current.state;
+      expect(pendingForSession(state, SESSION)[0]?.expiresAtMs).toBe(40_000);
+      expect(resolvedForSession(state, SESSION)).toEqual([]);
+      expect(state.drafts['q-1'].use_moment.freeText).toBe('');
+      expect(state.steps['q-1']).toBe(0);
+
+      clock.t = 43_000;
+      act(() => { vi.advanceTimersByTime(20_000); });
+      expect(resolvedForSession(hook.result.current.state, SESSION)[0].status).toBe('expired');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not restore a question resolved before the initial list returns', async () => {
+    const { hook, emit } = setup({ list: [lifestyleRecord()] });
+    emit('question.resolved', { id: 'q-1', status: 'expired' });
+    await act(async () => { await Promise.resolve(); });
+    expect(pendingForSession(hook.result.current.state, SESSION)).toEqual([]);
+  });
+
+  it('keeps a renewal event when an older list returns with the same id', async () => {
+    const { hook, emit } = setup({ list: [lifestyleRecord({ expiresAtMs: 20_000 })] });
+    emit('question.requested', lifestyleRecord({ expiresAtMs: 40_000 }));
+    await act(async () => { await Promise.resolve(); });
+    expect(hook.result.current.state.prompts['q-1'].expiresAtMs).toBe(40_000);
+  });
+
   it('routes hyphenated questionId keys and clears stale submit error on composer route', async () => {
     const record = lifestyleRecord({
       id: 'q-hyphen',

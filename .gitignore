@@ -33,6 +33,7 @@ agent-log.json
 # Environment
 .env
 .env.tmp
+.env.tmp.*
 .env.backup
 .env.backup.*
 tsconfig.server.tsbuildinfo

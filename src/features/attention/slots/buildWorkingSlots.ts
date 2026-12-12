@@ -10,6 +10,7 @@
  */
 
 import { getContextLimit } from '@/lib/constants';
+import { contextPercent } from '@/lib/formatting';
 import {
   getSessionAgentId,
   getTopLevelAgentSessions,
@@ -122,15 +123,6 @@ function slotGist(sessionKey: string | undefined, summaries: Record<string, Thre
   return firstSentence(text) || undefined;
 }
 
-function contextPercentOf(root: Session, streamedTokens?: Record<string, number>): number | null {
-  const key = getSessionKey(root);
-  const used = (root.totalTokens ?? 0) + (key ? streamedTokens?.[key] ?? 0 : 0);
-  if (used <= 0) return null;
-  const limit = root.contextTokens || getContextLimit(root.model ?? '');
-  if (!limit || limit <= 0) return null;
-  return Math.min(100, Math.max(1, Math.round((used / limit) * 100)));
-}
-
 function compareSlots(a: WorkingSlot, b: WorkingSlot): number {
   return a.rank - b.rank || (b.since ?? 0) - (a.since ?? 0) || a.key.localeCompare(b.key);
 }
@@ -233,7 +225,11 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
         agentId,
         name,
         roomOpen,
-        contextPct: contextPercentOf(root, streamedTokens),
+        contextPct: contextPercent(
+          root.totalTokens,
+          root.contextTokens || getContextLimit(root.model ?? ''),
+          streamedTokens?.[rootKey],
+        ),
         slots,
       });
     } else if (!awaitingAgents.has(agentId)) {

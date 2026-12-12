@@ -47,7 +47,7 @@ import {
   chooseSetupGatewayUrl,
   hasLocalOpenClaw,
 } from './lib/gateway-detect.js';
-import { gatewayHostLabel, locateGateway, readGatewayLocationOverride, readLocalMachine } from './lib/gateway-locality.js';
+import { type GatewayLocation, gatewayHostLabel, locateGateway, readGatewayLocationOverride, readLocalMachine } from './lib/gateway-locality.js';
 import { detectedTokenNotice, detectedTokenPrompt, manualTokenHint, runGatewayConfigStep } from './lib/gateway-config-step.js';
 import {
   applyAccessPlanToConfig,
@@ -65,6 +65,7 @@ import { detectAgentDisplayNameDefault } from './lib/agent-name-default.js';
 import { printDeploymentGuides, shouldPrintDeploymentGuides } from './lib/deployment-guides.js';
 import { printNextSteps } from './lib/next-steps.js';
 import { installBundledSkills } from './lib/openclaw-skills.js';
+import { collectHermesConnection } from './lib/hermes-connection.js';
 import { MISSING_ACCESS_MODE_LINES, NO_TTY_LINES, resolveSetupMode } from './lib/setup-mode.js';
 
 const PROJECT_ROOT = resolve(process.cwd());
@@ -189,7 +190,7 @@ async function main(): Promise<void> {
     tailscale-serve   Loopback + Tailscale Serve hostname
 
   The setup wizard guides you through 6 steps:
-    1. Gateway Connection — connect to your OpenClaw gateway
+    1. Gateway Connection — OpenClaw gateway or Hermes sidecar
     2. Agent Identity     — set your agent's display name
     3. Access Mode        — local, Tailscale IP, Tailscale Serve, LAN, or custom
     4. Authentication     — password protection (network mode)
@@ -271,7 +272,7 @@ async function main(): Promise<void> {
   }
 
   // Run interactive setup
-  const { config, isRemoteGateway } = await collectInteractive(existing, prereqs);
+  const { config, openClaw } = await collectInteractive(existing, prereqs);
 
   // Write .env
   if (hasExisting) {
@@ -284,29 +285,24 @@ async function main(): Promise<void> {
   console.log('');
   success('Configuration written to .env');
 
-  // Install bundled agent skills
-  installSkills(isRemoteGateway);
+  if (openClaw) {
+    installSkills(openClaw.locality === 'remote');
+  } else {
+    info('Set NERVE_WORKSPACE_REMOTE=true in .env to use the sidecar instead of a local OpenClaw workspace.');
+  }
 
   printSummary(config);
 
   // When invoked from install.sh, build is already done — skip misleading "next steps"
   if (!process.env.NERVE_INSTALLER) {
     printNextSteps(config.PORT || DEFAULTS.PORT);
-    printDeploymentGuides();
+    if (openClaw) printDeploymentGuides();
   }
 }
 
 // ── Interactive setup ────────────────────────────────────────────────
 
-async function collectInteractive(
-  existing: EnvConfig,
-  prereqs: PrereqResult,
-): Promise<{ config: EnvConfig; isRemoteGateway: boolean }> {
-  const config: EnvConfig = { ...existing };
-
-  // ── 1/5: Gateway Connection ──────────────────────────────────────
-
-  section(1, TOTAL_SECTIONS, 'Gateway Connection');
+async function collectOpenClawConnection(config: EnvConfig, existing: EnvConfig, prereqs: PrereqResult): Promise<GatewayLocation> {
   dim('Nerve connects to your OpenClaw gateway.');
   dim('Make sure the gateway is running before continuing.');
   console.log('');
@@ -351,7 +347,6 @@ async function collectInteractive(
     override: readGatewayLocationOverride(),
     hasLocalOpenClaw: hasLocalOpenClaw(),
   });
-  const isRemoteGateway = gatewayLocation.locality === 'remote';
 
   // If we have an auto-detected token, offer to use it
   if (defaultToken && (tokenChoice.source === 'installer' || !existing.GATEWAY_TOKEN)) {
@@ -406,6 +401,30 @@ async function collectInteractive(
     });
   }
 
+  return gatewayLocation;
+}
+
+async function collectInteractive(
+  existing: EnvConfig,
+  prereqs: PrereqResult,
+): Promise<{ config: EnvConfig; openClaw: GatewayLocation | null }> {
+  const config: EnvConfig = { ...existing };
+
+  // ── 1/5: Gateway Connection ──────────────────────────────────────
+
+  section(1, TOTAL_SECTIONS, 'Gateway Connection');
+  // install.sh configures OpenClaw itself. Only standalone setup offers the sidecar.
+  const hermes = !process.env.NERVE_INSTALLER && await select({
+    theme: promptTheme,
+    message: 'Connect Nerve to',
+    choices: [
+      { name: 'OpenClaw gateway', value: false },
+      { name: 'Hermes Agent via the sidecar (preview)', value: true },
+    ],
+  });
+  const openClaw = hermes ? null : await collectOpenClawConnection(config, existing, prereqs);
+  if (hermes) Object.assign(config, await collectHermesConnection());
+
   // Test connection
   const rail = `  \x1b[2m│\x1b[0m`;
   const testPrefix = process.env.NERVE_INSTALLER ? `${rail}  ` : '  ';
@@ -414,9 +433,13 @@ async function collectInteractive(
   if (gwTest.ok) {
     console.log(`\x1b[32m✓\x1b[0m ${gwTest.message}`);
   } else {
+    if (!openClaw) {
+      fail('Check the sidecar URL and HERMES_SIDECAR_TOKEN. See docs/HERMES.md.');
+      process.exit(1);
+    }
     console.log(`\x1b[31m✗\x1b[0m ${gwTest.message}`);
-    dim(isRemoteGateway
-      ? `  Start it on ${gatewayHostLabel(gatewayLocation)} with: openclaw gateway start`
+    dim(openClaw.locality === 'remote'
+      ? `  Start it on ${gatewayHostLabel(openClaw)} with: openclaw gateway start`
       : '  Start it with: openclaw gateway start');
     console.log('\n  Setup could not verify your gateway token. Fix the gateway or token, then re-run setup.\n');
     process.exit(1);
@@ -429,7 +452,7 @@ async function collectInteractive(
   config.AGENT_NAME = await input({
     theme: promptTheme,
     message: 'Agent display name',
-    default: detectAgentDisplayNameDefault(existing.AGENT_NAME, DEFAULTS.AGENT_NAME),
+    default: hermes ? 'Hermes' : detectAgentDisplayNameDefault(existing.AGENT_NAME, DEFAULTS.AGENT_NAME),
   });
 
   // ── 3/5: Access Mode ──────────────────────────────────────────────
@@ -794,8 +817,8 @@ async function collectInteractive(
 
   // ── Gateway config updates ─────────────────────────────────────────
 
-  await runGatewayConfigStep({
-    location: gatewayLocation,
+  if (openClaw) await runGatewayConfigStep({
+    location: openClaw,
     allowedOrigins: accessPlan.gatewayAllowedOrigins,
     gatewayToken: config.GATEWAY_TOKEN,
     port,
@@ -969,7 +992,7 @@ async function collectInteractive(
     if (existing.SESSIONS_DIR) config.SESSIONS_DIR = existing.SESSIONS_DIR;
   }
 
-  return { config, isRemoteGateway };
+  return { config, openClaw };
 }
 
 // ── Summary and next steps ───────────────────────────────────────────

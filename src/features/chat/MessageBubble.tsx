@@ -62,7 +62,7 @@ const headerRowClass = 'flex min-h-[var(--row-unit)] min-w-0 items-center gap-2'
 
 /** Expand/collapse toggle surface inside a header line. */
 const headerToggleClass =
-  'flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-sm';
+  'flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-sm max-sm:min-h-[44px]';
 
 const timeClass = 'shrink-0 font-mono text-[0.8rem] tabular text-muted-foreground';
 
@@ -338,9 +338,9 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
           onClick={() => onToggleCollapse(index)}
           onKeyDown={toggleOnKey}
         >
-          {/* The pane sits in the gutter so every message's text shares one left edge */}
+          {/* On phones the auto top lets the flex row center the gutter pane with the speaker. */}
           {paneState && (
-            <Pane state={paneState} size="sm" className="absolute left-0 top-[1.1rem]" hue={isAssistant ? agentHue : undefined} label={isAssistant ? ASSISTANT_PANE_LABEL[paneState] : undefined} />
+            <Pane state={paneState} size="sm" className="absolute left-0 sm:top-[1.1rem]" hue={isAssistant ? agentHue : undefined} label={isAssistant ? ASSISTANT_PANE_LABEL[paneState] : undefined} />
           )}
           <span className={`msg-speaker ${speakerClass} ${isAssistant && agentHue ? 'name-hued' : ''}`} style={isAssistant ? nameHueStyle(agentHue) : undefined}>{speaker}</span>
           <span className={timeClass}>{timeStr}</span>

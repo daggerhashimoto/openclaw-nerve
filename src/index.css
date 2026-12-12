@@ -717,13 +717,6 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   }
 }
 
-@media (max-width: 371px) {
-  .topbar-mobile-compact .shell-chip,
-  .topbar-mobile-compact .shell-icon-button {
-    min-height: 40px;
-  }
-}
-
 .cockpit-field {
   display: flex;
   flex-direction: column;

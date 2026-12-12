@@ -111,8 +111,8 @@ describe('audio-feedback', () => {
       audio.setUiSoundVolume(1);
       audio.warmSounds();
       await vi.waitFor(() => expect(mockDecodeAudioData).toHaveBeenCalledTimes(7));
-      audio.ensureAudioContext();
-      audio.ensureAudioContext();
+      audio.ensureAudioContext({ warm: true });
+      audio.ensureAudioContext({ warm: true });
       await vi.waitFor(() => expect(mockDecodeAudioData).toHaveBeenCalledTimes(8));
       expect(fetchMock).toHaveBeenCalledTimes(5);
       audio.playWakePing();
@@ -126,6 +126,9 @@ describe('audio-feedback', () => {
     vi.mocked(globalThis.fetch).mockClear();
     audio.setUiSoundVolume(0.3);
     audio.ensureAudioContext();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    audio.ensureAudioContext({ warm: true });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(4);
     audio.warmSounds();
     expect(globalThis.fetch).toHaveBeenCalledTimes(4);
     await vi.waitFor(() => expect(mockDecodeAudioData).toHaveBeenCalledTimes(8));

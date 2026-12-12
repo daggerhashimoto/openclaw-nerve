@@ -596,7 +596,7 @@ export function useVoiceInput(
     }
 
     // Initialize AudioContext on user interaction
-    ensureAudioContext();
+    ensureAudioContext({ warm: true });
     // Stop recognition intentionally — we'll restart in stop mode after recording starts
     recognitionStartTokenRef.current += 1;
     intentionalStopRef.current = true;
@@ -888,7 +888,7 @@ export function useVoiceInput(
       return;
     }
     // Initialize AudioContext on user interaction
-    ensureAudioContext();
+    ensureAudioContext({ warm: true });
     wakeWordEnabledRef.current = true;
     setStoredWakeWordEnabled(true);
     if (voiceCallActiveRef.current || isVoiceCallActive()) {

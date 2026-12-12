@@ -91,13 +91,12 @@ function playSound(path: string, playbackRate = 1): void {
   }
 }
 
-/** Initialize or resume the AudioContext (call on user interaction to unlock). */
-export function ensureAudioContext(): void {
+/** A general gesture unlocks playback. Only explicit voice input needs the sounds early. */
+export function ensureAudioContext({ warm = false }: { warm?: boolean } = {}): void {
   try {
     if (!audioCtx) audioCtx = new AudioContext(UI_AUDIO_CONTEXT_OPTIONS);
     if (audioCtx.state === 'suspended') audioCtx.resume();
-    // Re-trigger preloads if they failed before context existed
-    warmSounds();
+    if (warm) warmSounds();
   } catch {
     // AudioContext not available
   }

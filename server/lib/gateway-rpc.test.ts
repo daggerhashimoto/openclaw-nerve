@@ -99,7 +99,7 @@ describe('gateway-rpc (persistent WebSocket)', () => {
         } catch (err) {
           ws.send(JSON.stringify({
             type: 'res', id: msg.id, ok: false,
-            error: { message: (err as Error).message },
+            error: { ...(err as Error), message: (err as Error).message },
           }));
         }
       });
@@ -213,6 +213,15 @@ describe('gateway-rpc (persistent WebSocket)', () => {
       await expect(gatewayRpcCall('test.fail', {})).rejects.toThrow('not found');
     });
 
+    it('passes a busy refusal back with the delay and never resends the write', async () => {
+      const write = vi.fn(() => { throw Object.assign(new Error('busy'), { retryable: true, retryAfterMs: 40_000 }); });
+      rpcHandler = write;
+      await expect(gatewayRpcCall('sessions.patch', {})).rejects.toMatchObject({
+        retryable: true, retryAfterMs: 40_000,
+      });
+      expect(write).toHaveBeenCalledOnce();
+    });
+
     it('handles multiple sequential calls on the same connection', async () => {
       let callCount = 0;
       rpcHandler = () => {
@@ -321,13 +330,50 @@ describe('gateway-rpc (persistent WebSocket)', () => {
       expect(await gatewayFilesGet('main', 'X.md')).toBeNull();
     });
 
-    it('returns null on error', async () => {
+    it('accepts a single configured default for main but never redirects an explicit agent', async () => {
+      rpcHandler = method => method === 'agents.list'
+        ? { mainKey: 'main', defaultId: 'my-hermes', agents: [{ id: 'my-hermes' }] }
+        : { agentId: 'my-hermes', file: { name: 'SOUL.md', missing: false, content: 'Hello' } };
+      await expect(gatewayFilesGet('main', 'SOUL.md')).resolves.toMatchObject({ content: 'Hello' });
+      await expect(gatewayFilesGet('another', 'SOUL.md')).rejects.toThrow(/wrong workspace/);
+    });
+
+    it('rejects a default alias when the gateway also has a separate main agent', async () => {
+      rpcHandler = method => method === 'agents.list'
+        ? { mainKey: 'main', defaultId: 'other', agents: [{ id: 'other' }, { id: 'main' }] }
+        : { agentId: 'other', file: { name: 'MEMORY.md', missing: true } };
+      await expect(gatewayFilesGet('main', 'MEMORY.md')).rejects.toThrow(/wrong workspace/);
+    });
+
+    it('propagates a failed read so it cannot be mistaken for a missing file', async () => {
       rpcHandler = () => { throw new Error('unsupported'); };
-      expect(await gatewayFilesGet('main', 'bad.md')).toBeNull();
+      await expect(gatewayFilesGet('main', 'bad.md')).rejects.toThrow('unsupported');
+    });
+
+    it.each([
+      { file: { name: 'MEMORY.md', missing: false } },
+      { file: { name: 'MEMORY.md', content: 42 } },
+      { file: { name: 'MEMORY.md', missing: true, content: false } },
+      { file: { name: 'MEMORY.md', missing: true, content: 'old' } },
+      { file: { name: 'OTHER.md', missing: true } },
+      { agentId: 'other', file: { name: 'MEMORY.md', missing: true } },
+      { file: null },
+    ])('rejects malformed or mismatched file responses: %j', async reply => {
+      rpcHandler = () => reply;
+      await expect(gatewayFilesGet('main', 'MEMORY.md')).rejects.toThrow(/Gateway returned/);
     });
   });
 
   describe('gatewayFilesSet', () => {
+    it('passes the checked file hash to the writer and returns the acknowledged version', async () => {
+      const hash = 'a'.repeat(64);
+      const file = { name: 'MEMORY.md', content: 'canonical', hash: 'b'.repeat(64) };
+      let sent: unknown;
+      rpcHandler = (_m, params) => { sent = params; return { ok: true, file }; };
+      await expect(gatewayFilesSet('main', file.name, 'draft', hash)).resolves.toEqual(file);
+      expect(sent).toMatchObject({ expectedHash: hash });
+    });
+
     it('sends correct params', async () => {
       let received: unknown;
       rpcHandler = (_m, p) => { received = p; return { ok: true }; };

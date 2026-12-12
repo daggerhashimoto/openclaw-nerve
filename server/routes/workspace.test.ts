@@ -324,13 +324,21 @@ describe('workspace routes', () => {
       expect(json.ok).toBe(false);
     });
 
-    it('GET /api/workspace/:key returns 404 when gateway read fails', async () => {
-      gatewayFilesGetMock.mockResolvedValue(null);
+    it('distinguishes a file outside the gateway file list from a creatable file', async () => {
+      gatewayFilesGetMock.mockRejectedValue(Object.assign(new Error('unsupported file "TOOLS.md"'), { name: 'GatewayRpcResponseError' }));
+      const app = await buildRemoteApp();
+      const res = await app.request('/api/workspace/tools');
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ ok: false, code: 'UNSUPPORTED_FILE', error: 'This gateway does not support TOOLS.md.' });
+    });
+
+    it('GET /api/workspace/:key returns an upstream error instead of offering creation on a timeout', async () => {
+      gatewayFilesGetMock.mockRejectedValue(new Error('timeout'));
 
       const app = await buildRemoteApp();
       const res = await app.request('/api/workspace/tools');
 
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(502);
       const json = (await res.json()) as { ok: boolean; error: string };
       expect(json.ok).toBe(false);
     });

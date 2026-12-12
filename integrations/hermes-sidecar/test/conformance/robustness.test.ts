@@ -1,5 +1,5 @@
 /**
- * HS-09: the sidecar under abuse, from both sides. It must stay up, answer each request it can
+ * The sidecar under abuse, from both sides. It must stay up, answer each request it can
  * name with the right error, keep the connections that did nothing wrong, and leak nothing.
  *
  * - From a client: seeded garbage (not JSON, cut short, wrong types, forged cursors, every chat
@@ -8,9 +8,9 @@
  *   request.
  *
  * The limits themselves (frame size, connection cap, request rate, lockouts) belong to the
- * hardening and are tested there (test/gateway/hardening.test.ts, HS-10); a binary frame's close is
+ * hardening and are tested there (test/gateway/hardening.test.ts, security); a binary frame's close is
  * the protocol core's (test/gateway/protocol.test.ts). The tests here hold whichever limits apply.
- * - From Hermes (hs09-hermes-proxy.ts in front of the fake): garbage, a wrong shape, unexpected
+ * - From Hermes (hermes-proxy.ts in front of the fake): garbage, a wrong shape, unexpected
  *   statuses, a redirect, a body cut short, one that never comes, one too large; an event stream
  *   that repeats, garbles, reorders or drops its frames.
  *
@@ -23,7 +23,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { encodeCursor } from '../../src/mapping/paging.js';
 import { GatewayClient, makeTempDir, removeDir, sleep, startHarness, type Frame, type Harness, type HarnessOptions } from '../helpers/harness.js';
-import { Rng, seeds, startProxy, type HermesProxy } from './hs09-hermes-proxy.js';
+import { Rng, seeds, startProxy, type HermesProxy } from './hermes-proxy.js';
 
 const MAIN = 'agent:hermes:main';
 const SEEDED = 'agent:hermes:direct:abuse_seed';
@@ -202,7 +202,7 @@ describe('a client that sends garbage', () => {
 
   // The frame log's redaction must not stop a frame it cannot follow from being answered
   it('answers that request with the frame log on, and lets no rejection escape', async () => {
-    const dir = await makeTempDir('hs09-deep');
+    const dir = await makeTempDir('deep');
     dirs.push(dir);
     const escaped: unknown[] = [];
     const saved = process.listeners('unhandledRejection');
@@ -225,7 +225,7 @@ describe('a client that sends garbage', () => {
 });
 
 describe('a client that floods, stalls or vanishes', () => {
-  // Which bound refuses (the core's requests in flight, or HS-10's request rate) and with what
+  // Which bound refuses (the core's requests in flight, or the request rate limit) and with what
   // words is the bound's owner's to test (test/gateway/hardening.test.ts); here, that a flood gets
   // every request answered once, and costs the connection nothing
   it('answers each of a burst of 500 requests on one connection once, and keeps the connection', async () => {

@@ -1,5 +1,5 @@
 {
- "x-provenance": "Every method name and scope in protocol.schema.json of @openclaw/gateway-protocol 2026.12.2, written by test/conformance/hs09-protocol-release.ts --write-names. The code scan (test/conformance/hs09-drift-scan.ts) uses it to recognise a method named in Nerve's code.",
+ "x-provenance": "Every method name and scope in protocol.schema.json of @openclaw/gateway-protocol 2026.12.2, written by test/conformance/protocol-release.ts --write-names. The code scan (test/conformance/drift-scan.ts) uses it to recognise a method named in Nerve's code.",
  "version": "2026.12.2",
  "methods": {
   "agent": "dynamic",

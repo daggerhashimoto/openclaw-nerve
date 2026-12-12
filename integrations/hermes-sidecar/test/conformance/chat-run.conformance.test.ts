@@ -1,20 +1,20 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3999/"}
 /**
- * HS-09: Nerve's chat view (its real ChatProvider) against the sidecar and a fake Hermes while a
+ * Nerve's chat view (its real ChatProvider) against the sidecar and a fake Hermes while a
  * run goes, as Nerve's simulator suite plays it (src/contexts/ChatContext.sim.test.tsx): the
  * connection dropping mid run, a send whose answer was lost, history reads answering out of order,
  * every frame delivered twice, and a reply too long for history read whole with "Show more".
  *
  * The oracle is the simulator's: once everything settles there is no run left on screen and no
  * prompt pending or shown as failed, and the live view scrolled to the start is what a fresh load
- * shows. The shared setup is hs09-chat-support.ts. Timers are real: the sockets are.
+ * shows. The shared setup is chat-support.ts. Timers are real: the sockets are.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act } from '@testing-library/react/pure';
 import { sleep } from '../helpers/harness.js';
-import { cleanUp, expectLiveEqualsFreshLoad, harness, holder, mount, quietConsole, settle, start, until } from './hs09-chat-support.js';
-import type { LiveGateway } from './hs09-live-gateway.js';
+import { cleanUp, expectLiveEqualsFreshLoad, harness, holder, mount, quietConsole, settle, start, until } from './chat-support.js';
+import type { LiveGateway } from './live-gateway.js';
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => {

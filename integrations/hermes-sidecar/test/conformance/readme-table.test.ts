@@ -1,5 +1,5 @@
 /**
- * HS-09: the README's table "What each awkward case does" is true. One test per row, named by the
+ * The README's table "What each awkward case does" is true. One test per row, named by the
  * row's first cell, checking every claim its second cell makes; and a guard that fails when the
  * table gains, loses or renames a row, so the table and these tests move together.
  *

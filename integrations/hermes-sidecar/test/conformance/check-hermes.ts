@@ -1,8 +1,8 @@
 /**
- * HS-09: check a Hermes API server against what this sidecar was tested with, without starting
+ * Check a Hermes API server against what this sidecar was tested with, without starting
  * the sidecar or Nerve.
  *
- *   HERMES_URL=http://127.0.0.1:8642 HERMES_API_KEY=… npx tsx integrations/hermes-sidecar/test/conformance/hs09-check-hermes.ts
+ *   HERMES_URL=http://127.0.0.1:8642 HERMES_API_KEY=… npx tsx integrations/hermes-sidecar/test/conformance/check-hermes.ts
  *
  * It reads `/health` for the version, then asks the routes in `ROUTE_PROBES` their questions (see
  * src/probes.ts) and prints one line per route. `POST /v1/runs` is asked only with `--always`, as

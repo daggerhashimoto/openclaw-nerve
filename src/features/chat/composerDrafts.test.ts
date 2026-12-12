@@ -16,6 +16,51 @@ describe('composer recovery', () => {
     vi.unstubAllGlobals();
   });
 
+  it('restores unsent text only in its own room and clears it on sign-out', async () => {
+    const draft = composerDraftFor('agent:a:main');
+    draft.update({ text: 'unsent\nnotes', stagedAttachments: [file('sensitive filename')] });
+    composerDraftFor('agent:b:main').update({ text: 'secret', answering: 'question', privateAnswer: true });
+    composerDraftFor('agent:c:main').update({ text: 'possibly delivered', sending: true });
+    composerDraftFor('agent:d:main').update({ text: 'unknown', unknown: { text: 'unknown', voice: false, sentIds: new Set(), sendKey: 'x' } });
+    window.dispatchEvent(new Event('pagehide'));
+    const saved = sessionStorage.getItem('nerve:chat-drafts');
+    expect(saved).toContain('unsent');
+    expect(saved).not.toMatch(/sensitive filename|secret|possibly delivered|unknown/);
+    vi.resetModules();
+    const restored = await import('./composerDrafts');
+    expect(restored.composerDraftFor('agent:b:main').read().text).toBe('');
+    expect(restored.composerDraftFor('agent:a:main').read()).toMatchObject({
+      text: 'unsent\nnotes', stagedAttachments: [], attachmentError: expect.stringMatching(/reattach/i),
+    });
+    restored.composerDraftFor('agent:a:main').update({ text: 'edited' });
+    window.dispatchEvent(new Event('pagehide'));
+    vi.resetModules();
+    const again = await import('./composerDrafts');
+    const edited = again.composerDraftFor('agent:a:main');
+    expect(edited.read()).toMatchObject({ text: 'edited', attachmentError: expect.stringMatching(/reattach/i) });
+    edited.setAttachments([file('replacement')]);
+    edited.setAttachments([]);
+    window.dispatchEvent(new Event('pagehide'));
+    vi.resetModules();
+    const resolved = await import('./composerDrafts');
+    expect(resolved.composerDraftFor('agent:a:main').read().attachmentError).toBeNull();
+    resolved.clearComposerDrafts();
+    expect(sessionStorage.getItem('nerve:chat-drafts')).toBeNull();
+  });
+
+  it('forgets cleared text immediately and falls back to memory when tab storage is unavailable', () => {
+    const draft = composerDraftFor('room');
+    draft.update({ text: 'delete me' });
+    window.dispatchEvent(new Event('pagehide'));
+    expect(sessionStorage.getItem('nerve:chat-drafts')).toContain('delete me');
+    draft.update({ text: '' });
+    expect(sessionStorage.getItem('nerve:chat-drafts')).toBeNull();
+    vi.stubGlobal('sessionStorage', { setItem: () => { throw new Error('storage blocked'); } });
+    draft.update({ text: 'kept' });
+    window.dispatchEvent(new Event('pagehide'));
+    expect(draft.read().text).toBe('kept');
+  });
+
   it.each(['key', 'key:user'])('uses the original id %s in the same room, retaining newer edits and files', (key) => {
     const draft = composerDraftFor('A');
     const newer = file('new');

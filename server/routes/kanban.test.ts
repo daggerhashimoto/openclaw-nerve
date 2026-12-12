@@ -932,6 +932,17 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
     expect(launchKanbanFallbackSubagentViaRpc).toHaveBeenCalledWith(expect.objectContaining({ parentSessionKey }));
   });
 
+  it('keeps the main root for a legacy unknown method response and rejects a reused slug', async () => {
+    const app = await buildApp({ gatewayRpcMock: async method => {
+      if (method === 'agents.list') throw new Error('unknown method: agents.list');
+      return { sessions: [{ key: 'agent:main:main' }] };
+    } });
+    const task = await createTask(app, { status: 'todo' });
+    const execute = (creationId: string | null) => app.request(`/api/kanban/tasks/${task.id}/execute`, json({ version: task.version, creationId }));
+    expect((await execute(null)).status).toBe(409);
+    expect(await (await execute(task.creationId!)).json()).toMatchObject({ run: { parentSessionKey: 'agent:main:main' } });
+  });
+
   it('requires a selection when the gateway advertises multiple agents without a default', async () => {
     const app = await buildApp({ gatewayRpcMock: async () => ({ agents: [{ id: 'a' }, { id: 'b' }] }) });
     const task = await createTask(app, { status: 'todo' });
@@ -2098,12 +2109,15 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
       }
       if (method === 'sessions.get') {
         if (++reads === 1) throw busy;
-        return { messages: reply('Recovered') };
+        return { messages: [
+          { ...reply('Recovered')[0], __openclaw: { runId: 'expected', runTerminal: true } },
+          { ...reply('Later reply')[0], __openclaw: { runId: 'other', runTerminal: true } },
+        ] };
       }
       return {};
     });
     const app = await buildApp({ gatewayRpcMock });
-    await strandRun(app, { assignee: 'agent:reviewer', childSessionKey: CHILD, ranForMs: MINUTE });
+    const original = await strandRun(app, { assignee: 'agent:reviewer', childSessionKey: CHILD, ranForMs: MINUTE, runId: 'expected' });
     const { resumeKanbanRuns } = await import('./kanban.js');
     await resumeKanbanRuns();
     await pollOnce(3_000, () => expect(lists).toBe(1));
@@ -2113,6 +2127,7 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     await vi.advanceTimersByTimeAsync(11_999);
     expect(reads).toBe(1);
     await pollOnce(1, () => expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(1));
+    expect((await storedTask(original.id)).result).toBe('Recovered');
     expect(reads).toBe(2);
     expect(callsTo(gatewayRpcMock, 'sessions.create')).toBe(0);
   });

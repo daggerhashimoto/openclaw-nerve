@@ -171,7 +171,9 @@ async function launchRoot(assignee?: TaskActor): Promise<string> {
   if (assigned) return assigned;
   if (await gatewayLacks('agents.list')) return DEFAULT_KANBAN_ROOT_SESSION_KEY;
   const select = 'Could not determine the default agent. Choose an assignee before running this task.';
-  const roster = await gatewayRpcCall('agents.list', {}).catch(() => {
+  const roster = await gatewayRpcCall('agents.list', {}).catch((err: unknown) => {
+    if (err instanceof Error && (/^unknown method:\s*agents\.list$/i.test(err.message)
+      || ('gatewayUnsupported' in err && err.gatewayUnsupported === 'agents.list'))) return null;
     throw new KanbanExecutionPreflightError(select);
   }) as { defaultId?: unknown; agents?: Array<{ id?: unknown }> } | null;
   const id = roster?.defaultId;
@@ -478,17 +480,20 @@ async function readFallbackChildMessages(childSessionKey: string, limit = 3): Pr
 
 interface RunEnd {
   sessionKey: string;
+  runId?: string;
   childSessionKey?: string;
   parentSessionKey?: string;
   messages?: Array<Record<string, unknown>>;
   error?: string;
 }
 
-async function readResult(end: RunEnd, recovery?: KanbanTask['run']): Promise<string> {
+async function readResult(end: RunEnd, recovery?: KanbanTask['run'], retrying = false): Promise<string> {
   if (!end.childSessionKey) throw new Error('Missing child session');
   const read = end.parentSessionKey ? readFallbackChildMessages : readPrimaryChildMessages;
   const messages = end.messages ?? await read(end.childSessionKey, recovery ? 100 : 3);
   if (!recovery) return getLastAssistantText(messages);
+  // The legacy tool confirmed an empty result while the original child was listed.
+  if (retrying && !end.parentSessionKey && !recovery.runId && !messages.length) return getLastAssistantText([]);
 
   // A child can be reused. Never apply another turn's text or proposal markers.
   const exact = [];
@@ -531,7 +536,7 @@ async function saveRunEnd(
     });
   }
   const saved = await store.completeRun(task.id, sessionKey, result, error, {
-    retryVersion, parentSessionKey, childSessionKey, proposals, onApplied: stopAgentIfRunEnded,
+    retryVersion, parentSessionKey, childSessionKey, runId: end.runId, proposals, onApplied: stopAgentIfRunEnded,
   });
   if (parentSessionKey && childSessionKey) {
     await reportKanbanChildCompletionToParent({
@@ -547,6 +552,7 @@ async function finishPolledRun(
   store: ReturnType<typeof getKanbanStore>, taskId: string, end: RunEnd, intervalMs: number,
 ) {
   let reads = 0;
+  const terminalAt = Date.now();
   let failures = 0;
   let text: string | undefined;
   const retry = (error?: unknown) => {
@@ -560,7 +566,8 @@ async function finishPolledRun(
       if (end.childSessionKey && task.run.childSessionKey && task.run.childSessionKey !== end.childSessionKey) return;
       if (!end.error && text === undefined && reads < 3) {
         try {
-          text = await readResult(end);
+          const original = { ...task.run, runId: end.runId ?? task.run.runId, endedAt: terminalAt };
+          text = await readResult(end, reads ? original : undefined, reads > 0);
         } catch (err) {
           console.warn(`[kanban] Could not fetch result for ${taskId}`, err);
           if (++reads < 3) {
@@ -572,6 +579,7 @@ async function finishPolledRun(
       if (!end.error && text === undefined) {
         await store.completeRun(taskId, end.sessionKey, undefined, 'Result unavailable', {
           childSessionKey: end.childSessionKey, parentSessionKey: end.parentSessionKey, resultUnavailable: true,
+          runId: end.runId, terminalAt,
         });
         return;
       }
@@ -664,7 +672,7 @@ function pollSessionCompletion(
       const error = unfinishedRunError(match, 'Agent session failed');
       if (status === 'done' || error) {
         await finishPolledRun(store, taskId, {
-          sessionKey: identity.correlationKey, childSessionKey, messages: finalMessages, error: error ?? undefined,
+          sessionKey: identity.correlationKey, runId: identity.runId, childSessionKey, messages: finalMessages, error: error ?? undefined,
         }, intervalMs);
         return;
       }
@@ -776,6 +784,7 @@ function pollFallbackSessionCompletion(
       if (error || done) {
         await finishPolledRun(store, taskId, {
           sessionKey: identity.correlationKey,
+          runId: identity.runId,
           childSessionKey: activeSessionKey,
           // Stop is already known to the operator. Do not wake the parent agent.
           parentSessionKey: runStatusWord(session) === 'killed' ? undefined : identity.parentSessionKey,
@@ -1019,6 +1028,7 @@ function validateMarkerPayload(
 // ── Workflow schemas ─────────────────────────────────────────────────
 
 const executeSchema = z.object({
+  creationId: z.string().uuid().nullable().optional(),
   version: z.number().int().positive().optional(),
   model: z.string().max(200).optional(),
   thinking: thinkingSchema.optional(),
@@ -1606,7 +1616,8 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
         throw new KanbanExecutionPreflightError('The agent finished. Refresh Nerve and use Retry result on the task. Older clients can recover with POST /api/kanban/tasks/:id/retry-result.');
       }
 
-      if (parsed.data.version !== undefined && parsed.data.version !== existing.version) {
+      if ((parsed.data.version !== undefined && parsed.data.version !== existing.version)
+        || (parsed.data.creationId !== undefined && parsed.data.creationId !== (existing.creationId ?? null))) {
         throw new VersionConflictError(existing.version, existing);
       }
       const parentSessionKey = await launchRoot(existing.assignee);

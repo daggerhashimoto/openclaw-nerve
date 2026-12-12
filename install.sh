@@ -1261,7 +1261,16 @@ else
     elif [[ -n "$ACCESS_MODE" ]]; then
       # No .env yet. Older releases do not check the default port in unattended setup.
       bind_host=""
-      if [[ "$ACCESS_MODE" == local || "$ACCESS_MODE" == tailscale-serve ]]; then
+      if [[ "$ACCESS_MODE" == local || "$ACCESS_MODE" == tailscale-serve || "$ACCESS_MODE" == custom ]]; then
+        bind_host="127.0.0.1"
+      elif [[ "$ACCESS_MODE" == tailscale-ip ]] && ! node -e '
+        try {
+          const status = require("node:child_process").execFileSync("tailscale", ["status", "--json"], { timeout: 3000, stdio: "pipe" });
+          const ips = JSON.parse(status).Self?.TailscaleIPs;
+          process.exit(Array.isArray(ips) && ips.some(ip => typeof ip === "string" && require("node:net").isIPv4(ip.trim())) ? 0 : 1);
+        } catch { process.exit(1); }
+      '; then
+        # Without a tailnet IPv4 address the setup wizard falls back to local.
         bind_host="127.0.0.1"
       fi
       if ! check_port 3080 "$bind_host"; then

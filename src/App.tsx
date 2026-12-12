@@ -79,7 +79,7 @@ import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls
 import type { CallRequest } from '@/features/calls/types';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { questionTranscript } from '@/features/questions/questionSummaryRows';
-import { pendingForSession, resolvedForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
+import { pendingForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
 import type { ComposerQuestion } from '@/features/chat/types';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
@@ -203,11 +203,7 @@ export default function App({ onLogout }: AppProps) {
     [questionState, currentSession],
   );
   const { chatMessages, searchRowsAbove } = useMemo(
-    () => questionTranscript(
-      messages, rowsAbove,
-      questionState ? resolvedForSession(questionState, currentSession) : [],
-      questionState?.historyRedactions?.filter((r) => r.sessionKey === currentSession),
-    ),
+    () => questionTranscript(messages, rowsAbove, questionState, currentSession),
     [messages, rowsAbove, questionState, currentSession],
   );
   // The dock and composer address the same request, even when more than one is waiting.

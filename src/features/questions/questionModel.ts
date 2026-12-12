@@ -77,7 +77,7 @@ export function questionRedactions(prompt: QuestionPrompt): QuestionRedaction[] 
 
 export interface QuestionsState {
   prompts: Record<string, QuestionPrompt>;
-  /** Private fields from evicted prompts still apply when older history is loaded again. */
+  /** Private fields outlive both resolved-prompt eviction and pending-list recovery. */
   historyRedactions?: QuestionRedaction[];
   drafts: Record<string, PromptDrafts>;
   /** The question each prompt's stepper shows. */
@@ -392,6 +392,14 @@ function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+/** Keep only field IDs and their windows, never an answer or an inferred outcome. */
+function retainPrivacy(state: QuestionsState, removed: QuestionPrompt[]): QuestionsState {
+  const redactions = removed.flatMap(questionRedactions);
+  return redactions.length
+    ? { ...state, historyRedactions: [...(state.historyRedactions ?? []), ...redactions] }
+    : state;
+}
+
 /** Drop the oldest ended prompts so summaries do not grow without bound. */
 function pruneResolved(state: QuestionsState): QuestionsState {
   const ended = Object.values(state.prompts).filter((p) => p.status !== 'pending');
@@ -399,11 +407,9 @@ function pruneResolved(state: QuestionsState): QuestionsState {
   ended.sort((a, b) => (a.resolvedAtMs ?? 0) - (b.resolvedAtMs ?? 0));
   const evicted = ended.slice(0, ended.length - MAX_RESOLVED_KEPT);
   const drop = new Set(evicted.map((p) => p.id));
-  const redactions = evicted.flatMap(questionRedactions);
   return {
-    ...state,
+    ...retainPrivacy(state, evicted),
     prompts: Object.fromEntries(Object.entries(state.prompts).filter(([id]) => !drop.has(id))),
-    ...(redactions.length ? { historyRedactions: [...(state.historyRedactions ?? []), ...redactions] } : {}),
   };
 }
 
@@ -471,11 +477,12 @@ export function applyPendingList(
   return next;
 }
 
-/** Forget a prompt entirely (it is no longer available on the gateway). */
+/** A missing prompt leaves the dock. Its privacy flags still apply to a later history read. */
 export function dropPrompt(state: QuestionsState, id: string): QuestionsState {
-  if (!state.prompts[id]) return state;
+  const prompt = state.prompts[id];
+  if (!prompt) return state;
   return {
-    ...state,
+    ...retainPrivacy(state, [prompt]),
     prompts: withoutKey(state.prompts, id),
     drafts: withoutKey(state.drafts, id),
     steps: withoutKey(state.steps, id),
@@ -530,7 +537,7 @@ export function setStep(state: QuestionsState, promptId: string, step: number): 
 // ─── Selectors ──────────────────────────────────────────────────────────────
 
 /** Whether a prompt belongs in a session's dock. Sessionless prompts show wherever the operator is. */
-export function promptBelongsTo(prompt: QuestionPrompt, sessionKey: string): boolean {
+export function promptBelongsTo(prompt: Pick<QuestionPrompt, 'sessionKey'>, sessionKey: string): boolean {
   return !prompt.sessionKey || prompt.sessionKey === sessionKey;
 }
 
@@ -539,6 +546,15 @@ export function pendingForSession(state: QuestionsState, sessionKey: string): Qu
   return Object.values(state.prompts)
     .filter((p) => p.status === 'pending' && promptBelongsTo(p, sessionKey))
     .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
+}
+
+/** Sessionless prompts protect matching history wherever they could appear in the dock.
+ * Unlike summary insertion, privacy does not require an outcome or an explicit room. */
+export function redactionsForSession(state: QuestionsState, sessionKey: string): QuestionRedaction[] {
+  return [
+    ...(state.historyRedactions ?? []).filter((r) => promptBelongsTo(r, sessionKey)),
+    ...Object.values(state.prompts).filter((p) => promptBelongsTo(p, sessionKey)).flatMap(questionRedactions),
+  ];
 }
 
 /** Ended prompts for a session, in the order they ended: the transcript's summaries. */

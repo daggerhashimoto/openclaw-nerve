@@ -3,8 +3,8 @@
  */
 import type { ChatMsg } from '@/features/chat/types';
 import {
-  answerLabel, outcomeWords, questionRedactions,
-  type QuestionPrompt, type QuestionRedaction, type QuestionWindow,
+  answerLabel, outcomeWords, questionRedactions, redactionsForSession, resolvedForSession,
+  type QuestionPrompt, type QuestionRedaction, type QuestionsState, type QuestionWindow,
 } from './questionModel';
 
 /** One question's answer in words, or null when the prompt was not answered. */
@@ -88,10 +88,12 @@ function redactHistory(messages: ChatMsg[], redactions: QuestionRedaction[]): Ch
 export function questionTranscript(
   messages: ChatMsg[],
   rowsAbove: ChatMsg[],
-  resolved: QuestionPrompt[],
-  evicted: QuestionRedaction[] = [],
+  state: QuestionsState | undefined,
+  sessionKey: string,
 ) {
-  const redactions = [...evicted, ...resolved.flatMap(questionRedactions)];
+  if (!state) return { chatMessages: messages, searchRowsAbove: rowsAbove };
+  const resolved = resolvedForSession(state, sessionKey);
+  const redactions = redactionsForSession(state, sessionKey);
   return {
     chatMessages: withQuestionSummaries(messages, resolved, redactions),
     searchRowsAbove: redactHistory(rowsAbove, redactions),

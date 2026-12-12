@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage, ContentBlock } from '@/types';
 import type { ChatMsg } from '@/features/chat/types';
-import { processChatMessages } from '@/features/chat/operations/loadHistory';
+import { processChatMessages, splitToolCallMessage } from '@/features/chat/operations/loadHistory';
 import { absorbTail, historyRows, prependPage, screenRows, startHistory } from '@/features/chat/operations/historyPaging';
 import { holdsQuery } from '@/features/chat/useMessageSearch';
-import { applyRequested, applyResolved, EMPTY_QUESTIONS_STATE, parseQuestionRecord, resolvedForSession } from './questionModel';
+import {
+  applyPendingList, applyRequested, applyResolved, EMPTY_QUESTIONS_STATE,
+  parseQuestionRecord, pendingForSession, resolvedForSession, type QuestionsState,
+} from './questionModel';
 import { questionTranscript, withQuestionSummaries } from './questionSummaryRows';
 
 const sessionKey = 'agent:main:main';
@@ -30,6 +33,8 @@ const live = {
 };
 const summaries = (rows: ChatMsg[]) => rows.filter((m) => m.questionSummary);
 const reload = (raw: ChatMessage[]) => processChatMessages(raw, { sessionKey });
+const projectSession = (state: QuestionsState, rows: ChatMsg[], above: ChatMsg[] = []) =>
+  questionTranscript(rows, above, state, sessionKey);
 const page = (raw: ChatMessage[]) => ({
   raw, olderCursor: null, sessionId: 'room', complete: true, windowReset: false,
   run: { active: null, run: null }, heartbeatAt: null,
@@ -105,6 +110,48 @@ describe('question summaries from chat.history', () => {
     ] }]);
     expect(rows[0].toolGroup?.[1].result).toEqual('read me');
     expect(summaries(rows)[0]).toMatchObject({ timestamp: new Date(3000), msgId: 'h-u-0', rawText: expect.stringContaining('Purple') });
+  });
+
+  it('withholds ID-only CLI results until an older page identifies their calls', () => {
+    const orphan: ChatMessage = {
+      role: 'user', timestamp: 3000, __openclaw: { id: 'results', runId: 'run' },
+      content: [
+        { type: 'tool_result', tool_use_id: 'call', content: answered({ colour: ['private-answer'] }) },
+        { type: 'tool_result', tool_use_id: 'other', content: 'file body' },
+        { type: 'tool_result', tool_use_id: 'named', name: 'exec', content: 'named output' },
+      ],
+    };
+    const tail = startHistory(page([orphan, reply]), { sessionKey });
+    const rows = historyRows(tail);
+    expect(JSON.stringify(rows)).not.toContain('private-answer');
+    expect(rows.some((row) => holdsQuery(row, 'file body'))).toBe(false);
+    expect(rows.some((row) => holdsQuery(row, 'named output'))).toBe(true);
+    expect(summaries(rows)).toEqual([]);
+    const calls: ChatMessage = { ...call, content: [
+      { type: 'tool_use', id: 'call', name: 'mcp__openclaw__ask_user',
+        input: { questions: [{ ...question, isSecret: true }] } },
+      { type: 'tool_use', id: 'other', name: 'read', input: { path: 'README.md' } },
+    ] };
+    const full = prependPage(tail, page([calls]), { sessionKey })!;
+    const rebuilt = historyRows(full);
+    expect(rebuilt).toEqual(reload([calls, orphan, reply]));
+    expect(summaries(rebuilt)[0].rawText).toContain('Hidden');
+    expect(rebuilt.some((row) => holdsQuery(row, 'file body'))).toBe(true);
+    expect(JSON.stringify(rebuilt)).not.toContain('private-answer');
+  });
+
+  it('does not attach unclassified results to an unrelated call or expose them as standalone raw rows', () => {
+    const rows = splitToolCallMessage({ ...call, content: [
+      { type: 'toolCall', id: 'other', name: 'read', arguments: { path: 'file' } },
+      { type: 'toolResult', toolCallId: 'missing', content: 'private-orphan' },
+      { type: 'toolResult', toolCallId: 'other', content: 'known read' },
+    ] });
+    expect(rows[0].toolResult).toBe('known read');
+    expect(JSON.stringify(rows)).not.toContain('private-orphan');
+    for (const toolName of [undefined, 'tool', 'unknown']) {
+      expect(splitToolCallMessage({ ...result, toolName, content: 'private-orphan' })).toEqual([]);
+    }
+    expect(splitToolCallMessage({ ...result, toolName: 'read', content: 'known read' })[0].rawText).toBe('known read');
   });
 
   it('keeps a failed nested question marked without exposing its result', () => {
@@ -193,7 +240,7 @@ describe('question summaries from chat.history', () => {
     });
     state = applyResolved(state, { id: live.id, status: 'answered', answers }, 3000);
     const project = (rows: ChatMsg[], above: ChatMsg[] = []) =>
-      questionTranscript(rows, above, resolvedForSession(state, sessionKey), state.historyRedactions);
+      projectSession(state, rows, above);
     expect(summaries(project(cached).chatMessages)[0].rawText).toContain('Hidden');
     expect(JSON.stringify(project([], cached).searchRowsAbove)).not.toContain('private-');
     for (let i = 0; i < 50; i++) {
@@ -217,6 +264,61 @@ describe('question summaries from chat.history', () => {
     expect(project(later).chatMessages).toEqual(later);
     const other = processChatMessages([call, result], { sessionKey: 'agent:other:main' });
     expect(project(other).chatMessages).toEqual(other);
+  });
+
+  const secretPrompt = {
+    ...live, status: 'pending' as const, resolvedAtMs: undefined, answers: undefined, expiresAtMs: 4000,
+    questions: live.questions.map((q) => ({ ...q, isSecret: true, defaultAnswers: ['private-default'] })),
+  };
+  const secretResult = { ...result, content: answered({ colour: ['private-answer'] }) };
+  function expectPrivateHistory(state: QuestionsState) {
+    const tail = startHistory(page([secretResult]), { sessionKey });
+    const full = prependPage(tail, page([withDefaults]), { sessionKey })!;
+    const rows = historyRows(full);
+    expect(projectSession(state, []).chatMessages).toEqual([]);
+    const visible = projectSession(state, rows).chatMessages;
+    const offscreen = projectSession(state, [], rows).searchRowsAbove;
+    for (const projected of [visible, offscreen]) {
+      expect(projected).toHaveLength(rows.length);
+      expect(summaries(projected)[0].rawText).toBe('Answered a question\nWhich colour? Hidden');
+      expect(projected.some((row) => holdsQuery(row, 'private-answer'))).toBe(false);
+      expect(JSON.stringify(projected)).not.toContain('private-');
+    }
+    const later = reload([{ ...call, timestamp: 6000 }, { ...result, timestamp: 7000 }]);
+    expect(projectSession(state, later).chatMessages).toEqual(later);
+  }
+
+  it.each([0, 50])('applies sessionless privacy without inserting a live summary after %i newer resolutions', (count) => {
+    let state = applyRequested(EMPTY_QUESTIONS_STATE, { ...secretPrompt, sessionKey: undefined });
+    state = applyResolved(state, { id: live.id, status: 'answered', answers: { colour: ['private-answer'] } }, 3000);
+    for (let i = 0; i < count; i++) {
+      const id = 'new-' + i;
+      state = applyRequested(state, { ...live, id, status: 'pending', sessionKey: 'agent:other:main' });
+      state = applyResolved(state, { id, status: 'expired' }, 4000 + i);
+    }
+    expect(Boolean(state.prompts[live.id])).toBe(count === 0);
+    expect(resolvedForSession(state, sessionKey)).toEqual([]);
+    expectPrivateHistory(state);
+  });
+
+  it('applies pending privacy only to the relevant room and run, without inserting a summary', () => {
+    const waiting = applyRequested(EMPTY_QUESTIONS_STATE, secretPrompt);
+    expectPrivateHistory(waiting);
+    const rows = reload([call, result]);
+    const foreign = applyRequested(EMPTY_QUESTIONS_STATE, { ...secretPrompt, sessionKey: 'agent:other:main' });
+    expect(projectSession(foreign, rows).chatMessages).toEqual(rows);
+    expect(projectSession(applyPendingList(foreign, []), rows).chatMessages).toEqual(rows);
+    const otherRun = applyRequested(EMPTY_QUESTIONS_STATE, { ...secretPrompt, sessionKey: undefined, runId: 'other' });
+    expect(projectSession(otherRun, rows).chatMessages).toEqual(rows);
+  });
+
+  it('retains privacy when pending recovery drops a prompt without inventing an outcome', () => {
+    const waiting = applyRequested(EMPTY_QUESTIONS_STATE, secretPrompt);
+    const state = applyPendingList(waiting, []);
+    expect(pendingForSession(state, sessionKey)).toEqual([]);
+    expect(resolvedForSession(state, sessionKey)).toEqual([]);
+    expect(JSON.stringify(state)).not.toContain('private-');
+    expectPrivateHistory(state);
   });
 
   it('restores only the Hermes questions actually asked, including a multi-select, a skip and the first timeout', () => {

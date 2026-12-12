@@ -240,7 +240,7 @@ export function WorkspacePanel({
       />
       <div className="flex-1 min-h-0 overflow-hidden">
         <div className={activeTab === 'memory' ? 'h-full' : 'hidden'} hidden={activeTab !== 'memory'} role="tabpanel" id="workspace-tabpanel-memory" aria-labelledby="workspace-tab-memory">
-          {visitedTabs.has('memory') && (
+          {workspaceAgentId && visitedTabs.has('memory') && (
             <Suspense fallback={<LoadingStatus label="Loading memories" />}>
               <MemoryList
                 key={workspaceAgentId}
@@ -262,7 +262,7 @@ export function WorkspacePanel({
           )}
         </div>
         <div className={activeTab === 'config' ? 'h-full' : 'hidden'} hidden={activeTab !== 'config'} role="tabpanel" id="workspace-tabpanel-config" aria-labelledby="workspace-tab-config">
-          {visitedTabs.has('config') && <ConfigWithSkills key={workspaceAgentId} agentId={workspaceAgentId} fileChanges={fileChanges} />}
+          {workspaceAgentId && visitedTabs.has('config') && <ConfigWithSkills key={workspaceAgentId} agentId={workspaceAgentId} fileChanges={fileChanges} />}
         </div>
         {kanbanVisible && (
           <div className={activeTab === 'kanban' ? 'h-full' : 'hidden'} hidden={activeTab !== 'kanban'} role="tabpanel" id="workspace-tabpanel-kanban" aria-labelledby="workspace-tab-kanban">

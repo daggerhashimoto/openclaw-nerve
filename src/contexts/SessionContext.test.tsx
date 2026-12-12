@@ -1649,6 +1649,20 @@ describe('SessionContext', () => {
     });
   });
 
+  it('waits for the gateway default on an empty list instead of opening an unlisted main agent', async () => {
+    let finish!: (answer: unknown) => void;
+    const roster = new Promise(resolve => { finish = resolve; });
+    rpcMock.mockImplementation(async (method: string) => method === 'agents.list' ? roster : { sessions: [] });
+    function Probe() {
+      const { sessionsReady, currentSession } = useSessionContext();
+      return <div>{sessionsReady ? 'ready' : 'pending'}:{currentSession}</div>;
+    }
+    render(<SessionProvider><Probe /></SessionProvider>);
+    await screen.findByText('ready:');
+    await act(async () => finish({ defaultId: 'ops', mainKey: 'desk', agents: [{ id: 'ops' }] }));
+    expect(screen.getByText('ready:agent:ops:desk')).toBeInTheDocument();
+  });
+
   it('opens the default agent\'s main chat on a new gateway that lists no session yet, so the first message has a chat to go to', async () => {
     rpcMock.mockImplementation(async (method: string) => (method === 'sessions.list' ? { sessions: [] } : {}));
 

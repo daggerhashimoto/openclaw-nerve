@@ -122,7 +122,7 @@ describe('useOpenFiles', () => {
     vi.mocked(fetch).mockResolvedValueOnce(createJsonResponse({ ok: true, content: 'old', mtime: 1, remoteWorkspace: true }))
       .mockResolvedValueOnce(createJsonResponse({ ok: true, content: 'Saved', mtime: 2 }))
       .mockReturnValueOnce(second.promise);
-    const { result } = renderHook(() => useOpenFiles());
+    const { result } = renderHook(() => useOpenFiles('main'));
     await act(async () => { await result.current.openFile('MEMORY.md'); });
     act(() => result.current.updateContent('MEMORY.md', 'Saved  '));
     await act(async () => { await result.current.saveFile('MEMORY.md'); });
@@ -160,7 +160,7 @@ describe('useOpenFiles', () => {
   it('never evicts a dirty tab and resumes opening after saving the chosen tab', async () => {
     vi.stubGlobal('localStorage', createLocalStorageMock().mock);
     vi.mocked(fetch).mockImplementation(async () => createJsonResponse({ ok: true, content: 'old', mtime: 1 }));
-    const { result } = renderHook(() => useOpenFiles());
+    const { result } = renderHook(() => useOpenFiles('main'));
     for (let i = 0; i < 20; i++) {
       await act(async () => { await result.current.openFile(i + '.md'); });
       act(() => result.current.updateContent(i + '.md', 'draft ' + i));
@@ -319,6 +319,30 @@ describe('useOpenFiles', () => {
     expect(result.current.openFiles.some((file) => file.path === 'main.md')).toBe(false);
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('agentId=main'));
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('agentId=research'));
+  });
+
+  it('does not restore, overwrite or open main files while the workspace is unknown', async () => {
+    const { mock } = createLocalStorageMock({
+      [getWorkspaceStorageKey('open-files', 'main')]: JSON.stringify(['secret.md']),
+      [getWorkspaceStorageKey('active-tab', 'main')]: 'secret.md',
+      [getWorkspaceStorageKey('open-files', 'ops')]: JSON.stringify(['ops.md']),
+    });
+    vi.stubGlobal('localStorage', mock);
+    vi.mocked(fetch).mockResolvedValue(createJsonResponse({ ok: true, content: 'ops', mtime: 1 }));
+    const { result, rerender } = renderHook((id: string) => useOpenFiles(id), { initialProps: '' });
+    await act(async () => {
+      result.current.setActiveTab('chat');
+      await result.current.openFile('note.md');
+      await result.current.reloadFile('note.md');
+    });
+    expect(result.current.activeTab).toBe('chat');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mock.getItem).not.toHaveBeenCalled();
+    expect(mock.setItem).not.toHaveBeenCalled();
+
+    rerender('ops');
+    await waitFor(() => expect(result.current.openFiles.map(file => file.path)).toEqual(['ops.md']));
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/files/read?path=ops.md&agentId=ops');
   });
 
   it('hides the previous agent tabs on the first render after switching workspaces', async () => {

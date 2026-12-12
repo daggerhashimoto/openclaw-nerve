@@ -81,6 +81,27 @@ describe('BoundedWebSocketSender', () => {
     expect(sender.stats()).toMatchObject({ closed: true });
   });
 
+  it('queues UTF-8 bytes without decoding them and drains them as text', () => {
+    const socket = new MockSocket();
+    socket.bufferedAmount = 32;
+    const payload = Buffer.from('hello 🌍');
+    const sender = new BoundedWebSocketSender(socket, {
+      label: 'text-peer',
+      maxBufferedBytes: 16,
+      resumeBufferedBytes: 8,
+      maxQueueBytes: payload.length,
+    });
+
+    expect(sender.send(payload, false)).toBe(true);
+    expect(sender.stats().queuedBytes).toBe(payload.length);
+    socket.bufferedAmount = 0;
+    sender.drain();
+
+    expect(socket.sent[0].data).toBe(payload);
+    expect(socket.sent[0].binary).toBe(false);
+    expect(sender.stats().queuedBytes).toBe(0);
+  });
+
   it('preserves binary framing for queued data', () => {
     const socket = new MockSocket();
     socket.bufferedAmount = 32;

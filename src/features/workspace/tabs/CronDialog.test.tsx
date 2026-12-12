@@ -134,6 +134,42 @@ describe('CronDialog', () => {
     expect(onSubmit.mock.calls[0]![0].enabled).toBe(true);
   });
 
+  it.each([
+    '2030-01-15T09:30:42.123Z',
+    '2030-11-03T06:30:00.000Z', // The second 01:30 in America/New_York.
+  ])('keeps the exact one-shot instant %s when only the prompt changes', async (at) => {
+    const { onSubmit } = renderDialog({
+      mode: 'edit',
+      initialData: makeJob({ scheduleKind: 'at', at }),
+    });
+
+    await userEvent.type(screen.getByLabelText('Prompt'), ' today');
+    await save(/save changes/i);
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ schedule: { kind: 'at', at } }));
+  });
+
+  it.each([
+    ['2030-01-15T09:31', new Date(2030, 0, 15, 9, 31)],
+    ['2030-01-15T09:30', new Date(2030, 0, 15, 9, 30, 42, 123)],
+  ] as const)('uses the final local minute %s after retyping a one-shot time', async (value, expected) => {
+    const at = new Date(2030, 0, 15, 9, 30, 42, 123).toISOString();
+    const { onSubmit } = renderDialog({
+      mode: 'edit',
+      initialData: makeJob({ scheduleKind: 'at', at }),
+    });
+
+    const input = screen.getByLabelText('Date & time');
+    expect(input).toHaveValue('2030-01-15T09:30');
+    await userEvent.clear(input);
+    await userEvent.type(input, value);
+    await save(/save changes/i);
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      schedule: { kind: 'at', at: expected.toISOString() },
+    }));
+  });
+
   it('creates new jobs on the main agent, enabled', async () => {
     const { onSubmit } = renderDialog({ mode: 'create' });
 

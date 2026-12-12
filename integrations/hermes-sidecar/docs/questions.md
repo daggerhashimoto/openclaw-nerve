@@ -32,6 +32,8 @@ Hermes decorates a prompt for chat apps. The sidecar undoes that:
 
 ### Answers
 
+After a reload, Nerve rebuilds the summary lines from a `clarify` call and its matching result in chat history. Each answer or skip gets its own line. On timeout only the first unanswered question expired: Hermes never asked the rest. A partial history may not have both entries yet. Reading history never reopens the form; only live events and `question.list` tell Nerve what still waits.
+
 | What the operator does in Nerve | What Hermes gets as `answer` | What the clarify tool reports to the model |
 |---|---|---|
 | Picks a choice | the choice, without ` (Recommended)` | `answered`, that choice |
@@ -100,7 +102,6 @@ Nerve's clarify timeout countdown comes from `HERMES_SIDECAR_QUESTIONS_TIMEOUT_S
 - **What Hermes carries and the record does not:** the clarify tool's own result (its `outcome` and per-question `status`, such as `timed_out`) stays in Hermes' transcript, where Nerve's chat shows it as the tool's result.
 - **Who answered.** `resolvedBy` and `resolutionId` are not sent to Hermes, which has no place for them, and not echoed.
 - **Questions from Hermes' session chat endpoint** (`/api/sessions/{id}/chat/stream`): the sidecar runs turns through `/v1/runs` only.
-- **Question summaries after a page reload.** Nerve keeps the summary lines of ended questions in the page's memory and builds them from the question events it saw; `question.list` holds only pending questions, as OpenClaw's does. After a reload the summaries are gone, with an OpenClaw gateway as with the sidecar. The chat still shows the clarify tool's call and result, which hold the question and the answer.
 - **Typed text that is an option's value.** Nerve sends picked options and "Other" text in one list of strings (`src/features/questions/questionModel.ts` `answersForQuestion`), as OpenClaw's protocol has it, so text typed as exactly `clarify-choice:<n>` is taken as that option. Telling them apart needs a change to Nerve and the protocol.
 - **A message typed into the chat box while two questions of one clarify call show.** A question Hermes settled stays in the list until the sidecar knows how it ended, which can be when the whole clarify call ends. Nerve puts a message typed into the chat box into the oldest question it shows (`src/features/questions/useQuestions.ts` `routeComposerMessage`), which can be that settled one; submitting it there is refused. The question can still be picked by hand. Nerve has no way to show a question that waits for its outcome but takes no answer; that needs a change to Nerve and the protocol.
 - **A tab that misses a renewal.** A tab that is away when a question's time limit is renewed, and stays away until 2 s past the old limit, ends the question on its own. Back online, the list gives it the renewed question, but Nerve does not take back a question it ended (`src/features/questions/questionModel.ts` `applyRequested`), so that tab can answer it only after a reload. Other tabs, and Hermes, are not affected. The fix is in Nerve: let a listed pending question replace one the tab ended on its own.

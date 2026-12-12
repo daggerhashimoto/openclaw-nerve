@@ -14,7 +14,7 @@ import { z } from 'zod';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
-import { readText } from '../lib/files.js';
+import { writeTextAtomically } from '../lib/files.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { broadcast } from './events.js';
 import { withMutex } from '../lib/mutex.js';
@@ -22,7 +22,7 @@ import type { MemoryItem } from '../types.js';
 import { resolveAgentWorkspace, type AgentWorkspace } from '../lib/agent-workspace.js';
 import { isWorkspaceLocal } from '../lib/workspace-detect.js';
 import { gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
-import { gatewayUnsupportedAction, unsupportedRequirement } from '../lib/gateway-support.js';
+import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 
 /**
  * A failed write to MEMORY.md through the gateway. "Not available on this gateway" when it does
@@ -239,7 +239,7 @@ async function deleteMemory(
 
     // Clean up and save
     const cleaned = cleanBlankLines(result);
-    await fs.writeFile(filePath, cleaned.join('\n'), 'utf-8');
+    await writeTextAtomically(filePath, cleaned.join('\n'));
 
     return { deleted: true, file: path.basename(filePath) };
   } catch (err) {
@@ -248,69 +248,40 @@ async function deleteMemory(
   }
 }
 
-// invokeGatewayTool imported from shared module
-
-/**
- * Append a bullet point to MEMORY.md under the given section heading.
- * If the section doesn't exist, create it at the end of the file.
- */
-async function appendToMemoryFile(text: string, section: string, filePath: string): Promise<void> {
-  let content = '';
+async function readMemoryFile(filePath: string): Promise<string | null> {
   try {
-    content = await fs.readFile(filePath, 'utf-8');
-  } catch {
-    // File doesn't exist yet — start fresh
-    content = '# MEMORY.md\n';
+    return await fs.readFile(filePath, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
   }
+}
 
-  const lines = content.split('\n');
-  const sectionHeader = `## ${section}`;
-
-  // Find the section
-  let sectionStart = -1;
-  let sectionEnd = lines.length; // default: end of file
-
-  for (let i = 0; i < lines.length; i++) {
+/** Insert a single bullet without reformatting other sections. */
+function appendMemory(content: string | null, text: string, section: string): string {
+  const original = content === null ? '# MEMORY.md\n' : content;
+  const newline = original.includes('\r\n') ? '\r\n' : '\n';
+  const lines = original.split('\n');
+  const header = `## ${section}`;
+  const start = lines.findIndex(line => line.trim().toLowerCase() === header.toLowerCase());
+  if (start === -1) {
+    const separator = original.endsWith('\n') ? newline : newline + newline;
+    return `${original}${separator}${header}${newline}- ${text}${newline}`;
+  }
+  let insertAt = start + 1;
+  for (let i = start + 1; i < lines.length; i++) {
     const trimmed = lines[i].trim();
-    if (sectionStart === -1) {
-      if (trimmed.toLowerCase() === sectionHeader.toLowerCase()) {
-        sectionStart = i;
-      }
-    } else {
-      // Found section, look for next section header
-      if (trimmed.startsWith('## ')) {
-        sectionEnd = i;
-        break;
-      }
-    }
+    if (trimmed.startsWith('## ')) break;
+    if (trimmed) insertAt = i + 1;
   }
+  lines.splice(insertAt, 0, `- ${text}${newline === '\r\n' && insertAt < lines.length ? '\r' : ''}`);
+  return lines.join('\n');
+}
 
-  const bulletLine = `- ${text}`;
-
-  if (sectionStart === -1) {
-    // Section doesn't exist — append new section at end of file
-    // Ensure trailing newline before new section
-    const trimmedEnd = content.trimEnd();
-    const newContent = `${trimmedEnd}\n\n${sectionHeader}\n${bulletLine}\n`;
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, newContent, 'utf-8');
-  } else {
-    // Section exists — find the last non-blank line within the section to append after
-    let insertAt = sectionEnd;
-    // Walk backwards from sectionEnd to find last content line in section
-    for (let i = sectionEnd - 1; i > sectionStart; i--) {
-      if (lines[i].trim() !== '') {
-        insertAt = i + 1;
-        break;
-      }
-    }
-
-    // Insert the bullet line
-    lines.splice(insertAt, 0, bulletLine);
-    const cleaned = cleanBlankLines(lines);
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, cleaned.join('\n'), 'utf-8');
-  }
+async function appendToMemoryFile(text: string, section: string, filePath: string): Promise<void> {
+  const existing = await readMemoryFile(filePath);
+  if (existing === null) await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await writeTextAtomically(filePath, appendMemory(existing, text, section), existing === null);
 }
 
 /** Parse MEMORY.md content into MemoryItem array. */
@@ -341,8 +312,7 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
 
   const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
 
-  // Parse MEMORY.md: local workspaces treat non-ENOENT read errors as 500;
-  // remote workspaces ignore local read errors and fall back to gateway.
+  // List the same MEMORY.md that add, edit and delete will target.
   let content = '';
   if (isLocal) {
     try {
@@ -355,20 +325,12 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
     }
   } else {
     try {
-      content = await fs.readFile(workspace.memoryPath, 'utf8');
-    } catch {
-      // Ignore local read errors in remote mode and retrieve MEMORY.md from gateway.
-    }
-    if (!content) {
-      try {
-        const file = await gatewayFilesGet(workspace.agentId, 'MEMORY.md');
-        if (file) {
-          content = file.content;
-        }
-      } catch (gwErr) {
-        console.warn('[memories] Gateway MEMORY.md fallback failed:', (gwErr as Error).message);
-        return c.json({ ok: false, error: 'Failed to read MEMORY.md' }, 500);
-      }
+      content = (await gatewayFilesGet(workspace.agentId, 'MEMORY.md'))?.content ?? '';
+    } catch (gwErr) {
+      const missing = unsupportedRequirement(gwErr);
+      if (missing) return gatewayUnsupportedRead(c, missing);
+      console.warn('[memories] Gateway MEMORY.md fallback failed:', (gwErr as Error).message);
+      return c.json({ ok: false, error: 'Failed to read MEMORY.md' }, 500);
     }
   }
 
@@ -442,19 +404,17 @@ app.get('/api/memories/section', rateLimitGeneral, async (c) => {
 
   try {
     const filePath = getMemoryFilePath(workspace, date);
-    let content = await readText(filePath);
-    if (!content) {
-      const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
-      if (!isLocal) {
-        const remoteName = date ? `memory/${date}.md` : 'MEMORY.md';
-        try {
-          const file = await gatewayFilesGet(workspace.agentId, remoteName);
-          if (file) {
-            content = file.content;
-          }
-        } catch (err) {
-          console.warn(`[memories] Gateway ${remoteName} section fallback failed:`, (err as Error).message);
-        }
+    const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
+    let content: string | null;
+    if (isLocal || date) {
+      content = await readMemoryFile(filePath);
+    } else {
+      try {
+        content = (await gatewayFilesGet(workspace.agentId, 'MEMORY.md'))?.content ?? null;
+      } catch (err) {
+        const missing = unsupportedRequirement(err);
+        if (missing) return gatewayUnsupportedRead(c, missing);
+        return c.json({ ok: false, error: 'Could not read the memory file. Try again.' }, 502);
       }
     }
     if (!content) {
@@ -539,33 +499,7 @@ app.post(
         try {
           await withMutex(getMutexKey(workspace.agentId), async () => {
             const file = await gatewayFilesGet(workspace.agentId, 'MEMORY.md');
-            let content = file?.content || '# MEMORY.md\n';
-            const sectionHeader = `## ${section}`;
-            const bulletLine = `- ${trimmedText}`;
-
-            const lines = content.split('\n');
-            let sectionStart = -1;
-            let sectionEnd = lines.length;
-            for (let i = 0; i < lines.length; i++) {
-              const trimmed = lines[i].trim();
-              if (sectionStart === -1) {
-                if (trimmed.toLowerCase() === sectionHeader.toLowerCase()) sectionStart = i;
-              } else if (trimmed.startsWith('## ')) {
-                sectionEnd = i;
-                break;
-              }
-            }
-            if (sectionStart !== -1) {
-              // Insert after last non-blank line in section
-              let insertAt = sectionEnd;
-              for (let i = sectionEnd - 1; i > sectionStart; i--) {
-                if (lines[i].trim() !== '') { insertAt = i + 1; break; }
-              }
-              lines.splice(insertAt, 0, bulletLine);
-              content = lines.join('\n');
-            } else {
-              content = `${content.trimEnd()}\n\n${sectionHeader}\n${bulletLine}\n`;
-            }
+            const content = appendMemory(file === null ? null : file.content, trimmedText, section);
             await gatewayFilesSet(workspace.agentId, 'MEMORY.md', content);
           });
         } catch (err) {
@@ -693,13 +627,13 @@ app.put(
       if (isLocal || date) {
         // Daily files are always local-only; MEMORY.md tries local first
         result = await withMutex(getMutexKey(workspace.agentId), async () => {
-          const fileContent = await readText(filePath);
+          const fileContent = await readMemoryFile(filePath);
           if (!fileContent) {
             return { ok: false as const, error: 'File not found', status: 404 as const };
           }
           const replaced = replaceSectionContent(fileContent);
           if (!replaced.ok) return replaced;
-          await fs.writeFile(filePath, replaced.newContent, 'utf-8');
+          await writeTextAtomically(filePath, replaced.newContent);
           return { ok: true as const };
         });
       } else {

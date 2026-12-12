@@ -29,9 +29,15 @@ vi.mock('./release-resolver.js', () => ({
 }));
 vi.mock('./snapshot.js', () => ({
   createSnapshot: vi.fn(() => ({ ref: 'abcdef1234567890', version: '1.0.0' })),
+  publishSnapshot: vi.fn(),
+  reconcileCheckout: vi.fn(() => false),
 }));
 vi.mock('./installer.js', () => ({
-  gitFetchAndCheckout: vi.fn(),
+  requireCleanCheckout: vi.fn(),
+  gitFetchTags: vi.fn(),
+  gitCheckoutTag: vi.fn(),
+  checkoutRevision: vi.fn(() => 'abcdef1234567890'),
+  gitCheckoutLocal: vi.fn(),
   buildProject: vi.fn(),
   refreshBundledSkills: mocks.refreshBundledSkills,
 }));
@@ -43,10 +49,10 @@ vi.mock('./health.js', () => ({
 vi.mock('./rollback.js', () => ({ rollback: mocks.rollback }));
 
 const { orchestrate } = await import('./orchestrator.js');
-const { EXIT_CODES } = await import('./types.js');
-const { createSnapshot } = await import('./snapshot.js');
+const { EXIT_CODES, UpdateError } = await import('./types.js');
+const { createSnapshot, publishSnapshot } = await import('./snapshot.js');
 const { resolveVersion } = await import('./release-resolver.js');
-const { gitFetchAndCheckout, buildProject } = await import('./installer.js');
+const { checkoutRevision, requireCleanCheckout, gitFetchTags, gitCheckoutTag, gitCheckoutLocal, buildProject } = await import('./installer.js');
 
 function makeReporter(): Reporter {
   return {
@@ -95,6 +101,75 @@ describe('orchestrate', () => {
     mocks.refreshBundledSkills.mockReturnValue({ ok: true });
     mocks.rollback.mockResolvedValue({ success: true, snapshot: { version: '1.0.0' } });
     mocks.checkHealth.mockResolvedValue({ healthy: true, versionMatch: true, reportedVersion: '1.1.0' });
+  });
+
+  it.each([true, false])('refuses local edits before changing anything (rollback=%s)', async rollback => {
+    vi.mocked(requireCleanCheckout).mockImplementationOnce(() => { throw new UpdateError('edits', 'preflight', 10); });
+    expect(await orchestrate({ ...options, rollback }, makeReporter())).toBe(EXIT_CODES.PREFLIGHT);
+    expect(createSnapshot).not.toHaveBeenCalled();
+    expect(gitCheckoutTag).not.toHaveBeenCalled();
+    expect(mocks.rollback).not.toHaveBeenCalled();
+  });
+
+  it('does not replace the recovery point or roll back after a failed fetch', async () => {
+    vi.mocked(gitFetchTags).mockImplementationOnce(() => { throw new UpdateError('offline', 'update', 40); });
+    expect(await orchestrate(options, makeReporter())).toBe(EXIT_CODES.BUILD);
+    expect(createSnapshot).not.toHaveBeenCalled();
+    expect(gitCheckoutTag).not.toHaveBeenCalled();
+    expect(buildProject).not.toHaveBeenCalled();
+    expect(mocks.rollback).not.toHaveBeenCalled();
+  });
+
+  it('keeps the prior recovery point when git refuses checkout', async () => {
+    vi.mocked(gitCheckoutTag).mockImplementationOnce(() => { throw new UpdateError('checkout refused', 'update', 40); });
+    expect(await orchestrate(options, makeReporter())).toBe(EXIT_CODES.BUILD);
+    expect(createSnapshot).toHaveBeenCalledOnce();
+    expect(publishSnapshot).not.toHaveBeenCalled();
+    expect(buildProject).not.toHaveBeenCalled();
+    expect(mocks.rollback).not.toHaveBeenCalled();
+  });
+
+  it('returns to the captured revision if the recovery point cannot be published', async () => {
+    vi.mocked(publishSnapshot).mockImplementationOnce(() => { throw new Error('disk full'); });
+    const reporter = makeReporter();
+    expect(await orchestrate(options, reporter)).toBe(EXIT_CODES.BUILD);
+    expect(reporter.fail).toHaveBeenCalledWith(expect.stringContaining('disk full'));
+    expect(gitCheckoutLocal).toHaveBeenCalledWith(options.cwd, 'abcdef1234567890');
+    expect(buildProject).not.toHaveBeenCalled();
+    expect(mocks.rollback).not.toHaveBeenCalled();
+  });
+
+  it('reports both failures when the checkout cannot be restored', async () => {
+    vi.mocked(publishSnapshot).mockImplementationOnce(() => { throw new Error('disk full'); });
+    vi.mocked(gitCheckoutLocal).mockImplementationOnce(() => { throw new Error('refused checkout'); });
+    const reporter = makeReporter();
+    expect(await orchestrate(options, reporter)).toBe(EXIT_CODES.ROLLBACK);
+    expect(reporter.fail).toHaveBeenCalledWith(expect.stringMatching(/disk full.*abcdef1234567890.*refused checkout/));
+    expect(buildProject).not.toHaveBeenCalled();
+    expect(mocks.rollback).not.toHaveBeenCalled();
+  });
+
+  it('restores the captured checkout when a hook fails after HEAD moves', async () => {
+    vi.mocked(gitCheckoutTag).mockImplementationOnce(() => { throw new UpdateError('hook failed', 'update', 40); });
+    vi.mocked(checkoutRevision).mockReturnValueOnce('fedcba9876543210');
+    expect(await orchestrate(options, makeReporter())).toBe(EXIT_CODES.BUILD);
+    expect(gitCheckoutLocal).toHaveBeenCalledWith(options.cwd, 'abcdef1234567890');
+    expect(publishSnapshot).not.toHaveBeenCalled();
+    expect(buildProject).not.toHaveBeenCalled();
+  });
+
+  it('rejects a rollback preview before touching the checkout or service', async () => {
+    expect(await orchestrate({ ...options, rollback: true, dryRun: true }, makeReporter())).toBe(EXIT_CODES.PREFLIGHT);
+    expect(mocks.rollback).not.toHaveBeenCalled();
+    expect(mocks.detectServiceManager).not.toHaveBeenCalled();
+    expect(buildProject).not.toHaveBeenCalled();
+  });
+
+  it('still rolls back a checked-out version whose build failed', async () => {
+    vi.mocked(buildProject).mockImplementationOnce(() => { throw new UpdateError('build failed', 'build', 40); });
+    expect(await orchestrate(options, makeReporter())).toBe(EXIT_CODES.BUILD);
+    expect(gitCheckoutTag).toHaveBeenCalledWith(options.cwd, 'v1.1.0');
+    expect(mocks.rollback).toHaveBeenCalledOnce();
   });
 
   it('rolls back and exits with the restart code when the restart command throws', async () => {
@@ -177,7 +252,7 @@ describe('orchestrate', () => {
       expect(code).toBe(EXIT_CODES.PREFLIGHT);
       expect(resolveVersion).toHaveBeenCalledTimes(1);
       expect(createSnapshot).not.toHaveBeenCalled();
-      expect(gitFetchAndCheckout).not.toHaveBeenCalled();
+      expect(gitCheckoutTag).not.toHaveBeenCalled();
       expect(buildProject).not.toHaveBeenCalled();
       expect(mocks.rollback).not.toHaveBeenCalled();
       expect(reporter.fail).toHaveBeenCalledWith(

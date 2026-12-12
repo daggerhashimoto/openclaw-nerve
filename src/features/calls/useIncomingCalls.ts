@@ -120,6 +120,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   // browsers that refuse `replaceState` and keep it in the URL.
   const urlLinkTakenRef = useRef(false);
   const loadedRef = useRef(false);
+  const loadingCount = useRef(0);
   // Dismissals the server confirmed (a `dismissedAt` from an event or a list).
   // A dismissal never undoes, so an older copy that arrives later (a slow
   // response) must not put the call back.
@@ -356,6 +357,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   /** Load the list. A failure is retried a few times, so a queued link or action still runs. */
   const load = useCallback(async (retry: number) => {
     clearRetry();
+    loadingCount.current++;
     // A list that was already out when the hook was switched off or went away
     // must not land: nothing it carries is wanted any more, and a queued link
     // must not act from it.
@@ -392,6 +394,8 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
           void loadRef.current(retry + 1);
         }, delay);
       }
+    } finally {
+      loadingCount.current--;
     }
   }, [act, applySnapshot, clearRetry]);
   useEffect(() => {
@@ -447,6 +451,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       void act(link.callId, link.action);
     } else {
       pendingLinkRef.current = link;
+      if (!loadingCount.current && !retryTimerRef.current) void loadRef.current(0);
     }
   }, [act]);
 
@@ -459,7 +464,6 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       const link = takeCallDeepLink();
       if (link) pendingLinkRef.current = link;
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the initial fetch sets state only after the request resolves
     void refresh();
   }, [enabled, refresh]);
 

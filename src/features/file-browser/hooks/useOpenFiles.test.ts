@@ -116,6 +116,27 @@ describe('useOpenFiles', () => {
     expect(result.current.hasAnyDirtyFiles).toBe(false);
   });
 
+  it('adopts canonical saved text without replacing an edit made during the write', async () => {
+    vi.stubGlobal('localStorage', createLocalStorageMock().mock);
+    const second = createDeferred<Response>();
+    vi.mocked(fetch).mockResolvedValueOnce(createJsonResponse({ ok: true, content: 'old', mtime: 1, remoteWorkspace: true }))
+      .mockResolvedValueOnce(createJsonResponse({ ok: true, content: 'Saved', mtime: 2 }))
+      .mockReturnValueOnce(second.promise);
+    const { result } = renderHook(() => useOpenFiles());
+    await act(async () => { await result.current.openFile('MEMORY.md'); });
+    act(() => result.current.updateContent('MEMORY.md', 'Saved  '));
+    await act(async () => { await result.current.saveFile('MEMORY.md'); });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'Saved', savedContent: 'Saved', dirty: false });
+    act(() => result.current.updateContent('MEMORY.md', 'Next  '));
+    const saving = result.current.saveFile('MEMORY.md');
+    act(() => result.current.updateContent('MEMORY.md', 'Newer'));
+    await act(async () => {
+      second.resolve(createJsonResponse({ ok: true, content: 'Next', mtime: 3 }));
+      await saving;
+    });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'Newer', savedContent: 'Next', dirty: true });
+  });
+
   it('keeps drafts and excludes the other agent’s tabs when opening during restore', async () => {
     vi.stubGlobal('localStorage', createLocalStorageMock().mock);
     const restored = createDeferred<Response>();
@@ -154,12 +175,15 @@ describe('useOpenFiles', () => {
     vi.mocked(fetch).mockResolvedValueOnce(createJsonResponse({ ok: false }, { ok: false, status: 500 }));
     await act(async () => { await result.current.tabLimitDialog!.onConfirm(); });
     expect(result.current.getDirtyFilePaths()).toHaveLength(20);
+    // The first tab finishes a separate save while the operator chose the second.
+    await act(async () => { await result.current.saveFile('0.md'); });
     await act(async () => { await result.current.tabLimitDialog!.onConfirm(); });
     await waitFor(() => expect(result.current.activeTab).toBe('new.md'));
     expect(result.current.openFiles).toHaveLength(20);
-    expect(result.current.getDirtyFilePaths()).toHaveLength(19);
+    expect(result.current.getDirtyFilePaths()).toHaveLength(18);
     expect(result.current.getDirtyFilePaths()).not.toContain('1.md');
-    expect(result.current.openFiles[0].content).toBe('draft 0');
+    expect(result.current.openFiles[0].path).toBe('0.md');
+    expect(result.current.openFiles.map(file => file.path)).not.toContain('1.md');
   });
 
   it('persists open tabs under agent-scoped keys', async () => {

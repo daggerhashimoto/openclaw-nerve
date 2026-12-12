@@ -1249,6 +1249,7 @@ describe('useModelEffort', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_000);
       });
+      expect(result.current.selectedEffort).toBe('high');
       rooms.sessions = rooms.sessions.map((row) => (row.key === MAIN ? { ...row, thinkingLevel: 'medium' } : row));
       rerender();
       expect(result.current.selectedEffort).toBe('medium');

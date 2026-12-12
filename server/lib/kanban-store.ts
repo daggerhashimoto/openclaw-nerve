@@ -127,6 +127,8 @@ function abortRunOnLeave(task: KanbanTask, previous: TaskStatus, now: number): v
 
 export interface KanbanTask {
   id: string;
+  /** Slugs may be reused after deletion. Older cards predate creation IDs. */
+  creationId?: string;
   title: string;
   description?: string;
   status: TaskStatus;
@@ -247,8 +249,8 @@ export interface TaskFilters {
 export class VersionConflictError extends Error {
   serverVersion: number;
   latest: KanbanTask;
-  constructor(serverVersion: number, latest: KanbanTask) {
-    super('version_conflict');
+  constructor(serverVersion: number, latest: KanbanTask, reason = 'version_conflict') {
+    super(reason);
     this.name = 'VersionConflictError';
     this.serverVersion = serverVersion;
     this.latest = latest;
@@ -623,10 +625,17 @@ export class KanbanStore {
     return page.result!;
   }
 
-  async readTaskPage(filters: TaskFilters, knownRevision?: string) {
+  async runningTasks(): Promise<KanbanTask[]> {
+    return this.withStore(async () => {
+      const { data } = await this.readSnapshot();
+      return structuredClone(data.tasks.filter(task => task.status === 'in-progress' && task.run?.status === 'running'));
+    });
+  }
+
+  async readTaskPage(filters: TaskFilters, knownRevisions?: ReadonlySet<string>) {
     return this.withStore(async () => {
       const { data, revision } = await this.readSnapshot();
-      if (knownRevision === revision) return { revision, result: null };
+      if (knownRevisions?.has(revision) || knownRevisions?.has('*')) return { revision, result: null };
       let tasks = data.tasks.slice();
 
       // Apply filters
@@ -725,6 +734,7 @@ export class KanbanStore {
         : canonicalizeKanbanAssignee(input.assignee);
       const task: KanbanTask = {
         id: uniqueSlugId(input.title, existingIds),
+        creationId: crypto.randomUUID(),
         title: input.title,
         description: input.description,
         status: targetStatus,
@@ -883,7 +893,7 @@ export class KanbanStore {
       // in the full column before assigning the position, keeping hidden cards in order.
       if (anchor) {
         const neighbour = columnTasks.findIndex(t => t.id === anchor.id);
-        if (neighbour === -1) throw new VersionConflictError(task.version, task);
+        if (neighbour === -1) throw new VersionConflictError(task.version, task, 'anchor_changed');
         targetIndex = neighbour + (anchor.side === 'after' ? 1 : 0);
       }
       const clampedIndex = Math.max(0, Math.min(targetIndex, columnTasks.length));
@@ -976,7 +986,7 @@ export class KanbanStore {
 
   async executeTask(
     id: string,
-    options?: { model?: string; thinking?: KanbanTask['thinking']; sessionKey?: string; parentSessionKey?: string; version?: number },
+    options?: { model?: string; thinking?: KanbanTask['thinking']; sessionKey?: string; parentSessionKey?: string; version?: number; creationId?: string | null },
     actor?: string,
   ): Promise<KanbanTask> {
     return this.withStore(async () => {
@@ -986,7 +996,8 @@ export class KanbanStore {
 
       const task = data.tasks[idx];
 
-      if (options?.version !== undefined && task.version !== options.version) {
+      if ((options?.version !== undefined && task.version !== options.version)
+        || (options?.creationId !== undefined && (task.creationId ?? null) !== options.creationId)) {
         throw new VersionConflictError(task.version, task);
       }
 
@@ -1346,7 +1357,7 @@ export class KanbanStore {
         taskId,
         detail: error ? `session=${sessionKey},error: ${error}` : `session=${sessionKey},success`,
       });
-      return task;
+      return data.tasks[idx]!;
     });
   }
 
@@ -1482,10 +1493,10 @@ export class KanbanStore {
     return list.proposals!;
   }
 
-  async readProposalList(statusFilter?: ProposalStatus, knownRevision?: string) {
+  async readProposalList(statusFilter?: ProposalStatus, knownRevisions?: ReadonlySet<string>) {
     return this.withStore(async () => {
       const { data, revision } = await this.readSnapshot();
-      if (knownRevision === revision) return { revision, proposals: null };
+      if (knownRevisions?.has(revision) || knownRevisions?.has('*')) return { revision, proposals: null };
       let proposals = data.proposals.slice();
       if (statusFilter) {
         proposals = proposals.filter((p) => p.status === statusFilter);
@@ -1523,6 +1534,7 @@ export class KanbanStore {
         : undefined;
     const task: KanbanTask = {
       id: uniqueSlugId(title, existingIds),
+      creationId: crypto.randomUUID(),
       title,
       description,
       status: targetStatus,

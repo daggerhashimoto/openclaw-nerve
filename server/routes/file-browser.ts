@@ -776,19 +776,31 @@ app.put('/api/files/write', async (c) => {
   }
 
   try {
+    let expectedHash: string | undefined;
     if (typeof expectedMtime === 'number') {
       const current = await gatewayFilesGet(workspace.agentId, basename);
       if (!current || current.updatedAtMs !== expectedMtime) {
         return c.json({ ok: false, error: 'Gateway file changed since you loaded it', currentMtime: current?.updatedAtMs }, 409);
       }
+      expectedHash = current.hash;
     }
-    await gatewayFilesSet(workspace.agentId, basename, content);
+    const written = await gatewayFilesSet(workspace.agentId, basename, content, expectedHash);
     const saved = await gatewayFilesGet(workspace.agentId, basename);
-    if (!saved || saved.content !== content) {
+    // Hermes renders memory entries back to canonical Markdown. Accept it only
+    // when the acknowledged version and the independent read agree exactly.
+    const normalized = (basename === 'MEMORY.md' || basename === 'USER.md')
+      && written?.name === basename && written.hash && written.hash === saved?.hash
+      && written.content === saved.content;
+    if (!saved || (saved.content !== content && !normalized)) {
       return c.json({ ok: false, error: 'Could not verify this save on the gateway. Your edits are still here.' }, 502);
     }
-    return c.json({ ok: true, remoteWorkspace: true, mtime: saved.updatedAtMs });
+    return c.json({ ok: true, remoteWorkspace: true, mtime: saved.updatedAtMs,
+      ...(saved.content !== content ? { content: saved.content } : {}),
+    });
   } catch (err) {
+    if (err instanceof Error && 'fileConflict' in err && err.fileConflict === true) {
+      return c.json({ ok: false, error: 'Gateway file changed since you loaded it' }, 409);
+    }
     const missing = unsupportedRequirement(err);
     if (missing) return gatewayUnsupportedAction(c, missing, { remoteWorkspace: true });
     console.error('[file-browser] Gateway write fallback failed:', (err as Error).message);

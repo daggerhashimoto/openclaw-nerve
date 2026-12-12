@@ -108,10 +108,12 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const tokenRangeRef = useRef(tokenRange);
   /** Counts usage reads, so a late "not available" can tell a newer read was made after it. */
   const tokenRequestRef = useRef(0);
+  const memoryRequestRef = useRef(0);
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
     const requestAgentId = activeAgentId;
     const rev = claimMemoryRevision(requestAgentId);
+    const request = ++memoryRequestRef.current;
     const params = new URLSearchParams({ agentId: requestAgentId });
     const current = () => !signal?.aborted && agentIdRef.current === requestAgentId && isLatestMemoryRevision(requestAgentId, rev);
     let received = false;
@@ -131,8 +133,8 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
         console.debug('[DashboardData] Failed to refresh memories:', err.message);
       }
     } finally {
-      if (current()) {
-        setMemoriesFailed(!received);
+      if (request === memoryRequestRef.current && agentIdRef.current === requestAgentId) {
+        if (current()) setMemoriesFailed(!received);
         setMemoriesLoading(false);
       }
     }

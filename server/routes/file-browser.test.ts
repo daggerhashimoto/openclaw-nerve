@@ -594,6 +594,26 @@ describe('file-browser routes', () => {
   });
 
   describe('PUT /api/files/write', () => {
+    it('checks the revision at write time and verifies normalized Hermes memory', async () => {
+      const app = await buildApp({ remote: true });
+      const rpc = await import('../lib/gateway-rpc.js');
+      const file = { name: 'MEMORY.md', path: 'MEMORY.md', content: '## General\n- One\n', missing: false, hash: 'a'.repeat(64), updatedAtMs: 10, size: 17 };
+      const saved = { ...file, content: '## General\n- One\n- Two\n', hash: 'b'.repeat(64), updatedAtMs: 11 };
+      const content = '## General\n- One\n\n- Two\n';
+      const write = () => app.request('/api/files/write', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: file.name, source: 'gateway', content, expectedMtime: 10 }),
+      });
+      vi.mocked(rpc.gatewayFilesGet).mockResolvedValueOnce(file).mockResolvedValueOnce(saved).mockResolvedValue(file);
+      vi.mocked(rpc.gatewayFilesSet).mockResolvedValueOnce(saved)
+        .mockRejectedValueOnce(Object.assign(new Error('changed'), { fileConflict: true }))
+        .mockResolvedValueOnce(saved);
+      expect(await (await write()).json()).toMatchObject({ ok: true, content: saved.content, mtime: 11 });
+      expect(rpc.gatewayFilesSet).toHaveBeenCalledWith('main', file.name, content, file.hash);
+      expect((await write()).status).toBe(409);
+      expect((await write()).status).toBe(502);
+    });
+
     it.each([false, true])('saves to the gateway and checks its mtime, including Keep mine (forced=%s)', async forcedRemote => {
       const app = await buildApp({ remote: true, forcedRemote });
       const rpc = await import('../lib/gateway-rpc.js');
@@ -601,6 +621,7 @@ describe('file-browser routes', () => {
       vi.mocked(rpc.gatewayFilesGet).mockImplementation(async () => file);
       vi.mocked(rpc.gatewayFilesSet).mockImplementation(async (_id, _name, content) => {
         file = { ...file, content, updatedAtMs: file.updatedAtMs + 1 };
+        return file;
       });
       const read = async () => (await app.request('/api/files/read?path=SOUL.md')).json();
       const write = (content: string, expectedMtime?: number) => app.request('/api/files/write', {

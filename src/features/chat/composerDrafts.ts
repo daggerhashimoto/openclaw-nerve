@@ -18,6 +18,7 @@ interface UnknownDelivery {
   sentIds: ReadonlySet<string>;
   voice: boolean;
   checked?: boolean;
+  edited?: boolean;
 }
 
 interface Snapshot {
@@ -26,6 +27,7 @@ interface Snapshot {
   attachmentError: string | null;
   answering?: string;
   privateAnswer?: boolean;
+  privateSpeech?: { questionId: string; text: string };
   sending: boolean;
   staging: number;
   unknown?: UnknownDelivery;
@@ -61,9 +63,14 @@ class ComposerDraft {
     return () => { this.listeners.delete(listener); };
   };
   get visible() { return this.listeners.size > 0; }
+  // The recording can outlive this room's visible composer.
+  retain = () => this.subscribe(() => {});
 
   update = (patch: Partial<Snapshot>) => {
     if (this.disposed) return;
+    if (patch.text !== undefined && patch.text !== this.value.text && this.value.unknown && !('unknown' in patch)) {
+      patch = { ...patch, unknown: { ...this.value.unknown, edited: true } };
+    }
     this.value = { ...this.value, ...patch };
     rememberDraft(this.room, this.value);
     this.listeners.forEach((listener) => listener());
@@ -166,8 +173,8 @@ export function composerDraftFor(room: string) {
     const inactive = [...rooms].filter(([, entry]) => !entry.visible && entry !== draft);
     const evicted = inactive.find(([, entry]) => {
       const snap = entry.read();
-      return !snap.text && !snap.stagedAttachments.length && !snap.unknown && !snap.sending && !snap.staging;
-    }) ?? inactive[0];
+      return !snap.text && !snap.privateSpeech && !snap.stagedAttachments.length && !snap.unknown && !snap.sending && !snap.staging;
+    });
     if (evicted) {
       rooms.delete(evicted[0]);
       evicted[1].dispose();
@@ -188,9 +195,11 @@ export function reconcileComposerDelivery(room: string, rows: readonly ChatMsg[]
   // Remove only the recovered portion. Later edits and files stay in the box.
   const { text, voice } = unknown;
   let remaining = snapshot.text;
-  if (remaining === text) remaining = '';
-  else if (text && !voice && remaining.startsWith(text + '\n\n')) remaining = remaining.slice(text.length + 2);
-  else if (text && voice && remaining.endsWith('\n\n' + text)) remaining = remaining.slice(0, -text.length - 2);
+  if (!unknown.edited) {
+    if (remaining === text) remaining = '';
+    else if (text && !voice && remaining.startsWith(text + '\n\n')) remaining = remaining.slice(text.length + 2);
+    else if (text && voice && remaining.endsWith('\n\n' + text)) remaining = remaining.slice(0, -text.length - 2);
+  }
   draft.removeSent(unknown.sentIds);
   draft.update({
     unknown: undefined, text: remaining,

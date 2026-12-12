@@ -329,6 +329,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     filePath: string,
     savedContent: string,
     nextMtime: number,
+    submitted: string,
   ) => {
     const dirtyFiles = new Map(dirtyFilesByAgentRef.current.get(targetAgentId) ?? []);
     const snapshot = dirtyFiles.get(filePath);
@@ -338,7 +339,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       return;
     }
 
-    if (snapshot.content === savedContent) {
+    if (snapshot.content === submitted || snapshot.content === savedContent) {
       dirtyFiles.delete(filePath);
     } else {
       // The save went through with the file's current mtime, so whatever the notice was about is settled.
@@ -589,7 +590,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     persistTab(requestAgentId, tab);
   }, [claimStateOwnership]);
 
-  const openFile = useCallback(async (filePath: string) => {
+  const openFile = useCallback(async (filePath: string, replacePath?: string) => {
     const requestAgentId = agentIdRef.current;
     claimStateOwnership(requestAgentId);
     if (openFilesRef.current.some((file) => file.path === filePath)) {
@@ -611,10 +612,10 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
       let nextBase = baseFiles;
       if (nextBase.length >= MAX_OPEN_TABS) {
-        const oldest = nextBase.find((file) => !file.dirty);
+        const oldest = nextBase.find((file) => !file.dirty && (!replacePath || file.path === replacePath));
         // Recheck in the updater too: an edit queued in this batch may have dirtied the last clean tab.
         if (!oldest) {
-          setTabLimit({ agentId: requestAgentId, requested: filePath, candidate: nextBase[0].path, phase: 'choose' });
+          setTabLimit({ agentId: requestAgentId, requested: filePath, candidate: replacePath ?? nextBase[0].path, phase: 'choose' });
           return baseFiles;
         }
         nextBase = nextBase.filter((file) => file.path !== oldest.path);
@@ -633,9 +634,9 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       const next = [...nextBase, newFile];
       rememberDirtyFiles(requestAgentId, next);
       persistFiles(requestAgentId, next);
+      setActiveTab(filePath);
       return next;
     });
-    setActiveTab(filePath);
 
     if (isRawAssetFile(basename(filePath))) {
       setOpenFiles((prev) => prev.map((file) => (
@@ -746,7 +747,8 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       const data = await res.json().catch(() => null);
 
       if (res.ok && data?.ok) {
-        const savedContent = file.content;
+        const submitted = file.content;
+        const savedContent = typeof data.content === 'string' ? data.content : submitted;
         const ownsRequestState = stateOwnerAgentIdRef.current === requestAgentId;
 
         recentSaveMtimes.current.set(scopedPathKey, data.mtime);
@@ -760,10 +762,12 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
           setOpenFiles((prev) => {
             const next = prev.map((openFile) => {
               if (openFile.path !== filePath) return openFile;
+              const content = openFile.content === submitted ? savedContent : openFile.content;
               return {
                 ...openFile,
+                content,
                 savedContent,
-                dirty: openFile.content !== savedContent,
+                dirty: content !== savedContent,
                 mtime: data.mtime,
                 changedOnDisk: false,
                 saveError: undefined,
@@ -773,7 +777,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
             return next;
           });
         } else {
-          reconcileDirtyFileSnapshotAfterSave(requestAgentId, filePath, savedContent, data.mtime);
+          reconcileDirtyFileSnapshotAfterSave(requestAgentId, filePath, savedContent, data.mtime, submitted);
         }
 
         savingPaths.current.delete(scopedPathKey);
@@ -813,7 +817,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     queueMicrotask(() => {
       if (cancelled || agentIdRef.current !== tabLimit.agentId) return;
       setTabLimit(null);
-      void openFile(tabLimit.requested);
+      void openFile(tabLimit.requested, tabLimit.candidate);
     });
     return () => { cancelled = true; };
   }, [tabLimit, openFile]);

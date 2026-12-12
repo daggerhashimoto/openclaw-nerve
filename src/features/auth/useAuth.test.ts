@@ -215,9 +215,11 @@ describe('useAuth', () => {
     const second = renderHook(() => reloaded.useAuth());
     await waitFor(() => expect(second.result.current.state).toBe('sign-out-pending'));
     expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/auth/logout', '/api/auth/logout']);
-    request.mockResolvedValue(new Response(JSON.stringify({ ok: true })));
+    request.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authEnabled: true, authenticated: false, loginMethod: 'gateway-token' })));
     await act(async () => second.result.current.retry());
     expect(second.result.current.state).toBe('login');
+    expect(second.result.current.usesGatewayToken).toBe(true);
     expect(localStorage.getItem('nerve:sign-out-pending')).toBeNull();
   });
 

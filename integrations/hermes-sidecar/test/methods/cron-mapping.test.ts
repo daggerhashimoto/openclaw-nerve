@@ -1,7 +1,7 @@
 /**
  * The translation between Hermes jobs and OpenClaw's cron jobs (src/methods/cronJobs.ts) and the
  * run-history attribution (src/methods/cronRuns.ts), against jobs and sessions captured from
- * Hermes v1.0.0 (test/fixtures/hs-03-jobs-*.json).
+ * Hermes v1.0.0 (test/fixtures/cron-jobs-*.json).
  */
 import { describe, expect, it } from 'vitest';
 import { normalizeCronJob } from '@/features/workspace/hooks/useCrons';
@@ -73,14 +73,14 @@ function dialogEdit(view: CronJobView, change: (job: ReturnType<typeof normalize
 }
 
 const FORMS: Array<[fixture: string, schedule: Record<string, unknown>]> = [
-  ['hs-03-jobs-create-cron-expr.json', { kind: 'cron', expr: '0 9 * * *' }],
-  ['hs-03-jobs-create-every-2h.json', { kind: 'every', everyMs: 7_200_000 }],
-  ['hs-03-jobs-create-every-monday-9am.json', { kind: 'cron', expr: '0 9 * * 1' }],
-  ['hs-03-jobs-create-weekdays-at-9am.json', { kind: 'cron', expr: '0 9 * * 1-5' }],
-  ['hs-03-jobs-create-interval-30m.json', { kind: 'every', everyMs: 1_800_000 }],
-  ['hs-03-jobs-create-in-45m.json', { kind: 'at', at: '2026-12-09T22:25:51.898Z' }],
-  ['hs-03-jobs-create-iso-timestamp.json', { kind: 'at', at: '2026-12-31T09:00:00.000Z' }],
-  ['hs-03-jobs-create-repeat-timezone.json', { kind: 'every', everyMs: 10_800_000 }],
+  ['cron-jobs-create-cron-expr.json', { kind: 'cron', expr: '0 9 * * *' }],
+  ['cron-jobs-create-every-2h.json', { kind: 'every', everyMs: 7_200_000 }],
+  ['cron-jobs-create-every-monday-9am.json', { kind: 'cron', expr: '0 9 * * 1' }],
+  ['cron-jobs-create-weekdays-at-9am.json', { kind: 'cron', expr: '0 9 * * 1-5' }],
+  ['cron-jobs-create-interval-30m.json', { kind: 'every', everyMs: 1_800_000 }],
+  ['cron-jobs-create-in-45m.json', { kind: 'at', at: '2026-12-09T22:25:51.898Z' }],
+  ['cron-jobs-create-iso-timestamp.json', { kind: 'at', at: '2026-12-31T09:00:00.000Z' }],
+  ['cron-jobs-create-repeat-timezone.json', { kind: 'every', everyMs: 10_800_000 }],
 ];
 
 describe('each schedule form Hermes accepts', () => {
@@ -114,7 +114,7 @@ describe('each schedule form Hermes accepts', () => {
   });
 
   it('keeps a cron expression\'s zone as the job\'s timezone, both ways', () => {
-    const job = { ...capturedJob('hs-03-jobs-create-cron-expr.json'), timezone: 'Europe/Istanbul' };
+    const job = { ...capturedJob('cron-jobs-create-cron-expr.json'), timezone: 'Europe/Istanbul' };
     expect(toCronJob(job, AGENT).schedule).toEqual({ kind: 'cron', expr: '0 9 * * *', tz: 'Europe/Istanbul' });
     expect(scheduleToHermes('cron.add', { kind: 'cron', expr: '0 9 * * *', tz: 'Europe/Istanbul' })).toEqual({ schedule: '0 9 * * *', timezone: 'Europe/Istanbul', oneShot: false });
     expect(scheduleToHermes('cron.add', { kind: 'cron', expr: ' 30  8 * * 1-5 ' })).toEqual({ schedule: '30 8 * * 1-5', timezone: null, oneShot: false });
@@ -143,18 +143,18 @@ describe('each schedule form Hermes accepts', () => {
 describe('a Hermes job as OpenClaw\'s CronJob', () => {
   it('maps every captured job to a valid CronJob', () => {
     const jobs = [
-      ...capturedJobs('hs-03-jobs-list.json'),
-      ...capturedJobs('hs-03-jobs-list-include-disabled.json'),
-      capturedJob('hs-03-jobs-get-after-run.json'),
-      capturedJob('hs-03-jobs-run-now.json'),
-      capturedJob('hs-03-jobs-pause.json'),
-      capturedJob('hs-03-jobs-update.json'),
+      ...capturedJobs('cron-jobs-list.json'),
+      ...capturedJobs('cron-jobs-list-include-disabled.json'),
+      capturedJob('cron-jobs-get-after-run.json'),
+      capturedJob('cron-jobs-run-now.json'),
+      capturedJob('cron-jobs-pause.json'),
+      capturedJob('cron-jobs-update.json'),
     ];
     for (const job of jobs) expectValidPayload('cron', 'CronJob', toCronJob(job, AGENT));
   });
 
   it('reads the last run, the next run and the run state', () => {
-    const view = toCronJob(capturedJob('hs-03-jobs-get-after-run.json'), AGENT);
+    const view = toCronJob(capturedJob('cron-jobs-get-after-run.json'), AGENT);
     expect(view).toMatchObject({
       id: '07ef41b0e7f1',
       agentId: AGENT,
@@ -184,15 +184,15 @@ describe('a Hermes job as OpenClaw\'s CronJob', () => {
   });
 
   it('lists a paused job as disabled, and a queued run-now as due now', () => {
-    expect(toCronJob(capturedJob('hs-03-jobs-pause.json'), AGENT).enabled).toBe(false);
-    const queued = toCronJob(capturedJob('hs-03-jobs-run-now.json'), AGENT);
+    expect(toCronJob(capturedJob('cron-jobs-pause.json'), AGENT).enabled).toBe(false);
+    const queued = toCronJob(capturedJob('cron-jobs-run-now.json'), AGENT);
     expect(queued.state.nextRunAtMs).toBe(Date.parse('2026-12-09T21:40:52.038Z'));
-    const created = toCronJob(capturedJob('hs-03-jobs-create-every-2h.json'), AGENT);
+    const created = toCronJob(capturedJob('cron-jobs-create-every-2h.json'), AGENT);
     expect(created).toMatchObject({ enabled: false, description: 'Hermes job: paused: Created paused; awaiting operator approval..' });
   });
 
   it('says in words what a job made in Hermes\' own apps has beyond OpenClaw\'s shape', () => {
-    const base = capturedJob('hs-03-jobs-get.json');
+    const base = capturedJob('cron-jobs-get.json');
     const rich: HermesJob = {
       ...base,
       skills: ['github-review'],
@@ -223,7 +223,7 @@ describe('a Hermes job as OpenClaw\'s CronJob', () => {
   });
 
   it('reads `deliver` as Hermes does, whatever its type, and never fails the list on it', () => {
-    const base = capturedJob('hs-03-jobs-get.json');
+    const base = capturedJob('cron-jobs-get.json');
     const cases: Array<[unknown, 'none' | 'announce', string | undefined]> = [
       [['telegram:1', ' discord:2 '], 'announce', 'delivers its result to telegram:1,discord:2'],
       [[], 'none', undefined],
@@ -247,7 +247,7 @@ describe('a Hermes job as OpenClaw\'s CronJob', () => {
   });
 
   it('checks the type of every field it reads, as a hand-edited jobs file can hold anything', () => {
-    const base = capturedJob('hs-03-jobs-get.json');
+    const base = capturedJob('cron-jobs-get.json');
     const odd = {
       ...base,
       enabled: 0,
@@ -349,15 +349,15 @@ describe('cron.add params as a Hermes job', () => {
 });
 
 describe('cron.update against the job as it is', () => {
-  const job = capturedJob('hs-03-jobs-get-after-run.json');
+  const job = capturedJob('cron-jobs-get-after-run.json');
   const view = toCronJob(job, AGENT);
 
   it('sends nothing when Nerve saves an edit it did not change', () => {
     expect(planIsEmpty(planUpdate(job, dialogEdit(view), AGENT))).toBe(true);
     // Hermes' own phrase stays as Hermes wrote it: the expression it stands for is not sent back
-    const monday = capturedJob('hs-03-jobs-create-every-monday-9am.json');
+    const monday = capturedJob('cron-jobs-create-every-monday-9am.json');
     expect(planIsEmpty(planUpdate(monday, dialogEdit(toCronJob(monday, AGENT)), AGENT))).toBe(true);
-    const once = capturedJob('hs-03-jobs-create-iso-timestamp.json');
+    const once = capturedJob('cron-jobs-create-iso-timestamp.json');
     expect(planIsEmpty(planUpdate(once, dialogEdit(toCronJob(once, AGENT)), AGENT))).toBe(true);
   });
 
@@ -375,7 +375,7 @@ describe('cron.update against the job as it is', () => {
   });
 
   it('sends only the zone when only a cron expression\'s zone changed, so Hermes keeps its own wording', () => {
-    const weekdays = capturedJob('hs-03-jobs-create-weekdays-at-9am.json');
+    const weekdays = capturedJob('cron-jobs-create-weekdays-at-9am.json');
     const edit = dialogEdit(toCronJob(weekdays, AGENT), (j) => { j.scheduleTz = 'Europe/Istanbul'; });
     expect(edit.schedule).toEqual({ kind: 'cron', expr: '0 9 * * 1-5', tz: 'Europe/Istanbul' });
     expect(planUpdate(weekdays, edit, AGENT)).toEqual({ patch: { timezone: 'Europe/Istanbul' } });
@@ -383,7 +383,7 @@ describe('cron.update against the job as it is', () => {
     const zoned = { ...weekdays, timezone: 'Europe/Istanbul' };
     expect(planUpdate(zoned, { schedule: { kind: 'cron', expr: '0 10 * * 1-5', tz: 'Europe/Istanbul' } }, AGENT)).toEqual({ patch: { schedule: '0 10 * * 1-5' } });
     // A zone an interval pins is not shown, so a cron schedule sent without one does not clear it
-    const interval = { ...capturedJob('hs-03-jobs-create-repeat-timezone.json'), enabled: true, state: 'scheduled', paused_at: null };
+    const interval = { ...capturedJob('cron-jobs-create-repeat-timezone.json'), enabled: true, state: 'scheduled', paused_at: null };
     expect(toCronJob(interval, AGENT).description).toContain('keeps its times in the zone Europe/Istanbul');
     expect(planUpdate(interval, { schedule: { kind: 'cron', expr: '0 7 * * *' } }, AGENT)).toEqual({ patch: { schedule: '0 7 * * *' } });
     expect(planUpdate(interval, { schedule: { kind: 'cron', expr: '0 7 * * *', tz: 'Asia/Tokyo' } }, AGENT)).toEqual({ patch: { schedule: '0 7 * * *', timezone: 'Asia/Tokyo' } });
@@ -391,7 +391,7 @@ describe('cron.update against the job as it is', () => {
 
   it('keeps a one-shot\'s exact time when the dialog sends it back cut to the minute', () => {
     // A one-shot made with `in 45m` has seconds and microseconds (fixture: 22:25:51.898276)
-    const once: HermesJob = { ...capturedJob('hs-03-jobs-create-in-45m.json'), enabled: true, state: 'scheduled', paused_at: null };
+    const once: HermesJob = { ...capturedJob('cron-jobs-create-in-45m.json'), enabled: true, state: 'scheduled', paused_at: null };
     const view = toCronJob(once, AGENT);
     const edit = dialogEdit(view, (j) => { j.name = 'Reminder'; });
     expect(isoMs((edit.schedule as { at: string }).at)).not.toBe(isoMs(view.schedule.kind === 'at' ? view.schedule.at : ''));
@@ -402,7 +402,7 @@ describe('cron.update against the job as it is', () => {
   });
 
   it('refuses an option Hermes has no equivalent for even when the rest of the schedule is unchanged', () => {
-    const every = { ...capturedJob('hs-03-jobs-create-interval-30m.json'), enabled: true, state: 'scheduled', paused_at: null };
+    const every = { ...capturedJob('cron-jobs-create-interval-30m.json'), enabled: true, state: 'scheduled', paused_at: null };
     expect(() => planUpdate(every, { schedule: { kind: 'every', everyMs: 1_800_000, tz: 'Asia/Tokyo' } }, AGENT)).toThrow(/schedule\.tz has no Hermes equivalent/);
     expect(() => planUpdate(every, { schedule: { kind: 'every', everyMs: 1_800_000, anchorMs: 5 } }, AGENT)).toThrow(/schedule\.anchorMs has no Hermes equivalent/);
     expect(() => planUpdate(job, { schedule: { kind: 'cron', expr: '30 8 * * 1-5', staggerMs: 5_000 } }, AGENT)).toThrow(/schedule\.staggerMs has no Hermes equivalent/);
@@ -429,7 +429,7 @@ describe('cron.update against the job as it is', () => {
   });
 
   it('refuses to switch on or reschedule a job that has finished', () => {
-    const finished: HermesJob = { ...capturedJob('hs-03-jobs-create-iso-timestamp.json'), enabled: false, state: 'completed', next_run_at: null };
+    const finished: HermesJob = { ...capturedJob('cron-jobs-create-iso-timestamp.json'), enabled: false, state: 'completed', next_run_at: null };
     expect(() => planUpdate(finished, { enabled: true }, AGENT)).toThrow(/enabled cannot be turned on: this Hermes job has finished/);
     expect(() => planUpdate(finished, { schedule: { kind: 'at', at: '2027-01-01T09:00:00Z' } }, AGENT)).toThrow(/schedule cannot change: this Hermes job has finished/);
     expect(planUpdate(finished, { name: 'Done' }, AGENT)).toEqual({ patch: { name: 'Done' } });
@@ -447,8 +447,8 @@ describe('cron.update against the job as it is', () => {
 describe('cron run sessions', () => {
   const keys = new SessionKeys(AGENT);
   const rule = cronRunKeyRule(keys);
-  const session = captured<{ data: HermesSession[] }>('hs-03-jobs-sessions-source-cron.json').data[0];
-  const renamed = capturedJob('hs-03-jobs-get-after-run.json');
+  const session = captured<{ data: HermesSession[] }>('cron-jobs-sessions-source-cron.json').data[0];
+  const renamed = capturedJob('cron-jobs-get-after-run.json');
 
   it('are filed under one cron room, with the key naming the session', () => {
     const key = rule.keyFor(session)!;
@@ -624,7 +624,7 @@ describe('cron run sessions', () => {
     const alone = withLastRun([], renamed);
     expect(alone).toEqual([{ ts: Date.parse('2026-12-09T21:41:00.150Z'), jobId: '07ef41b0e7f1', jobName: 'hsr0-cron-expr-renamed', action: 'finished', status: 'ok' }]);
     expectValidPayload('cron', 'CronRunLogEntry', alone[0]);
-    expect(withLastRun([entry], capturedJob('hs-03-jobs-get.json'))).toEqual([entry]);
+    expect(withLastRun([entry], capturedJob('cron-jobs-get.json'))).toEqual([entry]);
   });
 
   it('keep a last run Hermes recorded without a session apart from the run before it', () => {

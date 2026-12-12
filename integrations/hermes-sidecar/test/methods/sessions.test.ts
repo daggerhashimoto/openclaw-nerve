@@ -197,7 +197,8 @@ describe('sessions.patch', () => {
     await c.request('chat.send', { sessionKey: MAIN, message: 'two', idempotencyKey: 'p-2' });
     await c.waitForRunEnd('p-2');
     expect(runBodies().at(-1)).toMatchObject({ model_options: { reasoning: { enabled: false } } });
-    await c.request('sessions.patch', { key: MAIN, model: null, thinkingLevel: null });
+    expect(await c.request('sessions.patch', { key: MAIN, model: null, thinkingLevel: null }))
+      .toMatchObject({ entry: { modelInherited: true } });
     await c.request('chat.send', { sessionKey: MAIN, message: 'three', idempotencyKey: 'p-3' });
     await c.waitForRunEnd('p-3');
     const last = runBodies().at(-1)!;
@@ -206,6 +207,8 @@ describe('sessions.patch', () => {
     expect(last.model_options).toBeUndefined();
     const row = await rowOf(c, MAIN);
     expect(row?.thinkingLevel).toBeUndefined();
+    expect(row?.modelInherited).toBe(true);
+    expect(row?.model).toBeUndefined();
     // Every level Hermes has, none it lacks
     expect(row?.thinkingLevels).toEqual(EFFORT_LEVELS.map((id) => ({ id, label: id })));
     expect(row?.thinkingDefault).toBeUndefined();

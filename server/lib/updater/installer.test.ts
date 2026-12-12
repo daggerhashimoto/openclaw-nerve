@@ -7,7 +7,15 @@ const mocks = vi.hoisted(() => ({ execSync: vi.fn() }));
 
 vi.mock('node:child_process', () => ({ execSync: mocks.execSync }));
 
-const { buildProject } = await import('./installer.js');
+const { buildProject, gitCheckoutLocal } = await import('./installer.js');
+
+describe('checkout protection', () => {
+  it.each(['M  staged.ts', ' M unstaged.ts'])('preserves edits on rollback (%s)', status => {
+    mocks.execSync.mockClear().mockReturnValueOnce(Buffer.from(status));
+    expect(() => gitCheckoutLocal('/test', 'abc123')).toThrow(/commit or stash/i);
+    expect(mocks.execSync.mock.calls.map(call => call[0])).toEqual(['git status --porcelain --untracked-files=no']);
+  });
+});
 
 describe('buildProject', () => {
   let cwd = '';
@@ -30,7 +38,7 @@ describe('buildProject', () => {
     buildProject(cwd);
 
     expect(mocks.execSync.mock.calls.map((c) => c[0])).toEqual([
-      'npm install',
+      'npm install --no-package-lock',
       'npm run build',
     ]);
   });
@@ -44,9 +52,15 @@ describe('buildProject', () => {
     buildProject(cwd);
 
     expect(mocks.execSync.mock.calls.map((c) => c[0])).toEqual([
-      'npm install',
+      'npm install --no-package-lock',
       'npm run build',
       'npm run build:server',
     ]);
+  });
+
+  it('uses the committed lockfile without rewriting it', () => {
+    writeFileSync(path.join(cwd, 'package-lock.json'), '{}');
+    buildProject(cwd);
+    expect(mocks.execSync.mock.calls[0]?.[0]).toBe('npm ci');
   });
 });

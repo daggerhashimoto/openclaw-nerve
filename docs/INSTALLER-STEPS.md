@@ -285,7 +285,9 @@ If Tailscale is installed but not connected, setup tells you to run `tailscale u
 - `local`: localhost-only (`HOST=127.0.0.1`).
 - `network` and `custom`: use the existing `HOST` if it is not a loopback address, otherwise the machine's first non-internal IPv4 address.
 - `tailscale-ip`: uses the tailnet IPv4 address if Tailscale is usable. Otherwise keeps localhost-only access and prints follow-up steps.
-- `tailscale-serve`: never waits for login or Serve activation. If no usable `*.ts.net` origin is confirmed, it falls back to `tailscale-ip`. If that is not ready either, it keeps localhost-only access and prints follow-up steps.
+- `tailscale-serve` keeps Nerve on `127.0.0.1`. If no usable `*.ts.net` origin is confirmed, it prints follow-up steps. The installer stops before starting a service if this mode was requested and an existing configuration or older wizard selects a wider bind address.
+
+On a fresh install, unattended setup checks that the selected port is available. A restart with an existing `.env` may reuse the configured port.
 
 ### 4.3 Gateway config step (inside the setup wizard)
 
@@ -479,13 +481,15 @@ If both fail, it leaves the plist, marks the install incomplete (exit 2), and pr
 
 ### 6.1 Health check
 
-When systemd or launchd started Nerve, the installer polls `http://<HOST>:<PORT>/health` once a second, for up to 20 tries or 30 seconds. It reads `HOST` and `PORT` from `.env` the way the server does. Wildcard hosts (`0.0.0.0`, `::`) are probed on loopback, like the updater does. If `PORT` is not a usable port (an integer from 1 to 65535), it says so instead of probing.
+After requesting startup, the installer polls `/health` and `/api/version` for up to 20 tries or 30 seconds. Both must return HTTP 200 without redirects. It checks that the health status is `ok`, the process uptime fits the restart window, the package name and version match the installed release, and systemd or launchd reports a running service.
+
+The installer reads `HOST` and `PORT` from `.env`. It probes wildcard hosts (`0.0.0.0`, `::`) on loopback and reports invalid ports instead of probing them.
 
 ### 6.2 Completion output
 
 Prints "Done", then one of:
 
-- Nerve answered `/health`: the success box with the URL, plus the restart and log commands for the platform. If the wizard failed and the installer fell back to an unverified token (see 4.2), the `Nerve installed!` headline is replaced by the unverified token notice.
+- When those checks pass, the installer prints the success box with the URL, plus the restart and log commands for the platform. If the wizard failed and the installer fell back to an unverified token (see 4.2), the `Nerve installed!` headline is replaced by the unverified token notice.
 - Otherwise: a headline that says what happened (not started yet, service failed to start, started but not responding, or updated but not restarted), the unverified token notice when it applies, the log command when a service exists, the exact commands to start it, and the URL to open once it runs.
 
 Both also list the deployment guides (from `scripts/lib/deployment-guides.json`, when readable) and the install directory.
@@ -519,6 +523,6 @@ URL logic:
 5. Fetch the optional voice prerequisites (speech model and `ffmpeg`).
 6. Configure `.env` (wizard, defaults mode, or the installer's own minimal file).
 7. Install and start the service (launchd or systemd).
-8. Check that Nerve answers `/health`.
+8. Verify the service state, health, uptime, package name and version.
 9. Print the URL and operational commands, or what to run to start Nerve.
 10. Exit with a readiness-aware status code.

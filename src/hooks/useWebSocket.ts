@@ -14,6 +14,7 @@ interface PendingReq {
 }
 
 interface UseWebSocketReturn {
+  isPollDeferred: () => boolean;
   connectionState: ConnectionState;
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
@@ -109,6 +110,7 @@ export function useWebSocket(): UseWebSocketReturn {
   const connectResolveRef = useRef<(() => void) | null>(null);
   const connectRejectRef = useRef<((e: Error) => void) | null>(null);
   const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartbeatRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const onEvent = useRef<((msg: GatewayEvent) => void) | null>(null);
   
   // Auto-reconnect state
@@ -120,6 +122,9 @@ export function useWebSocket(): UseWebSocketReturn {
   const doConnectRef = useRef<((url: string, token: string, isReconnect: boolean) => Promise<void>) | null>(null);
   const instanceIdRef = useRef(getOrCreateInstanceId());
   const connectionGenRef = useRef(0);
+  const invalidateConnection = useCallback(() => { ++connectionGenRef.current; }, []);
+  const pollAfterRef = useRef(0);
+  const isPollDeferred = useCallback(() => Date.now() < pollAfterRef.current, []);
 
   const rejectPending = useCallback((reason: Error) => {
     const pending = pendingRef.current;
@@ -142,6 +147,8 @@ export function useWebSocket(): UseWebSocketReturn {
   }, []);
 
   const clearConnectTimeout = useCallback(() => {
+    clearTimeout(heartbeatRef.current);
+    heartbeatRef.current = undefined;
     if (connectTimeoutRef.current) {
       clearTimeout(connectTimeoutRef.current);
       connectTimeoutRef.current = null;
@@ -168,7 +175,7 @@ export function useWebSocket(): UseWebSocketReturn {
 
   /** One reconnect attempt with the stored credentials: the backoff timer and retryNow both start it here. */
   const reconnectNow = useCallback(() => {
-    if (!readOnlineStatus()) return;
+    if (!readOnlineStatus() || connectRejectRef.current) return;
     const creds = credentialsRef.current;
     if (creds && !intentionalDisconnectRef.current && doConnectRef.current) {
       doConnectRef.current(creds.url, creds.token, true).catch(() => {
@@ -188,7 +195,13 @@ export function useWebSocket(): UseWebSocketReturn {
       }
       const id = String(++reqIdRef.current);
       pendingRef.current[id] = { resolve, reject };
-      ws.send(JSON.stringify({ type: 'req', id, method, params }));
+      try {
+        ws.send(JSON.stringify({ type: 'req', id, method, params }));
+      } catch (err) {
+        delete pendingRef.current[id];
+        reject(err);
+        return;
+      }
       const timeoutId = setTimeout(() => {
         if (pendingRef.current[id]) {
           delete pendingRef.current[id];
@@ -203,6 +216,7 @@ export function useWebSocket(): UseWebSocketReturn {
   const doConnect = useCallback((url: string, token: string, isReconnect: boolean): Promise<void> => {
     return new Promise((resolve, reject) => {
       const gen = ++connectionGenRef.current;
+      pollAfterRef.current = 0;
       if (!isReconnect) {
         setConnectError('');
       }
@@ -223,146 +237,15 @@ export function useWebSocket(): UseWebSocketReturn {
 
       setConnectionState(isReconnect ? 'reconnecting' : 'connecting');
 
-      let ws: WebSocket;
-      try {
-        // Always proxy WebSocket through Nerve's /ws endpoint.
-        // This ensures the connection works regardless of how the user
-        // accesses Nerve (direct, SSH tunnel, reverse proxy, HTTPS).
-        // The server-side proxy handles Origin headers and auth.
-        let wsUrl = url;
-        const proxyProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const proxyBase = `${proxyProtocol}//${window.location.host}/ws`;
-        wsUrl = `${proxyBase}?target=${encodeURIComponent(url)}`;
-        ws = new WebSocket(wsUrl);
-      } catch (e: unknown) {
-        const errMsg = e instanceof Error ? e.message : String(e);
-        setConnectError('Invalid URL: ' + errMsg);
-        setConnectionState('disconnected');
-        reject(e);
-        return;
-      }
-      wsRef.current = ws;
-
-      connectTimeoutRef.current = setTimeout(() => {
-        if (gen !== connectionGenRef.current) return;
-        const err = new Error('Connection timed out');
-        if (!isReconnect) {
-          setConnectError('Connection timed out — retry');
-        }
-        settleConnectFailure(err);
-        setConnectionState(hasConnectedRef.current ? 'reconnecting' : 'disconnected');
-        ws.close();
-      }, CONNECT_TIMEOUT_MS);
-
-      // Same stale-generation guard as onclose: a late event from a
-      // superseded socket must not mutate the current attempt's state/refs.
-      ws.onopen = () => {
-        if (gen !== connectionGenRef.current) return;
-        setConnectionState(isReconnect ? 'reconnecting' : 'connecting');
-      };
-
-      ws.onmessage = (ev) => {
-        if (gen !== connectionGenRef.current) return;
-        let msg: GatewayMessage;
-        try { msg = JSON.parse(ev.data) as GatewayMessage; } catch { return; }
-
-        if (msg.type === 'event' && msg.event === 'connect.challenge') {
-          const id = String(++reqIdRef.current);
-          connectReqIdRef.current = id;
-          ws.send(JSON.stringify({
-            type: 'req', id, method: 'connect',
-            params: {
-              minProtocol: 4, maxProtocol: 4,
-              client: {
-                id: 'openclaw-control-ui',
-                version: '0.1.0',
-                platform: 'web',
-                mode: 'webchat',
-                instanceId: instanceIdRef.current,
-              },
-              role: 'operator',
-              scopes: ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals', 'operator.pairing'],
-              auth: { token },
-              caps: ['tool-events']
-            }
-          }));
-          onEvent.current?.(msg);
-          return;
-        }
-
-        if (msg.type === 'res') {
-          const response = msg as GatewayResponse;
-          if (response.id === connectReqIdRef.current) {
-            if (response.ok) {
-              // Success! Reset reconnect counter
-              reconnectAttemptRef.current = 0;
-              hasConnectedRef.current = true;
-              setReconnectAttempt(0);
-              setConnectError('');
-              // The limits and the method list are a snapshot of this connection: each connect replaces them.
-              // So do the routes' "not available" answers, from the second connect reply on: the gateway may
-              // be another one now. Answers given before the first reply belong to the first connection.
-              setAttachmentPolicy(readGatewayAttachmentPolicy(response.payload));
-              if (connectReplySeenRef.current) forgetGatewayRouteAnswers();
-              connectReplySeenRef.current = true;
-              methodsRef.current = readGatewayMethods(response.payload);
-              publishGatewayAnnouncesCapabilities(readGatewayAnnouncesCapabilities(response.payload));
-              publishGatewayMethods(methodsRef.current);
-              setMethods(methodsRef.current);
-              setConnectionState('connected');
-              settleConnectSuccess();
-            } else {
-              const errMsg = 'Auth failed: ' + (response.error?.message || 'unknown');
-              setConnectError(errMsg);
-              setConnectionState('disconnected');
-              // Treat auth failures during reconnect like transient failures so the
-              // socket keeps retrying instead of getting stuck until a manual reload.
-              settleConnectFailure(new Error(errMsg));
-              ws.close();
-            }
-            return;
-          }
-          const p = pendingRef.current[response.id];
-          if (p) {
-            delete pendingRef.current[response.id];
-            const timeoutId = timeoutsRef.current[response.id];
-            if (timeoutId) {
-              clearTimeout(timeoutId);
-              delete timeoutsRef.current[response.id];
-            }
-            if (response.ok) p.resolve(response.payload);
-            else {
-              p.reject(new GatewayRequestError(
-                response.error?.message || 'request failed',
-                response.error?.code,
-                response.error?.details,
-              ));
-            }
-          }
-          return;
-        }
-
-        if (msg.type === 'event') {
-          onEvent.current?.(msg as GatewayEvent);
-        }
-      };
-
-      ws.onerror = () => {
-        if (gen !== connectionGenRef.current) return;
-        // Don't set error message during reconnect attempts (too noisy), nor when a connection
-        // that was accepted drops: the hint is about a first connect that never got through
-        if (!isReconnect && !hasConnectedRef.current) {
-          setConnectError(socketErrorText(window.location));
-        }
-      };
-
-      ws.onclose = (ev) => {
+      const closed = (reason?: string) => {
         // Stale connection: a newer doConnect has already superseded this one.
         // Guard BEFORE touching shared refs - otherwise a late close from the
         // previous socket clobbers the current attempt's timeout and pending
         // RPCs, reintroducing the hang/drop race during overlapping reconnects.
         if (gen !== connectionGenRef.current) return;
 
+        invalidateConnection();
+        wsRef.current = null;
         clearConnectTimeout();
         rejectPending(new Error('WebSocket disconnected'));
 
@@ -372,7 +255,7 @@ export function useWebSocket(): UseWebSocketReturn {
           // blocked target with a clean close) must still say why, or the connect form
           // shows an empty error area.
           if (!isReconnect) {
-            setConnectError(prev => prev || ev.reason || `Gateway unreachable at ${url}`);
+            setConnectError(prev => prev || reason || `Gateway unreachable at ${url}`);
           }
           settleConnectFailure(new Error('WebSocket disconnected before connect completed'));
         }
@@ -404,8 +287,172 @@ export function useWebSocket(): UseWebSocketReturn {
 
         reconnectTimeoutRef.current = setTimeout(reconnectNow, delay);
       };
+
+      let ws: WebSocket;
+      try {
+        // Always proxy WebSocket through Nerve's /ws endpoint.
+        // This ensures the connection works regardless of how the user
+        // accesses Nerve (direct, SSH tunnel, reverse proxy, HTTPS).
+        // The server-side proxy handles Origin headers and auth.
+        let wsUrl = url;
+        const proxyProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const proxyBase = `${proxyProtocol}//${window.location.host}/ws`;
+        wsUrl = `${proxyBase}?target=${encodeURIComponent(url)}`;
+        ws = new WebSocket(wsUrl);
+      } catch (e: unknown) {
+        const errMsg = e instanceof Error ? e.message : String(e);
+        setConnectError('Invalid URL: ' + errMsg);
+        settleConnectFailure(e instanceof Error ? e : new Error(errMsg));
+        closed();
+        return;
+      }
+      wsRef.current = ws;
+      let lastFrameAt = Date.now();
+      const stop = () => {
+        if (gen !== connectionGenRef.current) return;
+        // Closing a half-open socket can itself stall. Invalidate it before
+        // calling close so a late event cannot start a second retry.
+        closed();
+        ws.close();
+      };
+      const watchHeartbeat = (payload: unknown) => {
+        const tick = (payload as { policy?: { tickIntervalMs?: unknown } } | null)?.policy?.tickIntervalMs;
+        if (typeof tick !== 'number' || !Number.isFinite(tick) || tick <= 0 || tick > 600_000) return;
+        const grace = Math.max(15_000, tick * 3);
+        const check = () => {
+          if (gen !== connectionGenRef.current) return;
+          const remaining = grace - Math.max(0, Date.now() - lastFrameAt);
+          if (remaining <= 0) stop();
+          else heartbeatRef.current = setTimeout(check, remaining);
+        };
+        heartbeatRef.current = setTimeout(check, grace);
+      };
+
+      connectTimeoutRef.current = setTimeout(() => {
+        if (gen !== connectionGenRef.current) return;
+        const err = new Error('Connection timed out');
+        if (!isReconnect) {
+          setConnectError('Connection timed out — retry');
+        }
+        settleConnectFailure(err);
+        stop();
+      }, CONNECT_TIMEOUT_MS);
+
+      // Same stale-generation guard as onclose: a late event from a
+      // superseded socket must not mutate the current attempt's state/refs.
+      ws.onopen = () => {
+        if (gen !== connectionGenRef.current) return;
+        setConnectionState(isReconnect ? 'reconnecting' : 'connecting');
+      };
+
+      ws.onmessage = (ev) => {
+        if (gen !== connectionGenRef.current) return;
+        let msg: GatewayMessage;
+        try { msg = JSON.parse(ev.data) as GatewayMessage; } catch { return; }
+        lastFrameAt = Date.now();
+
+        if (msg.type === 'event' && msg.event === 'connect.challenge') {
+          const id = String(++reqIdRef.current);
+          connectReqIdRef.current = id;
+          const handshake = JSON.stringify({
+            type: 'req', id, method: 'connect',
+            params: {
+              minProtocol: 4, maxProtocol: 4,
+              client: {
+                id: 'openclaw-control-ui',
+                version: '0.1.0',
+                platform: 'web',
+                mode: 'webchat',
+                instanceId: instanceIdRef.current,
+              },
+              role: 'operator',
+              scopes: ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals', 'operator.pairing'],
+              auth: { token },
+              caps: ['tool-events']
+            }
+          });
+          try { ws.send(handshake); } catch { stop(); return; }
+          onEvent.current?.(msg);
+          return;
+        }
+
+        if (msg.type === 'res') {
+          const response = msg as GatewayResponse;
+          if (response.id === connectReqIdRef.current) {
+            if (response.ok) {
+              // Success! Reset reconnect counter
+              reconnectAttemptRef.current = 0;
+              hasConnectedRef.current = true;
+              setReconnectAttempt(0);
+              setConnectError('');
+              // The limits and the method list are a snapshot of this connection: each connect replaces them.
+              // So do the routes' "not available" answers, from the second connect reply on: the gateway may
+              // be another one now. Answers given before the first reply belong to the first connection.
+              setAttachmentPolicy(readGatewayAttachmentPolicy(response.payload));
+              if (connectReplySeenRef.current) forgetGatewayRouteAnswers();
+              connectReplySeenRef.current = true;
+              methodsRef.current = readGatewayMethods(response.payload);
+              publishGatewayAnnouncesCapabilities(readGatewayAnnouncesCapabilities(response.payload));
+              publishGatewayMethods(methodsRef.current);
+              setMethods(methodsRef.current);
+              setConnectionState('connected');
+              settleConnectSuccess();
+              watchHeartbeat(response.payload);
+            } else {
+              const errMsg = 'Auth failed: ' + (response.error?.message || 'unknown');
+              setConnectError(errMsg);
+              setConnectionState('disconnected');
+              // Treat auth failures during reconnect like transient failures so the
+              // socket keeps retrying instead of getting stuck until a manual reload.
+              settleConnectFailure(new Error(errMsg));
+              stop();
+            }
+            return;
+          }
+          const p = pendingRef.current[response.id];
+          if (p) {
+            delete pendingRef.current[response.id];
+            const timeoutId = timeoutsRef.current[response.id];
+            if (timeoutId) {
+              clearTimeout(timeoutId);
+              delete timeoutsRef.current[response.id];
+            }
+            if (response.ok) p.resolve(response.payload);
+            else {
+              const refusal = new GatewayRequestError(
+                response.error?.message || 'request failed',
+                response.error?.code,
+                response.error?.details,
+                response.error,
+              );
+              // Back off scheduled reads on this connection. A refused write
+              // still goes straight to its caller, never into a retry queue.
+              if (refusal.retryable !== false && refusal.retryAfterMs) {
+                pollAfterRef.current = Math.max(pollAfterRef.current, Date.now() + refusal.retryAfterMs);
+              }
+              p.reject(refusal);
+            }
+          }
+          return;
+        }
+
+        if (msg.type === 'event') {
+          onEvent.current?.(msg as GatewayEvent);
+        }
+      };
+
+      ws.onerror = () => {
+        if (gen !== connectionGenRef.current) return;
+        // Don't set error message during reconnect attempts (too noisy), nor when a connection
+        // that was accepted drops: the hint is about a first connect that never got through
+        if (!isReconnect && !hasConnectedRef.current) {
+          setConnectError(socketErrorText(window.location));
+        }
+      };
+
+      ws.onclose = (ev) => closed(ev.reason);
     });
-  }, [clearConnectTimeout, clearReconnectTimeout, reconnectNow, rejectPending, settleConnectFailure, settleConnectSuccess]);
+  }, [clearConnectTimeout, clearReconnectTimeout, invalidateConnection, reconnectNow, rejectPending, settleConnectFailure, settleConnectSuccess]);
   
   // Store doConnect in ref so it can reference itself for reconnection
   useEffect(() => {
@@ -415,6 +462,8 @@ export function useWebSocket(): UseWebSocketReturn {
   // Cleanup reconnect timeout and WebSocket on unmount
   useEffect(() => {
     return () => {
+      invalidateConnection();
+      settleConnectFailure(new Error('Component unmounted'));
       clearReconnectTimeout();
       clearConnectTimeout();
       if (wsRef.current) {
@@ -427,9 +476,10 @@ export function useWebSocket(): UseWebSocketReturn {
       forgetGatewayRouteAnswers();
       rejectPending(new Error('Component unmounted'));
     };
-  }, [clearConnectTimeout, clearReconnectTimeout, rejectPending]);
+  }, [clearConnectTimeout, clearReconnectTimeout, invalidateConnection, rejectPending, settleConnectFailure]);
 
   const disconnect = useCallback(() => {
+    invalidateConnection();
     intentionalDisconnectRef.current = true;
     clearReconnectTimeout();
     clearConnectTimeout();
@@ -449,7 +499,7 @@ export function useWebSocket(): UseWebSocketReturn {
     forgetGatewayRouteAnswers();
     setMethods(null);
     setConnectionState('disconnected');
-  }, [clearConnectTimeout, clearReconnectTimeout, rejectPending, settleConnectFailure]);
+  }, [clearConnectTimeout, clearReconnectTimeout, invalidateConnection, rejectPending, settleConnectFailure]);
 
   const connect = useCallback((url: string, token: string): Promise<void> => {
     // Store credentials for reconnection
@@ -466,7 +516,7 @@ export function useWebSocket(): UseWebSocketReturn {
 
   // The attempt counter is above zero for as long as a reconnect is under way, and only then.
   const retryNow = useCallback(() => {
-    if (reconnectAttemptRef.current === 0) return;
+    if (reconnectAttemptRef.current === 0 || connectRejectRef.current) return;
     if (!readOnlineStatus()) return;
     clearReconnectTimeout();
     // The backoff starts over: if this attempt fails too, the next waits one second again.
@@ -488,11 +538,13 @@ export function useWebSocket(): UseWebSocketReturn {
       if (document.visibilityState === 'visible') retryNow();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', retryNow);
     return () => {
       unsubscribeOnline();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', retryNow);
     };
   }, [clearReconnectTimeout, retryNow]);
 
-  return { connectionState, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods };
+  return { connectionState, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
 }

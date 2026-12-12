@@ -6,8 +6,9 @@
  * to preserve scroll position, streaming state, and input draft.
  */
 
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { type ReactNode, lazy, Suspense } from 'react';
-import { Loader2, AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import { EditorTabBar } from './EditorTabBar';
 import { ImageViewer } from './ImageViewer';
 import { MarkdownDocumentView } from './MarkdownDocumentView';
@@ -19,15 +20,6 @@ import { BeadViewerTab, type BeadLinkTarget, type OpenBeadTab } from '@/features
 
 // Lazy-load CodeMirror editor: keeps it out of the initial bundle
 const FileEditor = lazy(() => import('./FileEditor'));
-
-function EditorFallback() {
-  return (
-    <div className="flex h-full items-center justify-center gap-2 text-[0.8rem] text-muted-foreground">
-      <Loader2 className="animate-spin" size={14} aria-hidden="true" />
-      Loading editor
-    </div>
-  );
-}
 
 interface TabbedContentAreaProps {
   activeTab: string;
@@ -128,6 +120,7 @@ export function TabbedContentArea({
             ) : isMarkdownFile(file.name) ? (
               <MarkdownDocumentView
                 file={file}
+                active={visible && activeTab === file.path}
                 onContentChange={onContentChange}
                 onSave={onSaveFile}
                 onRetry={onRetryFile}
@@ -137,7 +130,7 @@ export function TabbedContentArea({
                 workspaceAgentId={workspaceAgentId}
               />
             ) : (
-              <Suspense fallback={<EditorFallback />}>
+              <Suspense fallback={<LoadingStatus label="Loading editor" fill />}>
                 <FileEditor
                   file={file}
                   onContentChange={onContentChange}

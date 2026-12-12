@@ -33,13 +33,15 @@ function oneLine(value: string, max = 200): string {
 }
 
 /** The status card: one fact a line, from the row only. */
-export function statusCard(ctx: SidecarContext, key: string, row: Row): string {
+export function statusCard(ctx: SidecarContext, key: string, row: Row, includeHistory = true): string {
   const lines: string[] = [];
   const sessionId = str(row, 'sessionId');
   lines.push(`Session: ${key}${sessionId ? ` (Hermes session ${oneLine(sessionId, 128)})` : ''}`);
-  const model = modelRefOf(row);
+  const selected = modelRefOf(row);
+  const model = selected ?? (includeHistory ? str(row, 'recordedModel') : undefined);
   // Nerve reads the model from `Model: <ref>`; an unknown model must not look like one
   lines.push(model ? `Model: ${oneLine(model, 256)}` : 'Default model: not reported by Hermes');
+  if (model && !selected) lines.push('This model is from the session history. The next turn uses the configured default.');
   const thinking = str(row, 'thinkingLevel') ?? str(row, 'thinking');
   if (thinking) lines.push(`Thinking: ${oneLine(thinking, 32)}`);
   const status = runStatusOf(row);
@@ -99,7 +101,7 @@ export const sessionStatus: ToolHandler = async (args, ctx, call) => {
   }
   if (!row) throw new ToolInputError(`Unknown sessionKey: ${shown(key)}`);
 
-  const statusText = statusCard(ctx, key, row);
+  const statusText = statusCard(ctx, key, row, model === undefined);
   const chosen = modelRefOf(row);
   return textResult(statusText, {
     ok: true,

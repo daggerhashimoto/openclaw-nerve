@@ -87,6 +87,91 @@ describe('useDashboardData', () => {
     vi.restoreAllMocks();
   });
 
+  it('reuses only the returning agent’s memories while a fresh copy is pending', async () => {
+    const fresh = deferred<FetchResponse>();
+    const reads = vi.fn().mockResolvedValueOnce(jsonResponse([{ type: 'item', text: 'alpha' }]))
+      .mockResolvedValueOnce(jsonResponse([{ type: 'item', text: 'bravo' }])).mockReturnValueOnce(fresh.promise);
+    globalThis.fetch = vi.fn(input => String(input).startsWith('/api/memories')
+      ? reads() : Promise.resolve(jsonResponse({}))) as typeof globalThis.fetch;
+    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId }), { initialProps: 'a' });
+    await waitFor(() => expect(result.current.memories[0]?.text).toBe('alpha'));
+    rerender('b');
+    await waitFor(() => expect(result.current.memories[0]?.text).toBe('bravo'));
+    rerender('a');
+    expect(result.current.memories[0]?.text).toBe('alpha');
+    await act(async () => { fresh.resolve(jsonResponse([{ type: 'item', text: 'updated' }])); });
+    expect(result.current.memories[0]?.text).toBe('updated');
+  });
+
+  it('ignores a previous workspace callback while the new agent loads an empty list', async () => {
+    const fresh = deferred<FetchResponse>();
+    const reads = vi.fn().mockResolvedValueOnce(jsonResponse([])).mockReturnValueOnce(fresh.promise);
+    globalThis.fetch = vi.fn(input => String(input).startsWith('/api/memories')
+      ? reads() : Promise.resolve(jsonResponse({}))) as typeof globalThis.fetch;
+    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId }), { initialProps: 'a' });
+    await waitFor(() => expect(result.current.memoriesLoading).toBe(false));
+    const stale = result.current.refreshMemories;
+    rerender('b');
+    await act(async () => { await stale(); fresh.resolve(jsonResponse([])); });
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(result.current.memoriesLoading).toBe(false);
+  });
+
+  it('waits for the latest read and lets a failed memory request recover', async () => {
+    const first = deferred<FetchResponse>();
+    const second = deferred<FetchResponse>();
+    const memories = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+      .mockResolvedValueOnce(jsonResponse([]));
+    globalThis.fetch = vi.fn((url) => String(url).startsWith('/api/memories')
+      ? memories() : Promise.resolve(jsonResponse({}))) as typeof globalThis.fetch;
+    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    act(() => { void result.current.refreshMemories(); });
+    await act(async () => { first.resolve(jsonResponse([{ type: 'section', text: 'Old' }])); });
+    expect(result.current.memoriesLoading).toBe(true);
+    expect(result.current.memories).toEqual([]);
+    await act(async () => { second.resolve(jsonResponse({}, { ok: false, status: 503 })); });
+    expect(result.current.memoriesLoading).toBe(false);
+    expect(result.current.memoriesFailed).toBe(true);
+    await act(async () => { await result.current.refreshMemories(); });
+    expect(result.current.memoriesFailed).toBe(false);
+    expect(result.current.memories).toEqual([]);
+  });
+
+  it('keeps the initial memory read pending across a hidden tab without flashing an empty state', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const first = deferred<FetchResponse>();
+    const second = deferred<FetchResponse>();
+    const reads = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    globalThis.fetch = vi.fn(url => String(url).startsWith('/api/memories')
+      ? reads() : Promise.resolve(jsonResponse({}))) as typeof fetch;
+    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    visibility.mockReturnValue('hidden');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { first.resolve(jsonResponse([])); });
+    visibility.mockReturnValue('visible');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(result.current.memoriesLoading).toBe(true);
+    await act(async () => { second.resolve(jsonResponse([])); });
+    expect(result.current.memoriesLoading).toBe(false);
+  });
+
+  it('pauses dashboard reads while hidden and refreshes the selected agent once on return', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn(async url => {
+      calls.push(String(url));
+      return Response.json(String(url).startsWith('/api/memories') ? [] : {});
+    });
+    renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    act(() => { sseHandler?.({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: 0 }); });
+    expect(calls).toHaveLength(0);
+    visibility.mockReturnValue('visible');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(calls.filter(url => url.startsWith('/api/memories'))).toEqual(['/api/memories?agentId=alpha']);
+    expect(calls.filter(url => url.startsWith('/api/tokens'))).toHaveLength(1);
+  });
+
   it('threads scoped memory fetches and ignores stale responses from the previous agent', async () => {
     const alphaMemories = deferred<FetchResponse>();
     const bravoMemories = deferred<FetchResponse>();
@@ -139,6 +224,24 @@ describe('useDashboardData', () => {
     await waitFor(() => {
       expect(result.current.memories).toEqual([{ type: 'section', text: 'Bravo memory' }]);
     });
+  });
+
+  it('keeps usage live but defers scoped reads, including event refreshes, until there is an agent', async () => {
+    gatewayState = 'connected';
+    globalThis.fetch = vi.fn(async () => jsonResponse([])) as typeof fetch;
+    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId }), { initialProps: '' });
+
+    await act(async () => {
+      sseHandler?.({ event: 'memory.changed', data: {} });
+      gatewayHandler?.({ event: 'memory.stored' });
+      await result.current.refreshMemories();
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\/api\/tokens/), expect.any(Object));
+
+    await act(async () => rerender('ops'));
+    expect(fetch).toHaveBeenCalledWith('/api/memories?agentId=ops', expect.any(Object));
+    expect(fetch).toHaveBeenCalledWith('/api/workspace?agentId=ops', expect.any(Object));
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it('drops old-agent file.changed events that arrive during the workspace switch render gap', async () => {

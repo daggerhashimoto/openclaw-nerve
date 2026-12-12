@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import { useAttentionSources } from './useAttentionSources';
+import { useKanban } from '@/features/kanban/hooks/useKanban';
+import { useProposals } from '@/features/kanban/hooks/useProposals';
 
 const NOW = Date.UTC(2026, 10, 27, 8, 22);
 
@@ -128,6 +130,43 @@ describe('useAttentionSources', () => {
       '/api/kanban/proposals?status=pending',
       '/api/kanban/tasks?limit=200',
     ]);
+  });
+
+  it('shares the same unfiltered board reads with Tasks and keeps fleet counts independent of search', async () => {
+    const fetchMock = installFetch({
+      tasks: url => jsonResponse({ items: url.includes('q=missing') ? [] : [TASK], hasMore: false }),
+    });
+    const { result } = renderHook(() => ({
+      fleet: useAttentionSources({ active: true, kanbanEnabled: true, countsOnly: true, kanbanPollMs: 15_000 }),
+      board: useKanban(),
+      inbox: useProposals(),
+    }));
+    await flush();
+    expect(countOf(fetchMock, '/api/kanban/tasks')).toBe(1);
+    expect(countOf(fetchMock, '/api/kanban/proposals')).toBe(1);
+    expect(result.current.fleet.tasks).toBe(result.current.board.tasks);
+    expect(result.current.fleet.proposals).toBe(result.current.inbox.proposals);
+    act(() => result.current.board.setFilters({ q: 'missing', labels: [], priority: [], assignee: '' }));
+    await flush();
+    expect(result.current.board.total).toBe(0);
+    expect(result.current.fleet.tasks).toEqual([TASK]);
+  });
+
+  it.each([450, 2_500, 4_200])('shares board ticks staggered by %i ms while letting a manual refresh through', async (offset) => {
+    const fetchMock = installFetch();
+    const fleet = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true, countsOnly: true, kanbanPollMs: 15_000 }));
+    await flush(offset);
+    renderHook(() => useKanban());
+    renderHook(() => useProposals());
+    await flush();
+    fetchMock.mockClear();
+    await flush(15_000);
+    expect(countOf(fetchMock, '/api/kanban/tasks')).toBe(3);
+    expect(countOf(fetchMock, '/api/kanban/proposals')).toBe(3);
+    act(() => fleet.result.current.refresh());
+    await flush();
+    expect(countOf(fetchMock, '/api/kanban/tasks')).toBe(4);
+    expect(countOf(fetchMock, '/api/kanban/proposals')).toBe(4);
   });
 
   it('exposes the fetched tasks, proposals and crons as live', async () => {
@@ -368,7 +407,7 @@ describe('useAttentionSources', () => {
   it('stops polling and aborts in-flight requests when deactivated', async () => {
     const signals: AbortSignal[] = [];
     const never = new Promise<Response>(() => {});
-    const fetchMock = installFetch({ tasks: () => never });
+    const fetchMock = installFetch({ tasks: () => never, proposals: () => never, crons: () => never });
     const base = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input, init) => {
       if (init?.signal) signals.push(init.signal);
@@ -397,7 +436,8 @@ describe('useAttentionSources', () => {
 
   it('aborts in-flight requests on unmount', async () => {
     const signals: AbortSignal[] = [];
-    const fetchMock = installFetch({ tasks: () => new Promise<Response>(() => {}) });
+    const never = new Promise<Response>(() => {});
+    const fetchMock = installFetch({ tasks: () => never, proposals: () => never, crons: () => never });
     const base = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input, init) => {
       if (init?.signal) signals.push(init.signal);
@@ -653,7 +693,7 @@ describe('useAttentionSources', () => {
   });
 
   it('stamps a fresh error status on repeated HTTP 500 during explicit refresh while skipping unchanged interval poll errors', async () => {
-    global.fetch = vi.fn(async () => makeResponse(JSON.stringify({ error: 'down' }), 500)) as unknown as typeof fetch;
+    global.fetch = vi.fn(async () => jsonResponse({ error: 'down' }, { ok: false, status: 500 })) as unknown as typeof fetch;
 
     const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
     await flush();

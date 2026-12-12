@@ -7,6 +7,14 @@ import java.net.URI
  * turned into URLs. Pure Kotlin so it is covered by JVM unit tests.
  */
 object NerveOrigin {
+    private val answerPath = Regex("""/\?call=(call_[A-Za-z0-9_-]{8,64})&action=answer""")
+
+    /** Only the exact same-origin notification link is eligible for in-page delivery. */
+    fun answerId(origin: String, url: String): String? {
+        if (!url.startsWith(origin)) return null
+        return answerPath.matchEntire(url.removePrefix(origin))?.groupValues?.get(1)
+    }
+
     /** Normalise user input to an https origin, or null when it isn't one. */
     fun normalize(input: String): String? {
         var text = input.trim()

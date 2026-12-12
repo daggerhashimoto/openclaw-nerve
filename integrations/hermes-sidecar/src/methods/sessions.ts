@@ -347,13 +347,6 @@ function ms(seconds: number | null | undefined): number | undefined {
   return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : undefined;
 }
 
-/** Hermes reports a model as `provider/model` or bare; Nerve wants the bare id and the provider. */
-function splitModel(model: string | null | undefined): { model?: string; modelProvider?: string } {
-  if (typeof model !== 'string' || !model) return {};
-  const slash = model.indexOf('/');
-  return slash > 0 ? { model: model.slice(slash + 1), modelProvider: model.slice(0, slash) } : { model };
-}
-
 const LOST_RUN = 'The sidecar lost contact with this run; the transcript holds what it wrote.';
 
 /**
@@ -437,8 +430,13 @@ function row(ctx: SidecarContext, key: string, session: HermesSession | null, fa
     lastActivityAt: updatedAt,
     ...(ms(session?.started_at) ? { startedAt: ms(session?.started_at) } : {}),
     ...(session ? { sessionId: session.id } : {}),
-    // The model the next run uses: the one chosen in Nerve, else what Hermes recorded
-    ...(chosen ? { model: chosen.model, modelProvider: chosen.provider } : splitModel(session?.model)),
+    // Hermes' session.model describes past runs. A run without an override
+    // follows the configured default, even if the conversation began elsewhere.
+    ...(chosen ? { model: chosen.model, modelProvider: chosen.provider } : {
+      modelInherited: true,
+      // Read-only reporting tools still describe the recorded session.
+      ...(session?.model ? { recordedModel: session.model } : {}),
+    }),
     // Hermes' efforts for every model: it does not say which ones a model has. No default level
     // is known (Hermes reads it from its config per model), so Nerve shows its plain "Default".
     thinkingLevels: EFFORT_LEVELS.map((id) => ({ id, label: id })),

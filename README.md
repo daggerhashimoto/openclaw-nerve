@@ -21,6 +21,8 @@ curl -fsSL https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/mast
 ```
 > *Run the installer, live in 60 seconds*
 
+Using Hermes Agent instead? Follow the [sidecar setup and compatibility guide](docs/HERMES.md) (preview).
+
 <div align="center">
 
 <!-- demo-video:start -->

@@ -177,6 +177,23 @@ describe('QuestionDock', () => {
     }
   });
 
+  it('reports the selected request id to the composer and retains selection across reordering', () => {
+    const first = parseQuestionRecord(lifestyleRecord())!;
+    const second = { ...first, id: 'q-2' };
+    const onSelectRequest = vi.fn();
+    const view = (selectedId: string, prompts: typeof first[]) => (
+      <QuestionDock prompts={prompts} drafts={{}} steps={{}} submitting={{}} errors={{}} notices={{}}
+        selectedId={selectedId} onSelectRequest={onSelectRequest}
+        onToggleOption={vi.fn()} onFreeText={vi.fn()} onStep={vi.fn()} onSubmit={vi.fn()} onSkip={vi.fn()} now={() => 1_000} />
+    );
+    const { rerender } = render(view(first.id, [first, second]));
+    fireEvent.click(screen.getByRole('button', { name: 'Next question request' }));
+    expect(onSelectRequest).toHaveBeenCalledWith(second.id);
+    rerender(view(second.id, [second, first]));
+    fireEvent.click(screen.getByRole('button', { name: 'Next question request' }));
+    expect(onSelectRequest).toHaveBeenLastCalledWith(first.id);
+  });
+
   it('renders nothing without a pending prompt', () => {
     const { container } = render(
       <QuestionDock prompts={[]} drafts={{}} steps={{}} submitting={{}} errors={{}} notices={{}}
@@ -241,6 +258,19 @@ describe('question summaries in the transcript', () => {
     expect(screen.getByText('When will you use this most?')).toBeInTheDocument();
     expect(screen.getByText('Weather, Commute')).toBeInTheDocument();
     expect(screen.getByText('Yellowfin')).toBeInTheDocument();
+  });
+
+  it('omits private answers from displayed and serialized summary rows', () => {
+    const prompt = parseQuestionRecord(lifestyleRecord({ questions: [
+      { questionId: 'code', question: 'Enter your code', isSecret: true, options: [] },
+    ] }))!;
+    const s = applyResolved(applyRequested(EMPTY_QUESTIONS_STATE, prompt), {
+      id: prompt.id, status: 'answered', answers: { code: ['private-example'] },
+    }, 5000);
+    const resolved = s.prompts[prompt.id];
+    render(<QuestionSummary prompt={resolved} />);
+    expect(screen.getByText('Hidden')).toBeInTheDocument();
+    expect(JSON.stringify(withQuestionSummaries([], [resolved]))).not.toContain('private-example');
   });
 
   it('shows a recommended answer by its label, without the suffix', () => {

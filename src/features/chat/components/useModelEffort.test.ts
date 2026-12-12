@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
 const { mockUseGateway, mockUseSessionContext } = vi.hoisted(() => ({
   mockUseGateway: vi.fn(),
@@ -96,6 +97,22 @@ describe('useModelEffort', () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+  });
+
+  it('keeps the inherited model when a Hermes transcript still names its first model', async () => {
+    const key = 'agent:hermes:main';
+    mockUseSessionContext.mockReturnValue({
+      currentSession: key, sessions: [{ key, modelInherited: true }],
+      updateSession: vi.fn(), refreshSessions: vi.fn(),
+    });
+    const request = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: string | URL | Request) =>
+      String(url).startsWith('/api/sessions/runtime?')
+        ? jsonResponse({ ok: true, model: CONFIGURED_MODELS[1].id })
+        : request(url)) as typeof globalThis.fetch;
+    const { result } = renderHook(() => useModelEffort());
+    await waitFor(() => expect(result.current.modelOptions).toHaveLength(3));
+    expect(result.current.selectedModel).toBe('primary');
   });
 
   it('keeps the current session model visible when the gateway context model belongs to a different session', async () => {
@@ -1142,6 +1159,56 @@ describe('useModelEffort', () => {
       expect(result.current.selectedEffort).toBe('medium');
     });
 
+    it('never replays a busy model or effort write via WebSocket or HTTP', async () => {
+      stubRuntime({ [MAIN]: GLM.id });
+      const busy = new GatewayRequestError('busy', 'UNAVAILABLE', undefined, { retryable: true, retryAfterMs: 40_000 });
+      const rpc = vi.fn().mockRejectedValue(busy);
+      useRooms([{ key: MAIN, model: GLM.id, thinkingLevel: 'low' }], rpc);
+      const { result } = renderHook(() => useModelEffort());
+      await waitFor(() => expect(result.current.modelOptions).toHaveLength(3));
+      await act(async () => { await result.current.handleModelChange(QWEN.id); });
+      await act(async () => { await result.current.handleEffortChange('high'); });
+      expect(rpc).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).includes('/session-patch'))).toBe(false);
+      expect(result.current.selectedEffort).toBe('low');
+    });
+
+    it('drops a failed earlier pick instead of retrying it over a newer saved choice', async () => {
+      stubRuntime({ [MAIN]: GLM.id });
+      const rpc = vi.fn().mockRejectedValueOnce(new Error('busy')).mockResolvedValue({ ok: true });
+      const rooms = useRooms([{ key: MAIN, model: GLM.id, thinkingLevel: 'low' }], rpc);
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => expect(result.current.selectedEffort).toBe('low'));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let first: Promise<void> = Promise.resolve();
+      await act(async () => { first = result.current.handleEffortChange('medium'); });
+      await act(async () => { await result.current.handleEffortChange('high'); });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+        await first;
+      });
+      expect(rpc).toHaveBeenCalledTimes(2);
+      expect(rooms.sessions[0].thinkingLevel).toBe('high');
+      rerender();
+      expect(result.current.selectedEffort).toBe('high');
+      expect(result.current.uiError).toBeNull();
+    });
+
+    it('returns to the confirmed effort when both overlapping picks are refused', async () => {
+      stubRuntime({ [MAIN]: GLM.id });
+      const refusals: Array<() => void> = [];
+      const rpc = vi.fn(() => new Promise((_, reject) => {
+        refusals.push(() => reject(new GatewayRequestError('refused', 'INVALID_REQUEST')));
+      }));
+      useRooms([{ key: MAIN, model: GLM.id, thinkingLevel: 'low' }], rpc);
+      const { result } = renderHook(() => useModelEffort());
+      await waitFor(() => expect(result.current.selectedEffort).toBe('low'));
+      act(() => { void result.current.handleEffortChange('medium'); });
+      act(() => { void result.current.handleEffortChange('high'); });
+      await act(async () => { refusals[1](); refusals[0](); });
+      expect(result.current.selectedEffort).toBe('low');
+    });
+
     it('cancels an earlier overlapping effort unlock timer before scheduling a newer one', async () => {
       stubRuntime({ [MAIN]: GLM.id });
       const resolvers: Array<() => void> = [];
@@ -1197,9 +1264,29 @@ describe('useModelEffort', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_000);
       });
+      expect(result.current.selectedEffort).toBe('high');
       rooms.sessions = rooms.sessions.map((row) => (row.key === MAIN ? { ...row, thinkingLevel: 'medium' } : row));
       rerender();
       expect(result.current.selectedEffort).toBe('medium');
+    });
+
+    it('keeps an acknowledged Hermes reset even when the session report names an old model', async () => {
+      const runtimeCalls = stubRuntime({ [MAIN]: QWEN.id });
+      const rpc = vi.fn().mockResolvedValue({ ok: true, entry: { modelInherited: true } });
+      const rooms = useRooms([{ key: MAIN, model: QWEN.id }], rpc);
+      const { result } = renderHook(() => useModelEffort());
+      await runtimeAskedAgain(runtimeCalls, MAIN, 0);
+      await waitFor(() => expect(result.current.selectedModel).toBe(QWEN.id));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await act(async () => { await result.current.handleModelChange('primary'); });
+      // Mount already read session-info for its effort. Only a later
+      // confirmation poll could replace this selection with the old model.
+      vi.mocked(globalThis.fetch).mockClear();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(rpc).toHaveBeenCalledWith('sessions.patch', { key: MAIN, model: null });
+      expect(rooms.sessions[0]).toMatchObject({ modelInherited: true });
+      expect(result.current.selectedModel).toBe('primary');
+      expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).startsWith('/api/gateway/session-info'))).toBe(false);
     });
 
     it('still lets the confirmation poll set the model of the room the pick was made in', async () => {

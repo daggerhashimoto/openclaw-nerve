@@ -99,6 +99,24 @@ describe('systemd service manager', () => {
     expect(commandsRun().some((cmd) => cmd.startsWith('sudo'))).toBe(false);
   });
 
+  it.each([
+    ['', 'nerve-hermes-sidecar.service', null],
+    ['nerve-hermes-sidecar.service', 'nerve.service', 'nerve.service'],
+    ['', 'nerve-hermes-sidecar.service\nnerve-staging.service', 'nerve-staging.service'],
+  ])('ignores the sidecar in system (%s) and user (%s) listings', (system, user, expected) => {
+    mocks.execSync.mockImplementation((cmd: string) => {
+      if (cmd === LIST_SYSTEM) return Buffer.from(system);
+      if (cmd === LIST_USER) return Buffer.from(user);
+      if (cmd.endsWith('WorkingDirectory --value nerve-hermes-sidecar.service')) return Buffer.from(INSTALL_DIR);
+      return Buffer.from('');
+    });
+
+    const manager = detectServiceManager(INSTALL_DIR);
+    if (expected) expect(manager?.logsCommand(10)).toBe(`journalctl --user -u ${expected} -n 10 --no-pager`);
+    else expect(manager).toBeNull();
+    expect(commandsRun().some((cmd) => cmd.includes('nerve-hermes-sidecar'))).toBe(false);
+  });
+
   it('ignores unrelated units whose description mentions nerve', () => {
     vi.spyOn(process, 'getuid').mockReturnValue(0);
     mocks.execSync.mockImplementation((cmd: string) => {
@@ -198,6 +216,14 @@ describe('launchd service manager', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('does not mistake a Hermes sidecar label for Nerve', () => {
+    mocks.execSync.mockImplementation((cmd: string) => {
+      if (cmd === 'launchctl list') return Buffer.from('1234\t0\tcom.nerve.hermes-sidecar\n');
+      throw new Error('no systemd');
+    });
+    expect(detectServiceManager(INSTALL_DIR)).toBeNull();
   });
 
   it('reads the log the installer sends Nerve output to, not the unified log', async () => {

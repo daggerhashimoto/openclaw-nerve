@@ -1,0 +1,16 @@
+[Unit]
+Description=Nerve gateway for Hermes Agent
+
+[Service]
+# Adjust both paths for your Nerve checkout and Node 22+ installation.
+WorkingDirectory=%h/openclaw-nerve
+ExecStart=/usr/bin/node %h/openclaw-nerve/bin/nerve-hermes-sidecar
+EnvironmentFile=%h/.config/nerve/hermes-sidecar.env
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=default.target

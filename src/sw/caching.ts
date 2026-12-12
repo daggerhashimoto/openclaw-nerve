@@ -20,7 +20,7 @@ import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 import { matchPrecache } from 'workbox-precaching';
 
-/** Static page shown for a navigation that cannot reach the gateway. */
+/** Static page shown for a navigation that cannot reach Nerve. */
 export const OFFLINE_FALLBACK_URL = '/offline.html';
 
 const DAY_SECONDS = 24 * 60 * 60;
@@ -131,7 +131,7 @@ export async function handleNavigationRequest(
       // A broken cache lookup falls through to the plain response below.
     }
 
-    return new Response('Nerve cannot reach the gateway.', {
+    return new Response('Can’t reach Nerve. Check your connection and try again.', {
       status: 503,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',

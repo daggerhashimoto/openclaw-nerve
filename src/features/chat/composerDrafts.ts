@@ -44,6 +44,16 @@ class ComposerDraft {
   private value = emptyDraft();
   private listeners = new Set<() => void>();
   disposed = false;
+  private room: string;
+
+  constructor(room: string) {
+    this.room = room;
+    const saved = savedDrafts().get(room);
+    if (saved) {
+      this.value.text = saved.text;
+      if (saved.hadFiles) this.value.attachmentError = 'Draft restored. Reattach your files before sending.';
+    }
+  }
 
   read = () => this.value;
   subscribe = (listener: () => void) => {
@@ -55,6 +65,7 @@ class ComposerDraft {
   update = (patch: Partial<Snapshot>) => {
     if (this.disposed) return;
     this.value = { ...this.value, ...patch };
+    rememberDraft(this.room, this.value);
     this.listeners.forEach((listener) => listener());
   };
 
@@ -89,9 +100,65 @@ class ComposerDraft {
 
 // Keep drafts in this tab only. A per-room file limit already applies while staging.
 const MAX_ROOMS = 12;
+const DRAFT_KEY = 'nerve:chat-drafts';
+const MAX_TEXT = 64 * 1024;
+interface SavedText { text: string; hadFiles: boolean }
+let saved: Map<string, SavedText> | undefined;
+let pendingWrite: ReturnType<typeof setTimeout> | undefined;
+
+function savedDrafts() {
+  if (saved) return saved;
+  saved = new Map<string, SavedText>();
+  try {
+    const rows: unknown = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '[]');
+    if (Array.isArray(rows)) {
+      for (const row of rows.slice(-MAX_ROOMS)) {
+        if (!Array.isArray(row)) continue;
+        const [room, draft] = row;
+        if (typeof room === 'string' && room && typeof draft?.text === 'string' && draft.text.length <= MAX_TEXT) {
+          saved.set(room, { text: draft.text, hadFiles: draft.hadFiles === true });
+        }
+      }
+    }
+  } catch {
+    // Storage can be disabled or hold unreadable data. The live composer still works.
+  }
+  return saved;
+}
+
+function flushDrafts() {
+  clearTimeout(pendingWrite);
+  pendingWrite = undefined;
+  window.removeEventListener('pagehide', flushDrafts);
+  try {
+    if (saved?.size) sessionStorage.setItem(DRAFT_KEY, JSON.stringify([...saved]));
+    else sessionStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // If quota is exhausted, avoid restoring an old draft that has since been sent.
+    try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* inaccessible */ }
+  }
+}
+
+function rememberDraft(room: string, draft: Snapshot) {
+  if (!room) return;
+  const drafts = savedDrafts();
+  // Question answers never become ordinary chat text on reload. Uncertain sends
+  // must not look like fresh messages. File objects and URLs stay in memory.
+  if (!draft.text.trim() || draft.text.length > MAX_TEXT || draft.privateAnswer || draft.answering || draft.unknown || draft.sending) {
+    if (drafts.delete(room)) flushDrafts();
+    return;
+  }
+  drafts.delete(room);
+  drafts.set(room, { text: draft.text, hadFiles: draft.stagedAttachments.length > 0 });
+  if (drafts.size > MAX_ROOMS) drafts.delete(drafts.keys().next().value as string);
+  clearTimeout(pendingWrite);
+  pendingWrite = setTimeout(flushDrafts, 250);
+  window.addEventListener('pagehide', flushDrafts);
+}
+
 const rooms = new Map<string, ComposerDraft>();
 export function composerDraftFor(room: string) {
-  const draft = rooms.get(room) ?? new ComposerDraft();
+  const draft = rooms.get(room) ?? new ComposerDraft(room);
   rooms.delete(room);
   rooms.set(room, draft);
   if (rooms.size > MAX_ROOMS) {
@@ -134,6 +201,8 @@ export function reconcileComposerDelivery(room: string, rows: readonly ChatMsg[]
 
 /** Sign-out invalidates even callbacks still reading a file or waiting for the gateway. */
 export function clearComposerDrafts() {
+  saved = undefined;
+  flushDrafts();
   for (const draft of rooms.values()) draft.dispose();
   rooms.clear();
 }

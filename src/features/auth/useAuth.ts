@@ -8,6 +8,7 @@
 
 import { useState, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { clearClientSessionState } from '@/pwa/session';
+import { clearComposerDrafts } from '@/features/chat/composerDrafts';
 import { releasePushForSignOut } from '@/push/subscription';
 
 export type AuthState = 'loading' | 'authenticated' | 'login' | 'error' | 'signing-out' | 'sign-out-pending';
@@ -65,6 +66,7 @@ async function checkInitialAuthStatus(): Promise<void> {
       return;
     }
     usesGatewayToken = data.loginMethod === 'gateway-token';
+    if (data.authEnabled && !data.authenticated) clearComposerDrafts();
     setAuthSnapshot(!data.authEnabled || data.authenticated ? 'authenticated' : 'login');
   } catch {
     if (generation === authGeneration) setAuthSnapshot('error');
@@ -167,6 +169,7 @@ export function useAuth() {
       const data = await res.json().catch(() => null);
       if (generation !== authGeneration) return;
       if (data?.ok) {
+        clearComposerDrafts();
         setAuthSnapshot('authenticated');
       } else if (data?.error) {
         setError(data.error);

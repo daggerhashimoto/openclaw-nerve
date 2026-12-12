@@ -56,7 +56,7 @@ async function checkInitialAuthStatus(): Promise<void> {
   if (pendingSignOut()) return signOut();
   const generation = ++authGeneration;
   try {
-    const r = await fetch('/api/auth/status');
+    const r = await fetch('/api/auth/status', { signal: AbortSignal.timeout(10_000) });
     if (generation !== authGeneration) return;
     if (r.status >= 500) {
       setAuthSnapshot('error');
@@ -105,15 +105,10 @@ async function finishSignOut(): Promise<void> {
       return;
     }
     await cleanup;
-    if (!loginMethodKnown) {
-      // A reload can resume sign-out before the initial status check ever ran.
-      const status = await fetch('/api/auth/status', { signal: controller.signal });
-      if (!status.ok) throw new Error('Could not load sign-in method');
-      const data = await status.json();
-      usesGatewayToken = data.loginMethod === 'gateway-token';
-      loginMethodKnown = true;
-    }
     pendingSignOut(false);
+    // The server confirmed logout. If the first status read fails after a
+    // reload, Retry should only fetch the sign-in method again.
+    if (!loginMethodKnown) return checkInitialAuthStatus();
     setAuthSnapshot('login');
   } catch {
     await cleanup;

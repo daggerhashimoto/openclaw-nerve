@@ -6,11 +6,33 @@
  * `showLoginIfSessionEnded` asks again while the app is open.
  */
 
-import { useState, useCallback, useSyncExternalStore } from 'react';
+import { useState, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { clearClientSessionState } from '@/pwa/session';
 import { releasePushForSignOut } from '@/push/subscription';
 
-export type AuthState = 'loading' | 'authenticated' | 'login' | 'error';
+export type AuthState = 'loading' | 'authenticated' | 'login' | 'error' | 'signing-out' | 'sign-out-pending';
+
+const SIGN_OUT_KEY = 'nerve:sign-out-pending';
+let authGeneration = 0;
+let usesGatewayToken = false;
+let signOutRequest: Promise<void> | null = null;
+
+function pendingSignOut(value?: boolean): boolean {
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = window[name];
+      if (value === true) {
+        storage.setItem(SIGN_OUT_KEY, '1');
+        return true;
+      }
+      if (value === false) storage.removeItem(SIGN_OUT_KEY);
+      else if (storage.getItem(SIGN_OUT_KEY)) return true;
+    } catch {
+      // When persistent storage is blocked, try to protect this tab across reloads.
+    }
+  }
+  return false;
+}
 
 /** Minimal external store so the initial auth check doesn't trigger cascading renders. */
 let authSnapshot: AuthState = 'loading';
@@ -23,8 +45,11 @@ const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listen
 const getSnapshot = () => authSnapshot;
 
 async function checkInitialAuthStatus(): Promise<void> {
+  if (pendingSignOut()) return signOut();
+  const generation = ++authGeneration;
   try {
     const r = await fetch('/api/auth/status');
+    if (generation !== authGeneration) return;
     if (r.status >= 500) {
       setAuthSnapshot('error');
       return;
@@ -34,13 +59,49 @@ async function checkInitialAuthStatus(): Promise<void> {
       return;
     }
     const data = await r.json().catch(() => null);
+    if (generation !== authGeneration) return;
     if (!data || typeof data.authEnabled !== 'boolean') {
       setAuthSnapshot('error');
       return;
     }
+    usesGatewayToken = data.loginMethod === 'gateway-token';
     setAuthSnapshot(!data.authEnabled || data.authenticated ? 'authenticated' : 'login');
   } catch {
-    setAuthSnapshot('error');
+    if (generation === authGeneration) setAuthSnapshot('error');
+  }
+}
+
+function signOut(): Promise<void> {
+  if (signOutRequest) return signOutRequest;
+  ++authGeneration;
+  pendingSignOut(true);
+  setAuthSnapshot('signing-out');
+  signOutRequest = finishSignOut().finally(() => { signOutRequest = null; });
+  return signOutRequest;
+}
+
+async function finishSignOut(): Promise<void> {
+  // Clear text and previews immediately. Cache Storage may take much longer.
+  const cleanup = clearClientSessionState();
+  // The push route still needs the cookie. This helper has its own deadline.
+  await releasePushForSignOut().catch(() => undefined);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetch('/api/auth/logout', {
+      method: 'POST', credentials: 'include', signal: controller.signal,
+    });
+    if (!response.ok || (await response.json())?.ok !== true) {
+      setAuthSnapshot('sign-out-pending');
+      return;
+    }
+    await cleanup;
+    pendingSignOut(false);
+    setAuthSnapshot('login');
+  } catch {
+    setAuthSnapshot('sign-out-pending');
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -53,11 +114,19 @@ void checkInitialAuthStatus();
  * unreadable answer says nothing about the session, so it changes nothing.
  */
 export async function showLoginIfSessionEnded(): Promise<void> {
+  if (authSnapshot !== 'authenticated') return;
+  const generation = authGeneration;
   try {
     const r = await fetch('/api/auth/status', { credentials: 'include' });
     if (!r.ok) return;
     const data = await r.json();
-    if (data?.authEnabled === true && data.authenticated === false) setAuthSnapshot('login');
+    if (generation === authGeneration && data?.authEnabled === true && data.authenticated === false) {
+      const ended = ++authGeneration;
+      usesGatewayToken = data.loginMethod === 'gateway-token';
+      setAuthSnapshot('loading');
+      await clearClientSessionState();
+      if (ended === authGeneration) setAuthSnapshot('login');
+    }
   } catch {
     // Network trouble, or an answer that is not the status: leave things as they are.
   }
@@ -78,6 +147,8 @@ export function useAuth() {
   const [error, setError] = useState('');
 
   const login = useCallback(async (password: string) => {
+    if (authSnapshot !== 'login') return;
+    const generation = ++authGeneration;
     setError('');
     try {
       const res = await fetch('/api/auth/login', {
@@ -94,6 +165,7 @@ export function useAuth() {
       // A non-JSON body (a proxy error page, say) must not read as a lost connection
       // unless it is a 5xx, which is what a gateway that cannot reach Nerve returns.
       const data = await res.json().catch(() => null);
+      if (generation !== authGeneration) return;
       if (data?.ok) {
         setAuthSnapshot('authenticated');
       } else if (data?.error) {
@@ -106,33 +178,34 @@ export function useAuth() {
     }
   }, []);
 
-  const logout = useCallback(async () => {
-    // Stop this device receiving the signed-out operator's pushes. Must run
-    // before the logout request: the unsubscribe route needs the session.
-    try {
-      await releasePushForSignOut();
-    } catch {
-      // Sign-out proceeds even if the push service cannot be reached.
-    }
-    try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-      });
-    } catch {
-      // Ignore errors — clear local state regardless
-    }
-    // Drop caches and locally persisted conversation text before showing the
-    // login page, so a shared/installed device keeps nothing from this user.
-    await clearClientSessionState();
-    setAuthSnapshot('login');
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== SIGN_OUT_KEY) return;
+      ++authGeneration;
+      if (event.newValue) {
+        setAuthSnapshot('sign-out-pending');
+        void clearClientSessionState();
+      } else {
+        setAuthSnapshot('login');
+      }
+    };
+    const onOnline = () => {
+      if (authSnapshot === 'sign-out-pending') void signOut();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('online', onOnline);
+    };
   }, []);
 
   const retry = useCallback(async () => {
     setError('');
+    if (authSnapshot === 'sign-out-pending') return signOut();
     setAuthSnapshot('loading');
     await checkInitialAuthStatus();
   }, []);
 
-  return { state, error, login, logout, retry };
+  return { state, error, login, logout: signOut, retry, usesGatewayToken };
 }

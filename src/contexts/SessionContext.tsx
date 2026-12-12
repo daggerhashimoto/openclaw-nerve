@@ -622,16 +622,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Null when the gateway could not be asked, so a refresh can tell a failure from an answer.
-  const fetchAuthoritativeSessions = useCallback(async (): Promise<Session[] | null> => {
+  const fetchAuthoritativeSessions = useCallback(async (
+    openListedRoom?: (rows: Session[]) => boolean,
+  ): Promise<Session[] | null> => {
     if (connectionState !== 'connected') return null;
     try {
-      const [res, hiddenCronSessions] = await Promise.all([
-        rpc('sessions.list', { limit: FULL_SESSIONS_LIMIT }) as Promise<SessionsListResponse>,
-        fetchHiddenCronSessions(24 * 60, FULL_SESSIONS_LIMIT),
-      ]);
-
+      const hidden = fetchHiddenCronSessions(24 * 60, FULL_SESSIONS_LIMIT);
+      const res = await rpc('sessions.list', { limit: FULL_SESSIONS_LIMIT }) as SessionsListResponse;
       if (!Array.isArray(res?.sessions)) return null;
-      const baseSessions = mergeSessionLists(res.sessions, hiddenCronSessions);
+      // Give the chat effect a turn to send its history request ahead of the child lists.
+      if (openListedRoom?.(res.sessions)) await new Promise(resolve => setTimeout(resolve, 0));
+      const baseSessions = mergeSessionLists(res.sessions, await hidden);
       const spawnedByRoots = new Set<string>();
       for (const rootSession of getTopLevelAgentSessions(baseSessions)) {
         spawnedByRoots.add(getSessionKey(rootSession));
@@ -740,7 +741,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const refreshId = ++refreshStartedRef.current;
     refreshingRef.current.add(refreshId);
     try {
-      const answer = await fetchAuthoritativeSessions();
+      const answer = await fetchAuthoritativeSessions(rows => {
+        // Only the initial list can open a room early. A missing preference might be
+        // a child or hidden cron, so leave it alone until the full answer arrives.
+        if (!mountedRef.current || refreshId !== refreshStartedRef.current || currentSessionRef.current
+          || lastGoodSessionsAt.current !== null || deletedBeforeRefreshRef.current.size
+          || removedAgentsBeforeRefreshRef.current.size) return false;
+        const preferred = readStoredOpenSession();
+        const key = openableSessionKey(rows, preferred);
+        if (!key || (preferred && key !== preferred)) return false;
+        setSessions(rows);
+        setCurrentSession(key);
+        return true;
+      });
       if (!mountedRef.current || refreshId <= refreshLandedRef.current) return;
       if (!answer) {
         if (refreshId === refreshStartedRef.current) setSessionsFailure({ updatedAt: lastGoodSessionsAt.current });

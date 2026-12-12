@@ -173,6 +173,19 @@ describe('reading older pages', () => {
     expect(gateway.historyRequests).toHaveLength(1);
   });
 
+  it('bounds speculative traffic and rejoins retained pages without downloading a full window', async () => {
+    const gateway = pagedGateway(entries, 512_000);
+    const { open, all, scrollBack } = setup(gateway);
+    await open();
+    expect(gateway.historyRequests[1]).toMatchObject({ maxBytes: FIRST_PAGE_MAX_BYTES * 2 });
+    await open('agent:other:main');
+    const before = gateway.historyRequests.length;
+    await open();
+    expect(gateway.historyRequests[before]).toMatchObject({ limit: FIRST_PAGE_LIMIT, maxBytes: FIRST_PAGE_MAX_BYTES });
+    await scrollBack();
+    expect(shape(all())).toEqual(rowsOf(entries));
+  });
+
   it('asks the first page of a later room for a smaller byte budget once the gateway has given a cursor', async () => {
     const gateway = pagedGateway(entries);
     const { open } = setup(gateway);

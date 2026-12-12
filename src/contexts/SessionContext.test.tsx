@@ -1623,6 +1623,43 @@ describe('SessionContext', () => {
       );
     }
 
+    it('opens a confirmed room while the child lists are pending and preserves a later choice', async () => {
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      const roots = [{ key: 'agent:main:main' }, { key: 'agent:designer:main' }];
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (!params?.spawnedBy) return { sessions: roots };
+        await pending;
+        return { sessions: [{ key: 'agent:designer:subagent:worker' }] };
+      });
+      const seen: string[] = [];
+      render(<SessionProvider><OpenedSessions seen={seen} /></SessionProvider>);
+      await waitFor(() => expect(seen).toEqual(['', 'agent:main:main']));
+      act(() => screen.getByTestId('open-designer').click());
+      await act(async () => { release(); });
+      expect(seen).toEqual(['', 'agent:main:main', 'agent:designer:main']);
+    });
+
+    it('waits when only the child list can confirm the previously open room', async () => {
+      const key = 'agent:main:subagent:worker';
+      sessionStorage.setItem('nerve:openSession', key);
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      rpcMock.mockImplementation(async (method: string, params?: { spawnedBy?: string }) => {
+        if (method !== 'sessions.list') return {};
+        if (!params?.spawnedBy) return { sessions: [{ key: 'agent:main:main' }] };
+        await pending;
+        return { sessions: [{ key }] };
+      });
+      const seen: string[] = [];
+      render(<SessionProvider><OpenedSessions seen={seen} /></SessionProvider>);
+      await act(async () => { await Promise.resolve(); });
+      expect(seen).toEqual(['']);
+      await act(async () => { release(); });
+      expect(seen).toEqual(['', key]);
+    });
+
     it('reopens the chat that was open, once the list confirms it is still there', async () => {
       render(<SessionProvider><OpenedSessions seen={[]} /></SessionProvider>);
       await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));

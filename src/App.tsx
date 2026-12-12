@@ -46,7 +46,7 @@ import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { BACK_PRIORITY_RETURN, BACK_PRIORITY_VIEW } from '@/pwa/backNavigation';
-import { takeAppDeepLink, type AppDeepLink } from '@/pwa/deepLinks';
+import { parseAppDeepLink, takeAppDeepLink, type AppDeepLink } from '@/pwa/deepLinks';
 import { fleetCounts, fleetPane, sessionPaneState } from '@/lib/paneState';
 import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
@@ -136,15 +136,30 @@ function buildWorkspaceSwitchErrorMessage(result: {
   return `Could not save ${fileLabel}. Resolve it before switching agents.`;
 }
 
-/** Reads the saved view and consumes the one-time Attention intro flag. Call once per page load. */
+// A plain view link can choose the first render. Links to individual items
+// still need their routing logic, including the fallback for a missing session.
+function directView(link: AppDeepLink | null): ViewMode | null {
+  if (!link || link.sessionKey || link.taskId || link.proposalId) return null;
+  return link.view;
+}
+
+function saveViewMode(mode: ViewMode): void {
+  try { localStorage.setItem('nerve:viewMode', mode); } catch { /* ignore */ }
+}
+
+/** Read the entry view without removing the link until the layout effect runs. */
 function readInitialViewMode(canShowKanban: boolean): ViewMode {
+  const introFresh = consumeIntroFlag();
+  const linked = directView(parseAppDeepLink(window.location.search, window.location.pathname));
+  if (linked) return linked;
+
   let saved: string | null = null;
   try {
     saved = localStorage.getItem('nerve:viewMode');
   } catch {
     // ignore storage errors
   }
-  return getInitialViewMode(canShowKanban, { saved, introFresh: consumeIntroFlag() });
+  return getInitialViewMode(canShowKanban, { saved, introFresh });
 }
 
 /**
@@ -574,9 +589,8 @@ export default function App({ onLogout }: AppProps) {
   const [pendingProposalId, setPendingProposalId] = useState<string | null>(null);
   // A Create task request from the palette, kept until Tasks has mounted and opened its dialog.
   const [pendingCreateTask, setPendingCreateTask] = useState<number | null>(null);
-  // A task or proposal entry link may open Tasks while the operator has the Tasks
-  // chip hidden. This keeps the auto-return from closing the linked board.
-  const [forcedKanbanView, setForcedKanbanView] = useState(false);
+  // Only an explicit link may open Tasks while its chip is hidden.
+  const [forcedKanbanView, setForcedKanbanView] = useState(viewMode === 'kanban' && !kanbanVisible);
   const [workspaceFocusRequest, setWorkspaceFocusRequest] = useState<{ tab: TabId; cronId?: string; nonce: number } | null>(null);
   const [topBarPanelRequest, setTopBarPanelRequest] = useState<{ panel: 'workspace'; nonce: number } | null>(null);
   const [openBeads, setOpenBeads] = useState<OpenBeadTab[]>([]);
@@ -603,7 +617,7 @@ export default function App({ onLogout }: AppProps) {
       setFileBrowserCollapsed(true);
     }
 
-    try { localStorage.setItem('nerve:viewMode', nextMode); } catch { /* ignore */ }
+    saveViewMode(nextMode);
   }, [isCompactLayout, kanbanVisible, performanceMode, setFileBrowserCollapsed]);
   /** A view the operator chose directly (a view chip or the palette): the trip from the brief is over. */
   const chooseViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
@@ -638,7 +652,10 @@ export default function App({ onLogout }: AppProps) {
     if (deepLinkTakenRef.current) return;
     deepLinkTakenRef.current = true;
     const link = takeAppDeepLink();
-    if (link) setDeepLink(link);
+    if (!link) return;
+    const view = directView(link);
+    if (view) saveViewMode(view); // Already open. Avoid a transition to the same view.
+    else setDeepLink(link);
   }, []);
   const openTaskInBoard = useCallback((taskId: string, options: { force?: boolean } = {}) => {
     setPendingTaskId(taskId);
@@ -1179,14 +1196,6 @@ export default function App({ onLogout }: AppProps) {
       } else if (deepLink.view) {
         chooseViewMode(deepLink.view, { force: deepLink.view === 'kanban' });
       }
-      setDeepLink(null);
-      return;
-    }
-
-    if (deepLink.view) {
-      // A Tasks view link names its target like a task/proposal link; open the board
-      // even when the operator has the Tasks chip hidden.
-      chooseViewMode(deepLink.view, { force: deepLink.view === 'kanban' });
     }
     setDeepLink(null);
   }, [

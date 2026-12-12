@@ -96,6 +96,15 @@ describe('ConfigTab', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(3);
   });
 
+  it('does not suggest creating or retrying a file this gateway cannot serve', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse({
+      ok: false, code: 'UNSUPPORTED_FILE', error: 'This gateway does not support SOUL.md.',
+    }, { ok: false, status: 404 }));
+    render(<ConfigTab agentId="alpha" />);
+    expect(await screen.findByText('This gateway does not support SOUL.md.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create|retry|edit/i })).toBeNull();
+  });
+
   it('creates CHAT_PATH_LINKS.json with the shared template seeded from browser/workspace context', async () => {
     const user = userEvent.setup();
     let putBody: string | undefined;

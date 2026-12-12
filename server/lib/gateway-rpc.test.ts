@@ -330,6 +330,21 @@ describe('gateway-rpc (persistent WebSocket)', () => {
       expect(await gatewayFilesGet('main', 'X.md')).toBeNull();
     });
 
+    it('accepts a single configured default for main but never redirects an explicit agent', async () => {
+      rpcHandler = method => method === 'agents.list'
+        ? { mainKey: 'main', defaultId: 'my-hermes', agents: [{ id: 'my-hermes' }] }
+        : { agentId: 'my-hermes', file: { name: 'SOUL.md', missing: false, content: 'Hello' } };
+      await expect(gatewayFilesGet('main', 'SOUL.md')).resolves.toMatchObject({ content: 'Hello' });
+      await expect(gatewayFilesGet('another', 'SOUL.md')).rejects.toThrow(/wrong workspace/);
+    });
+
+    it('rejects a default alias when the gateway also has a separate main agent', async () => {
+      rpcHandler = method => method === 'agents.list'
+        ? { mainKey: 'main', defaultId: 'other', agents: [{ id: 'other' }, { id: 'main' }] }
+        : { agentId: 'other', file: { name: 'MEMORY.md', missing: true } };
+      await expect(gatewayFilesGet('main', 'MEMORY.md')).rejects.toThrow(/wrong workspace/);
+    });
+
     it('propagates a failed read so it cannot be mistaken for a missing file', async () => {
       rpcHandler = () => { throw new Error('unsupported'); };
       await expect(gatewayFilesGet('main', 'bad.md')).rejects.toThrow('unsupported');

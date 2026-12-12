@@ -81,8 +81,12 @@ export function useWorkspaceFile(agentId: string) {
         return;
       }
 
-      const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; readOnly?: boolean } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; code?: string; readOnly?: boolean } | null;
       if (controller.signal.aborted || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return;
+      if (res.status === 404 && data?.ok === false && data.code === 'UNSUPPORTED_FILE') {
+        setState({ ...INITIAL_STATE, error: data.error || 'This gateway does not support this file.' });
+        return;
+      }
       if (res.status === 404 && data?.ok === false && data.error === 'File not found') {
         setState({ content: null, isLoading: false, error: null, exists: false, missing: true });
         return;

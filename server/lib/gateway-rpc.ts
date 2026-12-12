@@ -595,6 +595,25 @@ export async function gatewayFilesList(agentId: string): Promise<GatewayFileEntr
   return result.files ?? [];
 }
 
+// Hermes accepts "main" as an alias but returns the configured id. Only
+// accept that alias when this connection identifies a single default agent.
+const pendingDefaultAgent = new WeakMap<WebSocket, Promise<string | null>>();
+
+async function matchesDefaultAgent(returned: unknown): Promise<boolean> {
+  const socket = ws;
+  if (!socket || typeof returned !== 'string' || !returned) return false;
+  let lookup = pendingDefaultAgent.get(socket);
+  if (!lookup) {
+    lookup = gatewayRpcCall('agents.list', {}).then(reply => {
+      const roster = reply as { defaultId?: string; mainKey?: string; agents?: { id?: string }[] } | null;
+      return roster?.mainKey === 'main' && Array.isArray(roster.agents) && roster.agents.length === 1
+        && roster.agents[0]?.id === roster.defaultId ? roster.defaultId ?? null : null;
+    }).finally(() => pendingDefaultAgent.delete(socket));
+    pendingDefaultAgent.set(socket, lookup);
+  }
+  return await lookup === returned && ws === socket;
+}
+
 /**
  * Read a top-level workspace file via gateway RPC.
  * Only an explicit missing response is safe to treat as a new file. Propagate
@@ -606,7 +625,9 @@ export async function gatewayFilesGet(agentId: string, name: string): Promise<Ga
   const result = await gatewayRpcCall('agents.files.get', { agentId, name }) as
     (GatewayFileWithContent & { agentId?: string; file?: GatewayFileWithContent }) | null;
   const file = result && typeof result === 'object' && 'file' in result ? result.file : result;
-  if (!file || file.name !== name || (result?.agentId !== undefined && result.agentId !== agentId)) {
+  const returned = result?.agentId;
+  if (!file || file.name !== name || (returned !== undefined && returned !== agentId
+    && !(agentId === 'main' && await matchesDefaultAgent(returned)))) {
     throw new Error('Gateway returned an invalid file or the wrong workspace');
   }
   if (file.missing === true && (file.content === undefined || file.content === '')) return null;

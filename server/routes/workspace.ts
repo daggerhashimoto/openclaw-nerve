@@ -109,6 +109,11 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
   } catch (err) {
     const missing = unsupportedRequirement(err);
     if (missing) return gatewayUnsupportedRead(c, missing, { remoteWorkspace: !workspaceIsLocal });
+    // Hermes only serves a subset of the config files. Keep its 404 distinct
+    // from a missing, creatable file and leave other workspace tabs available.
+    if (err instanceof Error && err.name === 'GatewayRpcResponseError' && err.message === `unsupported file "${filename}"`) {
+      return c.json({ ok: false, error: `This gateway does not support ${filename}.`, code: 'UNSUPPORTED_FILE' }, 404);
+    }
     console.warn('[workspace] Gateway fallback failed:', (err as Error).message);
     return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 502);
   }

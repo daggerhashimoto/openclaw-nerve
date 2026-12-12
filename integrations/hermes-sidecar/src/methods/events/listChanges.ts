@@ -4,7 +4,7 @@
  * `GET /api/sessions` (gateway/platforms/api_server.py:2518) lists sessions by last activity, up to
  * 200, without hidden, archived and delegate-child sessions (core/sessionDirectory.ts filters the
  * same way for `sessions.list`). Each row carries what tells a change apart (as captured from
- * Hermes v1.0.0 at commit 2e0157dd on 2026-12-09, test/fixtures/hs-07-sessions-list-with-cli.json):
+ * Hermes v1.0.0 at commit 2e0157dd on 2026-12-09, test/fixtures/events-sessions-list-with-cli.json):
  *
  * - `message_count` and `tool_call_count` grow with every stored row
  *   (persistence/sqlite/conversation/_store/messages.py:310-321 `_bump_session_counters`);

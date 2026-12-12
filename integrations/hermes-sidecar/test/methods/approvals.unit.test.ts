@@ -48,7 +48,7 @@ function capture(name: string): { request: { body: unknown }; response: { status
   return JSON.parse(readFileSync(path.join(fixtures, name), 'utf8'));
 }
 
-const requestEvent = sseEvents('hs-04-approvals-once.sse').find((e) => e.event === 'approval.request')!;
+const requestEvent = sseEvents('approvals-once.sse').find((e) => e.event === 'approval.request')!;
 
 function pending(overrides: Partial<PendingApproval> = {}): PendingApproval {
   const hermesRunId = overrides.hermesRunId ?? 'run_da25312ec42a4d5e8611345fa1eaf905';
@@ -83,13 +83,13 @@ describe('parseApprovalPrompt', () => {
   });
 
   it('reads the captured pending_controls entry the same way', () => {
-    const [entry] = capture('hs-04-approvals-once-run-waiting.json').response.body.pending_controls as unknown[];
+    const [entry] = capture('approvals-once-run-waiting.json').response.body.pending_controls as unknown[];
     expect(parseApprovalPrompt(entry)).toEqual(parseApprovalPrompt(requestEvent));
   });
 
   it('takes the request id from prompt_id, never from a request_id the event does not have', () => {
-    // test/fixtures/hs-04-approvals-error-null-request-id.json: request_id null is 409 approval_not_pending
-    expect(capture('hs-04-approvals-error-null-request-id.json').response.status).toBe(409);
+    // test/fixtures/approvals-error-null-request-id.json: request_id null is 409 approval_not_pending
+    expect(capture('approvals-error-null-request-id.json').response.status).toBe(409);
     expect(requestEvent).not.toHaveProperty('request_id');
     expect(parseApprovalPrompt({ ...requestEvent, prompt_id: undefined, request_id: 'x' })).toBeNull();
   });

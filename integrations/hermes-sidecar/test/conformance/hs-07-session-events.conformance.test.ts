@@ -20,7 +20,7 @@
  *   (src/features/chat/operations/streamEventHandler.ts) as the gateway event it stands for. The
  *   published schema has no definition of either payload, so this is the check of their shape.
  *
- * The CLI session is shaped like test/fixtures/hs-07-cli-session-messages.json (captured from Hermes
+ * The CLI session is shaped like test/fixtures/events-cli-session-messages.json (captured from Hermes
  * v1.0.0 at commit 2e0157dd on 2026-12-09). As in nerve-client.conformance.test.ts, the global
  * WebSocket is the `ws` client pointed at the proxy.
  */
@@ -85,7 +85,7 @@ import { sessionEventsOf } from '../../src/methods/events.js';
 const MAIN = 'agent:hermes:main';
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 const CLI_PAGE = asMessagesPage(
-  (JSON.parse(readFileSync(path.join(FIXTURES, 'hs-07-cli-session-messages.json'), 'utf8')) as { response: { body: unknown } }).response.body,
+  (JSON.parse(readFileSync(path.join(FIXTURES, 'events-cli-session-messages.json'), 'utf8')) as { response: { body: unknown } }).response.body,
   'requested',
 );
 const CLI_ID = CLI_PAGE.sessionId;

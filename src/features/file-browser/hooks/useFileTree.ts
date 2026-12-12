@@ -409,7 +409,8 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
         setEntries(tree);
       }
     } else {
-      recent.put(listingKey, undefined);
+      // Keep the same dated listing through a failed refresh. The panel
+      // shows a retry action and expiry still applies to the next visit.
       setError('Failed to load file tree');
     }
 

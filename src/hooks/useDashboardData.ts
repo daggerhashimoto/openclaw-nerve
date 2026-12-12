@@ -83,13 +83,17 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const available = useSyncExternalStore(watchAvailability, canRefresh);
   const enabled = (options.enabled ?? true) && available;
   const [recent] = useState(() => new RecentWorkspaces<Memory[]>());
+  const [locations] = useState(() => new RecentWorkspaces<boolean>());
   const remember = useCallback((agent: string, rows: Memory[]) => {
     const small = rows.length <= 2000 && rows.reduce((size, row) => size + (row?.text?.length ?? 0), 0) <= 512_000;
     recent.put(agent, small ? rows : undefined);
   }, [recent]);
   useEffect(() => {
-    if (connectionState === 'disconnected' || connectionState === 'connecting') recent.clear();
-  }, [connectionState, recent]);
+    if (connectionState === 'disconnected' || connectionState === 'connecting') {
+      recent.clear();
+      locations.clear();
+    }
+  }, [connectionState, locations, recent]);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [memoriesLoading, setMemoriesLoading] = useState(true);
   const [memoriesFailed, setMemoriesFailed] = useState(false);
@@ -194,7 +198,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     setMemories(recent.get(activeAgentId) ?? []);
     setMemoriesLoading(true);
     setMemoriesFailed(false);
-    setRemoteWorkspace(false);
+    setRemoteWorkspace(locations.get(activeAgentId) ?? false);
   }
 
   // SSE event handler for real-time updates from backend
@@ -274,17 +278,15 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     fetch(`/api/workspace?${params.toString()}`, { signal: controller.signal })
       .then(res => {
         if (res.ok) return res.json();
-        if (!controller.signal.aborted) setRemoteWorkspace(false);
         return null;
       })
       .then(data => {
         if (data && !controller.signal.aborted) {
+          locations.put(activeAgentId, data.remoteWorkspace === true);
           setRemoteWorkspace(data?.remoteWorkspace === true);
         }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setRemoteWorkspace(false);
-      });
+      .catch(() => { /* Keep the known location during an outage. */ });
     
     // Polling as safety net — SSE/WS provide real-time updates
     const memIv = setInterval(() => refreshMemories(controller.signal), MEMORY_POLL_INTERVAL);
@@ -293,7 +295,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       controller.abort();
       clearInterval(memIv);
     };
-  }, [activeAgentId, enabled, refreshMemories]);
+  }, [activeAgentId, enabled, locations, refreshMemories]);
 
   // Usage is per range, not per agent: a new range loads on its own and keeps its own poll.
   useEffect(() => {

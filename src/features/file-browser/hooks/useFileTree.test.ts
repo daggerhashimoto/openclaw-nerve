@@ -124,6 +124,10 @@ describe('useFileTree', () => {
       expect(result.current.loading).toBe(false);
       await act(async () => { fresh.resolve(listing('updated')); });
       expect(result.current.entries[0]?.name).toBe('updated');
+      vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'));
+      act(() => result.current.refresh());
+      await waitFor(() => expect(result.current.error).toBeTruthy());
+      expect(result.current.entries[0]?.name).toBe('updated');
     });
 
     it('initializes with null workspaceInfo', () => {

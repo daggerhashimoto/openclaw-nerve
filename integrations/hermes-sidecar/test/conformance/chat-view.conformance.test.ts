@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3999/"}
 /**
- * HS-09: Nerve's chat view (its real ChatProvider: ChatContext, useChatMessages, useChatRecovery
+ * Nerve's chat view (its real ChatProvider: ChatContext, useChatMessages, useChatRecovery
  * and the operations under them) against the sidecar and a fake Hermes, scrolling back through a
  * long conversation. The scenarios are the ones Nerve's own paging suites play against its gateway
  * simulator (src/contexts/ChatContext.paging.sim.test.tsx, src/hooks/useChatMessages.paging.test.ts),
@@ -13,13 +13,13 @@
  * - the conversation compacted in place, or rotated to a new session id, under the reader.
  *
  * The oracle is Nerve's own: once everything settles, the rows on screen are the rows of one read
- * of the whole transcript. Runs and the connection under them are in hs09-chat-run.conformance.test.ts;
- * the shared setup is hs09-chat-support.ts. Timers are real: the sockets are.
+ * of the whole transcript. Runs and the connection under them are in chat-run.conformance.test.ts;
+ * the shared setup is chat-support.ts. Timers are real: the sockets are.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act } from '@testing-library/react/pure';
 import { sleep } from '../helpers/harness.js';
-import { cleanUp, harness, holder, LONG, mount, problems, quietConsole, ROOM, ROOM_ID, scrollBack, settle, shape, start, until, wholeTranscript } from './hs09-chat-support.js';
+import { cleanUp, harness, holder, LONG, mount, problems, quietConsole, ROOM, ROOM_ID, scrollBack, settle, shape, start, until, wholeTranscript } from './chat-support.js';
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => {

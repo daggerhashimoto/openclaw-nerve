@@ -1,5 +1,5 @@
 /**
- * HS-09 drift guard: what Nerve's code asks of a gateway, read from its source with the TypeScript
+ * Conformance drift guard: what Nerve's code asks of a gateway, read from its source with the TypeScript
  * parser and binder (names are resolved to their declarations, imports included; there is no type
  * checking, so it takes about two seconds for the whole tree).
  *

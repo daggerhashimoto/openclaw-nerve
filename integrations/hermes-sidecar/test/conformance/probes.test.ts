@@ -1,5 +1,5 @@
 /**
- * HS-09: the startup compatibility check. The Hermes version against the tested range, the routes
+ * The startup compatibility check. The Hermes version against the tested range, the routes
  * the sidecar uses probed without side effects (never by the capabilities document), the re-check
  * when Hermes comes back or comes back as another version, and what `/health` reports.
  *
@@ -96,7 +96,7 @@ describe('the verdict on one probe answer', () => {
     const cases: Array<[typeof unknownRun | typeof list, { status: number | null; code: string | null; failed: 'network' | 'timeout' | 'other' | null }, string]> = [
       [unknownRun, { status: 404, code: 'run_not_found', failed: null }, 'ok'],
       [list, { status: 200, code: null, failed: null }, 'ok'],
-      // aiohttp's own 404 for an unknown path carries no Hermes code (test/fixtures/hs-09-unknown-route.json)
+      // aiohttp's own 404 for an unknown path carries no Hermes code (test/fixtures/conformance-unknown-route.json)
       [unknownRun, { status: 404, code: null, failed: null }, 'missing'],
       [list, { status: 404, code: null, failed: null }, 'missing'],
       [list, { status: 405, code: null, failed: null }, 'missing'],
@@ -106,7 +106,7 @@ describe('the verdict on one probe answer', () => {
       [{ status: 400, code: null } as never, { status: 400, code: 'invalid_body', failed: null }, 'changed'],
       [list, { status: 302, code: null, failed: null }, 'changed'],
       [list, { status: null, code: null, failed: 'other' }, 'changed'],
-      // test/fixtures/hs-09-auth-sessions-wrongkey.json
+      // test/fixtures/conformance-auth-sessions-wrongkey.json
       [list, { status: 401, code: 'gateway_auth_failed', failed: null }, 'unauthorized'],
       [list, { status: 403, code: null, failed: null }, 'unauthorized'],
       [list, { status: 429, code: null, failed: null }, 'unreachable'],

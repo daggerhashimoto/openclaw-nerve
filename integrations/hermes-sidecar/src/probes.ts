@@ -1,5 +1,5 @@
 /**
- * Startup checks and health details (HS-09: conformance and drift guard).
+ * Startup checks and health details (conformance and drift guard).
  *
  * The server calls:
  * - `startup(ctx)` once, in the background, after the sidecar listens and has read Hermes'
@@ -116,7 +116,7 @@ const PROBE_SESSION = `nerve-sidecar-probe-${'0'.repeat(240)}`;
 
 /**
  * Each route the sidecar's Hermes client uses, asked a question with no side effect, with the
- * answer Hermes v1.0.0 gave it (the capture named, in test/fixtures/hs-09-*.json, or the handler).
+ * answer Hermes v1.0.0 gave it (the capture named, in test/fixtures/conformance-*.json, or the handler).
  * Writes are probed only where the request cannot change anything: a run id that cannot exist, or
  * a run body Hermes refuses before it reads anything else. `POST /api/sessions`, `PATCH` and
  * `DELETE` are not probed: no question to them is certain to change nothing.
@@ -127,24 +127,24 @@ export const ROUTE_PROBES: readonly RouteProbe[] = [
   // An unknown session's messages (api_server_store.py:98-104; messages-error-unknown-session.json)
   { feature: 'chat', route: 'GET /api/sessions/{session_id}/messages', method: 'GET', path: ['api', 'sessions', PROBE_SESSION, 'messages'], query: { limit: 1 }, expect: { status: 404, code: 'session_not_found' } },
   // One message of an unknown session: the id is read, then the session looked up (api_server_store.py:160-170;
-  // hs-09-messages-single-error-unknown.json for the shape of the answer)
+  // conformance-messages-single-error-unknown.json for the shape of the answer)
   { feature: 'chat', route: 'GET /api/sessions/{session_id}/messages/{message_id}', method: 'GET', path: ['api', 'sessions', PROBE_SESSION, 'messages', '1'], expect: { status: 404, code: 'session_not_found' } },
   // A run body without input is refused before a run is made at 1.0.0 (api_server_runs.py:805-831;
-  // hs-09-runs-start-error-no-input.json). Only with `always`: a Hermes that changed might take it
+  // conformance-runs-start-error-no-input.json). Only with `always`: a Hermes that changed might take it
   { feature: 'chat', route: 'POST /v1/runs', method: 'POST', path: ['v1', 'runs'], body: {}, expect: { status: 400, code: null }, alwaysOnly: true },
-  // An unknown run (api_server_runs.py:1287, :1294, :1546; hs-09-runs-*-error-unknown.json)
+  // An unknown run (api_server_runs.py:1287, :1294, :1546; conformance-runs-*-error-unknown.json)
   { feature: 'chat', route: 'GET /v1/runs/{run_id}', method: 'GET', path: ['v1', 'runs', PROBE_RUN], expect: { status: 404, code: 'run_not_found' } },
   { feature: 'chat', route: 'GET /v1/runs/{run_id}/events', method: 'GET', path: ['v1', 'runs', PROBE_RUN, 'events'], expect: { status: 404, code: 'run_not_found' } },
   { feature: 'chat', route: 'POST /v1/runs/{run_id}/stop', method: 'POST', path: ['v1', 'runs', PROBE_RUN, 'stop'], body: {}, expect: { status: 404, code: 'run_not_found' } },
-  // An unknown session (api_server.py:2625; hs-09-sessions-get-error-unknown.json)
+  // An unknown session (api_server.py:2625; conformance-sessions-get-error-unknown.json)
   { feature: 'sessions', route: 'GET /api/sessions/{session_id}', method: 'GET', path: ['api', 'sessions', PROBE_SESSION], expect: { status: 404, code: 'session_not_found' } },
   // Model options and the detailed health document (api_server.py:2335, :2273)
   { feature: 'models', route: 'GET /api/model/options', method: 'GET', path: ['api', 'model', 'options'], expect: { status: 200 } },
   { feature: 'models', route: 'GET /health/detailed', method: 'GET', path: ['health', 'detailed'], expect: { status: 200 } },
   // Jobs work although capabilities says jobs_admin: false (api_server.py:1577 _handle_list_jobs)
   { feature: 'crons', route: 'GET /api/jobs', method: 'GET', path: ['api', 'jobs'], expect: { status: 200 } },
-  // Answers to an unknown run (api_server_runs.py:1396, :1462; hs-09-approvals-error-unknown-run.json,
-  // hs-09-clarify-error-unknown-run.json); the run is looked up before the body is read
+  // Answers to an unknown run (api_server_runs.py:1396, :1462; conformance-approvals-error-unknown-run.json,
+  // conformance-clarify-error-unknown-run.json); the run is looked up before the body is read
   { feature: 'approvals', route: 'POST /v1/runs/{run_id}/approval', method: 'POST', path: ['v1', 'runs', PROBE_RUN, 'approval'], body: { choice: 'deny' }, expect: { status: 404, code: 'run_not_found' } },
   { feature: 'questions', route: 'POST /v1/runs/{run_id}/clarify', method: 'POST', path: ['v1', 'runs', PROBE_RUN, 'clarify'], body: { answer: '' }, expect: { status: 404, code: 'run_not_found' } },
   // The toolsets, where clarify is found (api_server.py:2395; toolsets.json)

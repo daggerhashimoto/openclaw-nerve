@@ -1,7 +1,7 @@
 /**
- * HS-09: what the chat-view conformance files share (hs09-chat-view.conformance.test.ts,
- * hs09-chat-run.conformance.test.ts): a seeded long conversation, Nerve's ChatProvider mounted on a
- * real connection (hs09-live-gateway.ts), and the waits and oracles of Nerve's own simulator suites.
+ * What the chat-view conformance files share (chat-view.conformance.test.ts,
+ * chat-run.conformance.test.ts): a seeded long conversation, Nerve's ChatProvider mounted on a
+ * real connection (live-gateway.ts), and the waits and oracles of Nerve's own simulator suites.
  *
  * Each test file mocks Nerve's gateway, session and settings contexts itself (`vi.mock` is hoisted
  * per file); the mocks read `holder`.
@@ -14,7 +14,7 @@ import { keepUnsentMessages, processChatMessages, transcriptRowId } from '@/feat
 import type { ChatMsg } from '@/features/chat/types';
 import type { ChatMessage } from '@/types';
 import { sleep, startHarness, type Harness } from '../helpers/harness.js';
-import { LiveGateway } from './hs09-live-gateway.js';
+import { LiveGateway } from './live-gateway.js';
 
 export type ChatApi = ReturnType<typeof UseChat>;
 

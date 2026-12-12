@@ -1,16 +1,16 @@
 /**
- * HS-09 drift guard. Drift on either side fails here, not as a broken chat:
+ * Conformance drift guard. Drift on either side fails here, not as a broken chat:
  *
- * - **Nerve calls something new.** hs09-drift-scan.ts reads Nerve's browser and server code: every
+ * - **Nerve calls something new.** drift-scan.ts reads Nerve's browser and server code: every
  *   gateway method, `/tools/invoke` tool and event it uses must be in the manifest (or, for an event
  *   name that is not a gateway event, in the list below, with the reason). A call the scan cannot
  *   read fails too, until this file says why it is fine. The planted examples show what the scan
  *   catches that a name-and-literal search would not.
- * - **OpenClaw publishes a new protocol.** hs09-protocol-diff.ts compares a release with what is
- *   vendored; with `HERMES_SIDECAR_PROTOCOL_SCHEMA` set (hs09-protocol-release.ts --test), the test
+ * - **OpenClaw publishes a new protocol.** protocol-diff.ts compares a release with what is
+ *   vendored; with `HERMES_SIDECAR_PROTOCOL_SCHEMA` set (protocol-release.ts --test), the test
  *   below fails on every change the sidecar relies on. A planted change shows the frames of a real
  *   session failing against it.
- * - **Hermes ships a new version.** That guard is the startup check: hs09-probes.test.ts.
+ * - **Hermes ships a new version.** That guard is the startup check: probes.test.ts.
  *
  * docs/conformance.md says what to do when each one fires.
  */
@@ -21,8 +21,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EVENTS, METHODS, TOOLS } from '../../src/manifest.js';
 import { makeTempDir, removeDir, startHarness } from '../helpers/harness.js';
 import { readFrameLog, type LoggedFrame } from '../helpers/schema.js';
-import { readNerveSources, scanNerve, type ScanResult, type Source } from './hs09-drift-scan.js';
-import { describeDiff, diffMatters, diffProtocol, localRelease, readVendored, releaseProblems, SUBSET_FILE, vendoredReleases, type ProtocolSchema } from './hs09-protocol-diff.js';
+import { readNerveSources, scanNerve, type ScanResult, type Source } from './drift-scan.js';
+import { describeDiff, diffMatters, diffProtocol, localRelease, readVendored, releaseProblems, SUBSET_FILE, vendoredReleases, type ProtocolSchema } from './protocol-diff.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const vendored = readVendored();
@@ -403,7 +403,7 @@ describe('planted drift in a protocol release', () => {
 
   beforeAll(async () => {
     // One real session's frames: a connect, a streamed run, a history read
-    dir = await makeTempDir('hs09-drift');
+    dir = await makeTempDir('drift');
     const log = path.join(dir, 'frames.jsonl');
     const h = await startHarness({ env: { HERMES_SIDECAR_FRAME_LOG: log } });
     try {
@@ -552,9 +552,9 @@ describe('planted drift in a protocol release', () => {
     const { readFileSync, writeFileSync } = await import('node:fs');
     const file = path.join(dir, 'empty.schema.json');
     writeFileSync(file, '{}');
-    const namesFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/protocol/hs-09.method-names.json');
+    const namesFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/protocol/method-names.json');
     const before = readFileSync(namesFile, 'utf8');
-    const run = spawnSync(process.execPath, ['--import', 'tsx', path.join(path.dirname(fileURLToPath(import.meta.url)), 'hs09-protocol-release.ts'), file, '--write-names'], { encoding: 'utf8', cwd: REPO });
+    const run = spawnSync(process.execPath, ['--import', 'tsx', path.join(path.dirname(fileURLToPath(import.meta.url)), 'protocol-release.ts'), file, '--write-names'], { encoding: 'utf8', cwd: REPO });
     expect(run.status).toBe(2);
     expect(run.stderr).toContain('not a usable protocol.schema.json');
     expect(readFileSync(namesFile, 'utf8')).toBe(before);

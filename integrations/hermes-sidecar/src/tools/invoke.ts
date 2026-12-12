@@ -20,8 +20,10 @@
  * `subagents` (run tracking, Kanban), `sessions_list` and `session_status` (a session's model and
  * effort, server/routes/gateway.ts). Each stands for gateway methods and calls them with
  * `ctx.invoke`, so it gets their checks; the sidecar token is the operator's, with every scope, as
- * a shared-secret bearer is on OpenClaw. `memory_store` stays unsupported: Hermes has no memory
- * write API (`memory_write_api: False`, gateway/platforms/api_server.py:55; test/fixtures/capabilities.json).
+ * a shared-secret bearer is on OpenClaw. `memory_store` comes from the workspace files group
+ * (src/workspace/memoryStoreTool.ts): Hermes has no memory write API (`memory_write_api: False`,
+ * gateway/platforms/api_server.py:55), so it adds to Hermes' MEMORY.md on disk, and answers 503
+ * unless HERMES_SIDECAR_HERMES_HOME names a home the sidecar can read.
  *
  * The call runs as the session the body's `sessionKey` names: `main` (what Nerve sends), empty or
  * absent is the agent's main conversation; another key must be one of this agent's.
@@ -37,6 +39,7 @@ import { sessionStatus } from './sessionStatus.js';
 import { sessionsHistory } from './sessionsHistory.js';
 import { sessionsList } from './sessionsList.js';
 import { subagents } from './subagents.js';
+import { WORKSPACE_TOOL_HANDLERS } from '../workspace/memoryStoreTool.js';
 
 /** What a tool knows of the call besides its arguments. */
 export interface ToolCall {
@@ -51,6 +54,7 @@ export const TOOL_HANDLERS: Readonly<Record<string, ToolHandler>> = {
   subagents,
   sessions_list: sessionsList,
   session_status: sessionStatus,
+  ...WORKSPACE_TOOL_HANDLERS,
 };
 
 /** Tools whose arguments take the body's `action` (OpenClaw merges it into `args.action` for them). */

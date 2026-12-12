@@ -79,10 +79,34 @@ describe('reading older pages', () => {
     const { open, scrollBack, all } = setup(gateway);
     await open(ROOM, true);
     expect(gateway.historyRequests[0]).toEqual({ sessionKey: ROOM, limit: 24 });
-    expect(gateway.historyRequests[1]).toMatchObject({ limit: OLDER_PAGE_LIMIT, maxBytes: FIRST_PAGE_MAX_BYTES * 2 });
+    expect(gateway.historyRequests[1]).toMatchObject({ limit: 50, maxBytes: FIRST_PAGE_MAX_BYTES * 2 });
     await scrollBack();
     expect(shape(all())).toEqual(rowsOf(entries));
     expect(gateway.historyRequests.every(request => request.limit !== HISTORY_LIMIT)).toBe(true);
+  });
+
+  it('keeps the loader up when only hidden entries arrived before the next page', async () => {
+    let finish!: (answer: unknown) => void;
+    const older = new Promise(resolve => { finish = resolve; });
+    const rpc = vi.fn(async (_method: string, params?: Record<string, unknown>) => params?.cursor ? older : ({
+      messages: [{ role: 'assistant', content: 'NO_REPLY', __openclaw: { id: 'hidden' } }],
+      olderCursor: 'earlier',
+      hasMore: true,
+    }));
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
+    let load!: Promise<void>;
+    await act(async () => {
+      hook.result.current.resetMessageState(ROOM);
+      load = hook.result.current.loadHistory(ROOM, { startup: true });
+    });
+    expect(hook.result.current.older.state).toBe('loading');
+    expect(hook.result.current.historyLoaded).toBe(false);
+    await act(async () => {
+      finish({ messages: [{ role: 'user', content: 'Earlier prompt', __openclaw: { id: 'visible' } }] });
+      await load;
+    });
+    expect(hook.result.current.historyLoaded).toBe(true);
+    expect(hook.result.current.messages.map(row => row.rawText)).toEqual(['Earlier prompt']);
   });
 
   it('follows a short startup read with a full window on a gateway without cursors', async () => {

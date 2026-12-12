@@ -88,6 +88,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   const listSeqRef = useRef(0);
   const appliedListSeqRef = useRef(0);
   const arrivedDuringListRef = useRef<Set<string>>(new Set());
+  const resolvedDuringListRef = useRef<Set<string>>(new Set());
 
   // ── Gateway events ──
   useEffect(() => subscribe((msg) => {
@@ -100,6 +101,8 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     } else if (msg.event === 'question.resolved') {
       const event = parseQuestionResolved(msg.payload);
       if (!event) return;
+      // A resolution can beat even the first snapshot, before we know the prompt.
+      if (listInFlightRef.current > 0) resolvedDuringListRef.current.add(event.id);
       update((s) => applyResolved(s, event, nowRef.current()));
     }
   }), [subscribe, update]);
@@ -110,16 +113,21 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     if (gatewayLacksNow('question.list')) return;
     const seq = ++listSeqRef.current;
     listInFlightRef.current += 1;
-    if (listInFlightRef.current === 1) arrivedDuringListRef.current = new Set();
+    if (listInFlightRef.current === 1) {
+      arrivedDuringListRef.current.clear();
+      resolvedDuringListRef.current.clear();
+    }
     try {
       const result = await rpcRef.current('question.list', {}) as { questions?: unknown } | null;
       if (seq < appliedListSeqRef.current) return;
       const raw = Array.isArray(result?.questions) ? result.questions : null;
       if (!raw) return;
       appliedListSeqRef.current = seq;
-      const listed = raw.map(parseQuestionRecord).filter((p): p is QuestionPrompt => p !== null);
+      const listed = raw.map(parseQuestionRecord)
+        .filter((p): p is QuestionPrompt => p !== null && !resolvedDuringListRef.current.has(p.id));
       const arrived = new Set(arrivedDuringListRef.current);
-      update((s) => applyPendingList(s, listed, arrived));
+      const nowMs = nowRef.current();
+      update((s) => applyPendingList(s, listed, arrived, nowMs));
     } catch (err) {
       // An older gateway without question.* methods, or a lost connection: keep what we have.
       console.debug('[questions] question.list failed:', err);
@@ -141,7 +149,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     const delay = Math.max(0, nextExpiry + 2000 - nowRef.current());
     const timer = setTimeout(() => {
       const t = nowRef.current();
-      update((s) => expiredPromptIds(s, t).reduce((acc, id) => applyResolved(acc, { id, status: 'expired' }, t), s));
+      update((s) => expiredPromptIds(s, t).reduce((acc, id) => applyResolved(acc, { id, status: 'local-expiry' }, t), s));
     }, Math.min(delay, 2_147_000_000));
     return () => clearTimeout(timer);
   }, [nextExpiry, update]);

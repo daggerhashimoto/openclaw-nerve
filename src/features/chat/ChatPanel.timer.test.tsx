@@ -80,6 +80,46 @@ describe('ChatPanel thinking elapsed timer', () => {
     expect(clocks().header).toBe('00:07');
   });
 
+  it.each(['', '<p>Answer</p>'])('pauses tool time offscreen and catches up on return (stream %j)', (html) => {
+    const activityLog = [
+      { id: 'read', toolName: 'read', description: 'Read', startedAt: NOW - 2000, phase: 'running' as const },
+    ];
+    const view = (visible: boolean) => (
+      <ChatPanel
+        {...baseProps}
+        stream={{ html }}
+        isGenerating
+        runStartedAt={NOW - 9000}
+        activityLog={activityLog}
+        backEnabled={visible}
+      />
+    );
+    const toolTime = () => within(screen.getByRole('group', { name: 'Recent tool calls' }))
+      .getByText(/^\d{2}:\d{2}$/).textContent;
+    const { rerender } = render(view(true));
+    expect(toolTime()).toBe('00:02');
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(toolTime()).toBe('00:03');
+    rerender(view(false));
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(toolTime()).toBe('00:03');
+    rerender(view(true));
+    expect(toolTime()).toBe('00:07');
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    try {
+      visibility.mockReturnValue('hidden');
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(toolTime()).toBe('00:07');
+      visibility.mockReturnValue('visible');
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(toolTime()).toBe('00:12');
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it('shows the elapsed duration immediately from runStartedAt without a 00:00 flash', () => {
     const startedAt = NOW - 45_000;
     render(

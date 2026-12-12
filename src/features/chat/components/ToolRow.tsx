@@ -36,7 +36,7 @@ interface ToolRowContentProps {
   /** Tool description, e.g. "exec: ls -la" or "reading src/app.ts". */
   text: string;
   /** Right-aligned measure: duration, elapsed clock, diff stat or time. */
-  meta?: string;
+  meta?: ReactNode;
   /** Show an expand affordance at the end of the row. */
   expandable?: boolean;
   expanded?: boolean;

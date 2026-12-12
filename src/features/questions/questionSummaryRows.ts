@@ -57,8 +57,10 @@ export function questionSummaryMessage(prompt: QuestionPrompt): ChatMsg {
 function overlaps(history: QuestionWindow, live: QuestionWindow): boolean {
   if (history.sessionKey && live.sessionKey && history.sessionKey !== live.sessionKey) return false;
   if (history.runId && live.runId && history.runId !== live.runId) return false;
-  return live.createdAtMs <= (history.resolvedAtMs ?? history.expiresAtMs)
-    && history.createdAtMs <= (live.resolvedAtMs ?? live.expiresAtMs);
+  // A browser receipt before the gateway issued the request is not a
+  // possible end. Keep the request instant, not the entire timeout, for dedup.
+  const end = Math.max(live.createdAtMs, live.resolvedAtMs ?? live.expiresAtMs);
+  return live.createdAtMs <= (history.resolvedAtMs ?? history.expiresAtMs) && history.createdAtMs <= end;
 }
 
 /** Tool results don't record question.requested's id. Match one live prompt to one record. */
@@ -94,9 +96,10 @@ export function questionTranscript(
   if (!state) return { chatMessages: messages, searchRowsAbove: rowsAbove };
   const resolved = resolvedForSession(state, sessionKey);
   const redactions = redactionsForSession(state, sessionKey);
+  const searchRowsAbove = redactHistory(rowsAbove, redactions);
   return {
-    chatMessages: withQuestionSummaries(messages, resolved, redactions),
-    searchRowsAbove: redactHistory(rowsAbove, redactions),
+    chatMessages: withQuestionSummaries(messages, resolved, redactions, searchRowsAbove),
+    searchRowsAbove,
   };
 }
 
@@ -105,11 +108,13 @@ export function withQuestionSummaries(
   messages: ChatMsg[],
   resolved: QuestionPrompt[],
   redactions = resolved.flatMap(questionRedactions),
+  rowsAbove: ChatMsg[] = [],
 ): ChatMsg[] {
   const safe = redactHistory(messages, redactions);
   if (resolved.length === 0) return safe;
   const result = [...safe];
-  const recorded = safe.filter((m) => m.questionSummary);
+  // Held rows participate in one-to-one matching without moving the paging boundary.
+  const recorded = rowsAbove.filter((m) => m.questionSummary).concat(safe.filter((m) => m.questionSummary));
   for (const prompt of resolved) {
     if (prompt.status === 'pending') continue;
     const match = recorded.findIndex((m) => sameRequest(m.questionSummary!, prompt));

@@ -113,7 +113,8 @@ export class QuestionHistory {
     const name = knownToolName(block.name);
     const tool = questionTool(name);
     if (!tool) {
-      if (id && name) this.otherCalls.add(id);
+      // An explicit generic call can classify its own ID, never a neighbouring result.
+      if (id && (name || block.name === 'tool')) this.otherCalls.add(id);
       return block;
     }
     const args = json(block.input ?? block.arguments);
@@ -172,12 +173,12 @@ export class QuestionHistory {
       return undefined;
     }
     const call = this.calls.get(id);
-    this.calls.set(id, null);
     if (!call) return [];
     const { tool } = call;
     const runId = source.__openclaw?.runId ?? call.prompt?.runId;
     if (call.prompt?.runId && runId !== call.prompt.runId) return [];
     if (name && name !== tool) return [];
+    this.calls.set(id, null);
     if (isToolErrorBlock(block)) {
       if (call.row) call.row.toolError = true;
       return [];

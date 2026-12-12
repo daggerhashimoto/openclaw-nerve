@@ -154,6 +154,31 @@ describe('question summaries from chat.history', () => {
     expect(splitToolCallMessage({ ...result, toolName: 'read', content: 'known read' })[0].rawText).toBe('known read');
   });
 
+  it('retains exact-ID generic tool output in groups without exposing missing or explicit question results', () => {
+    const rows = reload([{ ...call, content: [
+      { type: 'toolCall', id: 'a', name: 'tool' },
+      { type: 'toolCall', id: 'b', name: 'tool' },
+      { type: 'toolResult', toolCallId: 'missing', content: 'private-orphan' },
+      { type: 'toolResult', toolCallId: 'b', toolName: 'clarify', content: 'private-result' },
+      { type: 'toolResult', toolCallId: 'a', content: 'generic output' },
+    ] }]);
+    expect(rows[0].toolGroup?.map((entry) => entry.result)).toEqual(['generic output', undefined]);
+    expect(JSON.stringify(rows)).not.toContain('private-');
+  });
+
+  it('rejects a wrong tool without consuming the question and suppresses accepted-result replays', () => {
+    const valid = { type: 'toolResult', toolName: 'ask_user', toolCallId: 'call', content: answered({ colour: ['Blue'] }) } as const;
+    const rows = reload([{ ...call, content: [
+      { type: 'toolCall', name: 'ask_user', id: 'call', arguments: { questions: [question] } },
+      { ...valid, toolName: 'read', isError: true, content: 'private-mismatch' },
+      valid,
+      { ...valid, content: answered({ colour: ['private-replay'] }) },
+    ] }]);
+    expect(summaries(rows).map((row) => row.rawText)).toEqual(['Answered a question\nWhich colour? Blue']);
+    expect(rows[0].toolError).toBeUndefined();
+    expect(JSON.stringify(rows)).not.toContain('private-');
+  });
+
   it('keeps a failed nested question marked without exposing its result', () => {
     const nested: ContentBlock[] = [
       { type: 'toolCall', name: 'ask_user', id: 'call', arguments: { questions: [question] } },
@@ -310,6 +335,49 @@ describe('question summaries from chat.history', () => {
     expect(projectSession(applyPendingList(foreign, []), rows).chatMessages).toEqual(rows);
     const otherRun = applyRequested(EMPTY_QUESTIONS_STATE, { ...secretPrompt, sessionKey: undefined, runId: 'other' });
     expect(projectSession(otherRun, rows).chatMessages).toEqual(rows);
+  });
+
+  it('keeps a recorded answer private when the browser clock is behind the gateway', () => {
+    const waiting = applyRequested(EMPTY_QUESTIONS_STATE, parseQuestionRecord({
+      ...secretPrompt, createdAtMs: 10100, expiresAtMs: 15000,
+    })!);
+    const rows = reload([{ ...call, timestamp: 10000 }, { ...secretResult, timestamp: 11000 }]);
+    const ended = applyResolved(waiting, { id: live.id, status: 'answered' }, 9100);
+    for (const state of [waiting, ended]) {
+      const visible = projectSession(state, rows).chatMessages;
+      const above = projectSession(state, [], rows).searchRowsAbove;
+      expect(JSON.stringify([visible, above])).not.toContain('private-answer');
+      expect(summaries(visible)).toHaveLength(1);
+      expect(summaries(visible)[0].rawText).toContain('Hidden');
+    }
+  });
+
+  it('does not narrow privacy with a local fallback clock or consume a separate earlier request', () => {
+    const rows = reload([call, secretResult]);
+    const prompt = parseQuestionRecord({ ...secretPrompt, createdAtMs: undefined, expiresAtMs: undefined })!;
+    const waiting = applyRequested(EMPTY_QUESTIONS_STATE, prompt);
+    expect(JSON.stringify(projectSession(waiting, rows))).not.toContain('private-answer');
+    const earlier = { ...secretPrompt, localExpiry: undefined, createdAtMs: 100, resolvedAtMs: 900, status: 'answered' as const };
+    const merged = withQuestionSummaries(rows, [earlier]);
+    expect(summaries(merged)).toHaveLength(2);
+    expect(JSON.stringify(merged)).not.toContain('private-answer');
+  });
+
+  it('counts a live answer only once when its recorded result is above the window', () => {
+    const rows = reload([call, result, reply]);
+    const above = rows.slice(0, 2);
+    const visible = rows.slice(2);
+    const state = { ...EMPTY_QUESTIONS_STATE, prompts: { [live.id]: live } };
+    const projected = projectSession(state, visible, above);
+    expect(projected.chatMessages).toEqual(visible);
+    expect(projected.searchRowsAbove).toEqual(above);
+    const all = [...projected.searchRowsAbove, ...projected.chatMessages];
+    expect(all.filter((m) => holdsQuery(m, 'Green'))).toHaveLength(1);
+    expect(projectSession(state, rows).chatMessages).toEqual(all);
+    const second = { ...live, id: 'second' };
+    const repeated = projectSession({ ...state, prompts: { ...state.prompts, second } }, visible, above);
+    expect(summaries(repeated.chatMessages)).toHaveLength(1);
+    expect(repeated.searchRowsAbove).toEqual(above);
   });
 
   it('retains privacy when pending recovery drops a prompt without inventing an outcome', () => {

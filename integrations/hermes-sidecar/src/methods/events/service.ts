@@ -710,7 +710,7 @@ export class SessionEvents {
 
   private deliver(watch: Watch, rows: HermesMessagesPage['rows'], bindings: ReturnType<typeof bindingsFor>): void {
     for (const row of rows) {
-      const message = mapRow(row, { maxChars: this.limits.maxChars, bindings });
+      const message = mapRow(row, { maxChars: this.limits.maxChars, bindings, scrub: this.ctx.scrub });
       if (!message) continue;
       const runId = message.__openclaw.runId;
       this.toSubscribers(watch, 'session.message', {

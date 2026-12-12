@@ -46,6 +46,9 @@ export interface QuestionPrompt {
   runId?: string;
   createdAtMs: number;
   expiresAtMs: number;
+  /** Distinguish missing gateway times from local defaults used for the dock. */
+  localCreatedAt?: true;
+  localExpiry?: true;
   status: QuestionStatus;
   /** Answers by questionId, present once answered. */
   answers?: Record<string, string[]>;
@@ -71,8 +74,12 @@ export interface QuestionRedaction extends QuestionWindow {
 export function questionRedactions(prompt: QuestionPrompt): QuestionRedaction[] {
   const secretIds = prompt.questions.filter((q) => q.isSecret).map((q) => q.questionId);
   if (!secretIds.length) return [];
-  const { sessionKey, runId, createdAtMs, resolvedAtMs, expiresAtMs } = prompt;
-  return [{ sessionKey, runId, createdAtMs, resolvedAtMs, expiresAtMs, secretIds }];
+  // Only gateway times can bound a mask. The request instant belongs to
+  // the call even without an expiry. With neither time, err on the private side.
+  const { sessionKey, runId } = prompt;
+  const createdAtMs = prompt.localCreatedAt ? 0 : prompt.createdAtMs;
+  const expiresAtMs = prompt.localExpiry ? (createdAtMs || Number.MAX_SAFE_INTEGER) : prompt.expiresAtMs;
+  return [{ sessionKey, runId, createdAtMs, expiresAtMs, secretIds }];
 }
 
 export interface QuestionsState {
@@ -189,8 +196,10 @@ export function parseQuestionRecord(raw: unknown): QuestionPrompt | null {
   if (!id || !Array.isArray(raw.questions)) return null;
   const questions = raw.questions.map(parseQuestion);
   if (questions.length === 0 || questions.some((q) => q === null)) return null;
-  const createdAtMs = finiteNumber(raw.createdAtMs) ?? Date.now();
-  const expiresAtMs = finiteNumber(raw.expiresAtMs) ?? createdAtMs + 15 * 60_000;
+  const created = finiteNumber(raw.createdAtMs);
+  const expires = finiteNumber(raw.expiresAtMs);
+  const createdAtMs = created ?? Date.now();
+  const expiresAtMs = expires ?? createdAtMs + 15 * 60_000;
   const agentId = nonEmptyString(raw.agentId) ?? undefined;
   const sessionKey = canonicalQuestionSessionKey(nonEmptyString(raw.sessionKey) ?? undefined, agentId);
   const status = parseStatus(raw.status) ?? 'pending';
@@ -203,6 +212,8 @@ export function parseQuestionRecord(raw: unknown): QuestionPrompt | null {
     ...(nonEmptyString(raw.runId) ? { runId: raw.runId as string } : {}),
     createdAtMs,
     expiresAtMs,
+    ...(created === null ? { localCreatedAt: true as const } : {}),
+    ...(expires === null ? { localExpiry: true as const } : {}),
     status,
     ...(answers ? { answers } : {}),
   };

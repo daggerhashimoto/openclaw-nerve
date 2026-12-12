@@ -1194,6 +1194,21 @@ describe('useModelEffort', () => {
       expect(result.current.uiError).toBeNull();
     });
 
+    it('returns to the confirmed effort when both overlapping picks are refused', async () => {
+      stubRuntime({ [MAIN]: GLM.id });
+      const refusals: Array<() => void> = [];
+      const rpc = vi.fn(() => new Promise((_, reject) => {
+        refusals.push(() => reject(new GatewayRequestError('refused', 'INVALID_REQUEST')));
+      }));
+      useRooms([{ key: MAIN, model: GLM.id, thinkingLevel: 'low' }], rpc);
+      const { result } = renderHook(() => useModelEffort());
+      await waitFor(() => expect(result.current.selectedEffort).toBe('low'));
+      act(() => { void result.current.handleEffortChange('medium'); });
+      act(() => { void result.current.handleEffortChange('high'); });
+      await act(async () => { refusals[1](); refusals[0](); });
+      expect(result.current.selectedEffort).toBe('low');
+    });
+
     it('cancels an earlier overlapping effort unlock timer before scheduling a newer one', async () => {
       stubRuntime({ [MAIN]: GLM.id });
       const resolvers: Array<() => void> = [];

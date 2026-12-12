@@ -448,7 +448,7 @@ describe('TaskDetailDrawer', () => {
       expect(onUpdate).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ description: 'HelloAB', version: 4 }));
       view.rerender(<TaskDetailDrawer task={makeTask({ version: 5, description: 'HelloAB' })} {...props} />);
       await user.click(execute);
-      expect(onExecute).toHaveBeenCalledWith(original.id, { version: 5 });
+      expect(onExecute).toHaveBeenCalledWith(original.id, { version: 5, creationId: null });
     });
 
     it('offers recovery of an unreadable result without executing the task again', async () => {

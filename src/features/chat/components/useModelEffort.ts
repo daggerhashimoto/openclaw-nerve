@@ -331,7 +331,7 @@ export function useModelEffort(): UseModelEffortReturn {
   // Track pending confirmation timers so we can clean them up
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const effortUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const effortPicks = useRef(new Map<string, symbol>());
+  const effortPicks = useRef(new Map<string, { confirmed: EffortSelection }>());
   useEffect(() => {
     const picks = effortPicks.current;
     return () => picks.clear();
@@ -993,9 +993,8 @@ export function useModelEffort(): UseModelEffortReturn {
     if (controlsDisabled || patchAbsent || effortUnavailableReason) return;
     setUiError(null);
 
-    const prev = selectedEffort;
     const pickedInRoom = currentSession;
-    const pick = Symbol();
+    const pick = { confirmed: effortPicks.current.get(pickedInRoom)?.confirmed ?? selectedEffort };
     effortPicks.current.set(pickedInRoom, pick);
     const currentPick = () => effortPicks.current.get(pickedInRoom) === pick;
     const stillInRoom = () => currentSessionRef.current === pickedInRoom;
@@ -1026,6 +1025,8 @@ export function useModelEffort(): UseModelEffortReturn {
       }
       if (!currentPick()) {
         // An older answer landed late. Read what the gateway kept without replaying a write.
+        const pending = effortPicks.current.get(pickedInRoom);
+        if (pending) pending.confirmed = nextEffort;
         void refreshSessions();
         return;
       }
@@ -1052,6 +1053,7 @@ export function useModelEffort(): UseModelEffortReturn {
       if (!currentPick()) return;
       const errMsg = (err as Error).message || 'Unknown error';
       console.warn('[useModelEffort] All effort change attempts failed:', errMsg);
+      const prev = pick.confirmed;
       try { localStorage.setItem(getEffortKey(pickedInRoom), prev); } catch { /* ignore */ }
       if (!stillInRoom()) return;
       setSelectedEffort(prev);

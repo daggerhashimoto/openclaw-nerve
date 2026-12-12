@@ -382,11 +382,14 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const sendRef = useRef(onSend);
   const draft = useMemo(() => composerDraftFor(currentSession ?? ''), [currentSession]);
   const {
-    text: draftText, stagedAttachments, attachmentError, answering, privateAnswer, privateSpeech, unknown,
+    text: draftText, stagedAttachments, attachmentError, answering, privateAnswer, privateSpeech: recordings, unknown,
     sending: isPreparingInline, staging: stagingUploadCount,
   } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { setAttachments: setStagedAttachments, setError: setAttachmentError, setStaging: setStagingUploadCount } = draft;
   const questionChanged = Boolean((answering && answering !== question?.id) || (privateAnswer && !question?.secret));
+  const recordedId = question?.secret ? question.id : recordings?.keys().next().value;
+  const privateSpeech = recordedId && recordings?.has(recordedId)
+    ? { questionId: recordedId, text: recordings.get(recordedId)! } : undefined;
   const setDraftText = useCallback((text: string) => {
     const prior = draft.read();
     draft.update({
@@ -660,8 +663,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       if (draft.disposed) return;
       const prior = draft.read();
       if (question?.secret) {
-        const previous = prior.privateSpeech?.questionId === question.id ? prior.privateSpeech.text : '';
-        draft.update({ privateSpeech: { questionId: question.id, text: previous ? previous + ' ' + text : text } });
+        const previous = prior.privateSpeech?.get(question.id);
+        draft.setPrivateSpeech(question.id, previous ? previous + ' ' + text : text);
         return;
       }
       draft.update({
@@ -697,7 +700,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         draft.update({ sending: false });
       }
     })();
-  }, agentName, voiceLang, voicePhrasesVersion, effectiveSttInputMode, currentSession, draft.retain);
+  }, agentName, voiceLang, voicePhrasesVersion, effectiveSttInputMode, currentSession, draft.retain, question?.secret);
 
   // Phones and tablets have no Left-Shift key, so expose a visible mic control there.
   const showVoiceControls = useCoarsePointer();
@@ -1558,14 +1561,14 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               <input type="password" aria-label="Recovered private answer" autoComplete="off"
                 className="min-w-0 flex-1 bg-transparent px-2 py-2"
                 value={privateSpeech.text}
-                onChange={e => draft.update({ privateSpeech: { ...privateSpeech, text: e.target.value } })} />
+                onChange={e => draft.setPrivateSpeech(privateSpeech.questionId, e.target.value)} />
               {question?.secret && question.id === privateSpeech.questionId && (
                 <button type="button" disabled={question.busy || !privateSpeech.text} className="min-h-11 underline"
-                  onClick={() => { if (question.route(privateSpeech.text)) draft.update({ privateSpeech: undefined }); }}>
+                  onClick={() => { if (question.route(privateSpeech.text)) draft.setPrivateSpeech(privateSpeech.questionId); }}>
                   Submit private answer
                 </button>
               )}
-              <button type="button" className="min-h-11 underline" onClick={() => draft.update({ privateSpeech: undefined })}>
+              <button type="button" className="min-h-11 underline" onClick={() => draft.setPrivateSpeech(privateSpeech.questionId)}>
                 Discard private recording
               </button>
             </div>

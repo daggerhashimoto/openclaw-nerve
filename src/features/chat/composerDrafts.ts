@@ -27,7 +27,7 @@ interface Snapshot {
   attachmentError: string | null;
   answering?: string;
   privateAnswer?: boolean;
-  privateSpeech?: { questionId: string; text: string };
+  privateSpeech?: ReadonlyMap<string, string>;
   sending: boolean;
   staging: number;
   unknown?: UnknownDelivery;
@@ -86,6 +86,12 @@ class ComposerDraft {
   };
 
   setError = (attachmentError: string | null) => this.update({ attachmentError });
+  setPrivateSpeech = (id: string, text?: string) => {
+    const recordings = new Map(this.value.privateSpeech);
+    if (text === undefined) recordings.delete(id);
+    else recordings.set(id, text);
+    this.update({ privateSpeech: recordings.size ? recordings : undefined });
+  };
   setStaging = (change: (count: number) => number) => this.update({ staging: change(this.value.staging) });
 
   removeSent = (ids: ReadonlySet<string>) => {

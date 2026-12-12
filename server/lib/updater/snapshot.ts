@@ -11,22 +11,32 @@ import {
   copyFileSync,
   chmodSync,
   existsSync,
+  unlinkSync,
+  realpathSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { checkoutRevision } from './installer.js';
 import type { Snapshot } from './types.js';
 
 const STATE_DIR = join(homedir(), '.nerve', 'updater');
 const LAST_GOOD_PATH = join(STATE_DIR, 'last-good.json');
 
+function pendingPath(cwd: string) {
+  const key = createHash('sha256').update(realpathSync(cwd)).digest('hex');
+  return join(STATE_DIR, `pending-${key}.json`);
+}
+
 /**
  * Create a snapshot of the current state before updating.
  * Saves git ref + version + env hash, and copies .env to a timestamped dir.
  */
-export function createSnapshot(cwd: string): Snapshot {
-  const ref = execSync('git rev-parse HEAD', { cwd, stdio: 'pipe' }).toString().trim();
+export function createSnapshot(cwd: string, tag: string): Snapshot {
+  const ref = checkoutRevision(cwd);
+  const destination = execFileSync('git', ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`],
+    { cwd, encoding: 'utf8', timeout: 30_000 }).trim();
 
   const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf-8')) as { version: string };
   const version = pkg.version;
@@ -51,13 +61,32 @@ export function createSnapshot(cwd: string): Snapshot {
 
   // Finish writing before checkout, but leave the prior recovery point in place
   // until git has actually switched the working tree.
-  writeFileSync(join(snapshotDir, 'pending.json'), JSON.stringify(snapshot, null, 2), 'utf-8');
+  const temp = join(snapshotDir, 'pending.json');
+  writeFileSync(temp, JSON.stringify({ ...snapshot, destination }), { mode: 0o600, flush: true });
+  renameSync(temp, pendingPath(cwd));
 
   return snapshot;
 }
 
-export function publishSnapshot(snapshot: Snapshot): void {
-  renameSync(join(STATE_DIR, 'snapshots', String(snapshot.timestamp), 'pending.json'), LAST_GOOD_PATH);
+export function publishSnapshot(cwd: string): void {
+  renameSync(pendingPath(cwd), LAST_GOOD_PATH);
+}
+
+/** Under the updater lock, recover a checkout interrupted before publication. */
+export function reconcileCheckout(cwd: string): boolean {
+  const pending = pendingPath(cwd);
+  if (!existsSync(pending)) return false;
+  const { ref, destination } = JSON.parse(readFileSync(pending, 'utf8')) as Snapshot & { destination: string };
+  const head = checkoutRevision(cwd);
+  if (head === ref) {
+    unlinkSync(pending);
+    return false;
+  }
+  if (head !== destination || !/^[0-9a-f]{40,64}$/.test(ref)) {
+    throw new Error('The checkout changed outside the interrupted update. Review the pending recovery point in ' + pending);
+  }
+  publishSnapshot(cwd);
+  return true;
 }
 
 /**

@@ -12,6 +12,7 @@
  */
 
 import { Hono, type Context } from 'hono';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
@@ -80,7 +81,14 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
 
         try {
           await fs.mkdir(path.dirname(filePath), { recursive: true });
-          await fs.writeFile(filePath, content, { encoding: 'utf8', flag: 'wx' });
+          // Readers must see the whole template or the operator's winning file.
+          const temp = filePath + '.' + randomUUID() + '.tmp';
+          try {
+            await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+            await fs.link(temp, filePath);
+          } finally {
+            await fs.unlink(temp).catch(() => undefined);
+          }
           invalidateWorkspaceDetectCache(workspace.workspaceRoot);
           console.warn(`[workspace] Missing ${filename}; regenerated local default template at ${filePath}`);
           return c.json({ ok: true, content });

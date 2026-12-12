@@ -1255,6 +1255,8 @@ export class KanbanStore {
     options: {
       childSessionKey?: string;
       parentSessionKey?: string;
+      runId?: string;
+      terminalAt?: number;
       resultUnavailable?: boolean;
       retryVersion?: number;
       proposals?: CreateProposalInput[];
@@ -1291,7 +1293,8 @@ export class KanbanStore {
       }
 
       const now = Date.now();
-      task.run.endedAt ??= now;
+      task.run.endedAt ??= options.terminalAt ?? now;
+      if (options.runId) task.run.runId ??= options.runId;
       if (options.parentSessionKey) task.run.parentSessionKey = options.parentSessionKey;
       if (options.childSessionKey) {
         task.run.childSessionKey = options.childSessionKey;

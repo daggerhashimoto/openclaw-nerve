@@ -67,7 +67,7 @@ interface TaskDetailDrawerProps {
   onClose: () => void;
   onUpdate: (id: string, payload: UpdateTaskPayload) => Promise<KanbanTask>;
   onDelete: (id: string) => Promise<void>;
-  onExecute?: (id: string, options?: { model?: string; thinking?: string; version?: number }) => Promise<KanbanTask>;
+  onExecute?: (id: string, options?: { model?: string; thinking?: string; version?: number; creationId?: string | null }) => Promise<KanbanTask>;
   onRetryResult?: (id: string, version: number, sessionKey: string) => Promise<KanbanTask>;
   /** `version` is the version of the task the drawer shows, so a newer result is not approved unseen. */
   onApprove?: (id: string, note?: string, version?: number) => Promise<KanbanTask>;
@@ -240,7 +240,7 @@ function TaskForm({ task, columns, refreshError, onRetryDetails, onClose, onUpda
     setWorkflowLoading('execute');
     setError(null);
     try {
-      await onExecute(task.id, { version: editVersion });
+      await onExecute(task.id, { version: editVersion, creationId: formBaseRef.current?.creationId ?? null });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Execute failed');
     } finally {

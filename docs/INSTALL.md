@@ -383,6 +383,8 @@ Everything from here is an approval point. Ask once, with this plan, and recomme
 
   Anything but `api=401` means Nerve is not enforcing authentication: the restart failed, or the service sets `NERVE_AUTH=false` in its own environment (for example an `Environment=` line in the systemd unit), which wins over `.env`. Stop, fix that, restart and check again. Do not start Serve before you see `api=401`.
 
+  Then, before you restart Nerve, run `grep '^HOST=' .env`. Serve needs `HOST=127.0.0.1`. When setup cannot confirm Serve but finds a tailnet IP, it falls back to the tailnet IP mode and writes `HOST=0.0.0.0`, which listens on every interface: that was not approved. Set it back (`sed -i.bak 's/^HOST=.*/HOST=127.0.0.1/' .env`), tell the user, and treat Serve as not confirmed (see below).
+
   If setup fails, turn Serve off again (`tailscale serve --https=443 off`) rather than leave it published.
 - **Tailnet IP** (`http://<100.x.y.z>:3080`, Nerve listens on all interfaces): `npm run setup -- --defaults --access-mode tailscale-ip`.
 - Both turn on Nerve's authentication. In defaults mode the login password is the gateway token, unless `.env` already has a password hash. The user can set their own password later by running `npm run setup` in a terminal.
@@ -396,7 +398,7 @@ curl -fsS https://<name>.ts.net/health        # Serve
 curl -fsS http://<tailnet-ip>:3080/health     # tailnet IP
 ```
 
-If setup printed `Additional follow-up is required`, it could not confirm the Serve name or Tailscale was not connected, and it kept localhost-only access. Do the listed steps (or have the user do them), then run the setup command again. More: [TAILSCALE.md](https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/TAILSCALE.md).
+If setup printed `Additional follow-up is required`, it could not confirm the Serve name or Tailscale was not connected. It kept localhost-only access unless it fell back to the tailnet IP (`HOST=0.0.0.0`, handled above). Do the listed steps (or have the user do them), then run the setup command again. More: [TAILSCALE.md](https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/TAILSCALE.md).
 
 ## Manual install
 
@@ -439,15 +441,16 @@ With `NERVE_AUTH=true`, log in once and reuse the cookie. When `.env` has no `NE
 
 ```bash
 cd ~/nerve
+rm -f ~/.nerve-cookie   # the cookie is a credential: a new jar, created private below
 # reads .env with the server's own parser (dotenv); the password goes through stdin, never onto a command line
 node -e 'const fs=require("fs"),env=require("dotenv").parse(fs.readFileSync(".env"));
 const pw=env.NERVE_PASSWORD_HASH ? fs.readFileSync(require("os").homedir()+"/.nerve-pw","utf8").replace(/\r?\n$/,"") : (env.GATEWAY_TOKEN||"");
 process.stdout.write(JSON.stringify({password:pw}))' \
-  | curl -sS -c ~/.nerve-cookie -H 'content-type: application/json' --data-binary @- http://127.0.0.1:3080/api/auth/login; echo
+  | (umask 077; curl -sS -c ~/.nerve-cookie -H 'content-type: application/json' --data-binary @- http://127.0.0.1:3080/api/auth/login); echo
 curl -sS -b ~/.nerve-cookie http://127.0.0.1:3080/api/crons | head -c 120; echo
 ```
 
-`{"ok":true}` from the login means it works. With another `PORT` in `.env`, use it in both URLs. Delete `~/.nerve-cookie` (and `~/.nerve-pw`) when you are done.
+`{"ok":true}` from the login means it works. With another `PORT` in `.env`, use it in both URLs. A service can set `NERVE_PASSWORD_HASH` or `GATEWAY_TOKEN` in its own environment (`Environment=` lines in `systemctl cat nerve.service`), and those win over `.env`. If the login answers `Invalid password`, check there and use the password that matches them. Delete `~/.nerve-cookie` (and `~/.nerve-pw`) when you are done.
 
 ## Reference
 

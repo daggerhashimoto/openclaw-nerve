@@ -690,7 +690,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (connectionState !== 'connected' || !currentSession) return;
-    historyLoadRef.current = loadHistory(currentSession);
+    historyLoadRef.current = loadHistory(currentSession, { startup: historyLoadRef.current === null });
   }, [connectionState, currentSession, loadHistory]);
 
   // Rooms kept for quick reopening come from this connection's gateway. A reconnect

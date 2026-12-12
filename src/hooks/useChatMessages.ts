@@ -39,6 +39,9 @@ export const HISTORY_LIMIT = 500;
  * fifth of a full read's size, so the room shows sooner; the full read follows.
  */
 export const FIRST_PAGE_LIMIT = 100;
+// The first room shares the socket with session discovery, before we know whether
+// this gateway takes a byte budget. Read more through the normal paging path.
+const STARTUP_PAGE_LIMIT = 24;
 /** Rows kept for each room left: one screen's worth, shown at once when it opens again. */
 const CACHED_ROWS = DEFAULT_VISIBLE_COUNT;
 /** Rooms kept; the one left longest ago goes first. */
@@ -560,7 +563,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
    * A gateway that gives cursors needs no full read: older pages come as the reader
    * scrolls back.
    */
-  const loadHistory = useCallback(async (session?: string, options: { restart?: boolean } = {}) => {
+  const loadHistory = useCallback(async (session?: string, options: { restart?: boolean; startup?: boolean } = {}) => {
     const sk = session || currentSessionRef.current;
     const requestId = ++historyRequestRef.current;
     const isCurrent = () => historyRequestRef.current === requestId;
@@ -588,11 +591,16 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
       // The room now owns this request. A late hover completion cannot repopulate
       // the cache after a reset or keep a counter for every room ever visited.
       if (pending) prefetchesRef.current.delete(sk);
-      const first = pending ? await pending : onScreen ? null : await readHistory(sk, FIRST_PAGE_LIMIT);
+      const startup = options.startup && !pending && !cursorsRef.current;
+      const firstLimit = startup ? STARTUP_PAGE_LIMIT : FIRST_PAGE_LIMIT;
+      const first = pending ? await pending : onScreen ? null : await readHistory(sk, firstLimit);
       if (!isCurrent()) return;
       if (first) {
         apply(first);
-        setHistoryLoaded(true);
+        // The newest entries can all be hidden. Keep the room loading until
+        // older rows arrive instead of briefly offering a new conversation.
+        const hasRows = allMessagesRef.current.length > 0;
+        if (hasRows) setHistoryLoaded(true);
         // A hover read went out before the room opened, so what it says of a run is
         // too old to show; a run it saw going is read again now. One it missed is
         // reported by the read that follows the subscription.
@@ -601,8 +609,11 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
         if (first.read.olderCursor && !runToCheck && heldFor(sk)?.cursor) {
           // If even the short page hit the gateway's own cap, leave that smaller
           // budget alone. Otherwise bound the speculative read, not user scrolls.
-          const budget = first.read.raw.length >= FIRST_PAGE_LIMIT ? FIRST_PAGE_MAX_BYTES * 2 : undefined;
-          void fetchOlderRef.current(false, budget);
+          const budget = first.read.raw.length >= firstLimit ? FIRST_PAGE_MAX_BYTES * 2 : undefined;
+          // On startup the short first read tells us little about how many
+          // entries fit. Preload at most one more screen alongside discovery.
+          const older = fetchOlderRef.current(false, budget, startup ? DEFAULT_VISIBLE_COUNT : OLDER_PAGE_LIMIT);
+          if (!hasRows) await older;
           return;
         }
       }
@@ -623,14 +634,14 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   }, [applyMessageWindow, currentSessionRef, heldFor, onLatestHeartbeat, onRunReport, readHistory, stageRead, syncOlder]);
 
   // The page read goes through a ref: loadHistory is defined first and reads ahead after its own read
-  const fetchOlderRef = useRef<(retry?: boolean, maxBytes?: number) => Promise<void>>(async () => {});
+  const fetchOlderRef = useRef<(retry?: boolean, maxBytes?: number, limit?: number) => Promise<void>>(async () => {});
 
   /**
    * Read the page before the oldest entries held and put it on screen. Pages that bring
    * no row (the gateway hides entries) are followed by the next, up to a point; one
    * page is read at a time, and one that lands after the room changed is dropped.
    */
-  const fetchOlder = useCallback(async (retry = false, maxBytes?: number) => {
+  const fetchOlder = useCallback(async (retry = false, maxBytes?: number, limit = OLDER_PAGE_LIMIT) => {
     const room = bufferRoomRef.current;
     if (!room || !heldFor(room)?.cursor) return;
     // After a failure the reader asks again with Retry; scrolling does not
@@ -644,7 +655,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
       for (let empty = 0; empty < MAX_EMPTY_PAGES; empty++) {
         const before = heldFor(room);
         if (!before?.cursor) break;
-        const page = await readChatHistory({ rpc, sessionKey: room, limit: OLDER_PAGE_LIMIT, cursor: before.cursor, maxBytes });
+        const page = await readChatHistory({ rpc, sessionKey: room, limit, cursor: before.cursor, maxBytes });
         if (!isCurrent()) return;
         if (page.windowReset || (before.sessionId && page.sessionId && before.sessionId !== page.sessionId)) {
           // The conversation changed under the cursor: what is loaded no longer joins it

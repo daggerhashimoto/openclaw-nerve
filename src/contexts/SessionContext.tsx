@@ -39,6 +39,8 @@ const TERMINAL_PING_DEDUP_MS = 5_000;
 
 // Use the full session list for the sidebar so older root chats stay visible.
 const FULL_SESSIONS_LIMIT = 1000;
+// Enough recent rows to confirm a common opening room while the full list is in flight.
+const RECENT_SESSIONS_LIMIT = 16;
 const MAIN_SESSION_KEY = 'agent:main:main';
 /**
  * The chat open in this browser tab, so a reload reopens it. Per tab (sessionStorage), so two tabs
@@ -234,7 +236,7 @@ interface SessionContextValue {
 const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { connectionState, rpc, subscribe, reportSessions, isPollDeferred } = useGateway();
+  const { connectionState, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
   const { soundEnabled } = useSettings();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
@@ -283,6 +285,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Resolve only after the new room has committed and its children have run
   // their effects. A zero-delay timer can fire before React mounts the chat.
   const initialRoomCommit = useRef<((committed: boolean) => void) | null>(null);
+  const requestedRecent = useRef(false);
   useEffect(() => {
     if (!currentSession) return;
     initialRoomCommit.current?.(true);
@@ -754,20 +757,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const refreshId = ++refreshStartedRef.current;
     refreshingRef.current.add(refreshId);
     try {
-      const answer = await fetchAuthoritativeSessions(rows => {
-        // Only the initial list can open a room early. A missing preference might be
-        // a child or hidden cron, so leave it alone until the full answer arrives.
-        if (!mountedRef.current || refreshId !== refreshStartedRef.current || currentSessionRef.current
-          || lastGoodSessionsAt.current !== null || deletedBeforeRefreshRef.current.size
-          || removedAgentsBeforeRefreshRef.current.size) return;
+      const initial = () => mountedRef.current && refreshId === refreshStartedRef.current
+        && lastGoodSessionsAt.current === null && !deletedBeforeRefreshRef.current.size
+        && !removedAgentsBeforeRefreshRef.current.size;
+      let fullListArrived = false;
+      let opening: Promise<boolean> | undefined;
+      const openRoom = (rows: Session[], recent: boolean) => {
+        if (!initial() || currentSessionRef.current) return;
         const preferred = readStoredOpenSession();
         const key = openableSessionKey(rows, preferred);
-        if (!key || (preferred && key !== preferred)) return;
-        return new Promise<boolean>(resolve => {
+        // Only a confirmed preference or the highest-priority main room can win
+        // from a partial list. Another root could sort ahead of any other choice.
+        if (!key || (preferred && key !== preferred) || (recent && !preferred && key !== MAIN_SESSION_KEY)) return;
+        opening = new Promise<boolean>(resolve => {
           initialRoomCommit.current = resolve;
           setSessions(rows);
           setCurrentSession(key);
         });
+      };
+
+      // Never make the full read wait for the optional preview. It alone decides
+      // readiness, missing rooms and removal. Older gateways keep a single read.
+      if (!requestedRecent.current && methods?.has('sessions.list') && !currentSessionRef.current && initial()) {
+        requestedRecent.current = true;
+        void rpc('sessions.list', { limit: RECENT_SESSIONS_LIMIT }).then((result) => {
+          const rows = (result as SessionsListResponse | null)?.sessions;
+          if (!fullListArrived && refreshingRef.current.has(refreshId) && Array.isArray(rows)) openRoom(rows, true);
+        }).catch(() => { /* The full list is already on its way. */ });
+      }
+      const answer = await fetchAuthoritativeSessions(rows => {
+        fullListArrived = true;
+        if (opening && initial()) setSessions(rows);
+        else openRoom(rows, false);
+        return opening;
       });
       if (!mountedRef.current || refreshId <= refreshLandedRef.current) return;
       if (!answer) {
@@ -863,7 +885,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         void refreshSessionsRef.current();
       }
     }
-  }, [connectionState, fetchAuthoritativeSessions, reportSessions, setCurrentSession]);
+  }, [connectionState, fetchAuthoritativeSessions, methods, reportSessions, rpc, setCurrentSession]);
 
   const refreshSessionsRef = useRef(refreshSessions);
   // Coalesce scheduled reads only. A manual refresh after a write must be

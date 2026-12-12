@@ -132,17 +132,17 @@ describe('ChatContext handleSend result', () => {
   });
 
   it.each(['WebSocket disconnected', 'Disconnected', 'Timeout'])(
-    'says a send whose answer was lost (%s) may have gone through, still as a send error',
+    'distinguishes a lost acknowledgement (%s) from a refused send',
     async (lost) => {
       const { getChat } = await setup(async () => { throw new Error(lost); });
 
       let result: Awaited<ReturnType<ChatApi['handleSend']>>;
       await act(async () => { result = await getChat().handleSend('Hello'); });
 
-      expect(result!).toEqual({ ok: false, error: lost, unconfirmed: true });
-      const notice = getChat().messages.find((m) => m.role === 'system');
-      expect(notice?.rawText).toMatch(/^Send error: /);
-      expect(notice?.rawText).toContain('It may have gone through: check the chat before sending it again.');
+      const bubble = getChat().messages.find((m) => m.role === 'user');
+      expect(result!).toEqual({ ok: false, error: lost, unconfirmed: true, sendKey: bubble?.tempId });
+      expect(bubble).toMatchObject({ pending: false, failed: false, unconfirmed: true });
+      expect(getChat().messages.some((m) => m.rawText.startsWith('Send error:'))).toBe(false);
     },
   );
 
@@ -186,11 +186,14 @@ describe('ChatContext handleSend result', () => {
     expect(getChat().isGenerating).toBe(true);
   });
 
-  it('marks a lost send failed when the Gateway has no record of it, and reads history first', async () => {
+  it('keeps a lost send unknown until a later history load confirms its original key', async () => {
     let sendFailed = false;
+    let sentKey = '';
+    let recorded = false;
     let historyReadsAfterFailure = 0;
-    const { getChat } = await setup(
-      async () => {
+    const { getChat, rpcMock, settled } = await setup(
+      async (params) => {
+        sentKey = String(params.idempotencyKey);
         sendFailed = true;
         throw new Error('WebSocket disconnected');
       },
@@ -198,22 +201,29 @@ describe('ChatContext handleSend result', () => {
       'connected',
       () => {
         if (sendFailed) historyReadsAfterFailure += 1;
-        return { messages: [] };
+        return { messages: recorded ? [recordedPrompt(sentKey)] : [] };
       },
     );
-
+    await settled();
     let result: Awaited<ReturnType<ChatApi['handleSend']>>;
     await act(async () => { result = await getChat().handleSend('Hello'); });
 
-    expect(result!).toEqual({ ok: false, error: 'WebSocket disconnected', unconfirmed: true });
+    expect(result!).toEqual({ ok: false, error: 'WebSocket disconnected', unconfirmed: true, sendKey: sentKey });
     const bubble = getChat().messages.find((m) => m.role === 'user');
     expect(bubble?.pending).toBe(false);
-    expect(bubble?.failed).toBe(true);
-    expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.startsWith('Send error'))).toBe(true);
+    expect(bubble?.failed).toBe(false);
+    expect(bubble?.unconfirmed).toBe(true);
     expect(historyReadsAfterFailure).toBe(1);
+    recorded = true;
+    await act(async () => { await getChat().loadHistory(SESSION); });
+    const prompts = getChat().messages.filter((m) => m.role === 'user');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].idempotencyKey).toBe(`${sentKey}:user`);
+    expect(prompts[0].unconfirmed).toBeFalsy();
+    expect(rpcMock.mock.calls.filter(([method]) => method === 'chat.send')).toHaveLength(1);
   });
 
-  it('keeps a lost send failed when the reconciliation read cannot answer', async () => {
+  it('keeps a lost send unknown when the reconciliation read cannot answer', async () => {
     let sendFailed = false;
     const { getChat } = await setup(
       async () => {
@@ -231,9 +241,9 @@ describe('ChatContext handleSend result', () => {
     let result: Awaited<ReturnType<ChatApi['handleSend']>>;
     await act(async () => { result = await getChat().handleSend('Hello'); });
 
-    expect(result!).toEqual({ ok: false, error: 'WebSocket disconnected', unconfirmed: true });
-    expect(getChat().messages.find((m) => m.role === 'user')?.failed).toBe(true);
-    expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.startsWith('Send error'))).toBe(true);
+    expect(result!).toEqual({ ok: false, error: 'WebSocket disconnected', unconfirmed: true, sendKey: expect.any(String) });
+    expect(getChat().messages.find((m) => m.role === 'user')).toMatchObject({ failed: false, unconfirmed: true });
+    expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.startsWith('Send error'))).toBe(false);
   });
 
   /** The lookup read a lost send makes asks for this many entries; the reads that follow ask for fewer. */

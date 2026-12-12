@@ -49,6 +49,7 @@ export default defineConfig({
           exclude: ignored,
           environment: 'node',
           pool: 'forks',
+          setupFiles: ['./src/test/setup-node.ts'],
         },
       },
       {

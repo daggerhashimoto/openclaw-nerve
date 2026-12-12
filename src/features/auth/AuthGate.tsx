@@ -17,7 +17,7 @@ const AuthenticatedApp = lazy(loadAuthenticatedApp);
 const LoginPage = lazy(() => import('./LoginPage').then((m) => ({ default: m.LoginPage })));
 
 export function AuthGate() {
-  const { state, error, login, logout, retry } = useAuth();
+  const { state, error, login, logout, retry, usesGatewayToken } = useAuth();
 
   // Warm the authenticated app chunk in parallel with /api/auth/status so there is no waterfall.
   useEffect(() => {
@@ -28,25 +28,29 @@ export function AuthGate() {
     return <BootMark />;
   }
 
-  if (state === 'error') {
+  if (state === 'error' || state === 'signing-out' || state === 'sign-out-pending') {
+    const locked = state !== 'error';
+    const working = state === 'signing-out';
     return (
       <div className="nerve-login flex min-h-dvh items-center justify-center bg-background pl-[max(1.25rem,env(safe-area-inset-left,0px))] pr-[max(1.25rem,env(safe-area-inset-right,0px))] pt-[max(2.5rem,env(safe-area-inset-top,0px))] pb-[max(2.5rem,env(safe-area-inset-bottom,0px))]">
         <div className="w-full max-w-[26rem]" role="alert">
           <span className="nerve-wordmark">
             <NerveLogo size={32} static />
             <span>nerve</span>
-            <Pane state="error" className="nerve-brand-pane" label="Server unreachable" />
+            <Pane state="error" className="nerve-brand-pane" label={locked ? 'Locked' : 'Server unreachable'} />
           </span>
           <p className="mt-3 text-[1rem] leading-relaxed text-foreground">
-            Unable to reach the Nerve server.
+            {working ? 'Signing out…' : locked ? 'Sign-out pending' : 'Unable to reach the Nerve server.'}
           </p>
           <p className="mt-2 text-[0.867rem] leading-relaxed text-muted-foreground">
-            Check that the Nerve service is running and reachable, then try again.
+            {locked
+              ? 'This screen is locked. Stay connected until Nerve confirms sign-out.'
+              : 'Check that the Nerve service is running and reachable, then try again.'}
           </p>
           <div className="mt-6">
-            <Button type="button" onClick={() => { void retry(); }}>
+            <Button type="button" className="min-h-[44px]" disabled={working} onClick={() => { void retry(); }}>
               <RefreshCw size={14} aria-hidden="true" />
-              Retry
+              {locked ? 'Retry sign-out' : 'Retry'}
             </Button>
           </div>
         </div>
@@ -57,7 +61,7 @@ export function AuthGate() {
   if (state === 'login') {
     return (
       <Suspense fallback={<BootMark />}>
-        <LoginPage onLogin={login} error={error} />
+        <LoginPage onLogin={login} error={error} usesGatewayToken={usesGatewayToken} />
       </Suspense>
     );
   }

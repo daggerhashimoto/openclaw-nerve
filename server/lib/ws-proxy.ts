@@ -490,13 +490,13 @@ function createGatewayRelay(
       return;
     }
 
-    // Gateway is open — parse message for interception
-    if (!isBinary) {
+    // Once connect is dispatched, even large attachment requests can pass through unparsed.
+    if (!handshakeComplete && !isBinary) {
       try {
         const msg = JSON.parse(data.toString());
 
         // Intercept connect request — defer until challenge nonce arrives
-        if (!handshakeComplete && msg.type === 'req' && msg.method === 'connect' && msg.params) {
+        if (msg.type === 'req' && msg.method === 'connect' && msg.params) {
           savedConnectMsg = msg;
           if (challengeNonce) {
             dispatchConnect(challengeNonce);

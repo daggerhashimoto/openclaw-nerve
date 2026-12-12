@@ -92,6 +92,31 @@ describe('SessionList live rows', () => {
     expect(screen.getByRole('img', { name: 'Running read' })).toBeInTheDocument();
   });
 
+  it('does not infer growth when a subagent first reports a total after a gap', () => {
+    const child = { sessionKey: 'agent:main:subagent:scan', label: 'Scan' };
+    const { update } = renderList({ sessions: [MAIN, { ...child, totalTokens: 0 }] });
+    update({ sessions: [MAIN, child] });
+    update({ sessions: [MAIN, { ...child, totalTokens: 12_000 }] });
+    expect(screen.getAllByRole('img', { name: 'Idle' })).toHaveLength(2);
+    update({ sessions: [MAIN, { ...child, totalTokens: 20_000 }] });
+    expect(screen.getByRole('img', { name: 'Running' })).toBeInTheDocument();
+  });
+
+  it('drops a stale live count when the total disappears, even with streaming activity', () => {
+    const { container, update } = renderList({
+      sessions: [{ ...MAIN, totalTokens: 12_000 }],
+      busyState: { [MAIN.sessionKey!]: true },
+      agentStatus: { [MAIN.sessionKey!]: at({ status: 'STREAMING' }) },
+    });
+    const count = () => container.querySelector('.tabular.text-live-text');
+    expect(count()).toHaveTextContent('12k');
+    update({ sessions: [MAIN], streamedTokens: { [MAIN.sessionKey!]: 500 } });
+    expect(count()).toBeNull();
+    expect(screen.getByRole('img', { name: 'Writing' })).toBeInTheDocument();
+    update({ sessions: [{ ...MAIN, totalTokens: 0 }] });
+    expect(count()).toHaveTextContent('0');
+  });
+
   it('adds what a writing agent has streamed this run to the count on the right of its row', async () => {
     const { container, update } = renderList({
       sessions: [{ ...MAIN, totalTokens: 12_000 }],

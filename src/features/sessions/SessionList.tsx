@@ -1,8 +1,10 @@
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useRef, useEffect, useMemo, useState, useCallback } from 'react';
 import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
 import type { AgentRemovalInfo, RemoveAgentOpts, SpawnSessionOpts } from '@/contexts/SessionContext';
 import { cn } from '@/lib/utils';
+import { DEFAULT_CONTEXT_LIMIT } from '@/lib/constants';
 import { SessionSkeletonGroup } from '@/components/skeletons';
 import { buildAgentSidebarTree, buildSessionTree, defaultSessionExpanded, flattenTree, getSessionType, type TreeNode } from './sessionTree';
 import { isSessionLive, sessionPaneState } from '@/lib/paneState';
@@ -265,35 +267,26 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   }, []);
 
   const prevPercentsRef = useRef<Record<string, number>>({});
-  const prevTokensRef = useRef<Record<string, number>>({});
 
-  // Calculate which sessions are growing (compare to previous render via ref)
-  const growingSessions = useMemo(() => {
-    const result: Record<string, boolean> = {};
-    sessions.forEach(s => {
-      const sessionKey = getSessionKey(s);
-      const used = s.totalTokens || 0;
-      const max = s.contextTokens || 200000;
-      const pct = Math.min(100, Math.round((used / max) * 100));
-      const prevPct = prevPercentsRef.current[sessionKey];
-      result[sessionKey] = prevPct !== undefined && pct > prevPct;
-    });
-    return result;
+  // A first reading after a gap is not evidence that a subagent is working.
+  const { percents, growingSessions } = useMemo(() => {
+    const percents: Record<string, number> = {};
+    const growingSessions: Record<string, boolean> = {};
+    for (const session of sessions) {
+      if (session.totalTokens == null) continue;
+      const limit = session.contextTokens || DEFAULT_CONTEXT_LIMIT;
+      const pct = Math.min(100, Math.round((session.totalTokens / limit) * 100));
+      const key = getSessionKey(session);
+      const prev = prevPercentsRef.current[key];
+      percents[key] = pct;
+      growingSessions[key] = prev !== undefined && pct > prev;
+    }
+    return { percents, growingSessions };
   }, [sessions]);
 
-  // Update refs AFTER render
   useEffect(() => {
-    sessions.forEach(s => {
-      const sessionKey = getSessionKey(s);
-      const used = s.totalTokens || 0;
-      const max = s.contextTokens || 200000;
-      const pct = Math.min(100, Math.round((used / max) * 100));
-      prevPercentsRef.current[sessionKey] = pct;
-      if (used > 0) {
-        prevTokensRef.current[sessionKey] = used;
-      }
-    });
-  }, [sessions]);
+    prevPercentsRef.current = percents;
+  }, [percents]);
 
   // Build tree and flatten for rendering; pinned rows lead their siblings
   const tree = useMemo(() => buildAgentSidebarTree(sessions, { pinnedKeys }), [sessions, pinnedKeys]);
@@ -437,7 +430,10 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
       </div>
       <div className={compact ? 'overflow-y-auto' : 'flex-1 overflow-y-auto'}>
         {isLoading && flatNodes.length === 0 ? (
-          <SessionSkeletonGroup count={4} />
+          <>
+            <LoadingStatus label="Loading sessions" />
+            <SessionSkeletonGroup count={4} />
+          </>
         ) : flatNodes.length === 0 ? (
           <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">No active sessions</div>
         ) : flatNodes.map((node) => {
@@ -460,9 +456,8 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
           const running = rowLive || (rowPaneState === 'off' && isGrowing && isSubagent && !rowAgentStatus?.[sessionKey]);
           const paneState = rowPaneState === 'off' && running ? 'live' : rowPaneState;
           const isActive = sessionKey === currentSession;
-          const currentTokens = node.session.totalTokens || 0;
-          const prevTokens = prevTokensRef.current[sessionKey] || 0;
-          const displayTokens = Math.max(currentTokens, prevTokens) + (streamedTokens?.[sessionKey] ?? 0);
+          // The writing animation can use deltas alone, but they are not a session total.
+          const activityTokens = (node.session.totalTokens ?? 0) + (streamedTokens?.[sessionKey] ?? 0);
           const isExpanded = effectiveExpandedState[sessionKey] ?? node.isExpanded;
           // A top-level agent leaves through agents.delete; every other row keeps its session Delete.
           const isRemovableAgent = isRootAgent && Boolean(onRemoveAgent);
@@ -478,7 +473,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               isGrowing={isGrowing}
               running={running}
               paneState={paneState}
-              displayTokens={displayTokens}
+              activityTokens={activityTokens}
               label={label}
               isExpanded={isExpanded}
               hasChildren={node.children.length > 0}

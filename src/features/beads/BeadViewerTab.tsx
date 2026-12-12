@@ -1,5 +1,6 @@
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { lazy, Suspense, useCallback } from 'react';
-import { AlertTriangle, ArrowUpRight, CircleDot, FileText, GitBranch, Loader2 } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CircleDot, FileText, GitBranch } from 'lucide-react';
 import { useBeadDetail } from './useBeadDetail';
 import type { BeadLinkTarget } from './links';
 
@@ -91,12 +92,7 @@ export function BeadViewerTab({ beadTarget, onOpenBeadId, onOpenWorkspacePath, p
   }, [linkedPlan, onOpenWorkspacePath]);
 
   if (loading) {
-    return (
-      <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Loader2 size={16} className="animate-spin" />
-        <span>Loading bead…</span>
-      </div>
-    );
+    return <LoadingStatus label="Loading bead…" fill />;
   }
 
   if (error || !bead) {
@@ -143,14 +139,7 @@ export function BeadViewerTab({ beadTarget, onOpenBeadId, onOpenWorkspacePath, p
                 <CircleDot size={13} />
                 <span>Notes</span>
               </div>
-              <Suspense
-                fallback={(
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Loader2 size={14} className="animate-spin" />
-                    Loading notes...
-                  </div>
-                )}
-              >
+              <Suspense fallback={<LoadingStatus label="Loading notes..." />}>
                 <MarkdownRenderer
                   content={bead.notes}
                   currentDocumentPath={beadTarget.currentDocumentPath}

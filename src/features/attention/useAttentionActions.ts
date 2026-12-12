@@ -166,8 +166,13 @@ export async function postAction(
       return kanbanPost(`/api/kanban/proposals/${id}/approve`, undefined, keepalive);
     case 'reject-proposal':
       return kanbanPost(`/api/kanban/proposals/${id}/reject`, trimmed ? { reason: trimmed } : {}, keepalive);
-    case 'retry':
-      return kanbanPost(`/api/kanban/tasks/${id}/execute`, {}, keepalive);
+    case 'retry': {
+      const { resultRunKey, version } = item.detail;
+      if (resultRunKey) {
+        return kanbanPost(`/api/kanban/tasks/${id}/retry-result`, { sessionKey: resultRunKey, version }, keepalive);
+      }
+      return kanbanPost(`/api/kanban/tasks/${id}/execute`, { version }, keepalive);
+    }
     case 'stop':
       return kanbanPost(`/api/kanban/tasks/${id}/abort`, {}, keepalive);
     case 'run-cron':
@@ -339,6 +344,10 @@ export function useItemActions(item: AttentionItem, config: AttentionActionsConf
   };
 
   const labelOf = (action: ActionId) => {
+    if (action === 'retry' && item.detail.resultRunKey) {
+      if (busy === action) return 'Fetching result…';
+      return doneAction === action ? 'Result recovered' : 'Retry result';
+    }
     const copy = ACTION_COPY[action];
     if (busy === action) return copy.pending;
     if (doneAction === action) return copy.done;

@@ -2,7 +2,7 @@
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
 import { useWebSocket, type RpcOptions } from '@/hooks/useWebSocket';
 import { gatewayLacks, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
-import type { GatewayEvent } from '@/types';
+import { getSessionKey, type GatewayEvent, type Session } from '@/types';
 import { isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 
 type EventHandler = (msg: GatewayEvent) => void;
@@ -22,6 +22,9 @@ interface GatewayContextValue {
   methods: ReadonlySet<string> | null;
   model: string;
   thinking: string;
+  /** The regular session refresh supplies the fallback for incomplete status answers. */
+  reportSessions: (sessions: Session[]) => void;
+  isPollDeferred: () => boolean;
   isVisibleRef: React.MutableRefObject<boolean>;
   /** Subscribe to all gateway events. Returns unsubscribe function. */
   subscribe: (handler: EventHandler) => () => void;
@@ -29,8 +32,12 @@ interface GatewayContextValue {
 
 const GatewayContext = createContext<GatewayContextValue | null>(null);
 
-const SESSIONS_ACTIVE_MINUTES = 24 * 60;
-const SESSIONS_LIMIT = 200;
+const neverDeferred = () => false;
+
+function normalizeThinking(level: unknown): string {
+  const clean = typeof level === 'string' ? level.trim().toLowerCase() : '';
+  return clean === 'undefined' || clean === 'null' ? '' : clean;
+}
 
 /**
  * Normalize a model ref to a consistent string, but preserve the full
@@ -51,9 +58,13 @@ function saveConfig(url: string, token: string) {
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null } = useWebSocket();
-  const [model, setModel] = useState('--');
-  const [thinking, setThinking] = useState('--');
+  const { connectionState, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null, isPollDeferred = neverDeferred } = useWebSocket();
+  const [statusModel, setStatusModel] = useState('--');
+  const [statusThinking, setStatusThinking] = useState('');
+  const [sessionModel, setSessionModel] = useState('--');
+  const [sessionThinking, setSessionThinking] = useState('');
+  const model = statusModel === '--' ? sessionModel : statusModel;
+  const thinking = statusThinking || sessionThinking || '--';
   const isVisibleRef = useRef(true);
   const subscribersRef = useRef<Set<EventHandler>>(new Set());
 
@@ -72,7 +83,6 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
 
   // Wire up the single onEvent ref to fan out to all subscribers
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/immutability -- onEvent is a ref from useWebSocket, intentionally mutable
     onEvent.current = (msg: GatewayEvent) => {
       for (const handler of subscribersRef.current) {
         try { handler(msg); } catch (e) { console.error('[GatewayContext] event handler error:', e); }
@@ -84,51 +94,50 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   const rpcRef = useRef(rpc);
   useEffect(() => { rpcRef.current = rpc; }, [rpc]);
 
-  const updateStatus = useCallback(async () => {
-    const currentRpc = rpcRef.current;
-    try {
-      const h = await currentRpc('status', {}) as Record<string, unknown>;
-      const agent = h?.agent as Record<string, unknown> | undefined;
-      const config = h?.config as Record<string, unknown> | undefined;
-      let clean = normalizeModel(String(agent?.model || h?.model || config?.model || h?.defaultModel || '--'));
-
-      // Extract thinking/effort level from status response
-      const rawThinking = String(
-        agent?.thinking || config?.thinking || h?.thinking || ''
-      ).trim().toLowerCase();
-      const hasThinking = rawThinking && rawThinking !== 'undefined' && rawThinking !== 'null';
-
-      // Fallback to sessions.list for model and/or thinking (single RPC call for both)
-      if (clean === '--' || !hasThinking) {
-        try {
-          const sr = await currentRpc('sessions.list', { activeMinutes: SESSIONS_ACTIVE_MINUTES, limit: SESSIONS_LIMIT }) as Record<string, unknown>;
-          const list = (sr?.sessions as Array<{ sessionKey?: string; key?: string; model?: string; thinking?: string }>) || [];
-          const primarySession = list.find(s => (s.sessionKey || s.key) === 'agent:main:main')
-            || list.find(s => isTopLevelAgentSessionKey(s.sessionKey || s.key || ''));
-          if (clean === '--' && primarySession?.model) clean = normalizeModel(primarySession.model);
-          if (!hasThinking && primarySession?.thinking) {
-            setThinking(primarySession.thinking.toLowerCase());
-          }
-        } catch { /* fallback to '--' */ }
-      }
-
-      setModel(clean);
-      if (hasThinking) setThinking(rawThinking);
-    } catch (err) {
-      console.debug('[GatewayContext] Failed to poll status:', err);
-    }
+  const reportSessions = useCallback((sessions: Session[]) => {
+    const primary = sessions.find(s => getSessionKey(s) === 'agent:main:main')
+      ?? sessions.find(s => isTopLevelAgentSessionKey(getSessionKey(s)));
+    setSessionModel(normalizeModel(primary?.model || '--'));
+    setSessionThinking(normalizeThinking(primary?.thinkingLevel) || normalizeThinking(primary?.thinking));
   }, []);
+
+  // Discard both sources together when changing connections.
+  if (connectionState !== 'connected' && (model !== '--' || thinking !== '--')) {
+    setStatusModel('--');
+    setStatusThinking('');
+    setSessionModel('--');
+    setSessionThinking('');
+  }
 
   // Poll status when connected, unless this Gateway listed its methods without `status`
   const statusAbsent = gatewayLacks(methods, 'status');
   useEffect(() => {
     if (connectionState !== 'connected' || statusAbsent) return;
-    updateStatus();
-    const iv = setInterval(() => {
-      if (isVisibleRef.current) updateStatus();
-    }, 10000);
-    return () => clearInterval(iv);
-  }, [connectionState, statusAbsent, updateStatus]);
+    let polling = false;
+    let cancelled = false;
+    const updateStatus = async () => {
+      if (polling || isPollDeferred() || !isVisibleRef.current) return;
+      polling = true;
+      try {
+        const h = await rpcRef.current('status', {}) as Record<string, unknown>;
+        if (cancelled) return;
+        const agent = h?.agent as Record<string, unknown> | undefined;
+        const config = h?.config as Record<string, unknown> | undefined;
+        setStatusModel(normalizeModel(String(agent?.model || h?.model || config?.model || h?.defaultModel || '--')));
+        setStatusThinking(normalizeThinking(agent?.thinking || config?.thinking || h?.thinking || h?.thinkingLevel));
+      } catch (err) {
+        if (!cancelled) console.debug('[GatewayContext] Failed to poll status:', err);
+      } finally {
+        polling = false;
+      }
+    };
+    void updateStatus();
+    const iv = setInterval(updateStatus, 10_000);
+    return () => {
+      cancelled = true;
+      clearInterval(iv);
+    };
+  }, [connectionState, statusAbsent, isPollDeferred]);
 
   // Wrap connect to save config
   const connect = useCallback(async (url: string, token: string) => {
@@ -148,11 +157,13 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     methods,
     model,
     thinking,
+    reportSessions,
+    isPollDeferred,
     isVisibleRef,
     subscribe,
   }), [
     connectionState, connect, disconnect, retryNow, rpc, connectError,
-    reconnectAttempt, attachmentPolicy, methods, model, thinking, subscribe,
+    reconnectAttempt, attachmentPolicy, methods, model, thinking, reportSessions, isPollDeferred, subscribe,
     // isVisibleRef is a stable ref — no need to track
   ]);
 

@@ -1,4 +1,4 @@
-import { fmtK } from '@/lib/formatting';
+import { contextPercent, fmtK } from '@/lib/formatting';
 import { CONTEXT_WARNING_THRESHOLD, CONTEXT_CRITICAL_THRESHOLD } from '@/lib/constants';
 
 /** Props for {@link ContextMeter}. */
@@ -19,7 +19,8 @@ interface ContextMeterProps {
  */
 export function ContextMeter({ used, limit }: ContextMeterProps) {
   const percent = Math.min(100, (used / limit) * 100);
-  const roundedPercent = Math.round(percent);
+  const roundedPercent = contextPercent(used, limit);
+  if (roundedPercent == null) return null;
 
   const isWarning = percent >= CONTEXT_WARNING_THRESHOLD;
   const isCritical = percent >= CONTEXT_CRITICAL_THRESHOLD;
@@ -32,7 +33,7 @@ export function ContextMeter({ used, limit }: ContextMeterProps) {
     ? 'text-operator-text'
     : 'text-muted-foreground';
 
-  const tooltipText = `Context: ${fmtK(used)} of ${fmtK(limit)} tokens (${percent.toFixed(0)}%)${
+  const tooltipText = `Context: ${fmtK(used)} of ${fmtK(limit)} tokens (${roundedPercent}%)${
     isCritical
       ? '. Nearly full, consider starting a new session'
       : isWarning
@@ -43,6 +44,12 @@ export function ContextMeter({ used, limit }: ContextMeterProps) {
   return (
     <div
       className="flex cursor-default items-center gap-2"
+      role="meter"
+      aria-label="Context"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={roundedPercent}
+      aria-valuetext={tooltipText}
       title={tooltipText}
     >
       <span className="text-muted-foreground max-[480px]:sr-only">Context</span>

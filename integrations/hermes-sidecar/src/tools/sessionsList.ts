@@ -16,6 +16,7 @@
  * is refused by name rather than answered as if it had been applied.
  */
 import type { SidecarContext } from '../methods/context.js';
+import { parseModelRef } from '../mapping/models.js';
 import type { ToolHandler } from './invoke.js';
 import { booleanArg, integerArg, jsonResult, listRows, num, refuseArgs, runStatusOf, str, stringArg, ToolInputError, type Row, type ToolArgs } from './results.js';
 
@@ -53,6 +54,12 @@ export function toolRow(ctx: SidecarContext, row: Row): Record<string, unknown> 
   const parent = parentOf(row);
   const status = runStatusOf(row);
   const thinking = str(row, 'thinkingLevel') ?? str(row, 'thinking');
+  // The reporting tool includes historical sessions, including imported chats.
+  const active = str(row, 'model');
+  const recorded = active ? undefined : str(row, 'recordedModel');
+  const historical = parseModelRef(recorded);
+  const model = active ?? historical?.model ?? recorded;
+  const provider = active ? str(row, 'modelProvider') : historical?.provider;
   return {
     key: row.key,
     ...(str(row, 'sessionId') ? { sessionId: str(row, 'sessionId') } : {}),
@@ -66,8 +73,8 @@ export function toolRow(ctx: SidecarContext, row: Row): Record<string, unknown> 
     ...(displayName ? { displayName } : {}),
     ...(parent ? { parentSessionKey: parent } : {}),
     ...(num(row, 'updatedAt') !== undefined ? { updatedAt: num(row, 'updatedAt') } : {}),
-    ...(str(row, 'model') ? { model: str(row, 'model') } : {}),
-    ...(str(row, 'model') && str(row, 'modelProvider') ? { modelProvider: str(row, 'modelProvider') } : {}),
+    ...(model ? { model } : {}),
+    ...(provider ? { modelProvider: provider } : {}),
     ...(thinking ? { thinkingLevel: thinking } : {}),
     ...(num(row, 'contextTokens') !== undefined ? { contextTokens: num(row, 'contextTokens') } : {}),
     ...(num(row, 'totalTokens') !== undefined ? { totalTokens: num(row, 'totalTokens') } : {}),

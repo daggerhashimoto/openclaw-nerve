@@ -23,6 +23,7 @@ import { checkPrerequisites, type PrereqResult } from './lib/prereq-check.js';
 import {
   isValidUrl,
   isValidPort,
+  isPortAvailable,
   chooseFreePort,
   testGatewayConnection,
   isValidOpenAIKey,
@@ -51,6 +52,7 @@ import { detectedTokenNotice, detectedTokenPrompt, manualTokenHint, runGatewayCo
 import {
   applyAccessPlanToConfig,
   buildAccessPlan,
+  buildDefaultsAccessPlan,
   isLoopback,
   isWildcardHost,
   requiresAuthentication,
@@ -1240,7 +1242,7 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
       ? config.HOST
       : detectPrimaryIpv4() || (!isWildcardBind ? config.HOST : undefined) || DEFAULTS.HOST;
 
-    accessPlan = buildAccessPlan({
+    accessPlan = buildDefaultsAccessPlan({
       profile: requestedAccessMode as InstallerAccessProfile,
       port: config.PORT,
       sslPort: config.SSL_PORT,
@@ -1250,21 +1252,9 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
       tailscale: prereqs.tailscale,
     });
 
-    if (requestedAccessMode === 'tailscale-serve' && accessPlan.followUpSteps.length > 0) {
-      warn('Tailscale Serve could not be confirmed in non-interactive mode. Falling back to tailnet IP support only.');
-      appendFollowUp(accessPlan.followUpSteps);
-      accessPlan = buildAccessPlan({
-        profile: 'tailscale-ip',
-        port: config.PORT,
-        sslPort: config.SSL_PORT,
-        tailscale: prereqs.tailscale,
-      });
-    }
-
     if ((requestedAccessMode === 'tailscale-ip' || requestedAccessMode === 'tailscale-serve') && accessPlan.followUpSteps.length > 0) {
-      warn('Requested Tailscale access mode is not ready in non-interactive mode. Keeping localhost-only access for now.');
+      warn('Tailscale access is not ready. Nerve will stay on 127.0.0.1. Follow the steps below and run setup again.');
       appendFollowUp(accessPlan.followUpSteps);
-      accessPlan = buildAccessPlan({ profile: 'local', port: config.PORT });
     }
 
     delete config.ALLOWED_ORIGINS;
@@ -1293,6 +1283,12 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
     if (accessPlan.browserOrigins[0]) {
       dim(`Primary origin: ${accessPlan.browserOrigins[0]}`);
     }
+  }
+
+  // A running install can legitimately own the configured port during a restart.
+  if (!existsSync(ENV_PATH) && !(await isPortAvailable(Number(config.PORT), config.HOST))) {
+    fail(`Port ${config.PORT} is already in use or unavailable on ${config.HOST}. Free it or configure a different port.`);
+    process.exit(1);
   }
 
   // Auth: auto-enable when network-exposed with gateway token, generate session secret

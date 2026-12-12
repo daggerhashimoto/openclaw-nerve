@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Nerve — gateway unreachable</title>
+    <title>Can’t reach Nerve</title>
+    <script src="/offline-retry.js" defer></script>
     <meta name="theme-color" content="#111318" />
     <meta name="robots" content="noindex" />
     <style>
@@ -68,7 +69,7 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-height: 34px;
+        min-height: 44px;
         padding: 0 14px;
         border: 1px solid var(--line);
         border-radius: 3px;
@@ -82,24 +83,14 @@
         border-color: #3a414d;
         outline: none;
       }
-      .hint {
-        margin: 18px 0 0;
-        font-size: 11px;
-        color: #6f7582;
-      }
     </style>
   </head>
   <body>
     <main>
       <div class="mark"><span class="pane" aria-hidden="true"></span> nerve</div>
-      <h1>Nerve can’t reach the gateway.</h1>
-      <p>
-        You’re seeing this page because the app is offline and your OpenClaw
-        gateway is unreachable. The chat is not loaded: no conversation is
-        shown while the gateway is down.
-      </p>
-      <a href="/">Try again</a>
-      <p class="hint">Check that the Nerve server is running and this device is on the network.</p>
+      <h1>Can’t reach Nerve.</h1>
+      <p>Check your connection and try again.</p>
+      <a id="retry" href="">Try again</a>
     </main>
   </body>
 </html>

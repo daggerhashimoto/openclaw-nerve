@@ -426,7 +426,7 @@ function heartbeatCallIds(messages: ChatMessage[]): Set<string> {
  * message stays so its turn boundary and run id still split the transcript;
  * an empty message is dropped later by filterMessage.
  */
-export function stripHeartbeatToolCalls(messages: ChatMessage[]): ChatMessage[] {
+export function stripHeartbeatToolCalls(messages: ChatMessage[], onHeartbeat?: (at: number | null) => void): ChatMessage[] {
   const callIds = heartbeatCallIds(messages);
   // An older gateway can omit both the call id and the result's tool name/id.
   // The only link is then recorded order: the result belongs to the call just
@@ -435,6 +435,7 @@ export function stripHeartbeatToolCalls(messages: ChatMessage[]): ChatMessage[] 
 
   return messages.map((message) => {
     if (isHeartbeatResultMessage(message, callIds)) {
+      onHeartbeat?.(messageTimeMs(message));
       previousLastCallWasHeartbeat = false;
       return { ...message, content: [], text: '' };
     }
@@ -456,6 +457,7 @@ export function stripHeartbeatToolCalls(messages: ChatMessage[]): ChatMessage[] 
 
     for (const block of message.content) {
       if (isHeartbeatToolCall(block)) {
+        onHeartbeat?.(messageTimeMs(message));
         lastCall = 'heartbeat';
         changed = true;
         continue;
@@ -466,6 +468,7 @@ export function stripHeartbeatToolCalls(messages: ChatMessage[]): ChatMessage[] 
         continue;
       }
       if (isHeartbeatResultBlock(block, callIds)) {
+        onHeartbeat?.(messageTimeMs(message));
         lastCall = null;
         changed = true;
         continue;
@@ -1230,8 +1233,9 @@ export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
  * of entries held, which is why historyPaging prepares all the entries it holds again with
  * every read and process again only the turns that came out different.
  */
-export function prepareTurns(messages: ChatMessage[]): ChatMessage[][] {
-  return splitIntoTurns(withSearchQueries(withPairedToolResults(withoutImportedPromptTwins(stripHeartbeatToolCalls(messages)))));
+export function prepareTurns(messages: ChatMessage[], onHeartbeat?: (at: number | null) => void): ChatMessage[][] {
+  const stripped = stripHeartbeatToolCalls(messages, onHeartbeat);
+  return splitIntoTurns(withSearchQueries(withPairedToolResults(withoutImportedPromptTwins(stripped))));
 }
 
 /**

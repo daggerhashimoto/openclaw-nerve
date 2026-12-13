@@ -98,6 +98,7 @@ import { summaryAwaited } from './summaryShimmer';
 import type { SwipeConfig } from './SwipeRow';
 import { Clocked, DotRow } from './textBits';
 import { startOfWorkingDay, WORKING_DAY_HOUR } from './today/buildDay';
+import { ObsidianSignal } from './ObsidianSignal';
 import { dayHeading } from './today/dayHeading';
 import type { TodaySection } from './today/todaySections';
 import { TodayView, type TodayParts } from './today/TodayView';
@@ -320,6 +321,7 @@ function questionAttentionItem(prompt: QuestionPrompt, agentId: string | undefin
 }
 
 export interface AttentionViewProps {
+  obsidian?: boolean;
   /** The view is on screen; sources poll only while it is. */
   active: boolean;
   /** Phone layout: one column of rows with a segmented view switch. */
@@ -328,7 +330,7 @@ export interface AttentionViewProps {
   onOpen: (target: OpenTarget) => void;
 }
 
-export const AttentionView = memo(function AttentionView({ active, compact, kanbanEnabled, onOpen }: AttentionViewProps) {
+export const AttentionView = memo(function AttentionView({ active, compact, kanbanEnabled, onOpen, obsidian }: AttentionViewProps) {
   const { tasks, proposals, crons, sources: polled, refresh } = useAttentionSources({ active, kanbanEnabled });
   const { sessions, sessionsLoading, sessionsReady, sessionsError, sessionsUpdatedAt, refreshSessions, agentStatus, streamedTokens, busyState } = useSessionContext();
   const questions = useQuestionsContext();
@@ -2408,6 +2410,15 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     </p>
   );
 
+  // Use visible counts, never raw fleet totals: held arrivals stay held.
+  const signal = obsidian && (
+    <ObsidianSignal
+      {...counts}
+      live={active && connected && isOnline}
+      date={compact ? undefined : dayHeading(now)}
+    />
+  );
+
   const headlineEl = (
     <h1
       id="attention-headline"
@@ -2521,7 +2532,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     connected;
 
   const askDock = (warm: boolean) => (
-    <div className="attention-grid pointer-events-none sticky bottom-0 z-20 mt-auto">
+    <div className="attention-dock-grid attention-grid pointer-events-none sticky bottom-0 z-20 mt-auto">
       <div
         data-testid="attention-ask-dock"
         className={cn(
@@ -2626,6 +2637,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     return (
       <>
         <header className="flex flex-col gap-2 border-b border-border/70 pb-3.5 pt-4">
+          {signal}
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
             {headlineEl}
             {hasBriefSlot && (
@@ -2794,6 +2806,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {pill}
             {refreshButton}
           </div>
+          {signal}
           <h1
             id="attention-headline"
             data-testid="attention-headline"

@@ -322,7 +322,7 @@ function AgentGroupCard({
     <div
       data-testid="slot-agent-group"
       data-agent={group.agentId}
-      className="plate @container flex flex-col overflow-hidden"
+      className="slot-group plate @container flex flex-col overflow-hidden"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-raised/35 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">

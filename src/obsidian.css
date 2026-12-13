@@ -1,0 +1,182 @@
+/* Obsidian — quiet surfaces, warm action, cool activity. Keep layout and hit
+   areas in the shared components; limit the signal to the Desk masthead. */
+html[data-world="obsidian"] {
+  --plate-shadow: inset 0 1px 0 #ffffff0c, inset 0 0 0 1px #ffffff0a;
+  --float-shadow: 0 8px 24px #0004, inset 0 1px 0 #ffffff14, inset 0 0 0 1px #ffffff19;
+  --bloom-operator: 0 0 9px #ff8c3259;
+  --bloom-live: 0 0 8px #209dff4d;
+  --obsidian-satin: linear-gradient(115deg, #ffffff08, transparent 60%);
+}
+
+[data-world="obsidian"] .nerve-wordmark {
+  font: 650 1.35rem/1 var(--font-display);
+  text-transform: capitalize;
+  letter-spacing: -.045em;
+}
+[data-world="obsidian"] .nerve-topbar .seg-track {
+  background: transparent;
+  gap: .35rem;
+}
+[data-world="obsidian"] .nerve-topbar .shell-chip[data-active="true"] {
+  color: var(--color-foreground);
+  background: transparent;
+  box-shadow: inset 0 -2px var(--color-operator);
+}
+@media (min-width: 68rem) {
+  [data-world="obsidian"] .nerve-topbar {
+    min-height: 3.6rem;
+    padding-inline: 1.5rem;
+  }
+  [data-world="obsidian"] .nerve-topbar .seg-track {
+    margin-inline-start: auto;
+  }
+  [data-world="obsidian"] .nerve-topbar .seg-track .shell-chip {
+    min-height: 2.5rem;
+    font-size: .98rem;
+    padding-inline: 1rem;
+  }
+}
+[data-world="obsidian"] .nerve-room-plate {
+  background-color: var(--color-background);
+  box-shadow: none;
+}
+[data-world="obsidian"] .nerve-room {
+  background-image: none;
+}
+[data-world="obsidian"] .attention-board {
+  background: radial-gradient(ellipse 55% 18rem at 91% 0, #db824120, transparent 78%);
+}
+.obsidian-signal {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  gap: .65rem;
+  min-height: 3rem;
+  padding-top: .55rem;
+  color: var(--color-muted-foreground);
+  font-size: .94rem;
+  pointer-events: none;
+}
+.obsidian-signal p {
+  margin: 0;
+  max-width: 73%;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  font: 650 clamp(1.65rem, 3.65cqi, 3.3rem)/1.1 var(--font-display);
+  letter-spacing: -.045em;
+  color: var(--color-foreground);
+}
+.obsidian-signal svg {
+  position: absolute;
+  z-index: -1;
+  top: -12%;
+  right: -1.75rem;
+  width: 59%;
+  height: 148%;
+  mask-image: linear-gradient(to right, transparent, #000 47%, #000 85%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-world="obsidian"]:not([data-performance="on"]) .obsidian-signal[data-running="true"] g {
+    animation: obsidian-drift 10s ease-in-out infinite alternate;
+    transform-origin: center;
+  }
+}
+@keyframes obsidian-drift {
+  to { transform: translateY(4px) scaleY(.89); }
+}
+[data-world="obsidian"] #attention-headline {
+  font-size: .94rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+[data-world="obsidian"] .attention-board h2:not(.sr-only) {
+  font: 600 1.28rem/1.4 var(--font-display);
+  letter-spacing: -.03em;
+}
+[data-world="obsidian"] :is(.plate, .attention-card, .attention-card .swipe-row, .nerve-task-card) {
+  border-radius: .75rem;
+}
+[data-world="obsidian"] .plate-operator {
+  background: var(--obsidian-satin), linear-gradient(125deg, var(--color-message-user), var(--color-card));
+  box-shadow: inset 0 1px 0 #ffe5cc30, inset 0 0 0 1px #ffbf8e38, 0 6px 20px #0002;
+}
+[data-world="obsidian"] .attention-board .plate-operator {
+  padding: clamp(.85rem, 1.75cqi, 1.5rem);
+  gap: .8rem;
+}
+[data-world="obsidian"] .attention-board .plate-operator h3:not(.font-mono) {
+  font: 600 clamp(1.15rem, 1.8cqi, 1.55rem)/1.3 var(--font-display);
+  letter-spacing: -.025em;
+}
+/* Make each working agent read as a row without losing the grid or live pane. */
+[data-world="obsidian"] .slot-group {
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0;
+}
+[data-world="obsidian"] .slot-group > :first-child {
+  background: transparent;
+  border: 0;
+}
+[data-world="obsidian"] .slot-group > :first-child .font-display {
+  font-size: 1.05rem;
+}
+[data-world="obsidian"] .slot-group [data-slot-kind]:not(:hover, [data-nav-current]) {
+  background: transparent;
+}
+[data-world="obsidian"] .slot-group .pane[data-state="live"]:not(.pane-morph) {
+  mask-image: linear-gradient(black, black), linear-gradient(black, black), linear-gradient(black, black);
+  mask-size: 20% 45%, 20% 100%, 20% 70%;
+  mask-position: left center, center, right center;
+  mask-repeat: no-repeat;
+}
+[data-world="obsidian"] .nerve-task-card {
+  background-image: var(--obsidian-satin);
+  box-shadow: var(--plate-shadow);
+}
+[data-world="obsidian"] .nerve-task-card:is(:hover, .is-lifted) {
+  box-shadow: var(--float-shadow);
+}
+[data-world="obsidian"] :is(.nerve-composer, .nerve-window) {
+  background-image: var(--obsidian-satin);
+  border-radius: .95rem;
+  box-shadow: var(--float-shadow);
+}
+[data-world="obsidian"] :is(.nerve-composer-band, .nerve-window-frame):focus-within :is(.nerve-composer, .nerve-window) {
+  box-shadow: var(--float-shadow), inset 0 0 0 1px var(--color-operator);
+}
+[data-world="obsidian"] .send-btn {
+  border-radius: .6rem;
+}
+[data-world="obsidian"] .send-btn.bg-primary:enabled {
+  background-image: linear-gradient(165deg, #ffffff35, transparent 55%, #ff7d3459);
+  box-shadow: inset 0 1px 0 #ffffff40, 0 2px 6px #0003;
+}
+@container (min-width: 54rem) {
+  [data-world="obsidian"] .attention-board:not([data-compact="true"]) .obsidian-signal {
+    min-height: clamp(6rem, 9cqi, 8.5rem);
+  }
+  [data-world="obsidian"] .attention-dock-grid > div {
+    grid-column: 1 / -1;
+    background: linear-gradient(transparent, var(--color-background) 18%);
+  }
+  [data-world="obsidian"] .attention-dock-grid .nerve-window {
+    padding: .7rem 1rem;
+  }
+}
+[data-world="obsidian"] [data-compact="true"] .obsidian-signal {
+  min-height: 0;
+  padding-top: 0;
+}
+[data-world="obsidian"] [data-compact="true"] .obsidian-signal svg {
+  right: -1rem;
+  width: 50%;
+  height: 120%;
+  mask-image: linear-gradient(to right, transparent 20%, #0008 75%, transparent);
+}
+@container (max-width: 24rem) {
+  .obsidian-signal p { max-width: 100%; }
+  .obsidian-signal svg { opacity: .25; }
+}

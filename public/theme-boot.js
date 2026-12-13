@@ -7,6 +7,7 @@
  */
 (function () {
   var themes = {
+    'obsidian': ['dark', 'obsidian', '#0B0A0A'],
     'nerve-dark': ['dark', 'night-light', '#06080E'],
     'nerve-light': ['light', 'night-light', '#F3F5F9'],
     'workbench-night': ['dark', 'workbench', '#111318'],

@@ -89,13 +89,13 @@ export function AppearanceSettings() {
         />
       </div>
 
-      {/* Theme selector: the night light world (Night, Daylight) or the Workbench world */}
+      {/* Theme selector: all registered worlds */}
       <div className="settings-row items-start justify-between">
         <div className="flex min-w-0 items-start gap-3">
           <Monitor size={14} className="text-muted-foreground" />
           <div className="flex flex-col">
             <span className="text-[0.867rem] font-medium text-foreground">Theme</span>
-            <span className="text-[0.8rem] text-muted-foreground">Night light or Workbench, each dark and light. Same meanings.</span>
+            <span className="text-[0.8rem] text-muted-foreground">Obsidian, Night light or Workbench. Blue means working, amber means waiting.</span>
           </div>
         </div>
         <div className="relative w-full sm:w-auto">

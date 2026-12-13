@@ -878,6 +878,10 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
       .then((page) => {
         // A final received since this request is newer. Never cover it with the old page.
         if (roomCacheRef.current.get(room) !== kept) return null;
+        // A short read can miss every loaded page. Let the opening read walk the
+        // gap with the room on screen, where readTail can join it to those pages.
+        if (kept?.history && page.read.olderCursor && !joinsHeld(kept.history, page.read.raw)
+          && !(kept.history.sessionId && page.read.sessionId && kept.history.sessionId !== page.read.sessionId)) return null;
         if (prefetchesRef.current.get(room) === read && epoch === keptEpochRef.current) {
           const { history } = hasEntryIds(page.read.raw)
             ? absorbTail(kept?.history ?? null, page.read, { sessionKey: room })
@@ -899,15 +903,19 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   const rememberBackgroundReply = useCallback((room: string, runId?: string, replies: ChatMsg[] = []) => {
     if (!room || room === currentSessionRef.current) return;
     const kept = roomCacheRef.current.get(room);
-    if (runId && kept?.rows.some(row => row.liveFinal?.runId === runId || row.terminalRunId === runId)) return;
-    if (replies.length) {
+    const sameRun = runId && kept
+      ? kept.rows.filter(row => row.liveFinal?.runId === runId || row.terminalRunId === runId)
+      : [];
+    if (sameRun.length && replies.every(reply => sameRun.some(row => isLikelyDuplicateMessage(row, reply)))) return;
+    if (replies.length && !sameRun.length) {
       cancelReplyRead(room);
       const rows = mergeFinalMessages(kept?.rows ?? [], markLiveFinal(replies, runId), runId);
       const visible = kept && visibleAfterAppend(kept.rows, kept.visible, rows);
       rememberRoom(room, rows, kept?.history ?? null, visible, kept?.speculative ?? true);
       return;
     }
-    // No text on the wire. Coalesce notices and let a following final cancel the read.
+    // History supplies missing text and puts a distinct second final in transcript order.
+    // Coalesce notices and let a following final cancel the read.
     if (replyTimers.current.has(room) || replyTimers.current.size >= PREFETCH_LIMIT) return;
     replyTimers.current.set(room, setTimeout(() => {
       replyTimers.current.delete(room);

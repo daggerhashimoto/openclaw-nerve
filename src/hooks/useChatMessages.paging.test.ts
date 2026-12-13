@@ -678,6 +678,23 @@ describe('a read of the newest entries that does not join what is loaded', () =>
     });
   }
 
+  it('keeps loaded pages when a background read stops short of the cached transcript', async () => {
+    const { gateway, hook, open, all, older, loaded, scrollBack } = await scrolledUp();
+    await open('agent:other:main');
+    const more = arrivals(entries, 120);
+    gateway.transcript.push(...(more as never[]));
+    const before = gateway.historyRequests.length;
+    act(() => { hook.result.current.rememberBackgroundReply(ROOM); });
+    await vi.waitFor(() => expect(gateway.canHandle).toBe(true));
+    await pump(gateway);
+    expect(gateway.historyRequests).toHaveLength(before + 1);
+    await open();
+    expect(older().reloaded).toBe(false);
+    expect(all()[0]).toBe(loaded[0]);
+    await scrollBack();
+    expect(shape(all())).toEqual(rowsOf([...entries, ...more]));
+  });
+
   it('reads back from its cursor until it joins, and keeps every page', async () => {
     const scene = await scrolledUp();
     const { gateway, all, older, loaded } = scene;

@@ -244,6 +244,55 @@ describe('ChatContext when coming back to a room mid-run', () => {
       expect(t.getChat().messages.at(-1)?.terminalRunId).toBe(RUN);
     });
 
+    it('retains a scheduled reply in both its run and parent room', async () => {
+      const t = await setup(MAIN);
+      const cron = 'agent:linus:cron:job-1';
+      const run = cron + ':run:session-1';
+      t.emit('chat', t.chatFrame({ sessionKey: run, state: 'final', message }));
+      t.hold.reads = true;
+      await t.goTo(cron);
+      expect(texts(t.getChat())).toEqual([text]);
+      await t.goTo(run);
+      expect(texts(t.getChat())).toEqual([text]);
+      await t.releaseReads();
+    });
+
+    it.each([false, true])('ignores delayed finals after a successful reset (switch during reset: %s)', async during => {
+      const t = await setup(MAIN);
+      t.emit('chat', t.chatFrame({ state: 'final', message }));
+      t.rooms[MAIN] = { history: [] };
+      if (during) t.deferred.reset = null as unknown as () => void;
+      let pending!: Promise<void>;
+      act(() => { pending = t.getChat().confirmReset(); });
+      if (during) await t.goTo(LINUS);
+      await act(async () => {
+        t.deferred.reset?.();
+        await pending;
+      });
+      if (!during) await t.goTo(LINUS);
+      t.emit('chat', t.chatFrame({ state: 'final', message }));
+      t.emit('chat', t.chatFrame({ state: 'final', runId: 'fresh', message: { ...message, content: 'New reply' } }));
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      expect(texts(t.getChat())).toEqual(['New reply']);
+      await t.releaseReads();
+      expect(texts(t.getChat())).toEqual(['New reply']);
+    });
+
+    it('reads a distinct second final of one run in transcript order', async () => {
+      const t = await setup(LINUS);
+      const interim = { ...message, content: 'One more detail', timestamp: NOW };
+      t.rooms[MAIN].history = [prompt, { ...interim, __openclaw: { id: 'detail' } }, reply];
+      t.emit('chat', t.chatFrame({ state: 'final', message }));
+      t.emit('chat', t.chatFrame({ state: 'final', message: interim }));
+      await t.settle();
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      expect(texts(t.getChat())).toEqual(['Check the logs', 'One more detail', text]);
+      await t.releaseReads();
+      expect(texts(t.getChat())).toEqual(['Check the logs', 'One more detail', text]);
+    });
+
     it('keeps a final for a room never opened and ignores an older hover read', async () => {
       const t = await setup(LINUS);
       t.hold.reads = true;

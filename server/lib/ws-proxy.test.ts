@@ -264,6 +264,55 @@ describe('ws-proxy', () => {
   });
 
   describe('message relaying', () => {
+    it('trims only opted-in session rows and keeps the list envelope and UI fields', async () => {
+      const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`);
+      try {
+        await waitForMessage(ws);
+        ws.send(JSON.stringify({ type: 'req', method: 'connect', id: 'c1', params: {} }));
+        expect(JSON.parse(await waitForMessage(ws)).ok).toBe(true);
+        const relay = async (data: string | Buffer) => {
+          const next = once(ws, 'message', { signal: AbortSignal.timeout(3000) });
+          mockGw.broadcast(data);
+          const [received, binary] = await next;
+          expect(binary).toBe(Buffer.isBuffer(data));
+          return received.toString();
+        };
+        const rows = Array.from({ length: 166 }, (_, i) => ({
+          key: 'room-' + i, label: 'Conversation 🌍', status: 'idle', hasActiveRun: false,
+          parentSessionKey: 'main', spawnedBy: 'main', totalTokens: 0, model: 'test',
+          agentRuntime: { id: 'native' }, thinkingLevels: [{ id: 'off', label: 'Off' }],
+          thinkingOptions: ['off'], thinkingDefault: 'off', runtimeSelectionLocked: true,
+          participants: [{ identity: { id: 'owner' } }],
+        }));
+        const sessions = rows.map(row => ({ ...row, unused: 'x'.repeat(1500) }));
+        const payload = { sessions, count: rows.length, totalCount: 200, hasMore: true, nextOffset: rows.length };
+        const frame = { type: 'res', id: 'nerve.sessions.v1:42', ok: true, payload };
+        const raw = JSON.stringify(frame);
+        const trimmed = await relay(raw);
+        expect(trimmed.length).toBeLessThan(raw.length / 2);
+        expect(JSON.parse(trimmed)).toEqual({ ...frame, payload: { ...payload, sessions: rows } });
+
+        // Old clients, events, errors, malformed rows and binary payloads pass through verbatim.
+        for (const other of [
+          { ...frame, id: '42' }, { ...frame, id: 'nerve.sessions.v2:42' },
+          { ...frame, id: 'nerve.sessions.v1:invalid' },
+          { ...frame, type: 'event' }, { ...frame, ok: false },
+          { ...frame, payload: { sessions: [...sessions, null] } },
+          { ...frame, payload: { sessions: [...sessions, { unknownKey: 'new' }] } },
+          { ...frame, payload: { messages: sessions } },
+          // Shrinking below the compression threshold could grow the on-wire response.
+          { ...frame, payload: { sessions: sessions.slice(0, 25) } },
+        ]) {
+          const text = JSON.stringify(other);
+          expect(await relay(text)).toBe(text);
+        }
+        expect(await relay(Buffer.from(raw))).toBe(raw);
+        expect(await relay(raw.slice(0, -1))).toBe(raw.slice(0, -1));
+      } finally {
+        ws.terminate();
+      }
+    });
+
     it.each([true, false])('preserves messages and reduces large text on the wire when negotiated (deflate %s)', async (perMessageDeflate) => {
       const accepted = once(proxyServer, 'connection');
       const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`, { perMessageDeflate });

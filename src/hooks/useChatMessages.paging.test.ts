@@ -132,6 +132,31 @@ describe('reading older pages', () => {
     expect(onLatestHeartbeat).toHaveBeenLastCalledWith(time + 1000);
   });
 
+  it('stops startup read-ahead when a refresh already supplied older rows, and scrolls from the new cursor', async () => {
+    const entry = (id: string) => ({ role: 'user', content: id, __openclaw: { id } });
+    let finish!: (value: unknown) => void;
+    const page = new Promise(resolve => { finish = resolve; });
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ messages: [entry('new')], hasMore: true, olderCursor: 'initial' })
+      .mockReturnValueOnce(page)
+      .mockResolvedValueOnce({ messages: [entry('middle'), entry('new')], hasMore: true, olderCursor: 'refreshed' })
+      .mockResolvedValueOnce({ messages: [entry('old')] });
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
+    await act(async () => {
+      hook.result.current.resetMessageState(ROOM);
+      await hook.result.current.loadHistory(ROOM, { startup: true });
+      const refreshed = await readChatHistory({ rpc, sessionKey: ROOM, limit: 100 });
+      hook.result.current.stageRead(ROOM, refreshed).apply({ merge: true });
+      finish({ messages: [entry('middle')], olderCursor: 'stale' });
+    });
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.older.state).toBe('idle');
+    expect(hook.result.current.hasMore).toBe(true);
+    await act(async () => { hook.result.current.loadMore(); });
+    expect(rpc).toHaveBeenLastCalledWith('chat.history', { sessionKey: ROOM, cursor: 'refreshed', limit: OLDER_PAGE_LIMIT });
+    expect(hook.result.current.messages.map(row => row.rawText)).toEqual(['old', 'middle', 'new']);
+  });
+
   it('keeps the loader up when only hidden entries arrived before the next page', async () => {
     let finish!: (answer: unknown) => void;
     const older = new Promise(resolve => { finish = resolve; });

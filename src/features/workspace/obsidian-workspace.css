@@ -1,0 +1,393 @@
+/* The lower half of the agent rail is also the compact top-bar workspace.
+   Measure the rail itself: the desktop split can be narrower than a phone. */
+html[data-world="obsidian"] {
+  & #topbar-panel:has(.workspace-pane) {
+    border-radius: var(--corner);
+    border-color: var(--hairline);
+    background: #111010;
+  }
+  & .workspace-pane {
+    container: workspace / inline-size;
+    --ws-gutter: 1rem;
+    --ws-step: max(32px, 2.2rem);
+    --ws-head: max(39px, 2.65rem);
+    --ws-secondary: .86rem;
+    background: linear-gradient(150deg, #ffffff04, transparent 45%), var(--rail, #111010);
+    color: var(--room-ink);
+    min-width: 0;
+    &[data-compact=true] {
+      --ws-step: max(44px, 2.75rem);
+      --ws-head: var(--ws-step);
+      height: 100%;
+      max-height: 100%;
+    }
+    & [role=tabpanel] { min-width: 0; overflow-wrap: anywhere; }
+    & :is(button, a) { border-radius: .45rem; }
+    & button:not(:disabled) { cursor: pointer; }
+    & :is(button, a).shell-icon-button { min-width: var(--ws-step); min-height: var(--ws-step); }
+    & .ws-scroll {
+      min-height: 0;
+      scrollbar-gutter: stable;
+      overscroll-behavior: contain;
+      scroll-padding-block: calc(var(--ws-head) + .4rem) .5rem;
+    }
+    & .ws-clamp {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      overflow: hidden;
+    }
+    & .ws-tabs {
+      border-color: var(--hairline);
+      background: linear-gradient(#ffffff05, transparent);
+      & > div {
+        flex-wrap: nowrap;
+        justify-content: space-between;
+        padding-inline: calc(var(--ws-gutter) - .32rem);
+      }
+      & [role=tab] {
+        position: relative;
+        min-height: var(--ws-head);
+        min-width: 0;
+        flex: 0 0 auto;
+        justify-content: center;
+        padding-inline: .32rem;
+        border: 0;
+        margin: 0;
+        gap: .27rem;
+        font: 520 .94rem/1.2 var(--font-sans);
+        letter-spacing: -.018em;
+        color: var(--quiet);
+        &[aria-selected=true] {
+          color: var(--color-foreground);
+          text-shadow: 0 0 .4px currentColor;
+          &::after {
+            content: '';
+            position: absolute;
+            inset: auto .32rem 0;
+            height: 2px;
+            background: var(--heat);
+            border-radius: 2px;
+          }
+        }
+      }
+      & .ws-tab-count {
+        color: var(--quiet);
+        font: 400 .78rem/1 var(--font-mono);
+        background: none;
+        padding: 0;
+      }
+    }
+    & .ws-toolbar {
+      display: flex;
+      align-items: center;
+      flex: none;
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      min-height: var(--ws-head);
+      gap: .27rem;
+      padding: .14rem .38rem .14rem var(--ws-gutter);
+      background: #141312;
+      border-color: var(--hairline);
+      font-size: var(--ws-secondary);
+      & button { min-height: var(--ws-step); color: var(--room-ink); font-size: .9rem; }
+      & .shell-chip, &.ws-memory-tools button:first-child {
+        color: var(--heat);
+        font-weight: 540;
+        gap: .36rem;
+        padding-inline: .45rem;
+        flex: none;
+      }
+      &.ws-memory-tools { justify-content: space-between; }
+      &.ws-memory-tools button:first-child { margin-left: -.45rem; }
+      & .ws-picker { margin-left: -.45rem; padding-inline: .45rem; font-weight: 590; }
+    }
+    /* Match the inner right edge of the toolbars mounted inside a scrollport. */
+    & .ws-toolbar:not(.ws-scroll > *, .nerve-window-frame > *) {
+      overflow: hidden;
+      scrollbar-gutter: stable;
+    }
+    & .ws-empty {
+      padding: 1.6rem var(--ws-gutter);
+      font-size: .92rem;
+      line-height: 1.55;
+      & button { color: var(--heat); min-height: var(--ws-step); }
+    }
+    & .ws-cron-notice { padding: 0; }
+    & [role=alert], & .nerve-loading {
+      padding: .65rem var(--ws-gutter);
+      font-size: .9rem;
+      line-height: 1.5;
+    }
+    & [role=alert] {
+      color: var(--color-destructive);
+      border: 0;
+      background: none;
+      box-shadow: none;
+      & button {
+        color: var(--room-ink);
+        padding-inline: .42rem;
+        min-height: var(--ws-step);
+        text-underline-offset: .2em;
+      }
+    }
+    & .ws-popover {
+      border-radius: .66rem;
+      background: #211f1e;
+      box-shadow: var(--float-shadow);
+      border: none;
+      & button { min-height: var(--ws-step); }
+    }
+
+    /* The chevrons occupy the gutter; notes and entries start at the heading text. */
+    & :is(.memory-row, .memory-days) {
+      gap: .28rem;
+      padding-inline: calc(var(--ws-gutter) - .12rem) .4rem;
+      min-height: var(--ws-step);
+      border-radius: 0;
+      & button { min-height: var(--ws-step); }
+      & button:not(.memory-main) { min-width: 1.7rem; }
+    }
+    & .memory-row > button:not(.memory-main) { min-height: 1.7rem; }
+    & .memory-main, & .memory-days {
+      gap: .48rem;
+      font-size: .95rem;
+      color: var(--color-foreground);
+      & svg { width: .94rem; }
+      &[aria-expanded=true] > svg { color: var(--heat); }
+      & .font-medium {
+        font-weight: 610;
+        flex: 0 1 auto;
+        white-space: normal;
+        line-height: 1.35;
+      }
+      & .font-mono { font-size: .8rem; }
+    }
+    & .memory-main[aria-expanded] { padding-block: .38rem; }
+    & .memory-days { width: 100%; margin-top: .36rem; }
+    & .memory-row[data-memory=item] .memory-main { padding-block: .3rem; }
+    & .memory-copy {
+      padding: 0 0 0 1.42rem;
+      font-size: .92rem;
+      line-height: 1.48;
+      color: var(--room-ink);
+    }
+    & .memory-row[data-memory=daily] .memory-main {
+      font-size: .91rem;
+      line-height: 1.4;
+      padding-left: 1.42rem;
+      & .memory-date { padding: 0; }
+    }
+
+    /* Run controls take their own space, never a layer over the job name. */
+    & .ws-job {
+      padding: .5rem .36rem .65rem var(--ws-gutter);
+      & + .ws-job { margin-top: .18rem; }
+      &[data-enabled=false] .job-name { color: var(--quiet); font-weight: 500; }
+      &[data-state=error] .job-outcome { color: var(--color-destructive); }
+      &[data-state=live] .job-name { color: var(--ice); }
+    }
+    & .job-head {
+      gap: .6rem;
+      padding: 0;
+      & .pane { width: .38rem; height: 1rem; border-radius: .18rem; }
+      & .shell-chip {
+        min-height: var(--ws-step);
+        min-width: var(--ws-step);
+        padding: 0;
+        box-shadow: none;
+        background: none;
+        font-weight: 500;
+      }
+      & .shell-chip[data-active=false] { color: var(--quiet); }
+    }
+    & .job-name {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      font: 610 .98rem/1.3 var(--font-sans);
+      min-height: var(--ws-step);
+      padding-block: .28rem;
+    }
+    & .job-shortcuts { position: static; opacity: 1; pointer-events: auto; padding: 0; background: none; }
+    & .job-info {
+      padding: 0 calc(var(--ws-gutter) - .36rem) 0 .98rem;
+      line-height: 1.5;
+      font-size: var(--ws-secondary);
+      & > div { flex-wrap: wrap; gap: .16rem .52rem; }
+      & .truncate { white-space: normal; }
+      & > :first-child { color: var(--room-ink); }
+      & .font-mono { font-size: .8rem; }
+      & [aria-live]:not(:empty) { padding-top: .35rem; }
+    }
+    & .job-prefix { display: none; }
+    & .job-outcome { display: inline; font-family: var(--font-sans); font-size: var(--ws-secondary); }
+    & .job-history {
+      margin: .65rem .58rem 0 .98rem;
+      padding: .14rem 0 0 .78rem;
+      border-left: 1px solid var(--hairline);
+      font-size: var(--ws-secondary);
+      line-height: 1.48;
+      & .job-run { padding-bottom: .42rem; }
+      & .job-run > :first-child { min-height: 1.9rem; }
+      & .job-run > :not(:first-child) { padding-left: 0; }
+    }
+
+    /* Three lanes, not a miniature copy of the full board. */
+    & .quick-total { font-size: var(--ws-secondary); color: var(--room-ink); }
+    & .quick-section { padding-block: .42rem; }
+    & .quick-heading, & .quick-task { padding-inline: var(--ws-gutter); }
+    & .quick-heading {
+      gap: .58rem;
+      min-height: 1.95rem;
+      & > :first-child { flex: none; font: 610 .98rem/1.3 var(--font-sans); letter-spacing: -.012em; }
+      & .font-mono { font-size: .83rem; }
+    }
+    & [data-lane=in-progress] .quick-heading .font-mono { color: var(--ice); }
+    & [data-lane=review] .quick-heading .font-mono { color: var(--heat); }
+    & .quick-task {
+      min-height: var(--ws-step);
+      border-radius: 0;
+      gap: .62rem;
+      line-height: 1.4;
+      padding-block: .38rem;
+      & .pane { width: .34rem; height: .86rem; border-radius: 2px; }
+    }
+    & .quick-subject { font-size: .94rem; color: var(--room-ink); }
+    & .quick-owner { font-weight: 510; font-size: .86rem; max-width: 30%; }
+
+    /* Keep the reader and editor on the same measure. */
+    & .ws-reader, & .nerve-window textarea {
+      padding: .85rem var(--ws-gutter);
+      font: 400 .89rem/1.63 var(--font-mono);
+      color: var(--room-ink);
+      tab-size: 2;
+      overflow-wrap: anywhere;
+    }
+    & .ws-reader { min-height: 100%; }
+    & .ws-scroll:has(.nerve-window-frame) { scrollbar-gutter: auto; }
+    & .nerve-window-frame .ws-toolbar { min-height: var(--ws-head); }
+    & .nerve-window-frame .ws-toolbar .panel-label { font-size: .95rem; }
+    & .ws-heading { font-weight: 625; color: var(--color-foreground); }
+    & .nerve-window { border-radius: 0; padding: 0; background: #171514; box-shadow: none; }
+    & .nerve-window-frame:focus-within .nerve-window {
+      background: #1b1714;
+      box-shadow: inset 0 1px #ffa96c55;
+    }
+    & .ws-editor-bar {
+      padding: .45rem .55rem .45rem var(--ws-gutter);
+      flex: none;
+      flex-wrap: wrap;
+      gap: .36rem;
+      background: #141312;
+      border-color: var(--hairline);
+      & > span { font-size: .85rem; max-width: 100%; }
+      &[data-dirty=true] > span { color: var(--heat); }
+      & > div { margin-left: auto; gap: .5rem; }
+      & button { min-height: var(--ws-step); font-size: .88rem; padding-inline: .65rem; }
+      & button:last-child:enabled { background: var(--copper); color: var(--color-primary-foreground); }
+    }
+    & .skill-count { padding-inline: var(--ws-gutter); border: 0; min-height: 2.1rem; }
+    & .ws-skill { padding: .5rem var(--ws-gutter); }
+    & .skill-title {
+      padding: 0;
+      min-height: 1.6rem;
+      & > :first-child { white-space: normal; font-size: .95rem; font-weight: 590; }
+      & > :nth-child(2) { max-width: 42%; overflow-wrap: anywhere; }
+      & :is(a,button) { width: var(--ws-step); height: var(--ws-step); }
+    }
+    & .skill-body { padding: .15rem 0 0; font-size: .9rem; line-height: 1.47; }
+    & :is(.ws-tabs [role=tab],.ws-toolbar button,.job-head button,.memory-row button:not(.memory-main)):enabled:hover {
+      color: var(--color-foreground);
+      background-color: var(--color-raised);
+    }
+  }
+
+  /* InlineSelect mounts this listbox outside the workspace. */
+  & .ws-file-menu {
+    padding: .3rem;
+    border-radius: .7rem;
+    background-color: #1d1b1a;
+    & [role=option] { font-size: .9rem; min-height: var(--control); border-radius: .42rem; }
+    & [aria-selected=true] { color: var(--heat); }
+  }
+}
+
+@container workspace (max-width: 26rem) {
+  html[data-world="obsidian"] .workspace-pane {
+    & .job-shortcuts button:last-child { display: none; }
+    & .ws-toolbar .job-summary + button { min-width: var(--ws-step); }
+    & .quick-breakdown { display: none; }
+    & .quick-count { display: inline; }
+    & .job-summary:has(.text-destructive) .truncate { display: none; }
+    & .memory-row[data-memory=daily] .memory-main {
+      display: grid;
+      padding-block: .38rem;
+      gap: .12rem;
+      grid-template-columns: minmax(0,1fr);
+      & .memory-date { order: 1; }
+    }
+    & .ws-editor-bar { padding-inline: .65rem; }
+    & .ws-editor-bar button { padding-inline: .52rem; }
+  }
+}
+@container workspace (max-width: 21.5rem) {
+  html[data-world="obsidian"] .workspace-pane {
+    & .ws-tabs [role=tab] { font-size: .89rem; }
+    & .ws-editor-bar button :is(.lucide-x, .lucide-save) { display: none; }
+    & .ws-editor-bar button { min-width: 3.6rem; }
+  }
+}
+@container workspace (max-width: 18.5rem) {
+  html[data-world="obsidian"] .workspace-pane {
+    & .ws-editor-bar > span { flex-basis: 100%; }
+    & .ws-editor-bar > div { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  }
+}
+@container workspace (max-width: 17.5rem) {
+  html[data-world="obsidian"] .workspace-pane {
+    & [role=tabpanel], & .ws-tabs { --ws-gutter: .65rem; }
+    & .ws-tabs [role=tab] { font-size: .84rem; padding-inline: .17rem; }
+    & .memory-main, & .memory-days { font-size: .9rem; gap: .32rem; }
+    & .memory-copy { padding-left: .3rem; -webkit-line-clamp: 3; }
+    & .memory-row { gap: .12rem; }
+    & .memory-row[data-memory=daily] .memory-main { padding-left: .3rem; }
+    & .job-shortcuts { display: none; }
+    & .job-info > div { gap: .15rem .42rem; }
+    & .job-summary { flex-wrap: wrap; }
+    & .ws-toolbar .job-summary + button span { display: none; }
+    & .quick-heading { font-size: .92rem; }
+    & .quick-task { gap: .45rem; }
+    & .quick-owner { max-width: 25%; }
+  }
+}
+@container workspace (max-width: 15rem) {
+  html[data-world="obsidian"] .workspace-pane .ws-tab-count[data-wide=true] {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+@container workspace (max-width: 13.75rem) {
+  html[data-world="obsidian"] .workspace-pane .ws-tabs > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (pointer: coarse), (max-width: 900px) {
+  html[data-world="obsidian"] {
+    & .workspace-pane {
+      --ws-step: max(44px, 2.75rem);
+      & :is(button, a) { min-height: 44px; min-width: 44px; }
+      & .nerve-window textarea { font-size: max(16px,.9rem); }
+      & .ws-tabs [role=tab], & .memory-row button:not(.memory-main) { min-width: 44px; min-height: 44px; }
+      & .ws-toolbar .shell-icon-button { min-width: 44px; }
+      & .job-shortcuts { display: none; }
+    }
+    & .ws-file-menu [role=option] { min-height: 44px; }
+  }
+}

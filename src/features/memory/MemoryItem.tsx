@@ -78,8 +78,19 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
       setActionsOpen(false);
     };
 
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      setActionsOpen(false);
+      actionsRef.current?.querySelector('button')?.focus();
+    };
+    actionsRef.current?.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
+    document.addEventListener('keydown', handleEscape, true);
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    return () => {
+      document.removeEventListener('keydown', handleEscape, true);
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
   }, [compact, actionsOpen]);
 
   const handleKebabToggle = useCallback((e: React.MouseEvent) => {
@@ -106,53 +117,53 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
         ? 'opacity-70'
         : '';
 
+  const Trigger = isClickable ? 'button' : 'span';
   const ghostAction = `grid ${compact ? 'size-[44px]' : 'size-6'} shrink-0 place-items-center rounded-[3px] text-muted-foreground transition-colors duration-[120ms] hover:bg-raised`;
 
   return (
     <div
-      className={`group relative flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1.5 text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised ${
+      className={`memory-row group relative flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1.5 text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised ${
         isClickable && !memory.pending && !memory.deleting ? 'cursor-pointer' : ''
       } ${stateClasses}`}
-      onClick={handleClick}
-      role={isClickable ? 'button' : undefined}
-      tabIndex={isClickable ? 0 : undefined}
-      aria-expanded={memory.type === 'section' ? isExpanded : undefined}
-      onKeyDown={isClickable ? (e) => {
-        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
-        e.preventDefault();
-        handleClick();
-      } : undefined}
+      data-memory={memory.type}
     >
-      {memory.type === 'section' ? (
-        <>
-          <ChevronRight
-            size={14}
-            aria-hidden="true"
-            className={`shrink-0 text-muted-foreground ${isExpanded ? 'rotate-90' : ''}`}
-          />
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-            {memory.text}
-          </span>
-          {typeof itemCount === 'number' && itemCount > 0 && (
-            <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground tabular">
-              {itemCount}
+      <Trigger
+        type={isClickable ? 'button' : undefined}
+        onClick={isClickable ? handleClick : undefined}
+        aria-expanded={memory.type === 'section' ? isExpanded : undefined}
+        className="memory-main flex min-w-0 flex-1 items-center gap-2 text-left"
+      >
+        {memory.type === 'section' ? (
+          <>
+            <ChevronRight
+              size={14}
+              aria-hidden="true"
+              className={`shrink-0 text-muted-foreground ${isExpanded ? 'rotate-90' : ''}`}
+            />
+            <span title={memory.text} className="ws-clamp min-w-0 flex-1 truncate font-medium text-foreground">
+              {memory.text}
             </span>
-          )}
-        </>
-      ) : memory.type === 'daily' ? (
-        <>
-          {/* A dated note: the date is a column, the title reads in foreground */}
-          <span className="shrink-0 pl-[22px] font-mono text-[0.8rem] text-muted-foreground tabular">{memory.date}</span>
-          <span className="min-w-0 flex-1 truncate text-foreground">
+            {typeof itemCount === 'number' && itemCount > 0 && (
+              <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground tabular">
+                {itemCount}
+              </span>
+            )}
+          </>
+        ) : memory.type === 'daily' ? (
+          <>
+            {/* A dated note: the date is a column, the title reads in foreground */}
+            <span className="memory-date shrink-0 pl-[22px] font-mono text-[0.8rem] text-muted-foreground tabular">{memory.date}</span>
+            <span title={memory.text} className="ws-clamp min-w-0 flex-1 truncate text-foreground">
+              {memory.text}
+            </span>
+          </>
+        ) : (
+          /* The item is the content: it reads in foreground and wraps to two lines before clipping */
+          <span title={memory.text} className="memory-copy line-clamp-2 min-w-0 flex-1 py-1 pl-[22px] leading-5 text-foreground">
             {memory.text}
           </span>
-        </>
-      ) : (
-        /* The item is the content: it reads in foreground and wraps to two lines before clipping */
-        <span className="line-clamp-2 min-w-0 flex-1 py-1 pl-[22px] leading-5 text-foreground">
-          {memory.text}
-        </span>
-      )}
+        )}
+      </Trigger>
 
       {/* Status indicators for optimistic updates */}
       {memory.pending && (
@@ -180,7 +191,7 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
             </button>
 
             {actionsOpen && (
-              <div className="absolute right-0 top-full z-20 mt-1 flex items-center gap-0.5 rounded-[3px] border border-border bg-popover p-0.5 nerve-menu-shadow">
+              <div className="ws-popover absolute right-0 top-full z-20 mt-1 flex items-center gap-0.5 rounded-[3px] border border-border bg-popover p-0.5 nerve-menu-shadow">
                 {isEditable && (
                   <button
                     onClick={handleEditFromMenu}
@@ -233,6 +244,7 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
 /** Single memory entry row with expand, edit, and delete controls. */
 export const MemoryItem = memo(MemoryItemInner, (prev, next) =>
   prev.memory.text === next.memory.text &&
+  prev.memory.date === next.memory.date &&
   prev.memory.type === next.memory.type &&
   prev.memory.pending === next.memory.pending &&
   prev.memory.failed === next.memory.failed &&

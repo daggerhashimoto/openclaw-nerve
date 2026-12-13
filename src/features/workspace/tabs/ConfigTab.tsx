@@ -4,15 +4,14 @@
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { RefreshCw, Pencil, Save, X, CheckCircle, AlertCircle } from 'lucide-react';
+import { RefreshCw, Pencil, CheckCircle, AlertCircle } from 'lucide-react';
 import { InlineSelect } from '@/components/ui/InlineSelect';
-import { Button } from '@/components/ui/button';
+import { WorkspaceEditorBar } from '@/features/workspace/WorkspaceEditorBar';
 import { useWorkspaceFile } from '../hooks/useWorkspaceFile';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { forgetGatewayRouteAnswer, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 import { createChatPathLinksTemplate, type ChatPathLinksSeedContext } from '@/features/chat/chatPathLinks';
-import { Pane } from '@/components/ui/Pane';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
 import type { InlineSelectOption } from '@/components/ui/InlineSelect';
 import { clearPersistedDraft, readPersistedDraft, writePersistedDraft } from '../persistedDrafts';
@@ -76,7 +75,7 @@ interface ConfigTabProps {
   onViewChange?: (value: string) => void;
 }
 
-/** Workspace tab displaying an editable agent config file (YAML/TOML). */
+/** Workspace tab displaying an editable agent config file. */
 export function ConfigTab({
   agentId,
   fileChanges = NO_FILE_CHANGES,
@@ -259,7 +258,7 @@ export function ConfigTab({
 
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="flex shrink-0 items-center gap-1 border-b border-border py-1 pl-2 pr-1">
+      <div className="ws-toolbar flex shrink-0 items-center gap-1 border-b border-border py-1 pl-2 pr-1">
         <div className="min-w-0 flex-1">
           <InlineSelect
             inline
@@ -320,19 +319,19 @@ export function ConfigTab({
       )}
 
       {error && (
-        <div className="border-b border-border bg-destructive/10 px-3 py-2 text-[0.8rem] text-destructive">
+        <div role="alert" className="border-b border-border bg-destructive/10 px-3 py-2 text-[0.8rem] text-destructive">
           {error}
           {readFailed && <button className="ml-2 underline" disabled={isLoading} onClick={refreshFile}>Retry</button>}
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="ws-scroll flex-1 overflow-y-auto">
         {isLoading && !editing && !exists && !error && !unavailable && (
           <LoadingStatus label={`Loading ${selectedLabel}`} />
         )}
         {unavailable && <GatewayUnavailable what="workspace files" />}
         {missing && !isLoading && !error && !writeAbsent && !editing && (
-          <div className="px-3 py-4 text-center text-[0.8rem] text-muted-foreground">
+          <div className="ws-empty px-3 py-4 text-center text-[0.8rem] text-muted-foreground">
             <p>File does not exist yet</p>
             <button
               onClick={handleCreate}
@@ -344,8 +343,11 @@ export function ConfigTab({
         )}
 
         {exists && !editing && content !== null && (
-          <pre className="px-3 py-2 text-[0.867rem] text-foreground whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono leading-relaxed">
-            {content}
+          <pre tabIndex={0} aria-label={selectedLabel} className="ws-reader px-3 py-2 text-[0.867rem] text-foreground whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono leading-relaxed">
+            {/* Keep copy/paste byte-for-byte plain text, including the Markdown markers. */}
+            {selectedLabel.endsWith('.md') ? content.split(/^(#{1,6}[ \t]+.*)$/gm).map((part, index) =>
+              index % 2 ? <span className="ws-heading" key={index}>{part}</span> : part
+            ) : content}
           </pre>
         )}
 
@@ -365,32 +367,13 @@ export function ConfigTab({
                 aria-label={`Edit ${selectedLabel}`}
               />
             </div>
-            <div className="flex min-h-[var(--row-unit)] shrink-0 items-center justify-between gap-2 border-t border-border py-1 pl-3 pr-1.5">
-              <span className="flex min-w-0 items-center gap-2 text-[0.8rem] text-muted-foreground">
-                <Pane state="off" size="sm" className="nerve-window-pane" />
-                <span className="truncate">{dirty ? 'Unsaved changes' : `Editing ${selectedLabel}`}</span>
-              </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  onClick={handleCancel}
-                  variant="outline"
-                  size="sm"
-                  title="Esc"
-                  className="text-[0.8rem] sm:h-6 sm:px-2"
-                >
-                  <X size={14} /> Cancel
-                </Button>
-                <Button
-                  onClick={handleSave}
-                  disabled={isLoading || writeAbsent}
-                  size="sm"
-                  title="Ctrl+S"
-                  className="text-[0.8rem] sm:h-6 sm:px-2"
-                >
-                  <Save size={14} /> Save
-                </Button>
-              </div>
-            </div>
+            <WorkspaceEditorBar
+              dirty={dirty}
+              label={selectedLabel}
+              saveDisabled={isLoading || writeAbsent}
+              onCancel={handleCancel}
+              onSave={handleSave}
+            />
           </div>
         )}
       </div>

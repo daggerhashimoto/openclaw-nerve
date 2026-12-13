@@ -28,6 +28,24 @@ describe('MemoryList', () => {
     vi.restoreAllMocks();
   });
 
+  it('separates the disclosure from its actions and returns focus when the menu closes', async () => {
+    const user = userEvent.setup();
+    render(<MemoryList compact agentId="alpha" memories={[
+      { type: 'section', text: 'Planning' }, { type: 'item', text: 'Review on Friday' },
+    ]} onRefresh={vi.fn()} />);
+    const toggle = screen.getByRole('button', { name: /Planning/ });
+    const actions = screen.getByRole('button', { name: 'Memory actions' });
+    expect(toggle.contains(actions)).toBe(false);
+    await user.click(actions);
+    await user.tab();
+    await user.keyboard('{Escape}');
+    expect(actions).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Review on Friday')).toBeVisible();
+  });
+
   it('distinguishes a pending read from failure, an empty list and a refresh', async () => {
     const user = userEvent.setup();
     const props = { agentId: 'alpha', onRefresh: vi.fn(), memories: [] };

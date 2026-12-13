@@ -45,6 +45,7 @@ export interface CronJob {
   // Delivery
   delivery?: CronDelivery;
   // State
+  running?: boolean;
   nextRun?: string;
   lastRun?: string;
   lastStatus?: string;
@@ -99,6 +100,7 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     // Delivery
     delivery: delivery?.mode ? delivery : undefined,
     // State
+    running: typeof state.runningAtMs === 'number' && state.runningAtMs > 0,
     nextRun: state.nextRunAtMs
       ? new Date(state.nextRunAtMs as number).toISOString()
       : undefined,

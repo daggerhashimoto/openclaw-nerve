@@ -1,6 +1,6 @@
 /**
  * WorkspaceTabs: one row-unit strip of sentence-case text tabs.
- * The active tab is neutral: foreground text over a 2px foreground rule.
+ * Roving focus follows selection. Layout responds to the column, not the window.
  */
 
 import { useCallback } from 'react';
@@ -27,26 +27,29 @@ interface WorkspaceTabsProps {
   showKanban?: boolean;
 }
 
-/** Horizontal tab bar for workspace sections (Memory, Crons, Skills, Config). */
+/** Horizontal tab bar for workspace sections (Memory, Crons, Tasks, Config). */
 export function WorkspaceTabs({ activeTab, onTabChange, cronCount, kanbanCount, showKanban = true }: WorkspaceTabsProps) {
   const tabs = showKanban ? TABS : TABS.filter(tab => tab.id !== 'kanban');
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    const currentIndex = tabs.findIndex(t => t.id === activeTab);
-    const resolvedIndex = currentIndex === -1 ? 0 : currentIndex;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      const next = (resolvedIndex + 1) % tabs.length;
-      onTabChange(tabs[next].id);
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const prev = (resolvedIndex - 1 + tabs.length) % tabs.length;
-      onTabChange(tabs[prev].id);
+    const current = Math.max(0, tabs.findIndex(t => t.id === activeTab));
+    let index: number;
+    switch (e.key) {
+      case 'ArrowRight':
+      case 'ArrowDown': index = (current + 1) % tabs.length; break;
+      case 'ArrowLeft':
+      case 'ArrowUp': index = (current + tabs.length - 1) % tabs.length; break;
+      case 'Home': index = 0; break;
+      case 'End': index = tabs.length - 1; break;
+      default: return;
     }
+    e.preventDefault();
+    onTabChange(tabs[index].id);
+    e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index]?.focus();
   }, [activeTab, onTabChange, tabs]);
 
   return (
     <div
-      className="@container flex shrink-0 items-stretch border-b border-border bg-card"
+      className="ws-tabs @container flex shrink-0 items-stretch border-b border-border bg-card"
       role="tablist"
       aria-label="Workspace tabs"
       onKeyDown={handleKeyDown}
@@ -76,7 +79,7 @@ export function WorkspaceTabs({ activeTab, onTabChange, cronCount, kanbanCount, 
           >
             <span>{tab.label}</span>
             {badge !== undefined && (
-              <span className="rounded-sm bg-raised px-1 font-mono text-[0.733rem] leading-4 text-muted-foreground tabular">{badge}</span>
+              <span data-wide={badge >= 100} className="ws-tab-count rounded-sm bg-raised px-1 font-mono text-[0.733rem] leading-4 text-muted-foreground tabular">{badge}</span>
             )}
           </button>
         );

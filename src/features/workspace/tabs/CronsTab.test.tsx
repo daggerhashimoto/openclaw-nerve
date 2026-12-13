@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CronsTab } from './CronsTab';
-import type { CronJob } from '../hooks/useCrons';
+import { normalizeCronJob, type CronJob } from '../hooks/useCrons';
 
 const mockUseCrons = vi.fn(() => ({
   jobs: [] as CronJob[],
@@ -39,6 +39,21 @@ describe('CronsTab', () => {
 
   afterEach(() => {
     delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it('reflects an externally started run, then releases Run when polling sees it finish', () => {
+    const job = { id: 'brief', name: 'Daily brief', schedule: { everyMs: 86400000 } };
+    const crons = mockUseCrons();
+    const { rerender } = render(<CronsTab crons={{ ...crons, jobs: [
+      normalizeCronJob({ ...job, state: { runningAtMs: 100, lastStatus: 'error' } }),
+    ] }} />);
+    expect(screen.getByText('Running now.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Run Daily brief' })).toBeDisabled();
+    rerender(<CronsTab crons={{ ...crons, jobs: [
+      normalizeCronJob({ ...job, state: { lastStatus: 'ok', lastRunAtMs: 200 } }),
+    ] }} />);
+    expect(screen.queryByText('Running now.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run Daily brief' })).toBeEnabled();
   });
 
   it('shows the error banner and hides the empty state when fetching crons fails', () => {

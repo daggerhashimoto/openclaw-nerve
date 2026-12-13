@@ -148,7 +148,7 @@ export const KanbanHeader = memo(function KanbanHeader({
 
         <div className="flex-1" />
 
-        <div className="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto sm:flex-nowrap">
+        <div className="board-actions flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto sm:flex-nowrap">
           {/* Search */}
           <div className="relative min-w-0 flex-1 sm:flex-none">
             <input

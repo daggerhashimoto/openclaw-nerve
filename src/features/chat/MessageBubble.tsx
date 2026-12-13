@@ -368,7 +368,7 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
         {!msg.streaming && !isCollapsed && (
           <button
             type="button"
-            className="hidden h-6 shrink-0 items-center gap-1 rounded-[3px] px-1.5 text-[0.8rem] text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-[120ms] hover:bg-raised hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 sm:inline-flex"
+            className="copy-turn hidden h-6 shrink-0 items-center gap-1 rounded-[3px] px-1.5 text-[0.8rem] text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-[120ms] hover:bg-raised hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 sm:inline-flex"
             aria-label="Copy message to clipboard"
             onClick={handleCopy}
           >

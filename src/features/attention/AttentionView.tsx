@@ -2423,15 +2423,15 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     />
   );
 
-  const headlineEl = (
+  const headlineEl = (today: TodayParts) => (
     <h1
       id="attention-headline"
       data-testid="attention-headline"
       tabIndex={-1}
-      aria-label={headlineText}
+      aria-label={showSignal && today.doneCount ? `${headlineText} · ${today.doneCount} done` : headlineText}
       className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground outline-none"
     >
-      {showSignal ? null : parts.length > 0 ? (
+      {showSignal ? signal(today) : parts.length > 0 ? (
         <DotRow
           items={[
             ...(headlineLead ? [{ key: 'lead', node: headlineLead }] : []),
@@ -2641,22 +2641,23 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     return (
       <>
         <header className="desk-masthead flex flex-col gap-2 border-b border-border/70 pb-3.5 pt-4">
-          {signal(today)}
           <div className="desk-controls flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-            {headlineEl}
-            {hasBriefSlot && (
-              <button
-                type="button"
-                data-testid="attention-brief-toggle"
-                aria-expanded={!briefHidden}
-                onClick={toggleBriefHidden}
-                className="shell-chip shrink-0 text-[0.8rem]"
-              >
-                {briefHidden ? 'Show day brief' : 'Hide day brief'}
-              </button>
-            )}
-            {refreshButton}
-            {helpButton}
+            {headlineEl(today)}
+            <div className="desk-tools contents">
+              {hasBriefSlot && (
+                <button
+                  type="button"
+                  data-testid="attention-brief-toggle"
+                  aria-expanded={!briefHidden}
+                  onClick={toggleBriefHidden}
+                  className="shell-chip shrink-0 text-[0.8rem]"
+                >
+                  {briefHidden ? 'Show day brief' : 'Hide day brief'}
+                </button>
+              )}
+              {refreshButton}
+              {helpButton}
+            </div>
           </div>
 
           {agentNotice}
@@ -2689,7 +2690,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         </header>
 
         <div data-testid="attention-desk" className="flex flex-1 flex-col pt-5">
-          <div className="attention-grid flex-1 items-start pb-6">
+          <div className="switchboard attention-grid flex-1 items-start pb-6">
             <div className="flex min-w-0 flex-col gap-7">
               {needsYouSection}
               {renderCompletedTrail(today)}
@@ -2811,7 +2812,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {pill}
             {refreshButton}
           </div>
-          {signal(today)}
           <h1
             id="attention-headline"
             data-testid="attention-headline"
@@ -2819,7 +2819,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             aria-label={phoneText}
             className="m-0 min-w-0 text-[1.2rem] font-semibold leading-tight text-foreground outline-none"
           >
-            {showSignal ? null : phoneParts.length > 0 ? (
+            {showSignal ? signal(today) : phoneParts.length > 0 ? (
               <DotRow
                 items={[
                   ...(phoneLead ? [{ key: 'lead', node: phoneLead }] : []),
@@ -2952,7 +2952,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         }}
       >
         <TriageProvider value={triage}>
-          <div className={cn('mx-auto flex min-h-full w-full max-w-[1360px] flex-col', !compact && 'px-7')}>
+          <div className={cn('desk-sheet mx-auto flex min-h-full w-full max-w-[1360px] flex-col', !compact && 'px-7')}>
             {desk ? (
               <TodayView {...todayProps} active={active} render={renderDeskSwitchboard} />
             ) : (

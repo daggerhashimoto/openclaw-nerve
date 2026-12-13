@@ -227,11 +227,11 @@ function SlotCell({
       data-nav-key={slot.open || slot.stopItem ? navKey : undefined}
       data-nav-current={hints || undefined}
       className={cn(
-        'group/slot flex min-w-0 flex-col justify-between gap-1 bg-plate px-3 py-2 transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:bg-raised',
+        'slot-entry group/slot flex min-w-0 flex-col justify-between gap-1 bg-plate px-3 py-2 transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:bg-raised',
         hints && 'bg-raised outline-1 -outline-offset-1 outline-border',
       )}
     >
-      <div className="flex min-w-0 items-center justify-between gap-2">
+      <div className="slot-line flex min-w-0 items-center justify-between gap-2">
         <button
           type="button"
           data-nav-head=""
@@ -245,13 +245,14 @@ function SlotCell({
           )}
         >
           <SlotMark slot={slot} live={live} hue={hue} />
-          <span className="truncate text-[0.867rem] font-medium text-foreground" title={slot.title}>
+          <span className="slot-title truncate text-[0.867rem] font-medium text-foreground" title={slot.title}>
             {slot.title}
           </span>
           <KeyHint show={hints && Boolean(slot.open)} k="o" />
         </button>
 
-        <span className="flex shrink-0 items-center gap-2">
+        <span className="slot-measures flex shrink-0 items-center gap-2">
+          <span className="slot-kind hidden">{SLOT_KIND_WORD[slot.kind]}</span>
           {slot.state === 'quiet' && quietFor ? (
             <span className="font-mono text-[0.8rem] tabular text-operator-text">
               {`quiet ${quietFor}`}
@@ -274,7 +275,10 @@ function SlotCell({
         </span>
       </div>
 
-      <div className="flex min-w-0 items-baseline justify-between gap-2 pl-[1.45rem] text-[0.8rem] text-muted-foreground">
+      <div
+        data-redundant={(!tool && !sublineText && slot.state !== 'quiet') || undefined}
+        className="slot-detail flex min-w-0 items-baseline justify-between gap-2 pl-[1.45rem] text-[0.8rem] text-muted-foreground"
+      >
         {tool ? (
           <MetaSwap
             name={tool.name}
@@ -320,11 +324,13 @@ function AgentGroupCard({
 
   return (
     <div
+      data-single={group.slots.length === 1 || undefined}
+      data-layout={useGrid ? 'grid' : 'list'}
       data-testid="slot-agent-group"
       data-agent={group.agentId}
       className="slot-group plate @container flex flex-col overflow-hidden"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-raised/35 px-3 py-1.5">
+      <div className="slot-heading flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-raised/35 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={cn(
@@ -816,7 +822,7 @@ export const PhoneMotion = memo(function PhoneMotion({
         id="attention-slots"
         aria-labelledby="attention-slots-title"
         data-testid="attention-slots"
-        className="flex min-w-0 scroll-mt-4 flex-col gap-2"
+        className="phone-work flex min-w-0 scroll-mt-4 flex-col gap-2"
       >
         {groups.length > 0 ? (
           <PhoneHead

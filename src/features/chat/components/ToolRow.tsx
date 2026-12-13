@@ -8,7 +8,7 @@ import { splitToolDescription } from '../utils';
 
 /** Shared geometry for one tool row: a 28px line of mono text. */
 export const toolRowClass =
-  'flex min-h-[var(--row-unit)] w-full min-w-0 items-center gap-2 px-2.5 text-left font-mono text-[0.8rem] leading-none';
+  'tool-line flex min-h-[var(--row-unit)] w-full min-w-0 items-center gap-2 px-2.5 text-left font-mono text-[0.8rem] leading-none';
 
 /** Hover and focus treatment for tool rows that expand. */
 export const toolRowButtonClass =

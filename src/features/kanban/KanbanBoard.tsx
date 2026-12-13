@@ -184,7 +184,7 @@ export const KanbanBoard = memo(function KanbanBoard({
   /* Error state */
   if (error) {
     return (
-      <div className="flex flex-1 items-center justify-center px-4">
+      <div className="board-state flex flex-1 items-center justify-center px-4">
         <div className="max-w-[420px] text-center">
           <p className="mb-1 text-[0.933rem] font-semibold text-foreground">Couldn't load tasks</p>
           <p className="mb-4 text-[0.8rem] text-muted-foreground">{error}</p>
@@ -211,7 +211,7 @@ export const KanbanBoard = memo(function KanbanBoard({
   /* Nothing matches the search or filter: say so, with the way back */
   if (!hasAnyTasks && filtersActive) {
     return (
-      <div className="flex flex-1 items-center justify-center px-4">
+      <div className="board-state flex flex-1 items-center justify-center px-4">
         <div className="max-w-[420px] select-none text-center">
           <h3 className="mb-1 text-[1.067rem] font-semibold text-foreground">No tasks match</h3>
           <p className="mb-4 text-[0.867rem] text-muted-foreground">
@@ -228,7 +228,7 @@ export const KanbanBoard = memo(function KanbanBoard({
   /* Empty board */
   if (!hasAnyTasks) {
     return (
-      <div className="flex flex-1 items-center justify-center px-4">
+      <div className="board-state flex flex-1 items-center justify-center px-4">
         <div className="max-w-[420px] select-none text-center">
           <h3 className="mb-1 text-[1.067rem] font-semibold text-foreground">No tasks yet</h3>
           <p className="mb-4 text-[0.867rem] text-muted-foreground">

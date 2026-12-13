@@ -153,7 +153,7 @@ export function Evidence({
   const changes = detail.changes ?? [];
   if (!text && changes.length === 0 && links.length === 0 && !run && !sessionKey) return null;
   return (
-    <div data-testid="attention-evidence" className={cn('flex min-w-0 flex-col gap-1.5', WRAP)}>
+    <div data-testid="attention-evidence" className={cn('decision-evidence flex min-w-0 flex-col gap-1.5', WRAP)}>
       {changes.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-[0.867rem] text-foreground">
           {changes.map((change) => <li key={change}>{change}</li>)}
@@ -163,7 +163,7 @@ export function Evidence({
         <ClampedText text={text} compact={compact} className="max-w-[72ch] text-[1rem] leading-relaxed text-foreground" />
       )}
       {(links.length > 0 || run || sessionKey) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="evidence-links flex flex-wrap items-center gap-x-4 gap-y-1">
           {run && <span className="font-mono text-[0.8rem] tabular text-muted-foreground"><Clocked text={run} /></span>}
           {links.map((link) => (
             <a key={link.href} href={link.href} target="_blank" rel="noopener noreferrer" className={linkClass}>
@@ -447,6 +447,31 @@ export const StartHerePlate = memo(function StartHerePlate({ obsidian, item, vie
     );
   }
 
+  const title = (
+    <h3 className={cn('m-0 min-w-0 flex-1 text-[1rem] font-semibold leading-snug text-foreground', item.kind === 'approval' && 'font-mono')}>
+      {/* An agent's question is the decision itself; its name is beside it. */}
+      {item.kind === 'ask' ? item.detail.ask : item.title}
+    </h3>
+  );
+  const meta = (
+    <p className="m-0 flex flex-wrap items-center gap-x-1.5 text-[0.8rem] text-muted-foreground">
+      {!reasonNamesKind(item) && (
+        <>
+          <span>{kindWord(item)}</span>
+          <span aria-hidden="true">·</span>
+        </>
+      )}
+      <Clocked text={view.reason} />
+      {item.detail.chatName && <span>· {item.detail.chatName}</span>}
+      {item.detail.measure && <span className="whitespace-nowrap font-mono tabular text-foreground">· {item.detail.measure}</span>}
+      {stale && <span className="text-foreground">· {stale}</span>}
+      {view.isNew && <NewTag />}
+    </p>
+  );
+  const story = <WhatHappened summary={summary} awaiting={summaryAwaited} />;
+  const showContext = obsidian && item.kind === 'review' && (item.detail.result || item.detail.evidence)
+    && (summary ? summary.text || summary.status === 'pending' : summaryAwaited);
+
   return (
     <section
       aria-label="Start here"
@@ -463,10 +488,7 @@ export const StartHerePlate = memo(function StartHerePlate({ obsidian, item, vie
     >
       <div className="decision-heading flex min-w-0 items-start gap-3">
         <Pane state={pane.state} label={pane.label} className="mt-[0.3rem] shrink-0" />
-        <h3 className={cn('m-0 min-w-0 flex-1 text-[1rem] font-semibold leading-snug text-foreground', item.kind === 'approval' && 'font-mono')}>
-          {/* An agent's question is the decision itself; its name is beside it. */}
-          {item.kind === 'ask' ? item.detail.ask : item.title}
-        </h3>
+        {!obsidian && title}
         {view.ownerName && (
           <span
             className={cn('shrink-0 font-display font-semibold', view.hue ? 'name-hued' : 'text-foreground')}
@@ -475,26 +497,20 @@ export const StartHerePlate = memo(function StartHerePlate({ obsidian, item, vie
             {view.ownerName}
           </span>
         )}
+        {obsidian && meta}
       </div>
-      <p className="m-0 flex flex-wrap items-center gap-x-1.5 text-[0.8rem] text-muted-foreground">
-        {!reasonNamesKind(item) && (
-          <>
-            <span>{kindWord(item)}</span>
-            <span aria-hidden="true">·</span>
-          </>
-        )}
-        <Clocked text={view.reason} />
-        {item.detail.chatName && <span>· {item.detail.chatName}</span>}
-        {item.detail.measure && <span className="whitespace-nowrap font-mono tabular text-foreground">· {item.detail.measure}</span>}
-        {stale && <span className="text-foreground">· {stale}</span>}
-        {view.isNew && <NewTag />}
-      </p>
+      {obsidian ? title : meta}
 
       {item.kind === 'approval' && <CommandBlock item={item} />}
       <ItemDetail item={item} full />
       {/* What the decision rests on comes first; the thread's story follows. */}
       <Evidence item={item} compact={compact} onOpen={onOpen} />
-      <WhatHappened summary={summary} awaiting={summaryAwaited} />
+      {showContext ? (
+        <details className="decision-context">
+          <summary>Thread summary</summary>
+          {story}
+        </details>
+      ) : story}
 
       <div className="mt-0.5 flex flex-col gap-2">
         {/* The decision stays in sight while a note or reply is written under it. */}

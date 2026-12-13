@@ -362,7 +362,7 @@ export const SessionNode = memo(function SessionNode({
     <>
     <div
       className={cn(
-        '@container group relative flex w-full items-center text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised',
+        'session-entry @container group relative flex w-full items-center text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised',
         compact ? 'min-h-8' : 'min-h-[var(--row-unit)]',
         isActive && 'bg-raised',
       )}

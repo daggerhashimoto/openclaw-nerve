@@ -261,30 +261,32 @@ export function TopBar({
   return (
     <div className="relative z-40 shrink-0">
       <header data-view={viewMode} className="nerve-topbar flex min-h-[2.933rem] flex-wrap items-center gap-x-1.5 border-b border-border bg-background pl-4 pr-2 max-[371px]:pl-3 max-[371px]:pr-1 sm:h-[2.933rem] sm:flex-nowrap">
-        <span className="nerve-wordmark mr-2 shrink-0">
-          {/* The mark fires while any agent works and rests otherwise */}
-          <NerveLogo size={24} static={activity !== "live"} />
-          <span>nerve</span>
-          {/* The fleet in one pane: blue while any agent works, cantaloupe when work waits on you */}
-          <Pane
-            state={activity}
-            className="nerve-brand-pane"
-            label={BRAND_PANE_LABEL[activity]}
-          />
-        </span>
-        {/* The fleet in words: red when a run stands failed, Cantaloupe when anything waits on you, the live
-            tone only when work runs and nothing waits, quiet when all is idle */}
-        {fleet && (fleet.total > 0 || fleet.failed > 0 || fleet.waiting > 0 || fleet.running > 0) && (
-          <span
-            className={`nerve-fleet-words mr-3 hidden md:inline-flex ${fleet.failed > 0 ? "text-destructive" : fleet.waiting > 0 ? "text-operator-text" : fleet.running > 0 ? "text-live-text" : ""}`}
-            data-testid="fleet-words"
-          >
-            {fleetWords(fleet)}
+        <div className="shell-identity contents">
+          <span className="nerve-wordmark mr-2 shrink-0">
+            {/* The mark fires while any agent works and rests otherwise */}
+            <NerveLogo size={24} static={activity !== "live"} />
+            <span>nerve</span>
+            {/* The fleet in one pane: blue while any agent works, cantaloupe when work waits on you */}
+            <Pane
+              state={activity}
+              className="nerve-brand-pane"
+              label={BRAND_PANE_LABEL[activity]}
+            />
           </span>
-        )}
+          {/* The fleet in words: red when a run stands failed, Cantaloupe when anything waits on you, the live
+              tone only when work runs and nothing waits, quiet when all is idle */}
+          {fleet && (fleet.total > 0 || fleet.failed > 0 || fleet.waiting > 0 || fleet.running > 0) && (
+            <span
+              className={`nerve-fleet-words mr-3 hidden md:inline-flex ${fleet.failed > 0 ? "text-destructive" : fleet.waiting > 0 ? "text-operator-text" : fleet.running > 0 ? "text-live-text" : ""}`}
+              data-testid="fleet-words"
+            >
+              {fleetWords(fleet)}
+            </span>
+          )}
+        </div>
         {/* View mode toggle */}
         {onViewModeChange && (
-          <div className="seg-track order-3 flex w-full shrink-0 items-center sm:order-none sm:w-auto">
+          <div className="view-switch seg-track order-3 flex w-full shrink-0 items-center sm:order-none sm:w-auto">
             <button
               onClick={() => onViewModeChange("attention")}
               title="Desk view"
@@ -322,7 +324,7 @@ export function TopBar({
             )}
           </div>
         )}
-        <div ref={buttonsRef} className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1 overflow-x-auto max-[371px]:gap-0.5 sm:max-w-none sm:overflow-visible">
+        <div ref={buttonsRef} className="shell-utilities ml-auto flex min-w-0 max-w-full items-center justify-end gap-1 overflow-x-auto max-[371px]:gap-0.5 sm:max-w-none sm:overflow-visible">
           {/* Compact layout launchers (chat-first mode) */}
           {mobilePanelButtonsVisible && sessionsPanel && (
             <button

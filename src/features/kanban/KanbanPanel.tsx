@@ -237,7 +237,7 @@ export function KanbanPanel({
   }, []);
 
   return (
-    <div className="nerve-room-plate flex-1 flex flex-col min-h-0 overflow-hidden">
+    <div className="task-room nerve-room-plate flex-1 flex flex-col min-h-0 overflow-hidden">
       {/* Header with search, filters, the board in words, and New task */}
       <KanbanHeader
         filters={filters}

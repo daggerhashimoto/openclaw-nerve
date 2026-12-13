@@ -1707,7 +1707,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               </div>
             )}
             {/* Toolbar: quiet tools on the left, hint and Send on the right */}
-            <div className="flex flex-wrap items-center gap-1 px-1 pb-1">
+            <div className="composer-tools flex flex-wrap items-center gap-1 px-1 pb-1">
               {showVoiceControls && (
                 <>
                   <button

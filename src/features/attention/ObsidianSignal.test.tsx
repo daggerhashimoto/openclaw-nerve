@@ -7,7 +7,7 @@ describe('Desk signal', () => {
     const { container, rerender } = render(<ObsidianSignal live failing={1} waiting={2} working={3} />);
     const signal = container.firstElementChild!;
     expect(signal.getAttribute('aria-hidden')).toBe('true');
-    expect(signal.querySelector('p')?.textContent).toBe('One failure needs attention.');
+    expect(signal.querySelector('.signal-title')?.textContent).toBe('One failure needs attention.');
     expect(signal.textContent).toContain('2 waiting on you');
     expect(signal.textContent).toContain('3 working');
     expect(signal.getAttribute('data-running')).toBe('true');
@@ -20,7 +20,7 @@ describe('Desk signal', () => {
 
   it('never reports stale activity or implies that an empty queue is complete', () => {
     const { container, rerender } = render(<ObsidianSignal live={false} failing={0} waiting={2} working={1} />);
-    expect(container.querySelector('p')).toBeNull();
+    expect(container.querySelector('.signal-title')).toBeNull();
     expect(container.querySelector('[data-running="true"]')).toBeNull();
     rerender(<ObsidianSignal live failing={0} waiting={0} working={0} date="Friday, 27 Nov" />);
     expect(container.textContent).toBe('Friday, 27 Nov');

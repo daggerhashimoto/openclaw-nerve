@@ -5,7 +5,8 @@ import { Pane } from '@/components/ui/Pane';
 import { paneStateLabel } from '@/lib/paneState';
 import { nameHueStyle } from '@/lib/agentColors';
 import type { KanbanTask } from './types';
-import { RUN_WORD, RUN_WORD_CLASS, assigneeAgentId, assigneeName, getTaskRunStatus, priorityWord, taskPaneState } from './tone';
+import { TaskRunLabel } from './components/TaskRunLabel';
+import { assigneeAgentId, assigneeName, getTaskRunStatus, priorityWord, taskPaneState } from './tone';
 
 interface KanbanCardProps {
   task: KanbanTask;
@@ -74,16 +75,23 @@ function CardContent({
   const agentId = assigneeAgentId(task.assignee);
   const priority = priorityWord(task.priority);
   const runStatus = task.run ? getTaskRunStatus(task.run.status) : null;
+  const finishedReview = task.status === 'review' && runStatus === 'done' && !task.run?.resultUnavailable;
   const extraLabels = task.labels.length - 3;
 
   return (
     <button
       type="button"
+      // The sortable wrapper owns keyboard dragging. Enter on the inner
+      // button must still reach native click; Space remains available to lift.
+      onKeyDown={event => {
+        if (event.key === 'Enter' && !isDragging) event.stopPropagation();
+      }}
       onClick={() => { if (!isDragging) onClick(task); }}
       className={`nerve-task-card group flex w-full cursor-pointer items-start gap-2 rounded-[4px] px-3 py-2.5 text-left transition-[background-color,box-shadow,opacity] duration-[120ms] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring ${
         isOverlay ? 'is-lifted' : isDragging ? 'opacity-30' : ''
       }`}
       data-state={paneState}
+      data-review-ready={finishedReview || undefined}
     >
       <Pane state={paneState} size="sm" hue={hue} label={paneStateLabel(paneState)} className="mt-[4px]" />
       <span className="min-w-0 flex-1">
@@ -117,7 +125,7 @@ function CardContent({
               </span>
             )}
             {priority && <span className={priority.className}>{priority.word}</span>}
-            {runStatus && <span className={RUN_WORD_CLASS[runStatus]}>{task.run?.resultUnavailable ? 'Result unavailable' : RUN_WORD[runStatus]}</span>}
+            {runStatus && <TaskRunLabel task={task} status={runStatus} />}
             {runStatus === 'running' && task.run?.startedAt && (
               <span className="font-mono text-live-text tabular">
                 <ElapsedTime since={task.run.startedAt} />

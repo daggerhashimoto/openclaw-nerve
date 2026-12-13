@@ -1844,18 +1844,30 @@ describe('SessionContext', () => {
       expect(screen.getByText('ready')).toBeInTheDocument();
     });
 
-    it.each(['settles', 'stalls'])('gives history its own bounded wait after a slow preview when history %s', async outcome => {
+    it.each(['settles', 'stalls'])('gives confirmed history up to a second after a slow preview when history %s', async outcome => {
       vi.useFakeTimers();
       const { answer, pending } = holdInitialLists(true);
       await act(() => vi.advanceTimersByTimeAsync(450));
       await answer(16, ['agent:main:main']);
-      await act(() => vi.advanceTimersByTimeAsync(499));
+      await act(() => vi.advanceTimersByTimeAsync(outcome === 'settles' ? 750 : 999));
       expect(pending.has(1000)).toBe(false);
       if (outcome === 'settles') await act(async () => screen.getByText('pending').click());
       else await act(() => vi.advanceTimersByTimeAsync(1));
       expect(pending.has(1000)).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(rpcMock.mock.calls.filter(([name, params]) => name === 'sessions.list' && params.limit === 1000)).toHaveLength(1);
       await answer(1000, ['agent:main:main']);
       expect(screen.getByText('ready')).toBeInTheDocument();
+    });
+
+    it('cancels the longer history wait when the gateway disconnects', async () => {
+      vi.useFakeTimers();
+      const { answer, pending, disconnect } = holdInitialLists(true);
+      await answer(16, ['agent:main:main']);
+      await act(() => vi.advanceTimersByTimeAsync(650));
+      disconnect();
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(pending.has(1000)).toBe(false);
     });
 
     it.each(['missing', 'failed'])('does not wait for history when the saved room is %s in the preview', async mode => {

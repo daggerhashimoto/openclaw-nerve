@@ -288,6 +288,12 @@ export function patchThinkingDuration(messages: ChatMsg[], durationMs: number): 
 
 // ─── Hook ───────────────────────────────────────────────────────────────────────
 
+interface OlderReadOptions {
+  retry?: boolean;
+  maxBytes?: number;
+  startup?: boolean;
+}
+
 interface UseChatMessagesDeps {
   rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
   currentSessionRef: React.RefObject<string>;
@@ -612,7 +618,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
           const budget = first.read.raw.length >= firstLimit ? FIRST_PAGE_MAX_BYTES * 2 : undefined;
           // On startup the short first read tells us little about how many
           // entries fit. Preload at most one more screen alongside discovery.
-          const older = fetchOlderRef.current(false, budget, startup ? DEFAULT_VISIBLE_COUNT : OLDER_PAGE_LIMIT);
+          const older = fetchOlderRef.current({ maxBytes: budget, startup });
           if (!hasRows) await older;
           return;
         }
@@ -634,14 +640,15 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   }, [applyMessageWindow, currentSessionRef, heldFor, onLatestHeartbeat, onRunReport, readHistory, stageRead, syncOlder]);
 
   // The page read goes through a ref: loadHistory is defined first and reads ahead after its own read
-  const fetchOlderRef = useRef<(retry?: boolean, maxBytes?: number, limit?: number) => Promise<void>>(async () => {});
+  const fetchOlderRef = useRef<(options?: OlderReadOptions) => Promise<void>>(async () => {});
 
   /**
    * Read the page before the oldest entries held and put it on screen. Pages that bring
    * no row (the gateway hides entries) are followed by the next, up to a point; one
    * page is read at a time, and one that lands after the room changed is dropped.
    */
-  const fetchOlder = useCallback(async (retry = false, maxBytes?: number, limit = OLDER_PAGE_LIMIT) => {
+  const fetchOlder = useCallback(async ({ retry, maxBytes, startup }: OlderReadOptions = {}) => {
+    const limit = startup ? DEFAULT_VISIBLE_COUNT : OLDER_PAGE_LIMIT;
     const room = bufferRoomRef.current;
     if (!room || !heldFor(room)?.cursor) return;
     // After a failure the reader asks again with Retry; scrolling does not
@@ -664,8 +671,14 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
           return;
         }
         const now = heldFor(room);
-        // A read of the newest entries came meanwhile and moved the cursor: this page is of the old one
-        if (!now || now.cursor !== before.cursor) continue;
+        if (!now) break;
+        if (now.cursor !== before.cursor) {
+          // The subscription refresh can extend the transcript while the first
+          // page is in flight. Leave further pages for scrolling or search.
+          // Keep reading for explicit requests and rooms with no visible rows.
+          if (startup && allMessagesRef.current.length > 0 && now.raw[0]?.__openclaw?.id !== before.raw[0]?.__openclaw?.id) break;
+          continue;
+        }
         const joined = prependPage(now, page, { sessionKey: room });
         if (!joined) throw new Error('older messages came without ids');
         if (room === currentSessionRef.current && joined.heartbeatAt !== null && joined.heartbeatAt !== now.heartbeatAt) {
@@ -732,7 +745,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   }, [hasCursor, setHidden]);
 
   /** Read the older page again after it failed. */
-  const retryOlder = useCallback(() => { void fetchOlderRef.current(true); }, []);
+  const retryOlder = useCallback(() => { void fetchOlderRef.current({ retry: true }); }, []);
 
   /**
    * Read the next older page for a search, after a failed read too. Returns false when the
@@ -740,7 +753,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
    */
   const readOlder = useCallback(() => {
     if (!hasCursor()) return false;
-    void fetchOlderRef.current(true);
+    void fetchOlderRef.current({ retry: true });
     return true;
   }, [hasCursor]);
 

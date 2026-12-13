@@ -203,6 +203,18 @@ describe('the top of the transcript', () => {
     expect(screen.queryByRole('separator', { name: 'Older messages' })).toBeNull();
   });
 
+  it('offers Retry without calling the room empty when all rows so far are hidden', () => {
+    const onRetryOlder = vi.fn();
+    const view = render(panel({ messages: [], hasMore: true, older: { ...IDLE, state: 'error', error: 'timed out' }, onRetryOlder }));
+    expect(screen.queryByText(/Nothing said/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetryOlder).toHaveBeenCalledTimes(1);
+    view.rerender(panel({ messages: [], hasMore: true, older: { ...IDLE, state: 'loading' } }));
+    expect(screen.queryByText(/Nothing said/)).toBeNull();
+    view.rerender(panel({ messages: [] }));
+    expect(screen.getByText(/Nothing said/)).toBeTruthy();
+  });
+
   it('marks the start of the conversation once nothing older remains', () => {
     render(panel({ messages: rows(10, 14), older: { ...IDLE, start: true } }));
     expect(screen.getByRole('separator', { name: 'Start of conversation' })).toBeTruthy();

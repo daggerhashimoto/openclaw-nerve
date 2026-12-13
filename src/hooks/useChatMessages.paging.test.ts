@@ -78,11 +78,58 @@ describe('reading older pages', () => {
     const gateway = pagedGateway(entries, 512_000);
     const { open, scrollBack, all } = setup(gateway);
     await open(ROOM, true);
-    expect(gateway.historyRequests[0]).toEqual({ sessionKey: ROOM, limit: 24 });
+    expect(gateway.historyRequests[0]).toEqual({ sessionKey: ROOM, limit: 12 });
     expect(gateway.historyRequests[1]).toMatchObject({ limit: 50, maxBytes: FIRST_PAGE_MAX_BYTES * 2 });
     await scrollBack();
     expect(shape(all())).toEqual(rowsOf(entries));
     expect(gateway.historyRequests.every(request => request.limit !== HISTORY_LIMIT)).toBe(true);
+  });
+
+  it.each([false, true])('reports a heartbeat just beyond the startup page (linked result on first page: %s)', async linked => {
+    const timestamp = Date.parse('2026-11-24T19:05:00Z');
+    const newest: ChatMessage[] = Array.from({ length: 12 }, (_, i) => ({
+      role: 'user', content: 'Prompt', __openclaw: { id: `p-${i}` },
+    }));
+    if (linked) newest[0] = {
+      role: 'toolResult', toolCallId: 'hb', timestamp: timestamp + 1000,
+      content: [{ type: 'text', text: 'accepted' }], __openclaw: { id: 'result' },
+    };
+    const gateway = pagedGateway([{
+      role: 'assistant', timestamp, __openclaw: { id: 'call' },
+      content: [{ type: 'toolCall', id: 'hb', name: 'heartbeat_respond', arguments: {} }],
+    }, ...newest]);
+    const onLatestHeartbeat = vi.fn();
+    const hook = renderHook(() => useChatMessages({ rpc: gateway.rpc, currentSessionRef: { current: ROOM }, onLatestHeartbeat }));
+    act(() => {
+      hook.result.current.resetMessageState(ROOM);
+      void hook.result.current.loadHistory(ROOM, { startup: true });
+    });
+    await pump(gateway);
+    expect(gateway.historyRequests).toHaveLength(2);
+    expect(onLatestHeartbeat).toHaveBeenLastCalledWith(linked ? timestamp + 1000 : timestamp);
+  });
+
+  it('matches a heartbeat result to its call across two older pages', async () => {
+    const time = Date.parse('2026-11-24T19:05:00Z');
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ messages: [{ role: 'user', content: 'Hello', __openclaw: { id: 'newest' } }], olderCursor: 'p2', hasMore: true })
+      .mockResolvedValueOnce({ messages: [{
+        role: 'toolResult', toolCallId: 'hb', timestamp: time + 1000,
+        content: [{ type: 'text', text: 'accepted' }], __openclaw: { id: 'result' },
+      }], olderCursor: 'p3' })
+      .mockResolvedValueOnce({ messages: [{
+        role: 'assistant', timestamp: time, __openclaw: { id: 'call' },
+        content: [{ type: 'toolCall', id: 'hb', name: 'heartbeat_respond', arguments: {} }],
+      }] });
+    const onLatestHeartbeat = vi.fn();
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM }, onLatestHeartbeat }));
+    await act(async () => {
+      hook.result.current.resetMessageState(ROOM);
+      await hook.result.current.loadHistory(ROOM, { startup: true });
+    });
+    await act(async () => { hook.result.current.readOlder(); });
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(onLatestHeartbeat).toHaveBeenLastCalledWith(time + 1000);
   });
 
   it('keeps the loader up when only hidden entries arrived before the next page', async () => {
@@ -117,7 +164,7 @@ describe('reading older pages', () => {
     const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
     act(() => { hook.result.current.resetMessageState(ROOM); });
     await act(async () => { await hook.result.current.loadHistory(ROOM, { startup: true }); });
-    expect(rpc.mock.calls.map(([, params]) => params?.limit)).toEqual([24, HISTORY_LIMIT]);
+    expect(rpc.mock.calls.map(([, params]) => params?.limit)).toEqual([12, HISTORY_LIMIT]);
     expect(shape(hook.result.current.getAllMessages())).toEqual(rowsOf(entries.slice(-HISTORY_LIMIT)));
   });
 

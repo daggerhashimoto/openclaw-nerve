@@ -39,9 +39,9 @@ export const HISTORY_LIMIT = 500;
  * fifth of a full read's size, so the room shows sooner; the full read follows.
  */
 export const FIRST_PAGE_LIMIT = 100;
-// The first room shares the socket with session discovery, before we know whether
-// this gateway takes a byte budget. Read more through the normal paging path.
-const STARTUP_PAGE_LIMIT = 24;
+// Before cursor support is known, limit the first reply by entry count so it
+// can arrive ahead of the full session list. Read another screen right away.
+const STARTUP_PAGE_LIMIT = 12;
 /** Rows kept for each room left: one screen's worth, shown at once when it opens again. */
 const CACHED_ROWS = DEFAULT_VISIBLE_COUNT;
 /** Rooms kept; the one left longest ago goes first. */
@@ -668,6 +668,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
         if (!now || now.cursor !== before.cursor) continue;
         const joined = prependPage(now, page, { sessionKey: room });
         if (!joined) throw new Error('older messages came without ids');
+        if (room === currentSessionRef.current && joined.heartbeatAt !== null && joined.heartbeatAt !== now.heartbeatAt) {
+          onLatestHeartbeat?.(joined.heartbeatAt);
+        }
         const rowsBefore = historyRows(now).length;
         heldRef.current = { room, history: joined };
         applyMessageWindow(screenRows(allMessagesRef.current, joined), false);
@@ -680,7 +683,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     } finally {
       if (pageEpochRef.current === epoch) pageEpochRef.current = null;
     }
-  }, [applyMessageWindow, heldFor, rpc, syncOlder]);
+  }, [applyMessageWindow, currentSessionRef, heldFor, onLatestHeartbeat, rpc, syncOlder]);
   fetchOlderRef.current = fetchOlder;
   const loadHistoryRef = useRef(loadHistory);
   loadHistoryRef.current = loadHistory;

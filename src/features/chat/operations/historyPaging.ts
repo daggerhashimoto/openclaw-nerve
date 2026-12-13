@@ -124,6 +124,8 @@ export interface RoomHistory {
   raw: ChatMessage[];
   /** The prepared turns of `raw` */
   turns: ChatMessage[][];
+  /** The newest heartbeat across all held pages, including a result linked to a call on another page. */
+  heartbeatAt: number | null;
   /** The rows of each turn: the same objects for as long as the turn is the same */
   rows: ChatMsg[][];
   /** The cursor to the page before `raw`; null when there is none */
@@ -175,8 +177,13 @@ function sameTurn(a: ChatMessage[], b: ChatMessage[]): boolean {
 }
 
 /** The turns of `raw` and their rows, taking the rows of a turn from `previous` while it is the same turn. */
-function build(raw: ChatMessage[], previous: RoomHistory | null, options: BuildOptions): Pick<RoomHistory, 'raw' | 'turns' | 'rows'> {
-  const turns = prepareTurns(raw);
+function build(raw: ChatMessage[], previous: RoomHistory | null, options: BuildOptions): Pick<RoomHistory, 'raw' | 'turns' | 'rows' | 'heartbeatAt'> {
+  // Preparing the turns already matches calls to results across the entire
+  // transcript. Capture their times there rather than scanning it again.
+  let heartbeatAt: number | null = null;
+  const turns = prepareTurns(raw, at => {
+    if (at !== null && (heartbeatAt === null || at > heartbeatAt)) heartbeatAt = at;
+  });
   const before = new Map<string, number>();
   previous?.turns.forEach((turn, i) => before.set(entryId(turn[0]) ?? '', i));
   const rows: Array<ChatMsg[] | null> = turns.map((turn) => {
@@ -186,7 +193,7 @@ function build(raw: ChatMessage[], previous: RoomHistory | null, options: BuildO
   const changed = rows.flatMap((turnRows, i) => (turnRows === null ? [i] : []));
   const made = processTurns(changed.map((i) => turns[i]), options);
   changed.forEach((i, k) => { rows[i] = made[k]; });
-  return { raw, turns, rows: rows as ChatMsg[][] };
+  return { raw, turns, rows: rows as ChatMsg[][], heartbeatAt };
 }
 
 /** A room's transcript from its first read (a tail read, or one with nothing held before it). */
@@ -305,7 +312,7 @@ export function prependPage(
   const known = new Set(held.raw.map(entryId));
   const fresh = page.raw.filter((message) => !known.has(entryId(message)));
   return {
-    ...(fresh.length > 0 ? build([...fresh, ...held.raw], held, options) : { raw: held.raw, turns: held.turns, rows: held.rows }),
+    ...(fresh.length > 0 ? build([...fresh, ...held.raw], held, options) : held),
     cursor: page.olderCursor,
     start: page.olderCursor === null,
     sessionId: held.sessionId ?? page.sessionId,

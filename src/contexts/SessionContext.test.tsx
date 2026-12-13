@@ -1830,13 +1830,29 @@ describe('SessionContext', () => {
       expect(reads).toEqual([16, 1000]);
     });
 
-    it.each(['slow preview', 'slow history'])('uses one bounded wait for %s', async mode => {
+    it('starts the full list after 500 ms if the preview stalls', async () => {
+      vi.useFakeTimers();
+      const { answer, pending } = holdInitialLists(true);
+      await act(() => vi.advanceTimersByTimeAsync(499));
+      expect(pending.has(1000)).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(pending.has(1000)).toBe(true);
+      await answer(16, ['agent:main:main']);
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(rpcMock.mock.calls.filter(([name, params]) => name === 'sessions.list' && params.limit === 1000)).toHaveLength(1);
+      await answer(1000, ['agent:main:main']);
+      expect(screen.getByText('ready')).toBeInTheDocument();
+    });
+
+    it.each(['settles', 'stalls'])('gives history its own bounded wait after a slow preview when history %s', async outcome => {
       vi.useFakeTimers();
       const { answer, pending } = holdInitialLists(true);
       await act(() => vi.advanceTimersByTimeAsync(450));
-      if (mode === 'slow history') await answer(16, ['agent:main:main']);
+      await answer(16, ['agent:main:main']);
+      await act(() => vi.advanceTimersByTimeAsync(499));
       expect(pending.has(1000)).toBe(false);
-      await act(() => vi.advanceTimersByTimeAsync(50));
+      if (outcome === 'settles') await act(async () => screen.getByText('pending').click());
+      else await act(() => vi.advanceTimersByTimeAsync(1));
       expect(pending.has(1000)).toBe(true);
       await answer(1000, ['agent:main:main']);
       expect(screen.getByText('ready')).toBeInTheDocument();

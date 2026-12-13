@@ -1,5 +1,6 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
+import type { SessionListPrefix } from '@/session';
 import { gatewayLacks, readGatewayAnnouncesCapabilities, readGatewayAttachmentPolicy, readGatewayMethods, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
@@ -7,6 +8,10 @@ import { GatewayRequestError } from '@/lib/gatewayRequestError';
 import { forgetGatewayRouteAnswers, publishGatewayAnnouncesCapabilities, publishGatewayMethods } from '@/lib/gatewayMethods';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+
+// An opaque request ID lets the Nerve relay recognize list replies without changing
+// gateway parameters. An older relay will return the full rows as usual.
+const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v1:';
 
 interface PendingReq {
   resolve: (value: unknown) => void;
@@ -193,7 +198,8 @@ export function useWebSocket(): UseWebSocketReturn {
       if (gatewayLacks(methodsRef.current, method)) {
         return reject(new GatewayRequestError(`unknown method: ${method}`, 'INVALID_REQUEST', { notListed: true }));
       }
-      const id = String(++reqIdRef.current);
+      const sequence = ++reqIdRef.current;
+      const id = method === 'sessions.list' ? SESSION_LIST_PREFIX + sequence : String(sequence);
       pendingRef.current[id] = { resolve, reject };
       try {
         ws.send(JSON.stringify({ type: 'req', id, method, params }));

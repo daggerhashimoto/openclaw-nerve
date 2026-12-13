@@ -859,6 +859,30 @@ describe('useWebSocket', () => {
       delete (document as unknown as { visibilityState?: string }).visibilityState;
     });
 
+    it('opts only session lists into the relay projection and accepts full replies after reconnect', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      await loseSocket(sockets);
+      act(() => result.current.retryNow());
+      await settle();
+      const ws = sockets[1];
+      act(() => simulateAuthHandshake(ws));
+
+      const params = { limit: 1000 };
+      const list = result.current.rpc('sessions.list', params);
+      const other = result.current.rpc('sessions.get', { key: 'main' });
+      const [a, b] = ws.sentMessages.slice(-2).map(raw => JSON.parse(raw));
+      const payload = { sessions: [{ key: 'main', extra: 'older proxy' }] };
+      act(() => {
+        ws.simulateMessage({ type: 'res', id: b.id, ok: true, payload: { key: 'main' } });
+        ws.simulateMessage({ type: 'res', id: a.id, ok: true, payload });
+      });
+      await expect(list).resolves.toEqual(payload);
+      await expect(other).resolves.toEqual({ key: 'main' });
+      expect(a).toEqual({ type: 'req', method: 'sessions.list', id: expect.stringMatching(/^nerve\.sessions\.v1:\d+$/), params });
+      expect(b.id).toMatch(/^\d+$/);
+    });
+
     it('reconnects at once instead of waiting out the backoff', async () => {
       const sockets = trackSockets();
       const { result } = await connectHook(sockets);

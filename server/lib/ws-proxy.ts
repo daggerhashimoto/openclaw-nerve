@@ -25,6 +25,7 @@ import { createDeviceBlock, getDeviceIdentity } from './device-identity.js';
 import { canInjectGatewayToken } from './trust-utils.js';
 import { isAllowedOrigin, isLocalHost } from './origin-utils.js';
 import { BoundedWebSocketSender } from './ws-backpressure.js';
+import type { Session, SessionListPrefix } from '../../src/session.js';
 
 /** @internal — exported for test overrides */
 export const _internals = { challengeTimeoutMs: 5_000 };
@@ -87,6 +88,53 @@ const activeWssInstances: WebSocketServer[] = [];
 // oversized attachment frames out of the compression queue.
 const MIN_DEFLATE_BYTES = 32 * 1024;
 const MAX_DEFLATE_BYTES = 2 * 1024 * 1024;
+
+// Keep every Session field, including nested values. The gateway's smaller row
+// modes omit model controls or parent links. Force new fields to be considered here.
+const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v1:';
+const SESSION_FIELDS = Object.keys({
+  sessionKey: true, key: true, id: true, label: true, identityName: true,
+  state: true, agentState: true, busy: true, processing: true, status: true,
+  lastActivity: true, updatedAt: true, abortedLastRun: true,
+  model: true, thinking: true, thinkingLevel: true, thinkingLevels: true,
+  thinkingOptions: true, thinkingDefault: true, modelProvider: true, modelInherited: true,
+  agentRuntime: true, modelSelectionLocked: true, runtimeSelectionLocked: true,
+  totalTokens: true, contextTokens: true, inputTokens: true, outputTokens: true,
+  parentSessionKey: true, parentId: true, channel: true, kind: true, displayName: true,
+  startedAt: true, endedAt: true, hasActiveRun: true, lastRunError: true, lastActivityAt: true,
+  spawnedBy: true, createdVia: true, lastChannel: true, participants: true,
+} satisfies Record<keyof Session, true>);
+
+/** Reduce large list replies for clients that opt in. Leave all other frames intact. */
+function projectSessionList(data: Buffer | string, bytes: number): Buffer | string {
+  // Gateway response IDs normally precede the payload. Skip parsing unrelated
+  // traffic, including history and attachments that mention the marker in their body.
+  if (bytes < MIN_DEFLATE_BYTES) return data;
+  const header = typeof data === 'string' ? data.slice(0, 256) : data.subarray(0, 256);
+  if (!header.includes(SESSION_LIST_PREFIX)) return data;
+  try {
+    const reply = JSON.parse(data.toString());
+    if (reply?.type !== 'res' || reply.ok !== true || typeof reply.id !== 'string'
+      || !reply.id.startsWith(SESSION_LIST_PREFIX) || !/^\d+$/.test(reply.id.slice(SESSION_LIST_PREFIX.length))) return data;
+    const rows = reply.payload?.sessions;
+    if (!Array.isArray(rows) || !rows.length || rows.length > 1000) return data;
+    for (const [i, row] of rows.entries()) {
+      const key = row?.sessionKey || row?.key || row?.id;
+      if (typeof key !== 'string' || !key) return data;
+      const projected: Record<string, unknown> = {};
+      for (const field of SESSION_FIELDS) {
+        if (Object.hasOwn(row, field)) projected[field] = row[field];
+      }
+      rows[i] = projected;
+    }
+    const text = JSON.stringify(reply);
+    const size = Buffer.byteLength(text);
+    // Crossing the compression threshold can make a smaller list cost more to send.
+    return size >= MIN_DEFLATE_BYTES && size < bytes ? text : data;
+  } catch {
+    return data;
+  }
+}
 
 /** Close all active WebSocket connections */
 export function closeAllWebSockets(): void {
@@ -354,8 +402,9 @@ function createGatewayRelay(
   }
 
   function sendToClient(data: Buffer | string, isBinary: boolean): boolean {
-    const compress = handshakeComplete && !isBinary && Buffer.byteLength(data) <= MAX_DEFLATE_BYTES;
-    const sent = clientSender.send(data, isBinary, compress);
+    const bytes = Buffer.byteLength(data);
+    const compress = handshakeComplete && !isBinary && bytes <= MAX_DEFLATE_BYTES;
+    const sent = clientSender.send(compress ? projectSessionList(data, bytes) : data, isBinary, compress);
     if (sent) gatewayToClientCount++;
     return sent;
   }

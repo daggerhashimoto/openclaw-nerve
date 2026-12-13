@@ -11,7 +11,10 @@ html[data-world="obsidian"] {
 [data-world="obsidian"] .nerve-wordmark {
   font: 650 1.35rem/1 var(--font-display);
   text-transform: capitalize;
-  letter-spacing: -.045em;
+  letter-spacing: -.04em;
+}
+[data-world="obsidian"] .nerve-topbar[data-view="attention"] .nerve-fleet-words {
+  display: none;
 }
 [data-world="obsidian"] .nerve-topbar .seg-track {
   background: transparent;
@@ -63,17 +66,17 @@ html[data-world="obsidian"] {
   max-width: 73%;
   text-wrap: balance;
   overflow-wrap: anywhere;
-  font: 650 clamp(1.65rem, 3.65cqi, 3.3rem)/1.1 var(--font-display);
-  letter-spacing: -.045em;
+  font: 650 1.8rem/1.1 var(--font-display);
+  letter-spacing: -.04em;
   color: var(--color-foreground);
 }
 .obsidian-signal svg {
   position: absolute;
   z-index: -1;
-  top: -12%;
+  top: -7%;
   right: -1.75rem;
-  width: 59%;
-  height: 148%;
+  width: 54%;
+  height: 107%;
   mask-image: linear-gradient(to right, transparent, #000 47%, #000 85%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -84,6 +87,32 @@ html[data-world="obsidian"] {
 }
 @keyframes obsidian-drift {
   to { transform: translateY(4px) scaleY(.89); }
+}
+/* On a wide desk tuck controls into the foot of the signal, not a separate
+   toolbar. A short screen still gets to the first action above the fold. */
+.signal-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.signal-facts span + span::before {
+  content: '/';
+  margin-right: 1rem;
+  color: var(--color-input);
+}
+@container (min-width: 54rem) {
+  .obsidian-signal p { font-size: 2.6rem; }
+  .obsidian-signal .signal-facts { max-width: 60%; }
+  .obsidian-signal + .desk-controls {
+    margin-top: -2.25rem;
+    align-self: end;
+    position: relative;
+  }
+}
+@container (min-width: 72rem) {
+  .obsidian-signal p { font-size: 3.25rem; }
 }
 [data-world="obsidian"] #attention-headline {
   font-size: .94rem;
@@ -109,8 +138,66 @@ html[data-world="obsidian"] {
   font: 600 clamp(1.15rem, 1.8cqi, 1.55rem)/1.3 var(--font-display);
   letter-spacing: -.025em;
 }
+/* One compact identity line, then the decision. Long agent names can wrap. */
+[data-world="obsidian"] .decision-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .75rem;
+}
+[data-world="obsidian"] .decision-heading h3 {
+  order: 1;
+  grid-column: 1 / -1;
+}
+[data-world="obsidian"] .decision-heading > .pane {
+  width: .45rem;
+  border-radius: 1rem;
+}
+[data-world="obsidian"] .decision-heading > .font-display {
+  overflow-wrap: anywhere;
+  color: var(--color-foreground);
+}
+.decision-controls, .decision-tools:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem 1rem;
+}
+.decision-controls > button {
+  min-height: 2.5rem;
+  font-size: .94rem;
+  text-decoration: none;
+}
+.decision-controls > .send-btn { padding-inline: 1.3rem; }
+.decision-controls > button:hover:not(.send-btn, :disabled) {
+  color: var(--color-foreground);
+  text-decoration: underline;
+  text-underline-offset: .25rem;
+}
+.decision-toggle {
+  margin-inline-start: auto;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+}
+.decision-tools:not([hidden]) {
+  flex-basis: 100%;
+  padding-top: .6rem;
+  margin-top: .3rem;
+  border-top: 1px solid var(--color-border);
+}
+[data-compact="true"] .decision-controls > button {
+  min-height: max(44px, 2.933rem);
+  font-size: .9rem;
+}
+[data-compact="true"] .decision-controls {
+  gap: .25rem .75rem;
+}
+[data-compact="true"] .decision-controls > .send-btn {
+  flex: 1 1 100%;
+  font-size: 1rem;
+}
+
 /* Make each working agent read as a row without losing the grid or live pane. */
-[data-world="obsidian"] .slot-group {
+[data-world="obsidian"] .attention-board .slot-group {
   background: transparent;
   box-shadow: none;
   border-bottom: 1px solid var(--color-border);
@@ -132,7 +219,72 @@ html[data-world="obsidian"] {
   mask-position: left center, center, right center;
   mask-repeat: no-repeat;
 }
+/* Chat: keep text at reading width and leave code, charts and diffs the full
+   room. Align the turn headers and keep the composer visible without a halo. */
+[data-world="obsidian"] .nerve-chat-header {
+  padding-block: .55rem;
+  background: var(--color-card);
+  box-shadow: none;
+}
+[data-world="obsidian"] .nerve-chat-header .nerve-nameplate {
+  font: 620 1.13rem/1.4 var(--font-display);
+  letter-spacing: -.02em;
+}
+[data-world="obsidian"] .msg {
+  --reading-measure: 72ch;
+  padding-block: .8rem;
+}
+[data-world="obsidian"] .msg .msg-speaker {
+  font-size: 1rem;
+  letter-spacing: -.015em;
+}
+[data-world="obsidian"] .msg .msg-content { margin-top: .45rem; }
+[data-world="obsidian"] .msg .msg-bubble.plate-operator {
+  padding: .5rem 1rem .9rem;
+  border-radius: .8rem;
+  background: var(--color-message-user);
+  box-shadow: inset 0 0 0 1px #ffbf8e26;
+}
+[data-world="obsidian"] .nerve-composer {
+  padding: .7rem .9rem;
+}
+
+/* Tasks: column name → subject → owner and timing. Keep the live and review
+   columns legible at a glance, but leave the drop target state in control. */
+[data-world="obsidian"] .board-tools > :first-child {
+  padding-block: .85rem;
+}
+[data-world="obsidian"] .board-tools h1 {
+  font: 620 1.6rem/1.2 var(--font-display);
+  letter-spacing: -.035em;
+}
+[data-world="obsidian"] [data-kanban-column-header] {
+  min-height: 3.25rem;
+  padding-inline: 1rem;
+}
+[data-world="obsidian"] [data-kanban-column-header] > :first-child {
+  font: 600 1rem/1.35 var(--font-display);
+  letter-spacing: -.015em;
+}
+[data-world="obsidian"] .nerve-board-column[data-status="review"] [data-kanban-column-header] > :last-child {
+  color: var(--color-operator-text);
+}
+[data-world="obsidian"] .nerve-board-column[data-status="in-progress"] [data-kanban-column-header] > :last-child {
+  color: var(--color-live-text);
+}
+[data-world="obsidian"] .nerve-task-card .task-subject {
+  font: 550 1rem/1.4 var(--font-display);
+  letter-spacing: -.01em;
+  overflow-wrap: anywhere;
+}
+[data-world="obsidian"] .nerve-task-card [data-repeated="true"] { display: none; }
+[data-world="obsidian"] .task-byline {
+  margin-top: .8rem;
+  flex-wrap: wrap;
+  gap: .25rem .65rem;
+}
 [data-world="obsidian"] .nerve-task-card {
+  padding: 1rem;
   background-image: var(--obsidian-satin);
   box-shadow: var(--plate-shadow);
 }
@@ -156,7 +308,7 @@ html[data-world="obsidian"] {
 }
 @container (min-width: 54rem) {
   [data-world="obsidian"] .attention-board:not([data-compact="true"]) .obsidian-signal {
-    min-height: clamp(6rem, 9cqi, 8.5rem);
+    min-height: 9.25rem;
   }
   [data-world="obsidian"] .attention-dock-grid > div {
     grid-column: 1 / -1;
@@ -172,11 +324,26 @@ html[data-world="obsidian"] {
 }
 [data-world="obsidian"] [data-compact="true"] .obsidian-signal svg {
   right: -1rem;
-  width: 50%;
-  height: 120%;
+  width: 48%;
+  height: 95%;
   mask-image: linear-gradient(to right, transparent 20%, #0008 75%, transparent);
 }
 @container (max-width: 24rem) {
   .obsidian-signal p { max-width: 100%; }
-  .obsidian-signal svg { opacity: .25; }
+  .obsidian-signal svg { opacity: .18; }
+  [data-world="obsidian"] .lead-byline { flex-wrap: wrap; }
+  [data-world="obsidian"] .lead-byline > .font-display {
+    min-width: 0;
+    max-width: 55%;
+    overflow-wrap: anywhere;
+  }
+  [data-world="obsidian"] .lead-byline > button { margin-left: auto; }
+  [data-world="obsidian"] .lead-meta {
+    order: 1;
+    flex-basis: 100%;
+  }
+  [data-world="obsidian"] .lead-meta > span > span {
+    max-width: 100%;
+    white-space: normal;
+  }
 }

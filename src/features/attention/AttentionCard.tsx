@@ -4,7 +4,7 @@
  * data carries.
  */
 
-import { memo, useState, useLayoutEffect, useRef } from 'react';
+import { memo, useId, useState, useLayoutEffect, useRef } from 'react';
 import { Pane } from '@/components/ui/Pane';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { nameHueStyle } from '@/lib/agentColors';
@@ -199,6 +199,7 @@ export function ItemDetail({ item, full }: { item: AttentionItem; full?: boolean
 }
 
 interface StartHereProps {
+  obsidian?: boolean;
   item: AttentionItem;
   view: ItemView;
   compact: boolean;
@@ -261,7 +262,9 @@ function hasLeadDetail(item: AttentionItem, summary: ThreadSummary | undefined, 
  * evidence, and one warm button. The decision is the warm button; Reject, Reply and Open are
  * text beside it, so the screen has exactly one filled control.
  */
-export const StartHerePlate = memo(function StartHerePlate({ item, view, compact, onOpen, actions, replies, summary, summaryAwaited = false, later, folded = false }: StartHereProps) {
+export const StartHerePlate = memo(function StartHerePlate({ obsidian, item, view, compact, onOpen, actions, replies, summary, summaryAwaited = false, later, folded = false }: StartHereProps) {
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const state = useItemActions(item, actions);
   const { primary, secondary, more = [] } = state.actions;
@@ -282,7 +285,10 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
     openSource: open ? () => onOpen(open) : undefined,
     reply,
     replyIsMain: replyMain,
-    later: later ? () => later.setOpen(true) : undefined,
+    later: later ? () => {
+      if (obsidian) setToolsOpen(true);
+      later.setOpen(true);
+    } : undefined,
     dismiss: later?.dismiss,
     openIsMain: openMain,
   }));
@@ -298,11 +304,46 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
     </button>
   );
 
+  // Keep both sides of a decision visible. Disclose only the supporting tools,
+  // inline, so opening Later, a reply or a note never nests floating menus.
+  const hasTools = (replyButton && !replyMain) || ((primary || replyMain) && openButton) || later;
+  const decision = obsidian && !confirmingStop && (
+    <div className="decision-controls">
+      {primary ? (
+        <ActionButton state={state} action={primary} variant="primary" compact={compact} />
+      ) : replyMain ? replyButton : openButton}
+      {secondary && <ActionButton state={state} action={secondary} variant="text" compact={compact} />}
+      {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
+      {hasTools && (
+        <>
+          <button
+            type="button"
+            className="decision-toggle"
+            aria-expanded={toolsOpen}
+            aria-controls={toolsId}
+            onClick={() => setToolsOpen(value => !value)}
+          >
+            {toolsOpen ? 'Fewer actions' : 'More actions'}
+          </button>
+          <div id={toolsId} className="decision-tools" hidden={!toolsOpen}>
+            {!replyMain && replyButton}
+            {(primary || replyMain) && openButton}
+            {later && <LaterMenu control={later} compact={compact} hint={hints} align="left" />}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
   if (compact) {
     // Phones: the decision as a lead card. Who and when on one line, the headline in the serif,
     // what it rests on (folded behind Details while more waits), then the question and its two
     // answers side by side at full thumb height; Reply, Open and Later are text under them.
-    const ask = leadAsk(item, primary);
+    // A busy phone Desk can fold metadata, but never ask for a blind review.
+    const reviewText = obsidian && item.kind === 'review'
+      ? item.detail.evidence?.trim() || item.detail.result?.trim()
+      : undefined;
+    const ask = reviewText ? null : leadAsk(item, primary);
     const hasDetail = hasLeadDetail(item, summary, summaryAwaited);
     const showDetail = hasDetail && (!folded || detailsOpen);
     const detailId = `attention-lead-${item.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
@@ -326,7 +367,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
         tabIndex={-1}
         className={cn('plate plate-operator flex min-w-0 flex-col gap-2 px-3.5 pb-3.5 pt-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', WRAP)}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="lead-byline flex min-w-0 items-center gap-2">
           <Pane state={pane.state} label={pane.label} className="shrink-0" />
           {view.ownerName && (
             <span className={cn('shrink-0 font-display text-[1rem] font-semibold', view.hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(view.hue)}>
@@ -334,7 +375,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
             </span>
           )}
           <DotRow
-            className="min-w-0 flex-1 text-[0.867rem] text-muted-foreground"
+            className="lead-meta min-w-0 flex-1 text-[0.867rem] text-muted-foreground"
             items={[
               ...metaParts.map((part, index) => ({ key: `${index}`, node: <span><Clocked text={part} /></span> })),
               ...(item.detail.measure
@@ -358,6 +399,9 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
         <h3 className="m-0 text-[1rem] font-semibold leading-snug text-foreground [text-wrap:balance]">
           {leadHeadline(item, view)}
         </h3>
+        {reviewText && !showDetail && (
+          <ClampedText text={reviewText} compact measure className="text-[1rem] leading-relaxed text-foreground" />
+        )}
         {showDetail && (
           <div id={detailId} className="flex min-w-0 flex-col gap-2">
             <ItemDetail item={item} full />
@@ -369,7 +413,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
         <div className="attention-lead-ask mt-1 flex flex-col gap-2.5 pt-3">
           {ask && <p className="m-0 text-[1rem] leading-snug text-foreground">{ask}</p>}
           {item.kind === 'approval' && <CommandBlock item={item} />}
-          {confirmingStop ? (
+          {decision || (confirmingStop ? (
             <StopConfirm state={state} compact={compact} />
           ) : (
             <div className="flex min-w-0 gap-2">
@@ -381,8 +425,8 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
                 openButton
               )}
             </div>
-          )}
-          {(secondary || more.length > 0 || (replyButton && !replyMain) || ((primary || replyMain) && openButton) || later) && (
+          ))}
+          {!obsidian && (secondary || more.length > 0 || (replyButton && !replyMain) || ((primary || replyMain) && openButton) || later) && (
             <div className="-my-1 flex flex-wrap items-center gap-x-3">
               {secondary && <ActionButton state={state} action={secondary} variant="text" compact={compact} />}
               {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
@@ -417,7 +461,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
         WRAP,
       )}
     >
-      <div className="flex min-w-0 items-start gap-3">
+      <div className="decision-heading flex min-w-0 items-start gap-3">
         <Pane state={pane.state} label={pane.label} className="mt-[0.3rem] shrink-0" />
         <h3 className={cn('m-0 min-w-0 flex-1 text-[1rem] font-semibold leading-snug text-foreground', item.kind === 'approval' && 'font-mono')}>
           {/* An agent's question is the decision itself; its name is beside it. */}
@@ -454,7 +498,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
 
       <div className="mt-0.5 flex flex-col gap-2">
         {/* The decision stays in sight while a note or reply is written under it. */}
-        {confirmingStop ? (
+        {decision || (confirmingStop ? (
           <StopConfirm state={state} compact={compact} />
         ) : (
           <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-2', compact && 'flex-col items-stretch')}>
@@ -469,7 +513,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
               </div>
             )}
           </div>
-        )}
+        ))}
         {state.noteOpen ? (
           <ChangesNote state={state} submitVariant="outline" compact={compact} />
         ) : reply.fieldOpen ? (

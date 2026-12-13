@@ -7,7 +7,9 @@ describe('Desk signal', () => {
     const { container, rerender } = render(<ObsidianSignal live failing={1} waiting={2} working={3} />);
     const signal = container.firstElementChild!;
     expect(signal.getAttribute('aria-hidden')).toBe('true');
-    expect(signal.textContent).toBe('One failure needs attention.');
+    expect(signal.querySelector('p')?.textContent).toBe('One failure needs attention.');
+    expect(signal.textContent).toContain('2 waiting on you');
+    expect(signal.textContent).toContain('3 working');
     expect(signal.getAttribute('data-running')).toBe('true');
     rerender(<ObsidianSignal live failing={0} waiting={2} working={0} />);
     expect(signal.textContent).toBe('Two decisions need you.');

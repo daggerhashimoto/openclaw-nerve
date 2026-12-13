@@ -87,12 +87,12 @@ function CardContent({
     >
       <Pane state={paneState} size="sm" hue={hue} label={paneStateLabel(paneState)} className="mt-[4px]" />
       <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 block text-[0.867rem] font-medium leading-5 text-foreground">
+        <span className="task-subject line-clamp-2 block text-[0.867rem] font-medium leading-5 text-foreground">
           {task.title}
         </span>
 
         {(task.descriptionPreview || task.description) && (
-          <span className="mt-0.5 block truncate text-[0.8rem] leading-5 text-muted-foreground">
+          <span data-repeated={(task.descriptionPreview ?? task.description)?.trim() === task.title.trim()} className="mt-0.5 block truncate text-[0.8rem] leading-5 text-muted-foreground">
             {task.descriptionPreview ?? task.description}
           </span>
         )}
@@ -107,7 +107,7 @@ function CardContent({
         )}
 
         {(name || priority || runStatus || task.dueAt) && (
-          <span className="mt-0.5 flex items-center gap-2 text-[0.8rem] leading-5 text-muted-foreground">
+          <span className="task-byline mt-0.5 flex items-center gap-2 text-[0.8rem] leading-5 text-muted-foreground">
             {name && (
               <span
                 className={`max-w-[9rem] truncate ${agentId && hue ? 'name-hued' : ''}`}

@@ -2132,6 +2132,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {plate && (
               <div className={compact ? 'px-3' : undefined}>
                 <StartHerePlate
+                  obsidian={obsidian}
                   key={plate.key}
                   item={plate}
                   view={viewOf(plate, isFailurePlate ? blocked.newKeys : decideNew)}
@@ -2411,10 +2412,13 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   );
 
   // Use visible counts, never raw fleet totals: held arrivals stay held.
-  const signal = obsidian && (
+  const showSignal = obsidian && isOnline && connected && Boolean(counts.failing || counts.waiting || counts.working);
+  const signal = (today: TodayParts) => showSignal && (
     <ObsidianSignal
       {...counts}
-      live={active && connected && isOnline}
+      done={today.doneCount ?? 0}
+      later={laterCount}
+      live={active}
       date={compact ? undefined : dayHeading(now)}
     />
   );
@@ -2427,7 +2431,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       aria-label={headlineText}
       className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground outline-none"
     >
-      {parts.length > 0 ? (
+      {showSignal ? null : parts.length > 0 ? (
         <DotRow
           items={[
             ...(headlineLead ? [{ key: 'lead', node: headlineLead }] : []),
@@ -2636,9 +2640,9 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     const hasBriefSlot = Boolean(sinceEl || !today.noParagraph);
     return (
       <>
-        <header className="flex flex-col gap-2 border-b border-border/70 pb-3.5 pt-4">
-          {signal}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <header className="desk-masthead flex flex-col gap-2 border-b border-border/70 pb-3.5 pt-4">
+          {signal(today)}
+          <div className="desk-controls flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
             {headlineEl}
             {hasBriefSlot && (
               <button
@@ -2710,6 +2714,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         questionEntries[leadIndex]
       ) : plate ? (
         <StartHerePlate
+          obsidian={obsidian}
           key={plate.key}
           item={plate}
           view={viewOf(plate, isFailurePlate ? blocked.newKeys : decideNew)}
@@ -2806,7 +2811,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {pill}
             {refreshButton}
           </div>
-          {signal}
+          {signal(today)}
           <h1
             id="attention-headline"
             data-testid="attention-headline"
@@ -2814,7 +2819,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             aria-label={phoneText}
             className="m-0 min-w-0 text-[1.2rem] font-semibold leading-tight text-foreground outline-none"
           >
-            {phoneParts.length > 0 ? (
+            {showSignal ? null : phoneParts.length > 0 ? (
               <DotRow
                 items={[
                   ...(phoneLead ? [{ key: 'lead', node: phoneLead }] : []),

@@ -174,6 +174,24 @@ afterEach(() => {
 });
 
 describe('Attention Switchboard features', () => {
+  it.each([false, true])('keeps both review choices visible in Obsidian and discloses tools (compact=%s)', async compact => {
+    setSources([reviewTask()]);
+    render(<AttentionView active obsidian compact={compact} kanbanEnabled onOpen={vi.fn()} />);
+    const card = within(await screen.findByRole('region', { name: 'Start here' }));
+    expect(screen.getByText('One decision needs you.')).toBeVisible();
+    expect(card.getByText('Migrated routes and ran integration suite.')).toBeVisible();
+    expect(screen.getByTestId('attention-headline')).toHaveAccessibleName(/1 waiting on you/);
+    expect(card.getByRole('button', { name: /^Approve/ })).toBeVisible();
+    expect(card.getByRole('button', { name: /^Request changes/ })).toBeVisible();
+    expect(card.queryByRole('button', { name: /^Later/ })).toBeNull();
+    const toggle = card.getByRole('button', { name: 'More actions' });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(card.getByRole('button', { name: /^Later/ })).toBeVisible();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('renders inline ask_user prompts first in Needs you, claims the one warm button, and submits chosen options', () => {
     const prompt = makePrompt();
     let qState: QuestionsState = {

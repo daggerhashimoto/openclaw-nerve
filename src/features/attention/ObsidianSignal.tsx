@@ -4,6 +4,8 @@ interface SignalProps {
   failing: number;
   waiting: number;
   working: number;
+  done?: number;
+  later?: number;
   live: boolean;
   date?: string;
 }
@@ -14,14 +16,14 @@ const numbers = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eig
 const filaments = Array.from({ length: 32 }, (_, i) => {
   const t = i / 31;
   return [
-    `M0 ${92 - t * 45}`,
-    `C170 ${56 + t * 205} 202 ${-48 + t * 160} 373 ${57 + t * 44}`,
-    `S575 ${100 - t * 105} 690 ${-20 + t * 134}`,
+    `M0 ${75 + t * 34}`,
+    `C150 ${185 - t * 135} ${166 + t * 152} ${-94 + t * 305} 370 ${60 + t * 34}`,
+    `S558 ${112 - t * 90} 690 ${-17 + t * 151}`,
   ].join(' ');
 });
 
 /** A visual lead only. The existing h1 still gives the complete, accessible count breakdown. */
-export const ObsidianSignal = memo(function ObsidianSignal({ failing, waiting, working, live, date }: SignalProps) {
+export const ObsidianSignal = memo(function ObsidianSignal({ failing, waiting, working, live, date, done = 0, later = 0 }: SignalProps) {
   const gradient = useId();
   // Incomplete sources must never imply an all-clear. Leave empty/loading copy to the board.
   const count = failing || waiting || working;
@@ -32,10 +34,21 @@ export const ObsidianSignal = memo(function ObsidianSignal({ failing, waiting, w
       ? `${number} ${count === 1 ? 'decision needs' : 'decisions need'} you.`
       : 'Work in progress.';
 
+  // Only secondary facts follow the lead. When a failure leads, decisions still matter.
+  const facts = [
+    failing > 0 && waiting > 0 && `${waiting} waiting on you`,
+    working > 0 && `${working} working`,
+    done > 0 && `${done} done`,
+    later > 0 && `${later} later`,
+  ].filter(Boolean);
+
   return (
     <div className="obsidian-signal" aria-hidden="true" data-running={live && working > 0}>
       {date && <span>{date}</span>}
       {live && count > 0 && <p>{title}</p>}
+      {live && facts.length > 0 && (
+        <div className="signal-facts">{facts.map(fact => <span key={String(fact)}>{fact}</span>)}</div>
+      )}
       <svg viewBox="0 0 640 170" preserveAspectRatio="none" fill="none" focusable="false">
         <defs>
           <linearGradient id={gradient} gradientUnits="userSpaceOnUse" x1="0" x2="640">

@@ -318,6 +318,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const {
     loadHistory,
+    rememberBackgroundReply,
     getAllMessages,
     applyMessageWindow,
     readTail,
@@ -394,7 +395,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [settleLostRun]);
 
   // ─── A run going on a room as it opens ────────────────────────────────────
-  // Frames of a room left are not kept, so a room opened mid-run (come back to,
+  // Stream fragments are not kept, so a room opened mid-run (come back to,
   // or loaded fresh) learns of its run from the history read: the gateway says
   // whether one is going and, on 2026.9+, sends what it streamed so far. This
   // puts that run on screen and never takes one down; recovery does that.
@@ -841,7 +842,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       const committed = classifyCommittedRow(msg);
       if (committed) {
-        if (!isFrameOfRoom(committed.sessionKey, currentSessionRef.current)) return;
+        const room = committed.sessionKey;
+        if (!isFrameOfRoom(committed.sessionKey, currentSessionRef.current)) {
+          if (room && committed.role === 'assistant' && !heartbeatRuns.running(room)) {
+            rememberBackgroundReply(room);
+          }
+          return;
+        }
         if (heartbeatRuns.running(committed.sessionKey)) {
           heartbeatRowsPendingRef.current = true;
           return;
@@ -882,7 +889,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (!classified) return;
 
       const currentSk = currentSessionRef.current;
+      const room = classified.sessionKey;
       if (!isFrameOfRoom(classified.sessionKey, currentSk)) {
+        // The unread mark can be clicked before history catches up. Only keep
+        // completed assistant replies, without changing the open chat or playing TTS.
+        if (room && classified.type === 'chat_final' && classified.chatPayload) {
+          const replies = processChatMessages(extractFinalMessages(classified.chatPayload), { sessionKey: room })
+            .filter(row => row.role === 'assistant' && !row.isThinking && !row.streaming);
+          rememberBackgroundReply(room, classified.runId, replies);
+        } else if (room && classified.type === 'lifecycle_end') {
+          const lifecycle = classified.agentPayload?.data as { phase?: unknown } | undefined;
+          if (lifecycle?.phase === 'end') rememberBackgroundReply(room, classified.runId);
+        }
         // Track run start/end clocks for background sessions too, so opening or
         // returning to another agent/subagent mid-flight resumes from its real start.
         if (classified.sessionKey) {
@@ -1306,6 +1324,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [
     getAllMessages,
     applyMessageWindow,
+    rememberBackgroundReply,
     noteRunEnded,
     setProcessingStage,
     setLastEventTimestamp,

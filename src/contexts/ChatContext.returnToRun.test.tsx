@@ -1,8 +1,8 @@
 /**
  * Coming back to a room while its agent is mid-run.
  *
- * Opening another room clears the run on screen, and frames for the room left
- * are not kept. On return the history read is the only word of the run so far:
+ * Opening another room clears the run on screen. Completed replies are kept
+ * for the return visit. History restores the state of a run still going:
  * `sessionInfo.hasActiveRun`, and on OpenClaw 2026.9+ an `inFlightRun` snapshot
  * with the reply text streamed so far, the run's start and its tool events.
  * The snapshot below follows a 2026.11.12 capture of a cron run, content stripped.
@@ -216,6 +216,89 @@ describe('ChatContext when coming back to a room mid-run', () => {
   }
 
   const activity = (chat: ChatApi) => chat.activityLog.map((e) => [e.id, e.phase, e.startedAt]);
+
+  describe('a reply that finishes in another room', () => {
+    const text = 'Found it: the disk is full.';
+    const message = { role: 'assistant', content: [{ type: 'text', text }], timestamp: NOW + 5_000 };
+    const texts = (chat: ChatApi) => chat.messages.map(m => m.rawText);
+
+    it('opens with the reply before the read returns, then shows its recorded copy just once', async () => {
+      const t = await setup(MAIN);
+      await t.goTo(LINUS);
+      const before = t.calls('chat.history').length;
+      t.runOver();
+      t.emit('agent', t.agentFrame('lifecycle', { phase: 'end' }));
+      t.emit('chat', t.chatFrame({ state: 'final', message }));
+      t.emit('chat', t.chatFrame({ state: 'final', message }));
+      await t.settle();
+      expect(texts(t.getChat())).toEqual(['Hello Linus']);
+      expect(t.getChat().isGenerating).toBe(false);
+      expect(t.calls('chat.history')).toHaveLength(before);
+
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      expect(t.held.length).toBeGreaterThan(0);
+      expect(texts(t.getChat())).toEqual(['Check the logs', text]);
+      await t.releaseReads();
+      expect(texts(t.getChat())).toEqual(['Check the logs', text]);
+      expect(t.getChat().messages.at(-1)?.terminalRunId).toBe(RUN);
+    });
+
+    it('keeps a final for a room never opened and ignores an older hover read', async () => {
+      const t = await setup(LINUS);
+      t.hold.reads = true;
+      t.getChat().prefetchHistory(MAIN);
+      t.emit('chat', t.chatFrame({ state: 'final', message }));
+      t.runOver();
+      await t.releaseReads();
+      expect(texts(t.getChat())).toEqual(['Hello Linus']);
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      expect(texts(t.getChat())).toEqual([text]);
+      await t.releaseReads();
+      expect(texts(t.getChat())).toEqual(['Check the logs', text]);
+    });
+
+    it.each(['end', 'commit', 'empty'])('warms an already visited room on a %s notice without final text', async (notice) => {
+      const t = await setup(MAIN);
+      await t.goTo(LINUS);
+      const before = t.calls('chat.history').length;
+      t.runOver();
+      for (let i = 0; i < 2; i++) {
+        if (notice === 'end') t.emit('agent', t.agentFrame('lifecycle', { phase: 'end' }));
+        if (notice === 'empty') t.emit('chat', t.chatFrame({ state: 'final' }));
+        if (notice === 'commit') t.emit('session.message', { sessionKey: MAIN, message });
+      }
+      await t.settle();
+      expect(texts(t.getChat())).toEqual(['Hello Linus']);
+      expect(t.calls('chat.history').slice(before)).toEqual([['chat.history', { sessionKey: MAIN, limit: 100 }]]);
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      expect(texts(t.getChat())).toEqual(['Check the logs', text]);
+      await t.releaseReads();
+      expect(texts(t.getChat())).toEqual(['Check the logs', text]);
+    });
+
+    it('does not keep a heartbeat, a partial stream or a reply from a previous gateway', async () => {
+      const t = await setup(LINUS);
+      const before = t.calls('chat.history').length;
+      t.emit('agent', { ...t.agentFrame('lifecycle', { phase: 'start' }), isHeartbeat: true });
+      t.emit('chat', t.chatFrame({ state: 'final', message }));
+      t.emit('chat', t.chatFrame({ state: 'delta', runId: 'next', message }));
+      await t.settle();
+      expect(t.calls('chat.history')).toHaveLength(before);
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      expect(texts(t.getChat())).toEqual([]);
+      await t.releaseReads();
+      await t.goTo(LINUS);
+      t.emit('chat', t.chatFrame({ state: 'final', runId: 'next', message }));
+      t.rerenderWith({ connectionState: 'disconnected' });
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      expect(texts(t.getChat())).toEqual([]);
+    });
+  });
 
   it('opening a room with a run going shows the run as it stands', async () => {
     const t = await setup(LINUS);

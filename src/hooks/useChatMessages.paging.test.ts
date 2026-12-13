@@ -305,6 +305,39 @@ describe('reading older pages', () => {
     expect(shape(all())).toEqual(rowsOf(entries));
   });
 
+  it('refreshes a cached screen without retained pages before requesting older entries', async () => {
+    const gateway = pagedGateway(entries, 512_000);
+    const { open, scrollBack, all } = setup(gateway);
+    await open();
+    // Only three rooms keep all pages. The first still has its screen when reopened.
+    for (const key of ['two', 'three', 'four', 'five']) await open('agent:' + key + ':main');
+    const before = gateway.historyRequests.length;
+    await open();
+    expect(gateway.historyRequests[before]).toMatchObject({ limit: FIRST_PAGE_LIMIT, maxBytes: FIRST_PAGE_MAX_BYTES });
+    expect(gateway.historyRequests[before + 1]).toMatchObject({ limit: 50 });
+    await scrollBack();
+    expect(shape(all())).toEqual(rowsOf(entries));
+  });
+
+  it('keeps older pages and the visible window when a reply finishes while away', async () => {
+    const gateway = pagedGateway(entries, 512_000);
+    const { hook, currentSessionRef, open, scrollBack, all } = setup(gateway);
+    await open();
+    await scrollBack();
+    const count = all().length;
+    const first = hook.result.current.messages[0].msgId;
+    await open('agent:other:main');
+    const rows = processChatMessages([{ role: 'assistant', content: 'All done', timestamp: Date.now() }]);
+    act(() => {
+      hook.result.current.rememberBackgroundReply(ROOM, 'done', rows);
+      currentSessionRef.current = ROOM;
+      hook.result.current.resetMessageState(ROOM);
+    });
+    expect(all()).toHaveLength(count + 1);
+    expect(hook.result.current.messages.at(-1)?.rawText).toBe('All done');
+    expect(hook.result.current.messages[0].msgId).toBe(first);
+  });
+
   it('asks the first page of a later room for a smaller byte budget once the gateway has given a cursor', async () => {
     const gateway = pagedGateway(entries);
     const { open } = setup(gateway);

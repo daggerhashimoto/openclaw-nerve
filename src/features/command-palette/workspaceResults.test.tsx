@@ -114,6 +114,31 @@ describe('Night search', () => {
     expect(searchLoaded([], 'release', source).some(row => row.category === 'tasks')).toBe(false);
   });
 
+  it('includes previewable binary files but excludes hidden files and opaque binaries', () => {
+    const files = ['logo.png', 'brief.pdf', 'demo.mp4', 'intro.mp3'];
+    const entries = [...files, '.secret.png', 'dump.bin'].map(name => ({
+      type: 'file' as const, name, path: name, binary: true,
+    }));
+    expect(visiblePaths(entries, [])).toEqual(files);
+  });
+
+  it('matches only the newest task snapshot and distinguishes a reused slug', () => {
+    const source = scope();
+    const old = { id: 'work', creationId: 'one', title: 'Old title', createdAt: 10, updatedAt: 10, version: 1, status: 'todo' } as KanbanTask;
+    const latest = { ...old, title: 'Final title', version: 5, updatedAt: 20, status: 'done' };
+    const replacement = { ...old, title: latest.title, creationId: 'two', createdAt: 30, updatedAt: 30 };
+    const results = (tasks: KanbanTask[], query: string) => workspaceResults([], query, { ...source, paths: [], tasks });
+    expect(results([old, latest], 'Old title')).toEqual([]);
+    const [current] = results([latest, old], 'Final title');
+    expect(current.detail).toContain('done');
+    const rows = results([replacement, latest], 'Final title');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].detail).toContain('todo');
+    expect(rows[0].id).not.toBe(current.id);
+    rows[0].action();
+    expect(source.onTask).toHaveBeenCalledWith('work');
+  });
+
   it('updates an open query on a late tree read and keeps mounted results after cache expiry', () => {
     const workspace = scope();
     const listing = '/api/files/tree?depth=1&agentId=studio';

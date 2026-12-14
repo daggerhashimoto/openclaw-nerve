@@ -1440,7 +1440,14 @@ function withSendKey(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
 function withRunTerminal(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   const runId = endedRunId(source);
   if (!runId) return parts;
-  return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, terminalRunId: runId } : part));
+  const answers = parts.filter(part => part.role === 'assistant' && !part.isThinking);
+  const final = answers.at(-1);
+  return parts.map((part, index) => {
+    if (part.role !== 'assistant' || part.isThinking) return part;
+    return part === final
+      ? { ...part, terminalRunId: runId }
+      : { ...part, terminalRunId: runId, terminalPart: index };
+  });
 }
 
 /**

@@ -718,7 +718,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const answer = messages[boundary];
   useVisibleReply(scrollRef, roomKey, replyMarker, answer,
     night && backEnabled && !!answer && !isFolded(answer, collapseKeyOf(answer, boundary)), onReadReply);
-  const pins = useMessagePins(night ? roomKey : undefined);
+  const pins = useMessagePins(night ? roomKey : undefined, searchRows);
   const summaries = useMemo(() => night ? completedTurns(messages) : null, [messages, night]);
   const [jump, setJump] = useState<{ room?: string; row: ChatMsg }>();
   const showMessage = (row: ChatMsg, at: number) => {

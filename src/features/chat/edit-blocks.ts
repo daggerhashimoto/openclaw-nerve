@@ -101,6 +101,23 @@ function applyPatchChanges(rawText: string): PatchChange[] {
   return changes;
 }
 
+/** A deletion, rename or empty write can touch a path without producing a diff. */
+export function touchedPaths(rawText: string): string[] {
+  const paths = applyPatchChanges(rawText).map(change => change.movePath || change.path);
+  const pattern = /\*\*tool:\*\*\s*`(?:edit|write)`\s*\n```json\n([\s\S]*?)\n```/gi;
+  for (const match of rawText.matchAll(pattern)) {
+    try {
+      const input = JSON.parse(match[1]);
+      const edits = Array.isArray(input?.edits) && input.edits.length ? input.edits : [input];
+      for (const edit of edits) {
+        const path = edit?.file_path || edit?.path || input?.file_path || input?.path;
+        if (typeof path === 'string' && path) paths.push(path);
+      }
+    } catch { /* Ignore malformed tool inputs. */ }
+  }
+  return paths.filter(Boolean);
+}
+
 /** Parse edit blocks (search/replace pairs) from raw assistant text. */
 export function extractEditBlocks(rawText: string): EditBlock[] {
   const blocks: EditBlock[] = [];

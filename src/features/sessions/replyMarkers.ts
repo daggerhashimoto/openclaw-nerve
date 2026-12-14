@@ -24,7 +24,8 @@ export function replyIndex(rows: ChatMsg[], marker: ReplyMarker | undefined): nu
       continue;
     }
     // Some gateways omit the run id in history. Do not consume an older cached answer.
-    if (marker.preview ? replyExcerpt(row.rawText) === marker.preview : row.timestamp.getTime() >= marker.received - 1500) return i;
+    if (row.timestamp.getTime() >= marker.received - 1500
+      && (!marker.preview || replyExcerpt(row.rawText) === marker.preview)) return i;
   }
   return -1;
 }

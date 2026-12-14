@@ -50,9 +50,9 @@ function pinStorageKey(room: string) {
   return 'nerve:message-pins:' + room;
 }
 
-export function useMessagePins(room?: string) {
+export function useMessagePins(room: string | undefined, rows: readonly ChatMsg[]) {
   const [changed, setChanged] = useState<{ room: string; keys: Set<string> }>();
-  const keys = useMemo(() => {
+  const stored = useMemo(() => {
     if (!room) return new Set<string>();
     if (changed?.room === room) return changed.keys;
     try {
@@ -60,17 +60,36 @@ export function useMessagePins(room?: string) {
       return new Set<string>(Array.isArray(list) ? list.filter(key => typeof key === 'string') : []);
     } catch { return new Set<string>(); }
   }, [changed, room]);
-  const toggle = useCallback((msg: ChatMsg) => {
+  const save = useCallback((next: Set<string>) => {
     if (!room) return;
-    const key = messageKey(msg);
-    const next = new Set(keys);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
     setChanged({ room, keys: next });
     try {
       if (next.size) localStorage.setItem(pinStorageKey(room), JSON.stringify([...next]));
       else localStorage.removeItem(pinStorageKey(room));
     } catch { /* Storage can be disabled. Keep pins for the open chat. */ }
-  }, [room, keys]);
+  }, [room]);
+  const keys = useMemo(() => {
+    if (!stored.size) return stored;
+    let next = stored;
+    for (const row of rows) {
+      if (!row.reconciledRunId || !row.terminalRunId || row.terminalPart !== undefined) continue;
+      const previous = 'assistant/' + row.reconciledRunId;
+      if (previous === messageKey(row) || !next.has(previous)) continue;
+      if (next === stored) next = new Set(stored);
+      next.delete(previous);
+      next.add(messageKey(row));
+    }
+    return next;
+  }, [rows, stored]);
+  useEffect(() => {
+    if (keys !== stored) save(keys);
+  }, [keys, stored, save]);
+  const toggle = useCallback((msg: ChatMsg) => {
+    const key = messageKey(msg);
+    const next = new Set(keys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    save(next);
+  }, [keys, save]);
   return { keys, toggle };
 }

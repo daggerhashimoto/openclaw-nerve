@@ -50,6 +50,56 @@ function renderDrawer(task: KanbanTask | null, onUpdate = vi.fn(async () => task
 }
 
 describe('TaskDetailDrawer', () => {
+  it('replays only this tab’s prerequisite edits after a conflict and pins the selected identity', async () => {
+    const user = userEvent.setup();
+    const task = makeTask({ creationId: 'original', prerequisiteIds: ['remove', 'obsolete'] });
+    const next = makeTask({ id: 'next', title: 'New link', creationId: 'picked' });
+    const other = makeTask({ id: 'other', title: 'Other tab' });
+    const latest = { ...task, version: 4, prerequisiteIds: ['remove', 'other'] };
+    const onUpdate = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('version_conflict'), { latest }))
+      .mockResolvedValueOnce({ ...latest, version: 5, prerequisiteIds: ['other', 'next'] });
+    render(<TaskDetailDrawer night task={task} onClose={vi.fn()} onUpdate={onUpdate}
+      onDelete={vi.fn()} onRelatedTask={vi.fn()} boardRows={[task, next, other]} />);
+    await user.click(await screen.findByRole('button', { name: 'Remove prerequisite remove' }));
+    await user.click(screen.getByRole('button', { name: 'Add prerequisite' }));
+    await user.click(screen.getByRole('button', { name: /New link/ }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Other tab')).toBeVisible();
+    expect(screen.queryByText('obsolete')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onUpdate).toHaveBeenLastCalledWith(task.id, expect.objectContaining({
+      version: 4, creationId: 'original', prerequisiteIds: ['other', 'next'],
+      prerequisiteCreations: [{ id: 'next', creationId: 'picked' }],
+    }));
+  });
+
+  it('links in either direction, shows missing records and saves edits without triggering a run', async () => {
+    const user = userEvent.setup();
+    const task = makeTask({ prerequisiteIds: ['old', 'first'] });
+    const first = makeTask({ id: 'first', title: 'Read report', status: 'done' });
+    const last = makeTask({ id: 'last', title: 'Publish', status: 'pending-gate', prerequisiteIds: [task.id] });
+    const another = makeTask({ id: 'another', title: 'Check report' });
+    const onRelatedTask = vi.fn();
+    const onExecute = vi.fn();
+    const onUpdate = vi.fn(async () => ({ ...task, version: 4, prerequisiteIds: ['first', 'another'] }));
+    render(<TaskDetailDrawer night task={task} onClose={vi.fn()} onUpdate={onUpdate}
+      columns={[{ key: 'pending-gate', title: 'Editorial check', visible: true }]}
+      onDelete={vi.fn()} onExecute={onExecute} onRelatedTask={onRelatedTask} boardRows={[first, task, last, another]} />);
+    expect(await screen.findByText('Missing')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /Read report.*Done/i }));
+    expect(screen.getByText('Waiting on · 1')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /Publish.*Editorial check/i }));
+    expect(onRelatedTask.mock.calls).toEqual([[first], [last]]);
+    await user.click(screen.getByRole('button', { name: 'Remove prerequisite old' }));
+    await user.click(screen.getByRole('button', { name: 'Add prerequisite' }));
+    await user.click(screen.getByRole('button', { name: /Check report/ }));
+    expect(screen.getByRole('button', { name: /Read report.*Done/i })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Save', exact: true }));
+    expect(onUpdate).toHaveBeenCalledWith(task.id, expect.objectContaining({ version: 3, prerequisiteIds: ['first', 'another'] }));
+    expect(onExecute).not.toHaveBeenCalled();
+  });
+
   it('puts the Night outcome first and opens the listed child without launching a task', async () => {
     const user = userEvent.setup();
     const onOpenRun = vi.fn();

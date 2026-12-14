@@ -21,6 +21,7 @@ import {
   VersionConflictError,
   TaskNotFoundError,
   InvalidTaskStatusError,
+  InvalidPrerequisiteError,
   InvalidBoardConfigError,
   InvalidTransitionError,
   ProposalNotFoundError,
@@ -917,7 +918,10 @@ const runLinkSchema = z.object({
   error: z.string().optional(),
 });
 
+const prerequisiteIds = z.array(z.string().min(1).max(200)).max(50).optional();
+
 const createTaskSchema = z.object({
+  prerequisiteIds,
   title: z.string().min(1).max(500),
   description: z.string().max(10_000).optional(),
   status: taskStatusSchema.optional(),
@@ -933,6 +937,12 @@ const createTaskSchema = z.object({
 });
 
 const updateTaskSchema = z.object({
+  prerequisiteIds,
+  creationId: z.string().uuid().nullable().optional(),
+  prerequisiteCreations: z.array(z.object({
+    id: z.string().min(1).max(200),
+    creationId: z.string().uuid().nullable(),
+  })).max(50).optional(),
   version: z.number().int().min(1),
   title: z.string().min(1).max(500).optional(),
   description: z.string().max(10_000).optional().nullable(),
@@ -1229,7 +1239,7 @@ app.patch('/api/kanban/tasks/:id', rateLimitGeneral, async (c) => {
     }, 400);
   }
 
-  const { version, ...rawPatch } = parsed.data;
+  const { version, creationId, prerequisiteCreations, ...rawPatch } = parsed.data;
 
   // Convert nulls to undefined for optional clearing
   const cleanPatch = Object.fromEntries(
@@ -1240,7 +1250,7 @@ app.patch('/api/kanban/tasks/:id', rateLimitGeneral, async (c) => {
 
   try {
     const before = await store.getTask(id);
-    const updated = await store.updateTask(id, version, cleanPatch);
+    const updated = await store.updateTask(id, version, cleanPatch, undefined, { creationId, prerequisiteCreations });
     stopAgentIfRunEnded(before, updated);
     return c.json(updated);
   } catch (err) {
@@ -1516,6 +1526,9 @@ app.post('/api/kanban/proposals/:id/reject', rateLimitGeneral, async (c) => {
 // ── Workflow helpers ──────────────────────────────────────────────────
 
 function handleInvalidTaskStatusError(c: Context, err: unknown) {
+  if (err instanceof InvalidPrerequisiteError) {
+    return c.json({ error: 'validation_error', details: err.message }, 400);
+  }
   if (err instanceof InvalidTaskStatusError) {
     return c.json({
       error: 'validation_error',

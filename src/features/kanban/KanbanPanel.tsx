@@ -307,6 +307,8 @@ export function KanbanPanel({
       <TaskDetailDrawer
         task={selectedTask}
         night={night}
+        onRelatedTask={night ? handleCardClick : undefined}
+        boardRows={loading || filtersActive || error ? undefined : tasks}
         onOpenRun={onOpenRun && selectedTask ? key => onOpenRun(selectedTask.id, key, filters) : undefined}
         loadingReplacement={replaced}
         refreshError={detailId ? detailError : null}

@@ -73,6 +73,46 @@ describe('init', () => {
 
 // ── Create ───────────────────────────────────────────────────────────
 
+describe('prerequisites', () => {
+  const create = (title: string, prerequisiteIds?: string[]) =>
+    store.createTask({ title, prerequisiteIds, createdBy: 'operator' });
+
+  it('serializes opposite edges, including indirect cycles across different task versions', async () => {
+    const a = await create('A');
+    const b = await create('B', [a.id]);
+    const c = await create('C');
+    const attempts = await Promise.allSettled([
+      store.updateTask(a.id, 1, { prerequisiteIds: [c.id] }),
+      store.updateTask(c.id, 1, { prerequisiteIds: [b.id] }),
+    ]);
+    expect(attempts.filter(attempt => attempt.status === 'fulfilled')).toHaveLength(1);
+    expect(attempts.find(attempt => attempt.status === 'rejected')?.reason.message).toMatch(/cycle/);
+  });
+
+  it('resolves only done links and never starts work or retargets a deleted link', async () => {
+    const a = await create('Source');
+    const b = await create('Finish', [a.id]);
+    const linked = async () => (await store.listTasks()).items.find(task => task.id === b.id);
+    await store.updateTask(a.id, 1, { status: 'done' });
+    expect(await linked()).toMatchObject({ unresolvedPrerequisiteCount: 0, status: b.status, version: 1 });
+    await store.updateTask(a.id, 2, { status: 'todo' });
+    expect(await linked()).toMatchObject({ unresolvedPrerequisiteCount: 1 });
+    await store.updateTask(a.id, 3, { status: 'cancelled' });
+    expect(await linked()).toMatchObject({ unresolvedPrerequisiteCount: 1 });
+    await store.deleteTask(a.id);
+    const replacement = await create('Source');
+    expect(replacement.id).not.toBe(a.id);
+    expect(await linked()).toMatchObject({ unresolvedPrerequisiteCount: 1, prerequisiteIds: [a.id] });
+    expect((await store.getTask(b.id)).run).toBeUndefined();
+    const reopened = new KanbanStore(filePath);
+    await reopened.init();
+    expect((await reopened.getTask(b.id)).prerequisiteIds).toEqual([a.id]);
+    await reopened.updateTask(b.id, 1, { prerequisiteIds: [] });
+    expect((await store.getTask(b.id)).prerequisiteIds).toEqual([]);
+    expect((await create('Source')).id).toBe(a.id);
+  });
+});
+
 describe('createTask', () => {
   it('creates a task with defaults', async () => {
     const task = await createSampleTask();

@@ -3087,6 +3087,12 @@ Every Kanban route uses the General rate limiter (60/min), except the two lists 
 
 All task endpoints return a `KanbanTask` object. Optional fields are left out of the JSON when unset.
 
+`POST /api/kanban/tasks` and versioned `PATCH /api/kanban/tasks/:id` accept `prerequisiteIds`, an optional array of up to 50 distinct task IDs. Omit it to retain existing links on update. Send `[]` to clear them. Older records with no field have no prerequisites. The store checks the current version and validates the graph during the same locked write. Missing IDs, duplicates, self-links and cycles return 400. A stale version returns 409.
+
+When saving a draft, send its original `creationId` on PATCH (`null` for a legacy record). A replacement with the same ID and version returns 409. For newly picked links, include `prerequisiteCreations` as an array of `{id, creationId}` pairs alongside `prerequisiteIds`. Selecting a task that has since been replaced returns 400. These optional checks run under the write lock. They are not stored on the task.
+
+Task lists and board summaries include `unresolvedPrerequisiteCount` for linked tasks. Only `done` resolves a reference. Cancelling, reopening or deleting the prerequisite leaves a warning. A deleted ID stays reserved while referenced. Remove it or replace it in the next link edit. Links are advisory. They never trigger, block or cancel execution, and the disk format remains compatible with older readers.
+
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | `string` | Slug derived from the title: lowercased, other characters collapsed to `-`, at most 30 characters (`task` if nothing is left). A clash gets `-2`, `-3` and so on. Never changes |

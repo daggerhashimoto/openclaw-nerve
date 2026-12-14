@@ -10,6 +10,7 @@ import { useAgentHues } from '@/lib/agentColors';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
 import { useBackHandler } from '@/hooks/useBackHandler';
+import { Prerequisites } from './Prerequisites';
 import { COLUMN_LABELS, type KanbanTask, type TaskStatus, type TaskPriority } from './types';
 import type { BoardColumnConfig, UpdateTaskPayload, VersionConflictError } from './hooks/useKanban';
 import { TaskRunLabel } from './components/TaskRunLabel';
@@ -60,7 +61,22 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
+function sameLinks(left: string[], right: string[] = []) {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+// Replay only the links this draft added or removed. A retry must also retain
+// changes saved in another tab while this drawer was open.
+function mergeLinks(base: string[], draft: string[], latest: string[]) {
+  return [
+    ...latest.filter(id => !base.includes(id) || draft.includes(id)),
+    ...draft.filter(id => !base.includes(id) && !latest.includes(id)),
+  ];
+}
+
 interface TaskDetailDrawerProps {
+  onRelatedTask?: (task: KanbanTask) => void;
+  boardRows?: KanbanTask[];
   night?: boolean;
   onOpenRun?: (sessionKey: string) => void;
   task: KanbanTask | null;
@@ -91,7 +107,7 @@ export function TaskDetailDrawer(props: TaskDetailDrawerProps) {
   return <TaskForm key={props.task?.id} {...props} />;
 }
 
-function TaskForm({ task, night, onOpenRun, columns, refreshError, loadingReplacement, onRetryDetails, onClose, onUpdate, onDelete, onExecute, onRetryResult, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
+function TaskForm({ task, night, boardRows, onRelatedTask, onOpenRun, columns, refreshError, loadingReplacement, onRetryDetails, onClose, onUpdate, onDelete, onExecute, onRetryResult, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
   const { sessions, agentName } = useSessionContext();
   const runKey = night && task?.run && onOpenRun
     ? [task.run.childSessionKey, task.run.sessionKey, task.run.parentSessionKey]
@@ -102,6 +118,8 @@ function TaskForm({ task, night, onOpenRun, columns, refreshError, loadingReplac
   const [editStatus, setEditStatus] = useState<TaskStatus>('todo');
   const [editPriority, setEditPriority] = useState<TaskPriority>('normal');
   const [editLabels, setEditLabels] = useState('');
+  const [links, setLinks] = useState<string[]>([]);
+  const picked = useRef(new Map<string, string | null>());
   const [editAssignee, setEditAssignee] = useState('');
   const [editVersion, setEditVersion] = useState(0);
   const [editCreationId, setEditCreationId] = useState(task?.creationId);
@@ -137,6 +155,8 @@ function TaskForm({ task, night, onOpenRun, columns, refreshError, loadingReplac
     setEditStatus(task.status);
     setEditPriority(getTaskPriority(task.priority));
     setEditLabels(task.labels.join(', '));
+    setLinks(task.prerequisiteIds ?? []);
+    picked.current.clear();
     setEditAssignee(task.assignee || '');
     setEditVersion(task.version);
     if (opened || replaced) {
@@ -174,7 +194,7 @@ function TaskForm({ task, night, onOpenRun, columns, refreshError, loadingReplac
   }, []);
 
   const handleSave = useCallback(async () => {
-    if (!task || task.summary || saving) return;
+    if (!task || task.summary || saving || loadingReplacement || replaced) return;
     const submitted = revision.current;
     const owner = generation.current;
     setSaving(true);
@@ -191,12 +211,18 @@ function TaskForm({ task, night, onOpenRun, columns, refreshError, loadingReplac
         ...(editStatus !== formBaseRef.current?.status ? { status: editStatus } : {}),
         priority: editPriority,
         labels,
+        creationId: editCreationId ?? null,
+        ...(night && !sameLinks(links, formBaseRef.current?.prerequisiteIds) ? {
+          prerequisiteIds: links,
+          prerequisiteCreations: Array.from(picked.current, ([id, creationId]) => ({ id, creationId })),
+        } : {}),
         assignee: editAssignee.trim() || null,
         version: editVersion,
       });
       if (owner !== generation.current) return;
       // The board may have shown this save while the form was still dirty; edit on from it.
       formBaseRef.current = saved;
+      picked.current.clear();
       setEditVersion(saved.version);
       if (revision.current === submitted) setDirty(false);
     } catch (err) {
@@ -217,6 +243,7 @@ function TaskForm({ task, night, onOpenRun, columns, refreshError, loadingReplac
           setEditPriority(value => !base || value === getTaskPriority(base.priority) ? getTaskPriority(latest.priority) : value);
           setEditLabels(value => !base || value === base.labels.join(', ') ? latest.labels.join(', ') : value);
           setEditAssignee(value => !base || value === (base.assignee || '') ? latest.assignee || '' : value);
+          setLinks(value => mergeLinks(base?.prerequisiteIds ?? [], value, latest.prerequisiteIds ?? []));
           setEditVersion(latest.version);
           formBaseRef.current = latest;
         }
@@ -227,7 +254,7 @@ function TaskForm({ task, night, onOpenRun, columns, refreshError, loadingReplac
     } finally {
       if (owner === generation.current) setSaving(false);
     }
-  }, [task, saving, editTitle, editDescription, editStatus, editPriority, editLabels, editAssignee, editVersion, onUpdate]);
+  }, [task, night, links, saving, loadingReplacement, replaced, editCreationId, editTitle, editDescription, editStatus, editPriority, editLabels, editAssignee, editVersion, onUpdate]);
 
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -427,6 +454,19 @@ function TaskForm({ task, night, onOpenRun, columns, refreshError, loadingReplac
                     </div>
                   )}
                 </section>
+              )}
+              {night && onRelatedTask && (
+                <Prerequisites task={task} titleFor={titleFor} boardRows={boardRows} links={links}
+                  change={(next, added) => {
+                    if (added) picked.current.set(added.id, added.creationId ?? null);
+                    for (const id of picked.current.keys()) {
+                      if (!next.includes(id)) picked.current.delete(id);
+                    }
+                    setLinks(next);
+                    markDirty();
+                  }}
+                  busy={saving || !!workflowLoading || replaced || !!loadingReplacement}
+                  dirty={dirty} open={onRelatedTask} />
               )}
               <div className="space-y-4">
                 <div className="cockpit-field">

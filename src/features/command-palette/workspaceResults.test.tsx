@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import type { TreeSnapshot } from '@/features/file-browser/hooks/useFileTree';
-import { BoardReads } from '@/features/kanban/lib/boardReads';
+import { BOARD_TASKS, BoardReads, taskReads } from '@/features/kanban/lib/boardReads';
 import type { KanbanTask } from '@/features/kanban/types';
 import { CommandPalette } from './CommandPalette';
 import { searchLoaded, workspaceResults, visiblePaths, type WorkspaceSearch } from './workspaceResults';
@@ -19,6 +19,119 @@ function scope(): WorkspaceSearch {
 }
 
 describe('Night search', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('drops denied or hidden sources independently, including cached rows', () => {
+    const source = { ...scope(), memoriesFailed: true };
+    const tasks = [{ id: 'a', title: 'Release backlog', status: 'todo' }] as KanbanTask[];
+    const denied = searchLoaded([], 'release', source, { files: 'denied', tasks });
+    expect(denied.map(row => row.category)).toEqual(['messages']);
+    const visible = { ...source, showTasks: true };
+    expect(searchLoaded([], 'backlog', visible, { tasks }).map(row => row.label)).toEqual(['Release backlog']);
+    expect(searchLoaded([], 'backlog', visible, { tasks: 'unavailable' })).toEqual([]);
+    expect(searchLoaded([], 'release', visible, { files: 'unavailable', tasks: 'unavailable' })
+      .map(row => row.category)).toEqual(['messages', 'paths']);
+  });
+
+  it('filters slow responses with the latest term and forgets the previous agent', async () => {
+    vi.useFakeTimers();
+    let release!: (response: Response) => void;
+    const fetch = vi.fn(() => new Promise<Response>(resolve => { release = resolve; }));
+    vi.stubGlobal('fetch', fetch);
+    const source = scope();
+    const view = render(<CommandPalette open workspace={source} commands={[]} onClose={vi.fn()} />);
+    const input = screen.getByRole('textbox');
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(fetch).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'earlier' } });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    fireEvent.change(input, { target: { value: 'later' } });
+    await act(async () => {
+      release(Response.json({ ok: true, scope: 'top-level', paths: ['earlier.txt', 'later.txt'], truncated: false }));
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith('/api/files/paths?agentId=studio', expect.anything());
+    expect(screen.queryByText('earlier.txt')).toBeNull();
+    expect(screen.getByText('later.txt')).toBeInTheDocument();
+    expect(screen.getByText(/Top-level files/)).toBeInTheDocument();
+    view.rerender(<CommandPalette open workspace={{ ...source, agent: 'guest' }} commands={[]} onClose={vi.fn()} />);
+    expect(screen.queryByText('later.txt')).toBeNull();
+    view.unmount();
+  });
+
+  it('continues to observe the board after the initial read deadline until the search closes', async () => {
+    vi.useFakeTimers();
+    let title = 'Launch meeting';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === BOARD_TASKS
+      ? Response.json({ items: [{ id: 'meeting', title, status: 'todo' }] })
+      : Response.json({ ok: true, scope: 'workspace', paths: [], truncated: false })));
+    const source = { ...scope(), showTasks: true };
+    const view = render(<CommandPalette open workspace={source} commands={[]} onClose={vi.fn()} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'launch' } });
+    await act(() => vi.advanceTimersByTimeAsync(10_500));
+    expect(screen.getByText('Launch meeting')).toBeVisible();
+    title = 'Planning meeting';
+    await act(async () => { await taskReads.read(BOARD_TASKS, new AbortController().signal); });
+    expect(screen.queryByText('Launch meeting')).toBeNull();
+    fireEvent.change(input, { target: { value: 'planning' } });
+    expect(screen.getByText('Planning meeting')).toBeVisible();
+    view.unmount();
+    expect(taskReads.loadedRows()).toEqual([]);
+  });
+
+  it('restores task matches after a failed read and a successful unchanged board poll', async () => {
+    vi.useFakeTimers();
+    const board = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items: [{ id: 'meeting', title: 'Launch meeting', status: 'todo' }] }, { headers: { ETag: '"v1"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === BOARD_TASKS
+      ? board() : Response.json({ ok: true, scope: 'workspace', paths: [], truncated: false })));
+    const onChange = vi.fn();
+    const stop = taskReads.observe(BOARD_TASKS, onChange);
+    const read = () => taskReads.read(BOARD_TASKS, new AbortController().signal);
+    try {
+      await read();
+      const source = { ...scope(), showTasks: true };
+      const view = render(<CommandPalette open workspace={source} commands={[]} onClose={vi.fn()} />);
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'launch' } });
+      await act(() => vi.advanceTimersByTimeAsync(10_500));
+      expect(screen.getByText(/Tasks unavailable/)).toBeInTheDocument();
+      expect(screen.queryByText('Launch meeting')).toBeNull();
+      await act(async () => { await read(); });
+      expect(screen.getByText('Launch meeting')).toBeVisible();
+      expect(screen.queryByText(/Tasks unavailable/)).toBeNull();
+      expect(onChange).toHaveBeenCalledOnce();
+      expect(board).toHaveBeenCalledTimes(3);
+      view.unmount();
+    } finally {
+      stop();
+    }
+  });
+
+  it('reads only one older page on request and selects the exact matching message', () => {
+    const history = { more: true, state: 'idle' as const, read: vi.fn(() => true) };
+    const source = { ...scope(), history };
+    const view = render(<CommandPalette open workspace={source} commands={[]} onClose={vi.fn()} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'archive' } });
+    expect(history.read).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Search one older page/ }));
+    expect(history.read).toHaveBeenCalledOnce();
+    const message = { ...source.messages[0], msgId: 'older', rawText: 'Archive entry' };
+    const next = { ...source, messages: [message, ...source.messages], history: { ...history, more: false } };
+    view.rerender(<CommandPalette open workspace={next} commands={[]} onClose={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /Search one older page/ })).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(source.onMessage).toHaveBeenCalledWith(message, 'archive');
+    expect(history.read).toHaveBeenCalledOnce();
+  });
+
   it('ranks exact labels first, excludes hidden rows and routes each match without firing other actions', () => {
     const source = scope();
     const jump = vi.fn();
@@ -79,6 +192,9 @@ describe('Night search', () => {
     expect(results([old, latest], 'Old title')).toEqual([]);
     const [current] = results([latest, old], 'Final title');
     expect(current.detail).toContain('done');
+    const loaded = { ...source, showTasks: true, loadedTasks: [latest] };
+    expect(searchLoaded([], 'Final title', loaded, { tasks: [old] })[0].detail).toContain('done');
+    expect(searchLoaded([], 'Final title', loaded, { tasks: [] })).toEqual([]);
     const rows = results([replacement, latest], 'Final title');
     expect(rows).toHaveLength(1);
     expect(rows[0].detail).toContain('todo');
@@ -139,6 +255,34 @@ describe('Night search', () => {
     expect(workspace.onPath).toHaveBeenCalledWith('docs/release.md');
     expect(workspace.onMessage).not.toHaveBeenCalled();
     expect(workspace.onMemory).not.toHaveBeenCalled();
+  });
+
+  it('keeps a selected memory through a refresh that returns new objects', () => {
+    const source = scope();
+    const view = render(<CommandPalette open workspace={source} commands={[]} onClose={vi.fn()} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'release' } });
+    const refreshed = source.memories.map(item => ({ ...item }));
+    view.rerender(<CommandPalette open workspace={{ ...source, memories: refreshed }} commands={[]} onClose={vi.fn()} />);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(source.onMemory).toHaveBeenCalledWith(refreshed[0]);
+  });
+
+  it('pages broad file searches without hiding other sources or closing the palette', () => {
+    const source = scope();
+    source.openPaths = Array.from({ length: 1000 }, (_, i) => 'release-' + i + '.ts');
+    const close = vi.fn();
+    render(<CommandPalette open workspace={source} commands={[]} onClose={close} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'release' } });
+    expect(screen.getAllByText(/^Editor ·/)).toHaveLength(30);
+    expect(screen.getByText(/^Memory ·/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Show more files' }));
+    expect(close).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input);
+    expect(screen.getAllByText(/^Editor ·/)).toHaveLength(60);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(source.onPath).toHaveBeenCalledWith('release-30.ts');
   });
 
   it('does nothing on Enter when the selected row disappears', () => {

@@ -8,6 +8,7 @@ import type { TreeEntry } from '@/features/file-browser/types';
 import type { KanbanTask } from '@/features/kanban/types';
 import { getRootAgentSessionKey } from '@/features/sessions/sessionKeys';
 import type { Memory } from '@/types';
+import type { Sources } from './useWorkspaceSources';
 import type { Command } from './types';
 import { filterCommands } from './commands';
 
@@ -31,14 +32,32 @@ export interface WorkspaceSearch extends Omit<SearchScope, 'paths' | 'tasks'> {
   loadedEntries?: TreeEntry[];
   loadedTasks?: readonly KanbanTask[];
   showTasks: boolean;
+  memoriesFailed?: boolean;
+  memoriesLoading?: boolean;
+  loadMemories?: () => Promise<void>;
+  history?: { more: boolean; state: 'idle' | 'loading' | 'error'; read: () => boolean };
 }
 
-export function searchLoaded(commands: Command[], input: string, source: WorkspaceSearch) {
+export function searchLoaded(commands: Command[], input: string, source: WorkspaceSearch, rows?: Sources) {
   const searching = !!input.trim();
+  let tasks: readonly KanbanTask[] | undefined;
+  if (searching && source.showTasks && rows?.tasks !== 'unavailable') {
+    tasks = source.loadedTasks ?? taskReads.loadedRows();
+    if (rows?.tasks) {
+      // The full board determines membership. A filtered view may have a
+      // fresher revision but must never bring back a deleted task.
+      const ids = new Set(rows.tasks.map(task => task.id));
+      tasks = [...tasks.filter(task => ids.has(task.id)), ...rows.tasks];
+    }
+  }
   return workspaceResults(commands, input, {
     ...source,
-    paths: searching ? visiblePaths(source.loadedEntries ?? loadedTree(source.tree, source.agent), source.openPaths) : [],
-    tasks: searching && source.showTasks ? source.loadedTasks ?? taskReads.loadedRows() : undefined,
+    memories: source.memoriesFailed ? [] : source.memories,
+    paths: searching && rows?.files !== 'denied' ? [
+      ...visiblePaths(source.loadedEntries ?? loadedTree(source.tree, source.agent), source.openPaths),
+      ...(typeof rows?.files === 'object' ? rows.files.paths : []),
+    ] : [],
+    tasks,
   });
 }
 
@@ -73,7 +92,7 @@ function currentTasks(tasks: readonly KanbanTask[]) {
   return current.values();
 }
 
-// Anonymous in-memory records still need stable identity if a preceding row arrives.
+// Anonymous message records still need stable identity if a preceding row arrives.
 // Nothing from a query, message or memory is persisted in a recent-search list.
 const ids = new WeakMap<object, number>();
 let nextId = 0;

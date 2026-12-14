@@ -71,6 +71,24 @@ const searchFor = (query: string) =>
 const scrolledTo = () => scrollIntoView.mock.contexts as Element[];
 
 describe('scrolling to a search match that renders lazily', () => {
+  it('lands immediately on the selected Night result when an older reply shares its text', async () => {
+    const ChatPanel = await freshChatPanel();
+    const target: ChatMsg = { ...prompt, msgId: 'chosen', rawText: 'First needle' };
+    const later: ChatMsg = { ...prompt, msgId: 'later', rawText: 'Second needle' };
+    const { container } = render(
+      <ChatPanel messages={[target, prompt, later]} onSend={vi.fn()} onAbort={vi.fn()} isGenerating={false}
+        stream={{ html: '', text: '' } as never} historyLoaded searchOpen night roomKey="studio"
+        searchTarget={{ room: 'studio', message: later, query: 'needle', nonce: 1 }} />,
+    );
+    await waitFor(() => {
+      const marks = container.querySelectorAll('mark.search-highlight');
+      expect(marks).toHaveLength(2);
+      expect(scrolledTo()).toContain(marks[1]);
+      expect(scrolledTo()).not.toContain(marks[0]);
+    });
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant', block: 'center' });
+  });
+
   it.each([
     ['thinking block', thinking, 'bravo'],
     ['system line', systemLine, 'alpha'],

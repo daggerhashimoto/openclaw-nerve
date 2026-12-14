@@ -268,6 +268,20 @@ describe('reading older pages', () => {
     expect(shape(hook.result.current.getAllMessages())).toEqual(rowsOf(tail));
   });
 
+  it('keeps buffered legacy messages searchable without offering a nonexistent gateway page', async () => {
+    const messages = Array.from({ length: HISTORY_LIMIT }, (_, i) => ({
+      role: 'user', content: 'Note ' + i, timestamp: 1700000000000 + i * 1000,
+    }));
+    const rpc = vi.fn(async () => ({ messages, hasMore: true }));
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
+    act(() => { hook.result.current.resetMessageState(ROOM); });
+    await act(async () => { await hook.result.current.loadHistory(ROOM); });
+    expect(hook.result.current.hasMore).toBe(true);
+    expect(hook.result.current.rowsAbove.length).toBeGreaterThan(0);
+    expect(hook.result.current.older.canRead).toBe(false);
+    expect(hook.result.current.readOlder()).toBe(false);
+  });
+
   it('shows no start marker, and reads no page, for a gateway that gives no cursor', async () => {
     const tail = mixedTranscript();
     const rpc = vi.fn(async () => ({ messages: tail.slice(-20), hasMore: true }));
@@ -1235,6 +1249,7 @@ describe('for a search', () => {
     const held = all().length;
     expect(held).toBeGreaterThan(shown.length);
 
+    expect(older().canRead).toBe(true);
     let asked = false;
     act(() => { asked = hook.result.current.readOlder(); });
     expect(asked).toBe(true);

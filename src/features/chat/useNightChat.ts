@@ -60,36 +60,39 @@ export function useMessagePins(room: string | undefined, rows: readonly ChatMsg[
       return new Set<string>(Array.isArray(list) ? list.filter(key => typeof key === 'string') : []);
     } catch { return new Set<string>(); }
   }, [changed, room]);
-  const save = useCallback((next: Set<string>) => {
-    if (!room) return;
-    setChanged({ room, keys: next });
+  useEffect(() => {
+    if (!changed) return;
+    const key = pinStorageKey(changed.room);
     try {
-      if (next.size) localStorage.setItem(pinStorageKey(room), JSON.stringify([...next]));
-      else localStorage.removeItem(pinStorageKey(room));
+      if (changed.keys.size) localStorage.setItem(key, JSON.stringify([...changed.keys]));
+      else localStorage.removeItem(key);
     } catch { /* Storage can be disabled. Keep pins for the open chat. */ }
-  }, [room]);
+  }, [changed]);
   const keys = useMemo(() => {
     if (!stored.size) return stored;
     let next = stored;
     for (const row of rows) {
       if (!row.reconciledRunId || !row.terminalRunId || row.terminalPart !== undefined) continue;
       const previous = 'assistant/' + row.reconciledRunId;
-      if (previous === messageKey(row) || !next.has(previous)) continue;
+      if (!next.has(previous)) continue;
+      const recorded = messageKey(row);
+      if (previous === recorded) continue;
       if (next === stored) next = new Set(stored);
       next.delete(previous);
-      next.add(messageKey(row));
+      next.add(recorded);
     }
+    if (next !== stored && next.size === stored.size && [...next].every(key => stored.has(key))) return stored;
     return next;
   }, [rows, stored]);
-  useEffect(() => {
-    if (keys !== stored) save(keys);
-  }, [keys, stored, save]);
+  // Retain the recorded keys after the page containing the alias leaves the window.
+  if (room && keys !== stored) setChanged({ room, keys });
   const toggle = useCallback((msg: ChatMsg) => {
+    if (!room) return;
     const key = messageKey(msg);
     const next = new Set(keys);
     if (next.has(key)) next.delete(key);
     else next.add(key);
-    save(next);
-  }, [keys, save]);
+    setChanged({ room, keys: next });
+  }, [room, keys]);
   return { keys, toggle };
 }

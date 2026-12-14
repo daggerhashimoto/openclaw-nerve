@@ -82,8 +82,25 @@ function identity(value: object) {
   return ids.get(value);
 }
 
+function matchOffset(text: string, term: string) {
+  const lower = text.toLowerCase();
+  const match = lower.indexOf(term);
+  if (lower.length === text.length || match <= 0) return match;
+
+  // Lowercasing can expand one character (İ becomes i plus a combining dot).
+  // Walk only the prefix, in UTF-16 offsets like indexOf and slice.
+  let original = 0;
+  let folded = 0;
+  for (const char of text) {
+    folded += char.toLowerCase().length;
+    if (folded > match) break;
+    original += char.length;
+  }
+  return original;
+}
+
 function excerpt(text: string, term: string) {
-  const start = Math.max(0, text.toLowerCase().indexOf(term) - 32);
+  const start = Math.max(0, matchOffset(text, term) - 32);
   return (start ? '…' : '') + text.slice(start, start + 130).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim() + (text.length > start + 130 ? '…' : '');
 }
 

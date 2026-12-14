@@ -1909,6 +1909,7 @@ export default function App({ onLogout }: AppProps) {
                 treeCache={treeCache}
                 workspaceAgentId={workspaceAgentId}
                 onOpenFile={openFile}
+                onUserSelect={cancelLink}
                 onAddToChat={handleAddToChat}
                 addToChatEnabled={addToChatEnabled}
                 fileChanges={fileChanges}
@@ -1943,6 +1944,7 @@ export default function App({ onLogout }: AppProps) {
                     treeCache={treeCache}
                     workspaceAgentId={workspaceAgentId}
                     onOpenFile={openFile}
+                    onUserSelect={cancelLink}
                     onAddToChat={handleAddToChat}
                     addToChatEnabled={addToChatEnabled}
                     fileChanges={fileChanges}

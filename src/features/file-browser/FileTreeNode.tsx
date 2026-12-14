@@ -119,6 +119,7 @@ export function FileTreeNode({
     if (isRenaming) return;
     if (e.key === 'Enter') {
       if (isDir) {
+        onSelect(entry.path);
         onToggleDir(entry.path);
       } else if (canOpen) {
         onOpenFile(entry.path);

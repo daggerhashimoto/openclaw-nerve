@@ -413,7 +413,9 @@ function restoreRowsAfterWindow(merged: ChatMsg[], previous: ChatMsg[], history:
     if (present.has(msg)) continue;
     const id = transcriptRowId(msg);
     if (id && ids.has(id)) continue;
-    if (!id && msg.role === 'assistant' && isRecordedReply(msg)) continue;
+    // Background finals can follow a prompt missing from this read. Their
+    // confirmed copies have already been removed by screenRows.
+    if (!id && msg.role === 'assistant' && !msg.liveFinal?.background && isRecordedReply(msg)) continue;
     result.push(msg);
     present.add(msg);
     if (id) {

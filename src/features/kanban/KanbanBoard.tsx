@@ -1,6 +1,8 @@
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
+import { NightLanes } from './NightLanes';
+import { columnTitle } from './tone';
 import { Button } from '@/components/ui/button';
 import { useAgentHues } from '@/lib/agentColors';
 import type { KanbanTask, TaskStatus } from './types';
@@ -12,6 +14,8 @@ import { useKanbanDragDrop } from './hooks/useKanbanDragDrop';
 import { assigneeAgentId } from './tone';
 
 interface KanbanBoardProps {
+  night?: boolean;
+  selectedId?: string;
   tasksByStatus: (status: TaskStatus) => KanbanTask[];
   onCardClick: (task: KanbanTask) => void;
   loading: boolean;
@@ -58,10 +62,12 @@ export const KanbanBoard = memo(function KanbanBoard({
   onClearFilters,
   onCreateTask,
   reorderTask,
+  night, selectedId,
   boardColumns: boardColumnsProp,
   columns,
 }: KanbanBoardProps) {
   const activeColumns = boardColumnsProp ?? COLUMNS;
+  const track = useRef<HTMLDivElement>(null);
   const titleFor = useCallback((key: string) => columns?.find(c => c.key === key)?.title, [columns]);
 
   /* Build flat task list from the tasksByStatus prop */
@@ -269,7 +275,12 @@ export const KanbanBoard = memo(function KanbanBoard({
             </button>
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-x-auto">
+        {night && (
+          <NightLanes track={track} selectedId={selectedId} lanes={activeColumns.map(status => ({
+            title: columnTitle(status, titleFor(status)), status, count: localTasksByStatus(status).length,
+          }))} />
+        )}
+        <div ref={track} className="min-h-0 flex-1 overflow-x-auto">
           <div className="flex h-full w-full">
             {activeColumns.map(status => (
               <KanbanColumn
@@ -277,6 +288,7 @@ export const KanbanBoard = memo(function KanbanBoard({
                 status={status}
                 label={titleFor(status)}
                 tasks={localTasksByStatus(status)}
+                selectedId={night ? selectedId : undefined}
                 onCardClick={onCardClick}
                 hueFor={hueForTask}
               />

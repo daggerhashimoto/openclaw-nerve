@@ -8,13 +8,15 @@ import { Pane } from '@/components/ui/Pane';
 import { paneStateLabel } from '@/lib/paneState';
 import { useAgentHues } from '@/lib/agentColors';
 import { useSessionContext } from '@/contexts/SessionContext';
+import { getSessionKey } from '@/types';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { COLUMN_LABELS, type KanbanTask, type TaskStatus, type TaskPriority } from './types';
 import type { BoardColumnConfig, UpdateTaskPayload, VersionConflictError } from './hooks/useKanban';
+import { TaskRunLabel } from './components/TaskRunLabel';
 import { AssigneeCombobox } from './components/AssigneeCombobox';
 import { buildAssigneeOptionsForEdit } from './lib/assigneeOptions';
 import {
-  RUN_WORD, RUN_WORD_CLASS, assigneeAgentId, columnTitle, getTaskPriorityLabel, getTaskPriority, getTaskRunStatus,
+  assigneeAgentId, columnTitle, getTaskPriorityLabel, getTaskPriority, getTaskRunStatus,
   runPaneState, taskPaneState,
 } from './tone';
 
@@ -59,6 +61,8 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
 }
 
 interface TaskDetailDrawerProps {
+  night?: boolean;
+  onOpenRun?: (sessionKey: string) => void;
   task: KanbanTask | null;
   loadingReplacement?: boolean;
   refreshError?: string | null;
@@ -87,8 +91,12 @@ export function TaskDetailDrawer(props: TaskDetailDrawerProps) {
   return <TaskForm key={props.task?.id} {...props} />;
 }
 
-function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDetails, onClose, onUpdate, onDelete, onExecute, onRetryResult, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
+function TaskForm({ task, night, onOpenRun, columns, refreshError, loadingReplacement, onRetryDetails, onClose, onUpdate, onDelete, onExecute, onRetryResult, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
   const { sessions, agentName } = useSessionContext();
+  const runKey = night && task?.run && onOpenRun
+    ? [task.run.childSessionKey, task.run.sessionKey, task.run.parentSessionKey]
+      .find(key => key && sessions.some(session => getSessionKey(session) === key))
+    : undefined;
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editStatus, setEditStatus] = useState<TaskStatus>('todo');
@@ -331,6 +339,16 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
 
   const paneState = task ? taskPaneState(task) : 'off';
   const runStatus = task?.run ? getTaskRunStatus(task.run.status) : null;
+  const resultView = task?.result?.trim() && (
+    <div className="space-y-2">
+      <h3 className="settings-heading">Result</h3>
+      <div className="rounded-[3px] bg-plate p-3 text-[0.867rem] text-foreground">
+        <Suspense fallback={<div className="whitespace-pre-wrap">{task.result}</div>}>
+          <MarkdownRenderer content={task.result} suppressImages />
+        </Suspense>
+      </div>
+    </div>
+  );
   const selectClass = 'cockpit-select h-11 sm:h-[2.133rem]';
 
   return (
@@ -351,6 +369,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
         aria-hidden={!isOpen || undefined}
         inert={!isOpen || undefined}
         aria-label="Task details"
+        data-night-inspector={night || undefined}
         className={`nerve-drawer pt-safe pr-safe pb-safe fixed right-0 top-0 z-50 flex h-full w-[min(92vw,520px)] max-w-full flex-col overflow-hidden transition-transform duration-[220ms] ease-[var(--arrive-ease)] ${
           isOpen ? 'translate-x-0 visible' : 'translate-x-full invisible pointer-events-none'
         }`}
@@ -373,7 +392,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
               </button>
             </div>
 
-            <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
+            <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4" data-task-body={night || undefined}>
               {refreshError && (
                 <div role="alert" className="cockpit-note" data-tone="danger">
                   Could not refresh task. {refreshError} <button className="underline" onClick={onRetryDetails}>Retry</button>
@@ -385,6 +404,30 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
                 </div>
               )}
 
+              {night && (
+                <section className="night-task-outcome" aria-label="Task overview">
+                  <h2>{task.title}</h2>
+                  {task.run?.resultUnavailable ? (
+                    <p>Result unavailable. You can retry fetching it without starting a new run.</p>
+                  ) : (
+                    <>
+                      {task.run?.error && <p role="alert">{task.run.error}</p>}
+                      {resultView}
+                    </>
+                  )}
+                  {task.run && (
+                    <div className="night-run-link">
+                      {runKey ? (
+                        <button type="button" className="shell-chip" disabled={dirty || saving || !!workflowLoading || replaced || loadingReplacement}
+                          onClick={() => onOpenRun?.(runKey)}>
+                          {runKey === task.run.parentSessionKey ? 'Open parent chat' : 'Open run chat'} →
+                        </button>
+                      ) : <span>Run chat unavailable</span>}
+                      {dirty && runKey && <span>Save your edits to open the chat.</span>}
+                    </div>
+                  )}
+                </section>
+              )}
               <div className="space-y-4">
                 <div className="cockpit-field">
                   <label htmlFor="kb-title" className="cockpit-field-label">Title</label>
@@ -491,7 +534,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2" data-task-dates={night || undefined}>
                 <h3 className="settings-heading">Details</h3>
                 <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-[0.8rem]">
                   <DetailRow label="Created">{new Date(task.createdAt).toLocaleString()}</DetailRow>
@@ -501,11 +544,11 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
               </div>
 
               {task.run && runStatus && (
-                <div className="space-y-2">
+                <div className="space-y-2" data-task-run={night || undefined}>
                   <h3 className="settings-heading">Agent run</h3>
                   <div className="flex items-center gap-2 text-[0.867rem]">
                     <Pane state={runPaneState(task.run.status)} size="sm" />
-                    <span className={RUN_WORD_CLASS[runStatus]}>{task.run.resultUnavailable ? 'Result unavailable' : RUN_WORD[runStatus]}</span>
+                    <TaskRunLabel task={task} status={runStatus} />
                     {runStatus === 'running' && task.run.startedAt && (
                       <RunElapsed startedAt={task.run.startedAt} />
                     )}
@@ -521,25 +564,16 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
                       <DetailRow label="Ended">{new Date(task.run.endedAt).toLocaleString()}</DetailRow>
                     )}
                   </div>
-                  {task.run.error && !task.run.resultUnavailable && (
+                  {!night && task.run.error && !task.run.resultUnavailable && (
                     <div className="break-words text-[0.8rem] text-destructive">{task.run.error}</div>
                   )}
                 </div>
               )}
 
-              {task.result?.trim() && (
-                <div className="space-y-2">
-                  <h3 className="settings-heading">Result</h3>
-                  <div className="rounded-[3px] bg-plate p-3 text-[0.867rem] text-foreground">
-                    <Suspense fallback={<div className="whitespace-pre-wrap">{task.result}</div>}>
-                      <MarkdownRenderer content={task.result} suppressImages />
-                    </Suspense>
-                  </div>
-                </div>
-              )}
+              {!night && resultView}
 
               {task.feedback.length > 0 && (
-                <div className="space-y-2">
+                <div className="space-y-2" data-task-feedback={night || undefined}>
                   <h3 className="settings-heading">Feedback</h3>
                   <div className="space-y-1.5">
                     {task.feedback.map((fb, i) => (
@@ -655,6 +689,8 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
 
                 <Button
                   size="sm"
+                  data-clean-save={night && !dirty && !saving || undefined}
+                  variant={night && !dirty ? 'outline' : 'default'}
                   onClick={handleSave}
                   disabled={!dirty || saving}
                 >

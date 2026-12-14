@@ -66,8 +66,8 @@ export interface BoardConfig {
 
 /* ── Hook ── */
 
-export function useKanban({ active = true }: { active?: boolean } = {}) {
-  const [filters, setFilters] = useState<KanbanFilters>(EMPTY_FILTERS);
+export function useKanban({ active = true, initialFilters }: { active?: boolean; initialFilters?: KanbanFilters } = {}) {
+  const [filters, setFilters] = useState<KanbanFilters>(initialFilters ?? EMPTY_FILTERS);
   const { rows: tasks, setRows: setTasks, loading, error, refresh } = useBoardPoll(taskReads, buildQuery(filters), active);
   const total = tasks.length;
   const boardConfig = boardConfigFor(tasks);

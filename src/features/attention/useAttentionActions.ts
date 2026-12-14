@@ -144,11 +144,15 @@ export async function postAction(
   action: ActionId,
   note?: string,
   rpc?: Rpc,
-  { keepalive = false }: { keepalive?: boolean } = {},
+  { keepalive = false, night = false }: { keepalive?: boolean; night?: boolean } = {},
 ): Promise<void> {
   const id = encodeURIComponent(item.sourceId);
   const trimmed = note?.trim();
   const decision = APPROVAL_DECISIONS[action];
+  // An approval may expire during the Undo window, after its row left the queue.
+  if (decision && night && item.deadline !== undefined && item.deadline <= Date.now()) {
+    throw new Error('This approval expired. Refresh Desk to see current requests.');
+  }
   if (decision) return resolveApproval(rpc, item.sourceId, decision);
   switch (action) {
     case 'approve': {
@@ -215,6 +219,7 @@ export interface ItemActionsState {
 }
 
 export interface AttentionActionsConfig {
+  night?: boolean;
   kanbanEnabled: boolean;
   /** Called after a request succeeds, to re-read the sources. */
   onDone: (item: AttentionItem, action: ActionId) => void;
@@ -302,6 +307,10 @@ export function useItemActions(item: AttentionItem, config: AttentionActionsConf
 
   const run = async (action: ActionId) => {
     if (isLocked(action) || !config) return;
+    if (config.night && item.kind === 'approval' && item.deadline !== undefined && item.deadline <= Date.now()) {
+      setError('This approval expired.');
+      return;
+    }
     const text = action === 'request-changes' ? note : undefined;
     if (deferred) {
       if (action === 'request-changes' && !note.trim()) return;

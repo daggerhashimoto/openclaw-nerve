@@ -50,6 +50,38 @@ function renderDrawer(task: KanbanTask | null, onUpdate = vi.fn(async () => task
 }
 
 describe('TaskDetailDrawer', () => {
+  it('puts the Night outcome first and opens the listed child without launching a task', async () => {
+    const user = userEvent.setup();
+    const onOpenRun = vi.fn();
+    const onExecute = vi.fn();
+    const task = makeTask({
+      status: 'review', result: 'All checks passed',
+      run: { startedAt: 1, status: 'done', sessionKey: 'kanban-root:example', childSessionKey: 'agent:designer:main' },
+    });
+    const props = { task, onOpenRun, onExecute, onUpdate: vi.fn(), onDelete: vi.fn(), onClose: vi.fn() };
+    const view = render(<TaskDetailDrawer {...props} night />);
+    const overview = screen.getByRole('region', { name: 'Task overview' });
+    expect(overview).toHaveTextContent('All checks passed');
+    expect(overview.compareDocumentPosition(screen.getByLabelText('Title')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /Open run chat/ }));
+    expect(onOpenRun).toHaveBeenCalledWith('agent:designer:main');
+    expect(onExecute).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText('Title'), ' draft');
+    expect(screen.getByRole('button', { name: /Open run chat/ })).toBeDisabled();
+    view.rerender(<TaskDetailDrawer {...props} />);
+    expect(screen.queryByRole('region', { name: 'Task overview' })).toBeNull();
+    expect(screen.getByText('All checks passed')).toBeVisible();
+  });
+
+  it('shows the error and a missing chat without making up a session', () => {
+    const task = makeTask({ result: 'Partial output', run: { startedAt: 1, status: 'error', sessionKey: 'missing', error: 'Build failed' } });
+    render(<TaskDetailDrawer night task={task} onOpenRun={vi.fn()} onUpdate={vi.fn()} onDelete={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole('region', { name: 'Task overview' })).toHaveTextContent('Build failed');
+    expect(screen.getByText('Run chat unavailable')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Task overview' })).toHaveTextContent('Partial output');
+    expect(screen.queryByRole('button', { name: /Open run chat/ })).toBeNull();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {

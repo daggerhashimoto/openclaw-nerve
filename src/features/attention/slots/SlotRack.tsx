@@ -218,6 +218,7 @@ function SlotCell({
   const quietFor = slot.quietSince !== undefined ? timeAgo(slot.quietSince, now) : null;
   const tool = slot.state === 'live' && live ? cleanToolParts(live.status) : null;
   const sublineText = !tool ? slot.gist : undefined;
+  const stale = actions.night && actions.connected === false;
 
   return (
     <div
@@ -275,7 +276,9 @@ function SlotCell({
       </div>
 
       <div className="flex min-w-0 items-baseline justify-between gap-2 pl-[1.45rem] text-[0.8rem] text-muted-foreground">
-        {tool ? (
+        {stale ? (
+          <span className="min-w-0 truncate">Disconnected · last known activity</span>
+        ) : tool ? (
           <MetaSwap
             name={tool.name}
             text={tool.text}

@@ -58,6 +58,18 @@ describe('KanbanBoard', () => {
     expect(screen.getByText('Card 50')).toBeInTheDocument();
   });
 
+  it('opens the selected page with a way back to earlier cards', async () => {
+    const tasks = Array.from({ length: 112 }, (_, i) => makeTask({ id: 'b-' + i, status: 'backlog', title: 'Card ' + i }));
+    renderBoard({ night: true, selectedId: 'b-50', hasAnyTasks: true, boardColumns: ['backlog'], tasksByStatus: () => tasks });
+    expect(screen.getByText('Card 50')).toBeVisible();
+    expect(screen.queryByText('Card 49')).toBeNull();
+    expect(screen.queryByText('Card 100')).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Show 50 earlier/ }));
+    expect(screen.getByText('Card 49')).toBeVisible();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Show 12 more/ }));
+    expect(screen.getByText('Card 111')).toBeVisible();
+  });
+
   it('says the board is empty when there are no tasks and no filter', () => {
     renderBoard();
 
@@ -135,5 +147,25 @@ describe('KanbanBoard', () => {
 
     expect(screen.getByText('To do')).toBeInTheDocument();
     expect(screen.getByText('Needs review')).toBeInTheDocument();
+  });
+
+  it('opens a focused card with Enter instead of picking it up for dragging', async () => {
+    const task = makeTask({ status: 'review' });
+    const onCardClick = vi.fn();
+    renderBoard({ tasksByStatus: status => status === task.status ? [task] : [], hasAnyTasks: true, onCardClick });
+    screen.getByText(task.title).closest('button')!.focus();
+    await userEvent.setup().keyboard('{Enter}');
+    expect(onCardClick).toHaveBeenCalledWith(task);
+  });
+
+  it('distinguishes a finished run awaiting review from an accepted task', () => {
+    const run = { status: 'done' as const, sessionKey: 'agent:linus:main', startedAt: 1, endedAt: 2 };
+    const review = makeTask({ id: 'pending', status: 'review', run });
+    const accepted = makeTask({ id: 'accepted', status: 'done', run });
+    renderBoard({
+      tasksByStatus: status => [review, accepted].filter(task => task.status === status),
+      hasAnyTasks: true,
+    });
+    expect(screen.getAllByText('Run finished · Awaiting review')).toHaveLength(1);
   });
 });

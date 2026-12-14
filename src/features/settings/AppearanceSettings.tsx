@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Monitor, Eye, Type, ALargeSmall, Code2, Columns3, Command, Gauge, Cpu } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { InlineSelect } from '@/components/ui/InlineSelect';
@@ -64,7 +65,17 @@ export function AppearanceSettings() {
     setEditorFontSize,
   } = useSettings();
 
+  const section = useRef<HTMLDivElement>(null);
+  const focusTheme = useRef(false);
+  const restoreThemeFocus = () => { focusTheme.current = true; };
+  useLayoutEffect(() => {
+    if (!focusTheme.current) return;
+    focusTheme.current = false;
+    section.current?.querySelector<HTMLButtonElement>('button[aria-label="Select theme"]')?.focus();
+  }, [theme]);
+
   const handleThemeChange = (next: string) => {
+    if (next === 'workbench-night') restoreThemeFocus();
     setTheme(next as ThemeName);
   };
 
@@ -73,9 +84,10 @@ export function AppearanceSettings() {
   };
 
   return (
-    <div className="space-y-0">
+    <div ref={section} className="space-y-0">
       {theme === 'workbench-night' && (
-        <NightAppearance sizes={FONT_SIZE_OPTIONS} triggerClassName={INLINE_SELECT_TRIGGER_CLASS} menuClassName={INLINE_SELECT_MENU_CLASS} />
+        <NightAppearance sizes={FONT_SIZE_OPTIONS} onThemeApplied={restoreThemeFocus}
+          triggerClassName={INLINE_SELECT_TRIGGER_CLASS} menuClassName={INLINE_SELECT_MENU_CLASS} />
       )}
       {/* Performance mode */}
       <div className="settings-row items-start justify-between">

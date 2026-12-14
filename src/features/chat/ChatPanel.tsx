@@ -322,20 +322,26 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     const container = scrollRef.current;
     if (!sentinel || !container) return;
 
+    let active = true;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries[0].isIntersecting || !loadMoreRef.current || !hasMoreRef.current) return;
+        if (!active || !entries[0].isIntersecting || !loadMoreRef.current || !hasMoreRef.current) return;
         // After a failure the Retry button asks for the page; rows read before it are still there to show
         if (olderStateRef.current === 'error' && !hiddenRef.current) return;
         captureAnchor();
         loadMoreRef.current();
       },
-      { root: container, rootMargin: '200px 0px 0px 0px', threshold: 0 },
+      // Fill a short room while following the latest reply. Only fetch beyond
+      // the viewport once the reader has started scrolling back.
+      { root: container, rootMargin: autoScroll ? '0px' : '200px 0px 0px 0px', threshold: 0 },
     );
 
     observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [loadMore, hasMore, topKey, captureAnchor]);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [autoScroll, loadMore, hasMore, topKey, captureAnchor]);
 
   // Pages the reader had loaded were dropped: the divider that says so is brought into view, unless the
   // chat follows the conversation (the reader is at the end, and has nothing above to miss)

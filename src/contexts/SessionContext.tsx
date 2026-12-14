@@ -41,8 +41,10 @@ const TERMINAL_PING_DEDUP_MS = 5_000;
 const FULL_SESSIONS_LIMIT = 1000;
 // Enough recent rows to confirm a common opening room before the full list.
 const RECENT_SESSIONS_LIMIT = 16;
-// The preview and the confirmed room's history each get at most half a second.
-const OPENING_STEP_TIMEOUT_MS = 500;
+// Keep discovery moving if the preview is missing. Once a room is confirmed,
+// a slow history reply can otherwise sit behind the much larger full list.
+const PREVIEW_TIMEOUT_MS = 500;
+const OPENING_HISTORY_TIMEOUT_MS = 1000;
 const MAIN_SESSION_KEY = 'agent:main:main';
 /**
  * The chat open in this browser tab, so a reload reopens it. Per tab (sessionStorage), so two tabs
@@ -861,9 +863,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (!requestedRecent.current && methods?.has('sessions.list') && !currentSessionRef.current && initial()) {
         requestedRecent.current = true;
         let deadline: ReturnType<typeof setTimeout> | undefined;
-        const startDeadline = () => {
+        const startDeadline = (timeoutMs: number) => {
           clearTimeout(deadline);
-          deadline = setTimeout(finishOpeningHistory, OPENING_STEP_TIMEOUT_MS);
+          deadline = setTimeout(finishOpeningHistory, timeoutMs);
         };
         void rpc('sessions.list', { limit: RECENT_SESSIONS_LIMIT }).then((result) => {
           const page = result as SessionsListResponse | null;
@@ -873,11 +875,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (!opening || page?.hasMore === false) finishOpeningHistory();
           // A slow preview can use almost the entire first timeout. Give
           // history a fresh window only if the full list is still waiting.
-          else if (resumeList.current) startDeadline();
+          else if (resumeList.current) startDeadline(OPENING_HISTORY_TIMEOUT_MS);
         }).catch(finishOpeningHistory);
         if (methods.has('chat.history')) {
           await new Promise<void>(resolve => {
-            startDeadline();
+            startDeadline(PREVIEW_TIMEOUT_MS);
             resumeList.current = () => { clearTimeout(deadline); resolve(); };
           });
           if (!mountedRef.current || refreshId !== refreshStartedRef.current) return;

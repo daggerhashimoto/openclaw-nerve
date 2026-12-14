@@ -48,11 +48,11 @@ const runResizeObservers = () => act(() => {
   for (const { callback, targets } of resizeObservers) if (targets.size > 0) callback([], {} as ResizeObserver);
 });
 
-const intersections: Array<{ callback: IntersectionObserverCallback; targets: Set<Element> }> = [];
+const intersections: Array<{ callback: IntersectionObserverCallback; targets: Set<Element>; margin: number }> = [];
 class FakeIntersectionObserver {
-  private entry: { callback: IntersectionObserverCallback; targets: Set<Element> };
-  constructor(callback: IntersectionObserverCallback) {
-    this.entry = { callback, targets: new Set() };
+  private entry: typeof intersections[number];
+  constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+    this.entry = { callback, targets: new Set(), margin: parseFloat(options?.rootMargin ?? '0') };
     intersections.push(this.entry);
   }
   observe(target: Element) { this.entry.targets.add(target); }
@@ -60,9 +60,9 @@ class FakeIntersectionObserver {
   disconnect() { this.entry.targets.clear(); }
 }
 /** The sentinel comes into view: tell the observers watching it. */
-const showSentinel = () => act(() => {
-  for (const { callback, targets } of intersections) {
-    if (targets.size > 0) callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+const showSentinel = (above = 0) => act(() => {
+  for (const { callback, targets, margin } of intersections) {
+    if (targets.size > 0) callback([{ isIntersecting: above <= margin } as IntersectionObserverEntry], {} as IntersectionObserver);
   }
 });
 
@@ -230,6 +230,25 @@ describe('the top of the transcript', () => {
   it('says loaded pages were dropped when a read could not be joined to them', () => {
     render(panel({ messages: rows(10, 14), hasMore: true, loadMore: () => true, older: { ...IDLE, reloaded: true } }));
     expect(screen.getByRole('separator', { name: 'Reloaded from the latest messages' })).toBeTruthy();
+  });
+
+  it('reads ahead above the viewport only while scrolling back', () => {
+    const loadMore = vi.fn(() => true);
+    const view = render(panel({ messages: rows(10, 17), hasMore: true, loadMore }));
+    const list = screen.getByRole('log', { name: 'Chat messages' });
+    layOut(list);
+    view.rerender(panel({ messages: rows(10, 17), hasMore: true, loadMore }));
+    expect(scrollTop).toBe(200);
+    showSentinel(162);
+    expect(loadMore).not.toHaveBeenCalled();
+    scrollTop = 140;
+    fireEvent.scroll(list);
+    showSentinel(102);
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    scrollTop = 200;
+    fireEvent.scroll(list);
+    showSentinel(162);
+    expect(loadMore).toHaveBeenCalledTimes(1);
   });
 
   it('asks for more when the sentinel comes into view, also while a page is out, so rows read ahead show', () => {

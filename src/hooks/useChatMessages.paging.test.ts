@@ -132,6 +132,31 @@ describe('reading older pages', () => {
     expect(onLatestHeartbeat).toHaveBeenLastCalledWith(time + 1000);
   });
 
+  it('stops startup read-ahead when a refresh already supplied older rows, and scrolls from the new cursor', async () => {
+    const entry = (id: string) => ({ role: 'user', content: id, __openclaw: { id } });
+    let finish!: (value: unknown) => void;
+    const page = new Promise(resolve => { finish = resolve; });
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ messages: [entry('new')], hasMore: true, olderCursor: 'initial' })
+      .mockReturnValueOnce(page)
+      .mockResolvedValueOnce({ messages: [entry('middle'), entry('new')], hasMore: true, olderCursor: 'refreshed' })
+      .mockResolvedValueOnce({ messages: [entry('old')] });
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
+    await act(async () => {
+      hook.result.current.resetMessageState(ROOM);
+      await hook.result.current.loadHistory(ROOM, { startup: true });
+      const refreshed = await readChatHistory({ rpc, sessionKey: ROOM, limit: 100 });
+      hook.result.current.stageRead(ROOM, refreshed).apply({ merge: true });
+      finish({ messages: [entry('middle')], olderCursor: 'stale' });
+    });
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.older.state).toBe('idle');
+    expect(hook.result.current.hasMore).toBe(true);
+    await act(async () => { hook.result.current.loadMore(); });
+    expect(rpc).toHaveBeenLastCalledWith('chat.history', { sessionKey: ROOM, cursor: 'refreshed', limit: OLDER_PAGE_LIMIT });
+    expect(hook.result.current.messages.map(row => row.rawText)).toEqual(['old', 'middle', 'new']);
+  });
+
   it('keeps the loader up when only hidden entries arrived before the next page', async () => {
     let finish!: (answer: unknown) => void;
     const older = new Promise(resolve => { finish = resolve; });
@@ -278,6 +303,39 @@ describe('reading older pages', () => {
     expect(gateway.historyRequests[before]).toMatchObject({ limit: FIRST_PAGE_LIMIT, maxBytes: FIRST_PAGE_MAX_BYTES });
     await scrollBack();
     expect(shape(all())).toEqual(rowsOf(entries));
+  });
+
+  it('refreshes a cached screen without retained pages before requesting older entries', async () => {
+    const gateway = pagedGateway(entries, 512_000);
+    const { open, scrollBack, all } = setup(gateway);
+    await open();
+    // Only three rooms keep all pages. The first still has its screen when reopened.
+    for (const key of ['two', 'three', 'four', 'five']) await open('agent:' + key + ':main');
+    const before = gateway.historyRequests.length;
+    await open();
+    expect(gateway.historyRequests[before]).toMatchObject({ limit: FIRST_PAGE_LIMIT, maxBytes: FIRST_PAGE_MAX_BYTES });
+    expect(gateway.historyRequests[before + 1]).toMatchObject({ limit: 50 });
+    await scrollBack();
+    expect(shape(all())).toEqual(rowsOf(entries));
+  });
+
+  it('keeps older pages and the visible window when a reply finishes while away', async () => {
+    const gateway = pagedGateway(entries, 512_000);
+    const { hook, currentSessionRef, open, scrollBack, all } = setup(gateway);
+    await open();
+    await scrollBack();
+    const count = all().length;
+    const first = hook.result.current.messages[0].msgId;
+    await open('agent:other:main');
+    const rows = processChatMessages([{ role: 'assistant', content: 'All done', timestamp: Date.now() }]);
+    act(() => {
+      hook.result.current.rememberBackgroundReply(ROOM, 'done', rows);
+      currentSessionRef.current = ROOM;
+      hook.result.current.resetMessageState(ROOM);
+    });
+    expect(all()).toHaveLength(count + 1);
+    expect(hook.result.current.messages.at(-1)?.rawText).toBe('All done');
+    expect(hook.result.current.messages[0].msgId).toBe(first);
   });
 
   it('asks the first page of a later room for a smaller byte budget once the gateway has given a cursor', async () => {
@@ -619,6 +677,23 @@ describe('a read of the newest entries that does not join what is loaded', () =>
       hook.result.current.stageRead(ROOM, await pending).apply({ merge: true });
     });
   }
+
+  it('keeps loaded pages when a background read stops short of the cached transcript', async () => {
+    const { gateway, hook, open, all, older, loaded, scrollBack } = await scrolledUp();
+    await open('agent:other:main');
+    const more = arrivals(entries, 120);
+    gateway.transcript.push(...(more as never[]));
+    const before = gateway.historyRequests.length;
+    act(() => { hook.result.current.rememberBackgroundReply(ROOM); });
+    await vi.waitFor(() => expect(gateway.canHandle).toBe(true));
+    await pump(gateway);
+    expect(gateway.historyRequests).toHaveLength(before + 1);
+    await open();
+    expect(older().reloaded).toBe(false);
+    expect(all()[0]).toBe(loaded[0]);
+    await scrollBack();
+    expect(shape(all())).toEqual(rowsOf([...entries, ...more]));
+  });
 
   it('reads back from its cursor until it joins, and keeps every page', async () => {
     const scene = await scrolledUp();

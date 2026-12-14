@@ -51,6 +51,7 @@ import {
   updateHighestSeq,
   HeartbeatRuns,
   RunClocks,
+  roomKeysForFrame,
   activeSessionStartedAt,
   extractLifecycleStartedAt,
   mergeActivity,
@@ -158,6 +159,7 @@ function showsRunGoing(classified: NonNullable<ReturnType<typeof classifyStreamE
 
 /** What the socket rejects a request with when it went out and its answer was lost (see useWebSocket). */
 const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected', 'Timeout']);
+const MAX_RESET_RUNS = 128;
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { connectionState, rpc, subscribe } = useGateway();
@@ -200,6 +202,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const runEpochRef = useRef(0);
   // Bumped by every reset of the open conversation: a read sent before one holds the conversation that is gone.
   const resetsRef = useRef(0);
+  // Switching rooms clears runsRef. Late frames from a reset run can still arrive on this connection.
+  const resetRunsRef = useRef(new Map<string, string>());
   const getRunEpoch = useCallback(() => runEpochRef.current, []);
   const runOverRef = useRef<() => void>(() => {});
   const onRunOver = useCallback(() => runOverRef.current(), []);
@@ -318,6 +322,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const {
     loadHistory,
+    rememberBackgroundReply,
     getAllMessages,
     applyMessageWindow,
     readTail,
@@ -394,7 +399,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [settleLostRun]);
 
   // ─── A run going on a room as it opens ────────────────────────────────────
-  // Frames of a room left are not kept, so a room opened mid-run (come back to,
+  // Stream fragments are not kept, so a room opened mid-run (come back to,
   // or loaded fresh) learns of its run from the history read: the gateway says
   // whether one is going and, on 2026.9+, sends what it streamed so far. This
   // puts that run on screen and never takes one down; recovery does that.
@@ -703,6 +708,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (connectionState !== 'connected' && connectionState !== 'reconnecting') {
       forgetRooms();
+      resetRunsRef.current = new Map();
       runClocks.clearAll();
     }
   }, [connectionState, forgetRooms, runClocks]);
@@ -841,7 +847,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       const committed = classifyCommittedRow(msg);
       if (committed) {
-        if (!isFrameOfRoom(committed.sessionKey, currentSessionRef.current)) return;
+        const room = committed.sessionKey;
+        if (!isFrameOfRoom(committed.sessionKey, currentSessionRef.current)) {
+          if (room && committed.role === 'assistant' && !heartbeatRuns.running(room)) {
+            for (const key of roomKeysForFrame(room)) rememberBackgroundReply(key);
+          }
+          return;
+        }
         if (heartbeatRuns.running(committed.sessionKey)) {
           heartbeatRowsPendingRef.current = true;
           return;
@@ -882,7 +894,25 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (!classified) return;
 
       const currentSk = currentSessionRef.current;
+      const room = classified.sessionKey;
+      const resetRoom = classified.runId && resetRunsRef.current.get(classified.runId);
+      if (resetRoom && isFrameOfRoom(room, resetRoom)) return;
       if (!isFrameOfRoom(classified.sessionKey, currentSk)) {
+        // The unread mark can be clicked before history catches up. Only keep
+        // completed assistant replies, without changing the open chat or playing TTS.
+        if (room && classified.type === 'chat_final' && classified.chatPayload) {
+          const messages = extractFinalMessages(classified.chatPayload);
+          for (const key of roomKeysForFrame(room)) {
+            const replies = processChatMessages(messages, { sessionKey: key })
+              .filter(row => row.role === 'assistant' && !row.isThinking && !row.streaming);
+            rememberBackgroundReply(key, classified.runId, replies);
+          }
+        } else if (room && classified.type === 'lifecycle_end') {
+          const lifecycle = classified.agentPayload?.data as { phase?: unknown } | undefined;
+          if (lifecycle?.phase === 'end') {
+            for (const key of roomKeysForFrame(room)) rememberBackgroundReply(key, classified.runId);
+          }
+        }
         // Track run start/end clocks for background sessions too, so opening or
         // returning to another agent/subagent mid-flight resumes from its real start.
         if (classified.sessionKey) {
@@ -1306,6 +1336,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [
     getAllMessages,
     applyMessageWindow,
+    rememberBackgroundReply,
     noteRunEnded,
     setProcessingStage,
     setLastEventTimestamp,
@@ -1529,8 +1560,25 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setShowResetConfirm(false);
     const resetSession = currentSessionRef.current;
     if (!resetSession) return;
+    // Take the ids before awaiting the reset, in case the user leaves this room meanwhile.
+    const resetRuns = resetRunsRef.current;
+    const ids = new Set<string>();
+    for (const row of getAllMessages().slice(-MAX_RESET_RUNS)) {
+      const id = row.liveFinal?.runId ?? row.terminalRunId;
+      if (id) ids.add(id);
+    }
+    // Keep active runs last so a long transcript cannot evict them from the bounded map.
+    for (const id of runsRef.current.keys()) ids.add(id);
+    const running = runClocks.get(resetSession)?.runId;
+    if (running) ids.add(running);
     try {
       await rpc('sessions.reset', { key: resetSession });
+      if (resetRuns !== resetRunsRef.current) return;
+      if (currentSessionRef.current === resetSession) {
+        for (const id of runsRef.current.keys()) ids.add(id);
+      }
+      for (const id of ids) resetRuns.set(id, resetSession);
+      while (resetRuns.size > MAX_RESET_RUNS) resetRuns.delete(resetRuns.keys().next().value as string);
       runClocks.clear(resetSession);
       // Evict cached room and oversized-row state for the reset session even if the user switched rooms.
       msgHook.discardHistory(resetSession);
@@ -1569,7 +1617,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => [...prev, msg]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
-  }, [msgHook, recoveryHook, resetStreamState, rpc, runClocks]);
+  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks]);
 
   const cancelReset = useCallback(() => {
     setShowResetConfirm(false);

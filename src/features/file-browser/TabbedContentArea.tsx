@@ -7,8 +7,10 @@
  */
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
-import { type ReactNode, lazy, Suspense } from 'react';
+import { type ReactNode, lazy, Suspense, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import { fileTabId } from './fileTabId';
+import { NightTabs, NightFileBar } from './NightTabs';
 import { EditorTabBar } from './EditorTabBar';
 import { ImageViewer } from './ImageViewer';
 import { MarkdownDocumentView } from './MarkdownDocumentView';
@@ -21,7 +23,13 @@ import { BeadViewerTab, type BeadLinkTarget, type OpenBeadTab } from '@/features
 // Lazy-load CodeMirror editor: keeps it out of the initial bundle
 const FileEditor = lazy(() => import('./FileEditor'));
 
+const NightChanges = lazy(() => import('./NightChanges'));
+
 interface TabbedContentAreaProps {
+  night?: boolean;
+  linkNotice?: { path: string; error?: string } | null;
+  onCancelLink?: () => void;
+  onRevealFolder?: (path: string) => void;
   activeTab: string;
   openFiles: OpenFile[];
   openBeads?: OpenBeadTab[];
@@ -65,23 +73,33 @@ export function TabbedContentArea({
   pathLinkAliases,
   chatPanel,
   visible = true,
+  night = false,
+  linkNotice,
+  onCancelLink,
+  onRevealFolder,
 }: TabbedContentAreaProps) {
+  const Tabs = night ? NightTabs : EditorTabBar;
+  const selected = night ? openFiles.find(file => fileTabId(file.path) === activeTab) : undefined;
+  const [comparison, setComparison] = useState<{ path: string; agentId: string } | null>(null);
+  const comparing = Boolean(selected?.dirty && !selected.locked && comparison?.path === selected.path
+    && comparison.agentId === workspaceAgentId);
+  if (comparison && !comparing) setComparison(null);
   const hasOpenTabs = openFiles.length > 0 || openBeads.length > 0;
   // The tab on screen changed on disk under unsaved edits, or a save of it met a newer version. The notice
   // belongs to that tab: it names the file, stays until the operator acts, and acts on that file alone.
-  const conflictFile = openFiles.find((file) => file.path === activeTab && file.changedOnDisk);
+  const conflictFile = openFiles.find((file) => fileTabId(file.path) === activeTab && file.changedOnDisk);
   // A save of the tab on screen failed for another reason (Nerve restarting, a dropped link, a file too large).
   // The edits stay in the tab; the conflict notice, when there is one, comes first. A tab with nothing unsaved
   // (Reload took the disk version) has nothing left to save, so it shows nothing.
   const saveFailedFile = conflictFile
     ? undefined
-    : openFiles.find((file) => file.path === activeTab && file.dirty && file.saveError);
+    : openFiles.find((file) => fileTabId(file.path) === activeTab && file.dirty && file.saveError);
 
   return (
     <div className="h-full flex flex-col min-h-0 min-w-0">
       {/* Tab bar: only shown when files are open */}
       {hasOpenTabs && (
-        <EditorTabBar
+        <Tabs
           activeTab={activeTab}
           openFiles={openFiles}
           openBeads={openBeads}
@@ -90,8 +108,25 @@ export function TabbedContentArea({
         />
       )}
 
+      {selected && (
+        <NightFileBar
+          key={workspaceAgentId + ':' + selected.path}
+          file={selected}
+          comparing={comparing}
+          onCompare={() => setComparison(comparing ? null : { path: selected.path, agentId: workspaceAgentId })}
+          onSave={() => onSaveFile(selected.path)}
+          onFolder={onRevealFolder}
+        />
+      )}
+
       {/* Content area */}
       <div className="flex-1 min-h-0 relative">
+        {night && linkNotice && (
+          <div role="status" className="absolute inset-x-2 top-2 z-20 mx-auto flex w-fit max-w-[95%] items-center gap-2 rounded border border-border bg-popover px-3 py-2 text-sm nerve-menu-shadow">
+            <span className="min-w-0 truncate" title={linkNotice.path}>{linkNotice.error ?? 'Opening'} {linkNotice.path}</span>
+            <button type="button" className="shell-icon-button shrink-0" aria-label={linkNotice.error ? 'Dismiss' : 'Cancel opening file'} onClick={onCancelLink}><X size={14} /></button>
+          </div>
+        )}
         {/* Chat panel: always mounted, hidden when file tab is active */}
         <div
           className={activeTab === 'chat' || !hasOpenTabs ? 'h-full' : 'hidden'}
@@ -105,40 +140,47 @@ export function TabbedContentArea({
         {/* File editors: one per open file, only active one visible */}
         {openFiles.map((file) => (
           <div
-            key={file.path}
-            className={activeTab === file.path ? 'h-full' : 'hidden'}
+            key={workspaceAgentId + ':' + file.path}
+            className={activeTab === fileTabId(file.path) ? 'h-full' : 'hidden'}
             role="tabpanel"
-            id={`tabpanel-${file.path}`}
-            aria-labelledby={`tab-${file.path}`}
+            id={`tabpanel-${fileTabId(file.path)}`}
+            aria-labelledby={`tab-${fileTabId(file.path)}`}
           >
-            {isImageFile(file.name) ? (
-              <ImageViewer file={file} agentId={workspaceAgentId} />
-            ) : isPdfFile(file.name) ? (
-              <PdfViewer file={file} agentId={workspaceAgentId} />
-            ) : isVideoFile(file.name) || isAudioFile(file.name) ? (
-              <MediaViewer file={file} agentId={workspaceAgentId} active={visible && activeTab === file.path} />
-            ) : isMarkdownFile(file.name) ? (
-              <MarkdownDocumentView
-                file={file}
-                active={visible && activeTab === file.path}
-                onContentChange={onContentChange}
-                onSave={onSaveFile}
-                onRetry={onRetryFile}
-                onOpenWorkspacePath={onOpenWorkspacePath}
-                onOpenBeadId={onOpenBeadId}
-                pathLinkAliases={pathLinkAliases}
-                workspaceAgentId={workspaceAgentId}
-              />
-            ) : (
-              <Suspense fallback={<LoadingStatus label="Loading editor" fill />}>
-                <FileEditor
+            {comparing && selected === file && (
+              <Suspense fallback={<LoadingStatus label="Comparing changes" fill />}>
+                <NightChanges file={file} />
+              </Suspense>
+            )}
+            <div className={comparing && selected === file ? 'hidden' : 'h-full'}>
+              {isImageFile(file.name) ? (
+                <ImageViewer file={file} agentId={workspaceAgentId} />
+              ) : isPdfFile(file.name) ? (
+                <PdfViewer file={file} agentId={workspaceAgentId} />
+              ) : isVideoFile(file.name) || isAudioFile(file.name) ? (
+                <MediaViewer file={file} agentId={workspaceAgentId} active={visible && activeTab === fileTabId(file.path)} />
+              ) : isMarkdownFile(file.name) ? (
+                <MarkdownDocumentView
                   file={file}
+                  active={visible && activeTab === fileTabId(file.path)}
                   onContentChange={onContentChange}
                   onSave={onSaveFile}
                   onRetry={onRetryFile}
+                  onOpenWorkspacePath={onOpenWorkspacePath}
+                  onOpenBeadId={onOpenBeadId}
+                  pathLinkAliases={pathLinkAliases}
+                  workspaceAgentId={workspaceAgentId}
                 />
-              </Suspense>
-            )}
+              ) : (
+                <Suspense fallback={<LoadingStatus label="Loading editor" fill />}>
+                  <FileEditor
+                    file={file}
+                    onContentChange={onContentChange}
+                    onSave={onSaveFile}
+                    onRetry={onRetryFile}
+                  />
+                </Suspense>
+              )}
+            </div>
           </div>
         ))}
 
@@ -168,7 +210,7 @@ export function TabbedContentArea({
 
         {/* Conflict notice: keep the tab's edits (save over the disk) or take the disk version */}
         {conflictFile && (
-          <div
+          <div data-night-save-notice={night || undefined}
             role="status"
             className="absolute bottom-4 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover py-1 pl-3 pr-1 text-[0.867rem] nerve-menu-shadow animate-fade-in"
           >
@@ -209,7 +251,7 @@ export function TabbedContentArea({
 
         {/* Save failure notice: the edits are still in the tab, so the save can be tried again */}
         {saveFailedFile && (
-          <div
+          <div data-night-save-notice={night || undefined}
             role="alert"
             className="absolute bottom-4 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover py-1 pl-3 pr-1 text-[0.867rem] nerve-menu-shadow animate-fade-in"
           >

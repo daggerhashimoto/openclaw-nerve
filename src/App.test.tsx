@@ -214,6 +214,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     panelRatio: 60,
     setPanelRatio: vi.fn(),
     toggleTelemetry: vi.fn(),
+    theme: localStorage.getItem('oc-theme'),
     setTheme: vi.fn(),
     setFont: vi.fn(),
     kanbanVisible: settingsContext.kanbanVisible,
@@ -920,6 +921,31 @@ describe('App closing a file tab with unsaved edits', () => {
     dirtyStateByAgent.bravo = false;
   });
 
+  it('reveals a picked session over an open Night editor without closing its draft', async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    render(<App />);
+    act(() => paletteSessionSelect.current?.('agent:alpha:subagent:abc'));
+    await waitFor(() => expect(setActiveFileTab).toHaveBeenCalledWith('chat'));
+    expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
+    expect(closeFileSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the most recent link when an earlier Night file lookup arrives late', async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    let finish!: (response: Response) => void;
+    const response = new Promise<Response>(resolve => { finish = resolve; });
+    render(<App />);
+    const link = await screen.findByRole('button', { name: 'Follow file link' });
+    vi.mocked(fetch).mockReturnValueOnce(response).mockResolvedValueOnce(
+      Response.json({ ok: true, path: 'latest.md', type: 'file' }),
+    );
+    fireEvent.click(link);
+    fireEvent.click(link);
+    await waitFor(() => expect(openFileSpy).toHaveBeenCalledWith('latest.md'));
+    await act(async () => { finish(Response.json({ ok: true, path: 'old.md', type: 'file' })); });
+    expect(openFileSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a file link that resolves after switching workspaces', async () => {
     let finish!: (response: Response) => void;
     const response = new Promise<Response>(resolve => { finish = resolve; });
@@ -1182,6 +1208,19 @@ describe('App workspace switch guard', () => {
 
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
     expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument();
+  });
+
+  it('waits for the destination workspace before selecting Chat after Save and switch', async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    const view = render(<App />);
+    setActiveFileTab.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Select Bravo' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and switch' }));
+    await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main'));
+    expect(setActiveFileTab).not.toHaveBeenCalled();
+    sessionContext.currentSession = 'agent:bravo:main';
+    view.rerender(<App />);
+    expect(setActiveFileTab).toHaveBeenCalledExactlyOnceWith('chat');
   });
 
   it('guards cross-agent session selection until save and switch completes', async () => {
@@ -2147,7 +2186,7 @@ describe('App Desk landing', () => {
     dirtyStateByAgent.alpha = true;
     saveAllDirtyFilesByAgent.alpha.mockResolvedValue({ ok: true });
     setActiveFileTab.mockClear();
-    render(<App />);
+    const view = render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention other agent' }));
     expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
@@ -2165,7 +2204,10 @@ describe('App Desk landing', () => {
 
     await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
-    expect(setActiveFileTab).toHaveBeenCalledWith('chat');
+    expect(setActiveFileTab).not.toHaveBeenCalled();
+    sessionContext.currentSession = 'agent:bravo:main';
+    view.rerender(<App />);
+    expect(setActiveFileTab).toHaveBeenCalledExactlyOnceWith('chat');
   });
 
   it('opens a proposal in the board, and choosing a view chip ends the trip from the brief', () => {

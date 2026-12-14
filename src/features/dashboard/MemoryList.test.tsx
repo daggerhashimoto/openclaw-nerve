@@ -141,6 +141,19 @@ describe('MemoryList', () => {
     expect(screen.getByText('Existing')).toBeInTheDocument();
   });
 
+  it('lets the first Escape dismiss the new memory dialog above an open menu', async () => {
+    const user = userEvent.setup();
+    render(<MemoryList compact agentId="alpha" memories={[
+      { type: 'section', text: 'Planning' },
+    ]} onRefresh={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Memory actions' }));
+    screen.getByRole('button', { name: 'Add new memory' }).focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('dialog')).toBeVisible();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('leaves Escape for the current panel when the memory menu is hidden', async () => {
     const user = userEvent.setup();
     const { container } = render(<MemoryList compact agentId="alpha" memories={[

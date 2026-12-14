@@ -208,6 +208,8 @@ export interface ChatMsg {
   terminalPart?: number;
   /** A live frame reconciled to this row under a different id. Never sent to the gateway. */
   reconciledRunId?: string;
+  /** Identity of an ID-less live reply replaced by this transcript row. Local only. */
+  reconciledFinal?: { pinKey: string; timestamp: number };
   /**
    * On a prompt from history that is the Claude CLI session import's copy of a prompt (no send
    * key) and whose gateway row was not in the same read. It shows alone when a read starts

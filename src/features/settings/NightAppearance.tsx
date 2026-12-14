@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { useSettings, type Appearance } from '@/contexts/SettingsContext';
 import { themes, themeNames, type ThemeName } from '@/lib/themes';
@@ -15,15 +15,23 @@ export function NightAppearance({ sizes, onThemeApplied, ...style }: Props) {
   const { theme, font, fontSize, applyAppearance } = useSettings();
   const [draft, setDraft] = useState<Appearance | null>(null);
   const [failed, setFailed] = useState(false);
+  const controls = useRef<HTMLDivElement>(null);
+  const lastEdited = useRef<HTMLButtonElement | null>(null);
   const current = draft ?? { theme, font, fontSize };
   const sample = themes[current.theme];
   const workbench = sample.world === 'workbench';
   const changed = current.theme !== theme || current.font !== font || current.fontSize !== fontSize;
   function edit(change: Partial<Appearance>) {
+    const label = change.theme !== undefined ? 'Select theme' : change.font !== undefined ? 'Select font' : 'Select font size';
+    lastEdited.current = controls.current?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ?? null;
     setFailed(false);
     setDraft({ ...current, ...change });
   }
-  function cancel() {
+  function finishPreview(replacingTheme: boolean) {
+    // Cancel disappears and Apply becomes disabled. A theme swap remounts
+    // these selectors, so the parent handles that case after layout.
+    if (replacingTheme) onThemeApplied();
+    else lastEdited.current?.focus();
     setDraft(null);
     setFailed(false);
   }
@@ -32,8 +40,7 @@ export function NightAppearance({ sizes, onThemeApplied, ...style }: Props) {
       setFailed(true);
       return;
     }
-    if (current.theme !== theme) onThemeApplied();
-    cancel();
+    finishPreview(current.theme !== theme);
   }
   const sampleStyle: CSSProperties = {
     ...sample.colors,
@@ -52,7 +59,7 @@ export function NightAppearance({ sizes, onThemeApplied, ...style }: Props) {
         <p>The release notes are ready for review.</p>
         <span aria-hidden="true">View changes</span>
       </div>
-      <div className="night-preferences">
+      <div className="night-preferences" ref={controls}>
         <div><span>Theme</span>
           <InlineSelect {...style} ariaLabel="Select theme" value={current.theme}
             options={themeNames.map(name => ({ value: name, label: themes[name].label }))}
@@ -71,7 +78,7 @@ export function NightAppearance({ sizes, onThemeApplied, ...style }: Props) {
       {failed && <p role="alert">Couldn’t save your appearance. Allow site storage or free up space, then try again.</p>}
       <div className="night-apply">
         <span role="status">{changed ? 'Preview only' : 'Current appearance'}</span>
-        {changed && <button type="button" className="shell-chip" onClick={cancel}>Cancel</button>}
+        {changed && <button type="button" className="shell-chip" onClick={() => finishPreview(false)}>Cancel</button>}
         <button type="button" disabled={!changed} onClick={save}>{failed ? 'Try again' : 'Apply'}</button>
       </div>
     </section>

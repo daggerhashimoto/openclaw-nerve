@@ -907,10 +907,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           for (const key of roomKeysForFrame(room)) {
             const replies = processChatMessages(messages, { sessionKey: key })
               .filter(row => row.role === 'assistant' && !row.isThinking && !row.streaming);
-            rememberBackgroundReply(key, classified.runId, replies);
+            const retained = rememberBackgroundReply(key, classified.runId, replies);
             if (noteReply && replies.length) {
-              const reply = replies[replies.length - 1];
-              noteReply(key, classified.runId, replyExcerpt(reply.rawText));
+              const reply = retained ?? replies[replies.length - 1];
+              noteReply(key, classified.runId ?? reply.terminalRunId, replyExcerpt(reply.rawText), reply.timestamp.getTime());
             }
           }
         } else if (room && classified.type === 'lifecycle_end') {

@@ -131,6 +131,26 @@ describe('AppearanceSettings', () => {
     expect(openOptions('Select theme')).toEqual(['Night', 'Daylight', 'Workbench Night', 'Workbench Paper']);
   });
 
+  it.each([
+    ['Select font size', 'Cancel'],
+    ['Select font size', 'Apply'],
+    ['Select font', 'Apply'],
+    ['Select theme', 'Cancel'],
+  ])('returns focus to %s after %s without replacing Appearance', (name, action) => {
+    theme = 'workbench-night';
+    if (action === 'Apply') applyAppearance.mockReturnValueOnce(true);
+    render(<AppearanceSettings />);
+    const selector = screen.getByRole('button', { name });
+    selector.focus();
+    for (const key of ['Enter', 'End', 'Enter']) fireEvent.keyDown(selector, { key });
+    const button = screen.getByRole('button', { name: action });
+    button.focus();
+    fireEvent.click(button);
+    expect(selector).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  });
+
   it('keeps keyboard focus in Appearance across both selector replacements', () => {
     const view = render(<AppearanceSettings />);
     const trigger = screen.getByRole('button', { name: 'Select theme' });

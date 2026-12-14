@@ -40,6 +40,16 @@ export interface WorkspaceSearch extends Omit<SearchScope, 'paths' | 'tasks'> {
 
 export function searchLoaded(commands: Command[], input: string, source: WorkspaceSearch, rows?: Sources) {
   const searching = !!input.trim();
+  let tasks: readonly KanbanTask[] | undefined;
+  if (searching && source.showTasks && rows?.tasks !== 'unavailable') {
+    tasks = source.loadedTasks ?? taskReads.loadedRows();
+    if (rows?.tasks) {
+      // The full board determines membership. A filtered view may have a
+      // fresher revision but must never bring back a deleted task.
+      const ids = new Set(rows.tasks.map(task => task.id));
+      tasks = [...tasks.filter(task => ids.has(task.id)), ...rows.tasks];
+    }
+  }
   return workspaceResults(commands, input, {
     ...source,
     memories: source.memoriesFailed ? [] : source.memories,
@@ -47,8 +57,7 @@ export function searchLoaded(commands: Command[], input: string, source: Workspa
       ...visiblePaths(source.loadedEntries ?? loadedTree(source.tree, source.agent), source.openPaths),
       ...(typeof rows?.files === 'object' ? rows.files.paths : []),
     ] : [],
-    tasks: searching && source.showTasks && rows?.tasks !== 'unavailable'
-      ? rows?.tasks ?? source.loadedTasks ?? taskReads.loadedRows() : undefined,
+    tasks,
   });
 }
 

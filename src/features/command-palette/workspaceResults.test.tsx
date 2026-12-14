@@ -131,6 +131,9 @@ describe('Night search', () => {
     expect(results([old, latest], 'Old title')).toEqual([]);
     const [current] = results([latest, old], 'Final title');
     expect(current.detail).toContain('done');
+    const loaded = { ...source, showTasks: true, loadedTasks: [latest] };
+    expect(searchLoaded([], 'Final title', loaded, { tasks: [old] })[0].detail).toContain('done');
+    expect(searchLoaded([], 'Final title', loaded, { tasks: [] })).toEqual([]);
     const rows = results([replacement, latest], 'Final title');
     expect(rows).toHaveLength(1);
     expect(rows[0].detail).toContain('todo');

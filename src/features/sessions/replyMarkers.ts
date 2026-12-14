@@ -5,6 +5,8 @@ import { isBlankAssistantRow } from '@/features/chat/types';
 export interface ReplyMarker {
   runId?: string;
   received: number;
+  /** Timestamp from the actual final, which can precede delivery by several seconds. */
+  replyAt?: number;
   preview: string;
 }
 
@@ -21,6 +23,12 @@ export function replyIndex(rows: ChatMsg[], marker: ReplyMarker | undefined): nu
     const id = row.terminalRunId ?? row.liveFinal?.runId;
     if (marker.runId && id) {
       if (marker.runId === id || marker.runId === row.reconciledRunId) return i;
+      continue;
+    }
+    // Match the delivered object, even if history has since supplied its own timestamp.
+    if (!marker.runId && marker.replyAt !== undefined) {
+      if ((row.timestamp.getTime() === marker.replyAt || row.reconciledFinal?.timestamp === marker.replyAt)
+        && replyExcerpt(row.rawText) === marker.preview) return i;
       continue;
     }
     // Some gateways omit the run id in history. Do not consume an older cached answer.

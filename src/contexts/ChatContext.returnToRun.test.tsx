@@ -144,11 +144,12 @@ describe('ChatContext when coming back to a room mid-run', () => {
       }),
     }));
     const replyMarkers = new Map<string, { preview: string; received: number }>();
+    const noteReply = vi.fn();
     const markSessionRead = vi.fn((key: string, expected: unknown) => {
       if (replyMarkers.get(key) === expected) replyMarkers.delete(key);
     });
     vi.doMock('./SessionContext', () => ({
-      useSessionContext: () => ({ currentSession: gateway.currentSession, sessions: [], replyMarkers, markSessionRead }),
+      useSessionContext: () => ({ currentSession: gateway.currentSession, sessions: [], replyMarkers, markSessionRead, noteReply }),
     }));
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
@@ -216,7 +217,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
 
     const failReset = () => { failing.reset = true; };
 
-    return { failReset, deferred, replyMarkers, markSessionRead, getChat: () => chat!, emit, rerenderWith, goTo, settle, hold, held, releaseReads, runGoing, runOver, rooms, calls, chatFrame, agentFrame };
+    return { failReset, deferred, replyMarkers, markSessionRead, noteReply, getChat: () => chat!, emit, rerenderWith, goTo, settle, hold, held, releaseReads, runGoing, runOver, rooms, calls, chatFrame, agentFrame };
   }
 
   const activity = (chat: ChatApi) => chat.activityLog.map((e) => [e.id, e.phase, e.startedAt]);
@@ -225,6 +226,18 @@ describe('ChatContext when coming back to a room mid-run', () => {
     const text = 'Found it: the disk is full.';
     const message = { role: 'assistant', content: [{ type: 'text', text }], timestamp: NOW + 5_000 };
     const texts = (chat: ChatApi) => chat.messages.map(m => m.rawText);
+
+    it('marks a delayed reply without a run ID with the timestamp of the cached row', async () => {
+      const t = await setup(MAIN);
+      await t.goTo(LINUS);
+      const timestamp = NOW - 5000;
+      t.emit('chat', { state: 'final', sessionKey: MAIN, message: { ...message, timestamp } });
+      expect(t.noteReply).toHaveBeenCalledWith(MAIN, undefined, text, timestamp);
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      expect(t.getChat().messages.at(-1)?.timestamp.getTime()).toBe(timestamp);
+      await t.releaseReads();
+    });
 
     it('opens with the reply before the read returns, then shows its recorded copy just once', async () => {
       const t = await setup(MAIN);

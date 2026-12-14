@@ -20,6 +20,7 @@
  */
 import type { ChatHistoryResponse, ChatMessage } from '@/types';
 import type { ChatMsg } from '@/features/chat/types';
+import { messageKey } from '../nightTurns';
 import { latestHeartbeatAt, prepareTurns, processTurns, transcriptRowId } from './loadHistory';
 import { readRunReport } from './inFlightRun';
 import type { RunReport } from './inFlightRun';
@@ -435,18 +436,22 @@ function carryingLiveFinals(rows: ChatMsg[], recorded: ReadonlyMap<ChatMsg, numb
   let result = rows;
   // Preserve only identities already established by reconciliation. Never
   // acknowledge a different run on the strength of a matching preview.
-  const aliases = new Map<string, string>();
+  const aliases = new Map<string, Pick<ChatMsg, 'reconciledRunId' | 'reconciledFinal'>>();
   for (const row of onScreen) {
-    if (row.terminalRunId && row.reconciledRunId) aliases.set(row.terminalRunId, row.reconciledRunId);
+    if (!row.terminalRunId) continue;
+    if (row.reconciledRunId) aliases.set(row.terminalRunId, { reconciledRunId: row.reconciledRunId });
+    else if (row.reconciledFinal) aliases.set(row.terminalRunId, { reconciledFinal: row.reconciledFinal });
   }
   for (const [live, at] of recorded) {
     const terminal = rows[at].terminalRunId;
+    if (!terminal) continue;
     const id = live.liveFinal?.runId;
-    if (terminal && id && id !== terminal) aliases.set(terminal, id);
+    if (!id) aliases.set(terminal, { reconciledFinal: { pinKey: messageKey(live), timestamp: live.timestamp.getTime() } });
+    else if (id !== terminal) aliases.set(terminal, { reconciledRunId: id });
   }
   if (aliases.size) result = rows.map(row => {
     const alias = row.terminalRunId && aliases.get(row.terminalRunId);
-    return alias ? { ...row, reconciledRunId: alias } : row;
+    return alias && row.terminalPart === undefined ? { ...row, ...alias } : row;
   });
   const claimed = new Set<number>();
   for (const [live, at] of recorded) {

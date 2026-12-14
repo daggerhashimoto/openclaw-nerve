@@ -910,7 +910,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             rememberBackgroundReply(key, classified.runId, replies);
             if (noteReply && replies.length) {
               const reply = replies[replies.length - 1];
-              noteReply(key, classified.runId, replyExcerpt(reply.rawText));
+              noteReply(key, classified.runId, replyExcerpt(reply.rawText), reply.timestamp.getTime());
             }
           }
         } else if (room && classified.type === 'lifecycle_end') {

@@ -40,6 +40,16 @@ describe('Night search', () => {
     expect(jump).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['İ', 'A'])('shows the matched word after a long %s prefix in messages and memories', (letter) => {
+    const source = scope();
+    const text = letter.repeat(100) + 'Needle' + 'x'.repeat(200);
+    const rows = workspaceResults([], 'needle', {
+      ...source, paths: [], messages: [{ ...source.messages[0], rawText: text }], memories: [{ type: 'item', text }],
+    });
+    expect(rows.map(row => row.category)).toEqual(['messages', 'memories']);
+    for (const row of rows) expect(row.label).toContain(letter.repeat(32) + 'Needle');
+  });
+
   it('uses only the active agent listing and excludes hidden paths and a hidden board', () => {
     const source = scope();
     const entries = [{ type: 'file' as const, path: 'release.txt', name: 'release.txt' }];

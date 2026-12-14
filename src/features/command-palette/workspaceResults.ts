@@ -1,6 +1,7 @@
 import type { ChatMsg } from '@/features/chat/types';
 import { holdsQuery } from '@/features/chat/useMessageSearch';
 import { loadedTree, type TreeSnapshot } from '@/features/file-browser/hooks/useFileTree';
+import { isRawAssetFile } from '@/features/file-browser/utils/fileTypes';
 import type { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import { taskReads } from '@/features/kanban/lib/boardReads';
 import type { TreeEntry } from '@/features/file-browser/types';
@@ -47,12 +48,29 @@ export function visiblePaths(tree: TreeEntry[], open: string[]) {
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       if (entry.type === 'file') {
-        if (!entry.binary) paths.add(entry.path);
+        if (!entry.binary || isRawAssetFile(entry.name)) paths.add(entry.path);
       } else if (entry.children) visit(entry.children);
     }
   }
   visit(tree);
   return [...paths];
+}
+
+// The background reader and filtered board can overlap. A recreated task
+// starts at version one, so compare creation times before comparing revisions.
+function currentTasks(tasks: readonly KanbanTask[]) {
+  const current = new Map<string, KanbanTask>();
+  for (const task of tasks) {
+    const old = current.get(task.id);
+    if (old) {
+      const order = task.createdAt - old.createdAt
+        || (task.creationId === old.creationId ? task.version - old.version : 0)
+        || task.updatedAt - old.updatedAt;
+      if (order < 0) continue;
+    }
+    current.set(task.id, task);
+  }
+  return current.values();
 }
 
 // Anonymous in-memory records still need stable identity if a preceding row arrives.
@@ -124,9 +142,9 @@ export function workspaceResults(commands: Command[], input: string, scope: Sear
     }
   }
   if (term) {
-    for (const task of scope.tasks ?? []) {
+    for (const task of currentTasks(scope.tasks ?? [])) {
       if (matches(task.title)) add({
-        id: 'task-' + task.id, label: task.title, category: 'tasks',
+        id: 'task-' + JSON.stringify([task.id, task.creationId ?? task.createdAt]), label: task.title, category: 'tasks',
         detail: 'Shared board · ' + task.status, action: () => scope.onTask(task.id),
       });
     }

@@ -220,13 +220,19 @@ export function markLiveFinal(rows: ChatMsg[], runId?: string): ChatMsg[] {
  * frame names, when it names one.
  */
 export function mergeFinalMessages(existing: ChatMsg[], incoming: ChatMsg[], runId?: string): ChatMsg[] {
-  if (incoming.length === 0) return existing;
+  return mergeFinalRows(existing, incoming, runId).rows;
+}
+
+/** Return the row that actually represents the final, including when history arrived first. */
+function mergeFinalRows(existing: ChatMsg[], incoming: ChatMsg[], runId?: string): { rows: ChatMsg[]; final?: ChatMsg } {
+  if (incoming.length === 0) return { rows: existing };
   const merged = [...existing];
   // Rows that already took an incoming row's place, so one row never stands in for two.
   const claimed = new Set<ChatMsg>();
 
   // The reply that ends the run is the last of the frame that is not thinking
   const endsRun = incoming.map((row) => row.role === 'assistant' && !row.isThinking).lastIndexOf(true);
+  let final = incoming[endsRun];
 
   for (const [index, msg] of incoming.entries()) {
     let match = runTerminalCopy(merged, msg, runId, claimed, index === endsRun);
@@ -237,6 +243,12 @@ export function mergeFinalMessages(existing: ChatMsg[], incoming: ChatMsg[], run
     const turnStart = currentTurnStart(merged);
     for (let i = merged.length - 1; match < 0 && i >= turnStart; i--) {
       if (claimed.has(merged[i])) continue;
+      // A background prompt may be missing. A nearby timestamp and repeated
+      // words cannot establish that the cached answer belongs to this turn.
+      if (msg.liveFinal?.background) {
+        const id = transcriptRowId(msg);
+        if (id ? id !== transcriptRowId(merged[i]) : merged[i].timestamp.getTime() !== msg.timestamp.getTime()) continue;
+      }
       // A frame can name another run than history does, or none, and come minutes late: the
       // turn's recorded ending reply with the same words is its copy, whenever it was recorded.
       if (isLikelyDuplicateMessage(merged[i], msg) || (!msg.isThinking && isRecordedEndingReply(merged[i], msg))) match = i;
@@ -252,6 +264,7 @@ export function mergeFinalMessages(existing: ChatMsg[], incoming: ChatMsg[], run
             ...(msg.extractedImages?.length ? { extractedImages: msg.extractedImages } : {}),
           };
         }
+        if (index === endsRun) final = merged[match];
         claimed.add(merged[match]);
       } else {
         merged[match] = msg;
@@ -278,7 +291,7 @@ export function mergeFinalMessages(existing: ChatMsg[], incoming: ChatMsg[], run
     merged.push(msg.msgId ? msg : { ...msg, msgId: generateMsgId() });
   }
 
-  return merged;
+  return { rows: merged, final };
 }
 
 export function patchThinkingDuration(messages: ChatMsg[], durationMs: number): ChatMsg[] {
@@ -912,12 +925,13 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
       // A background cache may lack the new prompt. Its last answer can
       // have identical words while belonging to a different completed run.
       const previous = kept?.rows ?? [];
-      const rows = runId
-        ? previous.concat(replies.map(row => ({ ...row, liveFinal: { runId, background: true } })))
-        : mergeFinalMessages(previous, markLiveFinal(replies));
+      const incoming = replies.map(row => ({ ...row, liveFinal: { runId, background: true } }));
+      const { rows, final } = runId
+        ? { rows: previous.concat(incoming), final: incoming.at(-1) }
+        : mergeFinalRows(previous, incoming);
       const visible = kept && visibleAfterAppend(kept.rows, kept.visible, rows);
       rememberRoom(room, rows, kept?.history ?? null, visible, kept?.speculative ?? true);
-      return;
+      return final;
     }
     // History supplies missing text and puts a distinct second final in transcript order.
     // Coalesce notices and let a following final cancel the read.

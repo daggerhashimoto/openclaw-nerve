@@ -74,6 +74,31 @@ it('moves a live pin to its recorded run and keeps it after a reload without the
   expect(screen.getByLabelText('Unpin message')).toBeInTheDocument();
 });
 
+it('keeps a pinned reply without a run ID when history assigns one', () => {
+  const live = { ...reply, msgId: 'live', terminalRunId: undefined, liveFinal: {} };
+  const view = render(<ChatPanel {...panel} messages={[live]} night />);
+  fireEvent.click(screen.getByLabelText('Pin message'));
+  const reconciledFinal = { pinKey: messageKey(live), timestamp: live.timestamp.getTime() };
+  view.rerender(<ChatPanel {...panel} messages={[{ ...reply, reconciledFinal }]} night />);
+  expect(screen.getByLabelText('Unpin message')).toBeInTheDocument();
+  expect(localStorage.getItem('nerve:message-pins:review')).toBe(JSON.stringify([messageKey(reply)]));
+  view.unmount();
+  render(<ChatPanel {...panel} messages={[reply]} night />);
+  expect(screen.getByLabelText('Unpin message')).toBeInTheDocument();
+});
+
+it('matches a delayed final by its own time and excerpt, including after reconciliation', () => {
+  const live = { ...reply, msgId: 'live', terminalRunId: undefined, liveFinal: {} };
+  const delayed = { preview: marker.preview, received: 48000, replyAt: 43000 };
+  const earlier = { ...live, timestamp: new Date(42000) };
+  expect(replyIndex([earlier], delayed)).toBe(-1);
+  expect(replyIndex([{ ...live, rawText: 'Other answer' }], delayed)).toBe(-1);
+  expect(replyIndex([earlier, live], delayed)).toBe(1);
+  const recorded = { ...reply, timestamp: new Date(40000), reconciledFinal: { pinKey: messageKey(live), timestamp: 43000 } };
+  expect(replyIndex([recorded], delayed)).toBe(0);
+  expect(replyIndex([recorded], { ...delayed, runId: 'other' })).toBe(-1);
+});
+
 it('ignores older, intermediate and streaming replies while waiting for a background final', () => {
   expect(replyIndex([{ ...reply, terminalRunId: 'different' }, { ...reply, intermediate: true }, { ...reply, streaming: true }], marker)).toBe(-1);
   expect(replyIndex([user, tool, reply], marker)).toBe(2);

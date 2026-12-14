@@ -200,6 +200,30 @@ describe('SettingsContext performance mode', () => {
   });
 });
 
+describe('Workbench Night appearance', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => vi.restoreAllMocks());
+
+  it('rolls back a partial storage failure and allows retrying the same draft', () => {
+    const { result, unmount } = renderHook(() => useSettings(), { wrapper });
+    const draft = { theme: 'workbench-paper', font: 'instrument-sans', fontSize: 24 } as const;
+    const original = localStorage.getItem('oc-font');
+    const write = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (key === 'nerve:font-size') throw new Error('quota');
+      write.call(this, key, value);
+    });
+    act(() => expect(result.current.applyAppearance(draft)).toBe(false));
+    expect(localStorage.getItem('oc-font')).toBe(original);
+    expect(result.current).toMatchObject({ theme: 'workbench-night', fontSize: 15 });
+    spy.mockRestore();
+    act(() => expect(result.current.applyAppearance(draft)).toBe(true));
+    unmount();
+    const reloaded = renderHook(() => useSettings(), { wrapper });
+    expect(reloaded.result.current).toMatchObject(draft);
+  });
+});
+
 describe('SettingsContext theme', () => {
   beforeEach(() => {
     localStorage.clear();

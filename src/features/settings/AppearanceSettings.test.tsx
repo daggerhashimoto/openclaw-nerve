@@ -7,6 +7,7 @@ const mockTogglePerformanceMode = vi.fn();
 const mockToggleSystemResources = vi.fn();
 let showSystemResources = false;
 const mockSetTheme = vi.fn();
+const applyAppearance = vi.fn();
 let performanceMode = false;
 let theme = 'nerve-dark';
 
@@ -24,6 +25,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     toggleShowSystemResources: mockToggleSystemResources,
     theme,
     setTheme: mockSetTheme,
+    applyAppearance,
     font: 'atkinson-hyperlegible',
     setFont: vi.fn(),
     fontSize: 15,
@@ -61,6 +63,28 @@ describe('AppearanceSettings', () => {
     const listbox = screen.getByRole('listbox', { name });
     return within(listbox).getAllByRole('option').map((option) => option.textContent ?? '');
   }
+
+  it('previews Night choices without committing them and offers recovery on failure', () => {
+    theme = 'workbench-night';
+    applyAppearance.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    render(<AppearanceSettings />);
+    const sample = screen.getByRole('group', { name: 'Sample conversation' });
+    openOptions('Select font size');
+    fireEvent.pointerDown(screen.getByRole('option', { name: '24px' }));
+    expect(sample).toHaveStyle({ fontSize: '24px' });
+    expect(document.documentElement.style.getPropertyValue('--font-size-base')).not.toBe('24px');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(sample).toHaveStyle({ fontSize: '15px' });
+    expect(applyAppearance).not.toHaveBeenCalled();
+    openOptions('Select theme');
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'Workbench Paper' }));
+    expect(mockSetTheme).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t save');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(applyAppearance).toHaveBeenLastCalledWith({ theme: 'workbench-paper', font: 'atkinson-hyperlegible', fontSize: 15 });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 
   it('renders the performance mode toggle', () => {
     render(<AppearanceSettings />);

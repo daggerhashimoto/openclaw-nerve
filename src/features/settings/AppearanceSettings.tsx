@@ -1,6 +1,7 @@
 import { Monitor, Eye, Type, ALargeSmall, Code2, Columns3, Command, Gauge, Cpu } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { InlineSelect } from '@/components/ui/InlineSelect';
+import { NightAppearance } from './NightAppearance';
 import { useSettings } from '@/contexts/SettingsContext';
 import { themes, themeNames, type ThemeName } from '@/lib/themes';
 import { fonts, fontNames, type FontName } from '@/lib/fonts';
@@ -73,6 +74,9 @@ export function AppearanceSettings() {
 
   return (
     <div className="space-y-0">
+      {theme === 'workbench-night' && (
+        <NightAppearance sizes={FONT_SIZE_OPTIONS} triggerClassName={INLINE_SELECT_TRIGGER_CLASS} menuClassName={INLINE_SELECT_MENU_CLASS} />
+      )}
       {/* Performance mode */}
       <div className="settings-row items-start justify-between">
         <div className="flex items-center gap-3">
@@ -89,68 +93,70 @@ export function AppearanceSettings() {
         />
       </div>
 
-      {/* Theme selector: the night light world (Night, Daylight) or the Workbench world */}
-      <div className="settings-row items-start justify-between">
-        <div className="flex min-w-0 items-start gap-3">
-          <Monitor size={14} className="text-muted-foreground" />
-          <div className="flex flex-col">
-            <span className="text-[0.867rem] font-medium text-foreground">Theme</span>
-            <span className="text-[0.8rem] text-muted-foreground">Night light or Workbench, each dark and light. Same meanings.</span>
+      {theme !== 'workbench-night' && <>
+        {/* Theme selector: all registered worlds */}
+        <div className="settings-row items-start justify-between">
+          <div className="flex min-w-0 items-start gap-3">
+            <Monitor size={14} className="text-muted-foreground" />
+            <div className="flex flex-col">
+              <span className="text-[0.867rem] font-medium text-foreground">Theme</span>
+              <span className="text-[0.8rem] text-muted-foreground">Choose Night, Daylight or either Workbench theme.</span>
+            </div>
+          </div>
+          <div className="relative w-full sm:w-auto">
+            <InlineSelect
+              value={theme}
+              onChange={handleThemeChange}
+              options={themeNames.map((name) => ({ value: name, label: themes[name].label }))}
+              ariaLabel="Select theme"
+              triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
+              menuClassName={INLINE_SELECT_MENU_CLASS}
+            />
           </div>
         </div>
-        <div className="relative w-full sm:w-auto">
-          <InlineSelect
-            value={theme}
-            onChange={handleThemeChange}
-            options={themeNames.map((name) => ({ value: name, label: themes[name].label }))}
-            ariaLabel="Select theme"
-            triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
-            menuClassName={INLINE_SELECT_MENU_CLASS}
-          />
-        </div>
-      </div>
 
-      {/* Font selector */}
-      <div className="settings-row items-start justify-between">
-        <div className="flex min-w-0 items-start gap-3">
-          <Type size={14} className="text-muted-foreground" />
-          <div className="flex flex-col">
-            <span className="text-[0.867rem] font-medium text-foreground">UI font</span>
-            <span className="text-[0.8rem] text-muted-foreground">Code blocks stay monospace</span>
+        {/* Font selector */}
+        <div className="settings-row items-start justify-between">
+          <div className="flex min-w-0 items-start gap-3">
+            <Type size={14} className="text-muted-foreground" />
+            <div className="flex flex-col">
+              <span className="text-[0.867rem] font-medium text-foreground">UI font</span>
+              <span className="text-[0.8rem] text-muted-foreground">Code blocks stay monospace</span>
+            </div>
+          </div>
+          <div className="relative w-full sm:w-auto">
+            <InlineSelect
+              value={font}
+              onChange={handleFontChange}
+              options={fontNames.map((name) => ({ value: name, label: fonts[name].label }))}
+              ariaLabel="Select font"
+              triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
+              menuClassName={INLINE_SELECT_MENU_CLASS}
+            />
           </div>
         </div>
-        <div className="relative w-full sm:w-auto">
-          <InlineSelect
-            value={font}
-            onChange={handleFontChange}
-            options={fontNames.map((name) => ({ value: name, label: fonts[name].label }))}
-            ariaLabel="Select font"
-            triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
-            menuClassName={INLINE_SELECT_MENU_CLASS}
-          />
-        </div>
-      </div>
 
-      {/* Font size selector */}
-      <div className="settings-row items-start justify-between">
-        <div className="flex min-w-0 items-start gap-3">
-          <ALargeSmall size={14} className="text-muted-foreground" />
-          <div className="flex flex-col">
-            <span className="text-[0.867rem] font-medium text-foreground">Font size</span>
-            <span className="text-[0.8rem] text-muted-foreground">Base size for all UI text</span>
+        {/* Font size selector */}
+        <div className="settings-row items-start justify-between">
+          <div className="flex min-w-0 items-start gap-3">
+            <ALargeSmall size={14} className="text-muted-foreground" />
+            <div className="flex flex-col">
+              <span className="text-[0.867rem] font-medium text-foreground">Font size</span>
+              <span className="text-[0.8rem] text-muted-foreground">Base size for all UI text</span>
+            </div>
+          </div>
+          <div className="relative w-full sm:w-auto">
+            <InlineSelect
+              value={String(fontSize)}
+              onChange={(next) => setFontSize(parseInt(next, 10))}
+              options={FONT_SIZE_OPTIONS}
+              ariaLabel="Select font size"
+              triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
+              menuClassName={INLINE_SELECT_MENU_CLASS}
+            />
           </div>
         </div>
-        <div className="relative w-full sm:w-auto">
-          <InlineSelect
-            value={String(fontSize)}
-            onChange={(next) => setFontSize(parseInt(next, 10))}
-            options={FONT_SIZE_OPTIONS}
-            ariaLabel="Select font size"
-            triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
-            menuClassName={INLINE_SELECT_MENU_CLASS}
-          />
-        </div>
-      </div>
+      </>}
 
       {/* Editor font size selector */}
       <div className="settings-row items-start justify-between">

@@ -80,6 +80,12 @@ function loadGoogleFont(url: string): void {
   loadedFonts.add(url);
 }
 
+/** Load a selected face for a sample without changing the app's font. */
+export function previewFont(name: FontName): void {
+  const url = fonts[name]?.googleFontsUrl;
+  if (name !== DEFAULT_FONT && url) loadGoogleFont(url);
+}
+
 /**
  * Apply a font choice to the document root.
  * The default clears the inline --font-sans so index.css decides; an explicit
@@ -99,9 +105,7 @@ export function applyFont(fontName: FontName): void {
   }
 
   // Lazy-load the font if it has a Google Fonts URL
-  if (font.googleFontsUrl) {
-    loadGoogleFont(font.googleFontsUrl);
-  }
+  previewFont(fontName);
 
   // Set the UI font (--font-sans variable)
   root.style.setProperty('--font-sans', font.family);

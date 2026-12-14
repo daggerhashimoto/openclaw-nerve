@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useCallback, useRef, useState } from 'react
 import { X, LogOut } from 'lucide-react';
 import { ConnectionSettings } from './ConnectionSettings';
 import { AudioSettings } from './AudioSettings';
+import './night-settings.css';
 import { AppearanceSettings } from './AppearanceSettings';
 import { InstallAppRow } from '@/pwa/InstallAppRow';
 import { NotificationsSettings } from '@/push/NotificationsRow';
@@ -11,6 +12,7 @@ import type { TTSProvider } from '@/features/tts/useTTS';
 import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 
 interface SettingsDrawerProps {
+  night?: boolean;
   open: boolean;
   onClose: () => void;
   /** Open on a given tab (Host from status bar, Connection from palette). Each new id moves the tab once. */
@@ -82,6 +84,7 @@ const SETTINGS_CATEGORIES = [
  */
 export function SettingsDrawer({
   open,
+  night = false,
   onClose,
   focus = null,
   gatewayUrl,
@@ -246,6 +249,7 @@ export function SettingsDrawer({
       {/* Drawer */}
       <div
         ref={drawerRef}
+        data-night-settings={night || undefined}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
@@ -296,7 +300,7 @@ export function SettingsDrawer({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto px-4 py-3">
+        <div data-settings-section={currentCategory} className="flex-1 overflow-y-auto px-4 py-3">
           {currentCategory === 'audio' && (
             <AudioSettings
               section="all"

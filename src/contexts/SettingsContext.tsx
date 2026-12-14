@@ -11,6 +11,12 @@ import { SYSTEM_RESOURCES_STORAGE_KEY, isSystemResourcesPreferenceEnabled } from
 export type STTProvider = 'local' | 'openai';
 export type STTInputMode = 'browser' | 'local' | 'hybrid';
 
+export interface Appearance {
+  theme: ThemeName;
+  font: FontName;
+  fontSize: number;
+}
+
 interface SettingsContextValue {
   soundEnabled: boolean;
   toggleSound: () => void;
@@ -44,6 +50,7 @@ interface SettingsContextValue {
   toggleCommandPaletteButtonVisible: () => void;
   theme: ThemeName;
   setTheme: (theme: ThemeName) => void;
+  applyAppearance: (next: Appearance) => boolean;
   font: FontName;
   setFont: (font: FontName) => void;
   fontSize: number;
@@ -403,6 +410,34 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const applyAppearance = useCallback((next: Appearance) => {
+    const size = normalizeFontSize(next.fontSize);
+    const entries = [['oc-font', next.font], ['nerve:font-size', String(size)], ['oc-theme', next.theme]];
+    const written: Array<[string, string | null]> = [];
+    try {
+      for (const [key, value] of entries) {
+        const previous = localStorage.getItem(key);
+        if (previous === value) continue;
+        localStorage.setItem(key, value);
+        written.push([key, previous]);
+        if (localStorage.getItem(key) !== value) throw new Error('Preference was not saved');
+      }
+    } catch {
+      // Leave the app alone and undo any partial write if a preference hit the quota.
+      for (const [key, previous] of written.reverse()) {
+        try {
+          if (previous === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, previous);
+        } catch { /* Storage may have been revoked altogether. Keep the draft available. */ }
+      }
+      return false;
+    }
+    setFontState(next.font);
+    setFontSizeState(size);
+    setThemeState(next.theme);
+    return true;
+  }, []);
+
   const setTheme = useCallback((newTheme: ThemeName) => {
     setThemeState(newTheme);
     writeStorage('oc-theme', newTheme);
@@ -487,6 +522,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     toggleCommandPaletteButtonVisible,
     theme,
     setTheme,
+    applyAppearance,
     font,
     setFont,
     fontSize,
@@ -508,7 +544,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     speak, panelRatio, setPanelRatio, telemetryVisible, toggleTelemetry,
     showHiddenWorkspaceEntries, toggleShowHiddenWorkspaceEntries,
     commandPaletteButtonVisible, toggleCommandPaletteButtonVisible,
-    theme, setTheme, font, setFont,
+    theme, setTheme, applyAppearance, font, setFont,
     fontSize, setFontSize, editorFontSize, setEditorFontSize, kanbanVisible, toggleKanbanVisible,
     performanceMode, togglePerformanceMode, showSystemResources, toggleShowSystemResources,
   ]);

@@ -227,6 +227,23 @@ describe('ChatContext when coming back to a room mid-run', () => {
     const message = { role: 'assistant', content: [{ type: 'text', text }], timestamp: NOW + 5_000 };
     const texts = (chat: ChatApi) => chat.messages.map(m => m.rawText);
 
+    it.each([100, 120000])('marks the row kept for an ID-less final %i ms after a matching history entry', async (offset) => {
+      const t = await setup(LINUS);
+      t.runOver();
+      await t.goTo(MAIN);
+      await t.goTo(LINUS);
+      const timestamp = reply.timestamp + offset;
+      t.emit('chat', { state: 'final', sessionKey: MAIN, message: { ...message, timestamp } });
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      const retained = t.getChat().messages.at(-1)!;
+      expect(retained.timestamp.getTime()).toBe(offset === 100 ? reply.timestamp : timestamp);
+      expect(t.noteReply).toHaveBeenCalledWith(MAIN, retained.terminalRunId, text, retained.timestamp.getTime());
+      expect(texts(t.getChat()).filter(value => value === text)).toHaveLength(offset === 100 ? 1 : 2);
+      await t.releaseReads();
+      expect(t.getChat().messages.at(-1)?.timestamp.getTime()).toBe(retained.timestamp.getTime());
+    });
+
     it('marks a delayed reply without a run ID with the timestamp of the cached row', async () => {
       const t = await setup(MAIN);
       await t.goTo(LINUS);

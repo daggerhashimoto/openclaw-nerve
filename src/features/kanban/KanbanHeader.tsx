@@ -136,7 +136,7 @@ export const KanbanHeader = memo(function KanbanHeader({
   const proposalsWaiting = pendingProposalCount > 0;
 
   return (
-    <div className="shrink-0 border-b border-border">
+    <div className="board-tools shrink-0 border-b border-border">
       {/* Row 1: nameplate, words, actions */}
       <div className="relative flex min-h-[2.933rem] flex-wrap items-center gap-x-3 gap-y-2 py-1.5 pl-4 pr-2">
         <div className="flex min-w-0 items-center">
@@ -148,7 +148,7 @@ export const KanbanHeader = memo(function KanbanHeader({
 
         <div className="flex-1" />
 
-        <div className="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto sm:flex-nowrap">
+        <div className="board-actions flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto sm:flex-nowrap">
           {/* Search */}
           <div className="relative min-w-0 flex-1 sm:flex-none">
             <input

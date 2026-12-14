@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryList } from './MemoryList';
 import type { Memory } from '@/types';
@@ -28,6 +28,24 @@ describe('MemoryList', () => {
     vi.restoreAllMocks();
   });
 
+  it('separates the disclosure from its actions and returns focus when the menu closes', async () => {
+    const user = userEvent.setup();
+    render(<MemoryList compact agentId="alpha" memories={[
+      { type: 'section', text: 'Planning' }, { type: 'item', text: 'Review on Friday' },
+    ]} onRefresh={vi.fn()} />);
+    const toggle = screen.getByRole('button', { name: /Planning/ });
+    const actions = screen.getByRole('button', { name: 'Memory actions' });
+    expect(toggle.contains(actions)).toBe(false);
+    await user.click(actions);
+    await user.tab();
+    await user.keyboard('{Escape}');
+    expect(actions).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Review on Friday')).toBeVisible();
+  });
+
   it('distinguishes a pending read from failure, an empty list and a refresh', async () => {
     const user = userEvent.setup();
     const props = { agentId: 'alpha', onRefresh: vi.fn(), memories: [] };
@@ -46,6 +64,16 @@ describe('MemoryList', () => {
     rerender(<MemoryList {...props} loadFailed memories={[{ type: 'section', text: 'Existing' }]} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Could not refresh');
     expect(screen.getByText('Existing')).toBeInTheDocument();
+  });
+
+  it('leaves Escape for the current panel when the memory menu is hidden', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<MemoryList compact agentId="alpha" memories={[
+      { type: 'section', text: 'Planning' },
+    ]} onRefresh={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Memory actions' }));
+    container.hidden = true;
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(true);
   });
 
   it('keeps compact memory actions easy to tap without toggling the section', async () => {

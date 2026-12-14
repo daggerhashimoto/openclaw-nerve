@@ -100,11 +100,11 @@ describe('AppearanceSettings', () => {
     expect(screen.getByRole('switch', { name: 'Show system resources in the status bar' })).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('offers the four current themes and no style control', () => {
+  it('offers the current themes and no style control', () => {
     render(<AppearanceSettings />);
 
     expect(screen.queryByRole('button', { name: 'Select style' })).toBeNull();
-    expect(openOptions('Select theme')).toEqual(['Night', 'Daylight', 'Workbench Night', 'Workbench Paper']);
+    expect(openOptions('Select theme')).toEqual(['Night', 'Daylight', 'Workbench Night', 'Workbench Paper', 'Obsidian']);
   });
 
   it('switches the theme through the Theme control', () => {

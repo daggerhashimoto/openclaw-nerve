@@ -317,7 +317,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
         </div>
       ) : (
       /* Memory list */
-      <div className="flex-1 overflow-y-auto">
+      <div className="ws-scroll flex-1 overflow-y-auto">
         {loadFailed && memories.length > 0 && !initialLoading && (
           <div className="px-3 py-2 text-[0.8rem] text-destructive" role="alert">
             Could not refresh. Showing saved memories.
@@ -335,7 +335,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
             <button className="ml-2 min-h-[var(--row-unit)] px-2 underline" onClick={() => void onRefresh()}>Retry</button>
           </div>
         ) : !memories.length ? (
-          <div className="text-muted-foreground px-3 py-4 text-[0.8rem] text-center">
+          <div className="ws-empty text-muted-foreground px-3 py-4 text-[0.8rem] text-center">
             <p>No memories yet</p>
             <button
               onClick={() => setAddDialogOpen(true)}
@@ -346,7 +346,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
           </div>
         ) : (
           <>
-          <div className="flex items-center border-b border-border">
+          <div className="ws-toolbar ws-memory-tools flex items-center border-b border-border">
             <button
               onClick={openAddDialog}
               className="group flex items-center gap-2 min-h-[var(--row-unit)] px-3 text-[0.867rem] text-muted-foreground hover:bg-raised hover:text-foreground transition-colors duration-[120ms] cursor-pointer flex-1 bg-transparent border-0 text-left"
@@ -385,7 +385,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
                 type="button"
                 onClick={() => setDailyExpanded((open) => !open)}
                 aria-expanded={dailyExpanded}
-                className="flex min-h-[var(--row-unit)] w-full cursor-pointer items-center gap-2 border-0 bg-transparent pl-3 pr-[4.667rem] text-left text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised"
+                className="memory-days flex min-h-[var(--row-unit)] w-full cursor-pointer items-center gap-2 border-0 bg-transparent pl-3 pr-[4.667rem] text-left text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised"
               >
                 <ChevronRight
                   size={14}

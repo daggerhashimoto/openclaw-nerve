@@ -11,10 +11,11 @@ import { useSessionContext } from '@/contexts/SessionContext';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { COLUMN_LABELS, type KanbanTask, type TaskStatus, type TaskPriority } from './types';
 import type { BoardColumnConfig, UpdateTaskPayload, VersionConflictError } from './hooks/useKanban';
+import { TaskRunLabel } from './components/TaskRunLabel';
 import { AssigneeCombobox } from './components/AssigneeCombobox';
 import { buildAssigneeOptionsForEdit } from './lib/assigneeOptions';
 import {
-  RUN_WORD, RUN_WORD_CLASS, assigneeAgentId, columnTitle, getTaskPriorityLabel, getTaskPriority, getTaskRunStatus,
+  assigneeAgentId, columnTitle, getTaskPriorityLabel, getTaskPriority, getTaskRunStatus,
   runPaneState, taskPaneState,
 } from './tone';
 
@@ -351,7 +352,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
         aria-hidden={!isOpen || undefined}
         inert={!isOpen || undefined}
         aria-label="Task details"
-        className={`nerve-drawer pt-safe pr-safe pb-safe fixed right-0 top-0 z-50 flex h-full w-[min(92vw,520px)] max-w-full flex-col overflow-hidden transition-transform duration-[220ms] ease-[var(--arrive-ease)] ${
+        className={`task-drawer nerve-drawer pt-safe pr-safe pb-safe fixed right-0 top-0 z-50 flex h-full w-[min(92vw,520px)] max-w-full flex-col overflow-hidden transition-transform duration-[220ms] ease-[var(--arrive-ease)] ${
           isOpen ? 'translate-x-0 visible' : 'translate-x-full invisible pointer-events-none'
         }`}
       >
@@ -373,7 +374,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
               </button>
             </div>
 
-            <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
+            <div className="task-fields flex-1 space-y-5 overflow-y-auto px-4 py-4">
               {refreshError && (
                 <div role="alert" className="cockpit-note" data-tone="danger">
                   Could not refresh task. {refreshError} <button className="underline" onClick={onRetryDetails}>Retry</button>
@@ -505,7 +506,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
                   <h3 className="settings-heading">Agent run</h3>
                   <div className="flex items-center gap-2 text-[0.867rem]">
                     <Pane state={runPaneState(task.run.status)} size="sm" />
-                    <span className={RUN_WORD_CLASS[runStatus]}>{task.run.resultUnavailable ? 'Result unavailable' : RUN_WORD[runStatus]}</span>
+                    <TaskRunLabel task={task} status={runStatus} />
                     {runStatus === 'running' && task.run.startedAt && (
                       <RunElapsed startedAt={task.run.startedAt} />
                     )}
@@ -584,7 +585,7 @@ function TaskForm({ task, columns, refreshError, loadingReplacement, onRetryDeta
                   {task.run?.resultUnavailable ? 'Save changes before fetching the result.' : 'Save changes to run this task.'}
                 </p>
               )}
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="task-workflow flex flex-wrap items-center gap-1.5">
                 {(task.status === 'todo' || task.status === 'backlog') && task.run?.resultUnavailable && onRetryResult ? (
                   <Button size="sm" onClick={handleRetryResult} disabled={dirty || saving || workflowLoading !== null}>
                     {workflowLoading === 'retry' && <Loader2 size={14} className="animate-spin" />}

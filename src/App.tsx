@@ -345,7 +345,7 @@ export default function App({ onLogout }: AppProps) {
     wakeWordEnabled, handleToggleWakeWord, handleWakeWordState,
     liveTranscriptionPreview, toggleLiveTranscriptionPreview,
     panelRatio, setPanelRatio,
-    setTheme, setFont,
+    theme, setTheme, setFont,
     kanbanVisible,
     commandPaletteButtonVisible,
     performanceMode,
@@ -1877,6 +1877,7 @@ export default function App({ onLogout }: AppProps) {
             <PanelErrorBoundary name="Desk">
               <Suspense fallback={<LoadingStatus label="Loading Desk" fill />}>
                 <AttentionView
+                  obsidian={theme === 'obsidian'}
                   active={viewMode === 'attention'}
                   compact={isCompactLayout}
                   kanbanEnabled={kanbanVisible}

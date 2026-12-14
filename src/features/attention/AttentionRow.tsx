@@ -346,7 +346,7 @@ export const AttentionRow = memo(function AttentionRow({
       aria-controls={open ? detailId : undefined}
       onClick={() => onToggle(item)}
       className={cn(
-        'flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] ease-[var(--switch-ease)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        'queue-trigger flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] ease-[var(--switch-ease)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
         compact
           ? 'min-h-[60px] gap-3 py-1.5 pl-4 leading-snug hover:bg-raised'
           // The whole head lights as one, so the quiet actions can sit over its end on Raised.
@@ -361,7 +361,7 @@ export const AttentionRow = memo(function AttentionRow({
             // Phones give the title two lines; the desktop keeps one. A question is titled with its agent's name.
             // An approval whose title is its whole command wraps whole, so what Allow allows is in sight.
             className={cn(
-              'min-w-0 flex-1',
+              'queue-subject min-w-0 flex-1',
               item.kind === 'approval' && !hidePrimary
                 ? cn('whitespace-pre-wrap [overflow-wrap:anywhere]', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')
                 : compact ? 'line-clamp-2 text-[1rem] leading-snug' : 'truncate text-[0.867rem]',
@@ -382,7 +382,7 @@ export const AttentionRow = memo(function AttentionRow({
               // pull request are what a row is told apart by, and the sentence is whole once it opens.
               // The factor is this large so the meta's share of the squeeze rounds to nothing: even
               // a fraction of a pixel would put an ellipsis over its last characters.
-              className={cn('min-w-0 shrink-[100000] text-[0.867rem] leading-[1.35] text-foreground', !open && 'truncate')}
+              className={cn('queue-preview min-w-0 shrink-[100000] text-[0.867rem] leading-[1.35] text-foreground', !open && 'truncate')}
             >
               {line}
             </span>

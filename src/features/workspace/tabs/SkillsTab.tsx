@@ -31,9 +31,9 @@ function SkillRow({ skill }: { skill: Skill }) {
     'grid size-6 shrink-0 place-items-center rounded-[3px] text-muted-foreground transition-colors duration-[120ms] hover:bg-raised hover:text-foreground';
 
   return (
-    <div className="pb-1">
-      <div className="flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1.5">
-        <span className="min-w-0 flex-1 truncate text-[0.867rem] text-foreground">
+    <div className="ws-skill pb-1">
+      <div className="skill-title flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1.5">
+        <span title={skill.name} className="ws-clamp min-w-0 flex-1 truncate text-[0.867rem] text-foreground">
           {skill.name}
         </span>
         <span className="shrink-0 text-[0.8rem] text-muted-foreground">
@@ -54,6 +54,7 @@ function SkillRow({ skill }: { skill: Skill }) {
         {hasMissing && (
           <button
             onClick={handleExpand}
+            aria-expanded={expanded}
             className={`${ghostAction} cursor-pointer`}
             aria-label={expanded ? 'Hide missing requirements' : 'Show missing requirements'}
           >
@@ -62,7 +63,7 @@ function SkillRow({ skill }: { skill: Skill }) {
         )}
       </div>
 
-      <div className="pl-3 pr-3 text-[0.8rem] leading-snug text-muted-foreground">
+      <div className="skill-body pl-3 pr-3 text-[0.8rem] leading-snug text-muted-foreground">
         {skill.description && (
           <div className="line-clamp-2">
             {skill.description}
@@ -117,17 +118,17 @@ export function SkillsTab({ agentId, picker }: SkillsTabProps) {
   return (
     <div className="h-full flex flex-col min-h-0">
       {picker && (
-        <div className="flex shrink-0 items-center gap-1 border-b border-border py-1 pl-2 pr-1">
+        <div className="ws-toolbar flex shrink-0 items-center gap-1 border-b border-border py-1 pl-2 pr-1">
           <div className="min-w-0 flex-1">{picker}</div>
           {refreshButton}
         </div>
       )}
       {/* Content */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="ws-scroll flex-1 overflow-y-auto">
         {unavailable && <GatewayUnavailable what="skills" />}
         {/* Skills count row */}
         {!isLoading && skills.length > 0 && (
-          <div className="flex min-h-[var(--row-unit)] items-center gap-2 border-b border-border pl-3 pr-1">
+          <div className="skill-count flex min-h-[var(--row-unit)] items-center gap-2 border-b border-border pl-3 pr-1">
             <span className="min-w-0 flex-1 truncate text-[0.8rem] text-muted-foreground">
               <span className="font-mono tabular">{eligibleCount}</span> active
               {unavailableSkills.length > 0 && (
@@ -141,7 +142,7 @@ export function SkillsTab({ agentId, picker }: SkillsTabProps) {
         {/* Error */}
         <div aria-live="polite" aria-atomic="true">
           {error && (
-            <div className="border-b border-border bg-destructive/10 px-3 py-2 text-[0.8rem] text-destructive">{error}</div>
+            <div role="alert" className="border-b border-border bg-destructive/10 px-3 py-2 text-[0.8rem] text-destructive">{error}</div>
           )}
         </div>
 
@@ -151,8 +152,8 @@ export function SkillsTab({ agentId, picker }: SkillsTabProps) {
         )}
 
         {/* Empty state */}
-        {!isLoading && !eligibleSkills.length && !error && !unavailable && (
-          <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-muted-foreground">
+        {!isLoading && !skills.length && !error && !unavailable && (
+          <div className="ws-empty flex flex-col items-center gap-2 px-3 py-8 text-center text-muted-foreground">
             <Puzzle size={16} aria-hidden="true" />
             <span className="text-[0.8rem]">No skills found</span>
           </div>
@@ -168,6 +169,7 @@ export function SkillsTab({ agentId, picker }: SkillsTabProps) {
           <div className="mt-1 border-t border-border">
             <button
               onClick={() => setShowUnavailable(prev => !prev)}
+              aria-expanded={showUnavailable}
               className="flex min-h-[var(--row-unit)] w-full cursor-pointer items-center gap-2 border-0 bg-transparent pl-3 pr-3 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised"
             >
               {showUnavailable

@@ -36,6 +36,17 @@ describe('ConfigTab', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps Markdown markers and whitespace identical between the reader and editor', async () => {
+    const user = userEvent.setup();
+    const content = '# Agreement\n\n## Handoff\n    1. Test   the preview.\n';
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse({ ok: true, content }));
+    render(<ConfigTab agentId="alpha" />);
+    const reader = await screen.findByLabelText('SOUL.md');
+    expect(reader.textContent).toBe(content);
+    await user.click(screen.getByTitle('Edit'));
+    expect(await screen.findByRole('textbox')).toHaveValue(content);
+  });
+
   it('preserves an unsaved config draft per agent across top-level agent switches', async () => {
     const user = userEvent.setup();
 

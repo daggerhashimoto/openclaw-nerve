@@ -799,7 +799,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   }
 
   const panel = (
-    <div id={id} className="nerve-room-plate isolate h-full flex flex-col min-w-0 relative">
+    <div id={id} className="chat-room nerve-room-plate isolate h-full flex flex-col min-w-0 relative">
       {/* The live horizon: a faint equalizer behind the composer while this session works */}
       <LiveHorizon active={isGenerating} performanceMode={performanceMode} />
       {/* Session header */}

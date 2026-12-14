@@ -100,7 +100,7 @@ describe('loadStoredTheme', () => {
     expect(storage.data.get(THEME_STORAGE_KEY)).toBe('nerve-dark');
   });
 
-  it.each(['nerve-light', 'workbench-paper', 'workbench-night'])('keeps a stored "%s"', (saved) => {
+  it.each(['nerve-light', 'workbench-paper', 'workbench-night', 'obsidian'])('keeps a stored "%s"', (saved) => {
     const storage = memoryStorage({ [THEME_STORAGE_KEY]: saved });
     expect(loadStoredTheme(storage)).toBe(saved);
   });
@@ -115,8 +115,9 @@ describe('loadStoredTheme', () => {
 });
 
 describe('themes', () => {
-  it('ships the night light world (Night, Daylight) and the Workbench world (Workbench Night, Workbench Paper)', () => {
-    expect(themeNames).toEqual(['nerve-dark', 'nerve-light', 'workbench-night', 'workbench-paper']);
+  it('ships Night light, Workbench and Obsidian', () => {
+    expect(themeNames).toEqual(['nerve-dark', 'nerve-light', 'workbench-night', 'workbench-paper', 'obsidian']);
+    expect(themes.obsidian).toMatchObject({ label: 'Obsidian', scheme: 'dark', world: 'obsidian' });
     expect(themes['nerve-dark']).toMatchObject({ label: 'Night', scheme: 'dark', world: 'night-light' });
     expect(themes['nerve-light']).toMatchObject({ label: 'Daylight', scheme: 'light', world: 'night-light' });
     expect(themes['workbench-night']).toMatchObject({ label: 'Workbench Night', scheme: 'dark', world: 'workbench' });
@@ -161,6 +162,17 @@ describe('applyTheme', () => {
     expect(root.style.colorScheme).toBe('light');
     expect(root.style.getPropertyValue('--color-background')).toBe(themes['nerve-light'].colors['--color-background']);
     expect(document.getElementById('hljs-theme')?.getAttribute('href')).toBe('/hljs/nerve-light.min.css');
+  });
+
+  it('switches to and from Obsidian, including browser chrome and local code colours', () => {
+    applyTheme('obsidian');
+    expect(document.documentElement.dataset.world).toBe('obsidian');
+    expect(themeColor()).toBe('#0B0A0A');
+    expect(document.getElementById('hljs-theme')?.getAttribute('href')).toBe('/hljs/obsidian.min.css');
+    expect(fs.existsSync(path.resolve('public/hljs/obsidian.min.css'))).toBe(true);
+    applyTheme('nerve-light');
+    expect(document.documentElement.dataset.world).toBe('night-light');
+    expect(themeColor()).toBe(themes['nerve-light'].colors['--color-background']);
   });
 
   it('marks the root with the theme world', () => {
@@ -238,6 +250,16 @@ describe('theme contrast, shadows, hljs, and performance mode', () => {
     expect(lightComment).toBeDefined();
     expect(contrastRatio(darkComment!, darkBg!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(lightComment!, lightBg!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps Obsidian labels and controls readable at every elevation', () => {
+    const c = (key: string) => themes.obsidian.colors['--color-' + key];
+    for (const surface of ['background', 'card', 'plate', 'raised', 'popover', 'message-user']) {
+      for (const ink of ['foreground', 'muted-foreground', 'operator-text', 'live-text', 'destructive']) {
+        expect(contrastRatio(c(ink), c(surface))).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrastRatio(c('input'), c(surface))).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it('keeps Night and Daylight --color-input border contrast >= 3:1 on their surfaces', () => {

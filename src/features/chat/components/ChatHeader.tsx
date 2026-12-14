@@ -123,7 +123,7 @@ export function ChatHeader({
     >
       {/* The header is the query container; this row follows its width, not the viewport's, so a
           narrow centre column on a desktop gets the same treatment as a phone. */}
-      <div className="flex min-h-[var(--row-unit)] items-center gap-x-2 gap-y-1.5 overflow-x-auto whitespace-nowrap @max-[40rem]:flex-wrap @max-[40rem]:overflow-x-visible">
+      <div className="chat-identity flex min-h-[var(--row-unit)] items-center gap-x-2 gap-y-1.5 overflow-x-auto whitespace-nowrap @max-[40rem]:flex-wrap @max-[40rem]:overflow-x-visible">
         {/* Identity and chrome toggles: on narrow headers this sits on the first row beside Call and Reset. */}
         <div className="flex min-w-0 flex-initial items-center gap-1.5 @max-[40rem]:flex-1 @max-[40rem]:basis-0">
           {/* Mobile chrome controls: separate side-by-side 44px targets so neither button is crushed. */}
@@ -178,7 +178,7 @@ export function ChatHeader({
         </div>
 
         {/* Model and Effort controls: inline on wide headers, dedicated wrapped row on narrow/mobile headers so they stay legible at 15px and 20px font scaling. */}
-        <div className="flex min-w-0 shrink-0 items-center gap-1.5 @max-[40rem]:order-2 @max-[40rem]:w-full @max-[40rem]:basis-full">
+        <div className="chat-model flex min-w-0 shrink-0 items-center gap-1.5 @max-[40rem]:order-2 @max-[40rem]:w-full @max-[40rem]:basis-full">
           <div className="min-w-0 @max-[40rem]:flex-1">
             <InlineSelect
               value={selectedModel}

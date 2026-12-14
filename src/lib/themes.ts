@@ -6,7 +6,7 @@
 //   red       errors only
 // Everything finished or idle goes dark (pane-off).
 //
-// Two worlds carry that meaning. Night light (Night, Daylight) is the console as a
+// Obsidian pairs satin black with copper and a live Desk signal. Night light (Night, Daylight) is the console as a
 // building lit at night. Workbench (Workbench Night, Workbench Paper) is the same
 // console printed as a working drawing, from the Ruled Workbench design system:
 // graphite or paper sheets, drawn rules, Workbench's cobalt as the live light. The
@@ -19,10 +19,10 @@
 
 import { loadWorkbenchFonts } from './fonts';
 
-export type ThemeName = 'nerve-dark' | 'nerve-light' | 'workbench-night' | 'workbench-paper';
+export type ThemeName = 'nerve-dark' | 'nerve-light' | 'workbench-night' | 'workbench-paper' | 'obsidian';
 
 /** The visual world a theme belongs to; set as data-world on the document root. */
-export type ThemeWorld = 'night-light' | 'workbench';
+export type ThemeWorld = 'night-light' | 'workbench' | 'obsidian';
 
 export interface Theme {
   name: ThemeName;
@@ -304,6 +304,64 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-chart-3': '#13857C',
       '--color-chart-4': '#6B4FD8',
       '--color-chart-5': '#BF3C27',
+    },
+  },
+  'obsidian': {
+    name: 'obsidian',
+    label: 'Obsidian',
+    scheme: 'dark',
+    world: 'obsidian',
+    colors: {
+      '--color-background': '#0B0A0A',
+      '--color-foreground': '#F7F2EC',
+      '--color-card': '#101010',
+      '--color-plate': '#1A1919',
+      '--color-card-foreground': '#F7F2EC',
+      '--color-popover': '#232120',
+      '--color-popover-foreground': '#F7F2EC',
+      '--color-primary': '#FFA96C',
+      '--color-primary-foreground': '#0B0A0A',
+      '--color-secondary': '#201E1D',
+      '--color-secondary-foreground': '#F7F2EC',
+      '--color-muted': '#201E1D',
+      '--color-muted-foreground': '#B8B1AA',
+      '--color-accent': '#2C2927',
+      '--color-accent-foreground': '#F7F2EC',
+      '--color-destructive': '#FF807A',
+      '--color-destructive-foreground': '#0B0A0A',
+      '--color-border': '#34312F',
+      '--color-input': '#847D77',
+      '--color-ring': '#FFA96C',
+      '--color-green': '#7CC99A',
+      '--color-red': '#FF807A',
+      '--color-orange': '#FFA96C',
+      '--color-purple': '#B9A7FF',
+      '--color-info': '#32AAFF',
+      '--color-message-user': '#261E19',
+      '--color-message-assistant': '#0B0A0A',
+      '--color-message-system': '#101010',
+      '--color-scrollbar': '#393532',
+      '--color-scrollbar-hover': '#5C554F',
+      '--color-live': '#32AAFF',
+      '--color-live-text': '#72C5FF',
+      '--color-operator': '#FFA96C',
+      '--color-operator-text': '#FFA96C',
+      '--color-pane-off': '#252321',
+      '--color-pane-edge': '#4E4945',
+      '--color-raised': '#282624',
+      '--color-sidebar': '#101010',
+      '--color-sidebar-foreground': '#F7F2EC',
+      '--color-sidebar-primary': '#FFA96C',
+      '--color-sidebar-primary-foreground': '#0B0A0A',
+      '--color-sidebar-accent': '#2C2927',
+      '--color-sidebar-accent-foreground': '#F7F2EC',
+      '--color-sidebar-border': '#34312F',
+      '--color-sidebar-ring': '#FFA96C',
+      '--color-chart-1': '#32AAFF',
+      '--color-chart-2': '#FFA96C',
+      '--color-chart-3': '#7FD1C7',
+      '--color-chart-4': '#B9A7FF',
+      '--color-chart-5': '#FF807A',
     },
   },
 };

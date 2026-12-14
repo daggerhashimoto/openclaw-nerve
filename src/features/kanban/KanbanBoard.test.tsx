@@ -136,4 +136,25 @@ describe('KanbanBoard', () => {
     expect(screen.getByText('To do')).toBeInTheDocument();
     expect(screen.getByText('Needs review')).toBeInTheDocument();
   });
+
+  it('opens a focused card with Enter instead of picking it up for dragging', async () => {
+    const task = makeTask({ status: 'review' });
+    const onCardClick = vi.fn();
+    renderBoard({ tasksByStatus: status => status === task.status ? [task] : [], hasAnyTasks: true, onCardClick });
+    screen.getByText(task.title).closest('button')!.focus();
+    await userEvent.setup().keyboard('{Enter}');
+    expect(onCardClick).toHaveBeenCalledWith(task);
+  });
+
+  it('distinguishes a finished run awaiting review from an accepted task', () => {
+    const run = { status: 'done' as const, sessionKey: 'agent:linus:main', startedAt: 1, endedAt: 2 };
+    const review = makeTask({ id: 'pending', status: 'review', run });
+    const accepted = makeTask({ id: 'accepted', status: 'done', run });
+    renderBoard({
+      tasksByStatus: status => [review, accepted].filter(task => task.status === status),
+      hasAnyTasks: true,
+    });
+    expect(screen.getAllByText('Run finished · Awaiting review')).toHaveLength(1);
+    expect(screen.getByText('Run finished · Awaiting review').closest('button')).toHaveAttribute('data-review-ready', 'true');
+  });
 });

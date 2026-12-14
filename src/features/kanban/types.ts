@@ -67,6 +67,8 @@ export interface KanbanTask {
   sourceSessionKey?: string;
   assignee?: TaskActor;
   labels: string[];
+  prerequisiteIds?: string[];
+  unresolvedPrerequisiteCount?: number;
   columnOrder: number;
   run?: TaskRunLink;
   result?: string;

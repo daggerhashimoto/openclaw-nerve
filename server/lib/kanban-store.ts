@@ -40,6 +40,36 @@ function uniqueSlugId(title: string, existingIds: Set<string>): string {
   }
 }
 
+export class InvalidPrerequisiteError extends Error {}
+
+// An unresolved reference must never silently point at a new task with the same title.
+function reservedIds(tasks: KanbanTask[]) {
+  const ids = new Set<string>();
+  for (const task of tasks) {
+    ids.add(task.id);
+    for (const id of task.prerequisiteIds ?? []) ids.add(id);
+  }
+  return ids;
+}
+
+/** Check the same locked snapshot as the versioned write. */
+function validatePrerequisites(tasks: KanbanTask[], id: string, ids: string[]) {
+  if (ids.length > 50) throw new InvalidPrerequisiteError('Choose at most 50 prerequisites.');
+  if (ids.includes(id)) throw new InvalidPrerequisiteError('A task cannot wait on itself.');
+  if (new Set(ids).size !== ids.length) throw new InvalidPrerequisiteError('A prerequisite appears twice.');
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  if (ids.some(key => !byId.has(key))) throw new InvalidPrerequisiteError('Remove or replace missing prerequisites.');
+  const pending = ids.slice();
+  const visited = new Set<string>();
+  while (pending.length) {
+    const key = pending.pop()!;
+    if (key === id) throw new InvalidPrerequisiteError('This link would create a cycle.');
+    if (visited.has(key)) continue;
+    visited.add(key);
+    for (const parent of byId.get(key)?.prerequisiteIds ?? []) pending.push(parent);
+  }
+}
+
 const runKeySequenceByBase = new Map<string, number>();
 
 /** Build a human-readable run key that stays unique across same-millisecond reruns. */
@@ -127,6 +157,7 @@ function abortRunOnLeave(task: KanbanTask, previous: TaskStatus, now: number): v
 
 export interface KanbanTask {
   id: string;
+  prerequisiteIds?: string[];
   /** Slugs may be reused after deletion. Older cards predate creation IDs. */
   creationId?: string;
   title: string;
@@ -681,7 +712,20 @@ export class KanbanStore {
       const total = tasks.length;
       const limit = Math.min(Math.max(filters.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
       const offset = Math.max(filters.offset ?? 0, 0);
-      const items = tasks.slice(offset, offset + limit);
+      const items: (KanbanTask & { unresolvedPrerequisiteCount?: number })[] = tasks.slice(offset, offset + limit);
+      // A filtered page can omit a prerequisite. Use the complete board at this revision.
+      if (items.some(t => t.prerequisiteIds?.length)) {
+        const done = new Set(data.tasks.filter(t => t.status === 'done').map(t => t.id));
+        for (let i = 0; i < items.length; i++) {
+          const task = items[i];
+          if (task.prerequisiteIds?.length) {
+            items[i] = {
+              ...task,
+              unresolvedPrerequisiteCount: task.prerequisiteIds.filter(key => !done.has(key)).length,
+            };
+          }
+        }
+      }
 
       return { revision, config: structuredClone(data.config), result: { items: structuredClone(items), total, limit, offset, hasMore: offset + limit < total } };
     });
@@ -702,6 +746,7 @@ export class KanbanStore {
 
   async createTask(input: {
     title: string;
+    prerequisiteIds?: string[];
     description?: string;
     status?: TaskStatus;
     priority?: TaskPriority;
@@ -728,7 +773,7 @@ export class KanbanStore {
         .reduce((max, t) => Math.max(max, t.columnOrder), -1);
 
       const now = Date.now();
-      const existingIds = new Set(data.tasks.map((t) => t.id));
+      const existingIds = reservedIds(data.tasks);
       const assignee = input.assignee == null
         ? undefined
         : canonicalizeKanbanAssignee(input.assignee);
@@ -756,6 +801,10 @@ export class KanbanStore {
         feedback: [],
       };
 
+      if (input.prerequisiteIds?.length) {
+        task.prerequisiteIds = input.prerequisiteIds.slice();
+        validatePrerequisites(data.tasks, task.id, task.prerequisiteIds);
+      }
       data.tasks.push(task);
       await this.writeRaw(data);
       await this.audit({ ts: now, action: 'create', taskId: task.id, actor: input.createdBy });
@@ -786,9 +835,14 @@ export class KanbanStore {
         | 'resultAt'
         | 'run'
         | 'feedback'
+        | 'prerequisiteIds'
       >
     >,
     actor?: string,
+    expected?: {
+      creationId?: string | null;
+      prerequisiteCreations?: { id: string; creationId: string | null }[];
+    },
   ): Promise<KanbanTask> {
     return this.withStore(async () => {
       const data = await this.readRaw();
@@ -796,7 +850,8 @@ export class KanbanStore {
       if (idx === -1) throw new TaskNotFoundError(id);
 
       const task = data.tasks[idx];
-      if (task.version !== version) {
+      if (task.version !== version ||
+          (expected?.creationId !== undefined && (task.creationId ?? null) !== expected.creationId)) {
         throw new VersionConflictError(task.version, task);
       }
 
@@ -806,6 +861,20 @@ export class KanbanStore {
 
       // Apply patch
       const normalizedPatch = { ...patch };
+      if (patch.prerequisiteIds !== undefined) {
+        normalizedPatch.prerequisiteIds = patch.prerequisiteIds.slice();
+        validatePrerequisites(data.tasks, id, normalizedPatch.prerequisiteIds);
+        // A slug is reserved only once a link exists. A picker can still be holding
+        // an older task with this slug when we take the write lock.
+        if (expected?.prerequisiteCreations) {
+          const current = new Map(data.tasks.map(row => [row.id, row.creationId ?? null]));
+          for (const link of expected.prerequisiteCreations) {
+            if (current.get(link.id) !== link.creationId) {
+              throw new InvalidPrerequisiteError('A prerequisite was replaced. Remove it and select it again.');
+            }
+          }
+        }
+      }
       if (Object.prototype.hasOwnProperty.call(patch, 'assignee')) {
         normalizedPatch.assignee = patch.assignee == null
           ? undefined
@@ -1525,7 +1594,7 @@ export class KanbanStore {
       .reduce((max, t) => Math.max(max, t.columnOrder), -1);
 
     const now = Date.now();
-    const existingIds = new Set(data.tasks.map((t) => t.id));
+    const existingIds = reservedIds(data.tasks);
     const title = typeof payload.title === 'string' && payload.title.trim().length > 0 ? payload.title : 'untitled';
     const description = typeof payload.description === 'string' ? payload.description : undefined;
     const priority = sanitizePriority(payload.priority) ?? data.config.defaults.priority;

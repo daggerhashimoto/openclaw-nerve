@@ -23,6 +23,9 @@ export function NightTask({ task, hue, elapsed }: { task: KanbanTask; hue?: stri
   return (
     <span className="night-task">
       <strong>{task.title}</strong>
+      {!!task.unresolvedPrerequisiteCount && (
+        <span className="text-operator-text">Waiting on {task.unresolvedPrerequisiteCount} {task.unresolvedPrerequisiteCount === 1 ? 'task' : 'tasks'}</span>
+      )}
       {message && <span className="night-task-copy" title={message}>{message}</span>}
       {task.labels.length > 0 && <span className="night-task-labels" title={task.labels.join(', ')}>
         {task.labels.slice(0, 2).join(' · ')}{task.labels.length > 2 && ' +' + (task.labels.length - 2)}

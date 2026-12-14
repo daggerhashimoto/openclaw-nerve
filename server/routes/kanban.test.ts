@@ -203,6 +203,60 @@ describe('kanban rate limits', () => {
 
 // ── GET /api/kanban/tasks ────────────────────────────────────────────
 
+describe('advisory task links', () => {
+  it('rejects a replaced task or a replaced picker target even when their versions match', async () => {
+    const app = await buildApp();
+    const url = '/api/kanban/tasks/';
+    const original = await createTask(app, { title: 'Draft' });
+    const target = await createTask(app, { title: 'Review' });
+    for (const row of [original, target]) {
+      expect((await app.request(url + row.id, { method: 'DELETE' })).ok).toBe(true);
+    }
+    const fresh = await createTask(app, { title: original.title });
+    const next = await createTask(app, { title: target.title });
+    expect([fresh.id, fresh.version, next.id]).toEqual([original.id, original.version, target.id]);
+    const save = (creationId?: string | null, link?: string) => app.request(url + fresh.id, jsonPatch({
+      version: original.version, creationId, title: 'Edited',
+      prerequisiteIds: [target.id], prerequisiteCreations: [{ id: target.id, creationId: link }],
+    }));
+    expect((await save(original.creationId, target.creationId)).status).toBe(409);
+    expect((await save(null, next.creationId)).status).toBe(409);
+    expect((await save(fresh.creationId, target.creationId)).status).toBe(400);
+    expect(await (await app.request(url + fresh.id)).json()).toMatchObject({ title: 'Draft', version: 1 });
+    const result = await save(fresh.creationId, next.creationId);
+    expect(result.status).toBe(200);
+    const saved = await result.json();
+    expect(saved).toMatchObject({ prerequisiteIds: [next.id], creationId: fresh.creationId, version: 2 });
+    expect(saved).not.toHaveProperty('prerequisiteCreations');
+  });
+
+  it('validates ids on create and update, preserves version guards and computes counts across filters', async () => {
+    const app = await buildApp();
+    const url = '/api/kanban/tasks';
+    const previous = await createTask(app, { title: 'Research' });
+    expect(previous.prerequisiteIds).toBeUndefined();
+    const current = await createTask(app, { title: 'Write', prerequisiteIds: [previous.id] });
+    expect(current.prerequisiteIds).toEqual([previous.id]);
+    const request = (id: string, version: number, prerequisiteIds: string[]) =>
+      app.request(url + '/' + id, jsonPatch({ version, prerequisiteIds }));
+    for (const links of [[current.id], [previous.id, previous.id], ['missing']]) {
+      expect((await request(current.id, 1, links)).status).toBe(400);
+    }
+    expect((await app.request(url, json({ title: 'Impossible', prerequisiteIds: ['missing'] }))).status).toBe(400);
+    expect((await request(previous.id, 1, [current.id])).status).toBe(400);
+    const page = async () => {
+      const res = await app.request(url + '?view=board&q=Write');
+      return (await res.json() as { items: Record<string, unknown>[] }).items;
+    };
+    expect(await page()).toMatchObject([{ id: current.id, unresolvedPrerequisiteCount: 1 }]);
+    const update = await app.request(url + '/' + previous.id, jsonPatch({ version: 1, status: 'done' }));
+    expect(update.status).toBe(200);
+    expect(await page()).toMatchObject([{ id: current.id, unresolvedPrerequisiteCount: 0, version: 1 }]);
+    expect((await request(current.id, 1, [])).status).toBe(200);
+    expect((await request(current.id, 1, [previous.id])).status).toBe(409);
+  });
+});
+
 describe('GET /api/kanban/tasks', () => {
   it('shares the parsed revision across pages and proposals, scopes validators, and notices external edits', async () => {
     const app = await buildApp();

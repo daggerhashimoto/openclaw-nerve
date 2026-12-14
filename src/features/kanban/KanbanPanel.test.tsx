@@ -5,6 +5,7 @@ import type { KanbanTask } from './types';
 
 const board = vi.hoisted(() => ({
   tasks: [] as KanbanTask[],
+  loading: false,
   filters: { q: '', priority: [] as string[], assignee: '', labels: [] as string[] },
   setFilters: vi.fn(),
   updateTask: vi.fn(),
@@ -17,7 +18,7 @@ const board = vi.hoisted(() => ({
 vi.mock('./hooks/useKanban', () => ({
   useKanban: () => ({
     tasks: board.tasks,
-    loading: false,
+    loading: board.loading,
     error: null,
     filters: board.filters,
     setFilters: board.setFilters,
@@ -69,14 +70,15 @@ vi.mock('./CreateTaskDialog', () => ({
   ) : null),
 }));
 vi.mock('./TaskDetailDrawer', () => ({
-  TaskDetailDrawer: ({ task, onClose, onUpdate, onExecute }: {
+  TaskDetailDrawer: ({ task, boardRows, onClose, onUpdate, onExecute }: {
+    boardRows?: KanbanTask[];
     task: KanbanTask | null;
     onClose: () => void;
     onUpdate: (id: string, payload: { version: number }) => Promise<KanbanTask>;
     onExecute?: (id: string) => Promise<KanbanTask>;
   }) => (task ? (
     <div>
-      <div>drawer: {task.title}</div>
+      <div data-snapshot={boardRows ? 'ready' : 'pending'}>drawer: {task.title}</div>
       <div>status: {task.status}</div>
       <div>version: {task.version}</div>
       <button onClick={() => { void onExecute?.(task.id); }}>Execute</button>
@@ -109,6 +111,7 @@ const farTask = makeTask({ id: 'task-301', title: 'Task beyond the first page', 
 
 beforeEach(() => {
   board.tasks = [];
+  board.loading = false;
   board.filters = { q: '', priority: [], assignee: '', labels: [] };
   vi.clearAllMocks();
 });
@@ -199,6 +202,17 @@ describe('KanbanPanel open task', () => {
     await user.click(screen.getByText(mode === 'close' ? 'Close' : 'open two'));
     await act(async () => finish(makeTask({ version: 2, title: 'Saved' })));
     expect(screen.queryByText(/^drawer:/)?.textContent).toEqual(mode === 'close' ? undefined : 'drawer: Second');
+  });
+
+  it('withholds the prerequisite snapshot until an unfiltered reload completes', async () => {
+    board.tasks = [makeTask()];
+    const view = render(<KanbanPanel />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'open task-1' }));
+    expect(screen.getByText(/^drawer:/)).toHaveAttribute('data-snapshot', 'ready');
+    board.loading = true;
+    board.tasks = [];
+    view.rerender(<KanbanPanel />);
+    expect(screen.getByText(/^drawer:/)).toHaveAttribute('data-snapshot', 'pending');
   });
 
   it('follows the board when the open task changes (an action, its run, another device)', async () => {

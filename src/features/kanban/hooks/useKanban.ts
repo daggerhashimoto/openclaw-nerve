@@ -32,6 +32,9 @@ export interface CreateTaskPayload {
 }
 
 export interface UpdateTaskPayload {
+  creationId?: string | null;
+  prerequisiteCreations?: { id: string; creationId: string | null }[];
+  prerequisiteIds?: string[];
   title?: string;
   description?: string | null;
   status?: TaskStatus;

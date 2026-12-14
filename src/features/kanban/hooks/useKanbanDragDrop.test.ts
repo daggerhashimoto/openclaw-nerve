@@ -44,6 +44,15 @@ function ids(tasks: KanbanTask[], status: string) {
 }
 
 describe('computeColumnInsertIndex', () => {
+  it('resolves gaps on a later page against the whole lane', () => {
+    const tasks = Array.from({ length: 112 }, (_, i) => task('b-' + i, 'review', i));
+    const rects = new Map([['b-50', rect(0)], ['b-51', rect(30)], ['b-52', rect(60)]]);
+    expect(computeColumnInsertIndex(tasks, 'review', rects, 54, 'b-51')).toBe(51);
+    expect(computeColumnInsertIndex(tasks, 'review', rects, 1, 'other')).toBe(50);
+    expect(computeColumnInsertIndex(tasks, 'review', rects, 95, 'other')).toBe(53);
+    expect(computeColumnInsertIndex(tasks, 'review', new Map([['b-111', rect(0)]]), 10, 'b-111')).toBe(111);
+  });
+
   it('keeps a drop in the gap between two cards between them', () => {
     const tasks = [task('a', 'review', 0), task('b', 'review', 1)];
     const rects = new Map([

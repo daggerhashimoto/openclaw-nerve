@@ -2111,7 +2111,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
 
   const unreadReplies = night && replyMarkers?.size ? (
     <NightReplies now={now} onOpen={onOpen} nameOf={nameOfSession} hueFor={hueFor}
-      prompts={promptSessionKeys} decisions={otherDecisions} />
+      prompts={promptSessionKeys} decisions={otherDecisions} answered={board.answered} />
   ) : null;
 
   const needsYouSection = (

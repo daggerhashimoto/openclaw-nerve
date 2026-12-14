@@ -1136,17 +1136,11 @@ export default function App({ onLogout }: AppProps) {
   ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, workspaceAgentId]);
 
   const openTaskRun = useCallback(async (id: string, session: string, filters: KanbanFilters) => {
-    if (!await switchSession(session)) return;
+    if (!await switchSession(session, true)) return;
     setTaskVisit({ id, session, filters });
     setIsMobileTopBarHidden(false);
     setViewMode('chat');
   }, [switchSession, setViewMode]);
-
-  // The editor claims the destination workspace in its layout effect. Selecting
-  // Chat before that commit would change the tab in the workspace we just left.
-  useLayoutEffect(() => {
-    if (returningFromRun) setActiveTab('chat');
-  }, [returningFromRun, setActiveTab]);
 
   // Picking a session (palette, Sessions list) from the brief or Tasks should show it, so leave the
   // full-area view once switched

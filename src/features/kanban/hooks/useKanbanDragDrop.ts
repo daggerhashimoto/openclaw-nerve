@@ -41,10 +41,8 @@ export interface ColumnDropIntent {
 /**
  * Where the pointer sits among a column's cards, as an insertion index from
  * `0` to `cards.length`. A column target carries no card id, so derive the
- * index from the pointer: count the cards whose midpoint is above it and stop
- * at the first card below. That keeps a drop in the `gap-1.5` between two
- * cards between them, a drop below the last card at the end, and a drop on the
- * header at the top.
+ * index from the pointer. Only one page may have rects. Use each measured
+ * card's position in the whole lane, excluding the card being moved.
  */
 export function computeColumnInsertIndex(
   tasks: KanbanTask[],
@@ -53,19 +51,28 @@ export function computeColumnInsertIndex(
   pointerY: number,
   activeId: string,
 ): number {
-  let index = 0;
+  let afterLast: number | undefined;
   const cards = tasks
-    .filter((t) => t.status === column && t.id !== activeId)
+    .filter((t) => t.status === column)
     .sort((a, b) => a.columnOrder - b.columnOrder);
 
+  let index = 0;
+  let original = 0;
   for (const card of cards) {
+    if (card.id === activeId) {
+      original = index;
+      continue;
+    }
     const rect = droppableRects.get(card.id);
-    if (!rect) continue;
-    if (pointerY <= rect.top + rect.height / 2) break;
+    if (rect) {
+      if (pointerY <= rect.top + rect.height / 2) return index;
+      afterLast = index + 1;
+    }
     index += 1;
   }
 
-  return index;
+  // When the dragged card is alone on its page, keep its position.
+  return afterLast ?? original;
 }
 
 /**

@@ -166,6 +166,8 @@ describe('KanbanBoard', () => {
       tasksByStatus: status => [review, accepted].filter(task => task.status === status),
       hasAnyTasks: true,
     });
-    expect(screen.getAllByText('Run finished · Awaiting review')).toHaveLength(1);
+    const label = screen.getByText('Run finished · Awaiting review');
+    expect(label).toBeVisible();
+    expect(label).not.toHaveClass('hidden');
   });
 });

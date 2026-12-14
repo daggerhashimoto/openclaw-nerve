@@ -33,7 +33,7 @@ export interface UseMessageSearchReturn {
   currentMatch: MessageMatch | null;
   
   // Actions
-  setQuery: (q: string) => void;
+  setQuery: (q: string, target?: ChatMsg) => void;
   nextMatch: () => void;
   prevMatch: () => void;
   goToMatch: (index: number) => void;
@@ -116,12 +116,13 @@ export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessag
   // Current match (null if no matches)
   const currentMatch = matchCount > 0 ? matches[safeMatchIndex] : null;
 
-  const setQuery = useCallback((q: string) => {
+  const setQuery = useCallback((q: string, target?: ChatMsg) => {
     setQueryState(q);
     if (!q.trim()) setSettledQuery('');
     const found = findMatches(messages, q);
     const onScreen = found.findIndex((match) => match.messageIndex >= firstShown);
-    const index = onScreen >= 0 ? onScreen : Math.max(0, found.length - 1);
+    const requested = target ? found.findIndex(match => sameMessage(match.message, target)) : -1;
+    const index = requested >= 0 ? requested : onScreen >= 0 ? onScreen : Math.max(0, found.length - 1);
     setCurrent({ index, message: found[index]?.message ?? null });
   }, [messages, firstShown]);
 

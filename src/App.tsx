@@ -24,7 +24,7 @@ import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext, type RemoveAgentOpts, type SpawnSessionOpts } from '@/contexts/SessionContext';
 import { useChatState, useChatStream, type ChatStreamValue } from '@/contexts/ChatContext';
 import { useSettings, type STTInputMode } from '@/contexts/SettingsContext';
-import { getSessionKey } from '@/types';
+import { getSessionKey, type Memory } from '@/types';
 import type { KanbanFilters } from '@/features/kanban/hooks/useKanban';
 import { useConnectionManager } from '@/hooks/useConnectionManager';
 import { useDashboardData } from '@/hooks/useDashboardData';
@@ -35,6 +35,8 @@ import { TopBar } from '@/components/TopBar';
 import { SilentBoundary } from '@/components/SilentBoundary';
 import { StatusBar } from '@/components/StatusBar';
 const ConfirmDialog = lazy(() => import('@/components/ConfirmDialog').then(m => ({ default: m.ConfirmDialog })));
+import type { WorkspaceSearch } from '@/features/command-palette/workspaceResults';
+import type { ChatMsg } from '@/features/chat/types';
 import type { ChatPanelHandle } from '@/features/chat/ChatPanel';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { ViewMode } from '@/features/command-palette/commands';
@@ -629,6 +631,11 @@ export default function App({ onLogout }: AppProps) {
 
   // Command palette / dialog state
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchTarget, setSearchTarget] = useState<{ query: string; message: ChatMsg; room: string; nonce: number } | null>(null);
+  if (searchTarget && (!night || !searchOpen || searchTarget.room !== currentSession)) {
+    setSearchTarget(null);
+    setSearchOpen(false);
+  }
   const [spawnDialogOpen, setSpawnDialogOpen] = useState(false);
   // Set when an item opened from the brief; hardware back returns to the Desk while it is set
   const [cameFromAttention, setCameFromAttention] = useState(false);
@@ -640,7 +647,12 @@ export default function App({ onLogout }: AppProps) {
   const [pendingCreateTask, setPendingCreateTask] = useState<number | null>(null);
   // Only an explicit link may open Tasks while its chip is hidden.
   const [forcedKanbanView, setForcedKanbanView] = useState(viewMode === 'kanban' && !kanbanVisible);
-  const [workspaceFocusRequest, setWorkspaceFocusRequest] = useState<{ tab: TabId; cronId?: string; nonce: number } | null>(null);
+  const [workspaceFocusRequest, setWorkspaceFocusRequest] = useState<{
+    tab: TabId; cronId?: string; memory?: { agent: string; item: Memory }; nonce: number;
+  } | null>(null);
+  if (workspaceFocusRequest?.memory && (!night || workspaceFocusRequest.memory.agent !== workspaceAgentId)) {
+    setWorkspaceFocusRequest(null);
+  }
   const [topBarPanelRequest, setTopBarPanelRequest] = useState<{ panel: 'workspace'; nonce: number } | null>(null);
   const [openBeads, setOpenBeads] = useState<OpenBeadTab[]>([]);
   const setViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
@@ -1389,6 +1401,41 @@ export default function App({ onLogout }: AppProps) {
     [staticCommands, agentSwitchCommands, sessionCommands],
   );
 
+  const workspaceSearch = useMemo<WorkspaceSearch | undefined>(() => {
+    if (!night || !paletteOpen) return;
+    const visible = pruneHiddenRows(buildAgentSidebarTree(sessions), hiddenRows, currentSession).visible;
+    const visibleRooms = new Set(flattenAllTreeNodes(visible).map(row => row.key));
+    return {
+      agent: workspaceAgentId,
+      room: currentSession,
+      visibleRooms,
+      messages: visibleRooms.has(currentSession) ? [...searchRowsAbove, ...chatMessages] : [],
+      memories,
+      tree: treeCache,
+      openPaths: openFiles.map(file => file.path),
+      showTasks: kanbanVisible,
+      onMessage: (message, query) => {
+        openSearch();
+        setSearchTarget({ query, message, room: currentSession, nonce: nextOpenRequestNonce() });
+      },
+      onMemory: item => {
+        chooseViewMode('chat');
+        const nonce = nextOpenRequestNonce();
+        setWorkspaceFocusRequest({ tab: 'memory', memory: { agent: workspaceAgentId, item }, nonce });
+        if (isCompactLayout) {
+          setIsMobileTopBarHidden(false);
+          setTopBarPanelRequest({ panel: 'workspace', nonce });
+        }
+      },
+      onPath: path => {
+        chooseViewMode('chat');
+        void openFile(path);
+      },
+      onTask: openTaskInBoard,
+    };
+  }, [night, paletteOpen, sessions, hiddenRows, currentSession, workspaceAgentId, chatMessages, searchRowsAbove,
+    memories, treeCache, openFiles, kanbanVisible, openSearch, chooseViewMode, isCompactLayout, openFile, openTaskInBoard]);
+
   const handleSpawnSession = useCallback((opts: SpawnSessionOpts) => {
     const targetSessionKey = opts.kind === 'root'
       ? buildAgentRootSessionKey(opts.agentName?.trim() || 'agent', sessions.map(getSessionKey))
@@ -1519,6 +1566,7 @@ export default function App({ onLogout }: AppProps) {
             onWakeWordState={handleWakeWordState}
             onReset={handleReset}
             searchOpen={searchOpen}
+            searchTarget={searchTarget}
             onSearchClose={closeSearch}
             agentName={chatRoomNames.agentName}
             sessionName={chatRoomNames.sessionName}
@@ -2067,6 +2115,8 @@ export default function App({ onLogout }: AppProps) {
         <PanelErrorBoundary name="Command Palette">
           <Suspense fallback={null}>
             <CommandPalette
+              key={night ? currentSession : 'standard'}
+              workspace={workspaceSearch}
               open={paletteOpen}
               onClose={closePalette}
               commands={commands}

@@ -97,6 +97,19 @@ describe('scrolling to a search match that renders lazily', () => {
     expect(scrolledTo().filter((el) => el === mark)).toHaveLength(1);
   }, 10000);
 
+  it('scrolls again when the same message is picked from the palette twice', async () => {
+    const ChatPanel = await freshChatPanel();
+    const props = { messages: [prompt, thinking], onSend: vi.fn(), onAbort: vi.fn(), isGenerating: false,
+      stream: { html: '', text: '' } as never, historyLoaded: true, searchOpen: true, roomKey: 'room' };
+    const target = { room: 'room', message: thinking, query: 'bravo', nonce: 1 };
+    const view = render(<ChatPanel {...props} searchTarget={target} />);
+    const highlighted = () => view.container.querySelector('mark.search-highlight');
+    await waitFor(() => expect(scrolledTo()).toContain(highlighted()), { timeout: 5000 });
+    scrollIntoView.mockClear();
+    view.rerender(<ChatPanel {...props} searchTarget={{ ...target, nonce: 2 }} />);
+    await waitFor(() => expect(scrolledTo()).toContain(highlighted()));
+  }, 10000);
+
   it('stops waiting for a match that is no longer the current one', async () => {
     const ChatPanel = await freshChatPanel();
     const { container } = render(

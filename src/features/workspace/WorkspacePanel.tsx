@@ -163,7 +163,7 @@ interface WorkspacePanelProps {
   /** Open a specific task in the full board view. */
   onOpenTask?: (taskId: string) => void;
   /** Switch to a tab from outside (and, for crons, focus one row). Each new `nonce` is applied once. */
-  focusRequest?: { tab: TabId; cronId?: string; nonce: number } | null;
+  focusRequest?: { tab: TabId; cronId?: string; memory?: { agent: string; item: Memory }; nonce: number } | null;
   /** Recent file.changed events (SSE), oldest first; the Config tab reloads its file when that file changes. */
   fileChanges?: FileTreeChangeEvent[];
 }
@@ -203,6 +203,7 @@ export function WorkspacePanel({
   }, []);
 
   // The cron is handed to CronsTab in the same render that shows the tab, so its row can scroll
+  const [dismissedMemory, dismissMemory] = useState<number>();
   const [focusCronId, setFocusCronId] = useState<string | null>(null);
   // Each request has its own nonce, so asking for the same cron again lands again
   const [focusNonce, setFocusNonce] = useState<number | undefined>(undefined);
@@ -233,6 +234,12 @@ export function WorkspacePanel({
     } catch { /* ignore */ }
   }, [activeTab, kanbanVisible, handleTabChange]);
 
+  const memoryTarget = focusRequest?.memory;
+  const showMemory = memoryTarget && memoryTarget.agent === workspaceAgentId && focusRequest.nonce === focusNonce
+    && focusRequest.nonce !== dismissedMemory;
+  const selectedMemory = showMemory && memories.find(row => row.type === memoryTarget.item.type
+    && row.date === memoryTarget.item.date && row.text === memoryTarget.item.text);
+
   return (
     <div
       className={`workspace-pane flex min-h-0 flex-col ${compact ? 'h-[70vh] max-h-[70vh]' : 'h-full'}`}
@@ -247,21 +254,34 @@ export function WorkspacePanel({
       />
       <div className="flex-1 min-h-0 overflow-hidden">
         <div className={activeTab === 'memory' ? 'h-full' : 'hidden'} hidden={activeTab !== 'memory'} role="tabpanel" id="workspace-tabpanel-memory" aria-labelledby="workspace-tab-memory">
-          {workspaceAgentId && visitedTabs.has('memory') && (
-            <Suspense fallback={<LoadingStatus label="Loading memories" />}>
-              <MemoryList
-                key={workspaceAgentId}
-                agentId={workspaceAgentId}
-                memories={memories}
-                onRefresh={onRefreshMemories}
-                isLoading={memoriesLoading}
-                loadFailed={memoriesFailed}
-                remoteWorkspace={remoteWorkspace}
-                hideHeader
-                compact={compact}
-              />
-            </Suspense>
+          {showMemory && (
+            <section key={focusNonce} className="flex h-full flex-col" aria-label="Selected memory">
+              <div className="flex items-center justify-between border-b border-border p-2 text-sm">
+                <span className="text-muted-foreground">{memoryTarget.item.date ?? 'Saved memory'}</span>
+                <button type="button" className="shell-chip" onClick={() => dismissMemory(focusNonce)}>All memories</button>
+              </div>
+              <p tabIndex={0} className="overflow-y-auto whitespace-pre-wrap p-3 text-sm leading-relaxed [overflow-wrap:anywhere]">
+                {selectedMemory ? selectedMemory.text : memoriesLoading ? 'Loading memory…' : 'This memory has changed or is no longer available.'}
+              </p>
+            </section>
           )}
+          <div className={showMemory ? 'hidden' : 'h-full'}>
+            {workspaceAgentId && visitedTabs.has('memory') && (
+              <Suspense fallback={<LoadingStatus label="Loading memories" />}>
+                <MemoryList
+                  key={workspaceAgentId}
+                  agentId={workspaceAgentId}
+                  memories={memories}
+                  onRefresh={onRefreshMemories}
+                  isLoading={memoriesLoading}
+                  loadFailed={memoriesFailed}
+                  remoteWorkspace={remoteWorkspace}
+                  hideHeader
+                  compact={compact}
+                />
+              </Suspense>
+            )}
+          </div>
         </div>
         <div className={activeTab === 'crons' ? 'h-full' : 'hidden'} hidden={activeTab !== 'crons'} role="tabpanel" id="workspace-tabpanel-crons" aria-labelledby="workspace-tab-crons">
           {visitedTabs.has('crons') && (

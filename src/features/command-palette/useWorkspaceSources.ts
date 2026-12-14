@@ -25,8 +25,8 @@ async function readPaths(agent: string, signal: AbortSignal): Promise<Sources['f
   return data;
 }
 
-// Fetch a single snapshot per open search, independent of the term. A late
-// provider can only supply rows to be filtered against the current input.
+// Fetch once per open search and keep observing shared board updates.
+// Only the initial reads have a deadline.
 export function useWorkspaceSources(source?: WorkspaceSearch): Sources | undefined {
   const agent = source?.agent;
   const room = source?.room;
@@ -40,21 +40,23 @@ export function useWorkspaceSources(source?: WorkspaceSearch): Sources | undefin
     if (!agent || !key) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const update = (patch: Sources) => {
-      if (!signal.aborted) setSnapshot(prev => prev.key === key ? { key, rows: { ...prev.rows, ...patch } } : prev);
+    const publish = (patch: Sources) => {
+      setSnapshot(prev => prev.key === key ? { key, rows: { ...prev.rows, ...patch } } : prev);
+    };
+    const finishRead = (patch: Sources) => {
+      if (!signal.aborted) publish(patch);
     };
     let dispose: (() => void) | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     const start = setTimeout(() => {
       void loadMemories?.();
-      void readPaths(agent, signal).then(files => update({ files }), () => update({ files: 'unavailable' }));
+      void readPaths(agent, signal).then(files => finishRead({ files }), () => finishRead({ files: 'unavailable' }));
       if (tasks) {
-        dispose = taskReads.observe(BOARD_TASKS, rows => update({ tasks: rows }));
-        void taskReads.read(BOARD_TASKS, signal).then(rows => update({ tasks: rows }), () => update({ tasks: 'unavailable' }));
+        dispose = taskReads.observe(BOARD_TASKS, rows => publish({ tasks: rows }));
+        void taskReads.read(BOARD_TASKS, signal).then(rows => finishRead({ tasks: rows }), () => finishRead({ tasks: 'unavailable' }));
       }
       deadline = setTimeout(() => {
         controller.abort();
-        dispose?.();
         setSnapshot(prev => prev.key === key ? { key, rows: {
           files: prev.rows.files ?? 'unavailable',
           tasks: prev.rows.tasks ?? 'unavailable',

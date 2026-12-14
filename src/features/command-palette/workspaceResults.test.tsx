@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import type { TreeSnapshot } from '@/features/file-browser/hooks/useFileTree';
-import { BoardReads } from '@/features/kanban/lib/boardReads';
+import { BOARD_TASKS, BoardReads, taskReads } from '@/features/kanban/lib/boardReads';
 import type { KanbanTask } from '@/features/kanban/types';
 import { CommandPalette } from './CommandPalette';
 import { searchLoaded, workspaceResults, visiblePaths, type WorkspaceSearch } from './workspaceResults';
@@ -63,6 +63,27 @@ describe('Night search', () => {
     view.unmount();
   });
 
+  it('continues to observe the board after the initial read deadline until the search closes', async () => {
+    vi.useFakeTimers();
+    let title = 'Launch meeting';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === BOARD_TASKS
+      ? Response.json({ items: [{ id: 'meeting', title, status: 'todo' }] })
+      : Response.json({ ok: true, scope: 'workspace', paths: [], truncated: false })));
+    const source = { ...scope(), showTasks: true };
+    const view = render(<CommandPalette open workspace={source} commands={[]} onClose={vi.fn()} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'launch' } });
+    await act(() => vi.advanceTimersByTimeAsync(10_500));
+    expect(screen.getByText('Launch meeting')).toBeVisible();
+    title = 'Planning meeting';
+    await act(async () => { await taskReads.read(BOARD_TASKS, new AbortController().signal); });
+    expect(screen.queryByText('Launch meeting')).toBeNull();
+    fireEvent.change(input, { target: { value: 'planning' } });
+    expect(screen.getByText('Planning meeting')).toBeVisible();
+    view.unmount();
+    expect(taskReads.loadedRows()).toEqual([]);
+  });
+
   it('reads only one older page on request and selects the exact matching message', () => {
     const history = { more: true, state: 'idle' as const, read: vi.fn(() => true) };
     const source = { ...scope(), history };
@@ -112,6 +133,34 @@ describe('Night search', () => {
     expect(searchLoaded([], 'release.txt', source).map(row => row.label)).toEqual(['release.txt']);
     expect(visiblePaths([{ type: 'directory', path: '.private', name: '.private', children: entries }], ['.other'])).toEqual([]);
     expect(searchLoaded([], 'release', source).some(row => row.category === 'tasks')).toBe(false);
+  });
+
+  it('includes previewable binary files but excludes hidden files and opaque binaries', () => {
+    const files = ['logo.png', 'brief.pdf', 'demo.mp4', 'intro.mp3'];
+    const entries = [...files, '.secret.png', 'dump.bin'].map(name => ({
+      type: 'file' as const, name, path: name, binary: true,
+    }));
+    expect(visiblePaths(entries, [])).toEqual(files);
+  });
+
+  it('matches only the newest task snapshot and distinguishes a reused slug', () => {
+    const source = scope();
+    const old = { id: 'work', creationId: 'one', title: 'Old title', createdAt: 10, updatedAt: 10, version: 1, status: 'todo' } as KanbanTask;
+    const latest = { ...old, title: 'Final title', version: 5, updatedAt: 20, status: 'done' };
+    const replacement = { ...old, title: latest.title, creationId: 'two', createdAt: 30, updatedAt: 30 };
+    const results = (tasks: KanbanTask[], query: string) => workspaceResults([], query, { ...source, paths: [], tasks });
+    expect(results([old, latest], 'Old title')).toEqual([]);
+    const [current] = results([latest, old], 'Final title');
+    expect(current.detail).toContain('done');
+    const loaded = { ...source, showTasks: true, loadedTasks: [latest] };
+    expect(searchLoaded([], 'Final title', loaded, { tasks: [old] })[0].detail).toContain('done');
+    expect(searchLoaded([], 'Final title', loaded, { tasks: [] })).toEqual([]);
+    const rows = results([replacement, latest], 'Final title');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].detail).toContain('todo');
+    expect(rows[0].id).not.toBe(current.id);
+    rows[0].action();
+    expect(source.onTask).toHaveBeenCalledWith('work');
   });
 
   it('updates an open query on a late tree read and keeps mounted results after cache expiry', () => {

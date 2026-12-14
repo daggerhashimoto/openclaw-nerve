@@ -79,7 +79,7 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
     };
 
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || actionsRef.current?.closest('[hidden], [inert]')) return;
       event.preventDefault();
       setActionsOpen(false);
       actionsRef.current?.querySelector('button')?.focus();

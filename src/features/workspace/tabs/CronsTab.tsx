@@ -138,7 +138,7 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
     };
 
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || actionsRef.current?.closest('[hidden], [inert]')) return;
       // Used up here, so the app's own Escape (which stops a running reply) stands down.
       event.preventDefault();
       setActionsOpen(false);

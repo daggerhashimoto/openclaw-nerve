@@ -92,8 +92,12 @@ export function createComposer(fallbackFocus: (itemKey: string) => void = () => 
       openers.delete(id);
       // Focus goes back before the field unmounts, so it never drops to the page.
       if (restoreFocus) {
-        if (opener instanceof HTMLElement && opener.isConnected && !opener.hasAttribute('disabled')) opener.focus();
-        else fallbackFocus(itemKey);
+        if (opener instanceof HTMLElement && opener.isConnected &&
+            !opener.matches(':disabled') && !opener.closest('[hidden], [inert]')) {
+          opener.focus();
+        } else {
+          fallbackFocus(itemKey);
+        }
       }
       notifyIds([id]);
     },

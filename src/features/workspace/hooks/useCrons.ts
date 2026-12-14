@@ -237,13 +237,8 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
           ? 'This job is already running.'
           : `The job was not started${data.reason ? ` (${data.reason})` : ''}.`);
       }
-      const nowIso = new Date().toISOString();
-      setJobs(prev => prev.map(job => (
-        job.id === id
-          ? { ...job, lastRun: nowIso }
-          : job
-      )));
-      // The run is only queued; look again once it has had time to start (the poll follows it from there)
+      // Acceptance only queues a run. Keep the previous outcome and its
+      // timestamp together until the gateway reports the new run.
       clearTimeout(runRefreshRef.current);
       runRefreshRef.current = setTimeout(() => { void loadJobs(true); }, CRONS_RUN_REFRESH_MS);
       return true;

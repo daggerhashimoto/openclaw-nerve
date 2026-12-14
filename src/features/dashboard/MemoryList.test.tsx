@@ -66,6 +66,16 @@ describe('MemoryList', () => {
     expect(screen.getByText('Existing')).toBeInTheDocument();
   });
 
+  it('leaves Escape for the current panel when the memory menu is hidden', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<MemoryList compact agentId="alpha" memories={[
+      { type: 'section', text: 'Planning' },
+    ]} onRefresh={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Memory actions' }));
+    container.hidden = true;
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(true);
+  });
+
   it('keeps compact memory actions easy to tap without toggling the section', async () => {
     const user = userEvent.setup();
     const memories: Memory[] = [{ type: 'section', text: 'Project' }];

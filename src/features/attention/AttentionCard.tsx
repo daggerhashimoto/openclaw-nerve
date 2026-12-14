@@ -54,9 +54,16 @@ export function ClampedText({
   const byLength = text.length > chars || text.split('\n').length > 6;
   useLayoutEffect(() => {
     const el = ref.current;
-    // Without layout (no height) the length stands in.
-    if (!measure || all || !el || el.clientHeight === 0) return;
-    setOverflows(el.scrollHeight > el.clientHeight + 1);
+    if (!measure || all || !el) return;
+    const check = () => {
+      // Without layout (no height) the length stands in.
+      setOverflows(el.clientHeight ? el.scrollHeight > el.clientHeight + 1 : null);
+    };
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [measure, all, text]);
   const long = measure ? overflows ?? byLength : byLength;
   const clamped = measure ? !all : long && !all;

@@ -164,7 +164,7 @@ const MAX_RESET_RUNS = 128;
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { connectionState, rpc, subscribe } = useGateway();
-  const { currentSession, sessions, finishOpeningHistory, noteReply, resetRunsRef: sessionResets } = useSessionContext();
+  const { currentSession, sessions, finishOpeningHistory, noteReply, replyMarkers, markSessionRead, resetRunsRef: sessionResets } = useSessionContext();
   const { soundEnabled, speak } = useSettings();
 
   // ─── Shared state ─────────────────────────────────────────────────────────
@@ -1568,6 +1568,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setShowResetConfirm(false);
     const resetSession = currentSessionRef.current;
     if (!resetSession) return;
+    const discardedReply = replyMarkers?.get(resetSession);
     // Take the ids before awaiting the reset, in case the user leaves this room meanwhile.
     const resetRuns = resetRunsRef.current;
     const ids = new Set<string>();
@@ -1590,6 +1591,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       runClocks.clear(resetSession);
       // Evict cached room and oversized-row state for the reset session even if the user switched rooms.
       msgHook.discardHistory(resetSession);
+      if (discardedReply) markSessionRead(resetSession, discardedReply);
       if (currentSessionRef.current !== resetSession) return;
       resetsRef.current += 1;
       const msg = systemNotice('Session reset. Starting fresh.');
@@ -1625,7 +1627,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => [...prev, msg]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
-  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks, resetRunsRef]);
+  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks, resetRunsRef, replyMarkers, markSessionRead]);
 
   const cancelReset = useCallback(() => {
     setShowResetConfirm(false);

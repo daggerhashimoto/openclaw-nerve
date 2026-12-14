@@ -131,6 +131,29 @@ describe('AppearanceSettings', () => {
     expect(openOptions('Select theme')).toEqual(['Night', 'Daylight', 'Workbench Night', 'Workbench Paper']);
   });
 
+  it('keeps keyboard focus in Appearance across both selector replacements', () => {
+    const view = render(<AppearanceSettings />);
+    const trigger = screen.getByRole('button', { name: 'Select theme' });
+    expect(trigger).not.toHaveFocus();
+    trigger.focus();
+    for (const key of ['Enter', 'ArrowDown', 'ArrowDown', 'Enter']) {
+      fireEvent.keyDown(trigger, { key });
+    }
+    expect(mockSetTheme).toHaveBeenCalledWith('workbench-night');
+    theme = 'workbench-night';
+    view.rerender(<AppearanceSettings />);
+    const preview = screen.getByRole('button', { name: 'Select theme' });
+    expect(preview).toHaveFocus();
+    for (const key of ['Enter', 'End', 'Enter']) fireEvent.keyDown(preview, { key });
+    applyAppearance.mockReturnValueOnce(true);
+    const apply = screen.getByRole('button', { name: 'Apply' });
+    apply.focus();
+    fireEvent.click(apply);
+    theme = 'workbench-paper';
+    view.rerender(<AppearanceSettings />);
+    expect(screen.getByRole('button', { name: 'Select theme' })).toHaveFocus();
+  });
+
   it('switches the theme through the Theme control', () => {
     render(<AppearanceSettings />);
 

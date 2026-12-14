@@ -7,7 +7,7 @@
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useMemo } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, CircleDashed, CircleDot, ListChecks } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { paneStateLabel } from '@/lib/paneState';
 import { nameHueStyle, useAgentHues } from '@/lib/agentColors';
@@ -35,13 +35,14 @@ function TaskRow({ task, hue, onClick }: { task: KanbanTask; hue?: string; onCli
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-[var(--row-unit)] w-full cursor-pointer items-center gap-2 border-0 bg-transparent pl-3 pr-3 text-left text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised"
+      className="quick-task flex min-h-[var(--row-unit)] w-full cursor-pointer items-center gap-2 border-0 bg-transparent pl-3 pr-3 text-left text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised"
     >
       <Pane state={paneState} hue={hue} label={paneStateLabel(paneState)} />
-      <span className="min-w-0 flex-1 truncate text-foreground">{task.title}</span>
+      <span title={task.title} className="ws-clamp quick-subject min-w-0 flex-1 truncate text-foreground">{task.title}</span>
       {name && (
         <span
-          className={`max-w-[6rem] shrink-0 truncate text-[0.8rem] text-muted-foreground ${agentId && hue ? 'name-hued' : ''}`}
+          title={name}
+          className={`quick-owner max-w-[6rem] shrink-0 truncate text-[0.8rem] text-muted-foreground ${agentId && hue ? 'name-hued' : ''}`}
           style={agentId ? nameHueStyle(hue) : undefined}
         >
           {name}
@@ -64,12 +65,14 @@ function StatusSection({
 }) {
   const visible = tasks.slice(0, MAX_ROWS);
   const overflow = tasks.length - MAX_ROWS;
+  const Icon = status === 'review' ? ListChecks : status === 'in-progress' ? CircleDot : CircleDashed;
 
   return (
-    <div>
-      <div className="flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-3">
+    <div className="quick-section" data-lane={status}>
+      <div className="quick-heading flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-3">
+        <Icon size={15} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-[0.867rem] font-medium text-foreground">{columnTitle(status)}</span>
-        <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground tabular">{tasks.length}</span>
+        <span className="ws-count">{tasks.length}</span>
       </div>
       {visible.map(task => (
         <TaskRow key={task.id} task={task} hue={hueFor(task)} onClick={() => onOpenTask(task)} />
@@ -121,8 +124,15 @@ export function KanbanQuickView({ onOpenBoard, onOpenTask, active = true }: Kanb
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Header row: the active board in words, and the way to the full board */}
-      <div className="flex min-h-[var(--row-unit)] items-center gap-2 border-b border-border pl-3 pr-1">
-        <span className="min-w-0 flex-1 truncate text-[0.8rem] text-muted-foreground">{words}</span>
+      <div className="ws-toolbar flex min-h-[var(--row-unit)] items-center gap-2 border-b border-border pl-3 pr-1">
+        <span className="quick-total min-w-0 flex-1 truncate text-[0.8rem] text-muted-foreground">
+          {!loading && !allEmpty && (
+            <>
+              <span className="quick-breakdown">{words}</span>
+              <span className="quick-count hidden">{totalActive} active</span>
+            </>
+          )}
+        </span>
         <button type="button" onClick={onOpenBoard} className="shell-chip shrink-0">
           <span>Open board</span>
           <ArrowRight size={14} aria-hidden="true" />
@@ -130,15 +140,17 @@ export function KanbanQuickView({ onOpenBoard, onOpenTask, active = true }: Kanb
       </div>
 
       {/* Content */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="ws-scroll min-h-0 flex-1 overflow-y-auto">
         {error && (
-          <p className="px-3 py-2 text-[0.8rem] text-destructive">{error}</p>
+          <p role="alert" className="px-3 py-2 text-[0.8rem] text-destructive">
+            {allEmpty ? 'Could not load tasks.' : 'Could not refresh tasks.'} {error}
+          </p>
         )}
         {loading && !error && (
           <LoadingStatus label="Loading tasks" />
         )}
         {!loading && allEmpty && !error && (
-          <div className="px-3 py-4 text-center text-[0.8rem] text-muted-foreground">
+          <div className="ws-empty px-3 py-4 text-center text-[0.8rem] text-muted-foreground">
             No active tasks.
           </div>
         )}

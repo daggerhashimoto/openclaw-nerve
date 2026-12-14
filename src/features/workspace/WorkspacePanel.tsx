@@ -2,9 +2,10 @@
  * WorkspacePanel: tabbed container replacing the standalone MemoryList.
  * Tabs: Memory, Crons, Kanban, Config (with Files/Skills sub-views)
  * Active tab persisted in localStorage. Content lazy-loaded per tab.
- * Tab action buttons (add, refresh) render in the tab bar header.
+ * Each panel owns the toolbar under its tabs.
  */
 
+import './workspace.css';
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState, useCallback, lazy, Suspense, useEffect } from 'react';
 import { WorkspaceTabs, type TabId } from './WorkspaceTabs';
@@ -233,7 +234,10 @@ export function WorkspacePanel({
   }, [activeTab, kanbanVisible, handleTabChange]);
 
   return (
-    <div className={compact ? 'h-[70vh] max-h-[70vh] flex flex-col min-h-0' : 'h-full flex flex-col min-h-0'}>
+    <div
+      className={`workspace-pane flex min-h-0 flex-col ${compact ? 'h-[70vh] max-h-[70vh]' : 'h-full'}`}
+      data-compact={compact}
+    >
       <WorkspaceTabs
         activeTab={activeTab}
         onTabChange={handleTabChange}

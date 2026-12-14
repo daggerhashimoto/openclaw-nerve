@@ -73,6 +73,8 @@ interface FileTreePanelProps {
   treeCache?: RecentWorkspaces<TreeSnapshot>;
   workspaceAgentId: string;
   onOpenFile: (path: string) => void;
+  /** Direct tree navigation supersedes pending links. Programmatic reveals do not. */
+  onUserSelect?: () => void;
   onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void> | void;
   addToChatEnabled?: boolean;
   onRemapOpenPaths?: (fromPath: string, toPath: string, targetAgentId?: string) => void;
@@ -130,6 +132,7 @@ export function FileTreePanel({
   workspaceAgentId = 'main',
   treeCache,
   onOpenFile,
+  onUserSelect,
   onAddToChat,
   addToChatEnabled = false,
   onRemapOpenPaths,
@@ -148,6 +151,10 @@ export function FileTreePanel({
     entries, loading, error, expandedPaths, selectedPath,
     loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, applyPathChange, handleFileChange, refreshOpenDirectories, revealPath,
   } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries, treeCache);
+  const selectEntry = useCallback((path: string) => {
+    onUserSelect?.();
+    selectFile(path);
+  }, [onUserSelect, selectFile]);
   // A workspace that lives on the gateway, on a gateway without agents.files.list, cannot be listed at all.
   const filesAbsent = useGatewayLacks('agents.files.list');
 
@@ -615,7 +622,7 @@ export function FileTreePanel({
 
   const handleContextMenu = useCallback((entry: TreeEntry, event: React.MouseEvent) => {
     event.preventDefault();
-    selectFile(entry.path);
+    selectEntry(entry.path);
     const targetRect = event.currentTarget.getBoundingClientRect();
     const nextX = Math.min(event.clientX + MENU_CURSOR_OFFSET, targetRect.right - MENU_VIEWPORT_PADDING);
     const nextY = targetRect.top + MENU_ROW_TOP_OFFSET;
@@ -628,10 +635,10 @@ export function FileTreePanel({
       entry,
       source: 'mouse',
     });
-  }, [selectFile, workspaceAgentId]);
+  }, [selectEntry, workspaceAgentId]);
 
   const openTouchContextMenu = useCallback((entry: TreeEntry, touchPoint: { x: number; y: number }) => {
-    selectFile(entry.path);
+    selectEntry(entry.path);
     contextMenuSessionIdRef.current += 1;
     suppressMouseDownUntilRef.current = Date.now() + 500;
     setContextMenu({
@@ -644,7 +651,7 @@ export function FileTreePanel({
       touchAnchorX: touchPoint.x,
       touchAnchorY: touchPoint.y,
     });
-  }, [selectFile, workspaceAgentId]);
+  }, [selectEntry, workspaceAgentId]);
 
   const openCompactActionsMenu = useCallback((entry: TreeEntry, anchorRect: DOMRect) => {
     setContextMenu((currentContextMenu) => {
@@ -821,8 +828,8 @@ export function FileTreePanel({
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', entry.path);
     setDragSource({ agentId: workspaceAgentId, entry });
-    selectFile(entry.path);
-  }, [selectFile, workspaceAgentId]);
+    selectEntry(entry.path);
+  }, [selectEntry, workspaceAgentId]);
 
   const handleDragEnd = useCallback(() => {
     setDragSource(null);
@@ -1012,7 +1019,7 @@ export function FileTreePanel({
                     onToggleDir={toggleDirectory}
                     onOpenFile={onOpenFile}
                     onTouchLongPress={isCompactLayout ? undefined : openTouchContextMenu}
-                    onSelect={selectFile}
+                    onSelect={selectEntry}
                     onContextMenu={handleContextMenu}
                     dragSourcePath={visibleDragSource?.path || null}
                     dropTargetPath={visibleDropTargetPath}

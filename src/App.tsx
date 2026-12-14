@@ -60,6 +60,7 @@ import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { createAgentSwitchCommands, createCommands, createSessionCommands } from '@/features/command-palette/commands';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig, type ChatPathLinksConfig } from '@/features/chat/chatPathLinks';
+import { fileTabId, tabFilePath } from '@/features/file-browser/fileTabId';
 import { useOpenFiles } from '@/features/file-browser/hooks/useOpenFiles';
 import type { FileTreeChangeEvent } from '@/features/file-browser/FileTreePanel';
 import type { TreeSnapshot } from '@/features/file-browser/hooks/useFileTree';
@@ -355,6 +356,8 @@ export default function App({ onLogout }: AppProps) {
     showSystemResources,
   } = useSettings();
 
+  const night = theme === 'workbench-night';
+
   // Connection management (extracted hook)
   const {
     dialogOpen,
@@ -447,11 +450,34 @@ export default function App({ onLogout }: AppProps) {
 
   // File browser state
   const {
-    openFiles, activeTab, setActiveTab,
-    openFile, closeFile, updateContent, saveFile, reloadFile, resyncOpenFiles,
+    openFiles, activeTab, setActiveTab: selectTab,
+    openFile: openTab, closeFile, updateContent, saveFile, reloadFile, resyncOpenFiles,
     handleFileChanged, ignorePathChange, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
     hasDirtyFiles, hasAnyDirtyFiles = hasDirtyFiles, tabLimitDialog, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
+
+  // A link resolves asynchronously. Selecting another tab, a tree item or a newer
+  // link while it resolves takes precedence, even if the new selection is Chat.
+  const pendingLink = useRef(0);
+  const [linkNotice, setLinkNotice] = useState<{ path: string; agentId: string; error?: string } | null>(null);
+  const cancelLink = useCallback(() => {
+    pendingLink.current++;
+    setLinkNotice(null);
+  }, []);
+  const setActiveTab = useCallback((id: string) => {
+    cancelLink();
+    selectTab(id);
+  }, [cancelLink, selectTab]);
+  const openFile = useCallback((path: string) => {
+    cancelLink();
+    if (night && isCompactLayout) setFileBrowserCollapsed(true);
+    return openTab(path);
+  }, [cancelLink, isCompactLayout, night, openTab, setFileBrowserCollapsed]);
+  const revealFolder = useCallback((path: string) => {
+    cancelLink();
+    setFileBrowserCollapsed(false);
+    setRevealRequest({ id: nextOpenRequestNonce(), path, kind: 'directory', agentId: workspaceAgentId });
+  }, [cancelLink, setFileBrowserCollapsed, workspaceAgentId]);
 
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<PendingWorkspaceSwitch | null>(null);
   const pendingWorkspaceSwitchRef = useRef<PendingWorkspaceSwitch | null>(null);
@@ -514,6 +540,7 @@ export default function App({ onLogout }: AppProps) {
 
   // View mode state (attention | chat | kanban), persisted to localStorage
   const [viewMode, setViewModeRaw] = useState<ViewMode>(() => readInitialViewMode(kanbanVisible));
+  useLayoutEffect(() => cancelLink, [cancelLink, workspaceAgentId, viewMode, night]);
   // On a cold Chat opening, off-screen reads and sound downloads compete with
   // the gateway handshake and first messages. Never pause them on later switches.
   const [openingChat, setOpeningChat] = useState(() => viewMode === 'chat');
@@ -604,7 +631,6 @@ export default function App({ onLogout }: AppProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [spawnDialogOpen, setSpawnDialogOpen] = useState(false);
   // Set when an item opened from the brief; hardware back returns to the Desk while it is set
-  const night = theme === 'workbench-night';
   const [cameFromAttention, setCameFromAttention] = useState(false);
   const [taskVisit, setTaskVisit] = useState<{ id: string; session: string | null; filters: KanbanFilters } | null>(null);
   const returningFromRun = night && kanbanVisible && viewMode === 'chat' && taskVisit?.session === currentSession;
@@ -825,12 +851,14 @@ export default function App({ onLogout }: AppProps) {
       return;
     }
 
-    if (openFiles.some((file) => file.path === tabId && file.dirty)) {
-      setTabClose({ agentId: workspaceAgentId, path: tabId, phase: 'confirm' });
+    const path = tabFilePath(tabId);
+    if (!path) return;
+    if (openFiles.some((file) => file.path === path && file.dirty)) {
+      setTabClose({ agentId: workspaceAgentId, path, phase: 'confirm' });
       return;
     }
 
-    closeFile(tabId);
+    closeFile(path);
   }, [activeTab, closeFile, openFiles, setActiveTab, workspaceAgentId]);
 
   const pendingTabClose = tabClose && tabClose.agentId === workspaceAgentId
@@ -862,7 +890,7 @@ export default function App({ onLogout }: AppProps) {
       if (committedFiles.current.some(file => file.path === path && file.content === content)) closeFile(path);
       setTabClose(null);
     } else if (result.conflict) {
-      setActiveTab(path);
+      setActiveTab(fileTabId(path));
       setTabClose(null);
     } else {
       setTabClose({ ...tabClose, phase: 'failed' });
@@ -871,28 +899,43 @@ export default function App({ onLogout }: AppProps) {
 
   const openWorkspacePath = useCallback(async (targetPath: string, basePath?: string) => {
     const epoch = workspaceEpoch.current;
+    const request = ++pendingLink.current;
     const params = new URLSearchParams({ path: targetPath, agentId: workspaceAgentId });
     if (!workspaceAgentId) return;
     if (basePath) {
       params.set('relativeTo', basePath);
     }
-    const res = await fetch(`/api/files/resolve?${params.toString()}`);
-    const data = await res.json().catch(() => null) as {
+    const notice = { agentId: workspaceAgentId, path: targetPath };
+    const stale = () => epoch !== workspaceEpoch.current || (night && request !== pendingLink.current);
+    if (night) setLinkNotice(null);
+    const timer = night ? setTimeout(() => {
+      if (!stale()) setLinkNotice(notice);
+    }, 120) : undefined;
+    const res = await fetch(`/api/files/resolve?${params.toString()}`).catch(() => null);
+    const data = await res?.json().catch(() => null) as {
       ok?: boolean;
       path?: string;
       type?: 'file' | 'directory';
       binary?: boolean;
     } | null;
 
-    if (epoch !== workspaceEpoch.current || !res.ok || !data?.ok || !data.path || !data.type) return;
+    clearTimeout(timer);
+    if (stale()) return;
+    if (!res?.ok || !data?.ok || !data.path || !data.type) {
+      if (night) setLinkNotice({ ...notice, error: 'Could not open' });
+      return;
+    }
 
-    setFileBrowserCollapsed(false);
-    setRevealRequest({ id: Date.now(), path: data.path, kind: data.type, agentId: workspaceAgentId });
+    if (night) setLinkNotice(data.binary && !isRawAssetFile(data.path)
+      ? { ...notice, error: 'No preview for binary file' } : null);
+    const canOpen = data.type === 'file' && (!data.binary || isRawAssetFile(data.path));
+    if (!night || !isCompactLayout || !canOpen) setFileBrowserCollapsed(false);
+    setRevealRequest({ id: nextOpenRequestNonce(), path: data.path, kind: data.type, agentId: workspaceAgentId });
 
-    if (data.type === 'file' && (!data.binary || isRawAssetFile(data.path))) {
+    if (canOpen) {
       await openFile(data.path);
     }
-  }, [openFile, setFileBrowserCollapsed, workspaceAgentId]);
+  }, [isCompactLayout, night, openFile, setFileBrowserCollapsed, workspaceAgentId]);
 
   const toggleMobileTopBar = useCallback(() => {
     setIsMobileTopBarHidden((prev) => !prev);
@@ -1126,7 +1169,7 @@ export default function App({ onLogout }: AppProps) {
     setActiveTab('chat');
   }, [currentSession, workspaceAgentId, setActiveTab]);
 
-  const switchSession = useCallback((key: string, showChat = false) => (
+  const switchSession = useCallback((key: string, showChat = true) => (
     requestWorkspaceTransition(key, getWorkspaceSwitchLabel(key), async () => {
       const sameWorkspace = getWorkspaceAgentId(key) === workspaceAgentId;
       pendingChat.current = showChat && !sameWorkspace ? key : null;
@@ -1190,7 +1233,6 @@ export default function App({ onLogout }: AppProps) {
         // The switch can wait on the unsaved-workspace dialog; leave the brief only once it is confirmed
         void switchSession(target.key).then((switched) => {
           if (!switched) return;
-          setActiveTab('chat');
           setViewMode('chat');
           setCameFromAttention(true);
           // The chips are the only on-screen way back now, so a hidden top bar must show again
@@ -1208,7 +1250,7 @@ export default function App({ onLogout }: AppProps) {
     }
     setCameFromAttention(true);
     setIsMobileTopBarHidden(false);
-  }, [kanbanVisible, openCronsTab, openTaskInBoard, setActiveTab, setViewMode, switchSession]);
+  }, [kanbanVisible, openCronsTab, openTaskInBoard, setViewMode, switchSession]);
 
   // Apply an entry link once its target exists. A session link waits for the first
   // session list the gateway answers (that read also picks the default room); a task or
@@ -1243,7 +1285,6 @@ export default function App({ onLogout }: AppProps) {
       if (exists) {
         void switchSession(sessionKey).then((switched) => {
           if (!switched) return;
-          setActiveTab('chat');
           setViewMode('chat');
         });
       } else if (deepLink.view) {
@@ -1257,7 +1298,6 @@ export default function App({ onLogout }: AppProps) {
     openTaskInBoard,
     sessions,
     sessionsReady,
-    setActiveTab,
     setViewMode,
     switchSession,
   ]);
@@ -1444,6 +1484,10 @@ export default function App({ onLogout }: AppProps) {
 
   const chatContent = chatMounted ? (
     <TabbedContentArea
+      night={night}
+      onRevealFolder={revealFolder}
+      linkNotice={linkNotice?.agentId === workspaceAgentId ? linkNotice : null}
+      onCancelLink={cancelLink}
       activeTab={activeTab}
       openFiles={openFiles}
       openBeads={visibleOpenBeads}
@@ -1865,6 +1909,7 @@ export default function App({ onLogout }: AppProps) {
                 treeCache={treeCache}
                 workspaceAgentId={workspaceAgentId}
                 onOpenFile={openFile}
+                onUserSelect={cancelLink}
                 onAddToChat={handleAddToChat}
                 addToChatEnabled={addToChatEnabled}
                 fileChanges={fileChanges}
@@ -1899,6 +1944,7 @@ export default function App({ onLogout }: AppProps) {
                     treeCache={treeCache}
                     workspaceAgentId={workspaceAgentId}
                     onOpenFile={openFile}
+                    onUserSelect={cancelLink}
                     onAddToChat={handleAddToChat}
                     addToChatEnabled={addToChatEnabled}
                     fileChanges={fileChanges}

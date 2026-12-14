@@ -288,7 +288,8 @@ vi.mock('@/features/command-palette/commands', () => ({
   },
 }));
 
-const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileChanges }: {
+const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileChanges, onUserSelect }: {
+  onUserSelect?: () => void;
   onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => void | Promise<void>;
   addToChatEnabled?: boolean;
   resyncRequest?: number;
@@ -301,6 +302,7 @@ const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileC
       </button>
     ) : <div data-testid="file-tree-panel-disabled">Add to chat disabled</div>}
     <span data-testid="file-tree-resync-request">{resyncRequest}</span>
+    <button type="button" onClick={onUserSelect}>Select folder</button>
     <span data-testid="file-tree-changes">{(fileChanges ?? []).map((change) => change.path).join(',')}</span>
   </>
 );
@@ -933,6 +935,36 @@ describe('App closing a file tab with unsaved edits', () => {
     await waitFor(() => expect(setActiveFileTab).toHaveBeenCalledWith('chat'));
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
     expect(closeFileSpy).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late Night link after the user selects a folder', async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    let finish!: (response: Response) => void;
+    const response = new Promise<Response>(resolve => { finish = resolve; });
+    render(<App />);
+    const link = await screen.findByRole('button', { name: 'Follow file link' });
+    const folder = await screen.findByRole('button', { name: 'Select folder' });
+    vi.mocked(fetch).mockReturnValueOnce(response);
+    fireEvent.click(link);
+    fireEvent.click(folder);
+    await act(async () => { finish(Response.json({ ok: true, path: 'old.md', type: 'file' })); });
+    expect(openFileSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the most recent link when an earlier Night file lookup arrives late', async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    let finish!: (response: Response) => void;
+    const response = new Promise<Response>(resolve => { finish = resolve; });
+    render(<App />);
+    const link = await screen.findByRole('button', { name: 'Follow file link' });
+    vi.mocked(fetch).mockReturnValueOnce(response).mockResolvedValueOnce(
+      Response.json({ ok: true, path: 'latest.md', type: 'file' }),
+    );
+    fireEvent.click(link);
+    fireEvent.click(link);
+    await waitFor(() => expect(openFileSpy).toHaveBeenCalledWith('latest.md'));
+    await act(async () => { finish(Response.json({ ok: true, path: 'old.md', type: 'file' })); });
+    expect(openFileSpy).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a file link that resolves after switching workspaces', async () => {
@@ -2175,7 +2207,7 @@ describe('App Desk landing', () => {
     dirtyStateByAgent.alpha = true;
     saveAllDirtyFilesByAgent.alpha.mockResolvedValue({ ok: true });
     setActiveFileTab.mockClear();
-    render(<App />);
+    const view = render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention other agent' }));
     expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
@@ -2193,7 +2225,10 @@ describe('App Desk landing', () => {
 
     await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
-    expect(setActiveFileTab).toHaveBeenCalledWith('chat');
+    expect(setActiveFileTab).not.toHaveBeenCalled();
+    sessionContext.currentSession = 'agent:bravo:main';
+    view.rerender(<App />);
+    expect(setActiveFileTab).toHaveBeenCalledExactlyOnceWith('chat');
   });
 
   it('opens a proposal in the board, and choosing a view chip ends the trip from the brief', () => {

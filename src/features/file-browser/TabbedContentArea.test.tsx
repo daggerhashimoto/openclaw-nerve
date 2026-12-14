@@ -60,6 +60,88 @@ const file: OpenFile = {
   loading: false,
 };
 
+describe('Workbench Night editor', () => {
+  const props = {
+    night: true, workspaceAgentId: 'main', activeTab: file.path, openFiles: [file],
+    onSelectTab: vi.fn(), onCloseTab: vi.fn(), onContentChange: vi.fn(), onSaveFile: vi.fn(),
+    onRetryFile: vi.fn(), onRevealFolder: vi.fn(), chatPanel: <div>Conversation</div>,
+  };
+
+  it('keeps repeated intermediate folders distinct and a file named chat separate from Chat', () => {
+    const files = ['a/one/common', 'b/one/common', 'a/two/common', 'b/two/common']
+      .map(parent => ({ ...file, path: parent + '/guide.md' }));
+    files.push({ ...file, name: 'chat', path: 'chat' });
+    const { rerender } = render(<TabbedContentArea {...props} activeTab="chat" openFiles={files} />);
+    expect(screen.getByText('a/one/common')).toBeInTheDocument();
+    expect(screen.getByText('a/two/common')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab', { selected: true })).toHaveLength(1);
+    expect(document.querySelectorAll('#tabpanel-chat')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('tab', { name: 'chat' }));
+    expect(props.onSelectTab).toHaveBeenLastCalledWith('/chat');
+    rerender(<TabbedContentArea {...props} activeTab="/chat" openFiles={files} />);
+    expect(screen.getByText('Conversation').parentElement).toHaveClass('hidden');
+    expect(screen.getByRole('tab', { selected: true })).toHaveAttribute('title', 'chat');
+  });
+
+  it('distinguishes the shortest unique parent even with twenty open files and supports keyboard navigation', () => {
+    const files = Array.from({ length: 20 }, (_, i) => ({ ...file, path: 'project' + i + '/docs/guide.md' }));
+    const { rerender } = render(<TabbedContentArea {...props} activeTab={files[0].path} openFiles={files} />);
+    expect(screen.getByText('project0/docs')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'End' });
+    expect(props.onSelectTab).toHaveBeenCalledWith(files[19].path);
+    expect(document.activeElement).toHaveAccessibleName(files[19].path);
+    rerender(<TabbedContentArea {...props} activeTab={files[19].path} openFiles={files} />);
+    fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'ArrowRight' });
+    expect(props.onSelectTab).toHaveBeenLastCalledWith('chat');
+    expect(document.activeElement).toHaveAccessibleName('Chat');
+    fireEvent.click(screen.getByRole('button', { name: 'docs', exact: true }));
+    expect(props.onRevealFolder).toHaveBeenCalledWith('project19/docs');
+  });
+
+  it('compares the draft against the last save, retains it on failure and returns to the same editor on success', async () => {
+    const dirty = { ...file, dirty: true, content: '# Updated\nMore' };
+    const { rerender } = render(<TabbedContentArea {...props} openFiles={[dirty]} />);
+    const original = screen.getByTestId('markdown-document-view');
+    fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
+    expect(await screen.findByText('# Guide')).toBeInTheDocument();
+    expect(screen.getByText('+2 added')).toBeInTheDocument();
+    expect(screen.getByText('−1 removed')).toBeInTheDocument();
+    expect(screen.getByText('More')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(props.onSaveFile).toHaveBeenCalledWith(file.path);
+    rerender(<TabbedContentArea {...props} openFiles={[{ ...dirty, saveError: 'Network error' }]} />);
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(screen.getByText('# Updated')).toBeVisible();
+    rerender(<TabbedContentArea {...props} openFiles={[{ ...dirty, savedContent: dirty.content, dirty: false }]} />);
+    expect(screen.queryByText('Since last save')).toBeNull();
+    expect(screen.getByTestId('markdown-document-view')).toBe(original);
+    expect(screen.getByText('Saved')).toBeVisible();
+  });
+
+  it('retains conflict recovery while comparing and never reuses a comparison in another agent', async () => {
+    const dirty = { ...file, dirty: true, changedOnDisk: true, content: '# Local' };
+    const reload = vi.fn();
+    const { rerender } = render(<TabbedContentArea {...props} onReloadFile={reload} onOverwriteFile={vi.fn()} openFiles={[dirty]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
+    expect(await screen.findByText('# Local')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Keep mine' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload', exact: true }));
+    expect(reload).toHaveBeenCalledWith(file.path);
+    rerender(<TabbedContentArea {...props} workspaceAgentId="other" openFiles={[{ ...dirty, content: '# Other' }]} />);
+    expect(screen.queryByText('# Local')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Changes' })).toBeVisible();
+  });
+
+  it.each([['binary', '\0text', /Binary files/], ['large', 'line\n'.repeat(3100), /too large/]] as const)(
+    'skips expensive comparison for %s content', async (_, content, message) => {
+      render(<TabbedContentArea {...props} openFiles={[{ ...file, dirty: true, content }]} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
+      expect(await screen.findByText(message)).toBeVisible();
+    },
+  );
+});
+
 describe('TabbedContentArea', () => {
   it('passes the bead-open handler into markdown document preview tabs', () => {
     const onOpenBeadId = vi.fn();

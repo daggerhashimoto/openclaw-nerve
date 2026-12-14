@@ -7,6 +7,7 @@ import {
   useMemo,
 } from 'react';
 import { getWorkspaceStorageKey } from '@/features/workspace/workspaceScope';
+import { fileTabId, tabFilePath } from '../fileTabId';
 import { isRawAssetFile } from '../utils/fileTypes';
 import type { OpenFile } from '../types';
 
@@ -93,9 +94,9 @@ function getAgentScopedPathKey(agentId: string, filePath: string): string {
 
 function getRestoredActiveTab(persistedTab: string, files: OpenFile[]): string {
   if (persistedTab === 'chat') return 'chat';
-  return files.some((file) => file.path === persistedTab)
+  return files.some((file) => fileTabId(file.path) === persistedTab)
     ? persistedTab
-    : files.at(-1)?.path ?? 'chat';
+    : files.length ? fileTabId(files[files.length - 1].path) : 'chat';
 }
 
 interface DirtyFileSnapshot extends SaveFileTarget {
@@ -596,7 +597,7 @@ export function useOpenFiles(agentId: string) {
     const requestAgentId = agentIdRef.current;
     claimStateOwnership(requestAgentId);
     if (openFilesRef.current.some((file) => file.path === filePath)) {
-      setActiveTab(filePath);
+      setActiveTab(fileTabId(filePath));
       return;
     }
     if (!agentIdRef.current) return;
@@ -637,7 +638,7 @@ export function useOpenFiles(agentId: string) {
       const next = [...nextBase, newFile];
       rememberDirtyFiles(requestAgentId, next);
       persistFiles(requestAgentId, next);
-      setActiveTab(filePath);
+      setActiveTab(fileTabId(filePath));
       return next;
     });
 
@@ -697,7 +698,7 @@ export function useOpenFiles(agentId: string) {
     });
 
     setActiveTabState((currentTab) => {
-      if (currentTab !== filePath) return currentTab;
+      if (currentTab !== fileTabId(filePath)) return currentTab;
       persistTab(requestAgentId, 'chat');
       return 'chat';
     });
@@ -1076,9 +1077,9 @@ export function useOpenFiles(agentId: string) {
       ));
       persistFilePaths(requestAgentId, nextPaths);
 
-      const currentTab = loadPersistedTab(requestAgentId);
-      if (matchesPathPrefix(currentTab, fromPath)) {
-        persistTab(requestAgentId, remapPathPrefix(currentTab, fromPath, toPath));
+      const selected = tabFilePath(loadPersistedTab(requestAgentId));
+      if (selected && matchesPathPrefix(selected, fromPath)) {
+        persistTab(requestAgentId, fileTabId(remapPathPrefix(selected, fromPath, toPath)));
       }
       return;
     }
@@ -1100,8 +1101,9 @@ export function useOpenFiles(agentId: string) {
     });
 
     setActiveTabState((currentTab) => {
-      if (!matchesPathPrefix(currentTab, fromPath)) return currentTab;
-      const nextTab = remapPathPrefix(currentTab, fromPath, toPath);
+      const selected = tabFilePath(currentTab);
+      if (!selected || !matchesPathPrefix(selected, fromPath)) return currentTab;
+      const nextTab = fileTabId(remapPathPrefix(selected, fromPath, toPath));
       persistTab(requestAgentId, nextTab);
       return nextTab;
     });
@@ -1121,7 +1123,8 @@ export function useOpenFiles(agentId: string) {
       );
       persistFilePaths(requestAgentId, nextPaths);
 
-      if (matchesPathPrefix(loadPersistedTab(requestAgentId), pathPrefix)) {
+      const selected = tabFilePath(loadPersistedTab(requestAgentId));
+      if (selected && matchesPathPrefix(selected, pathPrefix)) {
         persistTab(requestAgentId, 'chat');
       }
       return;
@@ -1135,7 +1138,8 @@ export function useOpenFiles(agentId: string) {
     });
 
     setActiveTabState((currentTab) => {
-      if (!matchesPathPrefix(currentTab, pathPrefix)) return currentTab;
+      const selected = tabFilePath(currentTab);
+      if (!selected || !matchesPathPrefix(selected, pathPrefix)) return currentTab;
       persistTab(requestAgentId, 'chat');
       return 'chat';
     });

@@ -1,3 +1,4 @@
+import { fileTabId } from './fileTabId';
 import { EditorTab } from './EditorTab';
 import type { OpenFile } from './types';
 import type { OpenBeadTab } from '@/features/beads';
@@ -39,15 +40,15 @@ export function EditorTabBar({
       {openFiles.map((file) => (
         <EditorTab
           key={file.path}
-          id={file.path}
+          id={fileTabId(file.path)}
           label={file.name}
-          active={activeTab === file.path}
+          active={activeTab === fileTabId(file.path)}
           dirty={file.dirty}
           locked={file.locked}
           tooltip={file.path}
-          onSelect={() => onSelectTab(file.path)}
-          onClose={() => onCloseTab(file.path)}
-          onMiddleClick={() => onCloseTab(file.path)}
+          onSelect={() => onSelectTab(fileTabId(file.path))}
+          onClose={() => onCloseTab(fileTabId(file.path))}
+          onMiddleClick={() => onCloseTab(fileTabId(file.path))}
         />
       ))}
 

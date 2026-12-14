@@ -9,6 +9,8 @@ import { SessionSkeletonGroup } from '@/components/skeletons';
 import { buildAgentSidebarTree, buildSessionTree, defaultSessionExpanded, flattenTree, getSessionType, type TreeNode } from './sessionTree';
 import { isSessionLive, sessionPaneState } from '@/lib/paneState';
 import { getSessionDisplayLabel, isTopLevelAgentSessionKey } from './sessionKeys';
+import { useSessionFilters } from './SessionFilters';
+import type { ReplyMarker } from './replyMarkers';
 import { SessionNode } from './SessionNode';
 import { getRootAgentId } from './sessionKeys';
 import { setAgentHue, shadeFor, useAgentHues } from '@/lib/agentColors';
@@ -23,7 +25,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useGatewayLacks, useSubagentSpawnAbsent } from '@/lib/gatewayMethods';
-import { AlertTriangle, EyeOff, Plus, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, EyeOff, Plus, RefreshCw } from 'lucide-react';
 import { SpawnAgentDialog } from './SpawnAgentDialog';
 import { isUndeletableSessionKey } from './sessionDeletion';
 import { usePinnedSessions } from './pinnedSessions';
@@ -38,6 +40,10 @@ interface SessionListProps {
   /** Tokens each session has written in its current run, added to its total while it writes. */
   streamedTokens?: Record<string, number>;
   unreadSessions?: Record<string, boolean>;
+  night?: boolean;
+  replyMarkers?: ReadonlyMap<string, ReplyMarker | undefined>;
+  onMarkRead?: (key: string) => void;
+  nextUnread?: string;
   /** Sessions whose agent waits on an ask_user answer. */
   awaitingSessions?: Record<string, boolean>;
   onSelect: (key: string) => void;
@@ -135,7 +141,7 @@ function findAncestorKeys(nodes: TreeNode[], targetKey: string): string[] {
 }
 
 /** Sidebar list of agent sessions with tree structure and context menus. */
-export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
+export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, night = false, replyMarkers, onMarkRead, nextUnread, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
   // An action whose gateway method is known to be absent is not offered: the row loses that control.
   // A new session is a top-level agent (agents.create) or a subagent (see useSubagentSpawnAbsent).
   const deleteAbsent = useGatewayLacks('sessions.delete');
@@ -258,10 +264,11 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   }, []);
 
   const activeAncestorsRef = useRef<ReadonlySet<string>>(new Set());
+  const largeBranchesRef = useRef<ReadonlySet<string>>(new Set());
 
   const handleToggleExpand = useCallback((key: string) => {
     setExpandedState((prev) => {
-      const defaultOpen = defaultSessionExpanded(key) || activeAncestorsRef.current.has(key);
+      const defaultOpen = activeAncestorsRef.current.has(key) || (defaultSessionExpanded(key) && !largeBranchesRef.current.has(key));
       return { ...prev, [key]: !(prev[key] ?? defaultOpen) };
     });
   }, []);
@@ -302,21 +309,29 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     () => new Set(currentSession ? findAncestorKeys(visibleTree, currentSession) : []),
     [visibleTree, currentSession],
   );
+  // A long family of idle subagents should not push the rest of the fleet off the panel.
+  const largeBranches = useMemo(() => new Set(night
+    ? flattenAll(visibleTree).filter(node => node.children.length > 5).map(node => node.key)
+    : []), [night, visibleTree]);
   useEffect(() => {
     activeAncestorsRef.current = activeAncestorKeys;
-  }, [activeAncestorKeys]);
+    largeBranchesRef.current = largeBranches;
+  }, [activeAncestorKeys, largeBranches]);
   const effectiveExpandedState = useMemo(() => {
-    if (activeAncestorKeys.size === 0) return expandedState;
+    if (activeAncestorKeys.size === 0 && !largeBranches.size) return expandedState;
     const next: Record<string, boolean> = { ...expandedState };
     for (const key of activeAncestorKeys) {
       if (next[key] === undefined) next[key] = true;
     }
+    for (const key of largeBranches) next[key] ??= false;
     return next;
-  }, [activeAncestorKeys, expandedState]);
-  const flatNodes = useMemo(
+  }, [activeAncestorKeys, expandedState, largeBranches]);
+  const filters = useSessionFilters(night, visibleTree, { busyState, agentStatus, unreadSessions, awaitingSessions, growingSessions });
+  const normalRows = useMemo(
     () => flattenTree(visibleTree, effectiveExpandedState),
     [visibleTree, effectiveExpandedState],
   );
+  const flatNodes = filters?.visible ?? normalRows;
   const cronOptions = useMemo<CronRowOption[]>(() => {
     const options: CronRowOption[] = [];
     const walk = (nodes: TreeNode[], agent: string) => {
@@ -386,7 +401,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   }, [getAgentRemovalInfo]);
 
   return (
-    <div className={compact ? 'flex flex-col max-h-[65vh]' : 'h-full flex flex-col min-h-0'}>
+    <div data-night-agents={night ? (compact ? 'compact' : 'desktop') : undefined} className={compact ? 'flex flex-col max-h-[65vh]' : 'h-full flex flex-col min-h-0'}>
       <div className="panel-header">
         <span className="panel-label">Agents</span>
         {sessionCount > 0 && (
@@ -396,6 +411,12 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
           </span>
         )}
         <div className="ml-auto flex items-center">
+          {night && nextUnread && (
+            <button type="button" onClick={() => onSelect(nextUnread)} aria-label="Next unread reply"
+              title="Next unread reply (Alt + ↓)" className="shell-icon-button">
+              <ArrowDownToLine size={14} />
+            </button>
+          )}
           {onSpawn && (
             <button
               type="button"
@@ -428,6 +449,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
           </button>
         </div>
       </div>
+      {filters?.controls}
       <div className={compact ? 'overflow-y-auto' : 'flex-1 overflow-y-auto'}>
         {isLoading && flatNodes.length === 0 ? (
           <>
@@ -435,7 +457,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
             <SessionSkeletonGroup count={4} />
           </>
         ) : flatNodes.length === 0 ? (
-          <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">No active sessions</div>
+          <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">{filters?.visible ? 'No ' + filters.selected.toLowerCase() + ' sessions' : 'No active sessions'}</div>
         ) : flatNodes.map((node) => {
           const sessionKey = node.key;
           const sessionType = getSessionType(sessionKey);
@@ -458,7 +480,8 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
           const isActive = sessionKey === currentSession;
           // The writing animation can use deltas alone, but they are not a session total.
           const activityTokens = (node.session.totalTokens ?? 0) + (streamedTokens?.[sessionKey] ?? 0);
-          const isExpanded = effectiveExpandedState[sessionKey] ?? node.isExpanded;
+          const isExpanded = filters?.visible ? !filters.folded.has(sessionKey) : effectiveExpandedState[sessionKey] ?? node.isExpanded;
+          const childCount = filters?.visible ? node.children.filter(child => filters.included.has(child.key)).length : node.children.length;
           // A top-level agent leaves through agents.delete; every other row keeps its session Delete.
           const isRemovableAgent = isRootAgent && Boolean(onRemoveAgent);
           const rowDelete = isRemovableAgent
@@ -476,7 +499,12 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               activityTokens={activityTokens}
               label={label}
               isExpanded={isExpanded}
-              hasChildren={node.children.length > 0}
+              hasChildren={childCount > 0}
+              night={night}
+              childCount={night ? childCount : undefined}
+              branchSummary={isExpanded ? undefined : filters?.summaries.get(sessionKey)}
+              preview={night ? replyMarkers?.get(sessionKey)?.preview : undefined}
+              onMarkRead={night ? onMarkRead : undefined}
               isRootAgent={isRootAgent}
               isSubagent={isSubagent}
               isCron={isCron}
@@ -494,7 +522,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               onPickColor={setAgentHue}
               onSelect={onSelect}
               onPrefetch={onPrefetch}
-              onToggleExpand={handleToggleExpand}
+              onToggleExpand={filters?.visible ? filters.toggle : handleToggleExpand}
               onDelete={rowDelete}
               deleteLabel={isRemovableAgent ? 'Remove agent' : undefined}
               onStartRename={onRename ? startRename : undefined}

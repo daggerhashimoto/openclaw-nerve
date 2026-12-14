@@ -6,6 +6,7 @@ import { getSessionKey, type Session, type GatewayEvent, type EventPayload, type
 import { playPing } from '@/features/voice/audio-feedback';
 import { describeToolUse, extractText } from '@/utils/helpers';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
+import type { ReplyMarker } from '@/features/sessions/replyMarkers';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
@@ -31,6 +32,7 @@ import {
   isPlaceholderIdentityName,
   isCronSessionKey,
   isCronRunSessionKey,
+  isFrameOfRoom,
 } from '@/features/sessions/sessionKeys';
 
 const BUSY_STATES = new Set(['running', 'thinking', 'tool_use', 'delta', 'started']);
@@ -242,7 +244,11 @@ interface SessionContextValue {
    */
   streamedTokens: Record<string, number>;
   unreadSessions: Record<string, boolean>;
-  markSessionRead: (key: string) => void;
+  markSessionRead: (key: string, expected?: ReplyMarker) => void;
+  replyMarkers?: ReadonlyMap<string, ReplyMarker | undefined>;
+  /** Both event subscribers must reject frames of a successfully reset run. */
+  resetRunsRef?: { current: Map<string, string> };
+  noteReply?: (key: string, runId?: string, preview?: string) => void;
   abortSession: (sessionKey: string) => Promise<void>;
   refreshSessions: () => Promise<void>;
   deleteSession: (sessionKey: string) => Promise<void>;
@@ -262,7 +268,8 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const { connectionState, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
-  const { soundEnabled } = useSettings();
+  const { soundEnabled, theme } = useSettings();
+  const night = theme === 'workbench-night';
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const hadConnectAttemptRef = useRef(false);
@@ -290,8 +297,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [rosterReady, setRosterReady] = useState<number | null>(null);
   // Bumped by the poll and by a refresh, so identities are re-read without waiting for a reload.
   const [identityRevision, setIdentityRevision] = useState(0);
-  const [unreadSessionKeys, setUnreadSessionKeys] = useState<Set<string>>(new Set());
+  const [unreadSessionKeys, setUnreadSessionKeys] = useState<Map<string, ReplyMarker | undefined>>(new Map());
   const unreadSessionKeysRef = useRef(unreadSessionKeys);
+  const resetRunsRef = useRef(new Map<string, string>());
   const soundEnabledRef = useRef(soundEnabled);
   const terminalPingSeenRef = useRef<Map<string, number>>(new Map());
   const doneTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -360,7 +368,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Derive unreadSessions as a stable Record<string, boolean> for consumers
   const unreadSessions = useMemo(() => {
     const result: Record<string, boolean> = {};
-    for (const key of unreadSessionKeys) {
+    for (const key of unreadSessionKeys.keys()) {
       result[key] = true;
     }
     return result;
@@ -370,17 +378,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     agentStatusRef.current = agentStatus;
   }, [agentStatus]);
 
+  // Clear cached excerpts at the same gateway boundary as the transcript cache.
   useEffect(() => {
-    unreadSessionKeysRef.current = unreadSessionKeys;
-  }, [unreadSessionKeys]);
+    if (connectionState === 'connected' || connectionState === 'reconnecting') return;
+    if (![...unreadSessionKeysRef.current.values()].some(Boolean)) return;
+    const next = new Map<string, undefined>();
+    if (!night) for (const key of unreadSessionKeysRef.current.keys()) next.set(key, undefined);
+    unreadSessionKeysRef.current = next;
+    setUnreadSessionKeys(next);
+  }, [connectionState, night]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
-  const markSessionRead = useCallback((key: string) => {
+  const markSessionRead = useCallback((key: string, expected?: ReplyMarker) => {
     if (!unreadSessionKeysRef.current.has(key)) return;
-    const next = new Set(unreadSessionKeysRef.current);
+    if (expected && unreadSessionKeysRef.current.get(key) !== expected) return;
+    const next = new Map(unreadSessionKeysRef.current);
     next.delete(key);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
@@ -389,11 +404,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const setCurrentSession = useCallback((key: string) => {
     currentSessionRef.current = key;
     setCurrentSessionRaw(key);
-    markSessionRead(key);
+    if (!night || !unreadSessionKeysRef.current.get(key)) markSessionRead(key);
     if (key) {
       try { sessionStorage.setItem(OPEN_SESSION_STORAGE_KEY, key); } catch { /* ignore storage errors */ }
     }
-  }, [markSessionRead]);
+  }, [markSessionRead, night]);
 
   // Cron sessions read from the gateway's sessions.json, for older gateways that leave them out
   // of sessions.list. Current OpenClaw writes no such file and lists cron sessions itself; when
@@ -656,13 +671,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     currentSessionRef.current = currentSession;
   }, [currentSession]);
 
-  const markSessionUnread = useCallback((sessionKey: string) => {
-    if (!sessionKey || currentSessionRef.current === sessionKey || unreadSessionKeysRef.current.has(sessionKey)) return;
-    const next = new Set(unreadSessionKeysRef.current);
-    next.add(sessionKey);
+  const markSessionUnread = useCallback((sessionKey: string, runId?: string, preview?: string) => {
+    if (!sessionKey || currentSessionRef.current === sessionKey) return;
+    const marks = unreadSessionKeysRef.current;
+    const existing = marks.get(sessionKey);
+    if (marks.has(sessionKey) && !night) return;
+    // Lifecycle and final arrive in either order. The empty notice must never erase the actual words.
+    if (existing && !preview && (!runId || existing.runId === runId)) return;
+    const next = new Map(marks);
+    // Errors are unread notices too, but have no answer to wait for.
+    next.set(sessionKey, night && (runId || preview !== undefined)
+      ? { runId, received: Date.now(), preview: preview ?? '' }
+      : undefined);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
-  }, []);
+  }, [night]);
 
   const pingSession = useCallback((sessionKey: string, runId?: string) => {
     if (!sessionKey || currentSessionRef.current === sessionKey || !soundEnabledRef.current) return;
@@ -1096,6 +1119,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Session granular status tracking + state sync from agent/chat events
       if ((evt === 'agent' || evt === 'chat') && p.sessionKey) {
         const sk = p.sessionKey;
+        const runId = eventRunId(p);
+        const resetRoom = runId && resetRunsRef.current.get(runId);
+        if (resetRoom && isFrameOfRoom(sk, resetRoom)) return;
         const typedPayload = evt === 'agent'
           ? (msg.payload || {}) as AgentEventPayload
           : (msg.payload || {}) as ChatEventPayload;
@@ -1111,7 +1137,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             } else if (phase === 'end') {
               setGranularStatus(sk, { status: 'DONE', since: Date.now() });
               if (isTopLevelAgentSessionKey(sk)) {
-                markSessionUnread(sk);
+                markSessionUnread(sk, eventRunId(ap));
                 pingSession(sk, eventRunId(ap));
               }
               scheduleTurnEndRefresh();
@@ -1147,7 +1173,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
           if (state === 'started') {
             setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
-            if (isTopLevelAgentSessionKey(sk)) {
+            if (!night && isTopLevelAgentSessionKey(sk)) {
               markSessionUnread(sk);
             }
           } else if (state === 'delta') {
@@ -1156,7 +1182,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           } else if (state === 'final') {
             setGranularStatus(sk, { status: 'DONE', since: Date.now() });
             if (isTopLevelAgentSessionKey(sk)) {
-              markSessionUnread(sk);
+              markSessionUnread(sk, eventRunId(cp));
               pingSession(sk, eventRunId(cp));
             }
             scheduleTurnEndRefresh();
@@ -1204,7 +1230,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       unsub();
     };
-  }, [subscribe, setGranularStatus, countStreamedText, markSessionUnread, pingSession, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
+  }, [night, subscribe, setGranularStatus, countStreamedText, markSessionUnread, pingSession, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1401,7 +1427,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // A deleted session's pin goes with it; pins of sessions merely missing from a refresh stay.
     unpinSessions(deletedKeys);
     if (unreadSessionKeysRef.current.size > 0) {
-      const next = new Set(unreadSessionKeysRef.current);
+      const next = new Map(unreadSessionKeysRef.current);
       for (const key of deletedKeys) next.delete(key);
       unreadSessionKeysRef.current = next;
       setUnreadSessionKeys(next);
@@ -1450,8 +1476,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     forgetDeletedSessions(sessionsRef.current.map(getSessionKey).filter(isTheAgents));
     // Its pins, unread marks and statuses go too, also those of sessions the list was not showing.
     unpinSessionsMatching(isTheAgents);
-    if ([...unreadSessionKeysRef.current].some(isTheAgents)) {
-      const next = new Set([...unreadSessionKeysRef.current].filter((key) => !isTheAgents(key)));
+    if ([...unreadSessionKeysRef.current.keys()].some(isTheAgents)) {
+      const next = new Map([...unreadSessionKeysRef.current].filter(([key]) => !isTheAgents(key)));
       unreadSessionKeysRef.current = next;
       setUnreadSessionKeys(next);
     }
@@ -1593,6 +1619,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     agentStatus,
     streamedTokens,
     unreadSessions,
+    replyMarkers: night ? unreadSessionKeys : undefined,
+    resetRunsRef,
+    noteReply: night ? markSessionUnread : undefined,
     markSessionRead,
     abortSession,
     refreshSessions,
@@ -1606,7 +1635,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     defaultSessionKey,
   }), [
     displaySessions, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
-    unreadSessions, markSessionRead,
+    unreadSessions, markSessionRead, night, unreadSessionKeys, markSessionUnread,
     abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     updateSessionFromEvent, agentName, defaultSessionKey,
   ]);

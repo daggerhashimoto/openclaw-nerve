@@ -125,6 +125,9 @@ function projectSessionList(data: Buffer | string, bytes: number): Buffer | stri
       for (const field of SESSION_FIELDS) {
         if (Object.hasOwn(row, field)) projected[field] = row[field];
       }
+      // Older session lists sometimes carry the channel only in origin.
+      // Copy the provider alone, leaving sender details out of the projection.
+      if (typeof row.origin?.provider === 'string') projected.origin = { provider: row.origin.provider };
       rows[i] = projected;
     }
     const text = JSON.stringify(reply);

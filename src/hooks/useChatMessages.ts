@@ -904,12 +904,17 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     if (!room || room === currentSessionRef.current) return;
     const kept = roomCacheRef.current.get(room);
     const sameRun = runId && kept
-      ? kept.rows.filter(row => row.liveFinal?.runId === runId || row.terminalRunId === runId)
+      ? kept.rows.filter(row => row.liveFinal?.runId === runId || row.terminalRunId === runId || row.reconciledRunId === runId)
       : [];
     if (sameRun.length && replies.every(reply => sameRun.some(row => isLikelyDuplicateMessage(row, reply)))) return;
     if (replies.length && !sameRun.length) {
       cancelReplyRead(room);
-      const rows = mergeFinalMessages(kept?.rows ?? [], markLiveFinal(replies, runId), runId);
+      // A background cache may lack the new prompt. Its last answer can
+      // have identical words while belonging to a different completed run.
+      const previous = kept?.rows ?? [];
+      const rows = runId
+        ? previous.concat(replies.map(row => ({ ...row, liveFinal: { runId, background: true } })))
+        : mergeFinalMessages(previous, markLiveFinal(replies));
       const visible = kept && visibleAfterAppend(kept.rows, kept.visible, rows);
       rememberRoom(room, rows, kept?.history ?? null, visible, kept?.speculative ?? true);
       return;

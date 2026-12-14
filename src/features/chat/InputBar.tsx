@@ -1,4 +1,4 @@
-import { useRef, useEffect, useLayoutEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo, useSyncExternalStore } from 'react';
+import { useRef, useEffect, useLayoutEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { Mic, Paperclip, X, Loader2, ArrowUp, FileText, Command, Square, Sparkles } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { useVoiceInput } from '@/features/voice/useVoiceInput';
@@ -50,6 +50,7 @@ function sendFailureText(sent: Extract<SendResult, { ok: false }>): string {
 }
 
 interface InputBarProps {
+  outline?: ReactNode;
   question?: ComposerQuestion;
   /** Sends the message. A result that says it was not sent keeps the text and the files in the composer. */
   onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
@@ -363,6 +364,7 @@ async function resolveWorkspacePathToCanonicalReference(
 /** Chat input bar with file attachments, voice input, and model effort selector. */
 export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function InputBar({
   onSend,
+  outline, isGenerating,
   question,
   onWakeWordState,
   agentName = 'Agent',
@@ -1689,7 +1691,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               onKeyDown={handleKeyDown}
               onInput={handleInput}
               onSelect={e => syncSlashStateFromInput(e.currentTarget)}
-              placeholder={`Message ${agentName}`}
+              placeholder={outline && question ? `Answer ${agentName}` : outline && isGenerating ? `Follow up with ${agentName}` : `Message ${agentName}`}
               aria-label="Message input"
               data-chat-composer=""
               readOnly={isRecording}
@@ -1751,6 +1753,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               >
                 <Paperclip size={16} />
               </button>
+              {outline}
               {showCommandPaletteButton && onOpenCommandPalette && (
                 <button
                   type="button"
@@ -1780,7 +1783,13 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                     : 'Recording… Left Shift to send · Double Left Shift to discard')
                   : voiceState === 'transcribing'
                   ? 'Transcribing…'
-                  : (
+                  : outline ? (
+                    <span className="night-composer-hint">
+                      {question ? 'Answer the question' : stagedAttachments.length ? stagedAttachments.length + ' attached'
+                        : draftText.trim() ? <><kbd className="cockpit-kbd">⇧ Enter</kbd> new line</>
+                        : isGenerating ? 'Agent working' : <><kbd className="cockpit-kbd">⌘ K</kbd> commands</>}
+                    </span>
+                  ) : (
                     /* Shortcuts as keycaps: scannable, and the words stay short */
                     <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <span className="inline-flex items-center gap-1" title="Enter or ⌘Enter sends">

@@ -464,6 +464,10 @@ describe('rows on screen', () => {
       const rows = screenRows([live], history);
       const copies = rows.filter((row) => row.role === 'assistant' && row.terminalRunId === 'run-7');
       expect(copies, name).toHaveLength(1);
+      if (live.liveFinal?.runId === 'client-run-9') {
+        expect(copies[0].reconciledRunId).toBe('client-run-9');
+        expect(screenRows(rows, history).find(row => row.terminalRunId === 'run-7')?.reconciledRunId).toBe('client-run-9');
+      }
       expect(rows, name).not.toContain(live);
       expect(copies[0].images ?? copies[0].extractedImages, name).toEqual(live.images ?? live.extractedImages);
       expect(rows.filter((row) => row.rawText.startsWith('You are')), name).toHaveLength(1);

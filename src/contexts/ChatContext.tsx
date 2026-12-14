@@ -17,6 +17,7 @@
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
 import { useGateway } from './GatewayContext';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { replyExcerpt } from '@/features/sessions/replyMarkers';
 import { useSessionContext } from './SessionContext';
 import { useSettings } from './SettingsContext';
 import { getSessionKey, type ChatEventPayload, type GatewayEvent } from '@/types';
@@ -163,7 +164,7 @@ const MAX_RESET_RUNS = 128;
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { connectionState, rpc, subscribe } = useGateway();
-  const { currentSession, sessions, finishOpeningHistory } = useSessionContext();
+  const { currentSession, sessions, finishOpeningHistory, noteReply, resetRunsRef: sessionResets } = useSessionContext();
   const { soundEnabled, speak } = useSettings();
 
   // ─── Shared state ─────────────────────────────────────────────────────────
@@ -203,7 +204,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // Bumped by every reset of the open conversation: a read sent before one holds the conversation that is gone.
   const resetsRef = useRef(0);
   // Switching rooms clears runsRef. Late frames from a reset run can still arrive on this connection.
-  const resetRunsRef = useRef(new Map<string, string>());
+  const ownResets = useRef(new Map<string, string>());
+  const resetRunsRef = sessionResets ?? ownResets;
   const getRunEpoch = useCallback(() => runEpochRef.current, []);
   const runOverRef = useRef<() => void>(() => {});
   const onRunOver = useCallback(() => runOverRef.current(), []);
@@ -711,7 +713,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       resetRunsRef.current = new Map();
       runClocks.clearAll();
     }
-  }, [connectionState, forgetRooms, runClocks]);
+  }, [connectionState, forgetRooms, runClocks, resetRunsRef]);
 
   // ─── Subscribe to the open session ────────────────────────────────────────
   // The gateway sends a run started outside the Control UI (a Telegram or
@@ -906,6 +908,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             const replies = processChatMessages(messages, { sessionKey: key })
               .filter(row => row.role === 'assistant' && !row.isThinking && !row.streaming);
             rememberBackgroundReply(key, classified.runId, replies);
+            if (noteReply && replies.length) {
+              const reply = replies[replies.length - 1];
+              noteReply(key, classified.runId, replyExcerpt(reply.rawText));
+            }
           }
         } else if (room && classified.type === 'lifecycle_end') {
           const lifecycle = classified.agentPayload?.data as { phase?: unknown } | undefined;
@@ -1337,6 +1343,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     getAllMessages,
     applyMessageWindow,
     rememberBackgroundReply,
+    noteReply,
+    resetRunsRef,
     noteRunEnded,
     setProcessingStage,
     setLastEventTimestamp,
@@ -1617,7 +1625,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => [...prev, msg]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
-  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks]);
+  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks, resetRunsRef]);
 
   const cancelReset = useCallback(() => {
     setShowResetConfirm(false);

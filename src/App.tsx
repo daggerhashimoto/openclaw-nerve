@@ -53,6 +53,8 @@ import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
 import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
 import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/sessions/agentSwitch';
+import { buildAgentSidebarTree, flattenAllTreeNodes } from '@/features/sessions/sessionTree';
+import { pruneHiddenRows, useHiddenRows } from '@/features/sessions/hiddenRows';
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { createAgentSwitchCommands, createCommands, createSessionCommands } from '@/features/command-palette/commands';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
@@ -201,7 +203,7 @@ export default function App({ onLogout }: AppProps) {
   // Session state
   const {
     sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
-    busyState, agentStatus, streamedTokens, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
+    busyState, agentStatus, streamedTokens, unreadSessions, markSessionRead, replyMarkers, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
     agentName, defaultSessionKey,
   } = useSessionContext();
 
@@ -345,7 +347,7 @@ export default function App({ onLogout }: AppProps) {
     wakeWordEnabled, handleToggleWakeWord, handleWakeWordState,
     liveTranscriptionPreview, toggleLiveTranscriptionPreview,
     panelRatio, setPanelRatio,
-    setTheme, setFont,
+    theme, setTheme, setFont,
     kanbanVisible,
     commandPaletteButtonVisible,
     performanceMode,
@@ -1264,8 +1266,27 @@ export default function App({ onLogout }: AppProps) {
   const openPreviousAgent = useCallback(() => openAdjacentAgent(-1), [openAdjacentAgent]);
   const openNextAgent = useCallback(() => openAdjacentAgent(1), [openAdjacentAgent]);
 
+  const night = theme === 'workbench-night';
+  const [hiddenRows] = useHiddenRows();
+  const nextUnread = useMemo(() => {
+    if (!night || !Object.keys(unreadSessions ?? {}).length) return;
+    const tree = buildAgentSidebarTree(sessions, { pinnedKeys });
+    const rows = flattenAllTreeNodes(pruneHiddenRows(tree, hiddenRows, currentSession).visible);
+    const at = rows.findIndex(row => row.key === currentSession);
+    for (let step = 1; step <= rows.length; step++) {
+      const key = rows[(at + step) % rows.length].key;
+      if (key !== currentSession && unreadSessions[key]) return key;
+    }
+  }, [night, sessions, pinnedKeys, unreadSessions, currentSession, hiddenRows]);
+  const nightSessions = night ? { night, nextUnread, onMarkRead: markSessionRead, replyMarkers } : {};
+
   // Global keyboard shortcuts
   useKeyboardShortcuts([
+    ...(nextUnread && viewMode === 'chat' ? [{
+      key: 'ArrowDown', alt: true, skipInEditor: true,
+      when: (event: KeyboardEvent) => !isModalDialogOpen() && agentSwitchKeyApplies(event),
+      handler: () => handleSessionChange(nextUnread),
+    }] : []),
     { key: 'k', meta: true, when: () => !isModalDialogOpen(), handler: handleOpenPalette },
     { key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: handleToggleFileBrowser },
     // Cmd+F opens chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
@@ -1436,6 +1457,9 @@ export default function App({ onLogout }: AppProps) {
             hasMore={hasMore}
             historyLoaded={historyLoaded}
             roomKey={currentSession}
+            night={night}
+            replyMarker={night ? replyMarkers?.get(currentSession) : undefined}
+            onReadReply={night ? markSessionRead : undefined}
             performanceMode={performanceMode}
             onToggleFileBrowser={isCompactLayout ? handleToggleFileBrowser : fileBrowserCollapsed ? handleToggleFileBrowser : undefined}
             isFileBrowserCollapsed={fileBrowserCollapsed}
@@ -1484,6 +1508,7 @@ export default function App({ onLogout }: AppProps) {
         <PanelErrorBoundary name="Sessions">
           <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
             <SessionList
+              {...nightSessions}
               sessions={sessions}
               currentSession={currentSession}
               busyState={busyState}
@@ -1533,6 +1558,7 @@ export default function App({ onLogout }: AppProps) {
     <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
       <PanelErrorBoundary name="Sessions">
         <SessionList
+          {...nightSessions}
           sessions={sessions}
           currentSession={currentSession}
           busyState={busyState}

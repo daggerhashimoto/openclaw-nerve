@@ -402,10 +402,15 @@ function recordedCopyOf(live: ChatMsg, onScreen: readonly ChatMsg[], rows: reado
     if (byRun >= 0) return byRun;
   }
   // The frame names another run than the transcript does, or none: the words, in the live final's own turn only
-  const turn = ownTurn(live, onScreen, rows);
+  // A background final may follow a prompt missing from the cache. Match
+  // by words only in the latest turn and never to a previously seen answer.
+  const turn = ownTurn(live, frame.background ? [] : onScreen, rows);
   if (!turn || wordsOf(live) === '') return -1;
   for (let i = turn[0]; i < turn[1]; i++) {
-    if (rows[i].role === 'assistant' && rows[i].terminalRunId && wordsOf(rows[i]) === wordsOf(live)) return i;
+    const candidate = rows[i];
+    if (candidate.role !== 'assistant' || !candidate.terminalRunId || wordsOf(candidate) !== wordsOf(live)) continue;
+    if (frame.background && onScreen.some(row => row.terminalRunId === candidate.terminalRunId)) continue;
+    return i;
   }
   return -1;
 }
@@ -426,8 +431,23 @@ function recordedLiveFinals(onScreen: readonly ChatMsg[], rows: readonly ChatMsg
  * none, before the live row goes: the recorded copy is the one row left, with the images the reader saw.
  * Master's keepingShownImages, which follows, covers the same words close in time.
  */
-function carryingLiveFinalImages(rows: ChatMsg[], recorded: ReadonlyMap<ChatMsg, number>): ChatMsg[] {
+function carryingLiveFinals(rows: ChatMsg[], recorded: ReadonlyMap<ChatMsg, number>, onScreen: ChatMsg[]): ChatMsg[] {
   let result = rows;
+  // Preserve only identities already established by reconciliation. Never
+  // acknowledge a different run on the strength of a matching preview.
+  const aliases = new Map<string, string>();
+  for (const row of onScreen) {
+    if (row.terminalRunId && row.reconciledRunId) aliases.set(row.terminalRunId, row.reconciledRunId);
+  }
+  for (const [live, at] of recorded) {
+    const terminal = rows[at].terminalRunId;
+    const id = live.liveFinal?.runId;
+    if (terminal && id && id !== terminal) aliases.set(terminal, id);
+  }
+  if (aliases.size) result = rows.map(row => {
+    const alias = row.terminalRunId && aliases.get(row.terminalRunId);
+    return alias ? { ...row, reconciledRunId: alias } : row;
+  });
   const claimed = new Set<number>();
   for (const [live, at] of recorded) {
     if (!hasImages(live) || claimed.has(at) || hasImages(result[at])) continue;
@@ -468,7 +488,7 @@ export function screenRows(onScreen: ChatMsg[], history: RoomHistory, without?: 
     return !recorded.has(row);
   });
   // A row never loses the images it showed because a read answers its entry without them
-  return keepUnsentMessages(local, keepingShownImages(carryingLiveFinalImages(rows, recorded), onScreen));
+  return keepUnsentMessages(local, keepingShownImages(carryingLiveFinals(rows, recorded, onScreen), onScreen));
 }
 
 /**

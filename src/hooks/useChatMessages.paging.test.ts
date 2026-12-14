@@ -319,6 +319,23 @@ describe('reading older pages', () => {
     expect(shape(all())).toEqual(rowsOf(entries));
   });
 
+  it('keeps identical replies from distinct background turns before their prompts arrive', async () => {
+    const gateway = pagedGateway(entries, 512_000);
+    const { hook, currentSessionRef, open, all } = setup(gateway);
+    await open();
+    await open('agent:other:main');
+    const now = Date.now();
+    act(() => {
+      for (const [i, run] of ['r1', 'r2'].entries()) {
+        const rows = processChatMessages([{ role: 'assistant', content: 'Done', timestamp: now + i * 1000 }]);
+        hook.result.current.rememberBackgroundReply(ROOM, run, rows);
+      }
+      currentSessionRef.current = ROOM;
+      hook.result.current.resetMessageState(ROOM);
+    });
+    expect(all().slice(-2).map(row => row.liveFinal?.runId)).toEqual(['r1', 'r2']);
+  });
+
   it('keeps older pages and the visible window when a reply finishes while away', async () => {
     const gateway = pagedGateway(entries, 512_000);
     const { hook, currentSessionRef, open, scrollBack, all } = setup(gateway);

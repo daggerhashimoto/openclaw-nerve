@@ -284,13 +284,13 @@ describe('ws-proxy', () => {
           thinkingOptions: ['off'], thinkingDefault: 'off', runtimeSelectionLocked: true,
           participants: [{ identity: { id: 'owner' } }],
         }));
-        const sessions = rows.map(row => ({ ...row, unused: 'x'.repeat(1500) }));
+        const sessions = rows.map(row => ({ ...row, origin: { provider: 'telegram', sender: 'omitted' }, unused: 'x'.repeat(1500) }));
         const payload = { sessions, count: rows.length, totalCount: 200, hasMore: true, nextOffset: rows.length };
         const frame = { type: 'res', id: 'nerve.sessions.v1:42', ok: true, payload };
         const raw = JSON.stringify(frame);
         const trimmed = await relay(raw);
         expect(trimmed.length).toBeLessThan(raw.length / 2);
-        expect(JSON.parse(trimmed)).toEqual({ ...frame, payload: { ...payload, sessions: rows } });
+        expect(JSON.parse(trimmed)).toEqual({ ...frame, payload: { ...payload, sessions: rows.map(row => ({ ...row, origin: { provider: 'telegram' } })) } });
 
         // Old clients, events, errors, malformed rows and binary payloads pass through verbatim.
         for (const other of [

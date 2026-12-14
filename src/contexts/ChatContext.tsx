@@ -17,6 +17,7 @@
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
 import { useGateway } from './GatewayContext';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { replyExcerpt } from '@/features/sessions/replyMarkers';
 import { useSessionContext } from './SessionContext';
 import { useSettings } from './SettingsContext';
 import { getSessionKey, type ChatEventPayload, type GatewayEvent } from '@/types';
@@ -163,7 +164,7 @@ const MAX_RESET_RUNS = 128;
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { connectionState, rpc, subscribe } = useGateway();
-  const { currentSession, sessions, finishOpeningHistory } = useSessionContext();
+  const { currentSession, sessions, finishOpeningHistory, noteReply, replyMarkers, markSessionRead, resetRunsRef: sessionResets } = useSessionContext();
   const { soundEnabled, speak } = useSettings();
 
   // ─── Shared state ─────────────────────────────────────────────────────────
@@ -203,7 +204,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // Bumped by every reset of the open conversation: a read sent before one holds the conversation that is gone.
   const resetsRef = useRef(0);
   // Switching rooms clears runsRef. Late frames from a reset run can still arrive on this connection.
-  const resetRunsRef = useRef(new Map<string, string>());
+  const ownResets = useRef(new Map<string, string>());
+  const resetRunsRef = sessionResets ?? ownResets;
   const getRunEpoch = useCallback(() => runEpochRef.current, []);
   const runOverRef = useRef<() => void>(() => {});
   const onRunOver = useCallback(() => runOverRef.current(), []);
@@ -711,7 +713,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       resetRunsRef.current = new Map();
       runClocks.clearAll();
     }
-  }, [connectionState, forgetRooms, runClocks]);
+  }, [connectionState, forgetRooms, runClocks, resetRunsRef]);
 
   // ─── Subscribe to the open session ────────────────────────────────────────
   // The gateway sends a run started outside the Control UI (a Telegram or
@@ -905,7 +907,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           for (const key of roomKeysForFrame(room)) {
             const replies = processChatMessages(messages, { sessionKey: key })
               .filter(row => row.role === 'assistant' && !row.isThinking && !row.streaming);
-            rememberBackgroundReply(key, classified.runId, replies);
+            const retained = rememberBackgroundReply(key, classified.runId, replies);
+            if (noteReply && replies.length) {
+              const reply = retained ?? replies[replies.length - 1];
+              noteReply(key, classified.runId ?? reply.terminalRunId, replyExcerpt(reply.rawText), reply.timestamp.getTime());
+            }
           }
         } else if (room && classified.type === 'lifecycle_end') {
           const lifecycle = classified.agentPayload?.data as { phase?: unknown } | undefined;
@@ -1337,6 +1343,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     getAllMessages,
     applyMessageWindow,
     rememberBackgroundReply,
+    noteReply,
+    resetRunsRef,
     noteRunEnded,
     setProcessingStage,
     setLastEventTimestamp,
@@ -1560,6 +1568,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setShowResetConfirm(false);
     const resetSession = currentSessionRef.current;
     if (!resetSession) return;
+    const discardedReply = replyMarkers?.get(resetSession);
     // Take the ids before awaiting the reset, in case the user leaves this room meanwhile.
     const resetRuns = resetRunsRef.current;
     const ids = new Set<string>();
@@ -1582,6 +1591,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       runClocks.clear(resetSession);
       // Evict cached room and oversized-row state for the reset session even if the user switched rooms.
       msgHook.discardHistory(resetSession);
+      if (discardedReply) markSessionRead(resetSession, discardedReply);
       if (currentSessionRef.current !== resetSession) return;
       resetsRef.current += 1;
       const msg = systemNotice('Session reset. Starting fresh.');
@@ -1617,7 +1627,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => [...prev, msg]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
-  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks]);
+  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks, resetRunsRef, replyMarkers, markSessionRead]);
 
   const cancelReset = useCallback(() => {
     setShowResetConfirm(false);

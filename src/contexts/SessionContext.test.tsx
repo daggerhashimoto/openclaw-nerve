@@ -73,12 +73,13 @@ function SessionRefreshProbe() {
 }
 
 function SessionUnreadProbe() {
-  const { currentSession, unreadSessions, setCurrentSession } = useSessionContext();
+  const { currentSession, unreadSessions, setCurrentSession, resetRunsRef } = useSessionContext();
 
   return (
     <div>
       <div data-testid="current-session">{currentSession}</div>
       <div data-testid="reviewer-unread">{String(Boolean(unreadSessions['agent:reviewer:main']))}</div>
+      <button data-testid="reset-reviewer" onClick={() => resetRunsRef?.current.set('reset', 'agent:reviewer:main')}>Reset</button>
       <button data-testid="select-reviewer" onClick={() => setCurrentSession('agent:reviewer:main')}>
         Select reviewer
       </button>
@@ -2559,6 +2560,42 @@ describe('SessionContext', () => {
     });
 
     expect(playPingMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a Workbench Night reply unread while switching to its room', async () => {
+    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
+      sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey: 'agent:reviewer:main' }],
+    } : {});
+    render(<SessionProvider><SessionUnreadProbe /></SessionProvider>);
+    await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
+    const frame = (state: string) => act(() => {
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: 'agent:reviewer:main', state, runId: 'r1' } });
+    });
+    frame('started');
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('false');
+    frame('final');
+    act(() => screen.getByTestId('select-reviewer').click());
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
+  });
+
+  it('ignores late reset frames and clears a plain error notice on entry', async () => {
+    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
+      sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey: 'agent:reviewer:main' }],
+    } : {});
+    render(<SessionProvider><SessionUnreadProbe /></SessionProvider>);
+    await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
+    act(() => screen.getByTestId('reset-reviewer').click());
+    const frame = (runId: string, state: string) => act(() => {
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: 'agent:reviewer:main', runId, state } });
+    });
+    frame('reset', 'final');
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('false');
+    frame('new', 'error');
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
+    act(() => screen.getByTestId('select-reviewer').click());
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('false');
   });
 
   it('does not mark the currently viewed root unread or ping for its own chat events', async () => {

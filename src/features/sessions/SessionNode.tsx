@@ -8,7 +8,7 @@ import { MetaSwap } from '@/components/ui/MetaSwap';
 import { MorphPane } from '@/components/ui/MorphPane';
 import { paneActivity, paneActivityLabel, paneStateLabel, sessionPaneState, type PaneState } from '@/lib/paneState';
 import { getStatusMeta } from './statusUtils';
-import { ChevronRight, ChevronDown, EllipsisVertical, Palette, PenLine, Pin, PinOff, Square, Trash2 } from 'lucide-react';
+import { ChevronRight, ChevronDown, EllipsisVertical, MailCheck, Palette, PenLine, Pin, PinOff, Square, Trash2 } from 'lucide-react';
 import { SessionInfoPanel } from './SessionInfoPanel';
 import { AGENT_HUES } from '@/lib/agentColors';
 
@@ -34,6 +34,11 @@ interface SessionNodeProps {
   isCron: boolean;
   isCronRun: boolean;
   isUnread: boolean;
+  night?: boolean;
+  childCount?: number;
+  branchSummary?: string;
+  preview?: string;
+  onMarkRead?: (key: string) => void;
   /** The agent waits on an ask_user answer: the row says so even while the run is open. */
   isAwaitingAnswer?: boolean;
   /** The operator pinned this row to the top of its siblings (pinnedSessions.ts). */
@@ -85,6 +90,12 @@ function arePropsEqual(prev: SessionNodeProps, next: SessionNodeProps): boolean 
     prev.isCron === next.isCron &&
     prev.isCronRun === next.isCronRun &&
     prev.isUnread === next.isUnread &&
+    prev.night === next.night &&
+    prev.childCount === next.childCount &&
+    prev.branchSummary === next.branchSummary &&
+    prev.preview === next.preview &&
+    prev.onMarkRead === next.onMarkRead &&
+    prev.onToggleExpand === next.onToggleExpand &&
     prev.isAwaitingAnswer === next.isAwaitingAnswer &&
     prev.isPinned === next.isPinned &&
     prev.isRenaming === next.isRenaming &&
@@ -116,7 +127,7 @@ export const SessionNode = memo(function SessionNode({
   isSubagent,
   isCron,
   isCronRun,
-  isUnread,
+  isUnread, night, childCount, branchSummary, preview, onMarkRead,
   isAwaitingAnswer = false,
   isPinned = false,
   isRenaming,
@@ -202,7 +213,7 @@ export const SessionNode = memo(function SessionNode({
   const hasColorAction = Boolean(isRootAgent && agentId && onPickColor);
   // Pins live in this browser, so every row can be pinned.
   const hasPinAction = Boolean(onTogglePin);
-  const hasActions = hasAbortAction || hasRenameAction || hasDeleteAction || hasColorAction || hasPinAction;
+  const hasActions = hasAbortAction || hasRenameAction || hasDeleteAction || hasColorAction || hasPinAction || (night && isUnread && onMarkRead);
 
   // Agent colour: a strip of the seven identity hues, opened from a root row's actions
   const [hueOpen, setHueOpen] = useState(false);
@@ -335,25 +346,34 @@ export const SessionNode = memo(function SessionNode({
         ? 'cron run'
         : session.model?.split('/').pop();
   const liveMeta = isLive && granularStatus && !(isCron || isCronRun) ? getStatusMeta(granularStatus) : null;
-  const meta = liveMeta ?? (kindLabel ? { text: kindLabel } : null);
+  const progress = liveMeta?.name
+    ? [liveMeta.name, liveMeta.text].filter(Boolean).join(' · ')
+    : activity === 'streaming' ? 'Writing a reply' : activity === 'thinking' ? 'Thinking' : 'Running';
+  const detail = night && (isLive ? progress : isAwaitingAnswer ? 'Waiting for your answer' : (isUnread && preview) || branchSummary);
+  const meta = detail ? null : liveMeta ?? (kindLabel ? { text: kindLabel } : null);
+  const readAction = night && isUnread && onMarkRead && (
+    <button type="button" title="Mark as read" aria-label="Mark as read" className={GHOST_ACTION}
+      onClick={() => { onMarkRead(sessionKey); setActionsOpen(false); }}><MailCheck size={14} /></button>
+  );
 
   // A dark room does not announce itself: idle rows say nothing on the right, so a
   // "waiting on you" or a live token count stands out the moment it appears.
   const stateText = paneState === 'operator'
-    ? 'waiting on you'
+    ? night ? (isAwaitingAnswer ? 'Waiting' : 'Unread') : 'waiting on you'
     : paneState === 'error'
       ? 'error'
       : null;
 
   // Indentation: 16px per depth level. The chevron gutter is always reserved so the panes line up.
-  const indent = depth * 16;
+  const inset = night ? Math.min(depth, 5) : depth;
+  const indent = inset * 16;
 
   // Tree guide: a 1px rule dropping from the parent's chevron
   const treeGuide = depth > 0 && (
     <span
       aria-hidden="true"
       className="absolute top-0 bottom-0 w-px bg-border"
-      style={{ left: `${(depth - 1) * 16 + 11}px` }}
+      style={{ left: `${(inset - 1) * 16 + 11}px` }}
     />
   );
   const showRenameError = isRenaming && Boolean(renameError);
@@ -370,6 +390,7 @@ export const SessionNode = memo(function SessionNode({
       style={isActive && hue ? { backgroundColor: `color-mix(in srgb, ${hue} 14%, var(--color-raised))` } : undefined}
     >
       {treeGuide}
+      {night && depth > 0 && <span aria-hidden="true" className="night-branch" style={{ left: indent - 5 }} />}
 
       <button
         type="button"
@@ -394,6 +415,7 @@ export const SessionNode = memo(function SessionNode({
             onClick={handleToggle}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleToggle(e as unknown as React.MouseEvent); } }}
             className="-mr-0.5 flex size-3.5 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground"
+            aria-expanded={night ? isExpanded : undefined}
             aria-label={isExpanded ? 'Collapse' : 'Expand'}
           >
             {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -441,6 +463,7 @@ export const SessionNode = memo(function SessionNode({
               )}>
                 {label}
               </span>
+              {night && hasChildren && <small className="night-family-count" title={childCount + ' direct children'}>{childCount}</small>}
               {meta && (
                 <MetaSwap
                   name={meta.name}
@@ -464,6 +487,7 @@ export const SessionNode = memo(function SessionNode({
                 </span>
               )}
             </span>
+            {detail && <span className="night-preview" data-live={isLive} title={detail}>{detail}</span>}
           </SessionInfoPanel>
         )}
 
@@ -504,6 +528,7 @@ export const SessionNode = memo(function SessionNode({
                     <Square size={14} aria-hidden="true" />
                   </button>
                 )}
+                {readAction}
                 {colorButton}
                 {hasPinAction && (
                   <button
@@ -568,6 +593,7 @@ export const SessionNode = memo(function SessionNode({
               <Square size={14} aria-hidden="true" />
             </button>
           )}
+          {readAction}
           {colorButton}
           {hasPinAction && (
             <button

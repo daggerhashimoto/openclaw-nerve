@@ -15,6 +15,7 @@ const FileContentView = lazy(() =>
 
 interface ToolGroupBlockProps {
   msg: ChatMsg;
+  timeline?: boolean;
   index: number;
   isCollapsed: boolean;
   onToggleCollapse: (idx: number) => void;
@@ -94,10 +95,13 @@ function ToolEntryRow({ entry, searchQuery, isCurrentMatch }: { entry: ToolGroup
   );
 }
 
-function ToolGroupBlockInner({ msg, index, isCollapsed, onToggleCollapse, searchQuery, isCurrentMatch }: ToolGroupBlockProps) {
+function ToolGroupBlockInner({ msg, timeline, index, isCollapsed, onToggleCollapse, searchQuery, isCurrentMatch }: ToolGroupBlockProps) {
   const timeStr = msg.timestamp.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const entries = msg.toolGroup || [];
   const count = entries.length;
+  if (timeline) return <>{entries.map((entry, i) => (
+    <ToolEntryRow key={entry.entryId ?? i} entry={entry} searchQuery={searchQuery} isCurrentMatch={isCurrentMatch} />
+  ))}</>;
   const summary = entries.map((entry) => entry.preview).join(', ');
 
   return (
@@ -130,7 +134,7 @@ function ToolGroupBlockInner({ msg, index, isCollapsed, onToggleCollapse, search
 export const ToolGroupBlock = memo(ToolGroupBlockInner, (prev, next) => {
   if (prev.index !== next.index) return false;
   if (prev.onToggleCollapse !== next.onToggleCollapse) return false;
-  if (prev.msg !== next.msg) return false;
+  if (prev.msg !== next.msg || prev.timeline !== next.timeline) return false;
   if (prev.isCollapsed !== next.isCollapsed) return false;
   if (prev.searchQuery !== next.searchQuery) return false;
   if (prev.isCurrentMatch !== next.isCurrentMatch) return false;

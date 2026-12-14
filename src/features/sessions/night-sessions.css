@@ -1,0 +1,77 @@
+[data-night-agents] {
+  container: agents / inline-size;
+  min-width: 0;
+}
+.night-filters {
+  display: flex;
+  flex: none;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-card);
+}
+.night-filters button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--row-unit);
+  gap: .36rem;
+  cursor: pointer;
+  color: var(--color-muted-foreground);
+  font-size: .8rem;
+  border-bottom: 2px solid transparent;
+  padding-top: 2px;
+}
+.night-filters b, .night-family-count {
+  color: var(--color-muted-foreground);
+  font: .733rem var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.night-filters button:is(:hover, :focus-visible) { background: var(--color-raised); }
+.night-filters button[aria-pressed=true] {
+  border-bottom-color: currentColor;
+  color: var(--color-foreground);
+}
+.night-filters [data-filter=Running] b:not([data-count="0"]) { color: var(--color-live-text); }
+.night-filters :is([data-filter=Waiting],[data-filter=Unread]) b:not([data-count="0"]) { color: var(--color-operator-text); }
+.night-filters [data-filter=Failed] b:not([data-count="0"]) { color: var(--color-destructive); }
+.night-filters [data-count="0"] { opacity: .7; }
+.night-filters svg { display: none; flex: none; }
+.night-family-count { padding: 0 3px; background: var(--color-plate); border-radius: 2px; }
+.night-branch { position: absolute; top: 50%; height: 1px; width: 9px; background: var(--color-border); pointer-events: none; }
+.night-preview {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .8rem;
+  line-height: 1.4;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+}
+.night-preview[data-live=true] { color: var(--color-live-text); }
+[data-night-agents] button:has(.night-preview) { padding-block: 4px; }
+[data-night-agents] .group:has(.night-preview) > button { align-items: flex-start; }
+[data-night-agents] .group:has(.night-preview) > button > span:last-child { padding-top: 1px; }
+[data-night-agents] .group:has(.night-preview) > button > :is([role=button], [aria-hidden], .pane-morph) { align-self: center; }
+[data-night-agents] .group > button > div > .cursor-default { cursor: pointer; }
+[data-night-agents=desktop] .group > div.absolute:where(:not(:focus-within)) { pointer-events: none; }
+[data-night-agents=desktop] .group:hover > div.absolute { pointer-events: auto; }
+@container agents (width < 25rem) {
+  .night-filters button span { display: none; }
+  .night-filters svg { display: block; }
+  .night-filters button[aria-pressed=true] { flex: 1.55; }
+  .night-filters button[aria-pressed=true] svg { display: none; }
+  .night-filters button[aria-pressed=true] span { display: inline; }
+}
+@container agents (width < 17rem) {
+  .night-filters button { gap: 3px; }
+  .night-filters button[aria-pressed=true] { flex: 1; }
+  .night-filters button[aria-pressed=true] svg { display: block; }
+  .night-filters button[aria-pressed=true] span { display: none; }
+}
+@media (pointer: coarse), (max-width: 639px) {
+  .night-filters button, [data-night-agents] .group > button { min-height: 44px; }
+  [data-night-agents=compact] .group > div > button { width: 32px; min-height: 42px; }
+  [data-night-agents] .group > button > [role=button] { width: 22px; min-height: 40px; }
+}

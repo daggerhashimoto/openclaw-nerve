@@ -214,6 +214,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     panelRatio: 60,
     setPanelRatio: vi.fn(),
     toggleTelemetry: vi.fn(),
+    theme: localStorage.getItem('oc-theme'),
     setTheme: vi.fn(),
     setFont: vi.fn(),
     kanbanVisible: settingsContext.kanbanVisible,
@@ -920,6 +921,15 @@ describe('App closing a file tab with unsaved edits', () => {
     dirtyStateByAgent.bravo = false;
   });
 
+  it('reveals a picked session over an open Night editor without closing its draft', async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    render(<App />);
+    act(() => paletteSessionSelect.current?.('agent:alpha:subagent:abc'));
+    await waitFor(() => expect(setActiveFileTab).toHaveBeenCalledWith('chat'));
+    expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
+    expect(closeFileSpy).not.toHaveBeenCalled();
+  });
+
   it('ignores a file link that resolves after switching workspaces', async () => {
     let finish!: (response: Response) => void;
     const response = new Promise<Response>(resolve => { finish = resolve; });
@@ -1182,6 +1192,19 @@ describe('App workspace switch guard', () => {
 
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
     expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument();
+  });
+
+  it('waits for the destination workspace before selecting Chat after Save and switch', async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    const view = render(<App />);
+    setActiveFileTab.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Select Bravo' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and switch' }));
+    await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main'));
+    expect(setActiveFileTab).not.toHaveBeenCalled();
+    sessionContext.currentSession = 'agent:bravo:main';
+    view.rerender(<App />);
+    expect(setActiveFileTab).toHaveBeenCalledExactlyOnceWith('chat');
   });
 
   it('guards cross-agent session selection until save and switch completes', async () => {

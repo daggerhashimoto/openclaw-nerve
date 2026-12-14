@@ -1,3 +1,7 @@
+import { useMessagePins, useVisibleReply } from './useNightChat';
+import { ActivityTimeline, ChatOutline, ReplyStats } from './NightConversation';
+import { canPin, completedTurns, isWorkStep, messageKey, summarizeSteps } from './nightTurns';
+import { replyIndex, type ReplyMarker } from '@/features/sessions/replyMarkers';
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle, type ReactNode } from 'react';
 import type { ProcessingStage, ActivityLogEntry, ChatStreamState } from '@/contexts/ChatContext';
@@ -47,6 +51,9 @@ import type { ChatMsg, ComposerQuestion, ImageAttachment, OutgoingUploadPayload,
 import type { BeadLinkTarget } from '@/features/beads';
 
 interface ChatPanelProps {
+  night?: boolean;
+  replyMarker?: ReplyMarker;
+  onReadReply?: (key: string, expected: ReplyMarker) => void;
   messages: ChatMsg[];
   onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
   onAbort: () => void;
@@ -171,7 +178,7 @@ function memoriesHold(msg: ChatMsg, query: string): boolean {
 
 /** Main chat panel with message list, infinite scroll, search, and input bar. */
 export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function ChatPanel({
-  messages,
+  messages, night = false, replyMarker, onReadReply,
   onSend, onAbort, isGenerating, stream,
   processingStage,
   lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
@@ -681,6 +688,47 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     setCollapsed(prev => ({ ...prev, [key]: !(prev[key] ?? true) }));
   }, [handOver]);
 
+  // Keep the boundary in this visit after the first visible frame acknowledges the reply.
+  const [visit, setVisit] = useState({ roomKey, marker: replyMarker });
+  if (visit.roomKey !== roomKey || (replyMarker && visit.marker !== replyMarker)) {
+    setVisit({ roomKey, marker: replyMarker });
+  }
+  const boundary = night ? replyIndex(messages, visit.marker) : -1;
+  const isFolded = (row: ChatMsg, key: string | number) =>
+    !revealed.has(key) && (collapsed[key] ?? isCollapsedByDefault(row));
+  const answer = messages[boundary];
+  useVisibleReply(scrollRef, roomKey, replyMarker, answer,
+    night && backEnabled && !!answer && !isFolded(answer, collapseKeyOf(answer, boundary)), onReadReply);
+  const pins = useMessagePins(night ? roomKey : undefined, searchRows);
+  const summaries = useMemo(() => night ? completedTurns(messages) : null, [messages, night]);
+  const [jump, setJump] = useState<{ room?: string; row: ChatMsg }>();
+  const showMessage = (row: ChatMsg, at: number) => {
+    if (at < rowsAbove.length) onShowRowsFrom?.(at);
+    if (search.isActive) handleSearchClose();
+    const key = collapseKeyOf(row, at - rowsAbove.length);
+    setCollapsed(prev => ({ ...prev, [key]: false }));
+    setJump({ room: roomKey, row });
+  };
+  const pauseFollow = () => {
+    followingRef.current = false;
+    setAutoScroll(false);
+    captureAnchor();
+  };
+  useLayoutEffect(() => {
+    if (!jump) return;
+    if (jump.room !== roomKey) { setJump(undefined); return; }
+    const targetKey = messageKey(jump.row);
+    const index = messages.findIndex(row => row === jump.row || (canPin(row) && messageKey(row) === targetKey));
+    const node = messageRefs.current.get(index);
+    if (!node) { setJump(undefined); return; }
+    followingRef.current = false;
+    setAutoScroll(false);
+    node.scrollIntoView({ block: 'center' });
+    if (scrollRef.current) lastScrollTop.current = scrollRef.current.scrollTop;
+    captureAnchor();
+    setJump(undefined);
+  }, [jump, messages, roomKey, captureAnchor]);
+
   // First message time for mission time calculation
   const firstMessageTime = messages.length > 0 ? messages[0].timestamp : null;
 
@@ -688,10 +736,11 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
 
   const renderMessage = (msg: ChatMsg, i: number) => {
     const collapseKey = collapseKeyOf(msg, i);
-    const isCollapsed = revealed.has(collapseKey) ? false : (collapsed[collapseKey] ?? isCollapsedByDefault(msg));
+    const isCollapsed = isFolded(msg, collapseKey);
     const memoryKey = `mem-${collapseKey}`;
     const isMemoryCollapsed = revealed.has(memoryKey) ? false : (collapsed[memoryKey] ?? true);
     const isCurrentMatch = matchIndex === i;
+    const turn = summaries?.get(i);
     const stableKey = msg.msgId || msg.tempId || `${msg.role}-${msg.timestamp.getTime()}-${i}`;
 
     if (isToolMessage(msg)) {
@@ -704,6 +753,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           {msg.toolGroup ? (
             // Grouped tool bubble (multiple consecutive tool calls)
             <ToolGroupBlock
+              timeline={night}
               msg={msg}
               index={i}
               isCollapsed={isCollapsed}
@@ -730,9 +780,13 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       <div
         key={stableKey}
         data-row-key={stableKey}
+        data-new-reply={boundary === i && !isCollapsed ? '' : undefined}
         ref={(el) => { if (el) messageRefs.current.set(i, el); }}
       >
+        {night && boundary === i && <div className="night-new"><TranscriptDivider label="New since you left" /></div>}
         <MessageBubble
+          pinned={night && pins.keys.size > 0 && pins.keys.has(messageKey(msg))}
+          onPin={night && canPin(msg) ? pins.toggle : undefined}
           msg={msg}
           index={i}
           isCollapsed={isCollapsed}
@@ -751,6 +805,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           onOpenBeadId={onOpenBeadId}
           onShowMore={onShowFullMessage}
         />
+        {!isCollapsed && turn && <ReplyStats turn={turn} />}
       </div>
     );
   };
@@ -777,6 +832,24 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     const { msg, index } = shown[k];
     const divider = dividerBefore(k);
     if (divider) transcript.push(divider);
+    if (night && isWorkStep(msg)) {
+      const start = k;
+      while (k + 1 < shown.length && shown[k + 1].day === shown[start].day && isWorkStep(shown[k + 1].msg)) k++;
+      const steps = shown.slice(start, k + 1);
+      if (steps.length === 1 && !isToolMessage(msg)) {
+        transcript.push(renderMessage(msg, index));
+        continue;
+      }
+      const stats = summarizeSteps(steps.map(step => step.msg), false);
+      const key = 'activity-' + roomKey + '-' + collapseKeyOf(msg, index);
+      transcript.push(
+        <ActivityTimeline key={key} rowKey={key} calls={stats.calls} failed={stats.failed} names={[...stats.names.keys()]}
+          onOpen={pauseFollow} onRowsChange={readRowNodes} reveal={steps.some(step => step.index === matchIndex) ? revealToken : null}>
+          {steps.map(step => renderMessage(step.msg, step.index))}
+        </ActivityTimeline>,
+      );
+      continue;
+    }
     if (!isToolMessage(msg)) {
       transcript.push(renderMessage(msg, index));
       continue;
@@ -799,7 +872,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   }
 
   const panel = (
-    <div id={id} className="nerve-room-plate isolate h-full flex flex-col min-w-0 relative">
+    <div id={id} data-night-chat={night ? '' : undefined} className="nerve-room-plate isolate h-full flex flex-col min-w-0 relative">
       {/* The live horizon: a faint equalizer behind the composer while this session works */}
       <LiveHorizon active={isGenerating} performanceMode={performanceMode} />
       {/* Session header */}
@@ -922,6 +995,10 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
 
       {/* Input area */}
       <InputBar
+        outline={night && roomKey ? (
+          <ChatOutline key={roomKey} above={rowsAbove} messages={messages} pins={pins.keys} onJump={showMessage}
+            loading={olderHistory.state === 'loading'} onOlder={olderUnsearched ? onReadOlder : undefined} />
+        ) : undefined}
         ref={inputBarRef}
         onSend={onSend}
         question={question}

@@ -1,6 +1,6 @@
 import { nameHueStyle } from '@/lib/agentColors';
 import { useState, useCallback, lazy, Suspense, memo } from 'react';
-import { Check, ChevronDown, ChevronRight, Code, Copy, Mic } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Code, Copy, Mic, Pin } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import type { PaneState } from '@/lib/paneState';
 import { MemoriesSection } from './MemoriesSection';
@@ -27,6 +27,8 @@ function formatBytes(bytes: number): string {
 }
 
 interface MessageBubbleProps {
+  pinned?: boolean;
+  onPin?: (message: ChatMsg) => void;
   msg: ChatMsg;
   index: number;
   isCollapsed: boolean;
@@ -69,7 +71,7 @@ const timeClass = 'shrink-0 font-mono text-[0.8rem] tabular text-muted-foregroun
 /** Matches a fenced code block marker in raw message text. */
 const CODE_FENCE = /`{3}/;
 
-function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memoryKey, onToggleCollapse, onToggleMemory, searchQuery, isCurrentMatch, agentName, agentHue, onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId, onShowMore }: MessageBubbleProps) {
+function MessageBubbleInner({ msg, pinned, onPin, index, isCollapsed, isMemoryCollapsed, memoryKey, onToggleCollapse, onToggleMemory, searchQuery, isCurrentMatch, agentName, agentHue, onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId, onShowMore }: MessageBubbleProps) {
   const isUser = msg.role === 'user';
   const isAssistant = msg.role === 'assistant';
   const isSystem = msg.role === 'system' || msg.role === 'event';
@@ -289,7 +291,7 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
         // A local notice quoting an error message: shown as written, never parsed as markdown.
         <p className="m-0 whitespace-pre-wrap break-words"><SearchHighlight text={displayContent} query={searchQuery} /></p>
       ) : (
-        <Suspense fallback={<div className="text-[0.8rem] text-muted-foreground">Loading</div>}>
+        <Suspense fallback={<div data-loading-reply="" className="text-[0.8rem] text-muted-foreground">Loading</div>}>
           <MarkdownRenderer content={displayContent} searchQuery={searchQuery} suppressImages={isAssistant} embedGoogleMaps onOpenWorkspacePath={onOpenWorkspacePath} pathLinkPrefixes={pathLinkPrefixes} pathLinkAliases={pathLinkAliases} onOpenBeadId={onOpenBeadId} />
         </Suspense>
       )}
@@ -364,6 +366,12 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
           )}
           {isCollapsed && <ChevronRight size={14} className="ml-auto shrink-0 text-muted-foreground" aria-hidden="true" />}
         </div>
+        {onPin && (
+          <button type="button" onClick={() => onPin(msg)} className="night-pin" aria-pressed={pinned}
+            title={pinned ? 'Unpin message' : 'Pin message'} aria-label={pinned ? 'Unpin message' : 'Pin message'}>
+            <Pin size={13} fill={pinned ? 'currentColor' : 'none'} />
+          </button>
+        )}
         {/* Copy: appears on hover or keyboard focus */}
         {!msg.streaming && !isCollapsed && (
           <button
@@ -412,7 +420,7 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
               {body}
               {msg.charts && msg.charts.length > 0 && (
                 <div className="w-full">
-                  <Suspense fallback={<div className="text-[0.8rem] text-muted-foreground">Loading chart</div>}>
+                  <Suspense fallback={<div data-loading-reply="" className="text-[0.8rem] text-muted-foreground">Loading chart</div>}>
                     {msg.charts.map((chart, ci) => (
                       <InlineChart key={ci} chart={chart} />
                     ))}
@@ -456,6 +464,7 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   
   // Message identity and state
   if (prev.index !== next.index) return false;
+  if (prev.pinned !== next.pinned || prev.onPin !== next.onPin || (next.onPin && prev.msg !== next.msg)) return false;
   if (prev.memoryKey !== next.memoryKey) return false;
   if (prev.msg.tempId !== next.msg.tempId) return false;
   if (prev.msg.pending !== next.msg.pending) return false;

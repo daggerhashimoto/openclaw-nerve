@@ -204,6 +204,12 @@ export interface ChatMsg {
   idempotencyKey?: string;
   /** On a reply from history that ended its run: the run's id, which its live final carries too */
   terminalRunId?: string;
+  /** Position of an earlier answer in a multi-part terminal entry. The last answer keeps the live final's key. */
+  terminalPart?: number;
+  /** A live frame reconciled to this row under a different id. Never sent to the gateway. */
+  reconciledRunId?: string;
+  /** Identity of an ID-less live reply replaced by this transcript row. Local only. */
+  reconciledFinal?: { pinKey: string; timestamp: number };
   /**
    * On a prompt from history that is the Claude CLI session import's copy of a prompt (no send
    * key) and whose gateway row was not in the same read. It shows alone when a read starts
@@ -215,7 +221,7 @@ export interface ChatMsg {
    * names one. Once history holds the reply that ended the run, or the current turn's recorded ending
    * reply has this row's words, this row is a second copy of it.
    */
-  liveFinal?: { runId?: string };
+  liveFinal?: { runId?: string; background?: boolean };
   /** Grouped tool calls: when set, this is a grouped tool bubble */
   toolGroup?: ToolGroupEntry[];
   /**

@@ -1,4 +1,4 @@
-import { extractEditBlocks, extractWriteBlocks } from './edit-blocks';
+import { touchedPaths } from './edit-blocks';
 import { isBlankAssistantRow, type ChatMsg } from './types';
 
 export function isWorkStep(row: ChatMsg): boolean {
@@ -13,6 +13,9 @@ export function canPin(row: ChatMsg): boolean {
 
 // Keep text out of storage. Prefer ids that survive reconciliation of live and persisted rows.
 export function messageKey(row: ChatMsg): string {
+  if (row.terminalRunId && row.terminalPart !== undefined) {
+    return 'assistant-part/' + row.terminalPart + '/' + row.terminalRunId;
+  }
   const id = row.role === 'user'
     ? row.tempId || row.idempotencyKey?.replace(/:user$/, '')
     : row.terminalRunId || row.liveFinal?.runId || row.idempotencyKey || row.tempId;
@@ -38,9 +41,7 @@ export function summarizeSteps(rows: ChatMsg[], includeFiles = true) {
       if (!name) continue;
       names.set(name, (names.get(name) ?? 0) + 1);
       if (!includeFiles || entry.error || !/^(edit|write|apply_patch)$/i.test(name)) continue;
-      for (const block of [...extractEditBlocks(entry.rawText), ...extractWriteBlocks(entry.rawText)]) {
-        if (typeof block.filePath === 'string' && block.filePath) files.add(block.filePath);
-      }
+      for (const path of touchedPaths(entry.rawText)) files.add(path);
     }
   }
   return { names, files: [...files], calls, failed };

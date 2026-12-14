@@ -137,17 +137,9 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
       setActionsOpen(false);
     };
 
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || actionsRef.current?.closest('[hidden], [inert]')) return;
-      event.preventDefault();
-      setActionsOpen(false);
-      actionsRef.current?.querySelector('button')?.focus();
-    };
     actionsRef.current?.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
-    document.addEventListener('keydown', handleEscape, true);
     document.addEventListener('mousedown', handleOutsideClick);
     return () => {
-      document.removeEventListener('keydown', handleEscape, true);
       document.removeEventListener('mousedown', handleOutsideClick);
     };
   }, [compact, actionsOpen]);
@@ -229,7 +221,17 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
 
       {!memory.pending && !memory.deleting && (
         compact ? (
-          <div ref={actionsRef} className="relative shrink-0">
+          <div
+            ref={actionsRef}
+            className="relative shrink-0"
+            onKeyDown={event => {
+              if (!actionsOpen || event.key !== 'Escape' || event.defaultPrevented) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setActionsOpen(false);
+              event.currentTarget.querySelector('button')?.focus();
+            }}
+          >
             <button
               onClick={handleKebabToggle}
               className={`${ghostAction} hover:text-foreground`}

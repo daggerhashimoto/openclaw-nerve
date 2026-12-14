@@ -7,6 +7,7 @@ const mockTogglePerformanceMode = vi.fn();
 const mockToggleSystemResources = vi.fn();
 let showSystemResources = false;
 const mockSetTheme = vi.fn();
+const applyAppearance = vi.fn();
 let performanceMode = false;
 let theme = 'nerve-dark';
 
@@ -24,6 +25,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     toggleShowSystemResources: mockToggleSystemResources,
     theme,
     setTheme: mockSetTheme,
+    applyAppearance,
     font: 'atkinson-hyperlegible',
     setFont: vi.fn(),
     fontSize: 15,
@@ -61,6 +63,28 @@ describe('AppearanceSettings', () => {
     const listbox = screen.getByRole('listbox', { name });
     return within(listbox).getAllByRole('option').map((option) => option.textContent ?? '');
   }
+
+  it('previews Night choices without committing them and offers recovery on failure', () => {
+    theme = 'workbench-night';
+    applyAppearance.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    render(<AppearanceSettings />);
+    const sample = screen.getByRole('group', { name: 'Sample conversation' });
+    openOptions('Select font size');
+    fireEvent.pointerDown(screen.getByRole('option', { name: '24px' }));
+    expect(sample).toHaveStyle({ fontSize: '24px' });
+    expect(document.documentElement.style.getPropertyValue('--font-size-base')).not.toBe('24px');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(sample).toHaveStyle({ fontSize: '15px' });
+    expect(applyAppearance).not.toHaveBeenCalled();
+    openOptions('Select theme');
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'Workbench Paper' }));
+    expect(mockSetTheme).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t save');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(applyAppearance).toHaveBeenLastCalledWith({ theme: 'workbench-paper', font: 'atkinson-hyperlegible', fontSize: 15 });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 
   it('renders the performance mode toggle', () => {
     render(<AppearanceSettings />);
@@ -105,6 +129,49 @@ describe('AppearanceSettings', () => {
 
     expect(screen.queryByRole('button', { name: 'Select style' })).toBeNull();
     expect(openOptions('Select theme')).toEqual(['Night', 'Daylight', 'Workbench Night', 'Workbench Paper']);
+  });
+
+  it.each([
+    ['Select font size', 'Cancel'],
+    ['Select font size', 'Apply'],
+    ['Select font', 'Apply'],
+    ['Select theme', 'Cancel'],
+  ])('returns focus to %s after %s without replacing Appearance', (name, action) => {
+    theme = 'workbench-night';
+    if (action === 'Apply') applyAppearance.mockReturnValueOnce(true);
+    render(<AppearanceSettings />);
+    const selector = screen.getByRole('button', { name });
+    selector.focus();
+    for (const key of ['Enter', 'End', 'Enter']) fireEvent.keyDown(selector, { key });
+    const button = screen.getByRole('button', { name: action });
+    button.focus();
+    fireEvent.click(button);
+    expect(selector).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  });
+
+  it('keeps keyboard focus in Appearance across both selector replacements', () => {
+    const view = render(<AppearanceSettings />);
+    const trigger = screen.getByRole('button', { name: 'Select theme' });
+    expect(trigger).not.toHaveFocus();
+    trigger.focus();
+    for (const key of ['Enter', 'ArrowDown', 'ArrowDown', 'Enter']) {
+      fireEvent.keyDown(trigger, { key });
+    }
+    expect(mockSetTheme).toHaveBeenCalledWith('workbench-night');
+    theme = 'workbench-night';
+    view.rerender(<AppearanceSettings />);
+    const preview = screen.getByRole('button', { name: 'Select theme' });
+    expect(preview).toHaveFocus();
+    for (const key of ['Enter', 'End', 'Enter']) fireEvent.keyDown(preview, { key });
+    applyAppearance.mockReturnValueOnce(true);
+    const apply = screen.getByRole('button', { name: 'Apply' });
+    apply.focus();
+    fireEvent.click(apply);
+    theme = 'workbench-paper';
+    view.rerender(<AppearanceSettings />);
+    expect(screen.getByRole('button', { name: 'Select theme' })).toHaveFocus();
   });
 
   it('switches the theme through the Theme control', () => {

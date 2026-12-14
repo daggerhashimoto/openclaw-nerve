@@ -1101,22 +1101,32 @@ export default function App({ onLogout }: AppProps) {
     }
   }, [discardAllDirtyFiles, discardDirtyFilesFor]);
 
-  // Resolves true once the session is switched, false when the operator cancels the unsaved-workspace dialog.
-  const switchSession = useCallback((key: string) => (
+  // A confirmed switch can finish saving before React commits the destination.
+  // Select Chat only once useOpenFiles owns that workspace, preserving the old tab.
+  const pendingChat = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (pendingChat.current !== currentSession || !workspaceAgentId) return;
+    pendingChat.current = null;
+    setActiveTab('chat');
+  }, [currentSession, workspaceAgentId, setActiveTab]);
+
+  const switchSession = useCallback((key: string, showChat = false) => (
     requestWorkspaceTransition(key, getWorkspaceSwitchLabel(key), async () => {
+      const sameWorkspace = getWorkspaceAgentId(key) === workspaceAgentId;
+      pendingChat.current = showChat && !sameWorkspace ? key : null;
+      if (showChat && sameWorkspace) setActiveTab('chat');
       setCurrentSession(key);
     })
-  ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession]);
+  ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, workspaceAgentId]);
 
   // Picking a session (palette, Sessions list) from the brief or Tasks should show it, so leave the
   // full-area view once switched
   const pickSession = useCallback((key: string) => {
-    void switchSession(key).then((switched) => {
-      if (!switched || viewMode === 'chat') return;
-      setActiveTab('chat');
-      setViewMode('chat');
+    void switchSession(key, theme === 'workbench-night' || viewMode !== 'chat').then((switched) => {
+      if (!switched) return;
+      if (viewMode !== 'chat') setViewMode('chat');
     });
-  }, [switchSession, viewMode, setActiveTab, setViewMode]);
+  }, [switchSession, viewMode, theme, setViewMode]);
 
   // The Sessions list draws an idle row once and keeps it, so it is handed one function for the life
   // of the page. That function calls the latest pickSession, which sees the files open now, the

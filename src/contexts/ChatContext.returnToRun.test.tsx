@@ -143,8 +143,12 @@ describe('ChatContext when coming back to a room mid-run', () => {
         },
       }),
     }));
+    const replyMarkers = new Map<string, { preview: string; received: number }>();
+    const markSessionRead = vi.fn((key: string, expected: unknown) => {
+      if (replyMarkers.get(key) === expected) replyMarkers.delete(key);
+    });
     vi.doMock('./SessionContext', () => ({
-      useSessionContext: () => ({ currentSession: gateway.currentSession, sessions: [] }),
+      useSessionContext: () => ({ currentSession: gateway.currentSession, sessions: [], replyMarkers, markSessionRead }),
     }));
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
@@ -212,7 +216,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
 
     const failReset = () => { failing.reset = true; };
 
-    return { failReset, deferred, getChat: () => chat!, emit, rerenderWith, goTo, settle, hold, held, releaseReads, runGoing, runOver, rooms, calls, chatFrame, agentFrame };
+    return { failReset, deferred, replyMarkers, markSessionRead, getChat: () => chat!, emit, rerenderWith, goTo, settle, hold, held, releaseReads, runGoing, runOver, rooms, calls, chatFrame, agentFrame };
   }
 
   const activity = (chat: ChatApi) => chat.activityLog.map((e) => [e.id, e.phase, e.startedAt]);
@@ -517,6 +521,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
 
     it('a failed reset invalidates nothing: what was loaded stays', async () => {
       const t = await setup(LINUS);
+      t.replyMarkers.set(MAIN, { preview: 'Previous reply', received: NOW });
       t.rooms[MAIN] = { history: [prompt] };
       await t.goTo(MAIN);
       await waitFor(() => expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs']));
@@ -524,6 +529,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
       await reset(t);
       expect(t.getChat().messages.map((m) => m.rawText)[0]).toBe('Check the logs');
       expect(t.getChat().messages.at(-1)?.rawText).toMatch(/Reset failed/);
+      expect(t.markSessionRead).not.toHaveBeenCalled();
     });
   });
 
@@ -1123,6 +1129,8 @@ describe('ChatContext when coming back to a room mid-run', () => {
 
     it('switching rooms during an in-flight reset does not wipe the new room transcript', async () => {
       const t = await setup(MAIN);
+      const marker = { preview: 'Previous reply', received: NOW };
+      t.replyMarkers.set(MAIN, marker);
       t.deferred.reset = null as unknown as () => void;
 
       let resetPromise!: Promise<void>;
@@ -1134,12 +1142,16 @@ describe('ChatContext when coming back to a room mid-run', () => {
       await t.goTo(LINUS);
       expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Hello Linus']);
 
+      const newer = { preview: 'New reply', received: NOW + 1 };
+      t.replyMarkers.set(MAIN, newer);
       await act(async () => {
         t.deferred.reset!();
         await resetPromise;
       });
       await t.settle();
 
+      expect(t.markSessionRead).toHaveBeenCalledWith(MAIN, marker);
+      expect(t.replyMarkers.get(MAIN)).toBe(newer);
       expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Hello Linus']);
     });
 

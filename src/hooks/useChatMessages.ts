@@ -101,6 +101,8 @@ export interface OlderHistoryStatus {
   /** `loading` while a page is read, `error` when the last read failed (the cursor is kept for a retry) */
   state: 'idle' | 'loading' | 'error';
   error: string | null;
+  /** A gateway cursor can fetch another page. Hidden rows alone do not imply this. */
+  canRead?: boolean;
   /** The first message of the conversation is loaded */
   start: boolean;
   /** Pages the reader had loaded were dropped: a read could not be joined to them */
@@ -510,8 +512,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   /** What the top of the transcript says, from the transcript held. */
   const syncOlder = useCallback((history: RoomHistory | null, patch: Partial<OlderHistoryStatus> = {}) => {
     setOlder((prev) => {
-      const next = { ...prev, start: Boolean(history?.start && !history.cursor), ...patch };
-      return next.state === prev.state && next.error === prev.error && next.start === prev.start && next.reloaded === prev.reloaded ? prev : next;
+      const next = { ...prev, start: Boolean(history?.start && !history.cursor), canRead: Boolean(history?.cursor), ...patch };
+      return next.state === prev.state && next.error === prev.error && next.start === prev.start
+        && next.canRead === prev.canRead && next.reloaded === prev.reloaded ? prev : next;
     });
   }, [setOlder]);
 
@@ -843,7 +846,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     setHistoryLoaded(false);
     const kept = room ? roomCacheRef.current.get(room) : undefined;
     heldRef.current = room && kept?.history ? { room, history: kept.history } : null;
-    setOlder({ ...NO_OLDER, start: Boolean(kept?.history?.start && !kept.history.cursor) });
+    setOlder({ ...NO_OLDER, start: Boolean(kept?.history?.start && !kept.history.cursor), canRead: Boolean(kept?.history?.cursor) });
     if (kept) {
       applyMessageWindow(kept.rows, true);
       // A room left with older rows shown opens with them shown: the reader is where they were

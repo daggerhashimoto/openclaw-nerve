@@ -581,9 +581,18 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     if (revealToken === null || matchIndex === undefined) return;
     const row = messageRefs.current.get(matchIndex);
     if (!row || !scrollRef.current) return;
-    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
     followingRef.current = false;
     setAutoScroll(false);
+    // Opening a search result changes the transcript height. Record the new
+    // position before a resize can restore the old row mid-animation.
+    const reveal = (target: Element) => {
+      target.scrollIntoView({ behavior: night ? 'instant' : 'smooth', block: 'center' });
+      if (night && scrollRef.current) {
+        lastScrollTop.current = scrollRef.current.scrollTop;
+        captureAnchor();
+      }
+    };
+    reveal(row);
     // Then the marked text itself, once: it can sit in a result or memories box that
     // scrolls on its own, and a body drawn by the lazy markdown renderer shows only its
     // fallback until the chunk loads. Watch the row until the mark appears, for a while.
@@ -592,7 +601,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       const mark = row.querySelector('mark.search-highlight');
       if (!mark) return;
       stop();
-      mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      reveal(mark);
     };
     const observer = new MutationObserver(scrollToMark);
     const stop = () => {
@@ -604,7 +613,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     const frame = requestAnimationFrame(scrollToMark);
     const giveUp = setTimeout(stop, SEARCH_MARK_WAIT_MS);
     return stop;
-  }, [revealToken, matchIndex]);
+  }, [revealToken, matchIndex, night, captureAnchor]);
 
   // Track unread messages when scrolled up: the rows that came in after the newest one that was there.
   // Older rows read above do not count, whatever their number.

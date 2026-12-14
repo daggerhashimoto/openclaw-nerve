@@ -1411,6 +1411,12 @@ export default function App({ onLogout }: AppProps) {
       visibleRooms,
       messages: visibleRooms.has(currentSession) ? [...searchRowsAbove, ...chatMessages] : [],
       memories,
+      memoriesFailed,
+      memoriesLoading,
+      loadMemories: isCompactLayout && !chatMounted && !topBarDashboardNeeded ? refreshMemories : undefined,
+      history: historyLoaded && visibleRooms.has(currentSession) ? {
+        more: Boolean(olderHistory.canRead), state: olderHistory.state, read: readOlderHistory,
+      } : undefined,
       tree: treeCache,
       openPaths: openFiles.map(file => file.path),
       showTasks: kanbanVisible,
@@ -1434,7 +1440,9 @@ export default function App({ onLogout }: AppProps) {
       onTask: openTaskInBoard,
     };
   }, [night, paletteOpen, sessions, hiddenRows, currentSession, workspaceAgentId, chatMessages, searchRowsAbove,
-    memories, treeCache, openFiles, kanbanVisible, openSearch, chooseViewMode, isCompactLayout, openFile, openTaskInBoard]);
+    memories, memoriesFailed, memoriesLoading, refreshMemories, chatMounted, topBarDashboardNeeded,
+    historyLoaded, olderHistory, readOlderHistory, treeCache, openFiles, kanbanVisible, openSearch,
+    chooseViewMode, isCompactLayout, openFile, openTaskInBoard]);
 
   const handleSpawnSession = useCallback((opts: SpawnSessionOpts) => {
     const targetSessionKey = opts.kind === 'root'

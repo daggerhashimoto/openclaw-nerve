@@ -9,6 +9,7 @@
  * for top-level persona files. Mutation endpoints (rename, move, trash,
  * restore) return 501 for remote workspaces.
  *
+ * GET  /api/files/paths — Bounded workspace paths for the command palette
  * GET  /api/files/tree  — List directory entries (lazy, depth-limited)
  * GET  /api/files/read  — Read a text file's content
  * PUT  /api/files/write — Write/update a text file
@@ -381,6 +382,76 @@ async function getWorkspaceLookupRoots(workspaceRoot: string): Promise<string[]>
   const realRoot = await fs.realpath(root).catch(() => root);
   return realRoot === root ? [root] : [root, realRoot];
 }
+
+// The search term never leaves the browser. Walk names only, with a separate
+// visit budget so a tree full of excluded entries cannot monopolize the server.
+async function searchPaths(root: string, limit: number, signal: AbortSignal) {
+  const paths: string[] = [];
+  const pending = [''];
+  const deadline = Date.now() + 600;
+  let visited = 0;
+  let truncated = false;
+  for (let i = 0; i < pending.length; i++) {
+    if (signal.aborted || Date.now() >= deadline) return { paths, truncated: true };
+    const prefix = pending[i];
+    try {
+      const dir = prefix ? await resolveWorkspacePathForRoot(root, prefix) : root;
+      if (!dir || (prefix && !(await fs.lstat(dir)).isDirectory())) {
+        truncated = true;
+        continue;
+      }
+      for await (const item of await fs.opendir(dir)) {
+        if (signal.aborted || ++visited > 5000 || Date.now() >= deadline) return { paths, truncated: true };
+        if (item.name.startsWith('.') || !shouldIncludeDirent(item, prefix, false)) continue;
+        const relative = prefix ? prefix + '/' + item.name : item.name;
+        if (relative.length > 1024) {
+          truncated = true;
+          continue;
+        }
+        if (item.isDirectory()) {
+          if (pending.length < 256) pending.push(relative);
+          else truncated = true;
+        } else if (!isBinary(item.name)) {
+          if (paths.length === limit) return { paths, truncated: true };
+          paths.push(relative);
+        }
+      }
+    } catch {
+      if (!prefix) throw new Error('Workspace unavailable');
+      truncated = true;
+    }
+  }
+  return { paths, truncated };
+}
+
+app.get('/api/files/paths', async c => {
+  c.header('Cache-Control', 'private, no-store');
+  let workspace: ScopedWorkspace;
+  try {
+    workspace = resolveScopedWorkspace(c.req.query('agentId'));
+  } catch (err) {
+    return handleAgentWorkspaceError(c, err);
+  }
+  const limit = Math.min(1000, getMaxTreeResponseEntries());
+  const root = workspace.workspaceRoot;
+  try {
+    if (await isWorkspaceLocal(root)) {
+      const result = await searchPaths(root, limit, c.req.raw.signal);
+      return c.json({ ok: true, scope: 'workspace', ...result });
+    }
+    const files = await gatewayFilesList(workspace.agentId);
+    const paths = files.slice(0, 5000)
+      .filter(({ name, missing }) => !missing && name && name.length <= 255 && !name.startsWith('.')
+        && !name.includes('/') && !name.includes('\\') && !isExcluded(name) && !isBinary(name))
+      .map(file => file.name);
+    return c.json({
+      ok: true, scope: 'top-level', paths: paths.slice(0, limit),
+      truncated: files.length > 5000 || paths.length > limit,
+    });
+  } catch {
+    return c.json({ ok: false, error: 'File names unavailable' }, 503);
+  }
+});
 
 // ── GET /api/files/tree ──────────────────────────────────────────────
 

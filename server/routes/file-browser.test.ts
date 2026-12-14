@@ -76,6 +76,52 @@ describe('file-browser routes', () => {
     return app;
   }
 
+  describe('GET /api/files/paths', () => {
+    it('restricts nested names to the agent and never reads file contents', async () => {
+      for (const folder of ['one/two', '.private', 'node_modules', '.trash']) {
+        await fs.mkdir(path.join(researchWorkspace, folder), { recursive: true });
+        await fs.writeFile(path.join(researchWorkspace, folder, 'notes.txt'), 'never served');
+      }
+      for (const name of ['photo.png', '.env', 'debug.log', '.nerveignore']) {
+        await fs.writeFile(path.join(researchWorkspace, name), 'private');
+      }
+      await fs.symlink(tmpDir, path.join(researchWorkspace, 'link'));
+      const app = await buildApp();
+      const read = vi.spyOn(fs, 'readFile');
+      const response = await app.request('/api/files/paths?agentId=research&showHidden=true');
+      expect(response.headers.get('Cache-Control')).toContain('no-store');
+      expect(await response.json()).toEqual({
+        ok: true, scope: 'workspace', paths: ['one/two/notes.txt'], truncated: false,
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect((await app.request('/api/files/paths?agentId=../invalid')).status).toBe(400);
+    });
+
+    it('reports partial results at the tree budget', async () => {
+      await fs.writeFile(path.join(tmpDir, 'other.txt'), '');
+      const app = await buildApp({ fileBrowserMaxTreeEntries: 1 });
+      const result = await (await app.request('/api/files/paths')).json() as { paths: string[]; truncated: boolean };
+      expect(result.paths).toHaveLength(1);
+      expect(result.truncated).toBe(true);
+    });
+
+    it('labels remote coverage and ignores missing, hidden and non-top-level names', async () => {
+      const app = await buildApp({ remote: true, gatewayFilesListResult: [
+        { name: 'SOUL.md' }, { name: 'AGENTS.md', missing: true }, { name: '.secret' },
+        { name: 'a/b.txt' }, { name: 'debug.log' }, { name: 'a.png' },
+      ] });
+      expect(await (await app.request('/api/files/paths')).json()).toEqual({
+        ok: true, scope: 'top-level', paths: ['SOUL.md'], truncated: false,
+      });
+      const gateway = await import('../lib/gateway-rpc.js');
+      expect(gateway.gatewayFilesGet).not.toHaveBeenCalled();
+      vi.mocked(gateway.gatewayFilesList).mockRejectedValueOnce(new Error('private details'));
+      const denied = await app.request('/api/files/paths');
+      expect(denied.status).toBe(503);
+      expect(await denied.text()).not.toContain('private details');
+    });
+  });
+
   describe('GET /api/files/tree', () => {
     it('lists directory entries at root', async () => {
       await fs.writeFile(path.join(tmpDir, 'test.md'), '# Test');

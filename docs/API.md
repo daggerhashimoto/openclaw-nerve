@@ -2263,6 +2263,14 @@ Browse, read and edit workspace files. Every path is relative to the selected wo
 
 **Change notifications.** File changes on disk are announced on the SSE stream as `file.changed` events with `{ path, agentId }` (see [Events (SSE)](#events-sse)). The watcher covers each agent workspace (not `FILE_BROWSER_ROOT`), reports every file type (images, PDFs, video and audio included, so new ones show in the tree and open viewers reload), ignores excluded names and any path with a segment that starts with `.`, sends one event per path for a burst of writes, 500 ms after the first one (so the last write is always announced, and a file written to all the time still updates twice a second), queues the paths of a bulk change (a clone, an install) and sends them 16 at a time with 50 ms between chunks, which keeps a burst under the 64 messages a page's event stream may queue (so the 500 ms is when a path is queued, and the last of 10,000 paths goes out about half a minute later; a page too slow to keep up is still disconnected and reads its open tabs and tree again when it reconnects), and is off when the main workspace is remote. On Linux, excluded and dot folders are not watched at all, and at most 4,000 folders per workspace are; changes past that need a manual refresh. `NERVE_WATCH_WORKSPACE_RECURSIVE=false` turns off the recursive workspace watch; `MEMORY.md` and `memory/*.md` still notify. Events sent while the stream is down are not replayed. When the browser's stream comes back after a drop (a sleeping laptop, a Nerve restart), it reads its open text tabs and the open folders of the file tree again: a tab whose file changed takes the new version, and a tab with unsaved edits keeps them and is marked as changed on disk. Image, PDF, video and audio viewers are not read again on a reconnect; they refresh from live `file.changed` events.
 
+### `GET /api/files/paths`
+
+Pass the optional `agentId` used by the tree route. Returns `{ ok, scope, paths, truncated }` for client-side matching. There is no search term parameter. Paths are workspace-relative. The response is private and uncached.
+
+- `workspace` lists visible text file names under the configured root. It skips hidden entries, symlinks, excluded names and known binaries. A walk stops at 1,000 files or the lower tree limit, 5,000 entries, 256 directories or 600 ms between reads. Long paths and inaccessible subdirectories can also make the result partial.
+- `top-level` contains only available names from the gateway listing. Nerve never requests file content for this lookup.
+- `truncated` marks incomplete coverage. An unavailable listing returns 503.
+
 ### `GET /api/files/tree`
 
 Lists the entries of one workspace directory, optionally expanding nested directories. Listings are bounded and paged.

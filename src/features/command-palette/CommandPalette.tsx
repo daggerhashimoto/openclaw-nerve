@@ -7,6 +7,7 @@ import { Dialog, DialogPortal } from '@/components/ui/dialog';
 import { filterCommands } from './commands';
 import type { Command } from './types';
 import { searchLoaded, type WorkspaceSearch } from './workspaceResults';
+import { coverage, useWorkspaceSources } from './useWorkspaceSources';
 import './night-palette.css';
 
 interface CommandPaletteProps {
@@ -35,6 +36,32 @@ const CATEGORY_LABELS: Record<string, string> = {
 const RESULT_ICONS: Partial<Record<NonNullable<Command['category']>, typeof CommandIcon>> = {
   agents: Bot, sessions: MessagesSquare, messages: MessageSquare, paths: FileText, memories: BookOpen, tasks: ListChecks,
 };
+
+const RESULTS_PER_GROUP = 30;
+
+type PaletteRow = Command & { expandGroup?: string };
+function pageResults(rows: Command[], limits: Record<string, number>, chosen: string | null): PaletteRow[] {
+  // Each source gets its own page. A broad file match must never bury task
+  // and memory results, or displace an already selected row on refresh.
+  const shown: PaletteRow[] = [];
+  const counts = new Map<string, number>();
+  const more = new Set<string>();
+  for (const row of rows) {
+    const group = row.exact ? 'exact' : row.category ?? 'actions';
+    const count = (counts.get(group) ?? 0) + 1;
+    counts.set(group, count);
+    if (count <= (limits[group] ?? RESULTS_PER_GROUP) || row.id === chosen) {
+      shown.push(row);
+    } else if (!more.has(group)) {
+      more.add(group);
+      shown.push({
+        id: 'more-' + group, label: 'Show more ' + CATEGORY_LABELS[group].toLowerCase(),
+        category: row.category, exact: row.exact, expandGroup: group, action: () => {},
+      });
+    }
+  }
+  return shown;
+}
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])';
@@ -84,9 +111,14 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
   // Android hardware back closes the palette instead of leaving the installed app.
   useBackHandler(open, handleClose);
 
-  const filtered = useMemo(() => workspace && open
-    ? searchLoaded(commands, query, workspace)
-    : filterCommands(commands, query), [commands, query, open, workspace]);
+  const sources = useWorkspaceSources(open && query.trim() ? workspace : undefined);
+  const history = workspace?.history;
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const matches = useMemo(() => workspace && open
+    ? searchLoaded(commands, query, workspace, sources)
+    : filterCommands(commands, query), [commands, query, open, workspace, sources]);
+  const filtered = useMemo<PaletteRow[]>(() => workspace && open && query.trim()
+    ? pageResults(matches, limits, chosen) : matches, [workspace, open, query, matches, limits, chosen]);
   // Late arrivals may reorder a group. Keep the original action under Enter.
   // If the selected row disappears, require another selection before running anything.
   if (workspace && open && !chosen && filtered.length) setChosen(filtered[0].id);
@@ -170,6 +202,7 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
     previousFocusRef.current = document.activeElement as HTMLElement | null;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional reset on open transition
     setQuery('');
+    setLimits({});
     setChosen(null);
     setSelectedIndex(0);
     document.addEventListener('keydown', handleDocumentKeyDown);
@@ -209,7 +242,16 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
     }
   }, [selectedIndex, chosen]);
 
-  const executeCommand = useCallback((cmd: Command) => {
+  const executeCommand = useCallback((cmd: PaletteRow) => {
+    const group = cmd.expandGroup;
+    if (group) {
+      const count = limits[group] ?? RESULTS_PER_GROUP;
+      const next = matches.filter(row => (row.exact ? 'exact' : row.category ?? 'actions') === group)[count];
+      setLimits(prev => ({ ...prev, [group]: count + RESULTS_PER_GROUP }));
+      setChosen(next?.id ?? null);
+      inputRef.current?.focus();
+      return;
+    }
     if (pendingAction.current !== null) clearTimeout(pendingAction.current);
     if (workspace && ran.current) return;
     onClose();
@@ -223,7 +265,7 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
       pendingAction.current = null;
       cmd.action();
     }, 50);
-  }, [onClose, workspace]);
+  }, [onClose, workspace, limits, matches]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     switch (e.key) {
@@ -263,7 +305,7 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
 
   // Group commands by category with flat index mapping
   const { groupedCommands, flatIndexMap } = useMemo(() => {
-    const groups: Record<string, Command[]> = {};
+    const groups: Record<string, PaletteRow[]> = {};
     const indexMap = new Map<string, number>();
     let idx = 0;
     for (const cmd of filtered) {
@@ -279,7 +321,7 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()} modal={false}>
       <DialogPortal>
         <div className="nerve-scrim fixed inset-0 z-50 bg-black/38 backdrop-blur-sm" onClick={onClose} />
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto px-safe pt-[max(4rem,calc(env(safe-area-inset-top,0px)+15vh))] pb-safe pointer-events-none">
+        <div data-night-overlay={workspace ? '' : undefined} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto px-safe pt-[max(4rem,calc(env(safe-area-inset-top,0px)+15vh))] pb-safe pointer-events-none">
           <div
             ref={dialogRef}
             role="dialog"
@@ -299,7 +341,11 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
                     <CommandIcon size={14} className="text-primary" />
                     Command Palette
                   </div>
-                  <p className="text-sm text-muted-foreground">{workspace ? 'Loaded sessions, this chat, files and memories' + (workspace.showTasks ? ' and shared tasks.' : '.') : 'Jump to actions, views, and cockpit toggles.'}</p>
+                  <p className="text-sm text-muted-foreground" aria-live={workspace ? 'polite' : undefined}>
+                    {workspace && sources ? coverage(workspace, sources) : workspace
+                      ? 'Loaded sessions, this chat, files and memories' + (workspace.showTasks ? ' and shared tasks.' : '.')
+                      : 'Jump to actions, views, and cockpit toggles.'}
+                  </p>
                 </div>
                 <kbd className="cockpit-kbd hidden sm:inline-flex">esc</kbd>
               </div>
@@ -311,10 +357,12 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value);
+                    setLimits({});
                     setChosen(null);
                     setSelectedIndex(0);
                   }}
                   autoComplete="off"
+                  aria-describedby={workspace && selectedIndex >= 0 ? 'night-selected-result' : undefined}
                   aria-label={workspace ? "Search workspace and commands" : undefined}
                   placeholder={workspace ? "Search " + workspace.agent + " or run a command" : "Search actions, panels, and settings"}
                   className="h-12 flex-1 bg-transparent text-[1rem] text-foreground outline-none placeholder:text-muted-foreground"
@@ -323,13 +371,23 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
               </div>
             </div>
 
+            {sources && history?.more && (
+              <button type="button" className="night-search-older" disabled={history.state === 'loading'}
+                onClick={() => { history.read(); inputRef.current?.focus(); }}>
+                {history.state === 'loading' ? 'Reading older messages…' : history.state === 'error'
+                  ? 'Couldn’t load messages. Retry this page' : 'Search one older page in this chat'}
+              </button>
+            )}
+
             {/* Command list */}
             <div ref={listRef} className="max-h-[min(360px,50dvh)] overflow-y-auto overscroll-contain py-2" onMouseMove={handleMouseMove}>
               {filtered.length === 0 ? (
                 <div className="px-6 py-10 text-center">
                   <div className="cockpit-badge mx-auto w-fit" data-tone="primary">
                     <Search size={12} />
-                    {workspace ? 'No results in loaded data' : 'No matching command'}
+                    {workspace ? sources && (!sources.files || (workspace.showTasks && !sources.tasks)
+                      || workspace.memoriesLoading || history?.state === 'loading')
+                      ? 'Searching…' : 'No matches in available sources' : 'No matching command'}
                   </div>
                   <p className="mt-3 text-sm text-muted-foreground">
                     Try a broader term like <span className="cockpit-code">settings</span> or <span className="cockpit-code">workspace</span>.
@@ -349,6 +407,7 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
                       return (
                         <button
                           key={cmd.id}
+                          id={workspace && isSelected ? 'night-selected-result' : undefined}
                           data-selected={isSelected}
                           onClick={() => executeCommand(cmd)}
                           onMouseEnter={() => { if (!workspace && !usingKeyboard) select(idx); }}

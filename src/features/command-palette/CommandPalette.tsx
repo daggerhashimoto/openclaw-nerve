@@ -1,24 +1,39 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
+import { loadedTree } from '@/features/file-browser/hooks/useFileTree';
+import { taskReads } from '@/features/kanban/lib/boardReads';
 import { useBackHandler } from '@/hooks/useBackHandler';
-import { Command as CommandIcon, Search } from 'lucide-react';
+import { Bot, BookOpen, Command as CommandIcon, FileText, ListChecks, MessageSquare, MessagesSquare, Search } from 'lucide-react';
 import { Dialog, DialogPortal } from '@/components/ui/dialog';
 import { filterCommands } from './commands';
 import type { Command } from './types';
+import { searchLoaded, type WorkspaceSearch } from './workspaceResults';
+import './night-palette.css';
 
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   commands: Command[];
+  workspace?: WorkspaceSearch;
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
   sessions: 'Sessions',
+  exact: 'Exact matches',
+  agents: 'Agents',
+  paths: 'Files',
+  memories: 'Memories',
+  messages: 'Messages',
+  tasks: 'Task titles',
   actions: 'Actions',
   navigation: 'Navigation',
   kanban: 'Tasks',
   settings: 'Settings',
   appearance: 'Appearance',
   voice: 'Voice',
+};
+
+const RESULT_ICONS: Partial<Record<NonNullable<Command['category']>, typeof CommandIcon>> = {
+  agents: Bot, sessions: MessagesSquare, messages: MessageSquare, paths: FileText, memories: BookOpen, tasks: ListChecks,
 };
 
 const FOCUSABLE_SELECTOR =
@@ -32,10 +47,24 @@ function getEnabledFocusables(root: HTMLElement): HTMLElement[] {
     .filter((el) => !el.matches(':disabled'));
 }
 
+const noSubscription = () => () => {};
+
+/** Watch already loaded rows only during a workspace query. This starts no network reads. */
+function useLoadedWorkspace(source: WorkspaceSearch | undefined, searching: boolean) {
+  const active = searching ? source : undefined;
+  const loadedEntries = useSyncExternalStore(active?.tree.subscribe ?? noSubscription,
+    () => active && loadedTree(active.tree, active.agent));
+  const loadedTasks = useSyncExternalStore(active?.showTasks ? taskReads.watchLoaded : noSubscription,
+    () => active?.showTasks ? taskReads.loadedRows() : undefined);
+  return useMemo(() => source && { ...source, loadedEntries, loadedTasks }, [source, loadedEntries, loadedTasks]);
+}
+
 /** Cmd+K command palette overlay with fuzzy search. */
-export function CommandPalette({ open, onClose, commands }: CommandPaletteProps) {
+export function CommandPalette({ open, onClose, commands, workspace: source }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const workspace = useLoadedWorkspace(source, open && !!query.trim());
+  const [position, setSelectedIndex] = useState(0);
+  const [chosen, setChosen] = useState<string | null>(null);
   const [usingKeyboard, setUsingKeyboard] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -55,8 +84,19 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
   // Android hardware back closes the palette instead of leaving the installed app.
   useBackHandler(open, handleClose);
 
-  const filtered = useMemo(() => filterCommands(commands, query), [commands, query]);
+  const filtered = useMemo(() => workspace && open
+    ? searchLoaded(commands, query, workspace)
+    : filterCommands(commands, query), [commands, query, open, workspace]);
+  // Late arrivals may reorder a group. Keep the original action under Enter.
+  // If the selected row disappears, require another selection before running anything.
+  if (workspace && open && !chosen && filtered.length) setChosen(filtered[0].id);
+  const selectedIndex = workspace && chosen ? filtered.findIndex(row => row.id === chosen) : position;
+  const select = useCallback((index: number) => {
+    setSelectedIndex(index);
+    if (workspace) setChosen(filtered[index]?.id ?? null);
+  }, [workspace, filtered]);
   const pendingAction = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ran = useRef(false);
 
   const handleDocumentKeyDown = useCallback((e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -126,9 +166,11 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
   useEffect(() => {
     if (!open) return;
 
+    ran.current = false;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional reset on open transition
     setQuery('');
+    setChosen(null);
     setSelectedIndex(0);
     document.addEventListener('keydown', handleDocumentKeyDown);
     const id = setTimeout(() => inputRef.current?.focus(), 50);
@@ -163,31 +205,37 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
     const list = listRef.current;
     const selected = list?.querySelector('[data-selected="true"]') as HTMLElement;
     if (selected) {
-      selected.scrollIntoView({ block: 'nearest' });
+      selected.scrollIntoView?.({ block: 'nearest' });
     }
-  }, [selectedIndex]);
+  }, [selectedIndex, chosen]);
 
   const executeCommand = useCallback((cmd: Command) => {
     if (pendingAction.current !== null) clearTimeout(pendingAction.current);
+    if (workspace && ran.current) return;
     onClose();
+    if (workspace) {
+      ran.current = true;
+      cmd.action();
+      return;
+    }
     // Small delay to let dialog close animation start
     pendingAction.current = setTimeout(() => {
       pendingAction.current = null;
       cmd.action();
     }, 50);
-  }, [onClose]);
+  }, [onClose, workspace]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();
         setUsingKeyboard(true);
-        setSelectedIndex(i => Math.max(0, Math.min(i + 1, filtered.length - 1)));
+        select(Math.max(0, Math.min(selectedIndex + 1, filtered.length - 1)));
         break;
       case 'ArrowUp':
         e.preventDefault();
         setUsingKeyboard(true);
-        setSelectedIndex(i => Math.max(i - 1, 0));
+        select(Math.max(selectedIndex - 1, 0));
         break;
       case 'Enter':
         // Enter runs the selected command only from the search box. A command button reached with
@@ -203,7 +251,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
         onClose();
         break;
     }
-  }, [filtered, selectedIndex, executeCommand, onClose]);
+  }, [filtered, selectedIndex, executeCommand, onClose, select]);
 
   // Only update selection on mouse move if the mouse actually moved (not just keyboard scroll)
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
@@ -219,7 +267,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
     const indexMap = new Map<string, number>();
     let idx = 0;
     for (const cmd of filtered) {
-      const cat = cmd.category || 'actions';
+      const cat = cmd.exact ? 'exact' : cmd.category || 'actions';
       if (!groups[cat]) groups[cat] = [];
       groups[cat].push(cmd);
       indexMap.set(cmd.id, idx++);
@@ -237,6 +285,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
             role="dialog"
             aria-modal="true"
             aria-label="Command palette"
+            data-night-palette={workspace ? '' : undefined}
             tabIndex={-1}
             className="cockpit-command-shell pointer-events-auto w-full max-w-[38rem] outline-none animate-in fade-in-0 zoom-in-95 duration-150"
             onKeyDown={handleKeyDown}
@@ -250,7 +299,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                     <CommandIcon size={14} className="text-primary" />
                     Command Palette
                   </div>
-                  <p className="text-sm text-muted-foreground">Jump to actions, views, and cockpit toggles.</p>
+                  <p className="text-sm text-muted-foreground">{workspace ? 'Loaded sessions, this chat, files and memories' + (workspace.showTasks ? ' and shared tasks.' : '.') : 'Jump to actions, views, and cockpit toggles.'}</p>
                 </div>
                 <kbd className="cockpit-kbd hidden sm:inline-flex">esc</kbd>
               </div>
@@ -262,12 +311,15 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value);
+                    setChosen(null);
                     setSelectedIndex(0);
                   }}
-                  placeholder="Search actions, panels, and settings"
+                  autoComplete="off"
+                  aria-label={workspace ? "Search workspace and commands" : undefined}
+                  placeholder={workspace ? "Search " + workspace.agent + " or run a command" : "Search actions, panels, and settings"}
                   className="h-12 flex-1 bg-transparent text-[1rem] text-foreground outline-none placeholder:text-muted-foreground"
                 />
-                <span className="hidden text-[0.733rem] text-muted-foreground sm:inline">Enter to run</span>
+                <span className="hidden text-[0.733rem] text-muted-foreground sm:inline">{workspace ? 'Enter to select' : 'Enter to run'}</span>
               </div>
             </div>
 
@@ -277,7 +329,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                 <div className="px-6 py-10 text-center">
                   <div className="cockpit-badge mx-auto w-fit" data-tone="primary">
                     <Search size={12} />
-                    No matching command
+                    {workspace ? 'No results in loaded data' : 'No matching command'}
                   </div>
                   <p className="mt-3 text-sm text-muted-foreground">
                     Try a broader term like <span className="cockpit-code">settings</span> or <span className="cockpit-code">workspace</span>.
@@ -292,19 +344,26 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                     {cmds.map((cmd) => {
                       const idx = flatIndexMap.get(cmd.id) ?? -1;
                       const isSelected = idx === selectedIndex;
-                      const showActiveAffordance = cmd.category === 'sessions' && cmd.isActive === true;
+                      const Icon = (workspace && cmd.category && RESULT_ICONS[cmd.category]) || CommandIcon;
+                      const showActiveAffordance = (cmd.category === 'sessions' || cmd.category === 'agents') && cmd.isActive === true;
                       return (
                         <button
                           key={cmd.id}
                           data-selected={isSelected}
                           onClick={() => executeCommand(cmd)}
-                          onMouseEnter={() => { if (!usingKeyboard) setSelectedIndex(idx); }}
+                          onMouseEnter={() => { if (!workspace && !usingKeyboard) select(idx); }}
+                          onMouseMove={workspace ? e => {
+                            if (lastMousePos.current.x !== e.clientX || lastMousePos.current.y !== e.clientY) select(idx);
+                          } : undefined}
                           data-active={isSelected}
                           aria-current={showActiveAffordance ? 'true' : undefined}
                           className="cockpit-command-item"
                         >
-                          {cmd.icon || <CommandIcon size={15} className="text-muted-foreground" />}
-                          <span className="flex-1 text-[0.933rem] font-medium text-foreground">{cmd.label}</span>
+                          {cmd.icon || <Icon size={15} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
+                          <span className="flex-1 text-[0.933rem] font-medium text-foreground" title={cmd.detail}>
+                            {cmd.label}
+                            {cmd.detail && <small>{cmd.detail}</small>}
+                          </span>
                           {showActiveAffordance && (
                             <span className="cockpit-badge" data-tone="primary">current</span>
                           )}
@@ -327,7 +386,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                 <kbd className="cockpit-kbd">↑↓</kbd> navigate
               </span>
               <span className="flex items-center gap-1">
-                <kbd className="cockpit-kbd">↵</kbd> run
+                <kbd className="cockpit-kbd">↵</kbd> {workspace ? 'select' : 'run'}
               </span>
               <span className="flex items-center gap-1">
                 <kbd className="cockpit-kbd">esc</kbd> close

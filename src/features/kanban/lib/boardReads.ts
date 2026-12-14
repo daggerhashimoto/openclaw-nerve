@@ -47,13 +47,41 @@ export class BoardReads<T> {
     this.load = load;
   }
 
+  private loaded?: readonly T[];
+  private watchers = new Set<() => void>();
+
+  watchLoaded = (notify: () => void) => {
+    this.watchers.add(notify);
+    return () => { this.watchers.delete(notify); };
+  };
+
+  private changed() {
+    this.loaded = undefined;
+    this.watchers.forEach(notify => notify());
+  }
+
+  /** Only for navigation among items already visible to this signed-in app.
+   * Never starts a read or keeps a reader alive. */
+  loadedRows(): readonly T[] {
+    if (this.loaded) return this.loaded;
+    const rows: T[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.snapshot) rows.push(...entry.snapshot.rows);
+    }
+    this.loaded = rows;
+    return rows;
+  }
+
   observe(url: string, listener: (rows: T[]) => void) {
     const entry = this.entries.get(url) ?? { listeners: new Set<(rows: T[]) => void>() };
     this.entries.set(url, entry);
     entry.listeners.add(listener);
     return () => {
       entry.listeners.delete(listener);
-      if (!entry.listeners.size) this.entries.delete(url);
+      if (!entry.listeners.size) {
+        this.entries.delete(url);
+        this.changed();
+      }
     };
   }
 
@@ -65,6 +93,7 @@ export class BoardReads<T> {
       entry.snapshot = undefined;
       entry.checkedAt = undefined;
     }
+    this.changed();
   }
 
   // Only skip automatic ticks with another listener for this exact query.
@@ -88,6 +117,7 @@ export class BoardReads<T> {
         if (snapshot !== entry.snapshot) {
           entry.snapshot = snapshot;
           if (snapshot.tag) tags.set(snapshot.rows, snapshot.tag);
+          this.changed();
           for (const listener of entry.listeners) listener(snapshot.rows);
         }
         return snapshot;

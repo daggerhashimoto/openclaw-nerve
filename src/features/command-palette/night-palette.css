@@ -1,0 +1,47 @@
+[data-night-palette] {
+  border: 1px solid var(--color-border);
+  background: var(--color-card);
+  max-height: min(72dvh, 44rem);
+  display: flex;
+  flex-direction: column;
+}
+[data-night-palette] > :first-child { padding: .85rem 1rem; }
+[data-night-palette] > :first-child p { font-size: .82rem; line-height: 1.4; }
+[data-night-palette] input { min-width: 0; height: 2.8rem; }
+[data-night-palette] .cockpit-command-section {
+  color: var(--color-muted-foreground);
+  font-size: .76rem;
+  font-weight: 550;
+  text-transform: none;
+  letter-spacing: 0;
+  padding: .6rem 1.1rem .35rem;
+}
+[data-night-palette] .cockpit-command-item {
+  min-height: 2.45rem;
+  border-radius: 0;
+  border-left: 2px solid transparent;
+  padding: .45rem 1rem;
+}
+[data-night-palette] .cockpit-command-item[data-selected=true] {
+  border-left-color: var(--color-primary);
+  background: var(--color-raised);
+}
+[data-night-palette] .cockpit-command-item > span:first-of-type {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+[data-night-palette] .cockpit-command-item small {
+  display: block;
+  color: var(--color-muted-foreground);
+  font: .75rem/1.45 var(--font-mono);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+@media (max-width: 600px) {
+  [data-night-palette] { width: calc(100% - .8rem); }
+  [data-night-palette] > :last-child { display: none; }
+  [data-night-palette] .cockpit-command-item { min-height: 44px; }
+}

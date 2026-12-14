@@ -233,6 +233,14 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+const EMPTY_TREE: TreeEntry[] = [];
+
+/** Use only the ordinary listing. A tree opened with hidden files enabled
+ * must not populate search after hidden files are turned off. */
+export function loadedTree(cache: RecentWorkspaces<TreeSnapshot>, agentId: string) {
+  return cache.visible(buildTreeUrl('', agentId, false))?.entries ?? EMPTY_TREE;
+}
+
 export interface TreeSnapshot {
   entries: TreeEntry[];
   workspaceInfo: { isCustomWorkspace: boolean; rootPath: string; remoteWorkspace?: true } | null;
@@ -292,7 +300,9 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   useEffect(() => {
     if (!ownsVisibleState || loading || error) return;
     // Large recursive trees stay only in the active view.
-    recent.put(listingKey, entryIndexRef.current.size <= 2000 ? { entries, workspaceInfo } : undefined);
+    const view = { entries, workspaceInfo };
+    recent.put(listingKey, entryIndexRef.current.size <= 2000 ? view : undefined);
+    return recent.mount(listingKey, view);
   }, [entries, error, listingKey, loading, ownsVisibleState, recent, workspaceInfo]);
 
   // Persist expanded paths

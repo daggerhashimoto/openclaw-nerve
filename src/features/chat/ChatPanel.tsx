@@ -69,6 +69,7 @@ interface ChatPanelProps {
   onReset?: () => void;
   /** Externally controlled search open state */
   searchOpen?: boolean;
+  searchTarget?: { query: string; message: ChatMsg; room: string; nonce: number } | null;
   /** Called when search should close */
   onSearchClose?: () => void;
   /** HTML id for skip-to-content link */
@@ -182,7 +183,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   onSend, onAbort, isGenerating, stream,
   processingStage,
   lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
-  onWakeWordState, onReset, searchOpen, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
+  onWakeWordState, onReset, searchOpen, searchTarget, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
   loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, rowsAbove = NO_ROWS, onReadOlder, onShowRowsFrom, onShowFullMessage, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
   onOpenWorkspacePath,
@@ -434,7 +435,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const matchIndex = heldMatchIndex !== undefined && matchAbove === null ? heldMatchIndex - rowsAbove.length : undefined;
   const matchMsg = matchIndex !== undefined ? messages[matchIndex] : undefined;
   const matchKey = matchIndex !== undefined ? collapseKeyOf(matchMsg, matchIndex) : null;
-  const revealToken = matchKey !== null ? JSON.stringify([settledQuery, search.currentMatchIndex, matchKey]) : null;
+  const paletteRequest = searchOpen && searchTarget?.room === roomKey ? searchTarget?.nonce : undefined;
+  const revealToken = matchKey !== null ? JSON.stringify([settledQuery, search.currentMatchIndex, matchKey, paletteRequest]) : null;
   const [handedOver, setHandedOver] = useState<{ token: string | null; keys: Array<string | number> }>({ token: null, keys: [] });
   // A new current match starts with nothing handed over
   if (handedOver.token !== revealToken) setHandedOver({ token: revealToken, keys: [] });
@@ -461,6 +463,14 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only sync on external searchOpen changes
   }, [searchOpen]);
+
+  const lastJump = useRef(0);
+  const setSearchQuery = search.setQuery;
+  useEffect(() => {
+    if (!searchOpen || !searchTarget || searchTarget.room !== roomKey || lastJump.current === searchTarget.nonce) return;
+    lastJump.current = searchTarget.nonce;
+    setSearchQuery(searchTarget.query, searchTarget.message);
+  }, [roomKey, searchOpen, searchTarget, setSearchQuery]);
 
   // Wrap close to also notify parent
   const handleSearchClose = useCallback(() => {

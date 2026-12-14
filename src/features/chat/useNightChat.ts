@@ -72,9 +72,9 @@ export function useMessagePins(room: string | undefined, rows: readonly ChatMsg[
     if (!stored.size) return stored;
     let next = stored;
     for (const row of rows) {
-      if (!row.reconciledRunId || !row.terminalRunId || row.terminalPart !== undefined) continue;
-      const previous = 'assistant/' + row.reconciledRunId;
-      if (!next.has(previous)) continue;
+      if (!row.terminalRunId || row.terminalPart !== undefined) continue;
+      const previous = row.reconciledRunId ? 'assistant/' + row.reconciledRunId : row.reconciledFinal?.pinKey;
+      if (!previous || !next.has(previous)) continue;
       const recorded = messageKey(row);
       if (previous === recorded) continue;
       if (next === stored) next = new Set(stored);

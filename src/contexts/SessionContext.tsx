@@ -248,7 +248,7 @@ interface SessionContextValue {
   replyMarkers?: ReadonlyMap<string, ReplyMarker | undefined>;
   /** Both event subscribers must reject frames of a successfully reset run. */
   resetRunsRef?: { current: Map<string, string> };
-  noteReply?: (key: string, runId?: string, preview?: string) => void;
+  noteReply?: (key: string, runId?: string, preview?: string, replyAt?: number) => void;
   abortSession: (sessionKey: string) => Promise<void>;
   refreshSessions: () => Promise<void>;
   deleteSession: (sessionKey: string) => Promise<void>;
@@ -671,7 +671,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     currentSessionRef.current = currentSession;
   }, [currentSession]);
 
-  const markSessionUnread = useCallback((sessionKey: string, runId?: string, preview?: string) => {
+  const markSessionUnread = useCallback((sessionKey: string, runId?: string, preview?: string, replyAt?: number) => {
     if (!sessionKey || currentSessionRef.current === sessionKey) return;
     const marks = unreadSessionKeysRef.current;
     const existing = marks.get(sessionKey);
@@ -681,7 +681,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const next = new Map(marks);
     // Errors are unread notices too, but have no answer to wait for.
     next.set(sessionKey, night && (runId || preview !== undefined)
-      ? { runId, received: Date.now(), preview: preview ?? '' }
+      ? { runId, received: Date.now(), preview: preview ?? '', replyAt }
       : undefined);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);

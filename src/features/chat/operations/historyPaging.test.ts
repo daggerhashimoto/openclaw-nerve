@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ChatMessage } from '@/types';
 import type { ChatMsg } from '@/features/chat/types';
+import { messageKey } from '../nightTurns';
 import { claudeCliTranscript, embeddedTranscript, mixedTranscript } from '@/test/fixtures/historyTranscripts';
 import { processChatMessages, transcriptRowId } from './loadHistory';
 import { keepUnsentMessages } from './mergeRecoveredTail';
@@ -467,6 +468,12 @@ describe('rows on screen', () => {
       if (live.liveFinal?.runId === 'client-run-9') {
         expect(copies[0].reconciledRunId).toBe('client-run-9');
         expect(screenRows(rows, history).find(row => row.terminalRunId === 'run-7')?.reconciledRunId).toBe('client-run-9');
+      }
+      if (!live.liveFinal?.runId) {
+        const identity = { pinKey: messageKey(live), timestamp: live.timestamp.getTime() };
+        expect(copies[0].reconciledRunId).toBeUndefined();
+        expect(copies[0].reconciledFinal).toEqual(identity);
+        expect(screenRows(rows, history).find(row => row.terminalRunId === 'run-7')?.reconciledFinal).toEqual(identity);
       }
       expect(rows, name).not.toContain(live);
       expect(copies[0].images ?? copies[0].extractedImages, name).toEqual(live.images ?? live.extractedImages);

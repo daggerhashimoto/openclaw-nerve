@@ -19,7 +19,7 @@ interface Flight<T> {
 }
 
 interface Entry<T> {
-  listeners: Set<(rows: T[]) => void>;
+  listeners: Map<(rows: T[]) => void, boolean>;
   snapshot?: Snapshot<T>;
   checkedAt?: number;
   flight?: Flight<T>;
@@ -72,10 +72,10 @@ export class BoardReads<T> {
     return rows;
   }
 
-  observe(url: string, listener: (rows: T[]) => void) {
-    const entry = this.entries.get(url) ?? { listeners: new Set<(rows: T[]) => void>() };
+  observe(url: string, listener: (rows: T[]) => void, { notifyOnUnchanged = false } = {}) {
+    const entry: Entry<T> = this.entries.get(url) ?? { listeners: new Map() };
     this.entries.set(url, entry);
-    entry.listeners.add(listener);
+    entry.listeners.set(listener, notifyOnUnchanged);
     return () => {
       entry.listeners.delete(listener);
       if (!entry.listeners.size) {
@@ -114,11 +114,15 @@ export class BoardReads<T> {
       const promise = this.load(url, controller.signal, entry.snapshot).then(snapshot => {
         controller.signal.throwIfAborted();
         entry.checkedAt = performance.now();
-        if (snapshot !== entry.snapshot) {
+        const changed = snapshot !== entry.snapshot;
+        if (changed) {
           entry.snapshot = snapshot;
           if (snapshot.tag) tags.set(snapshot.rows, snapshot.tag);
           this.changed();
-          for (const listener of entry.listeners) listener(snapshot.rows);
+        }
+        // A 304 also confirms availability for a subscriber whose own read failed.
+        for (const [listener, notifyOnUnchanged] of entry.listeners) {
+          if (changed || notifyOnUnchanged) listener(snapshot.rows);
         }
         return snapshot;
       }).finally(() => {

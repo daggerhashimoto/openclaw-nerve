@@ -41,7 +41,10 @@ export function useWorkspaceSources(source?: WorkspaceSearch): Sources | undefin
     const controller = new AbortController();
     const { signal } = controller;
     const publish = (patch: Sources) => {
-      setSnapshot(prev => prev.key === key ? { key, rows: { ...prev.rows, ...patch } } : prev);
+      setSnapshot(prev => {
+        if (prev.key !== key || (patch.tasks && prev.rows.tasks === patch.tasks)) return prev;
+        return { key, rows: { ...prev.rows, ...patch } };
+      });
     };
     const finishRead = (patch: Sources) => {
       if (!signal.aborted) publish(patch);
@@ -52,7 +55,7 @@ export function useWorkspaceSources(source?: WorkspaceSearch): Sources | undefin
       void loadMemories?.();
       void readPaths(agent, signal).then(files => finishRead({ files }), () => finishRead({ files: 'unavailable' }));
       if (tasks) {
-        dispose = taskReads.observe(BOARD_TASKS, rows => publish({ tasks: rows }));
+        dispose = taskReads.observe(BOARD_TASKS, rows => publish({ tasks: rows }), { notifyOnUnchanged: true });
         void taskReads.read(BOARD_TASKS, signal).then(rows => finishRead({ tasks: rows }), () => finishRead({ tasks: 'unavailable' }));
       }
       deadline = setTimeout(() => {

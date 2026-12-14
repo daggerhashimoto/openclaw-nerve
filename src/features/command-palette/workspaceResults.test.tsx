@@ -84,6 +84,36 @@ describe('Night search', () => {
     expect(taskReads.loadedRows()).toEqual([]);
   });
 
+  it('restores task matches after a failed read and a successful unchanged board poll', async () => {
+    vi.useFakeTimers();
+    const board = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items: [{ id: 'meeting', title: 'Launch meeting', status: 'todo' }] }, { headers: { ETag: '"v1"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === BOARD_TASKS
+      ? board() : Response.json({ ok: true, scope: 'workspace', paths: [], truncated: false })));
+    const onChange = vi.fn();
+    const stop = taskReads.observe(BOARD_TASKS, onChange);
+    const read = () => taskReads.read(BOARD_TASKS, new AbortController().signal);
+    try {
+      await read();
+      const source = { ...scope(), showTasks: true };
+      const view = render(<CommandPalette open workspace={source} commands={[]} onClose={vi.fn()} />);
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'launch' } });
+      await act(() => vi.advanceTimersByTimeAsync(10_500));
+      expect(screen.getByText(/Tasks unavailable/)).toBeInTheDocument();
+      expect(screen.queryByText('Launch meeting')).toBeNull();
+      await act(async () => { await read(); });
+      expect(screen.getByText('Launch meeting')).toBeVisible();
+      expect(screen.queryByText(/Tasks unavailable/)).toBeNull();
+      expect(onChange).toHaveBeenCalledOnce();
+      expect(board).toHaveBeenCalledTimes(3);
+      view.unmount();
+    } finally {
+      stop();
+    }
+  });
+
   it('reads only one older page on request and selects the exact matching message', () => {
     const history = { more: true, state: 'idle' as const, read: vi.fn(() => true) };
     const source = { ...scope(), history };
@@ -121,6 +151,16 @@ describe('Night search', () => {
     expect(source.onPath).toHaveBeenCalledWith('docs/release.md');
     expect(source.onTask).toHaveBeenCalledWith('work');
     expect(jump).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['İ', 'A'])('shows the matched word after a long %s prefix in messages and memories', (letter) => {
+    const source = scope();
+    const text = letter.repeat(100) + 'Needle' + 'x'.repeat(200);
+    const rows = workspaceResults([], 'needle', {
+      ...source, paths: [], messages: [{ ...source.messages[0], rawText: text }], memories: [{ type: 'item', text }],
+    });
+    expect(rows.map(row => row.category)).toEqual(['messages', 'memories']);
+    for (const row of rows) expect(row.label).toContain(letter.repeat(32) + 'Needle');
   });
 
   it('uses only the active agent listing and excludes hidden paths and a hidden board', () => {

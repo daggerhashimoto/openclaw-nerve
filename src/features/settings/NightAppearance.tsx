@@ -5,12 +5,13 @@ import { themes, themeNames, type ThemeName } from '@/lib/themes';
 import { DEFAULT_FONT, fonts, fontNames, previewFont, type FontName } from '@/lib/fonts';
 
 interface Props {
+  onThemeApplied: () => void;
   sizes: { value: string; label: string }[];
   triggerClassName: string;
   menuClassName: string;
 }
 
-export function NightAppearance({ sizes, ...style }: Props) {
+export function NightAppearance({ sizes, onThemeApplied, ...style }: Props) {
   const { theme, font, fontSize, applyAppearance } = useSettings();
   const [draft, setDraft] = useState<Appearance | null>(null);
   const [failed, setFailed] = useState(false);
@@ -27,8 +28,12 @@ export function NightAppearance({ sizes, ...style }: Props) {
     setFailed(false);
   }
   function save() {
-    if (applyAppearance(current)) cancel();
-    else setFailed(true);
+    if (!applyAppearance(current)) {
+      setFailed(true);
+      return;
+    }
+    if (current.theme !== theme) onThemeApplied();
+    cancel();
   }
   const sampleStyle: CSSProperties = {
     ...sample.colors,

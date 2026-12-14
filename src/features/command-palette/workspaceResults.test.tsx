@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import type { TreeSnapshot } from '@/features/file-browser/hooks/useFileTree';
-import { BoardReads } from '@/features/kanban/lib/boardReads';
+import { BOARD_TASKS, BoardReads, taskReads } from '@/features/kanban/lib/boardReads';
 import type { KanbanTask } from '@/features/kanban/types';
 import { CommandPalette } from './CommandPalette';
 import { searchLoaded, workspaceResults, visiblePaths, type WorkspaceSearch } from './workspaceResults';
@@ -61,6 +61,27 @@ describe('Night search', () => {
     view.rerender(<CommandPalette open workspace={{ ...source, agent: 'guest' }} commands={[]} onClose={vi.fn()} />);
     expect(screen.queryByText('later.txt')).toBeNull();
     view.unmount();
+  });
+
+  it('continues to observe the board after the initial read deadline until the search closes', async () => {
+    vi.useFakeTimers();
+    let title = 'Launch meeting';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === BOARD_TASKS
+      ? Response.json({ items: [{ id: 'meeting', title, status: 'todo' }] })
+      : Response.json({ ok: true, scope: 'workspace', paths: [], truncated: false })));
+    const source = { ...scope(), showTasks: true };
+    const view = render(<CommandPalette open workspace={source} commands={[]} onClose={vi.fn()} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'launch' } });
+    await act(() => vi.advanceTimersByTimeAsync(10_500));
+    expect(screen.getByText('Launch meeting')).toBeVisible();
+    title = 'Planning meeting';
+    await act(async () => { await taskReads.read(BOARD_TASKS, new AbortController().signal); });
+    expect(screen.queryByText('Launch meeting')).toBeNull();
+    fireEvent.change(input, { target: { value: 'planning' } });
+    expect(screen.getByText('Planning meeting')).toBeVisible();
+    view.unmount();
+    expect(taskReads.loadedRows()).toEqual([]);
   });
 
   it('reads only one older page on request and selects the exact matching message', () => {

@@ -4,6 +4,7 @@ import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { ChatPanel } from './ChatPanel';
 import { ActivityTimeline } from './NightConversation';
 import { completedTurns, messageKey } from './nightTurns';
+import { processChatMessages } from './operations/loadHistory';
 import { replyExcerpt, replyIndex } from '@/features/sessions/replyMarkers';
 import type { ChatMsg } from './types';
 
@@ -35,9 +36,50 @@ it('reports elapsed time, tool calls and distinct edits from each completed turn
   expect(completedTurns([tool, { ...reply, delivered: true }]).size).toBe(0);
 });
 
+it('counts deletions and empty writes even without preview content', () => {
+  const deleted = { ...tool, rawText: '**tool:** `apply_patch`\n```json\n{"input":"*** Begin Patch\\n*** Delete File: old.txt\\n*** End Patch"}\n```' };
+  const empty = { ...tool, rawText: '**tool:** `Write`\n```json\n{"path":"empty.txt","content":""}\n```' };
+  expect(completedTurns([deleted, empty, reply]).get(2)?.files).toEqual(['old.txt', 'empty.txt']);
+  expect(completedTurns([{ ...deleted, toolError: true }, reply]).get(1)?.files).toEqual([]);
+});
+
+it('pins the second answer separately when a tool splits one terminal entry', () => {
+  const messages = processChatMessages([{
+    role: 'assistant',
+    content: [
+      { type: 'text', text: 'First' },
+      { type: 'toolCall', name: 'read', id: 'call', arguments: { path: 'note' } },
+      { type: 'text', text: 'Second' },
+    ],
+    __openclaw: { id: 'entry', runId: 'r1', runTerminal: true },
+  }]);
+  const answers = messages.filter(row => row.terminalRunId === 'r1');
+  expect(answers.map(row => row.rawText)).toEqual(['First', 'Second']);
+  expect(messageKey(answers[0])).not.toBe(messageKey(answers[1]));
+  render(<ChatPanel {...panel} messages={messages} night />);
+  fireEvent.click(screen.getAllByLabelText('Pin message')[1]);
+  expect(screen.getAllByLabelText('Unpin message')).toHaveLength(1);
+  expect(localStorage.getItem('nerve:message-pins:review')).toBe(JSON.stringify([messageKey(answers[1])]));
+});
+
+it('moves a live pin to its recorded run and keeps it after a reload without the alias', () => {
+  const live = { ...reply, terminalRunId: undefined, liveFinal: { runId: 'client' } };
+  const view = render(<ChatPanel {...panel} messages={[live]} night />);
+  fireEvent.click(screen.getByLabelText('Pin message'));
+  view.rerender(<ChatPanel {...panel} messages={[{ ...reply, reconciledRunId: 'client' }]} night />);
+  expect(screen.getByLabelText('Unpin message')).toBeInTheDocument();
+  expect(localStorage.getItem('nerve:message-pins:review')).toBe(JSON.stringify([messageKey(reply)]));
+  view.unmount();
+  render(<ChatPanel {...panel} messages={[reply]} night />);
+  expect(screen.getByLabelText('Unpin message')).toBeInTheDocument();
+});
+
 it('ignores older, intermediate and streaming replies while waiting for a background final', () => {
   expect(replyIndex([{ ...reply, terminalRunId: 'different' }, { ...reply, intermediate: true }, { ...reply, streaming: true }], marker)).toBe(-1);
   expect(replyIndex([user, tool, reply], marker)).toBe(2);
+  const noId = { ...reply, terminalRunId: undefined };
+  expect(replyIndex([{ ...noId, timestamp: new Date(1000) }], marker)).toBe(-1);
+  expect(replyIndex([noId], marker)).toBe(0);
   expect(replyIndex([{ ...reply, terminalRunId: 'recorded', reconciledRunId: 'r1' }], marker)).toBe(0);
   expect(messageKey({ ...user, tempId: 'send-1' })).toBe(messageKey({ ...user, idempotencyKey: 'send-1:user' }));
   expect(replyExcerpt('**Ready**\n[to test](https://example.com)')).toBe('Ready to test');

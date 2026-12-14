@@ -112,6 +112,22 @@ describe('FileTreePanel', () => {
   });
 
   describe('reveal requests', () => {
+    it('distinguishes direct directory selection from a link reveal', () => {
+      const onUserSelect = vi.fn();
+      render(<FileTreePanel
+        workspaceAgentId="main" onOpenFile={mockOnOpenFile} onUserSelect={onUserSelect}
+        collapsed={false} onCollapseChange={vi.fn()}
+        revealRequest={{ id: 1, path: 'package.json', kind: 'file', agentId: 'main' }}
+      />);
+      expect(defaultMockHook.revealPath).toHaveBeenCalledWith('package.json', 'file', 'main');
+      expect(onUserSelect).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('src'));
+      expect(defaultMockHook.selectFile).toHaveBeenCalledWith('src');
+      expect(onUserSelect).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(screen.getByText('src'), { key: 'Enter' });
+      expect(onUserSelect).toHaveBeenCalledTimes(2);
+    });
+
     it('reveals the requested path once for the active workspace', () => {
       const revealPath = vi.fn();
       mockUseFileTree.mockReturnValue({

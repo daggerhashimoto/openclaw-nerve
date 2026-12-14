@@ -14,11 +14,12 @@ interface ReplyListProps {
   nameOf: (key: string) => string | undefined;
   hueFor: (agentId: string) => string | undefined;
   decisions: AttentionItem[];
+  answered: ReadonlySet<string>;
   prompts: ReadonlySet<string>;
 }
 
 /** Desk reads the same ephemeral markers as chat. Looking at a preview never consumes one. */
-export function NightReplies({ now, onOpen, nameOf, hueFor, decisions, prompts }: ReplyListProps) {
+export function NightReplies({ now, onOpen, nameOf, hueFor, decisions, answered, prompts }: ReplyListProps) {
   const { sessions, replyMarkers, markSessionRead } = useSessionContext();
   const [hidden] = useHiddenRows();
   const [all, setAll] = useState(false);
@@ -28,7 +29,7 @@ export function NightReplies({ now, onOpen, nameOf, hueFor, decisions, prompts }
   }, [sessions, hidden]);
   const occupied = new Set(prompts);
   for (const item of decisions) {
-    if (item.kind === 'ask' && item.detail.sessionKey) occupied.add(item.detail.sessionKey);
+    if (item.kind === 'ask' && !answered.has(item.key) && item.detail.sessionKey) occupied.add(item.detail.sessionKey);
   }
   const unread = visible.flatMap(({ key }) => {
     const marker = replyMarkers?.get(key);

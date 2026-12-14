@@ -15,7 +15,7 @@ vi.mock('@/contexts/SessionContext', () => ({
 }));
 const props = {
   now: 1100, onOpen: vi.fn(), nameOf: () => 'Ember', hueFor: () => undefined,
-  decisions: [], prompts: new Set<string>(),
+  decisions: [], answered: new Set<string>(), prompts: new Set<string>(),
 };
 
 describe('Desk unread replies', () => {
@@ -30,10 +30,10 @@ describe('Desk unread replies', () => {
   it('gives a pending question precedence over its reply preview', () => {
     const view = render(<NightReplies {...props} prompts={new Set([agent])} />);
     expect(screen.queryByText('Build verified')).toBeNull();
-    const question = { kind: 'ask', detail: { sessionKey: agent } } as AttentionItem;
+    const question = { key: 'ask-1', kind: 'ask', detail: { sessionKey: agent } } as AttentionItem;
     view.rerender(<NightReplies {...props} decisions={[question]} />);
     expect(screen.queryByText('Build verified')).toBeNull();
-    view.rerender(<NightReplies {...props} />);
+    view.rerender(<NightReplies {...props} decisions={[question]} answered={new Set([question.key])} />);
     expect(screen.getByText('Build verified')).toBeVisible();
   });
 });

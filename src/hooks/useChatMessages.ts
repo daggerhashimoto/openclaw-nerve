@@ -243,9 +243,12 @@ function mergeFinalRows(existing: ChatMsg[], incoming: ChatMsg[], runId?: string
     const turnStart = currentTurnStart(merged);
     for (let i = merged.length - 1; match < 0 && i >= turnStart; i--) {
       if (claimed.has(merged[i])) continue;
-      // The background cache can lack an intervening prompt. Identical words
-      // alone do not link an old answer to the new final.
-      if (msg.liveFinal?.background && Math.abs(merged[i].timestamp.getTime() - msg.timestamp.getTime()) > 1500) continue;
+      // A background prompt may be missing. A nearby timestamp and repeated
+      // words cannot establish that the cached answer belongs to this turn.
+      if (msg.liveFinal?.background) {
+        const id = transcriptRowId(msg);
+        if (id ? id !== transcriptRowId(merged[i]) : merged[i].timestamp.getTime() !== msg.timestamp.getTime()) continue;
+      }
       // A frame can name another run than history does, or none, and come minutes late: the
       // turn's recorded ending reply with the same words is its copy, whenever it was recorded.
       if (isLikelyDuplicateMessage(merged[i], msg) || (!msg.isThinking && isRecordedEndingReply(merged[i], msg))) match = i;

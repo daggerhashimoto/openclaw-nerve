@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CronsTab } from './CronsTab';
-import type { CronJob } from '../hooks/useCrons';
+import { normalizeCronJob, type CronJob } from '../hooks/useCrons';
 
 const mockUseCrons = vi.fn(() => ({
   jobs: [] as CronJob[],
@@ -39,6 +39,66 @@ describe('CronsTab', () => {
 
   afterEach(() => {
     delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it('filters locally but reveals a job when the Desk opens its run history', async () => {
+    const crons = { ...mockUseCrons(), fetchRuns: vi.fn(async () => []), jobs: [
+      makeJob('one', 'Morning briefing'), { ...makeJob('two', 'Weekly review'), enabled: false },
+    ] };
+    const { rerender } = render(<CronsTab crons={crons} />);
+    const search = screen.getByRole('textbox', { name: 'Search crons' });
+    fireEvent.change(search, { target: { value: 'MORNING' } });
+    expect(screen.queryByText('Weekly review')).toBeNull();
+    expect(screen.getByText('Morning briefing')).toBeVisible();
+    expect(crons.fetchJobs).not.toHaveBeenCalled();
+    fireEvent.change(search, { target: { value: 'missing' } });
+    expect(screen.getByText('No matching crons')).toBeVisible();
+    rerender(<CronsTab crons={crons} focusCronId="two" focusNonce={3} />);
+    expect(search).toHaveValue('');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Weekly review' })).toHaveAttribute('aria-expanded', 'true'));
+    const toggle = screen.getByRole('switch', { name: 'Schedule Weekly review' });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(crons.toggleJob).toHaveBeenCalledWith('two', true);
+    expect(crons.runJob).not.toHaveBeenCalled();
+
+    fireEvent.change(search, { target: { value: 'Morning' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByRole('button', { name: 'Weekly review' })).toHaveAttribute('aria-expanded', 'false');
+    expect(crons.fetchRuns).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Run disabled while a pending job is filtered out and back in', async () => {
+    let finish!: (ok: boolean) => void;
+    const runJob = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const crons = { ...mockUseCrons(), runJob, jobs: [makeJob('one', 'Brief'), makeJob('two', 'Digest')] };
+    render(<CronsTab crons={crons} />);
+    const run = () => screen.getByRole('button', { name: 'Run Brief' });
+    fireEvent.click(run());
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search crons' }), { target: { value: 'Digest' } });
+    expect(screen.getByRole('button', { name: 'Run Digest' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(run()).toBeDisabled();
+    fireEvent.click(run());
+    expect(runJob).toHaveBeenCalledTimes(1);
+    finish(false);
+    await waitFor(() => expect(run()).toBeEnabled());
+  });
+
+  it('reflects an externally started run, then releases Run when polling sees it finish', () => {
+    const job = { id: 'brief', name: 'Daily brief', schedule: { everyMs: 86400000 } };
+    const crons = mockUseCrons();
+    const { rerender } = render(<CronsTab crons={{ ...crons, jobs: [
+      normalizeCronJob({ ...job, state: { runningAtMs: 100, lastStatus: 'error' } }),
+    ] }} />);
+    expect(screen.getByText('Running now.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Run Daily brief' })).toBeDisabled();
+    rerender(<CronsTab crons={{ ...crons, jobs: [
+      normalizeCronJob({ ...job, state: { lastStatus: 'ok', lastRunAtMs: 200 } }),
+    ] }} />);
+    expect(screen.queryByText('Running now.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run Daily brief' })).toBeEnabled();
   });
 
   it('shows the error banner and hides the empty state when fetching crons fails', () => {

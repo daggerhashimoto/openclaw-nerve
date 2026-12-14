@@ -3,13 +3,13 @@
  *
  * Each job is a row in the Night light world: its pane is blue while a run is in
  * flight, red when the last run of an enabled job broke, and off otherwise. The
- * name takes the row; Run and History surface on hover, and the settings menu
- * carries every action so touch devices reach them too.
+ * name toggles history. The settings menu keeps shortcuts available on smaller screens.
  */
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { RefreshCw, Play, Plus, Trash2, Pencil, History, Loader2, Settings2 } from 'lucide-react';
+import { RefreshCw, Play, Plus, Trash2, Pencil, History, Loader2, Ellipsis, ChevronRight, Clock3 } from 'lucide-react';
+import { WorkspaceFilter } from '../WorkspaceFilter';
 import { cronRunsUrl, type CronJob, type CronRun, type CronsState } from '../hooks/useCrons';
 import { CronDialog } from './CronDialog';
 import { useSessionContext } from '@/contexts/SessionContext';
@@ -103,12 +103,11 @@ function fullTime(ts?: string): string | undefined {
 const menuItemClass =
   'flex min-h-[var(--row-unit)] w-full items-center gap-2 px-2.5 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised max-sm:min-h-11';
 
-function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, onFetchRuns }: {
+function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdit, onFetchRuns }: {
   job: CronRowJob;
-  /** True while this row is the one asked for from outside the tab. */
-  focused: boolean;
-  /** Changes with each request for this row, so asking again re-opens and re-scrolls it. */
-  focusKey?: number;
+  starting: boolean;
+  /** Only the requested job can claim a pending jump from the Desk. */
+  consumeFocus?: () => boolean;
   onToggle: (id: string, enabled: boolean) => void;
   onRun: (id: string) => Promise<boolean | undefined>;
   onDelete: (id: string) => void;
@@ -117,7 +116,7 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
 }) {
   const [expanded, setExpanded] = useState(false);
   const [runs, setRuns] = useState<CronRun[]>([]);
-  const [running, setRunning] = useState(false);
+  const running = starting || Boolean(job.running);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const deleteTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -137,12 +136,14 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
     };
 
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || actionsRef.current?.closest('[hidden], [inert]')) return;
       // Used up here, so the app's own Escape (which stops a running reply) stands down.
       event.preventDefault();
       setActionsOpen(false);
+      actionsRef.current?.querySelector('button')?.focus();
     };
 
+    actionsRef.current?.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
     document.addEventListener('mousedown', handlePointerDown);
     // Capture phase, so a menu open inside a panel or drawer closes before it.
     document.addEventListener('keydown', handleEscape, true);
@@ -154,11 +155,10 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
 
   const historyUnavailable = useGatewayRouteUnsupported(cronRunsUrl(job.id));
 
-  const showRuns = useCallback(async () => {
-    const r = await onFetchRuns(job.id);
-    setRuns(r);
+  const showRuns = useCallback(() => onFetchRuns(job.id).then(history => {
+    setRuns(history);
     setExpanded(true);
-  }, [job.id, onFetchRuns]);
+  }), [job.id, onFetchRuns]);
 
   const handleExpand = useCallback(async () => {
     if (expanded) {
@@ -170,23 +170,14 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
 
   // Asked for from outside the tab: bring the row into view and open its history, once per request
   useEffect(() => {
-    if (!focused) return;
+    if (!consumeFocus?.()) return;
     rowRef.current?.scrollIntoView?.({ block: 'start' });
     void showRuns();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fires when a request lands on this row, not when showRuns changes
-  }, [focused, focusKey]);
+  }, [consumeFocus, showRuns]);
 
   const handleRun = useCallback(async () => {
-    setRunning(true);
-    try {
-      const ok = await onRun(job.id);
-      if (ok && expanded) {
-        const r = await onFetchRuns(job.id);
-        setRuns(r);
-      }
-    } finally {
-      setRunning(false);
-    }
+    const ok = await onRun(job.id);
+    if (ok && expanded) setRuns(await onFetchRuns(job.id));
   }, [expanded, job.id, onFetchRuns, onRun]);
 
   const handleDeleteClick = useCallback(() => {
@@ -216,31 +207,29 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
   const executionLabel = job.payloadKind === 'agentTurn' ? 'Private session' : 'Main thread event';
   const paneState: PaneState = running ? 'live' : broken ? 'error' : 'off';
   const schedule = humanSchedule(job);
+  const outcome = isDeliveryFailure ? 'Delivery failed' : lastOk ? 'Passed'
+    : isFailedCronStatus(job.lastStatus) ? 'Failed' : job.lastStatus ? 'Skipped' : 'Last run';
   const historyLabel = expanded ? 'Hide run history' : 'Show run history';
 
   return (
-    <div ref={rowRef} className="group relative transition-colors duration-[120ms] hover:bg-raised">
-      <div className="flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1">
+    <div ref={rowRef} data-enabled={job.enabled} data-state={paneState} className="ws-job group relative transition-colors duration-[120ms] hover:bg-raised">
+      <div className="job-head flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1">
         <Pane state={paneState} label={paneStateLabel(paneState)} />
         <button
           type="button"
           onClick={handleExpand}
           aria-expanded={expanded}
           title={historyLabel}
-          className={`min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent text-left text-[0.867rem] transition-colors duration-[120ms] ${
+          className={`job-name min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent text-left text-[0.867rem] transition-colors duration-[120ms] ${
             job.enabled ? 'text-foreground' : 'text-muted-foreground'
           }`}
         >
-          {name}
+          <span className="ws-clamp" title={name}>{name}</span>
+          <ChevronRight size={13} aria-hidden="true" />
         </button>
         <div className="relative flex shrink-0 items-center gap-0.5">
-          {/* Desktop shortcuts: Run and History come forward on hover or focus, over the end of the name.
-              The settings menu below carries the same actions for touch and keyboard. */}
-          <div
-            className={`absolute bottom-0 right-full top-0 flex items-center gap-0.5 bg-raised pl-2 pr-0.5 transition-opacity duration-[120ms] group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 ${
-              running ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
-            }`}
-          >
+          {/* The menu also carries these shortcuts on touch and narrow screens. */}
+          <div className="job-shortcuts">
             <button
               type="button"
               onClick={handleRun}
@@ -266,12 +255,14 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
           <button
             type="button"
             onClick={() => onToggle(job.id, !job.enabled)}
-            className="shell-chip min-w-[2.6rem]"
+            className="job-toggle"
+            role="switch"
+            aria-checked={job.enabled}
             data-active={job.enabled ? 'true' : 'false'}
             title={job.enabled ? 'Pause job' : 'Enable job'}
-            aria-label={`${job.enabled ? 'Pause' : 'Enable'} ${name}`}
+            aria-label={`Schedule ${name}`}
           >
-            {job.enabled ? 'On' : 'Off'}
+            <span className="job-switch" aria-hidden="true" />
           </button>
           <div ref={actionsRef} className="relative">
             <button
@@ -283,10 +274,10 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
               aria-label={`Cron settings for ${name}`}
               aria-expanded={actionsOpen}
             >
-              <Settings2 size={14} />
+              <Ellipsis size={17} aria-hidden="true" />
             </button>
             {actionsOpen && (
-              <div className="absolute right-0 top-full z-20 mt-1 min-w-[160px] rounded-[3px] border border-border bg-popover py-1 nerve-menu-shadow">
+              <div className="ws-popover absolute right-0 top-full z-20 mt-1 min-w-[160px] rounded-[3px] border border-border bg-popover py-1 nerve-menu-shadow">
                 <button
                   type="button"
                   onClick={() => { setActionsOpen(false); void handleRun(); }}
@@ -333,17 +324,23 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
         </div>
       </div>
 
-      <div className="space-y-0.5 pb-2 pl-[1.917rem] pr-3 text-[0.8rem] leading-5 text-muted-foreground">
-        <div className="flex min-w-0 items-center justify-between gap-3">
-          <span className="min-w-0 truncate" title={schedule}>{schedule}</span>
+      <div className="job-info space-y-0.5 pb-2 pl-[1.917rem] pr-3 text-[0.8rem] leading-5 text-muted-foreground">
+        <div className="job-schedule">
+          <span title={schedule}><Clock3 size={12} aria-hidden="true" />{schedule}</span>
           {job.enabled && job.nextRun && (
-            <span className="shrink-0 font-mono tabular" title={fullTime(job.nextRun)}>next {relativeUntil(job.nextRun)}</span>
+            <span className="job-next" title={fullTime(job.nextRun)}>Next {relativeUntil(job.nextRun)}</span>
           )}
+          {!job.enabled && <span>Paused</span>}
         </div>
         <div className="flex min-w-0 items-center justify-between gap-3">
           <span className="min-w-0 truncate">{executionLabel}</span>
-          <span className="shrink-0 font-mono tabular" title={fullTime(job.lastRun)}>
-            {job.lastRun ? `last ${relativeTime(job.lastRun)}` : 'no runs yet'}
+          <span className="job-last shrink-0 font-mono tabular" title={fullTime(job.lastRun)}>
+            {job.lastRun ? (
+              <>
+                <span className="job-outcome">{outcome} </span>
+                {relativeTime(job.lastRun)}
+              </>
+            ) : 'no runs yet'}
           </span>
         </div>
 
@@ -365,7 +362,7 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
       </div>
 
       {expanded && (
-        <div className="pb-1 pl-[1.917rem] pr-3 text-[0.8rem]">
+        <div className="job-history pb-1 pl-[1.917rem] pr-3 text-[0.8rem]">
           {!runs.length && (
             <div className="flex min-h-[var(--row-unit)] items-center text-muted-foreground">
               {historyUnavailable ? 'Run history is not available on this gateway.' : 'No run history yet.'}
@@ -374,7 +371,7 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
           {runs.map((r, i) => {
             const runPane: PaneState = isFailedCronStatus(r.status) ? 'error' : 'off';
             return (
-              <div key={i}>
+              <div className="job-run" key={i}>
                 <div className="flex min-h-[var(--row-unit)] min-w-0 items-center gap-2 text-muted-foreground">
                   <Pane state={runPane} size="sm" />
                   <span className="min-w-0 flex-1 truncate font-mono tabular" title={fullTime(r.timestamp)}>
@@ -417,9 +414,26 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMode, setDialogMode] = useState<'create' | 'edit'>('create');
   const [editingJob, setEditingJob] = useState<CronJob | null>(null);
+  // A filtered row may unmount and return. Keep the receipt here so clearing
+  // the filter never reopens an old run or fetches its history a second time.
+  const consumed = useRef<{ id: string; nonce?: number } | null>(null);
+  const consumeFocus = useCallback(() => {
+    if (!focusCronId) return false;
+    if (consumed.current?.id === focusCronId && consumed.current.nonce === focusNonce) return false;
+    consumed.current = { id: focusCronId, nonce: focusNonce };
+    return true;
+  }, [focusCronId, focusNonce]);
+  // A jump from the Desk must always reveal its target, even after a previous search.
+  const [filter, setFilter] = useState({ nonce: focusNonce, text: '' });
+  const search = filter.nonce === focusNonce ? filter.text : '';
+  const query = search.trim().toLowerCase();
+  const visibleJobs = useMemo(() => query
+    ? jobs.filter(job => [job.name || job.label || job.id, humanSchedule(job), job.effectiveAgentId]
+        .some(value => value?.toLowerCase().includes(query)))
+    : jobs, [jobs, query]);
 
   const toolbarSummary = useMemo(() => {
-    const enabledJobs = jobs.filter((job) => job.enabled);
+    const enabledJobs = visibleJobs.filter((job) => job.enabled);
     const failedCount = enabledJobs.filter((job) => isFailedCronStatus(job.lastStatus)).length;
     const nextJob = enabledJobs
       .filter((job) => job.nextRun)
@@ -432,7 +446,7 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
       enabledCount: enabledJobs.length,
       nextRelative,
     };
-  }, [jobs]);
+  }, [visibleJobs]);
 
   const handleAdd = useCallback(() => {
     setDialogMode('create');
@@ -453,13 +467,23 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
     return addJob(jobData);
   }, [dialogMode, editingJob, addJob, updateJob]);
 
+  // Searching can unmount a row while its request is still in flight.
+  const [starting, setStarting] = useState<Set<string>>(() => new Set());
   const handleRun = useCallback(async (id: string) => {
-    const ok = await runJob(id);
-    if (ok) {
-      await Promise.all([refreshSessions(), fetchJobs()]);
+    if (starting.has(id)) return false;
+    setStarting(prev => new Set(prev).add(id));
+    try {
+      const ok = await runJob(id);
+      if (ok) await Promise.all([refreshSessions(), fetchJobs()]);
+      return ok;
+    } finally {
+      setStarting(prev => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
-    return ok;
-  }, [fetchJobs, refreshSessions, runJob]);
+  }, [starting, fetchJobs, refreshSessions, runJob]);
 
   if (unavailable) {
     return (
@@ -471,34 +495,19 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
 
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="flex-1 overflow-y-auto">
-        <div className="flex min-h-[var(--row-unit)] items-center gap-2 border-b border-border pl-3 pr-1">
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-[0.8rem] text-muted-foreground">
-            {toolbarSummary.failedCount > 0 && (
-              <span className="shrink-0 text-destructive">
-                {toolbarSummary.failedCount} failed
-              </span>
-            )}
-            {toolbarSummary.nextRelative ? (
-              <span className="truncate font-mono tabular">next {toolbarSummary.nextRelative}</span>
-            ) : toolbarSummary.enabledCount > 0 ? (
-              <span className="truncate">
-                <span className="font-mono tabular">{toolbarSummary.enabledCount}</span> enabled
-              </span>
-            ) : jobs.length > 0 ? (
-              <span className="truncate">No enabled crons</span>
-            ) : null}
-          </div>
+      <div className="ws-scroll flex-1 overflow-y-auto">
+        <div className="ws-toolbar flex min-h-[var(--row-unit)] items-center gap-2 border-b border-border pl-3 pr-1">
+          <WorkspaceFilter label="Search crons" value={search} onChange={text => setFilter({ nonce: focusNonce, text })} />
           {canAdd && (
             <button
               type="button"
               onClick={handleAdd}
               aria-label="Add cron job"
               title="Add cron job"
-              className="shell-chip shrink-0"
+              className="shell-chip ws-new"
             >
               <Plus size={14} />
-              <span>New cron</span>
+              <span>New</span>
             </button>
           )}
           <button
@@ -515,8 +524,8 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
 
         <div aria-live="polite" aria-atomic="true">
           {error && (
-            <div className="px-3 py-2">
-              <div className="cockpit-note" data-tone="danger">{error}</div>
+            <div className="ws-cron-notice px-3 py-2">
+              <div role="alert" className="cockpit-note" data-tone="danger">{error}</div>
             </div>
           )}
         </div>
@@ -526,7 +535,7 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
         )}
 
         {!isLoading && !jobs.length && !error && (
-          <div className="space-y-1 px-3 py-4 text-center">
+          <div className="ws-empty space-y-1 px-3 py-4 text-center">
             <div className="text-[0.867rem] font-medium text-foreground">No scheduled tasks yet</div>
             <p className="text-[0.8rem] leading-relaxed text-muted-foreground">
               Create one to schedule a private task or a main-thread reminder.
@@ -534,13 +543,21 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
           </div>
         )}
 
-        {jobs.map(job => {
+        {visibleJobs.length > 0 && (
+          <div className="job-summary">
+            <span>{toolbarSummary.enabledCount} enabled</span>
+            {toolbarSummary.failedCount > 0 && <span className="text-destructive">{toolbarSummary.failedCount} failed</span>}
+            {toolbarSummary.nextRelative && <span className="job-next">Next {toolbarSummary.nextRelative}</span>}
+          </div>
+        )}
+        {jobs.length > 0 && !visibleJobs.length && <p role="status" className="ws-empty">No matching crons</p>}
+        {visibleJobs.map(job => {
         return (
           <CronRow
             key={job.id}
             job={job}
-            focused={job.id === focusCronId}
-            focusKey={focusCronId === job.id ? focusNonce : undefined}
+            starting={starting.has(job.id)}
+            consumeFocus={job.id === focusCronId ? consumeFocus : undefined}
             onToggle={toggleJob}
             onRun={handleRun}
             onDelete={deleteJob}

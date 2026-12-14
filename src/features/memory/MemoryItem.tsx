@@ -12,11 +12,12 @@
  */
 
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Trash2, Pencil, Loader2, AlertCircle, ChevronRight, EllipsisVertical } from 'lucide-react';
+import { Trash2, Pencil, Loader2, AlertCircle, ChevronRight, EllipsisVertical, Folder, FolderOpen } from 'lucide-react';
 import type { Memory } from '@/types';
 
 interface MemoryItemProps {
   memory: Memory;
+  query?: string;
   onDelete: (text: string, type: Memory['type'], date?: string) => void;
   onEdit?: (text: string, type: Memory['type'], date?: string) => void;
   /** For sections: whether the section is expanded */
@@ -29,7 +30,61 @@ interface MemoryItemProps {
   compact?: boolean;
 }
 
-function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand, itemCount, compact = false }: MemoryItemProps) {
+const monthDay = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const weekday = new Intl.DateTimeFormat('en', { weekday: 'long', timeZone: 'UTC' });
+
+/** Daily filenames can include an HHMM suffix. Keep the source date for editing and searching. */
+function DailyLabel({ text, date }: Memory) {
+  const parts = date?.match(/^(\d{4}-\d{2}-\d{2})(?:-(\d\d)(\d\d))?$/);
+  const day = parts && new Date(parts[1]);
+  if (!day || !Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== parts[1]) {
+    return <span className="ws-clamp">{date && date !== text && `${date} · `}{text}</span>;
+  }
+  const year = day.getUTCFullYear();
+  const label = !text || text === date || text === parts[1] ? weekday.format(day) : text;
+  return (
+    <>
+      <time className="memory-date" dateTime={parts[1]} title={date}>
+        {monthDay.format(day)}
+        {year !== new Date().getUTCFullYear() && <span>{year}</span>}
+        {parts[2] && <span>{parts[2]}:{parts[3]}</span>}
+      </time>
+      <span className="ws-clamp" title={label}>{label}</span>
+    </>
+  );
+}
+
+function NotePreview({ text, query, expanded }: { text: string; query: string; expanded: boolean }) {
+  if (!query) return text;
+  const lower = text.toLowerCase();
+  const match = lower.indexOf(query);
+  if (match < 0) return text;
+  let at = match;
+  let end = match + query.length;
+  // A character such as İ can expand when lowercased. Map both edges back
+  // to whole characters in the original string before highlighting it.
+  if (lower.length !== text.length) {
+    let original = 0;
+    let folded = 0;
+    for (const char of text) {
+      if (folded <= match) at = original;
+      original += char.length;
+      folded += char.toLowerCase().length;
+      if (folded >= match + query.length) {
+        end = original;
+        break;
+      }
+    }
+  }
+  // The match may be hundreds of words past the visible preview.
+  const boundary = text.lastIndexOf(' ', at - 10) + 1;
+  const start = expanded || at < 24 ? 0 : Math.max(at - 18, boundary);
+  return <>{start > 0 && '…'}{text.slice(start, at)}<mark>{text.slice(at, end)}</mark>{text.slice(end)}</>;
+}
+
+function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand, itemCount, compact = false, query = '' }: MemoryItemProps) {
+  const [reading, setReading] = useState(false);
+  const canRead = memory.type === 'item' && memory.text.length > 52;
   const handleDelete = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     if (memory.pending || memory.deleting) return;
@@ -48,6 +103,10 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
 
   const handleClick = useCallback(() => {
     if (memory.pending || memory.deleting) return;
+    if (canRead) {
+      setReading(open => !open);
+      return;
+    }
     // Sections toggle collapse on click
     if (memory.type === 'section' && onToggleExpand) {
       onToggleExpand();
@@ -57,10 +116,10 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
     if (memory.type === 'daily' && onEdit) {
       onEdit(memory.text, memory.type, memory.date);
     }
-  }, [memory.pending, memory.deleting, memory.type, memory.text, memory.date, onToggleExpand, onEdit]);
+  }, [memory.pending, memory.deleting, memory.type, memory.text, memory.date, onToggleExpand, onEdit, canRead]);
 
   const isClickable =
-    (memory.type === 'section' && onToggleExpand) ||
+    canRead || (memory.type === 'section' && onToggleExpand) ||
     (memory.type === 'daily' && onEdit);
 
   const isEditable = Boolean(onEdit);
@@ -78,8 +137,19 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
       setActionsOpen(false);
     };
 
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || actionsRef.current?.closest('[hidden], [inert]')) return;
+      event.preventDefault();
+      setActionsOpen(false);
+      actionsRef.current?.querySelector('button')?.focus();
+    };
+    actionsRef.current?.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
+    document.addEventListener('keydown', handleEscape, true);
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    return () => {
+      document.removeEventListener('keydown', handleEscape, true);
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
   }, [compact, actionsOpen]);
 
   const handleKebabToggle = useCallback((e: React.MouseEvent) => {
@@ -106,53 +176,44 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
         ? 'opacity-70'
         : '';
 
+  const Trigger = isClickable ? 'button' : 'span';
   const ghostAction = `grid ${compact ? 'size-[44px]' : 'size-6'} shrink-0 place-items-center rounded-[3px] text-muted-foreground transition-colors duration-[120ms] hover:bg-raised`;
 
   return (
     <div
-      className={`group relative flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1.5 text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised ${
+      className={`memory-row group relative flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1.5 text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised ${
         isClickable && !memory.pending && !memory.deleting ? 'cursor-pointer' : ''
       } ${stateClasses}`}
-      onClick={handleClick}
-      role={isClickable ? 'button' : undefined}
-      tabIndex={isClickable ? 0 : undefined}
-      aria-expanded={memory.type === 'section' ? isExpanded : undefined}
-      onKeyDown={isClickable ? (e) => {
-        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
-        e.preventDefault();
-        handleClick();
-      } : undefined}
+      data-memory={memory.type}
     >
-      {memory.type === 'section' ? (
-        <>
-          <ChevronRight
-            size={14}
-            aria-hidden="true"
-            className={`shrink-0 text-muted-foreground ${isExpanded ? 'rotate-90' : ''}`}
-          />
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-            {memory.text}
-          </span>
-          {typeof itemCount === 'number' && itemCount > 0 && (
-            <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground tabular">
-              {itemCount}
+      <Trigger
+        type={isClickable ? 'button' : undefined}
+        onClick={isClickable ? handleClick : undefined}
+        aria-expanded={memory.type === 'section' ? isExpanded : canRead ? reading : undefined}
+        className="memory-main flex min-w-0 flex-1 items-center gap-2 text-left"
+      >
+        {memory.type === 'section' ? (
+          <>
+            {isExpanded ? <FolderOpen size={15} aria-hidden="true" /> : <Folder size={15} aria-hidden="true" />}
+            <span title={memory.text} className="ws-clamp min-w-0 flex-1 truncate font-medium text-foreground">
+              {memory.text}
             </span>
-          )}
-        </>
-      ) : memory.type === 'daily' ? (
-        <>
-          {/* A dated note: the date is a column, the title reads in foreground */}
-          <span className="shrink-0 pl-[22px] font-mono text-[0.8rem] text-muted-foreground tabular">{memory.date}</span>
-          <span className="min-w-0 flex-1 truncate text-foreground">
-            {memory.text}
-          </span>
-        </>
-      ) : (
-        /* The item is the content: it reads in foreground and wraps to two lines before clipping */
-        <span className="line-clamp-2 min-w-0 flex-1 py-1 pl-[22px] leading-5 text-foreground">
-          {memory.text}
-        </span>
-      )}
+            {typeof itemCount === 'number' && itemCount > 0 && (
+              <span className="ws-count">
+                {itemCount}
+              </span>
+            )}
+            <ChevronRight size={14} aria-hidden="true" />
+          </>
+        ) : memory.type === 'daily' ? (
+          <DailyLabel {...memory} />
+        ) : (
+          <>
+            <span className="memory-copy"><NotePreview text={memory.text} query={query} expanded={!canRead || reading} /></span>
+            {canRead && <ChevronRight size={14} aria-hidden="true" />}
+          </>
+        )}
+      </Trigger>
 
       {/* Status indicators for optimistic updates */}
       {memory.pending && (
@@ -180,7 +241,7 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
             </button>
 
             {actionsOpen && (
-              <div className="absolute right-0 top-full z-20 mt-1 flex items-center gap-0.5 rounded-[3px] border border-border bg-popover p-0.5 nerve-menu-shadow">
+              <div className="ws-popover absolute right-0 top-full z-20 mt-1 flex items-center gap-0.5 rounded-[3px] border border-border bg-popover p-0.5 nerve-menu-shadow">
                 {isEditable && (
                   <button
                     onClick={handleEditFromMenu}
@@ -232,7 +293,9 @@ function MemoryItemInner({ memory, onDelete, onEdit, isExpanded, onToggleExpand,
 
 /** Single memory entry row with expand, edit, and delete controls. */
 export const MemoryItem = memo(MemoryItemInner, (prev, next) =>
+  prev.query === next.query &&
   prev.memory.text === next.memory.text &&
+  prev.memory.date === next.memory.date &&
   prev.memory.type === next.memory.type &&
   prev.memory.pending === next.memory.pending &&
   prev.memory.failed === next.memory.failed &&

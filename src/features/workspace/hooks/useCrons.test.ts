@@ -63,9 +63,9 @@ describe('normalizeCronJob', () => {
 describe('useCrons runJob', () => {
   const job = { id: 'cron-1', payload: { kind: 'agentTurn', message: 'go' }, schedule: { kind: 'every', everyMs: 60000 }, enabled: true };
 
-  function mockFetch(runResponse: unknown) {
+  function mockFetch(runResponse: unknown, state = {}) {
     const fetchMock = vi.fn(async (url: string) => {
-      const body = url === '/api/crons' ? { ok: true, result: { jobs: [job] } } : runResponse;
+      const body = url === '/api/crons' ? { ok: true, result: { jobs: [{ ...job, state }] } } : runResponse;
       return { ok: true, status: 200, json: async () => body };
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -76,11 +76,11 @@ describe('useCrons runJob', () => {
     vi.unstubAllGlobals();
   });
 
-  it('marks lastRun when the gateway started the run', async () => {
-    mockFetch({ ok: true, result: { ok: true, enqueued: true, runId: 'run-1' } });
+  it('keeps the last completed timestamp and status together while a rerun is queued', async () => {
+    const lastRunAtMs = Date.now() - 60_000;
+    mockFetch({ ok: true, result: { ok: true, enqueued: true, runId: 'run-1' } }, { lastRunAtMs, lastStatus: 'ok' });
     const { result } = renderHook(() => useCrons());
     await waitFor(() => expect(result.current.jobs).toHaveLength(1));
-    expect(result.current.jobs[0].lastRun).toBeUndefined();
 
     let started: boolean | undefined;
     await act(async () => {
@@ -88,7 +88,7 @@ describe('useCrons runJob', () => {
     });
 
     expect(started).toBe(true);
-    expect(result.current.jobs[0].lastRun).toBeDefined();
+    expect(result.current.jobs[0]).toMatchObject({ lastRun: new Date(lastRunAtMs).toISOString(), lastStatus: 'ok' });
     expect(result.current.error).toBeNull();
   });
 

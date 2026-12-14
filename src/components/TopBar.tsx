@@ -276,7 +276,8 @@ export function TopBar({
             tone only when work runs and nothing waits, quiet when all is idle */}
         {fleet && (fleet.total > 0 || fleet.failed > 0 || fleet.waiting > 0 || fleet.running > 0) && (
           <span
-            className={`nerve-fleet-words mr-3 hidden md:inline-flex ${fleet.failed > 0 ? "text-destructive" : fleet.waiting > 0 ? "text-operator-text" : fleet.running > 0 ? "text-live-text" : ""}`}
+            className={`nerve-fleet-words mr-3 hidden min-w-0 truncate md:inline-block ${fleet.failed > 0 ? "text-destructive" : fleet.waiting > 0 ? "text-operator-text" : fleet.running > 0 ? "text-live-text" : ""}`}
+            title={fleetWords(fleet)}
             data-testid="fleet-words"
           >
             {fleetWords(fleet)}
@@ -322,7 +323,7 @@ export function TopBar({
             )}
           </div>
         )}
-        <div ref={buttonsRef} className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1 overflow-x-auto max-[371px]:gap-0.5 sm:max-w-none sm:overflow-visible">
+        <div ref={buttonsRef} className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1 overflow-x-auto max-[371px]:gap-0.5 sm:max-w-none sm:overflow-visible md:shrink-0">
           {/* Compact layout launchers (chat-first mode) */}
           {mobilePanelButtonsVisible && sessionsPanel && (
             <button

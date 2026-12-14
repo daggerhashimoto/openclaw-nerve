@@ -7,9 +7,8 @@
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Save, X, Loader2, ArrowLeft } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Pane } from '@/components/ui/Pane';
+import { X, ArrowLeft } from 'lucide-react';
+import { WorkspaceEditorBar } from '@/features/workspace/WorkspaceEditorBar';
 import { clearPersistedDraft, encodeDraftPart, readPersistedDraft, writePersistedDraft } from '@/features/workspace/persistedDrafts';
 
 interface MemoryEditorProps {
@@ -267,7 +266,7 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
   return (
     <div className="nerve-window-frame h-full flex flex-col min-h-0">
       {/* Header */}
-      <div className="panel-header">
+      <div className="panel-header ws-toolbar">
         <button
           onClick={handleCancel}
           className="shell-icon-button -ml-2"
@@ -324,39 +323,13 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
       </div>
 
       {/* Footer with actions */}
-      <div className="flex min-h-[var(--row-unit)] items-center justify-between gap-2 border-t border-border py-1 pl-3 pr-1.5">
-        <span className="flex min-w-0 items-center gap-2 text-[0.8rem] text-muted-foreground">
-          <Pane state="off" size="sm" className="nerve-window-pane" />
-          <span className="truncate">{hasChanges ? 'Unsaved changes' : 'Editing'}</span>
-        </span>
-        <div className="flex items-center gap-1.5">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCancel}
-            disabled={isSaving}
-            title="Esc"
-            className="text-[0.8rem] sm:h-6 sm:px-2"
-          >
-            <X size={14} />
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            onClick={handleSave}
-            disabled={!hasChanges || isSaving || isReloading || isLoading}
-            title="Ctrl+S"
-            className="text-[0.8rem] sm:h-6 sm:px-2"
-          >
-            {isSaving ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <Save size={14} />
-            )}
-            Save
-          </Button>
-        </div>
-      </div>
+      <WorkspaceEditorBar
+        dirty={hasChanges}
+        saving={isSaving}
+        saveDisabled={!hasChanges || isSaving || isReloading || isLoading}
+        onCancel={handleCancel}
+        onSave={handleSave}
+      />
     </div>
   );
 }

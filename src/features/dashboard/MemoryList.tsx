@@ -7,7 +7,8 @@
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
-import { Plus, RefreshCw, AlertCircle, CheckCircle, ChevronRight, X } from 'lucide-react';
+import { Plus, RefreshCw, AlertCircle, CheckCircle, ChevronRight, CalendarDays, NotebookText, X } from 'lucide-react';
+import { WorkspaceFilter } from '@/features/workspace/WorkspaceFilter';
 import { MemoryItem, AddMemoryDialog, ConfirmDeleteDialog, MemoryEditor, useMemories } from '@/features/memory';
 import { MemorySkeletonGroup } from '@/components/skeletons';
 import { clearPersistedDraft, readPersistedDraft, writePersistedDraft } from '@/features/workspace/persistedDrafts';
@@ -31,7 +32,7 @@ interface MemoryListProps {
 /**
  * An item has no editor of its own: editing it opens the section that holds it,
  * which is the nearest section above it in the list. Items with no section
- * (none in practice) get no edit action.
+ * get no edit action.
  */
 function editParentSectionOf(
   list: Memory[],
@@ -53,6 +54,29 @@ interface EditingMemoryState {
 }
 
 const MEMORY_EDITOR_STATE_KIND = 'memory-editor:active';
+
+// Keep the parent even if only a child matches. Editing a result must still open its own section.
+function matchingMemories(memories: Memory[], query: string) {
+  if (!query) return memories;
+  const matches: Memory[] = [];
+  let parent: Memory | undefined;
+  let sectionMatches = false;
+  for (const memory of memories) {
+    const match = memory.text.toLowerCase().includes(query);
+    if (memory.type === 'section') {
+      sectionMatches = match;
+      parent = match ? undefined : memory;
+      if (match) matches.push(memory);
+    } else if (memory.type === 'daily') {
+      if (match || memory.date?.includes(query)) matches.push(memory);
+    } else if (match || sectionMatches) {
+      if (parent) matches.push(parent);
+      parent = undefined;
+      matches.push(memory);
+    }
+  }
+  return matches;
+}
 
 /** Searchable, editable list of agent memories with add/delete support. */
 export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLoading: initialLoading, loadFailed, hideHeader, remoteWorkspace = false, compact = false }: MemoryListProps) {
@@ -77,21 +101,32 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
   // Collapse state — sections are collapsed by default; the dated notes group starts open
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
   const [dailyExpanded, setDailyExpanded] = useState(true);
+  const [savedExpanded, setSavedExpanded] = useState(true);
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const matches = useMemo(() => matchingMemories(memories, query), [memories, query]);
+  const [closedResults, setClosedResults] = useState<Set<string>>(new Set());
+  const changeSearch = (value: string) => {
+    setSearch(value);
+    setClosedResults(new Set());
+  };
+  const isOpen = (key: string, normal: boolean) => query ? !closedResults.has(key) : normal;
 
   const toggleSection = useCallback((sectionText: string) => {
-    setExpandedSections(prev => {
+    const update = query ? setClosedResults : setExpandedSections;
+    update(prev => {
       const next = new Set(prev);
       if (next.has(sectionText)) next.delete(sectionText);
       else next.add(sectionText);
       return next;
     });
-  }, []);
+  }, [query]);
 
   // Count items per section for collapsed badge
   const sectionItemCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     let currentSection: string | null = null;
-    for (const m of memories) {
+    for (const m of matches) {
       if (m.type === 'section') {
         currentSection = m.text;
         counts[currentSection] = 0;
@@ -100,15 +135,15 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
       }
     }
     return counts;
-  }, [memories]);
+  }, [matches]);
 
   // Filter out items under collapsed sections
   const visibleMemories = useMemo(() => {
     const result: Memory[] = [];
     let currentSectionExpanded = true;
-    for (const m of memories) {
+    for (const m of matches) {
       if (m.type === 'section') {
-        currentSectionExpanded = expandedSections.has(m.text);
+        currentSectionExpanded = query ? !closedResults.has('section:' + m.text) : expandedSections.has(m.text);
         result.push(m); // Always show section headers
       } else if (m.type === 'daily') {
         result.push(m); // Always show daily entries
@@ -118,11 +153,14 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
       }
     }
     return result;
-  }, [memories, expandedSections]);
+  }, [matches, query, closedResults, expandedSections]);
 
   // MEMORY.md sections and items first, then the dated notes under one collapsible group
   const listMemories = useMemo(() => visibleMemories.filter((m) => m.type !== 'daily'), [visibleMemories]);
   const dailyMemories = useMemo(() => visibleMemories.filter((m) => m.type === 'daily'), [visibleMemories]);
+  const groupSaved = listMemories.length > 0 && !listMemories.some(m => m.type === 'section');
+  const showSaved = !groupSaved || isOpen('saved:', savedExpanded);
+  const showDaily = isOpen('daily:', dailyExpanded);
 
   // Feedback states
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -317,7 +355,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
         </div>
       ) : (
       /* Memory list */
-      <div className="flex-1 overflow-y-auto">
+      <div className="ws-scroll flex-1 overflow-y-auto">
         {loadFailed && memories.length > 0 && !initialLoading && (
           <div className="px-3 py-2 text-[0.8rem] text-destructive" role="alert">
             Could not refresh. Showing saved memories.
@@ -335,7 +373,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
             <button className="ml-2 min-h-[var(--row-unit)] px-2 underline" onClick={() => void onRefresh()}>Retry</button>
           </div>
         ) : !memories.length ? (
-          <div className="text-muted-foreground px-3 py-4 text-[0.8rem] text-center">
+          <div className="ws-empty text-muted-foreground px-3 py-4 text-[0.8rem] text-center">
             <p>No memories yet</p>
             <button
               onClick={() => setAddDialogOpen(true)}
@@ -346,14 +384,17 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
           </div>
         ) : (
           <>
-          <div className="flex items-center border-b border-border">
+          <div className="ws-toolbar ws-memory-tools flex items-center border-b border-border">
+            <WorkspaceFilter label="Search memories" value={search} onChange={changeSearch} />
             <button
+              type="button"
               onClick={openAddDialog}
-              className="group flex items-center gap-2 min-h-[var(--row-unit)] px-3 text-[0.867rem] text-muted-foreground hover:bg-raised hover:text-foreground transition-colors duration-[120ms] cursor-pointer flex-1 bg-transparent border-0 text-left"
+              className="shell-chip ws-new"
               aria-label="Add new memory"
+              title="Add memory"
             >
               <Plus size={14} className="shrink-0" aria-hidden="true" />
-              <span>Add memory</span>
+              <span>New</span>
             </button>
             <button
               onClick={() => { clearError(); onRefresh(); }}
@@ -365,15 +406,26 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
               <RefreshCw size={14} className={isLoading || initialLoading ? 'motion-safe:animate-spin' : ''} aria-hidden="true" />
             </button>
           </div>
-          {listMemories.map((m, i) => (
+          {!matches.length && <p className="ws-empty" role="status">No matching memories</p>}
+          {groupSaved && (
+            <button type="button" className="memory-group" aria-expanded={showSaved}
+              onClick={() => query ? toggleSection('saved:') : setSavedExpanded(open => !open)}>
+              <NotebookText size={15} aria-hidden="true" />
+              <span>Saved notes</span>
+              <span className="ws-count">{listMemories.length}</span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          )}
+          {showSaved && listMemories.map((m, i) => (
             <MemoryItem
-              key={m.tempId || `${m.type}-${m.text.slice(0, 20)}-${i}`}
+              key={m.tempId || `${m.type}-${m.text}-${i}`}
               memory={m}
+              query={query}
               onDelete={handleDeleteClick}
               onEdit={m.type === 'item' ? itemEditHandlers[i] : handleEditClick}
               {...(m.type === 'section' ? {
-                isExpanded: expandedSections.has(m.text),
-                onToggleExpand: () => toggleSection(m.text),
+                isExpanded: isOpen('section:' + m.text, expandedSections.has(m.text)),
+                onToggleExpand: () => toggleSection(query ? 'section:' + m.text : m.text),
                 itemCount: sectionItemCounts[m.text] || 0,
               } : {})}
               compact={compact}
@@ -383,19 +435,16 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
             <>
               <button
                 type="button"
-                onClick={() => setDailyExpanded((open) => !open)}
-                aria-expanded={dailyExpanded}
-                className="flex min-h-[var(--row-unit)] w-full cursor-pointer items-center gap-2 border-0 bg-transparent pl-3 pr-[4.667rem] text-left text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised"
+                onClick={() => query ? toggleSection('daily:') : setDailyExpanded(open => !open)}
+                aria-expanded={showDaily}
+                className="memory-group memory-days"
               >
-                <ChevronRight
-                  size={14}
-                  aria-hidden="true"
-                  className={`shrink-0 text-muted-foreground ${dailyExpanded ? 'rotate-90' : ''}`}
-                />
-                <span className="min-w-0 flex-1 truncate font-medium text-foreground">Daily notes</span>
-                <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground tabular">{dailyMemories.length}</span>
+                <CalendarDays size={15} aria-hidden="true" />
+                <span>Daily notes</span>
+                <span className="ws-count">{dailyMemories.length}</span>
+                <ChevronRight size={14} aria-hidden="true" />
               </button>
-              {dailyExpanded && dailyMemories.map((m, i) => (
+              {showDaily && dailyMemories.map((m, i) => (
                 <MemoryItem
                   key={m.tempId || `daily-${m.date ?? ''}-${m.text.slice(0, 20)}-${i}`}
                   memory={m}

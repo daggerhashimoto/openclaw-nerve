@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import {
@@ -19,6 +19,7 @@ import type { QuestionsApi } from '@/features/questions/useQuestions';
 import type { Session } from '@/types';
 import { OUTLINE_BUTTON, PRIMARY_BUTTON, TEXT_BUTTON, variantClass } from './actionStyles';
 import { ClampedText } from './AttentionCard';
+import { createComposer } from './triage';
 import { ReplyPanel } from './AttentionReply';
 import { AttentionView } from './AttentionView';
 import { PhoneMotion, SlotRack } from './slots/SlotRack';
@@ -318,6 +319,38 @@ describe('Desk DESIGN.md spec polish (PR 7)', () => {
     const secretField = screen.getByPlaceholderText(/Enter secret value/i);
     expect(secretField.className).toMatch(/min-h-\[(44px|2\.933rem)\]/);
     expect(secretField.className).not.toMatch(/\bh-11\b/);
+  });
+
+  it('restores focus to the decision if the Reply button was collapsed', () => {
+    const fallback = vi.fn();
+    const composer = createComposer(fallback);
+    const view = render(<div><button>Reply</button></div>);
+    composer.open('decision', 'reply', screen.getByRole('button', { name: 'Reply' }));
+    view.rerender(<div hidden><button>Reply</button></div>);
+    composer.close('decision', 'reply');
+    expect(fallback).toHaveBeenCalledWith('decision');
+  });
+
+  it('rechecks a clamped excerpt when it becomes narrower', () => {
+    let resize = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    try {
+      const view = render(<ClampedText measure text="Short excerpt" />);
+      const excerpt = screen.getByText('Short excerpt');
+      Object.defineProperties(excerpt, { clientHeight: { value: 80 }, scrollHeight: { value: 140 } });
+      expect(screen.queryByText('Show all')).toBeNull();
+      act(() => resize());
+      expect(screen.getByText('Show all')).toBeVisible();
+      view.unmount();
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('D-12 / UX-11c: ClampedText Show all button meets >= 44px touch target minimum on compact/phone', () => {

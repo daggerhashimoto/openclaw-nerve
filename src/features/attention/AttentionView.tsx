@@ -34,6 +34,8 @@
 
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { NightReplies } from './NightReplies';
+import './night-desk.css';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useSessionContext } from '@/contexts/SessionContext';
@@ -320,6 +322,7 @@ function questionAttentionItem(prompt: QuestionPrompt, agentId: string | undefin
 }
 
 export interface AttentionViewProps {
+  night?: boolean;
   /** The view is on screen; sources poll only while it is. */
   active: boolean;
   /** Phone layout: one column of rows with a segmented view switch. */
@@ -328,9 +331,9 @@ export interface AttentionViewProps {
   onOpen: (target: OpenTarget) => void;
 }
 
-export const AttentionView = memo(function AttentionView({ active, compact, kanbanEnabled, onOpen }: AttentionViewProps) {
+export const AttentionView = memo(function AttentionView({ active, compact, kanbanEnabled, onOpen, night = false }: AttentionViewProps) {
   const { tasks, proposals, crons, sources: polled, refresh } = useAttentionSources({ active, kanbanEnabled });
-  const { sessions, sessionsLoading, sessionsReady, sessionsError, sessionsUpdatedAt, refreshSessions, agentStatus, streamedTokens, busyState } = useSessionContext();
+  const { sessions, sessionsLoading, sessionsReady, sessionsError, sessionsUpdatedAt, refreshSessions, agentStatus, streamedTokens, busyState, replyMarkers } = useSessionContext();
   const questions = useQuestionsContext();
   const gateway = useGateway();
   const { connectionState } = gateway;
@@ -774,9 +777,9 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         const status = questionsRef.current?.state.prompts[item.sourceId]?.status;
         throw new Error(status === 'pending' ? 'the gateway did not take it' : 'the question had already ended');
       }
-      return postAction(item, action, note, rpc, { keepalive });
+      return postAction(item, action, note, rpc, { keepalive, night });
     },
-    [rpc, putLater],
+    [rpc, putLater, night],
   );
   const deferred = useDeferredActions(sendAction);
   useSyncExternalStore(deferred.subscribe, deferred.version);
@@ -1266,13 +1269,14 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const actions = useMemo<AttentionActionsConfig>(
     () => ({
       kanbanEnabled,
+      night,
       rpc: gateway.rpc,
       connected,
       deferred,
       onCommit: commitNow,
       onDone: onActionDone,
     }),
-    [kanbanEnabled, gateway.rpc, connected, deferred, commitNow, onActionDone],
+    [kanbanEnabled, night, gateway.rpc, connected, deferred, commitNow, onActionDone],
   );
 
   const onTodayCommit = useCallback(
@@ -2105,6 +2109,11 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       swipe: true,
     });
 
+  const unreadReplies = night && replyMarkers?.size ? (
+    <NightReplies now={now} onOpen={onOpen} nameOf={nameOfSession} hueFor={hueFor}
+      prompts={promptSessionKeys} decisions={otherDecisions} answered={board.answered} />
+  ) : null;
+
   const needsYouSection = (
     <Section
       id="attention-needs-you"
@@ -2676,6 +2685,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           <div className="attention-grid flex-1 items-start pb-6">
             <div className="flex min-w-0 flex-col gap-7">
               {needsYouSection}
+              {unreadReplies}
               {renderCompletedTrail(today)}
               {handledList}
             </div>
@@ -2895,6 +2905,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
           </Section>
 
+          {unreadReplies}
           {(belowFoldReady || needsYouCount < 10) && (
             <div className={cn('flex flex-col gap-6', needsYouCount >= 4 && '[content-visibility:auto] [contain-intrinsic-size:auto_420px]')}>
               <PhoneMotion
@@ -2926,6 +2937,8 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     <div className="nerve-room-plate isolate flex h-full min-h-0 flex-col">
       <div
         ref={rootRef}
+        data-night-desk={night || undefined}
+        data-stale={night && (!connected || !isOnline) || undefined}
         className="nerve-room attention-board min-h-0 flex-1 overflow-y-auto overscroll-contain"
         data-compact={compact}
         onPointerDown={() => {

@@ -25,6 +25,7 @@ import { useSessionContext, type RemoveAgentOpts, type SpawnSessionOpts } from '
 import { useChatState, useChatStream, type ChatStreamValue } from '@/contexts/ChatContext';
 import { useSettings, type STTInputMode } from '@/contexts/SettingsContext';
 import { getSessionKey } from '@/types';
+import type { KanbanFilters } from '@/features/kanban/hooks/useKanban';
 import { useConnectionManager } from '@/hooks/useConnectionManager';
 import { useDashboardData } from '@/hooks/useDashboardData';
 import { warmSounds } from '@/features/voice/audio-feedback';
@@ -603,7 +604,10 @@ export default function App({ onLogout }: AppProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [spawnDialogOpen, setSpawnDialogOpen] = useState(false);
   // Set when an item opened from the brief; hardware back returns to the Desk while it is set
+  const night = theme === 'workbench-night';
   const [cameFromAttention, setCameFromAttention] = useState(false);
+  const [taskVisit, setTaskVisit] = useState<{ id: string; session: string | null; filters: KanbanFilters } | null>(null);
+  const returningFromRun = night && kanbanVisible && viewMode === 'chat' && taskVisit?.session === currentSession;
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
   const [pendingProposalId, setPendingProposalId] = useState<string | null>(null);
   // A Create task request from the palette, kept until Tasks has mounted and opened its dialog.
@@ -640,13 +644,23 @@ export default function App({ onLogout }: AppProps) {
   }, [isCompactLayout, kanbanVisible, performanceMode, setFileBrowserCollapsed]);
   /** A view the operator chose directly (a view chip or the palette): the trip from the brief is over. */
   const chooseViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
+    setTaskVisit(null);
     setCameFromAttention(false);
     setViewMode(mode, options);
   }, [setViewMode]);
   const backToAttention = useCallback(() => {
+    setTaskVisit(null);
     setCameFromAttention(false);
     setViewMode('attention');
   }, [setViewMode]);
+
+  const backToTask = useCallback(() => {
+    if (!taskVisit || !kanbanVisible) return;
+    setPendingTaskId(taskVisit.id);
+    // Restore the board filters without arming Back for a second round trip.
+    setTaskVisit({ ...taskVisit, session: null });
+    setViewMode('kanban');
+  }, [kanbanVisible, taskVisit, setViewMode]);
 
   // Android hardware back, in closing order. Nested drawers and dialogs register
   // themselves; here the compact file drawer and the search bar yield first, then the
@@ -655,6 +669,7 @@ export default function App({ onLogout }: AppProps) {
   // Search lives in the Chat pane, so it takes back only while Chat shows; left open
   // under Attention or Tasks it is hidden and must not swallow the first back press.
   useBackHandler(searchOpen && viewMode === 'chat', () => setSearchOpen(false));
+  useBackHandler(returningFromRun, backToTask, BACK_PRIORITY_RETURN + 1);
   useBackHandler(cameFromAttention && viewMode !== 'attention', backToAttention, BACK_PRIORITY_RETURN);
   useBackHandler(viewMode !== 'chat', () => setViewMode('chat'), BACK_PRIORITY_VIEW);
 
@@ -677,6 +692,7 @@ export default function App({ onLogout }: AppProps) {
     else setDeepLink(link);
   }, []);
   const openTaskInBoard = useCallback((taskId: string, options: { force?: boolean } = {}) => {
+    setTaskVisit(null);
     setPendingTaskId(taskId);
     setViewMode('kanban', options);
   }, [setViewMode]);
@@ -1119,14 +1135,22 @@ export default function App({ onLogout }: AppProps) {
     })
   ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, workspaceAgentId]);
 
+  const openTaskRun = useCallback(async (id: string, session: string, filters: KanbanFilters) => {
+    if (!await switchSession(session, true)) return;
+    setTaskVisit({ id, session, filters });
+    setIsMobileTopBarHidden(false);
+    setViewMode('chat');
+  }, [switchSession, setViewMode]);
+
   // Picking a session (palette, Sessions list) from the brief or Tasks should show it, so leave the
   // full-area view once switched
   const pickSession = useCallback((key: string) => {
-    void switchSession(key, theme === 'workbench-night' || viewMode !== 'chat').then((switched) => {
+    void switchSession(key, night || viewMode !== 'chat').then((switched) => {
       if (!switched) return;
+      setTaskVisit(null);
       if (viewMode !== 'chat') setViewMode('chat');
     });
-  }, [switchSession, viewMode, theme, setViewMode]);
+  }, [switchSession, night, viewMode, setViewMode]);
 
   // The Sessions list draws an idle row once and keeps it, so it is handed one function for the life
   // of the page. That function calls the latest pickSession, which sees the files open now, the
@@ -1276,7 +1300,6 @@ export default function App({ onLogout }: AppProps) {
   const openPreviousAgent = useCallback(() => openAdjacentAgent(-1), [openAdjacentAgent]);
   const openNextAgent = useCallback(() => openAdjacentAgent(1), [openAdjacentAgent]);
 
-  const night = theme === 'workbench-night';
   const [hiddenRows] = useHiddenRows();
   const nextUnread = useMemo(() => {
     if (!night || !Object.keys(unreadSessions ?? {}).length) return;
@@ -1825,6 +1848,13 @@ export default function App({ onLogout }: AppProps) {
         </PanelErrorBoundary>
       )}
       
+      {night && (returningFromRun || (cameFromAttention && viewMode !== 'attention')) && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 text-[0.867rem]">
+          <button type="button" className="shell-chip max-sm:min-h-11" onClick={returningFromRun ? backToTask : backToAttention}>
+            {returningFromRun ? '← Back to task' : '← Back to Desk'}
+          </button>
+        </div>
+      )}
       <main id="main-content" tabIndex={-1} className="nerve-shell-main flex-1 flex overflow-hidden min-h-0 outline-none">
         {/* File tree: desktop inline, mobile drawer */}
         {workspaceAgentId && !isCompactLayout && chatMounted && (
@@ -1914,6 +1944,7 @@ export default function App({ onLogout }: AppProps) {
               <Suspense fallback={<LoadingStatus label="Loading Desk" fill />}>
                 <AttentionView
                   active={viewMode === 'attention'}
+                  night={night}
                   compact={isCompactLayout}
                   kanbanEnabled={kanbanVisible}
                   onOpen={handleAttentionOpen}
@@ -1928,6 +1959,9 @@ export default function App({ onLogout }: AppProps) {
               <Suspense fallback={<LoadingStatus label="Loading tasks" fill />}>
                 <KanbanPanel
                   initialTaskId={pendingTaskId}
+                  night={night}
+                  initialFilters={night ? taskVisit?.filters : undefined}
+                  onOpenRun={night ? openTaskRun : undefined}
                   onInitialTaskConsumed={() => setPendingTaskId(null)}
                   initialProposalId={pendingProposalId}
                   onInitialProposalConsumed={() => setPendingProposalId(null)}

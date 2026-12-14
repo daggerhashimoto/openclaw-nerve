@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { KanbanTask } from './types';
-import { useKanban } from './hooks/useKanban';
+import { useKanban, type KanbanFilters } from './hooks/useKanban';
+import { NightBoard } from './NightBoard';
+import './night-board.css';
 import { useProposals } from './hooks/useProposals';
 import { BOARD_TIMEOUT_MS } from './lib/boardReads';
 import { KanbanHeader } from './KanbanHeader';
@@ -9,6 +11,9 @@ import { CreateTaskDialog } from './CreateTaskDialog';
 import { TaskDetailDrawer } from './TaskDetailDrawer';
 
 interface KanbanPanelProps {
+  night?: boolean;
+  initialFilters?: KanbanFilters;
+  onOpenRun?: (id: string, session: string, filters: KanbanFilters) => void;
   /** If set, auto-open the drawer for this task ID on mount. */
   initialTaskId?: string | null;
   /** Called after the initial task drawer has been opened (to clear the ID). */
@@ -28,6 +33,7 @@ interface KanbanPanelProps {
  * Full board with header, columns, create dialog, and detail drawer.
  */
 export function KanbanPanel({
+  night = false, initialFilters, onOpenRun,
   initialTaskId,
   onInitialTaskConsumed,
   initialProposalId,
@@ -55,7 +61,7 @@ export function KanbanPanel({
     approveTask,
     rejectTask,
     abortTask,
-  } = useKanban();
+  } = useKanban({ initialFilters });
 
   const {
     proposals,
@@ -237,7 +243,8 @@ export function KanbanPanel({
   }, []);
 
   return (
-    <div className="nerve-room-plate flex-1 flex flex-col min-h-0 overflow-hidden">
+    <NightBoard.Provider value={night}>
+    <div data-night-board={night || undefined} className="nerve-room-plate flex-1 flex flex-col min-h-0 overflow-hidden">
       {/* Header with search, filters, the board in words, and New task */}
       <KanbanHeader
         filters={filters}
@@ -271,6 +278,8 @@ export function KanbanPanel({
       )}
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
         <KanbanBoard
+          night={night}
+          selectedId={selectedId}
           tasksByStatus={tasksByStatus}
           onCardClick={handleCardClick}
           loading={loading}
@@ -297,6 +306,8 @@ export function KanbanPanel({
       {/* Task Detail Drawer */}
       <TaskDetailDrawer
         task={selectedTask}
+        night={night}
+        onOpenRun={onOpenRun && selectedTask ? key => onOpenRun(selectedTask.id, key, filters) : undefined}
         loadingReplacement={replaced}
         refreshError={detailId ? detailError : null}
         onRetryDetails={retryDetails}
@@ -311,5 +322,6 @@ export function KanbanPanel({
         onAbort={handleAbort}
       />
     </div>
+    </NightBoard.Provider>
   );
 }

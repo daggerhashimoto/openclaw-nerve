@@ -372,6 +372,9 @@ export const AttentionRow = memo(function AttentionRow({
           >
             {item.title}
           </span>
+          {actions?.night && failing && <span className="desk-source">
+            {item.source === 'tasks' ? 'Task' : item.source === 'crons' ? 'Cron' : 'Chat'}
+          </span>}
           {view.isNew && <NewTag />}
         </span>
         {line ? (
@@ -467,6 +470,7 @@ export const AttentionRow = memo(function AttentionRow({
   return (
     <div
       data-testid="attention-item"
+      data-kind={actions?.night ? item.kind : undefined}
       data-nav-key={nav ? item.key : undefined}
       data-jump={`${item.source}:${item.sourceId}`}
       data-agent={item.ownerId ?? (item.detail.sessionKey ? getSessionAgentId(item.detail.sessionKey) ?? undefined : undefined)}
@@ -488,6 +492,13 @@ export const AttentionRow = memo(function AttentionRow({
           data-testid="attention-row-detail"
           className={cn('flex min-w-0 flex-col gap-2.5 pb-3 pt-1 [overflow-wrap:anywhere]', asCard ? 'px-3' : compact ? 'px-4' : 'pl-[2.1rem] pr-1')}
         >
+          {actions?.night && failing && (
+            <div className="desk-incident">
+              <strong>{item.source === 'tasks' ? 'Task failed' : item.source === 'crons' ? 'Cron failed' : 'Chat failed'}</strong>
+              {view.ownerName && <span>{view.ownerName}</span>}
+              <time>{new Date(item.updatedAt).toLocaleString()}</time>
+            </div>
+          )}
           {item.kind === 'approval' && <CommandBlock item={item} />}
           <ItemDetail item={item} full />
           <Evidence item={item} compact={compact} onOpen={onOpen} />

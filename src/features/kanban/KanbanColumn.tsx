@@ -10,6 +10,7 @@ const CARDS_PER_PAGE = 50;
 interface KanbanColumnProps {
   status: TaskStatus;
   tasks: KanbanTask[];
+  selectedId?: string;
   onCardClick: (task: KanbanTask) => void;
   /** Display label for the column. Falls back to COLUMN_LABELS or a title-cased version of the key. */
   label?: string;
@@ -21,7 +22,7 @@ interface KanbanColumnProps {
  * A lane on the room plate: a row-unit header (title and count), a hairline on its left
  * edge, and the cards as rows beneath. A lane under a dragged card lifts to Raised.
  */
-export const KanbanColumn = memo(function KanbanColumn({ status, tasks, onCardClick, label, hueFor }: KanbanColumnProps) {
+export const KanbanColumn = memo(function KanbanColumn({ status, tasks, selectedId, onCardClick, label, hueFor }: KanbanColumnProps) {
   const displayLabel = columnTitle(status, label);
   const quiet = status === 'done' || status === 'cancelled';
 
@@ -30,8 +31,20 @@ export const KanbanColumn = memo(function KanbanColumn({ status, tasks, onCardCl
   const { active, over } = useDndContext();
 
   // Stable list of sortable ids for this column
+  const [start, setStart] = useState(0);
   const [limit, setLimit] = useState(CARDS_PER_PAGE);
-  const visible = useMemo(() => tasks.slice(0, limit), [tasks, limit]);
+  // Jump straight to the selected page. Rendering every preceding card
+  // would make opening the last task in a large lane unnecessarily slow.
+  const index = selectedId ? tasks.findIndex(task => task.id === selectedId) : -1;
+  if (index >= 0 && (index < start || index >= limit)) {
+    const page = Math.floor(index / CARDS_PER_PAGE) * CARDS_PER_PAGE;
+    setStart(page);
+    setLimit(page + CARDS_PER_PAGE);
+  } else if (start && start >= tasks.length) {
+    setStart(0);
+    setLimit(CARDS_PER_PAGE);
+  }
+  const visible = useMemo(() => tasks.slice(start, limit), [tasks, start, limit]);
   const taskIds = useMemo(() => visible.map((t) => t.id), [visible]);
 
   // Highlight when dragging over this column OR over any card in this column
@@ -60,6 +73,12 @@ export const KanbanColumn = memo(function KanbanColumn({ status, tasks, onCardCl
       {/* Scrollable card list: droppable and sortable context */}
       <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
         <div className="flex min-h-[120px] flex-1 flex-col gap-1.5 overflow-y-auto p-2">
+          {start > 0 && (
+            <button type="button" className="min-h-[44px] shrink-0 text-[0.867rem] underline"
+              onClick={() => setStart(n => Math.max(0, n - CARDS_PER_PAGE))}>
+              Show {Math.min(CARDS_PER_PAGE, start)} earlier · {start} before
+            </button>
+          )}
           {tasks.length === 0 ? (
             <div className="flex flex-1 select-none items-center justify-center py-8 text-[0.8rem] text-muted-foreground">
               No tasks

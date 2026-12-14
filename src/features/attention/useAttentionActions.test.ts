@@ -48,6 +48,13 @@ function lastCall() {
 }
 
 describe('approval actions', () => {
+  it('rejects a Night approval that expired during Undo before contacting the gateway', async () => {
+    const rpc = vi.fn();
+    const expired = item('approval', { source: 'approvals', deadline: Date.now() - 1 });
+    await expect(postAction(expired, 'allow-once', undefined, rpc, { night: true })).rejects.toThrow('expired');
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it('offers Allow, Deny and, when the gateway allows it, Allow always, with kanban on or off', () => {
     const approval = item('approval', { source: 'approvals', detail: { decisions: ['allow-once', 'allow-always', 'deny'] } });
     expect(actionsFor(approval, false)).toEqual({ primary: 'allow-once', secondary: 'deny', more: ['allow-always'] });

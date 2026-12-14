@@ -1179,7 +1179,7 @@ export default function App({ onLogout }: AppProps) {
   ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, workspaceAgentId]);
 
   const openTaskRun = useCallback(async (id: string, session: string, filters: KanbanFilters) => {
-    if (!await switchSession(session)) return;
+    if (!await switchSession(session, true)) return;
     setTaskVisit({ id, session, filters });
     setIsMobileTopBarHidden(false);
     setViewMode('chat');

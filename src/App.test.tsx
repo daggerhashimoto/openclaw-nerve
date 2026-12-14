@@ -594,11 +594,13 @@ vi.mock('@/features/kanban/KanbanPanel', async () => {
   return {
     KanbanPanel: ({
       initialTaskId,
+      onOpenRun,
       initialProposalId,
       createTaskRequest,
       onCreateTaskRequestConsumed,
     }: {
       initialTaskId?: string | null;
+      onOpenRun?: (id: string, session: string, filters: object) => void;
       initialProposalId?: string | null;
       createTaskRequest?: number | null;
       onCreateTaskRequestConsumed?: () => void;
@@ -609,6 +611,9 @@ vi.mock('@/features/kanban/KanbanPanel', async () => {
         data-initial-proposal-id={initialProposalId ?? ''}
         data-create-task-request={createTaskRequest ?? ''}
       >
+        {initialTaskId && onOpenRun && (
+          <button type="button" onClick={() => onOpenRun(initialTaskId, 'agent:alpha:subagent:run', {})}>Open run chat</button>
+        )}
         {createTaskRequest != null ? (
           <button type="button" onClick={onCreateTaskRequestConsumed}>Consume create request</button>
         ) : null}
@@ -2286,6 +2291,18 @@ describe('App entry links', () => {
     expect(screen.queryByTestId('chat-room-names')).not.toBeInTheDocument();
     expect(localStorage.getItem('nerve:viewMode')).toBe('attention');
     expect(window.location.search).toBe('');
+  });
+
+  it('reveals a linked task run over an editor even with the Tasks chip hidden', async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    window.history.replaceState(null, '', '/task/kb-123');
+    render(<App />);
+    const run = await screen.findByRole('button', { name: 'Open run chat' });
+    setActiveFileTab.mockClear();
+    fireEvent.click(run);
+    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+    expect(setActiveFileTab).toHaveBeenCalledWith('chat');
+    expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:run');
   });
 
   it('cold-starts a task link into the board and selects the task when no view is named', async () => {

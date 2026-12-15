@@ -73,12 +73,18 @@ function SessionRefreshProbe() {
 }
 
 function SessionUnreadProbe() {
-  const { currentSession, unreadSessions, setCurrentSession, resetRunsRef } = useSessionContext();
+  const { currentSession, unreadSessions, setCurrentSession, resetRunsRef, replyMarkers, noteReply, markSessionRead } = useSessionContext();
+  const key = 'agent:reviewer:main';
+  const marker = replyMarkers?.get(key);
 
   return (
     <div>
       <div data-testid="current-session">{currentSession}</div>
       <div data-testid="reviewer-unread">{String(Boolean(unreadSessions['agent:reviewer:main']))}</div>
+      <div data-testid="reviewer-marker" data-run={marker?.runId} data-start={marker?.earliestReplyAt}>{marker?.preview}</div>
+      <button data-testid="reviewer-final" onClick={() => noteReply?.(key, 'chat-id', 'Report ready', 43000)}>Final</button>
+      <button data-testid="reviewer-read" onClick={() => markSessionRead(key, marker)}>Read</button>
+      <button data-testid="select-main" onClick={() => setCurrentSession('agent:main:main')}>Main</button>
       <button data-testid="reset-reviewer" onClick={() => resetRunsRef?.current.set('reset', 'agent:reviewer:main')}>Reset</button>
       <button data-testid="select-reviewer" onClick={() => setCurrentSession('agent:reviewer:main')}>
         Select reviewer
@@ -2921,6 +2927,58 @@ describe('SessionContext', () => {
     frame('final');
     act(() => screen.getByTestId('select-reviewer').click());
     expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
+  });
+
+  it.each(['internal', 'chat-id'])('keeps the actual final and ignores replays after reading (start id %s)', async (startId) => {
+    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    const sessionKey = 'agent:reviewer:main';
+    rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
+      sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey }],
+    } : {});
+    render(<SessionProvider><SessionUnreadProbe /></SessionProvider>);
+    await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
+    const lifecycle = (phase: 'start' | 'end', runId: string) => act(async () => {
+      subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey, runId, stream: 'lifecycle', data: { phase, startedAt: 40000 } } });
+    });
+    await lifecycle('start', startId);
+    await act(async () => {
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey, runId: 'chat-id', state: 'final' } });
+    });
+    act(() => screen.getByTestId('reviewer-final').click());
+    await lifecycle('end', 'internal');
+    expect(screen.getByTestId('reviewer-marker')).toHaveTextContent('Report ready');
+    act(() => screen.getByTestId('select-reviewer').click());
+    act(() => screen.getByTestId('reviewer-read').click());
+    act(() => screen.getByTestId('select-main').click());
+    await lifecycle('end', 'chat-id');
+    await lifecycle('end', 'internal');
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('false');
+    act(() => screen.getByTestId('reviewer-final').click());
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('false');
+    await lifecycle('start', 'next');
+    await lifecycle('end', 'next');
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
+    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-start', '40000');
+    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-run', 'next');
+    await lifecycle('end', 'unseen-start');
+    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-run', 'unseen-start');
+  });
+
+  it('uses the last known session activity when a delayed start has no gateway timestamp', async () => {
+    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    const sessionKey = 'agent:reviewer:main';
+    const updatedAt = Date.now() - 60000;
+    rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
+      sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey, updatedAt }],
+    } : {});
+    render(<SessionProvider><SessionUnreadProbe /></SessionProvider>);
+    await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
+    await act(async () => {
+      for (const phase of ['start', 'end']) {
+        subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey, runId: 'delayed', stream: 'lifecycle', data: { phase } } });
+      }
+    });
+    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-start', String(updatedAt + 1));
   });
 
   it('ignores late reset frames and clears a plain error notice on entry', async () => {

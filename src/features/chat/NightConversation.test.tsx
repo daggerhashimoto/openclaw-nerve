@@ -99,6 +99,26 @@ it('matches a delayed final by its own time and excerpt, including after reconci
   expect(replyIndex([recorded], { ...delayed, runId: 'other' })).toBe(-1);
 });
 
+it('recognizes a delayed final when the history copy lost its run id', () => {
+  const delayed = { ...marker, received: 60000, replyAt: 43000 };
+  const recorded = { ...reply, terminalRunId: undefined };
+  expect(replyIndex([recorded], delayed)).toBe(0);
+  expect(replyIndex([{ ...recorded, timestamp: new Date(42000) }], delayed)).toBe(-1);
+  expect(replyIndex([{ ...recorded, rawText: 'Other answer' }], delayed)).toBe(-1);
+  expect(replyIndex([{ ...reply, terminalRunId: 'other' }], delayed)).toBe(-1);
+});
+
+it('matches an unnumbered reply from the run that ended, never a cached answer before it started', () => {
+  const notice = { runId: 'r1', preview: '', received: 60000, earliestReplyAt: 40000 };
+  const recorded = { ...reply, terminalRunId: undefined };
+  expect(replyIndex([recorded], notice)).toBe(0);
+  expect(replyIndex([recorded, user], notice)).toBe(-1);
+  expect(replyIndex([reply, user], notice)).toBe(0);
+  expect(replyIndex([{ ...recorded, timestamp: new Date(39999) }], notice)).toBe(-1);
+  expect(replyIndex([{ ...reply, terminalRunId: 'older' }], notice)).toBe(-1);
+  expect(replyIndex([{ ...recorded, intermediate: true }], notice)).toBe(-1);
+});
+
 it('ignores older, intermediate and streaming replies while waiting for a background final', () => {
   expect(replyIndex([{ ...reply, terminalRunId: 'different' }, { ...reply, intermediate: true }, { ...reply, streaming: true }], marker)).toBe(-1);
   expect(replyIndex([user, tool, reply], marker)).toBe(2);
@@ -137,6 +157,10 @@ it('only acknowledges the matching reply once its content enters the visible cha
   modal.remove();
   await waitFor(() => expect(onRead).toHaveBeenCalled());
   expect(onRead).toHaveBeenCalledWith('review', marker);
+  view.rerender(<ChatPanel {...panel} night onReadReply={onRead} />);
+  expect(screen.queryByText('New since you left')).toBeNull();
+  expect(view.container.querySelector('[data-new-reply]')).toBeNull();
+  expect(screen.getByText('Ready to test')).toBeVisible();
 });
 
 it('reveals a later search hit in a dismissed timeline and keeps anchors disjoint', () => {

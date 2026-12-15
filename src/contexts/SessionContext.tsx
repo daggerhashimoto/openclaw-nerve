@@ -7,6 +7,7 @@ import { getSessionKey, type Session, type GatewayEvent, type EventPayload, type
 import { playPing } from '@/features/voice/audio-feedback';
 import { describeToolUse, extractText } from '@/utils/helpers';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
+import { extractLifecycleStartedAt } from '@/features/chat/operations/runClock';
 import type { ReplyMarker } from '@/features/sessions/replyMarkers';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
@@ -323,6 +324,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [identityRevision, setIdentityRevision] = useState(0);
   const [unreadSessionKeys, setUnreadSessionKeys] = useState<Map<string, ReplyMarker | undefined>>(new Map());
   const unreadSessionKeysRef = useRef(unreadSessionKeys);
+  // A gateway can name the same turn differently in agent and chat events.
+  // Keep only the latest turn per root, independent of the visible unread badge.
+  const replyTurns = useRef(new Map<string, {
+    runId: string;
+    earliestReplyAt?: number;
+    finished?: { runId: string; at: number };
+    read?: { runId: string; replyAt: number };
+  }>());
   const resetRunsRef = useRef(new Map<string, string>());
   const soundEnabledRef = useRef(soundEnabled);
   const terminalPingSeenRef = useRef<Map<string, number>>(new Map());
@@ -414,6 +423,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Clear cached excerpts at the same gateway boundary as the transcript cache.
   useEffect(() => {
+    if (!night || (connectionState !== 'connected' && connectionState !== 'reconnecting')) replyTurns.current.clear();
     if (connectionState === 'connected' || connectionState === 'reconnecting') return;
     if (![...unreadSessionKeysRef.current.values()].some(Boolean)) return;
     const next = new Map<string, undefined>();
@@ -428,7 +438,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const markSessionRead = useCallback((key: string, expected?: ReplyMarker) => {
     if (!unreadSessionKeysRef.current.has(key)) return;
-    if (expected && unreadSessionKeysRef.current.get(key) !== expected) return;
+    const marker = unreadSessionKeysRef.current.get(key);
+    if (expected && marker !== expected) return;
+    // A replay can carry the full final as well as the completion notice. Retain no chat text.
+    const turn = replyTurns.current.get(key);
+    if (turn && marker?.runId && marker.replyAt !== undefined) {
+      turn.read = { runId: marker.runId, replyAt: marker.replyAt };
+    }
     const next = new Map(unreadSessionKeysRef.current);
     next.delete(key);
     unreadSessionKeysRef.current = next;
@@ -708,21 +724,69 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     currentSessionRef.current = currentSession;
   }, [currentSession]);
 
+  const startReplyTurn = useCallback((key: string, runId: string | undefined, startedAt?: number | null) => {
+    if (!night || !runId || !isTopLevelAgentSessionKey(key)) return;
+    const prior = replyTurns.current.get(key);
+    if (prior?.runId === runId) {
+      if (startedAt && !prior.finished) prior.earliestReplyAt = startedAt;
+      return;
+    }
+    // Start events may themselves be delayed. Without a gateway clock, only
+    // consider answers newer than the last known activity in this session.
+    let earliestReplyAt = startedAt ?? undefined;
+    if (!earliestReplyAt) {
+      const session = sessionsRef.current.find(row => getSessionKey(row) === key);
+      const last = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0,
+        session?.endedAt ?? 0, prior?.finished?.at ?? 0);
+      if (last > 0 && last <= Date.now()) earliestReplyAt = last + 1;
+    }
+    replyTurns.current.set(key, { runId, earliestReplyAt });
+  }, [night]);
+
   const markSessionUnread = useCallback((sessionKey: string, runId?: string, preview?: string, replyAt?: number) => {
     if (!sessionKey || currentSessionRef.current === sessionKey) return;
     const marks = unreadSessionKeysRef.current;
     const existing = marks.get(sessionKey);
     if (marks.has(sessionKey) && !night) return;
+    const turn = replyTurns.current.get(sessionKey);
+    if (turn?.read && runId === turn.read.runId && replyAt === turn.read.replyAt) return;
     // Lifecycle and final arrive in either order. The empty notice must never erase the actual words.
     if (existing && !preview && (!runId || existing.runId === runId)) return;
     const next = new Map(marks);
+    const earliestReplyAt = turn && turn.runId === runId ? turn.earliestReplyAt : undefined;
     // Errors are unread notices too, but have no answer to wait for.
     next.set(sessionKey, night && (runId || preview !== undefined)
-      ? { runId, received: Date.now(), preview: preview ?? '', replyAt }
+      ? { runId, received: Date.now(), preview: preview ?? '', replyAt, earliestReplyAt }
       : undefined);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
   }, [night]);
+
+  const noteCompletion = useCallback((key: string, runId: string | undefined, lifecycle: boolean) => {
+    if (night && runId) {
+      const turn = replyTurns.current.get(key);
+      const now = Date.now();
+      // A second notice must not replace a final's identity or recreate its badge after reading.
+      // A new start resets this pair, even when consecutive runs finish close together.
+      if (turn?.finished) {
+        if (runId === turn.runId || runId === turn.finished.runId) return;
+        // A gateway can omit the start. Only coalesce an unpaired lifecycle end
+        // with a just-delivered answer, never with a different bare notice.
+        if (lifecycle && turn.runId === turn.finished.runId
+          && unreadSessionKeysRef.current.get(key)?.replyAt !== undefined
+          && now - turn.finished.at < TERMINAL_PING_DEDUP_MS) {
+          // Keep both ids so the same lifecycle notice is also ignored after leaving.
+          turn.finished.runId = runId;
+          return;
+        }
+      }
+      replyTurns.current.set(key, {
+        ...(turn && !turn.finished ? turn : { runId }),
+        finished: { runId, at: now },
+      });
+    }
+    markSessionUnread(key, runId);
+  }, [night, markSessionUnread]);
 
   const pingSession = useCallback((sessionKey: string, runId?: string) => {
     if (!sessionKey || currentSessionRef.current === sessionKey || !soundEnabledRef.current) return;
@@ -1211,11 +1275,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (ap.stream === 'lifecycle') {
             const phase = (ap.data as Record<string, unknown> | undefined)?.phase;
             if (phase === 'start') {
+              startReplyTurn(sk, runId, extractLifecycleStartedAt(ap.data));
               setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
             } else if (phase === 'end') {
               setGranularStatus(sk, { status: 'DONE', since: Date.now() });
               if (isTopLevelAgentSessionKey(sk)) {
-                markSessionUnread(sk, eventRunId(ap));
+                noteCompletion(sk, runId, true);
                 pingSession(sk, eventRunId(ap));
               }
               scheduleTurnEndRefresh();
@@ -1250,6 +1315,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const state = cp.state || '';
 
           if (state === 'started') {
+            startReplyTurn(sk, runId);
             setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
             if (!night && isTopLevelAgentSessionKey(sk)) {
               markSessionUnread(sk);
@@ -1260,7 +1326,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           } else if (state === 'final') {
             setGranularStatus(sk, { status: 'DONE', since: Date.now() });
             if (isTopLevelAgentSessionKey(sk)) {
-              markSessionUnread(sk, eventRunId(cp));
+              noteCompletion(sk, runId, false);
               pingSession(sk, eventRunId(cp));
             }
             scheduleTurnEndRefresh();
@@ -1308,7 +1374,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       unsub();
     };
-  }, [night, subscribe, setGranularStatus, countStreamedText, markSessionUnread, pingSession, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
+  }, [night, subscribe, setGranularStatus, countStreamedText, markSessionUnread, startReplyTurn, noteCompletion, pingSession, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1547,6 +1613,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
     // A deleted session's pin goes with it; pins of sessions merely missing from a refresh stay.
     unpinSessions(deletedKeys);
+    for (const key of deletedKeys) replyTurns.current.delete(key);
     if (unreadSessionKeysRef.current.size > 0) {
       const next = new Map(unreadSessionKeysRef.current);
       for (const key of deletedKeys) next.delete(key);
@@ -1620,6 +1687,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     forgetDeletedSessions(sessionsRef.current.map(getSessionKey).filter(isTheAgents));
     // Its pins, unread marks and statuses go too, also those of sessions the list was not showing.
     unpinSessionsMatching(isTheAgents);
+    for (const key of replyTurns.current.keys()) if (isTheAgents(key)) replyTurns.current.delete(key);
     if ([...unreadSessionKeysRef.current.keys()].some(isTheAgents)) {
       const next = new Map([...unreadSessionKeysRef.current].filter(([key]) => !isTheAgents(key)));
       unreadSessionKeysRef.current = next;

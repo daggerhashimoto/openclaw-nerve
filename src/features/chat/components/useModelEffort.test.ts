@@ -298,6 +298,57 @@ describe('useModelEffort', () => {
     });
   });
 
+  it('saves persistent as an explicit override and restores it over a stale default on reload', async () => {
+    const key = 'agent:main:main';
+    const model = 'openai/gpt-6.3-astra';
+    const thinkingOptions = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+    const row = {
+      key, model, thinkingDefault: 'ultra', thinkingOptions,
+      thinkingLevels: thinkingOptions.map((id) => ({ id, label: id })),
+    };
+    const rpc = vi.fn().mockResolvedValue({ ok: true });
+    const updateSession = vi.fn();
+    mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model, thinking: 'ultra' });
+    mockUseSessionContext.mockReturnValue({ currentSession: key, sessions: [row], updateSession });
+
+    const first = renderHook(() => useModelEffort());
+    expect(first.result.current.selectedEffort).toBe('thinkingDefault');
+    expect(first.result.current.selectedEffortLabel).toBe('ultra');
+    expect(first.result.current.effortOptions.map((option) => option.value)).toEqual(['thinkingDefault', ...thinkingOptions]);
+    await act(async () => { await first.result.current.handleEffortChange('persistent'); });
+    expect(rpc).toHaveBeenCalledWith('sessions.patch', { key, thinkingLevel: 'persistent' });
+    expect(updateSession).toHaveBeenCalledWith(key, { thinkingLevel: 'persistent' });
+    expect(first.result.current.selectedEffortLabel).toBe('persistent');
+    expect(localStorage.getItem(`oc-effort-${key}`)).toBe('persistent');
+    first.unmount();
+
+    localStorage.setItem(`oc-effort-${key}`, 'thinkingDefault');
+    mockUseSessionContext.mockReturnValue({
+      currentSession: key, sessions: [{ ...row, thinkingLevel: 'persistent' }], updateSession,
+    });
+    const { result } = renderHook(() => useModelEffort());
+    await waitFor(() => expect(result.current.selectedEffort).toBe('persistent'));
+    expect(result.current.selectedEffortLabel).toBe('persistent');
+    expect(result.current.effortOptions[0]).toEqual({ value: 'thinkingDefault', label: 'ultra (default)' });
+    expect(localStorage.getItem(`oc-effort-${key}`)).toBe('persistent');
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a stale persistent pick and an unknown override on a model without persistent', async () => {
+    const key = 'agent:main:main';
+    localStorage.setItem(`oc-effort-${key}`, 'persistent');
+    mockUseSessionContext.mockReturnValue({
+      currentSession: key,
+      sessions: [{ key, thinkingDefault: 'high', thinkingLevel: 'turbo', thinkingOptions: ['low', 'high'] }],
+      updateSession: vi.fn(),
+    });
+
+    const { result } = renderHook(() => useModelEffort());
+    await waitFor(() => expect(result.current.selectedEffort).toBe('thinkingDefault'));
+    expect(result.current.selectedEffortLabel).toBe('high');
+    expect(result.current.effortOptions.map((option) => option.value)).toEqual(['thinkingDefault', 'low', 'high']);
+  });
+
   it('lists only the thinking levels the gateway reports for the session model', async () => {
     mockUseSessionContext.mockReturnValue({
       currentSession: 'agent:linus:main',

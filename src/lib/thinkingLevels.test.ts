@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { normalizeThinkingLevel, THINKING_LEVELS, thinkingLevelsForSession } from './thinkingLevels';
 
 describe('normalizeThinkingLevel', () => {
-  it('accepts every canonical level, including max and ultra', () => {
+  it('accepts every canonical level', () => {
     for (const level of THINKING_LEVELS) {
       expect(normalizeThinkingLevel(level)).toBe(level);
     }
@@ -10,6 +10,7 @@ describe('normalizeThinkingLevel', () => {
 
   it('normalises case and trims padding', () => {
     expect(normalizeThinkingLevel('  ULTRA ')).toBe('ultra');
+    expect(normalizeThinkingLevel('  Persistent ')).toBe('persistent');
   });
 
   it('rejects placeholders and unknown strings', () => {
@@ -20,6 +21,8 @@ describe('normalizeThinkingLevel', () => {
 });
 
 describe('thinkingLevelsForSession', () => {
+  const legacyLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'adaptive', 'max', 'ultra'];
+
   it('returns the gateway-reported levels in gateway order', () => {
     const levels = thinkingLevelsForSession({
       thinkingLevels: [
@@ -35,17 +38,18 @@ describe('thinkingLevelsForSession', () => {
   });
 
   it('falls back to thinkingOptions for gateways that only send ids', () => {
-    const levels = thinkingLevelsForSession({ thinkingOptions: ['high', 'max', 'ultra'] });
+    const levels = thinkingLevelsForSession({ thinkingOptions: ['high', 'max', 'ultra', 'persistent'] });
 
     expect(levels).toEqual([
       { id: 'high', label: 'high' },
       { id: 'max', label: 'max' },
       { id: 'ultra', label: 'ultra' },
+      { id: 'persistent', label: 'persistent' },
     ]);
   });
 
-  it('falls back to the canonical vocabulary when the row carries no levels', () => {
-    expect(thinkingLevelsForSession(null).map((level) => level.id)).toEqual([...THINKING_LEVELS]);
+  it('falls back to legacy levels without advertising persistent', () => {
+    expect(thinkingLevelsForSession(null).map((level) => level.id)).toEqual(legacyLevels);
   });
 
   it('does not invent levels for a garbled thinkingLevels payload', () => {
@@ -54,6 +58,6 @@ describe('thinkingLevelsForSession', () => {
       thinkingOptions: [],
     });
 
-    expect(levels.map((level) => level.id)).toEqual([...THINKING_LEVELS]);
+    expect(levels.map((level) => level.id)).toEqual(legacyLevels);
   });
 });

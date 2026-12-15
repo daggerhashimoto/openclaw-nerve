@@ -426,7 +426,7 @@ export function useModelEffort(): UseModelEffortReturn {
   }, [sessions, currentSession]);
 
   // The levels this session's model supports, straight from the gateway row. Older gateways
-  // that do not project per-session levels fall back to the canonical vocabulary.
+  // that do not project per-session levels fall back to the legacy choices.
   const sessionThinkingLevels = useMemo(() => {
     const s = sessions.find(sess => getSessionKey(sess) === currentSession);
     return thinkingLevelsForSession(s);

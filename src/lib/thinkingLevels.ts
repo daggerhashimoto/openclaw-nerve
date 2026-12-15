@@ -8,8 +8,8 @@
  * `off | low | high | max | ultra`.
  */
 
-/** Every level OpenClaw accepts in `sessions.patch` / `/think`. */
-export const THINKING_LEVELS = [
+/** Keep older gateways' choices unchanged: only offer persistent when the model reports it. */
+const LEGACY_THINKING_LEVELS = [
   'off',
   'minimal',
   'low',
@@ -20,6 +20,9 @@ export const THINKING_LEVELS = [
   'max',
   'ultra',
 ] as const;
+
+/** Every level OpenClaw accepts in `sessions.patch` / `/think`. */
+export const THINKING_LEVELS = [...LEGACY_THINKING_LEVELS, 'persistent'] as const;
 
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
@@ -48,7 +51,7 @@ function isLevelId(raw: unknown): raw is string {
 /**
  * Levels a session's current model supports, in the gateway's own order.
  *
- * Falls back to `thinkingOptions`, then to the canonical vocabulary when an older gateway does
+ * Falls back to `thinkingOptions`, then to the legacy choices when an older gateway does
  * not project per-session levels.
  */
 export function thinkingLevelsForSession(
@@ -66,5 +69,5 @@ export function thinkingLevelsForSession(
 
   if (options.length > 0) return options.map((id) => ({ id, label: id }));
 
-  return THINKING_LEVELS.map((id) => ({ id, label: id }));
+  return LEGACY_THINKING_LEVELS.map((id) => ({ id, label: id }));
 }

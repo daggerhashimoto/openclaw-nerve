@@ -134,6 +134,8 @@ export interface BoardInput extends Omit<AttentionInput, 'asks'> {
   later?: ReadonlyMap<string, LaterEntry>;
   /** The questions the operator is answering, by session key (see {@link answeringAsks}). */
   answering?: ReadonlyMap<string, AnsweredAsk>;
+  /** Native attention already represents this room; no second summary-inferred ask. */
+  structured?: ReadonlySet<string>;
   /** Sessions blocked on an active ask_user prompt; they wait on the operator rather than working. */
   awaitingSessions?: ReadonlySet<string> | Record<string, boolean>;
 }
@@ -275,6 +277,7 @@ export function buildBoard(input: BoardInput): Board {
   let unreadable = false;
   for (const key of askChatKeys(sessions, now, input.later)) {
     const session = byKey.get(key)!;
+    if (input.structured?.has(key)) continue;
     if (rawLive.has(key) || workingBelow(key)) continue;
     if (agentStatus[key]?.status === 'ERROR') continue;
     // Loading is a chat's first read only; read before, its last answer stands meanwhile.

@@ -176,6 +176,10 @@
    "since": "2026.11",
    "scope": "operator.write"
   },
+  "progressCard.get": {
+   "since": "2026.8",
+   "scope": "operator.read"
+  },
   "sessions.describe": {
    "since": "<=2026.7",
    "scope": "operator.read"

@@ -107,6 +107,7 @@ export const METHODS: readonly MethodEntry[] = [
   m('chat.pendingInputs.dismiss', 'operator.write', 'unsupported', 'v1-out', 'Hermes has no retained cancelled input records'),
   m('chat.pendingInputs.own', 'operator.sessions.read', 'unsupported', 'v1-out', 'Hermes has no viewer-owned pending input recovery'),
   m('chat.steerNow', 'operator.write', 'unsupported', 'v1-out', 'Hermes cannot steer a queued OpenClaw submission by identity'),
+  m('progressCard.get', 'operator.read', 'unsupported', 'v1-out', 'Hermes does not store native progress cards'),
   m('sessions.describe', 'operator.read', 'unsupported', 'v1-out', 'Hermes has no native session description with exact run identities'),
   m('sessions.processes.list', 'operator.read', 'unsupported', 'v1-out', 'Hermes does not expose a background process registry'),
   m('sessions.processes.stop', 'operator.write', 'unsupported', 'v1-out', 'Hermes cannot stop individual background process instances'),
@@ -153,6 +154,7 @@ export const EVENTS: readonly EventEntry[] = [
 
   // Left out of v1
   { kind: 'event', name: 'cron', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },
+  { kind: 'event', name: 'progressCard.changed', status: 'unsupported', owner: 'v1-out', reason: 'Hermes does not publish native progress cards' },
   { kind: 'event', name: 'presence', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },
 ];
 

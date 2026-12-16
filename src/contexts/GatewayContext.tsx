@@ -10,6 +10,7 @@ type EventHandler = (msg: GatewayEvent) => void;
 interface GatewayContextValue {
   connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
   connectionEpoch: number;
+  nativeAttention?: ReturnType<typeof useWebSocket>['nativeAttention'];
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
   /** Reconnect now instead of when the backoff ends. Does nothing unless the socket is reconnecting. */
@@ -59,7 +60,7 @@ function saveConfig(url: string, token: string) {
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connectionEpoch, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null, isPollDeferred = neverDeferred } = useWebSocket();
+  const { connectionState, connectionEpoch, nativeAttention, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null, isPollDeferred = neverDeferred } = useWebSocket();
   const [statusModel, setStatusModel] = useState('--');
   const [statusThinking, setStatusThinking] = useState('');
   const [sessionModel, setSessionModel] = useState('--');
@@ -149,6 +150,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   const value = useMemo<GatewayContextValue>(() => ({
     connectionState,
     connectionEpoch,
+    nativeAttention,
     connect,
     disconnect,
     retryNow,
@@ -164,7 +166,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     isVisibleRef,
     subscribe,
   }), [
-    connectionState, connectionEpoch, connect, disconnect, retryNow, rpc, connectError,
+    connectionState, connectionEpoch, nativeAttention, connect, disconnect, retryNow, rpc, connectError,
     reconnectAttempt, attachmentPolicy, methods, model, thinking, reportSessions, isPollDeferred, subscribe,
     // isVisibleRef is a stable ref — no need to track
   ]);

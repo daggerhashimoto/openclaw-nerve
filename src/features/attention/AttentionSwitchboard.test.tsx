@@ -996,3 +996,15 @@ describe('the quiet desktop', () => {
     await waitFor(() => expect(docked).toHaveValue(''));
   });
 });
+
+it.each([false, true])('does not show an empty state beside native attention (compact=%s)', compact => {
+  sessionMock.mockReturnValue({
+    sessions: [{ ...FLEET[0], agentStatus: { note: 'Choose the rollout', attention: 'hand', expiresAt: NOW + MINUTE } }],
+    sessionsLoading: false, agentStatus: {}, busyState: {},
+  });
+  renderSwitchboard(compact);
+  expect(screen.getByText('Choose the rollout')).toBeInTheDocument();
+  expect(screen.queryByText(/Nothing waits on you|Nothing needs you/)).toBeNull();
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/1 waiting/);
+  expect(summariesMock.mock.calls.at(-1)?.[0].sessionKeys).not.toContain(FLEET[0].key);
+});

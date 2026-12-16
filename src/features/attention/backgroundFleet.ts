@@ -9,6 +9,7 @@
  * ({@link ./carriedAsks}); working is the number of things running. Pure.
  */
 
+import { rosterAttention } from './rosterAttention';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { KanbanTask } from '@/features/kanban/types';
 import { getSessionAgentId, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
@@ -62,6 +63,7 @@ export function backgroundFleet(input: BackgroundFleetInput): FleetCounts {
     (prompt) => prompt.status === 'pending' && (prompt.expiresAtMs === undefined || prompt.expiresAtMs > now),
   );
   const promptSessions = new Set(pending.flatMap((prompt) => (prompt.sessionKey ? [prompt.sessionKey] : [])));
+  const flags = rosterAttention(sessions, now).filter(flag => !promptSessions.has(flag.key));
   const agentNames = agentNamesOf(sessions);
   const board = buildBoard({
     now,
@@ -80,6 +82,7 @@ export function backgroundFleet(input: BackgroundFleetInput): FleetCounts {
     asksRead: new Set(askChatKeys(sessions, now, later)),
     agentNames,
     later,
+    structured: new Set([...promptSessions, ...flags.map(flag => flag.key)]),
     awaitingSessions: promptSessions,
   });
   // A question parked with Later is out until its time comes.
@@ -102,7 +105,7 @@ export function backgroundFleet(input: BackgroundFleetInput): FleetCounts {
   return {
     total: Math.max(board.counts.agents, slots.agentCount + slots.idle.length),
     running: slots.slotCount,
-    waiting: questions.length + decisions.length,
+    waiting: questions.length + decisions.length + flags.length,
     failed: board.lanes.failing.length,
   };
 }

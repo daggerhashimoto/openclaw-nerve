@@ -104,9 +104,13 @@ export const METHODS: readonly MethodEntry[] = [
   m('agents.delete', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are removed with its CLI'),
   m('artifacts.download', 'operator.read', 'unsupported', 'v1-out', 'Hermes inlines media in run output; no artifact store'),
   m('better-prompt.session.v1', 'operator.write', 'unsupported', 'v1-out', 'Better is an OpenClaw plugin; Nerve hides it when unadvertised'),
+  m('approval.get', 'operator.approvals', 'unsupported', 'v1-out', 'Hermes exposes exec approvals, not native approval review evidence'),
   m('chat.pendingInputs.dismiss', 'operator.write', 'unsupported', 'v1-out', 'Hermes has no retained cancelled input records'),
   m('chat.pendingInputs.own', 'operator.sessions.read', 'unsupported', 'v1-out', 'Hermes has no viewer-owned pending input recovery'),
   m('chat.steerNow', 'operator.write', 'unsupported', 'v1-out', 'Hermes cannot steer a queued OpenClaw submission by identity'),
+  m('openclaw.approval.list', 'operator.approvals', 'unsupported', 'v1-out', 'Hermes has no OpenClaw system approval queue'),
+  m('plugin.approval.list', 'operator.approvals', 'unsupported', 'v1-out', 'Hermes has no OpenClaw plugin approval queue'),
+  m('plugin.approval.resolve', 'operator.approvals', 'unsupported', 'v1-out', 'Hermes exec decisions cannot resolve OpenClaw plugin approvals'),
   m('progressCard.get', 'operator.read', 'unsupported', 'v1-out', 'Hermes does not store native progress cards'),
   m('sessions.describe', 'operator.read', 'unsupported', 'v1-out', 'Hermes has no native session description with exact run identities'),
   m('sessions.processes.list', 'operator.read', 'unsupported', 'v1-out', 'Hermes does not expose a background process registry'),
@@ -154,6 +158,10 @@ export const EVENTS: readonly EventEntry[] = [
 
   // Left out of v1
   { kind: 'event', name: 'cron', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },
+  { kind: 'event', name: 'openclaw.approval.requested', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no openclaw approval queue' },
+  { kind: 'event', name: 'openclaw.approval.resolved', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no openclaw approval queue' },
+  { kind: 'event', name: 'plugin.approval.requested', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no plugin approval queue' },
+  { kind: 'event', name: 'plugin.approval.resolved', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no plugin approval queue' },
   { kind: 'event', name: 'progressCard.changed', status: 'unsupported', owner: 'v1-out', reason: 'Hermes does not publish native progress cards' },
   { kind: 'event', name: 'presence', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },
 ];

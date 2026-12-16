@@ -383,7 +383,7 @@ export function useWebSocket(): UseWebSocketReturn {
               auth: { token },
               // Keep bodies for exact chat subscriptions, not roster observers.
               caps: ['tool-events', 'roster-message-bodies-optional', 'question-form-message',
-                ...(token.trim() ? ['question-requester-session'] : [])]
+                ...(token.trim() ? ['question-requester-session', 'plugin-approvals'] : [])]
             }
           });
           try { ws.send(handshake); } catch { stop(); return; }
@@ -410,7 +410,7 @@ export function useWebSocket(): UseWebSocketReturn {
               publishGatewayAnnouncesCapabilities(readGatewayAnnouncesCapabilities(response.payload));
               publishGatewayMethods(methodsRef.current);
               setMethods(methodsRef.current);
-              setNativeAttention(readNativeAttention(response.payload, Boolean(token.trim()), !token && isTrustedRelayTarget(url)));
+              setNativeAttention(readNativeAttention(response.payload, url, Boolean(token.trim()), !token && isTrustedRelayTarget(url)));
               setConnectionEpoch(gen);
               setConnectionState('connected');
               settleConnectSuccess();

@@ -168,6 +168,10 @@
    "since": "<=2026.7",
    "scope": "operator.read"
   },
+  "approval.get": {
+   "since": "2026.7",
+   "scope": "operator.approvals"
+  },
   "chat.pendingInputs.dismiss": {
    "since": "2026.10",
    "scope": "operator.write"
@@ -175,6 +179,18 @@
   "chat.steerNow": {
    "since": "2026.11",
    "scope": "operator.write"
+  },
+  "openclaw.approval.list": {
+   "since": "<=2026.7",
+   "scope": "operator.approvals"
+  },
+  "plugin.approval.list": {
+   "since": "<=2026.7",
+   "scope": "operator.approvals"
+  },
+  "plugin.approval.resolve": {
+   "since": "<=2026.7",
+   "scope": "operator.approvals"
   },
   "progressCard.get": {
    "since": "2026.8",

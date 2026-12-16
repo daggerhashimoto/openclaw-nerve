@@ -1,15 +1,18 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayEvent } from '@/types';
+import { NativeApprovalCard } from './NativeApprovalCard';
+import { parseNativeApproval, pluginReview } from './nativeApproval';
 import { rosterAttention } from './rosterAttention';
 import { SlotProgress } from './slots/SlotProgress';
+import { useNativeApprovals } from './useNativeApprovals';
 
 const listeners = new Set<(event: GatewayEvent) => void>();
 const rpc = vi.fn<(method: string, params?: unknown) => Promise<unknown>>();
 const gateway = {
   connectionEpoch: 1, connectionState: 'connected', rpc,
-  methods: new Set(['progressCard.get']),
-  nativeAttention: { progress: true },
+  methods: new Set(['approval.get', 'plugin.approval.resolve', 'plugin.approval.list', 'openclaw.approval.list', 'progressCard.get']),
+  nativeAttention: { approvals: true, progress: true, controlUi: 'https://gw.test/control' },
   subscribe: (fn: (event: GatewayEvent) => void) => { listeners.add(fn); return () => listeners.delete(fn); },
 };
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => gateway }));
@@ -19,11 +22,111 @@ function emit(event: string, payload: unknown) {
 
 const key = 'agent:main:main';
 const now = Date.now();
+const request = { title: 'Send draft', description: 'Send the reviewed text', detail: 'Full body',
+  pluginId: 'mail', toolName: 'send', severity: 'warning', allowedDecisions: ['allow-once', 'deny'] };
+const plugin = { id: 'plugin:one', approvalKind: 'plugin', createdAtMs: now, expiresAtMs: now + 600_000, request };
+const system = { id: 'system-agent:two', createdAtMs: now, expiresAtMs: now + 600_000,
+  request: { title: 'OpenClaw change', description: 'Change runtime', command: 'not an exec approval' } };
+const review = { approval: { id: plugin.id, status: 'pending', presentation: { kind: 'plugin', ...request },
+  createdAtMs: now, expiresAtMs: plugin.expiresAtMs }, reviewEvidence: 'Reviewed evidence' };
+const row = parseNativeApproval('plugin', plugin, now)!;
 beforeEach(() => {
   rpc.mockReset();
   gateway.connectionEpoch = 1;
+  gateway.nativeAttention.approvals = true;
 });
 afterEach(() => { vi.useRealTimers(); listeners.clear(); });
+
+describe('approval isolation', () => {
+  it('loads bare lists, routes each event and forgets a denied or disconnected queue', async () => {
+    rpc.mockImplementation(async method => method === 'plugin.approval.list' ? [plugin, system] : [system, plugin]);
+    const { result, rerender } = renderHook(() => useNativeApprovals(true));
+    await waitFor(() => expect(result.current.count).toBe(2));
+    expect(result.current.system.rows[0].id).toBe(system.id);
+    expect(result.current.plugins.rows[0].id).toBe(plugin.id);
+    rpc.mockResolvedValue([]);
+    emit('plugin.approval.resolved', { id: plugin.id });
+    await waitFor(() => expect(result.current.count).toBe(1));
+    rpc.mockResolvedValue([plugin]);
+    emit('plugin.approval.requested', plugin);
+    await waitFor(() => expect(result.current.count).toBe(2));
+    rpc.mockRejectedValue(new Error('denied'));
+    emit('openclaw.approval.resolved', { id: system.id });
+    expect(result.current.count).toBe(1);
+    act(() => result.current.system.reload());
+    await waitFor(() => expect(result.current.system.failed).toBe(true));
+    gateway.nativeAttention.approvals = false;
+    rerender();
+    expect(result.current.count).toBe(0);
+  });
+  it('does not resurrect a resolved approval or lose a live arrival to a late snapshot', async () => {
+    let finish!: (value: unknown) => void;
+    rpc.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue([]);
+    const { result } = renderHook(() => useNativeApprovals(true));
+    emit('plugin.approval.resolved', { id: plugin.id });
+    emit('plugin.approval.requested', { ...plugin, id: 'plugin:other' });
+    await act(async () => finish([plugin]));
+    expect(result.current.plugins.rows.map(item => item.id)).toEqual(['plugin:other']);
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+  it('does not call unadvertised APIs or read the shared relay queue', async () => {
+    gateway.nativeAttention.approvals = false;
+    renderHook(() => useNativeApprovals(true));
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it('requires full exact review twice, shows evidence and sends only one decision', async () => {
+    rpc.mockResolvedValueOnce(review).mockResolvedValueOnce(review).mockResolvedValueOnce({ ok: true });
+    render(<NativeApprovalCard row={row} reload={() => {}} />);
+    expect(screen.queryByText('Allow once')).toBeNull();
+    fireEvent.click(screen.getByText('Review plugin request'));
+    expect(await screen.findByText('Reviewed evidence')).toBeInTheDocument();
+    const allow = screen.getByText('Allow once');
+    fireEvent.click(allow);
+    fireEvent.click(allow);
+    await screen.findByText(/Decision sent/);
+    expect(rpc.mock.calls).toEqual([
+      ['approval.get', { id: plugin.id, includeReviewEvidence: true }],
+      ['approval.get', { id: plugin.id, includeReviewEvidence: true }],
+      ['plugin.approval.resolve', { id: plugin.id, decision: 'allow-once' }],
+    ]);
+  });
+  it('does not resolve when review evidence changed or the reviewed row was removed', async () => {
+    rpc.mockResolvedValueOnce(review).mockResolvedValueOnce({ ...review, reviewEvidence: 'different' });
+    render(<NativeApprovalCard row={row} reload={() => {}} />);
+    fireEvent.click(screen.getByText('Review plugin request'));
+    fireEvent.click(await screen.findByText('Allow once'));
+    await screen.findByRole('alert');
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual(['approval.get', 'approval.get']);
+  });
+  it('hands off missing evidence and renders the full scope as words, not JSON', async () => {
+    const scope = { kind: 'message-send', target: 'team', recipientCount: 2, recipients: ['A', 'B'], audience: 'external' };
+    const entry = parseNativeApproval('plugin', { ...plugin, request: { ...request, scope } }, now)!;
+    rpc.mockResolvedValueOnce({ approval: { ...review.approval, presentation: { ...review.approval.presentation, scope } } });
+    render(<NativeApprovalCard row={entry} reload={() => {}} />);
+    expect(screen.getByText(/Send to team/)).toHaveTextContent('Audience: external Recipient: A Recipient: B');
+    fireEvent.click(screen.getByText('Review plugin request'));
+    await screen.findByRole('link');
+    expect(screen.queryByText('Allow once')).toBeNull();
+  });
+  it('hands off system changes without ever treating them as commands', () => {
+    render(<NativeApprovalCard row={parseNativeApproval('openclaw', system, now)!} reload={() => {}} />);
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://gw.test/control/approve/system-agent%3Atwo');
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it('rejects unrecognized, external, hidden, expired, mismatched and malformed reviews', () => {
+    for (const change of [{ detail: 'changed' }, { externalResolution: {} }, { unknown: true }, { kind: 'exec' },
+      { allowedDecisions: ['allow-forever'] }, { title: '' }]) {
+      expect(pluginReview(row, { approval: { ...review.approval,
+        presentation: { ...review.approval.presentation, ...change } } }, now)).toBeNull();
+    }
+    expect(pluginReview(row, review, plugin.expiresAtMs)).toBeNull();
+    for (const change of [{ canDecide: false }, { request: { ...request, scope: { kind: 'future' } } },
+      { request: { ...request, detail: '…[truncated]' } }]) {
+      expect(parseNativeApproval('plugin', { ...plugin, ...change }, now)?.reviewable).toBe(false);
+    }
+  });
+});
 
 describe('slot progress', () => {
   const slot = { key, sessionKey: key, state: 'live', title: 'Task', kind: 'chat', rank: 1, open: null,

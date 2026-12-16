@@ -2,13 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { readNativeAttention } from './nativeAttention';
 
 describe('native attention connection policy', () => {
-  const hello = { auth: { method: 'token', role: 'operator', scopes: ['operator.read'] } };
+  const gateway = 'wss://gateway.test/ws';
+  const hello = { auth: { method: 'token', role: 'operator', scopes: ['operator.read'] },
+    controlUiUrl: 'https://gateway.test/control' };
   it('requires browser credentials and answered grants, not the relay device', () => {
-    expect(readNativeAttention(hello, false)).toBeNull();
-    expect(readNativeAttention({}, true)).toBeNull();
-    expect(readNativeAttention({ auth: { ...hello.auth, method: 'device-token' } }, true)).toBeNull();
-    expect(readNativeAttention(hello, true)).toEqual({
-      progress: true, questions: false, requester: false,
+    expect(readNativeAttention(hello, gateway, false)).toBeNull();
+    expect(readNativeAttention({}, gateway, true)).toBeNull();
+    expect(readNativeAttention({ auth: { ...hello.auth, method: 'device-token' } }, gateway, true)).toBeNull();
+    expect(readNativeAttention(hello, gateway, true)).toEqual({
+      progress: true, questions: false, requester: false, approvals: false, controlUi: hello.controlUiUrl,
     });
+  });
+  it.each(['https://elsewhere.test', 'https://gateway.test/?token=x', 'javascript:alert(1)',
+    'https://token@gateway.test', 'http://gateway.test', 'https://gateway.test/#x'])('rejects %s', controlUiUrl => {
+    expect(readNativeAttention({ ...hello, controlUiUrl }, gateway, true)?.controlUi).toBeUndefined();
   });
 });

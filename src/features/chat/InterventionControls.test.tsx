@@ -1,0 +1,339 @@
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { useGateway } from '@/contexts/GatewayContext';
+import type { GatewayEvent, Session } from '@/types';
+import { readInterventionAccess } from '@/lib/interventionAccess';
+import { actionsFor, reconcileInputs, type InterventionRead } from './intervention';
+import { InputQueue } from './InterventionControls';
+import { useIntervention } from './useIntervention';
+
+const key = 'agent:main:main';
+const sessionId = 'physical-1';
+const session = { key, sessionId, activeRunIds: ['unrelated', 'visible'] };
+const methods = ['chat.history', 'chat.abort', 'chat.steerNow', 'chat.pendingInputs.dismiss', 'chat.pendingInputs.own',
+  'sessions.processes.list', 'sessions.processes.stop'];
+const hello = {
+  auth: { role: 'operator', method: 'token', scopes: ['operator.write'], profileActivityViewerId: 'self' },
+  features: { capabilities: ['chat-input-custody-v1'], methods },
+};
+const owned = {
+  id: 'input', runId: 'submission', state: 'queued', queued: true,
+  message: { role: 'user', content: [{ type: 'text', text: 'Original' }, { type: 'image' }],
+    __openclaw: { senderIdentity: { type: 'profile', id: 'self' } } },
+};
+const history = (items: unknown[] = [owned]) => ({
+  sessionKey: key, sessionId, sessionInfo: { hasActiveRun: true }, inFlightRun: { runId: 'visible' },
+  pendingInputs: { items, total: items.length },
+});
+function setup({ viewer = true, relay = false, listed = methods, modern = true } = {}) {
+  const rpc = vi.fn<(method: string, params?: Record<string, unknown>, options?: unknown) => Promise<unknown>>()
+    .mockResolvedValue(history());
+  let event!: (msg: GatewayEvent) => void;
+  const gateway = {
+    rpc, connectionEpoch: 1, connectionState: 'connected', methods: new Set(listed),
+    interventionAccess: readInterventionAccess(modern ? hello : {}, viewer, relay),
+    subscribe: (fn: typeof event) => { event = fn; return () => {}; },
+  } as unknown as ReturnType<typeof useGateway>;
+  let run: string | null = 'visible';
+  const selected = () => run;
+  const ended = new Set<string>();
+  const hook = renderHook(({ row, epoch }: { row: Session; epoch: number }) =>
+    useIntervention({ ...gateway, connectionEpoch: epoch }, row.key!, row, selected, true, id => ended.has(id)),
+  { initialProps: { row: session as Session, epoch: 1 } });
+  const read = async (result: unknown = history()) => {
+    rpc.mockResolvedValueOnce(result);
+    await act(async () => { await hook.result.current.historyRpc('chat.history', { sessionKey: key }); });
+  };
+  return { ...hook, rpc, read, ended, emit: (msg: GatewayEvent) => event(msg), select: (id: string | null) => { run = id; } };
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe('native intervention', () => {
+  it('restricts the shared relay to its existing stop right, without queue/process access', async () => {
+    const h = setup({ viewer: false, relay: true });
+    await h.read();
+    expect(h.result.current.intervention).toMatchObject({ rows: [], canStop: true });
+    await act(async () => { await h.result.current.stop(); await h.result.current.stop(); });
+    expect(h.rpc.mock.calls.filter(([m]) => m === 'chat.abort')).toEqual([
+      ['chat.abort', { sessionKey: key, sessionId, runId: 'visible' }],
+    ]);
+    expect(readInterventionAccess(hello, false).stop).toBe(false);
+    expect(readInterventionAccess({ ...hello, auth: { ...hello.auth, sessionCap: 'view' } }, true))
+      .toMatchObject({ read: true, write: false, stop: false });
+  });
+
+  it('keeps legacy Stop but never widens exact empty, unrelated or stale modern targets', async () => {
+    const old = setup({ modern: false, listed: ['chat.abort'] });
+    old.rerender({ row: { key }, epoch: 1 });
+    await act(async () => old.result.current.stop());
+    expect(old.rpc).toHaveBeenCalledWith('chat.abort', { sessionKey: key });
+    old.unmount();
+    const h = setup();
+    await h.read();
+    const oldStop = h.result.current.stop;
+    for (const activeRunIds of [[], ['unrelated']]) {
+      h.rerender({ row: { ...session, activeRunIds }, epoch: 1 });
+      expect(h.result.current.intervention?.canStop).toBe(false);
+      await act(async () => { await oldStop(); await h.result.current.stop(); });
+    }
+    h.rerender({ row: session, epoch: 1 });
+    h.select('new-run');
+    await act(async () => oldStop());
+    expect(h.rpc.mock.calls.filter(([m]) => m === 'chat.abort')).toHaveLength(0);
+  });
+
+  const activeRunIds = ['active-123'];
+  const roster = { key, sessionId, hasActiveRun: true, activeRunIds };
+  const exact = { sessionKey: key, sessionId, sessionInfo: { hasActiveRun: true, activeRunIds } };
+
+  it.each(['viewer', 'relay'])('stops the one corroborated Thinking reply before any snapshot or frame (%s)', async mode => {
+    const h = setup({ viewer: mode === 'viewer', relay: mode === 'relay' });
+    h.select(null);
+    h.rerender({ row: roster, epoch: 1 });
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    const disabled = h.result.current.stop;
+    await h.read(exact);
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    await act(async () => disabled());
+    expect(h.rpc).not.toHaveBeenCalledWith('chat.abort', expect.anything());
+    const stop = h.result.current.stop;
+    await act(async () => { await stop(); await stop(); });
+    expect(h.rpc.mock.calls.filter(([m]) => m === 'chat.abort')).toEqual([
+      ['chat.abort', { sessionKey: key, sessionId, runId: 'active-123' }],
+    ]);
+    expect(h.result.current.intervention?.canStop).toBe(false);
+  });
+
+  it('never infers a target from conflicting, partial, malformed, stale or denied evidence', async () => {
+    const h = setup();
+    h.select(null);
+    h.rerender({ row: roster, epoch: 1 });
+    await h.read(exact);
+    const old = h.result.current.stop;
+    const blocked = async () => {
+      expect(h.result.current.intervention?.canStop).toBe(false);
+      await act(async () => { await old(); await h.result.current.stop(); });
+    };
+    for (const ids of [undefined, [], ['other'], ['active-123', 'other'], ['active-123', 'active-123']]) {
+      await h.read({ ...exact, sessionInfo: { activeRunIds: ids } });
+      await blocked();
+      h.rerender({ row: { ...roster, activeRunIds: ids }, epoch: 1 });
+      await h.read(exact);
+      await blocked();
+      h.rerender({ row: roster, epoch: 1 });
+    }
+    for (const id of ['run-local:123', '', ' bad ']) {
+      h.rerender({ row: { ...roster, activeRunIds: [id] }, epoch: 1 });
+      await h.read({ ...exact, sessionInfo: { activeRunIds: [id] } });
+      await blocked();
+    }
+    h.rerender({ row: roster, epoch: 1 });
+    for (const patch of [{ sessionId: 'old' }, { sessionId: undefined }, { sessionKey: 'other' },
+      { inFlightRun: { runId: 'other' } }, { inFlightRun: { runId: 'run-local:1' } },
+      ...[{ sessionId: 'old' }, { hasActiveRun: false }, { invitedAccess: 'read' }, { sendDisabledReason: 'lost' },
+        { sharingRole: 'viewer' }].map(info => ({ sessionInfo: { ...exact.sessionInfo, ...info } }))]) {
+      await h.read({ ...exact, ...patch });
+      await blocked();
+    }
+    for (const patch of [{ hasActiveRun: false }, { invitedAccess: 'read' as const }, { sessionId: 'new' }]) {
+      h.rerender({ row: { ...roster, ...patch }, epoch: 1 });
+      await h.read(exact);
+      await blocked();
+    }
+    expect(h.rpc.mock.calls.every(([m]) => m === 'chat.history')).toBe(true);
+  });
+
+  it('rechecks live selection and terminal refs on click, retiring callbacks after evidence changes', async () => {
+    const h = setup();
+    h.select(null);
+    h.rerender({ row: roster, epoch: 1 });
+    await h.read(exact);
+    const old = h.result.current.stop;
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    for (const selected of ['other', 'run-local:1']) {
+      h.select(selected);
+      await act(async () => old());
+    }
+    h.select(null);
+    h.ended.add('active-123');
+    await act(async () => old());
+    h.rerender({ row: roster, epoch: 1 });
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    h.ended.clear();
+    h.rerender({ row: roster, epoch: 1 });
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    await act(async () => old());
+    const beforeLoss = h.result.current.stop;
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, accessChanged: true } }));
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    await h.read(exact);
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    await act(async () => { await beforeLoss(); await h.result.current.stop(); });
+    h.rerender({ row: roster, epoch: 2 });
+    await h.read(exact);
+    await act(async () => beforeLoss());
+    expect(h.rpc.mock.calls.every(([m]) => m === 'chat.history')).toBe(true);
+  });
+
+  it('rejects previous singleton callbacks after a run switch and stale history after replacement', async () => {
+    const h = setup();
+    h.select(null);
+    h.rerender({ row: roster, epoch: 1 });
+    await h.read(exact);
+    const previous = h.result.current.stop;
+    const next = { ...roster, activeRunIds: ['next'] };
+    const read = { ...exact, sessionInfo: { activeRunIds: ['next'] } };
+    h.rerender({ row: next, epoch: 1 });
+    await h.read(read);
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    await act(async () => previous());
+    const old = h.result.current.stop;
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, sessionId: 'replacement' } }));
+    h.rerender({ row: { ...next }, epoch: 1 });
+    await h.read(read);
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    await act(async () => { await old(); await h.result.current.stop(); });
+    expect(h.rpc.mock.calls.every(([m]) => m === 'chat.history')).toBe(true);
+  });
+
+  it('only acts on owned input, never offers Cancel, and never substitutes the current run or resends attachments', async () => {
+    const h = setup();
+    await h.read(history([owned, { ...owned, id: 'theirs', runId: 'foreign',
+      message: { ...owned.message, __openclaw: { senderIdentity: { type: 'profile', id: 'other' } } } }]));
+    const q = h.result.current.intervention!;
+    expect(q.rows).toHaveLength(1);
+    expect(q.rows[0].attachments).toBe(1);
+    expect(q.actions(q.rows[0])).toEqual(['steer']);
+    const view = render(<InputQueue value={q} />);
+    expect(screen.queryByText('Cancel')).toBeNull();
+    h.rpc.mockResolvedValueOnce({ status: 'accepted' });
+    await act(async () => { fireEvent.click(screen.getByText('Steer')); q.act(q.rows[0], 'steer'); });
+    expect(h.rpc.mock.calls.filter(([m]) => m !== 'chat.history')).toEqual([['chat.steerNow', {
+      sessionKey: key, sessionId, runId: 'submission', retryQueued: true,
+    }]]);
+    view.rerender(<InputQueue value={h.result.current.intervention!} />);
+    expect(screen.getByText(/Steer accepted/)).toBeInTheDocument();
+    await h.read({ ...history([]), inputReceipts: [] });
+    expect(h.result.current.intervention?.rows[0].state).toBe('unknown');
+    expect(h.rpc.mock.calls.at(-1)?.[1]).toMatchObject({ inputRunIds: ['submission'] });
+    await h.read({ ...history([]), inputReceipts: [{ runId: 'other', state: 'consumed', consumedByEventId: 'x' }] });
+    expect(h.result.current.intervention?.rows).toHaveLength(1);
+    await h.read({ ...history([]), inputReceipts: [{ runId: 'submission', state: 'consumed', consumedByEventId: 'event' }] });
+    expect(h.result.current.intervention?.rows).toHaveLength(0);
+    expect(h.result.current.intervention?.notice).toMatch(/consumed/);
+  });
+
+  it('only interrupts a projected available steer; interrupted is not consumption', async () => {
+    const h = setup();
+    for (const status of ['blocked', 'available']) {
+      await h.read(history([{ ...owned, queued: undefined, steerNow: { status, tools: ['exec'] } }]));
+      const q = h.result.current.intervention!;
+      expect(q.actions(q.rows[0])).toEqual(status === 'blocked' ? [] : ['now']);
+      h.rpc.mockResolvedValueOnce({ status: 'interrupted', tools: ['exec'] });
+      await act(async () => q.act(q.rows[0], 'now'));
+      if (status === 'blocked') h.rpc.mockReset().mockResolvedValue(history());
+    }
+    expect(h.rpc).toHaveBeenCalledWith('chat.steerNow', { sessionKey: key, sessionId, runId: 'submission' });
+    expect(h.result.current.intervention?.rows[0].note).toMatch(/Interruption requested/);
+    expect(h.result.current.intervention?.notice).toBeUndefined();
+  });
+
+  it('does not infer ownership from access; retained cancelled rows alone can be dismissed', async () => {
+    const h = setup({ listed: ['chat.history', 'chat.pendingInputs.dismiss'] });
+    await h.read(history([{ ...owned, message: { role: 'user', content: 'unknown' } }]));
+    expect(h.result.current.intervention?.rows).toEqual([]);
+    act(() => h.result.current.track('submission'));
+    await h.read(history([{ ...owned, message: { role: 'user', content: 'mine' } }]));
+    expect(h.result.current.intervention?.rows[0].preview).toBe('mine');
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    expect(h.result.current.intervention?.actions(h.result.current.intervention.rows[0])).toEqual([]);
+    await h.read(history([{ ...owned, state: 'cancelled' }]));
+    const q = h.result.current.intervention!;
+    expect(q.actions(q.rows[0])).toEqual(['dismiss']);
+    h.rpc.mockResolvedValueOnce({ dismissedIds: ['input'] });
+    await act(async () => q.act(q.rows[0], 'dismiss'));
+    expect(h.rpc).toHaveBeenCalledWith('chat.pendingInputs.dismiss', { sessionKey: key, sessionId, inputIds: ['input'] });
+    expect(h.result.current.intervention?.rows).toEqual([]);
+    const hidden = { ...owned, message: { ...owned.message, display: false } };
+    const read = history([hidden, { ...owned, id: 'old', state: 'interrupted' }]) as InterventionRead;
+    expect(reconcileInputs(read, [], new Set(), 'self').rows).toEqual([]);
+    expect(actionsFor({ ...q.rows[0], state: 'revoked' }, new Set(methods), true)).toEqual([]);
+  });
+
+  it('invalidates late answers and old controls across access changes, reconnects and replacements', async () => {
+    const h = setup();
+    await h.read();
+    const stale = h.result.current.intervention!;
+    let resolve!: (result: unknown) => void;
+    h.rpc.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const pending = h.result.current.historyRpc('chat.history', { sessionKey: key });
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, reason: 'members' } }));
+    await act(async () => { resolve(history()); await pending; });
+    expect(h.result.current.intervention?.rows).toEqual([]);
+    h.rerender({ row: { ...session, sessionId: 'new' }, epoch: 2 });
+    await h.read();
+    act(() => stale.act(stale.rows[0], 'steer'));
+    expect(h.result.current.intervention?.rows).toEqual([]);
+    expect(h.rpc.mock.calls.every(([m]) => m === 'chat.history')).toBe(true);
+  });
+
+  it('recovers only revoked cancellations with .own after permission loss, never live work', async () => {
+    const h = setup();
+    h.rpc.mockRejectedValueOnce({ code: 'FORBIDDEN' }).mockResolvedValueOnce(history([
+      owned, { ...owned, id: 'retired', runId: 'old', state: 'cancelled', endCause: 'revoked' },
+    ]));
+    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key }).catch(() => {}); });
+    expect(h.rpc).toHaveBeenCalledWith('chat.pendingInputs.own', { sessionKey: key });
+    const q = h.result.current.intervention!;
+    expect(q.rows.map(r => r.state)).toEqual(['revoked']);
+    expect(q.actions(q.rows[0])).toEqual([]);
+    expect(q.canStop).toBe(false);
+  });
+
+  it('drops stale history, including an exact empty set, without granting write on a shared read-only session', async () => {
+    const h = setup();
+    await h.read({ ...history(), sessionInfo: { activeRunIds: [] } });
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    h.rerender({ row: { ...session, invitedAccess: 'read' }, epoch: 1 });
+    await h.read();
+    const q = h.result.current.intervention!;
+    expect(q.actions(q.rows[0])).toEqual([]);
+    expect(q.canStop).toBe(false);
+  });
+
+  it('refreshes on steering events and rejects a late receipt after switching away and back', async () => {
+    vi.useFakeTimers();
+    const h = setup();
+    await h.read();
+    let release!: (value: unknown) => void;
+    h.rpc.mockReturnValueOnce(new Promise(done => { release = done; }));
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, reason: 'agent.input.steering' } }));
+    await act(async () => vi.advanceTimersByTimeAsync(110));
+    expect(h.rpc.mock.calls.at(-1)?.[1]?.inputRunIds).toEqual(['submission']);
+    h.rerender({ row: { key: 'other', sessionId: 'other-id' }, epoch: 1 });
+    h.rerender({ row: session, epoch: 1 });
+    await h.read();
+    await act(async () => release({ ...history([]), inputReceipts: [
+      { runId: 'submission', state: 'consumed', consumedByEventId: 'old-event' },
+    ] }));
+    expect(h.result.current.intervention?.rows[0].runId).toBe('submission');
+    expect(h.result.current.intervention?.notice).toBeUndefined();
+  });
+
+  it('does not let a late steer acknowledgment resurrect consumed input or trigger a replay', async () => {
+    const h = setup();
+    await h.read();
+    const q = h.result.current.intervention!;
+    let release!: (result: unknown) => void;
+    h.rpc.mockReturnValueOnce(new Promise(done => { release = done; }));
+    act(() => q.act(q.rows[0], 'steer'));
+    await h.read({ ...history([]), inputReceipts: [
+      { runId: 'submission', state: 'consumed', consumedByEventId: 'receipt' },
+    ] });
+    await act(async () => release({ status: 'queued', reason: 'busy' }));
+    expect(h.result.current.intervention?.rows).toEqual([]);
+    expect(h.result.current.intervention?.notice).toMatch(/consumed/);
+    expect(h.rpc.mock.calls.filter(([method]) => method !== 'chat.history')).toHaveLength(1);
+  });
+});

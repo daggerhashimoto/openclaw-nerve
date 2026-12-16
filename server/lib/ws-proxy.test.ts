@@ -571,6 +571,32 @@ describe('ws-proxy', () => {
   describe('challenge-nonce timing', () => {
     const mockedCreateDeviceBlock = createDeviceBlock as ReturnType<typeof vi.fn>;
 
+    it('keeps exact Stop but blocks new intervention authority on injected service auth', async () => {
+      mockedConfig.auth = true;
+      mockedParseSessionCookie.mockReturnValue('good-token');
+      mockedVerifySession.mockReturnValue({ exp: Date.now() + 60000, iat: Date.now() });
+      const ws = new WebSocket(
+        `ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`,
+        { headers: { Cookie: 'nerve_session_3080=good-token' } },
+      );
+      await waitForMessage(ws);
+      ws.send(JSON.stringify({ type: 'req', method: 'connect', id: 'hello', params: {} }));
+      await waitForMessage(ws);
+      mockGw.clearReceived();
+      for (const method of ['chat.steerNow', 'chat.pendingInputs.own', 'chat.pendingInputs.dismiss',
+        'sessions.processes.list', 'sessions.processes.stop', 'chat.abort']) {
+        ws.send(JSON.stringify({ type: 'req', method, id: method, params: { discardPendingInput: true } }),
+          { binary: method === 'sessions.processes.stop' });
+        expect(JSON.parse(await waitForMessage(ws))).toMatchObject({ id: method, ok: false, error: { code: 'FORBIDDEN' } });
+      }
+      expect(mockGw.received).toHaveLength(0);
+      const params = { sessionKey: 'room', sessionId: 'physical', runId: 'exact' };
+      ws.send(JSON.stringify({ type: 'req', method: 'chat.abort', id: 'stop', params }));
+      await mockGw.expectMessages(1);
+      expect(mockGw.received[0].data).toMatchObject({ method: 'chat.abort', params });
+      ws.close();
+    });
+
     it('injects gateway token when connect params omit token for authenticated clients', async () => {
       mockedConfig.auth = true;
       mockedParseSessionCookie.mockReturnValue('good-token');

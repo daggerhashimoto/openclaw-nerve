@@ -379,7 +379,7 @@ export interface ChatHistoryResponse {
    */
   sessionId?: string;
   /** The session as the gateway saw it when it read the transcript (OpenClaw 2026.9+). */
-  sessionInfo?: { hasActiveRun?: boolean };
+  sessionInfo?: { hasActiveRun?: boolean; activeRunIds?: string[] };
   /** A run still in flight at that moment, when there is one. */
   inFlightRun?: unknown;
   /** Whether older messages exist beyond this read (OpenClaw 2026.9+). Cursor pages do not set it. */

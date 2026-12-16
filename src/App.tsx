@@ -211,14 +211,14 @@ export default function App({ onLogout }: AppProps) {
   // Session state
   const {
     sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
-    busyState, agentStatus, streamedTokens, unreadSessions, markSessionRead, replyMarkers, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
+    busyState, agentStatus, streamedTokens, unreadSessions, markSessionRead, replyMarkers, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     agentName, defaultSessionKey,
   } = useSessionContext();
 
   // Chat state
   const {
     messages, isGenerating, runStartedAt, lastHeartbeatAt,
-    handleSend, handleAbort, handleReset,
+    handleSend, handleAbort, handleReset, intervention,
     loadMore, hasMore, olderHistory, retryOlderHistory, rowsAbove, readOlderHistory, showRowsFrom, showFullMessage, dismissReloadedHistory, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChatState();
@@ -1000,7 +1000,7 @@ export default function App({ onLogout }: AppProps) {
     onToggleSound: toggleSound,
     onSettings: openConnectionSettings,
     onSearch: openSearch,
-    onAbort: handleAbort,
+    onAbort: intervention?.canStop ? handleAbort : undefined,
     onSetTheme: setTheme,
     onSetFont: setFont,
     onTtsProviderChange: setTtsProvider,
@@ -1012,7 +1012,7 @@ export default function App({ onLogout }: AppProps) {
     onOpenToday: openToday,
     onCreateTask: openCreateTask,
     canShowKanban: kanbanVisible,
-  }), [openSpawnDialog, handleReset, toggleSound, handleAbort, openConnectionSettings, openSettings, openSearch,
+  }), [openSpawnDialog, handleReset, toggleSound, handleAbort, intervention?.canStop, openConnectionSettings, openSettings, openSearch,
     setTheme, setFont, setTtsProvider, handleToggleWakeWord,
     refreshSessions, refreshMemories, chooseViewMode, openToday, openCreateTask, kanbanVisible]);
 
@@ -1578,6 +1578,7 @@ export default function App({ onLogout }: AppProps) {
             onSend={handleSend}
             question={composerQuestion}
             onAbort={handleAbort}
+            intervention={intervention}
             isGenerating={isGenerating}
             runStartedAt={runStartedAt}
             onWakeWordState={handleWakeWordState}
@@ -1667,7 +1668,7 @@ export default function App({ onLogout }: AppProps) {
               getAgentRemovalInfo={getAgentRemovalInfo}
               onSpawn={handleSpawnSession}
               onRename={renameSession}
-              onAbort={abortSession}
+              onAbort={intervention?.canStop ? handleAbort : undefined}
               isLoading={sessionsLoading}
               agentName={agentName}
             />
@@ -1720,7 +1721,7 @@ export default function App({ onLogout }: AppProps) {
           getAgentRemovalInfo={getAgentRemovalInfo}
           onSpawn={handleSpawnSession}
           onRename={renameSession}
-          onAbort={abortSession}
+          onAbort={intervention?.canStop ? handleAbort : undefined}
           isLoading={sessionsLoading}
           agentName={agentName}
           compact

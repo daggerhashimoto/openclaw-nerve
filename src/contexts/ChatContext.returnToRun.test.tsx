@@ -52,7 +52,7 @@ const IN_FLIGHT = {
 
 interface Room {
   history: unknown[];
-  sessionInfo?: { hasActiveRun: boolean };
+  sessionInfo?: { hasActiveRun: boolean; activeRunIds?: string[] };
   inFlightRun?: Omit<typeof IN_FLIGHT, 'events'> & { events: Array<ReturnType<typeof runEvent>> };
   /** The gateway fits the snapshot into what a long read leaves of its byte budget. */
   trimLongReads?: boolean;
@@ -72,9 +72,13 @@ describe('ChatContext when coming back to a room mid-run', () => {
     vi.useRealTimers();
   });
 
-  async function setup(open: string) {
+  async function setup(open: string, exactStop = false) {
+    const stopAccess = exactStop ? {
+      methods: new Set(['chat.history', 'chat.abort']),
+      interventionAccess: { guarded: true, stop: true, read: false, write: false, custody: true },
+    } : {};
     let handler: ((msg: GatewayEvent) => void) | null = null;
-    const gateway = { connectionState: 'connected' as ConnectionState, currentSession: open };
+    const gateway = { connectionState: 'connected' as ConnectionState, currentSession: open, sessionId: '' };
     const rooms: Record<string, Room> = {
       [MAIN]: { history: [prompt] },
       [LINUS]: { history: [linusRow] },
@@ -135,6 +139,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
 
     vi.doMock('./GatewayContext', () => ({
       useGateway: () => ({
+        ...stopAccess,
         connectionState: gateway.connectionState,
         rpc: rpcMock,
         subscribe: (h: (msg: GatewayEvent) => void) => {
@@ -149,7 +154,9 @@ describe('ChatContext when coming back to a room mid-run', () => {
       if (replyMarkers.get(key) === expected) replyMarkers.delete(key);
     });
     vi.doMock('./SessionContext', () => ({
-      useSessionContext: () => ({ currentSession: gateway.currentSession, sessions: [], replyMarkers, markSessionRead, noteReply }),
+      useSessionContext: () => ({ currentSession: gateway.currentSession,
+        sessions: gateway.sessionId ? [{ key: gateway.currentSession, sessionId: gateway.sessionId,
+          ...(exactStop ? { hasActiveRun: true, activeRunIds: [RUN] } : {}) }] : [], replyMarkers, markSessionRead, noteReply }),
     }));
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
@@ -221,6 +228,30 @@ describe('ChatContext when coming back to a room mid-run', () => {
   }
 
   const activity = (chat: ChatApi) => chat.activityLog.map((e) => [e.id, e.phase, e.startedAt]);
+
+  it('offers exact Stop when returning to a Thinking room with no snapshot or stream', async () => {
+    const t = await setup(LINUS, true);
+    t.rooms[MAIN] = { history: [prompt], sessionId: 'physical', sessionInfo: { hasActiveRun: true, activeRunIds: [RUN] } };
+    t.rerenderWith({ currentSession: MAIN, sessionId: 'physical' });
+    await waitFor(() => expect(t.getChat().intervention?.canStop).toBe(true));
+    expect(t.getChat().isGenerating).toBe(true);
+    const stop = t.getChat().handleAbort;
+    await act(async () => stop());
+    expect(t.calls('chat.abort')).toEqual([['chat.abort', { sessionKey: MAIN, sessionId: 'physical', runId: RUN }]]);
+  });
+
+  it('resets only the confirmed incarnation and never retries a stale refusal', async () => {
+    const t = await setup(MAIN);
+    t.rerenderWith({ sessionId: 'physical' });
+    act(() => t.getChat().handleReset());
+    t.rerenderWith({ sessionId: 'replacement' });
+    await act(async () => t.getChat().confirmReset());
+    expect(t.calls('sessions.reset')).toHaveLength(0);
+    act(() => t.getChat().handleReset());
+    t.failReset();
+    await act(async () => t.getChat().confirmReset());
+    expect(t.calls('sessions.reset')).toEqual([['sessions.reset', { key: MAIN, expectedSessionId: 'replacement' }]]);
+  });
 
   describe('a reply that finishes in another room', () => {
     const text = 'Found it: the disk is full.';

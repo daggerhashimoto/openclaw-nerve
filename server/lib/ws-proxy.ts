@@ -19,6 +19,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { randomUUID } from 'node:crypto';
+import { hasSessionFences } from './gateway-support.js';
 import { config, WS_ALLOWED_HOSTS, SESSION_COOKIE_NAME } from './config.js';
 import { verifySession, parseSessionCookie } from './session.js';
 import { createDeviceBlock, getDeviceIdentity } from './device-identity.js';
@@ -104,7 +105,7 @@ const SESSION_FIELDS = Object.keys({
   parentSessionKey: true, parentId: true, channel: true, kind: true, displayName: true,
   startedAt: true, endedAt: true, hasActiveRun: true, lastRunError: true, lastActivityAt: true,
   spawnedBy: true, createdVia: true, lastChannel: true, participants: true,
-} satisfies Record<Exclude<keyof Session, 'sessionId' | 'activeRunIds' | 'agentStatus'>, true>);
+} satisfies Record<Exclude<keyof Session, 'sessionId' | 'activeRunIds' | 'agentStatus' | 'invitedAccess' | 'sharingRole' | 'sendDisabledReason'>, true>);
 
 const ATTENTION = new Set(['hand', 'key', 'alert', 'flag', 'lock', 'hourglass']);
 
@@ -114,6 +115,9 @@ function projectRosterFacts(row: Session, projected: Record<string, unknown>) {
   if (Array.isArray(row.activeRunIds) && row.activeRunIds.every(id => typeof id === 'string' && id.trim())) {
     projected.activeRunIds = row.activeRunIds;
   }
+  if (typeof row.invitedAccess === 'string') projected.invitedAccess = row.invitedAccess;
+  if (typeof row.sharingRole === 'string') projected.sharingRole = row.sharingRole;
+  if (typeof row.sendDisabledReason === 'string') projected.sendDisabledReason = row.sendDisabledReason;
   const status = row.agentStatus;
   if (typeof status?.note !== 'string' || (status.expiresAt !== undefined && !Number.isFinite(status.expiresAt))) return;
   // Gateway 2026.12.12 limits notes to 120 UTF-16 units. Do not split a surrogate pair.
@@ -335,6 +339,8 @@ function createGatewayRelay(
 
   let challengeNonce: string | null = null;
   let handshakeComplete = false;
+  let serviceAuth = false;
+  let sessionFences: boolean | undefined;
   let useDeviceIdentity = true;
   let hasRetried = false;
   /** Saved connect message — held separately from pending until challenge arrives */
@@ -396,6 +402,7 @@ function createGatewayRelay(
     let modified = savedConnectMsg;
     // Inject gateway token proxy-side for trusted clients if not provided by browser
     if (injectToken && config.gatewayToken && !(modified.params as ConnectParams)?.auth?.token) {
+      serviceAuth = true;
       modified = {
         ...modified,
         params: {
@@ -425,6 +432,29 @@ function createGatewayRelay(
 
   function sendToGateway(data: Buffer | string, isBinary: boolean): boolean {
     if (!gwSender) return false;
+    // Check at dispatch (including buffered requests and the device retry).
+    // Parse the actual frame, not a substring: escaped methods and binary JSON
+    // have the same authority as text.
+    if (serviceAuth && handshakeComplete) {
+      try {
+        const req = JSON.parse(data.toString());
+        const exact = (value: unknown) => typeof value === 'string' && Boolean(value.trim());
+        const broad = sessionFences !== false && (
+          (req?.method === 'chat.abort' && (!exact(req.params?.sessionId) || !exact(req.params?.runId))) ||
+          (['sessions.reset', 'sessions.delete'].includes(req?.method) && !exact(req.params?.expectedSessionId)));
+        if (req?.type === 'req' && (broad || req.method === 'chat.steerNow' || req.method === 'sessions.abort' ||
+          (req.method === 'chat.abort' && req.params?.discardPendingInput !== undefined) ||
+          req.method === 'chat.pendingInputs.own' || req.method === 'chat.pendingInputs.dismiss' ||
+          req.method === 'sessions.processes.list' || req.method === 'sessions.processes.stop')) {
+          sendToClient(JSON.stringify({ type: 'res', id: req.id, ok: false,
+            error: { code: 'FORBIDDEN', message: broad ? 'Refresh and select the exact target.' :
+              'Connect with your own Gateway token to intervene.' } }), false);
+          return true;
+        }
+      } catch {
+        /* The Gateway rejects invalid frames. */
+      }
+    }
     const sent = gwSender.send(data, isBinary);
     if (sent) clientToGatewayCount++;
     return sent;
@@ -453,6 +483,7 @@ function createGatewayRelay(
     gatewayAlive = true;
     challengeNonce = null;
     handshakeComplete = false;
+    sessionFences = undefined;
     connectSent = false;
     clearChallengeTimer();
 
@@ -469,6 +500,16 @@ function createGatewayRelay(
 
     // Gateway → Client
     gwWs.on('message', (data: Buffer | string, isBinary: boolean) => {
+      if (serviceAuth && handshakeComplete && sessionFences === undefined) {
+        try {
+          const answer = JSON.parse(data.toString());
+          if (answer?.type === 'res' && answer.id === savedConnectMsg?.id && answer.ok === true) {
+            sessionFences = hasSessionFences(answer.payload);
+          }
+        } catch {
+          /* No hello evidence: fail closed on broad actions. */
+        }
+      }
       // Capture challenge nonce before handshake completes
       if (!handshakeComplete && !isBinary) {
         try {

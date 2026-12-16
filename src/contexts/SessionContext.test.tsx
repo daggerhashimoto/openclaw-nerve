@@ -998,6 +998,26 @@ describe('SessionContext', () => {
       );
     }
 
+    it('fences the entire selected tree and never retries a refused delete without its physical ID', async () => {
+      const parent = 'agent:ops:subagent:parent';
+      const child = 'agent:ops:subagent:child';
+      const rows = [{ sessionKey: parent, sessionId: 'parent-id' },
+        { sessionKey: child, parentSessionKey: parent, sessionId: 'child-id' }];
+      const fail = vi.fn();
+      installDeleteGateway(rows, () => 'session-changed');
+      render(<SessionProvider><DeleteProbe target={parent} onError={fail} /></SessionProvider>);
+      await waitFor(() => expect(listedKeys()).toContain(parent));
+      await act(async () => screen.getByTestId('delete').click());
+      await waitFor(() => expect(fail).toHaveBeenCalledTimes(1));
+      expect(rpcMock.mock.calls.filter(([method]) => method === 'sessions.delete')).toEqual([
+        ['sessions.delete', { key: child, expectedSessionId: 'child-id', deleteTranscript: true }],
+      ]);
+      installDeleteGateway([{ ...rows[0], sessionId: 'replacement' }, rows[1]], () => null);
+      await act(async () => screen.getByTestId('delete').click());
+      await waitFor(() => expect(fail).toHaveBeenCalledTimes(2));
+      expect(deleteCalls()).toEqual([child]);
+    });
+
     it('refuses an agent main session up front instead of deleting its children first', async () => {
       installDeleteGateway([
         { sessionKey: 'agent:main:main', label: 'Main' },

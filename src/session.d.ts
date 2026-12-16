@@ -11,6 +11,9 @@ export interface Session {
   sessionId?: string;
   /** Complete exact set when supplied. [] means idle; absent means unknown. */
   activeRunIds?: string[];
+  invitedAccess?: 'read' | 'suggest' | 'send';
+  sendDisabledReason?: string | null;
+  sharingRole?: string;
   agentStatus?: {
     note: string;
     expiresAt?: number;

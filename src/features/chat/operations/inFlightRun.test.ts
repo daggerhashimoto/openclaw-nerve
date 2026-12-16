@@ -48,6 +48,13 @@ describe('readRunReport', () => {
     expect(readRunReport(undefined)).toEqual({ active: null, run: null });
   });
 
+  it('does not revive stale or guessed runs when history supplies an exact set', () => {
+    const snapshot = (activeRunIds: string[]) => readRunReport({ ...capture, sessionInfo: { hasActiveRun: true, activeRunIds } });
+    expect(snapshot([])).toEqual({ active: false, run: null });
+    expect(snapshot(['other'])).toEqual({ active: true, run: null });
+    expect(snapshot(['other', 'run-1']).run?.runId).toBe('run-1');
+  });
+
   it('ignores a snapshot without a run id', () => {
     expect(readRunReport({ messages: [], inFlightRun: { text: 'hi' }, sessionInfo: { hasActiveRun: false } })).toEqual({ active: false, run: null });
   });

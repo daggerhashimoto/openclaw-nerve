@@ -154,7 +154,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   const onRemoveAgent = removeAbsent ? undefined : onRemoveAgentProp;
   const onRename = renameAbsent ? undefined : onRenameProp;
   const onSpawn = spawnAbsent ? undefined : onSpawnProp;
-  const [deleteTarget, setDeleteTarget] = useState<{ key: string; label: string; descendantCount: number; isRootAgent: boolean; error?: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ key: string; remove: NonNullable<SessionListProps['onDelete']>; label: string; descendantCount: number; isRootAgent: boolean; error?: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<{ agentId: string; label: string; info?: AgentRemovalInfo; error?: string } | null>(null);
   const [removeMode, setRemoveMode] = useState<RemoveMode>('keep');
@@ -179,7 +179,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     setDeleting(true);
     setDeleteTarget({ ...deleteTarget, error: undefined });
     try {
-      await onDelete(deleteTarget.key);
+      await deleteTarget.remove(deleteTarget.key);
       setDeleteTarget(null);
     } catch (err) {
       console.error('Failed to delete session:', err);
@@ -378,14 +378,16 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   );
 
   const handleSetDeleteTarget = useCallback((key: string, label: string) => {
+    if (!onDelete) return;
     const targetNode = findNodeByKey(tree, key);
     setDeleteTarget({
+      remove: onDelete,
       key,
       label,
       descendantCount: targetNode ? countDescendants(targetNode) : 0,
       isRootAgent: isTopLevelAgentSessionKey(key),
     });
-  }, [tree]);
+  }, [tree, onDelete]);
 
   const handleSetRemoveTarget = useCallback((key: string, label: string) => {
     const agentId = getRootAgentId(key);
@@ -527,7 +529,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               deleteLabel={isRemovableAgent ? 'Remove agent' : undefined}
               onStartRename={onRename ? startRename : undefined}
               onTogglePin={togglePin}
-              onAbort={onAbort}
+              onAbort={isActive ? onAbort : undefined}
               onRenameChange={handleRenameChange}
               onRenameCommit={commitRename}
               onRenameBlur={blurRename}

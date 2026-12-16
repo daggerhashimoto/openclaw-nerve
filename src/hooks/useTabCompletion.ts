@@ -67,7 +67,7 @@ export function useTabCompletion(
 
   /** Reset completion state (called on any non-Tab keypress / input change) */
   const reset = useCallback(() => {
-    if (applyingRef.current) return; // ignore resets caused by our own synthetic input event
+    if (applyingRef.current) return;
     stateRef.current = null;
   }, []);
 
@@ -126,14 +126,14 @@ export function useTabCompletion(
         }
 
         const fragment = text.slice(wordStart, cursor).toLowerCase();
-        if (!fragment) return false; // nothing to complete
+        if (!fragment) return false;
 
         const labels = getLabelsRef.current();
         const matches = labels.filter((l) =>
           l.toLowerCase().startsWith(fragment),
         );
 
-        if (matches.length === 0) return false; // no matches → let browser do default
+        if (matches.length === 0) return false;
 
         e.preventDefault();
 

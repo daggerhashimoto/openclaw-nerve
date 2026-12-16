@@ -344,7 +344,7 @@ export function createLinuxCollector(deps: CollectorDeps = realDeps): Collector 
         try {
           text = deps.readFileSync(`/proc/${name}/stat`);
         } catch {
-          continue; // the process ended since the listing
+          continue;
         }
         const stat = parsePidStat(text);
         // A kernel thread has no resident pages; leave it out of the lists.

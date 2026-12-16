@@ -399,7 +399,9 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
       if (!running) start();
       // The detail view opened on a warm sampler: take the process baseline now, not at the next tick.
       if (detail && detailWasOff && wasRunning && ticks >= 2) {
-        try { await sampleProcesses(Date.now()); } catch { /* the next tick tries again */ }
+        try { await sampleProcesses(Date.now()); } catch {
+          /* the next tick tries again */
+        }
       }
       // A reader that arrives on a cold sampler waits for the first delta, so it never sees a missing CPU figure.
       if (ticks < 2) {

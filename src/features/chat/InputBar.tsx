@@ -803,7 +803,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       if (overflow.length > 0) {
         for (const item of overflow) {
           if (item.previewUrl?.startsWith('blob:')) {
-            try { URL.revokeObjectURL(item.previewUrl); } catch { /* ignore */ }
+            try { URL.revokeObjectURL(item.previewUrl); } catch {
+              /* ignore */
+            }
           }
         }
         if (!overflowReported) {

@@ -22,10 +22,10 @@ export function acquireLock(): void {
   // Attempt atomic exclusive create
   try {
     writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' });
-    return; // Lock acquired
+    return;
   } catch (err: unknown) {
     if (!(err && typeof err === 'object' && 'code' in err && err.code === 'EEXIST')) {
-      throw err; // Unexpected error
+      throw err;
     }
   }
 
@@ -53,7 +53,9 @@ export function acquireLock(): void {
   }
 
   // Stale lock — previous process died. Remove and re-acquire atomically.
-  try { unlinkSync(LOCK_FILE); } catch { /* already gone */ }
+  try { unlinkSync(LOCK_FILE); } catch {
+    /* already gone */
+  }
   try {
     writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' });
   } catch {

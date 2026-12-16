@@ -80,7 +80,7 @@ class CallMessageTest {
     @Test
     fun usesRemainingRingTimeWhenClocksDisagree() {
         val message = CallMessage.parse(call()) as CallMessage.Incoming
-        val phoneNow = now + 10 * 60 * 1000 // phone clock 10 minutes ahead
+        val phoneNow = now + 10 * 60 * 1000
         assertEquals(phoneNow + 45_000, message.localDeadline(phoneNow))
     }
 

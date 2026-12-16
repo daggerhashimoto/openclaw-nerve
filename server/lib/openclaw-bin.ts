@@ -23,18 +23,20 @@ export function resolveOpenclawBin(): string {
   const home = process.env.HOME || homedir();
   const nodeBin = process.execPath.replace(/\/node$/, '');
   const candidates = [
-    `${nodeBin}/openclaw`,                             // same dir as current node (nvm, fnm, volta)
-    '/opt/homebrew/bin/openclaw',                      // macOS Apple Silicon (Homebrew)
-    '/usr/local/bin/openclaw',                         // macOS Intel (Homebrew) / global npm
-    '/usr/bin/openclaw',                               // system package (Linux)
-    `${home}/.npm-global/bin/openclaw`,                // custom npm prefix (npm set prefix)
-    `${home}/.local/bin/openclaw`,                     // pip-style local bin
-    `${home}/.volta/bin/openclaw`,                     // volta
-    `${home}/.fnm/aliases/default/bin/openclaw`,       // fnm
+    `${nodeBin}/openclaw`,
+    '/opt/homebrew/bin/openclaw',
+    '/usr/local/bin/openclaw',
+    '/usr/bin/openclaw',
+    `${home}/.npm-global/bin/openclaw`,
+    `${home}/.local/bin/openclaw`,
+    `${home}/.volta/bin/openclaw`,
+    `${home}/.fnm/aliases/default/bin/openclaw`,
   ];
 
   for (const c of candidates) {
-    try { accessSync(c, constants.X_OK); cached = c; return cached; } catch { /* next */ }
+    try { accessSync(c, constants.X_OK); cached = c; return cached; } catch {
+      /* next */
+    }
   }
 
   console.warn('[openclaw-bin] Could not find openclaw binary. Checked:', candidates.join(', '),

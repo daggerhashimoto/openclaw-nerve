@@ -190,7 +190,9 @@ export default function LightweightChart({ chart }: { chart: ChartData }) {
       chartApi.timeScale().fitContent();
     } catch {
       if (ch) {
-        try { ch.remove(); } catch { /* ignore */ }
+        try { ch.remove(); } catch {
+          /* ignore */
+        }
       }
       chartRef.current = null;
       queueMicrotask(() => {
@@ -205,7 +207,9 @@ export default function LightweightChart({ chart }: { chart: ChartData }) {
 
     return () => {
       cancelled = true;
-      try { ch?.remove(); } catch { /* ignore */ }
+      try { ch?.remove(); } catch {
+        /* ignore */
+      }
       chartRef.current = null;
     };
   }, [data, type, isSingleSeries, themeVersion]);

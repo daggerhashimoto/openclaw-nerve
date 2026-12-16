@@ -15,9 +15,9 @@ import path from 'node:path';
 
 interface DeviceIdentity {
   deviceId: string;
-  publicKeyRaw: Buffer;      // 32-byte raw Ed25519 public key
-  publicKeyB64url: string;    // base64url-encoded raw public key
-  privateKeyPem: string;      // PEM-encoded private key for signing
+  publicKeyRaw: Buffer;
+  publicKeyB64url: string;
+  privateKeyPem: string;
 }
 
 let cached: DeviceIdentity | null = null;
@@ -59,7 +59,7 @@ export function getDeviceIdentity(): DeviceIdentity {
   // Generate new Ed25519 keypair
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const pubDer = publicKey.export({ type: 'spki', format: 'der' });
-  const rawPub = pubDer.slice(-32); // Ed25519 SPKI has 12-byte header
+  const rawPub = pubDer.slice(-32);
   const pubB64url = rawPub.toString('base64url');
   const deviceId = crypto.createHash('sha256').update(rawPub).digest('hex');
   const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;

@@ -468,7 +468,7 @@ describe('applyAccessPlanToConfig', () => {
       '192.168.1.42',
       '10.0.0.5',
     ]));
-    expect(hosts).toHaveLength(4); // no duplicates
+    expect(hosts).toHaveLength(4);
   });
 
   it('dedupes when GATEWAY_URL host already appears in the plan or existing config', () => {

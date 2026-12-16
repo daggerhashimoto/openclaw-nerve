@@ -1863,8 +1863,8 @@ describe('InputBar ArrowUp behavior', () => {
     fireEvent.change(input, { target: { value: 'half-written draft' } });
     input.setSelectionRange(input.value.length, input.value.length);
 
-    fireEvent.keyDown(input, { key: 'ArrowUp' }); // caret to the start
-    fireEvent.keyDown(input, { key: 'ArrowUp' }); // the last sent message
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input.value).toBe('previous command');
 
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });

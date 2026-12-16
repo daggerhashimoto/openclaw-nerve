@@ -207,7 +207,7 @@ const EMPTY_CONFIG: SkillsConfig = { disabled: new Set(), apiDisabled: new Set()
  * (then whether a skill is turned off in the config is unknown).
  */
 export function parseSkillsConfig(text: string): SkillsConfig | null {
-  if (/^(---|\.\.\.)\s*$/m.test(text.replace(/^---\s*\n/, ''))) return null; // several documents
+  if (/^(---|\.\.\.)\s*$/m.test(text.replace(/^---\s*\n/, ''))) return null;
   const lines = meaningfulLines(text);
   if (!lines) return null;
   const top = lines.filter((line) => line.indent === 0);

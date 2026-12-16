@@ -59,7 +59,7 @@ describe('Voice Control Phrases', () => {
       const phrases = buildWakePhrases('');
       expect(phrases).toContain('hey agent');
       expect(phrases).toContain('hey, agent');
-      expect(phrases.every(p => p.length > 5)).toBe(true); // not just "hey "
+      expect(phrases.every(p => p.length > 5)).toBe(true);
     });
 
     it('should handle whitespace-only agent name', () => {
@@ -149,7 +149,7 @@ describe('Voice Control Phrases', () => {
       expect(() => regex.test('test')).not.toThrow();
       // Dot should be literal, not wildcard
       expect(regex.test('hey agent.2')).toBe(true);
-      expect(regex.test('hey agentX2')).toBe(false); // dot shouldn't match X
+      expect(regex.test('hey agentX2')).toBe(false);
     });
 
     it('should strip non-Latin stop phrases at the end of text', () => {

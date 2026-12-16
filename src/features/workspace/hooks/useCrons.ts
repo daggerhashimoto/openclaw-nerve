@@ -28,13 +28,13 @@ export interface CronJob {
   enabled: boolean;
   // Schedule (normalized)
   scheduleKind: 'every' | 'cron' | 'at';
-  schedule?: string;      // cron expr
-  scheduleTz?: string;    // cron tz
+  schedule?: string;
+  scheduleTz?: string;
   everyMs?: number;
-  at?: string;            // ISO string
+  at?: string;
   // Payload
   payloadKind: 'agentTurn' | 'systemEvent';
-  message?: string;       // agentTurn message or systemEvent text
+  message?: string;
   model?: string;
   sessionTarget?: 'main' | 'isolated';
   sessionKey?: string;

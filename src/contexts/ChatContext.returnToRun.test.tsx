@@ -19,7 +19,7 @@ type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecti
 const MAIN = 'agent:main:main';
 const LINUS = 'agent:linus:main';
 const RUN = 'run-1';
-const NOW = 1_700_000_015_000; // middle of a 30s bucket, keeps message signatures stable
+const NOW = 1_700_000_015_000;
 const STARTED = NOW - 90_000;
 
 const prompt = { role: 'user', content: 'Check the logs', timestamp: STARTED - 500, __openclaw: { id: 'm1', seq: 1 } };

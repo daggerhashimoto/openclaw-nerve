@@ -102,20 +102,20 @@ export const config = {
   bunPath: path.join(HOME, '.bun', 'bin', 'bunx'),
   // Limits
   limits: {
-    transcribe: 12 * 1024 * 1024,    // 12 MB
+    transcribe: 12 * 1024 * 1024,
     /** Global max request body size (transcribe + 1 MB overhead) */
-    maxBodyBytes: 12 * 1024 * 1024 + 1024 * 1024,  // ~13 MB
+    maxBodyBytes: 12 * 1024 * 1024 + 1024 * 1024,
   },
 
   // TTS cache
-  ttsCacheTtlMs: Number(process.env.TTS_CACHE_TTL_MS || 3_600_000), // 1 hour
+  ttsCacheTtlMs: Number(process.env.TTS_CACHE_TTL_MS || 3_600_000),
   ttsCacheMax: Number(process.env.TTS_CACHE_MAX || 200),
 
   // Authentication
   auth: (process.env.NERVE_AUTH || 'false').toLowerCase() === 'true',
   passwordHash: process.env.NERVE_PASSWORD_HASH || '',
   sessionSecret: process.env.NERVE_SESSION_SECRET || '',
-  sessionTtlMs: Number(process.env.NERVE_SESSION_TTL || 30 * 24 * 60 * 60 * 1000), // 30 days
+  sessionTtlMs: Number(process.env.NERVE_SESSION_TTL || 30 * 24 * 60 * 60 * 1000),
 
   // Agent → operator call requests (see server/lib/call-requests.ts)
   calls: {

@@ -79,7 +79,7 @@ async function getGatewayStartedAtLinux(pidStr: string): Promise<number | null> 
   // Parse starttime (field 22, 0-indexed 21) after the comm field.
   // comm can contain spaces/parens, so find the last ')' first.
   const afterComm = stat.slice(stat.lastIndexOf(')') + 2);
-  const startTimeTicks = parseInt(afterComm.split(' ')[19], 10); // field 22 = index 19 after pid+comm
+  const startTimeTicks = parseInt(afterComm.split(' ')[19], 10);
 
   const procStat = await fs.promises.readFile('/proc/stat', 'utf8');
   const btimeLine = procStat.split('\n').find((l) => l.startsWith('btime'));
@@ -123,7 +123,7 @@ async function getGatewayStartedAt(): Promise<number | null> {
     }
     return startedAt;
   } catch {
-    return gatewayStartedAtCache; // return stale if available
+    return gatewayStartedAtCache;
   }
 }
 

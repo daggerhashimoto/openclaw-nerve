@@ -151,7 +151,9 @@ function directView(link: AppDeepLink | null): ViewMode | null {
 }
 
 function saveViewMode(mode: ViewMode): void {
-  try { localStorage.setItem('nerve:viewMode', mode); } catch { /* ignore */ }
+  try { localStorage.setItem('nerve:viewMode', mode); } catch {
+    /* ignore */
+  }
 }
 
 /** Read the entry view without removing the link until the layout effect runs. */
@@ -726,7 +728,7 @@ export default function App({ onLogout }: AppProps) {
     const link = takeAppDeepLink();
     if (!link) return;
     const view = directView(link);
-    if (view) saveViewMode(view); // Already open. Avoid a transition to the same view.
+    if (view) saveViewMode(view);
     else setDeepLink(link);
   }, []);
   const openTaskInBoard = useCallback((taskId: string, options: { force?: boolean } = {}) => {
@@ -1376,7 +1378,7 @@ export default function App({ onLogout }: AppProps) {
     { key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: handleToggleFileBrowser },
     // Cmd+F opens chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
     ...(viewMode === 'chat' ? [{ key: 'f', meta: true, when: () => !isModalDialogOpen(), handler: toggleSearch, skipInEditor: true }] : []),
-    { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
+    { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },
     // While a voice call is open, a call is ringing or the missed-calls panel
     // is open, Escape belongs to that surface. Escape otherwise waits for the
     // page: a dialog, drawer, menu or field that closes on it marks the key

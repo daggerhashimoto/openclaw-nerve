@@ -100,7 +100,7 @@ export function extractChartMarkers(text: string): { cleaned: string; charts: Ch
       if (depth === 0 && ch === '}') {
         // Check if followed by `]`
         if (i + 1 < text.length && text[i + 1] === ']') {
-          jsonEnd = i + 1; // points to the `]`
+          jsonEnd = i + 1;
           break;
         }
       }
@@ -114,14 +114,16 @@ export function extractChartMarkers(text: string): { cleaned: string; charts: Ch
     }
 
     const jsonStr = text.slice(jsonStart, jsonEnd);
-    cursor = jsonEnd + 1; // skip past the `]`
+    cursor = jsonEnd + 1;
 
     try {
       const parsed = JSON.parse(jsonStr);
       if (isValidChartData(parsed)) {
         charts.push(parsed);
       }
-    } catch { /* skip malformed */ }
+    } catch {
+      /* skip malformed */
+    }
   }
 
   return { cleaned: cleaned.trim(), charts };

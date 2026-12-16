@@ -65,7 +65,7 @@ describe('init', () => {
 
   it('does not overwrite existing store on re-init', async () => {
     await createSampleTask();
-    await store.init(); // re-init
+    await store.init();
     const result = await store.listTasks();
     expect(result.total).toBe(1);
   });
@@ -546,15 +546,15 @@ describe('reorderTask', () => {
     // Move to index 999 (should clamp to end)
     const reordered = await store.reorderTask(t1.id, t1.version, 'review', 999);
     expect(reordered.status).toBe('review');
-    expect(reordered.columnOrder).toBe(0); // only task in column
+    expect(reordered.columnOrder).toBe(0);
   });
 
   it('throws VersionConflictError on stale version', async () => {
     const task = await createSampleTask();
-    await store.updateTask(task.id, 1, { title: 'V2' }); // bumps to version 2
+    await store.updateTask(task.id, 1, { title: 'V2' });
 
     try {
-      await store.reorderTask(task.id, 1, 'backlog', 0); // stale version 1
+      await store.reorderTask(task.id, 1, 'backlog', 0);
       expect.fail('Expected VersionConflictError');
     } catch (err) {
       expect(err).toBeInstanceOf(VersionConflictError);
@@ -821,7 +821,7 @@ describe('executeTask', () => {
 
     const task = await createSampleTask({ status: 'todo' });
     const executed = await store.executeTask(task.id);
-    expect(executed.columnOrder).toBe(1); // after existing
+    expect(executed.columnOrder).toBe(1);
   });
 });
 

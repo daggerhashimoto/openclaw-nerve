@@ -180,7 +180,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   ));
   const [liveTranscriptionPreview, setLiveTranscriptionPreview] = useState(() => {
     const saved = readStorage('nerve:liveTranscriptionPreview');
-    return saved === 'true'; // Default to disabled (fresh installs)
+    return saved === 'true';
   });
   const [panelRatio, setPanelRatioState] = useState(() => {
     const saved = readStorage('oc-panel-ratio');
@@ -188,7 +188,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   });
   const [telemetryVisible, setTelemetryVisible] = useState(() => {
     const saved = readStorage('oc-telemetry-visible');
-    return saved !== 'false'; // Default to true (visible)
+    return saved !== 'false';
   });
   const [showHiddenWorkspaceEntries, setShowHiddenWorkspaceEntries] = useState(() => {
     return readStorage('nerve:showHiddenWorkspaceEntries') === 'true';
@@ -358,7 +358,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model }),
-    }).catch(() => {}); // Best-effort: server will use new model on next request
+    }).catch(() => {});
   }, []);
 
   const handleWakeWordState = useCallback((enabled: boolean, toggle: () => void) => {
@@ -428,7 +428,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         try {
           if (previous === null) localStorage.removeItem(key);
           else localStorage.setItem(key, previous);
-        } catch { /* Storage may have been revoked altogether. Keep the draft available. */ }
+        } catch {
+          /* Storage may have been revoked altogether. Keep the draft available. */
+        }
       }
       return false;
     }

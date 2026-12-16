@@ -544,7 +544,7 @@ describe('useVoiceInput', () => {
       });
 
       expect(result.current.voiceState).toBe('listening');
-      expect(audioFeedback.playCancelPing).not.toHaveBeenCalled(); // Only called from phrase match
+      expect(audioFeedback.playCancelPing).not.toHaveBeenCalled();
     });
 
     it('should discard recording and return to idle when wake word disabled', async () => {
@@ -1517,7 +1517,7 @@ describe('useVoiceInput', () => {
     it('should work with different agent names', () => {
       const helenaRegex = buildStopPhrasesRegex('Helena');
       expect('hey helena'.replace(helenaRegex, '').trim()).toBe('');
-      expect('hey kim'.replace(helenaRegex, '').trim()).toBe('hey kim'); // Different agent
+      expect('hey kim'.replace(helenaRegex, '').trim()).toBe('hey kim');
     });
   });
 

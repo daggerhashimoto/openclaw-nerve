@@ -627,7 +627,7 @@ describe('useFileTree', () => {
 
       // Check that workspaceInfo is in the return object
       expect('workspaceInfo' in result.current).toBe(true);
-      expect(result.current.workspaceInfo).toBeNull(); // Initially null
+      expect(result.current.workspaceInfo).toBeNull();
 
       await waitFor(() => {
         expect(result.current.workspaceInfo).toEqual({

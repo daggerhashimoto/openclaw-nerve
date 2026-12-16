@@ -19,7 +19,7 @@ interface ChannelsCache {
   checkedAt: number;
 }
 
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const CACHE_TTL_MS = 5 * 60 * 1000;
 let cache: ChannelsCache | null = null;
 
 /** Read configured channel names from the OpenClaw config; null when it cannot be read or parsed. */

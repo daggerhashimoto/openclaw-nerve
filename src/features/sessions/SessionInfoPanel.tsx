@@ -104,7 +104,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
             const job = jobs.find(j => j.id === jobIdMatch[1]);
             if (job?.payload?.model) setActualModel(job.payload.model);
           })
-          .catch(() => { /* ignore */ });
+          .catch(() => {});
       }
     } else {
       // Cron-run or subagent: read model from transcript
@@ -119,7 +119,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
             if (cancelled || !data.ok) return;
             if (data.model != null) setActualModel(data.model);
           })
-          .catch(() => { /* ignore */ });
+          .catch(() => {});
       }
     }
 

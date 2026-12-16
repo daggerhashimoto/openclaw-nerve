@@ -365,7 +365,7 @@ export function applyTheme(themeName: ThemeName): void {
     // Also set the base property (without --color- prefix) for :root vars
     // e.g., --color-background -> --background
     if (property.startsWith('--color-')) {
-      const baseProperty = '--' + property.slice(8); // Remove '--color-' prefix
+      const baseProperty = '--' + property.slice(8);
       root.style.setProperty(baseProperty, value);
     }
   });

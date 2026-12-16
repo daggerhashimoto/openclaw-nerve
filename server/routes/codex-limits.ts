@@ -181,7 +181,9 @@ async function parseLocalSessions(): Promise<RateLimits | null> {
         if (entry.isDirectory()) await findJsonlFiles(fullPath);
         else if (entry.isFile() && entry.name.endsWith('.jsonl')) sessionFiles.push(fullPath);
       }
-    } catch { /* ignore permission errors */ }
+    } catch {
+      /* ignore permission errors */
+    }
   }
 
   await findJsonlFiles(codexDir);

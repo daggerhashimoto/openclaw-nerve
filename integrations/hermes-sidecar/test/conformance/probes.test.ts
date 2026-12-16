@@ -364,7 +364,7 @@ describe('after startup', () => {
     h = await startHarness({ log, env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '0' } });
     await until(() => compatibility(h!.sidecar.ctx) !== null, 'the startup check');
     fakeHealth(h.fake).version = '1.0.7';
-    await sleep(2_050); // past the server's 2 s cache of /health
+    await sleep(2_050);
     await get(h.sidecar.port, '/health');
     await until(() => compatibility(h!.sidecar.ctx)?.version?.reported === '1.0.7', 'the re-check');
     expect(log.warnings().map((l) => l.message)).toEqual(expect.arrayContaining([expect.stringContaining('Hermes 1.0.7 is newer')]));

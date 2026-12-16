@@ -67,7 +67,7 @@ class SetupActivity : ComponentActivity() {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
         findViewById<Button>(R.id.setup_battery_action).setOnClickListener {
-            @Suppress("BatteryLife") // A calling app is the intended use of this exemption.
+            @Suppress("BatteryLife")
             val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
             openSettings(intent)
         }

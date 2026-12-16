@@ -47,8 +47,8 @@ export interface Session {
   runtimeSelectionLocked?: boolean;
   totalTokens?: number;
   contextTokens?: number;
-  parentSessionKey?: string; // from gateway API (newer session row shape)
-  parentId?: string;  // from gateway API (v2026.2.9+)
+  parentSessionKey?: string;
+  parentId?: string;
   inputTokens?: number;
   outputTokens?: number;
   channel?: string;

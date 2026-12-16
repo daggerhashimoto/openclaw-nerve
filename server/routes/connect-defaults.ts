@@ -40,7 +40,7 @@ app.get('/api/connect-defaults', rateLimitGeneral, (c) => {
 
   return c.json({
     wsUrl,
-    token: null, // Token injection moved server-side (ws-proxy.ts)
+    token: null,
     agentName: config.agentName,
     authEnabled: config.auth,
     serverSideAuth: canInjectGatewayToken({

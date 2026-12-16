@@ -359,7 +359,9 @@ function describeShellSegment(words: string[]): string | null {
   if (tool === 'curl' || tool === 'wget') {
     const url = words.find((w) => /^https?:\/\//.test(w));
     if (url) {
-      try { return 'fetching ' + new URL(url).host; } catch { /* fall through */ }
+      try { return 'fetching ' + new URL(url).host; } catch {
+        /* fall through */
+      }
     }
     return 'fetching URL';
   }
@@ -370,7 +372,9 @@ function describeShellSegment(words: string[]): string | null {
 function describeToolScript(script: string): string {
   const literal = (quoted: string) => {
     if (quoted.startsWith('"')) {
-      try { return JSON.parse(quoted) as string; } catch { /* fall through */ }
+      try { return JSON.parse(quoted) as string; } catch {
+        /* fall through */
+      }
     }
     return quoted.slice(1, -1).replace(/\\(.)/g, '$1');
   };

@@ -21,7 +21,7 @@ const DEFAULT_EXCLUDED_NAMES = new Set([
 ]);
 
 const DEFAULT_EXCLUDED_PATTERNS = [
-  /^\.env(\.|$)/,   // .env, .env.local, .env.production, etc.
+  /^\.env(\.|$)/,
   /\.log$/,
 ];
 

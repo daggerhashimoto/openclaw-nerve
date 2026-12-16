@@ -136,7 +136,7 @@ describe('CronDialog', () => {
 
   it.each([
     '2030-01-15T09:30:42.123Z',
-    '2030-11-03T06:30:00.000Z', // The second 01:30 in America/New_York.
+    '2030-11-03T06:30:00.000Z',
   ])('keeps the exact one-shot instant %s when only the prompt changes', async (at) => {
     const { onSubmit } = renderDialog({
       mode: 'edit',

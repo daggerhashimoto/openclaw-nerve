@@ -51,19 +51,19 @@ export function extractImages(text: string): ImageExtractionResult {
 
   // 1. Markdown images: only extract if the URL looks like an image
   cleaned = cleaned.replace(MD_IMAGE_RE, (match, alt: string, url: string) => {
-    if (!IMAGE_EXTENSIONS.test(url.split('?')[0])) return match; // keep non-image markdown links
+    if (!IMAGE_EXTENSIONS.test(url.split('?')[0])) return match;
     const raw = url.trim();
     if (!seen.has(raw)) {
       seen.add(raw);
       images.push({ url: imageUrl(raw), alt: alt || undefined, isLocal: isLocalPath(raw) });
     }
-    return ''; // strip the marker
+    return '';
   });
 
   // 2. MEDIA: markers
   cleaned = cleaned.replace(MEDIA_RE, (_match, ref: string) => {
     const raw = ref.trim();
-    if (!IMAGE_EXTENSIONS.test(raw.split('?')[0])) return _match; // only images
+    if (!IMAGE_EXTENSIONS.test(raw.split('?')[0])) return _match;
     if (!seen.has(raw)) {
       seen.add(raw);
       images.push({ url: imageUrl(raw), alt: undefined, isLocal: isLocalPath(raw) });

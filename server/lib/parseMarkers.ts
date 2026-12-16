@@ -55,7 +55,7 @@ export function parseKanbanMarkers(text: string): ParsedMarker[] {
     try {
       payload = JSON.parse(jsonStr);
     } catch {
-      continue; // malformed JSON — skip
+      continue;
     }
 
     // Must be a plain object

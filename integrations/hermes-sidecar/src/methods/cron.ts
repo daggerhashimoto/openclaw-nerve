@@ -270,7 +270,7 @@ const list: Handler = async (params, ctx) => {
       const x = key(a.view);
       const y = key(b.view);
       if (x === y) return 0;
-      if (x === undefined) return 1; // no next run: last either way
+      if (x === undefined) return 1;
       if (y === undefined) return -1;
       return (x < y ? -1 : 1) * sign;
     });

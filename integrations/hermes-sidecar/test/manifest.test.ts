@@ -90,7 +90,7 @@ describe('manifest', () => {
     for (const entry of METHODS) {
       const published = schema.methods[entry.name]?.scope;
       if (entry.name === 'better-prompt.session.v1') {
-        expect(published).toBeUndefined(); // a plugin method, not in the schema
+        expect(published).toBeUndefined();
         continue;
       }
       expect(entry.scope, entry.name).toBe(published);

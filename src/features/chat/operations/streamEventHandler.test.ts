@@ -96,7 +96,7 @@ describe('classifyStreamEvent', () => {
     it('ignores tool events without required fields', () => {
       const event: GatewayEvent = {
         type: 'event', event: 'agent',
-        payload: { stream: 'tool', data: { phase: 'start' } },  // missing name + toolCallId
+        payload: { stream: 'tool', data: { phase: 'start' } },
       };
       expect(classifyStreamEvent(event)?.type).toBe('ignore');
     });
@@ -517,7 +517,7 @@ describe('appendActivityEntry', () => {
     const result = appendActivityEntry(log, entry, 6);
     expect(result).toHaveLength(6);
     expect(result[5].id).toBe('7');
-    expect(result[0].id).toBe('1'); // oldest dropped
+    expect(result[0].id).toBe('1');
   });
 });
 

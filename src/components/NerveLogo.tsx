@@ -8,7 +8,7 @@ const SPARK = '#FFF1E2';
 
 /** Six outer nodes, pointy-top hexagon, clockwise from the top. */
 const ANGLES = [-90, -30, 30, 90, 150, 210].map((deg) => (deg * Math.PI) / 180);
-const C = 32; // centre of the 64-unit grid
+const C = 32;
 
 /** Detailed mark, 33px and up: synapse gaps, hexagon ring, lit cores. */
 const FULL = { r: 20, node: 4.6, hub: 7, gap: 2.1, spoke: 2.4, ring: 1.3, viewBox: '5.5 5.5 53 53' };

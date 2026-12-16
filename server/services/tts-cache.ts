@@ -12,7 +12,7 @@ import { config } from '../lib/config.js';
 
 const cache = new Map<string, TtsCacheEntry>();
 let totalBytes = 0;
-const MAX_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB memory budget
+const MAX_CACHE_BYTES = 100 * 1024 * 1024;
 
 /**
  * Retrieve a cached TTS buffer by hash. Returns null on miss or expiry.

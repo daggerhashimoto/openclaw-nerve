@@ -113,7 +113,9 @@ export function touchedPaths(rawText: string): string[] {
         const path = edit?.file_path || edit?.path || input?.file_path || input?.path;
         if (typeof path === 'string' && path) paths.push(path);
       }
-    } catch { /* Ignore malformed tool inputs. */ }
+    } catch {
+      /* Ignore malformed tool inputs. */
+    }
   }
   return paths.filter(Boolean);
 }
@@ -150,7 +152,9 @@ export function extractEditBlocks(rawText: string): EditBlock[] {
       if (!Array.isArray(input.edits) || input.edits.length === 0) {
         collectBlock(input, filePath);
       }
-    } catch { /* skip malformed JSON */ }
+    } catch {
+      /* skip malformed JSON */
+    }
   }
 
   for (const change of applyPatchChanges(rawText)) {
@@ -195,7 +199,9 @@ export function extractWriteBlocks(rawText: string): WriteBlock[] {
       if (content) {
         blocks.push({ filePath, content });
       }
-    } catch { /* skip malformed JSON */ }
+    } catch {
+      /* skip malformed JSON */
+    }
   }
 
   for (const change of applyPatchChanges(rawText)) {

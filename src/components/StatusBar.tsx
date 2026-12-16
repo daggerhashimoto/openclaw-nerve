@@ -78,7 +78,7 @@ export function StatusBar({
   showResources = false,
   onOpenResources,
 }: StatusBarProps) {
-  useGateway(); // Keep gateway context connected
+  useGateway();
 
   const awaitingMap = useMemo<Record<string, boolean> | undefined>(() => {
     if (!awaitingSessions) return undefined;

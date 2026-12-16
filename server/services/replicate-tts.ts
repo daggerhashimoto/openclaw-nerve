@@ -48,7 +48,7 @@ function buildQwenInput(text: string, voice?: string): Record<string, string> {
   }
   const input: Record<string, string> = {
     text,
-    language: resolved.voice, // resolved.voice is the Qwen3 language string (e.g. 'German', 'English')
+    language: resolved.voice,
     mode: qwen.mode,
   };
 

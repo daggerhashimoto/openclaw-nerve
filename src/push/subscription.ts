@@ -159,7 +159,7 @@ async function removeFromServer(endpoint: string, timeoutMs: number): Promise<vo
     signal: controller.signal,
   }).then(
     () => undefined,
-    () => undefined, // Offline or aborted: the browser-side unsubscribe still stops delivery.
+    () => undefined,
   );
   try {
     await Promise.race([request, expired]);

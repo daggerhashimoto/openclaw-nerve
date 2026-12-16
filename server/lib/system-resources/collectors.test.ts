@@ -323,6 +323,6 @@ describe('generic collector and platform choice', () => {
     const { deps } = linuxHost();
     expect(createCollector('linux', deps).platform).toBe('linux');
     expect(createCollector('darwin', deps).platform).toBe('darwin');
-    expect(createCollector('win32', deps).platform).toBe('linux'); // the fake os reports Linux
+    expect(createCollector('win32', deps).platform).toBe('linux');
   });
 });

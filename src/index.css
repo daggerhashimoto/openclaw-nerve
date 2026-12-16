@@ -373,7 +373,7 @@ html[data-theme="light"] {
 .meta-swap-in { animation: meta-swap-in 180ms var(--arrive-ease) 90ms backwards; }
 @keyframes meta-swap-out { to { opacity: 0; transform: translateY(-3px); filter: blur(2px); } }
 @keyframes meta-swap-in { from { opacity: 0; transform: translateY(3px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
-} /* end @layer components (panes) */
+}
 
 /* The live pane under reduced motion or performance mode: shapes switch at once and keep their
    silhouettes (a square, a 10px pill, a narrow bar, the pane); the gauge holds half full; no turn,
@@ -1427,7 +1427,7 @@ html[data-theme="light"] .nerve-horizon {
 .panel-header .panel-diamond {
   display: none;
 }
-} /* end @layer components (shell) */
+}
 
 /* Intermediate assistant messages — reduced visual weight */
 .msg-body-intermediate { font-size: 0.8rem; line-height: 1.4; opacity: 0.7; }

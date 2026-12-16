@@ -191,15 +191,15 @@ async function simulate(seed: number, paged = false): Promise<SimResult> {
     if (!canSend && !canChannel && nerveLeft + channelLeft === 0 && !gw.runActive && gw.idle && connected) break;
 
     const weights = [
-      connected && gw.canDeliver ? 5 : 0, // 0 deliver a frame or answer
-      connected && gw.canHandle ? 3 : 0, // 1 gateway handles a request
-      connected && gw.canAnswer ? 3 : 0, // 2 gateway sends an answer
-      gw.runActive ? 3 : 0, // 3 run takes a step
-      3, // 4 time passes
-      canSend ? 1 : 0, // 5 user sends
-      canChannel ? 1 : 0, // 6 a channel message arrives
-      connected && dropsLeft > 0 ? 0.2 : 0, // 7 connection drops
-      !connected && offlineSteps > 3 ? 2 : 0, // 8 reconnect
+      connected && gw.canDeliver ? 5 : 0,
+      connected && gw.canHandle ? 3 : 0,
+      connected && gw.canAnswer ? 3 : 0,
+      gw.runActive ? 3 : 0,
+      3,
+      canSend ? 1 : 0,
+      canChannel ? 1 : 0,
+      connected && dropsLeft > 0 ? 0.2 : 0,
+      !connected && offlineSteps > 3 ? 2 : 0,
     ];
     const overdue = connected ? gw.overdue() : null;
     const action = overdue === 'deliver' ? 0 : overdue === 'handle' ? 1 : overdue === 'answer' ? 2 : gw.rng.weighted(weights);

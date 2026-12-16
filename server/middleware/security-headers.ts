@@ -57,7 +57,7 @@ function getCspDirectives(): string {
     "font-src 'self' https://fonts.gstatic.com data:",
     `connect-src ${connectSrc}`,
     "img-src 'self' data: blob:",
-    "media-src 'self' blob:",  // Allow blob: URLs for TTS audio playback
+    "media-src 'self' blob:",
     "frame-src 'self' https://s3.tradingview.com https://www.tradingview.com https://www.tradingview-widget.com https://s.tradingview.com https://www.google.com",
     "worker-src 'self'",
     "frame-ancestors 'self'",

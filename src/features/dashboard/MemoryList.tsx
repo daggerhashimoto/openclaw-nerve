@@ -144,9 +144,9 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
     for (const m of matches) {
       if (m.type === 'section') {
         currentSectionExpanded = query ? !closedResults.has('section:' + m.text) : expandedSections.has(m.text);
-        result.push(m); // Always show section headers
+        result.push(m);
       } else if (m.type === 'daily') {
-        result.push(m); // Always show daily entries
+        result.push(m);
       } else if (currentSectionExpanded) {
         // item type: only show if current section is expanded
         result.push(m);
@@ -226,7 +226,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
     for (let i = sectionIndex + 1; i < memories.length; i++) {
       const m = memories[i];
       if (m.type === 'section' || m.type === 'daily') {
-        break; // Hit next section
+        break;
       }
       items.push(m.text);
     }

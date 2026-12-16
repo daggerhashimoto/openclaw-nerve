@@ -49,7 +49,7 @@ describe('GET /api/files', () => {
 
   it('serves PNG images with correct content type', async () => {
     const filePath = path.join(tmpDir, 'test.png');
-    const fakeData = Buffer.from([0x89, 0x50, 0x4e, 0x47]); // PNG magic bytes
+    const fakeData = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
     await fs.writeFile(filePath, fakeData);
     const app = await buildApp();
     const res = await app.request(`/api/files?path=${encodeURIComponent(filePath)}`);

@@ -55,15 +55,15 @@ export const WHISPER_DEFAULT_MODEL = 'base';
 // ─── Language registry ───────────────────────────────────────────────────────
 
 export interface LanguageConfig {
-  code: string;         // ISO 639-1
-  name: string;         // Display name
-  nativeName: string;   // Name in own language
-  whisperCode: string;  // Whisper language code
+  code: string;
+  name: string;
+  nativeName: string;
+  whisperCode: string;
   edgeTtsVoices: {
     female: string;
     male: string;
   };
-  qwen3Language: string | null;  // null = not supported
+  qwen3Language: string | null;
 }
 
 export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
@@ -137,7 +137,7 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     code: 'tr', name: 'Turkish', nativeName: 'Türkçe',
     whisperCode: 'tr',
     edgeTtsVoices: { female: 'tr-TR-EmelNeural', male: 'tr-TR-AhmetNeural' },
-    qwen3Language: null, // Not supported by Qwen3
+    qwen3Language: null,
   },
 ];
 
@@ -150,7 +150,7 @@ export const DEFAULT_LANGUAGE = 'en';
 export interface LanguageVoicePhrases {
   stopPhrases: string[];
   cancelPhrases: string[];
-  wakePhrases?: string[];  // Optional — overrides default "hey <agent>" for this language
+  wakePhrases?: string[];
 }
 
 export const DEFAULT_VOICE_PHRASES: Record<string, LanguageVoicePhrases> = {

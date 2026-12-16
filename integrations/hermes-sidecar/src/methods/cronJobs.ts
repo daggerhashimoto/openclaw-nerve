@@ -220,14 +220,14 @@ export function scheduleFromHermes(job: HermesJob): { schedule: CronSchedule; re
 export function runStatusOf(lastStatus: unknown): CronRunStatus | undefined {
   switch (lastStatus) {
     case 'ok':
-    case 'delivery_failed': // the agent's turn finished; only the delivery failed
+    case 'delivery_failed':
     case 'delivery_queued':
       return 'ok';
     case 'error':
     case 'blocked_config':
       return 'error';
-    case 'cancelled': // an operator stop is not a failure (cron/jobs.py:2407)
-    case 'suppressed': // a gate decided not to run the agent
+    case 'cancelled':
+    case 'suppressed':
       return 'skipped';
     default:
       return undefined;

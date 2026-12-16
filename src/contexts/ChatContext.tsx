@@ -80,11 +80,11 @@ export type ProcessingStage = 'thinking' | 'tool_use' | 'streaming' | null;
 
 /** A single entry in the activity log */
 export interface ActivityLogEntry {
-  id: string;           // toolCallId or generated unique id
-  toolName: string;     // raw tool name (e.g., 'read', 'exec')
-  description: string;  // human-friendly from describeToolUse()
-  startedAt: number;    // Date.now() when tool started
-  completedAt?: number; // Date.now() when result received
+  id: string;
+  toolName: string;
+  description: string;
+  startedAt: number;
+  completedAt?: number;
   phase: 'running' | 'completed';
 }
 
@@ -523,7 +523,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         run.bufferRaw = joined;
         run.bufferText = cleanStreamText(joined).cleaned;
       }
-    } catch { /* the append shows as it is */ } finally {
+    } catch {
+      /* the append shows as it is */
+    } finally {
       if (waiting()) {
         run.unbased = undefined;
         scheduleStreamingUpdate(runId, run.bufferText);
@@ -678,7 +680,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         ) {
           runClocks.clear(capturedSession);
         }
-      } catch { /* best-effort */ }
+      } catch {
+        /* best-effort */
+      }
     }, 300);
   }, [getGeneration, getRunEpoch, readTail, stageRead, recordHistoryHeartbeat, restoreRun, triggerRecovery, isRecoveryInFlight, isRecoveryPending, runClocks]);
 
@@ -738,7 +742,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       });
     return () => {
       current = false;
-      rpc('sessions.messages.unsubscribe', { key }).catch(() => { /* gone with the connection */ });
+      rpc('sessions.messages.unsubscribe', { key }).catch(() => {});
     };
   }, [connectionState, currentSession, subscribeAbsent, rpc, scheduleHistoryRefresh]);
 
@@ -785,7 +789,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         ) {
           restoreRun(sk, report, capturedGeneration);
         }
-      } catch { /* best-effort */ } finally {
+      } catch {
+        /* best-effort */
+      } finally {
         subagentPollInFlightRef.current = false;
       }
     }, 3000);

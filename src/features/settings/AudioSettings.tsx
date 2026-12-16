@@ -254,7 +254,9 @@ function SttModelSelector({ model, onModelChange }: { model: string; onModelChan
         } else {
           setDownload(null);
         }
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }, 500);
     return () => clearInterval(interval);
   }, [download?.downloading]);
@@ -263,7 +265,7 @@ function SttModelSelector({ model, onModelChange }: { model: string; onModelChan
     onModelChange(newModel);
     // Check if server started a download
     try {
-      await new Promise((r) => setTimeout(r, 300)); // brief wait for PUT to process
+      await new Promise((r) => setTimeout(r, 300));
       const res = await fetch('/api/transcribe/config');
       if (res.ok) {
         const data = await res.json();
@@ -271,7 +273,9 @@ function SttModelSelector({ model, onModelChange }: { model: string; onModelChan
           setDownload(data.download);
         }
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }, [onModelChange]);
 
   return (
@@ -529,7 +533,7 @@ export function AudioSettings({
       })
       .then(setPhrasesStatus)
       .catch(() => {});
-  }, [phrasesModal.open]); // Refetch after modal closes (might have saved)
+  }, [phrasesModal.open]);
 
   useEffect(() => {
     const lang = langState?.language;

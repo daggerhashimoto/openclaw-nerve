@@ -96,7 +96,7 @@ declare module 'mdast' {
 }
 
 // micromark character codes (negative values are its virtual characters).
-const LINE_ENDING_MAX = -3; // -5 CR, -4 LF, -3 CRLF
+const LINE_ENDING_MAX = -3;
 const HORIZONTAL_TAB = -2;
 const VIRTUAL_SPACE = -1;
 const SPACE = 32;

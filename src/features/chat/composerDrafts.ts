@@ -156,7 +156,9 @@ function flushDrafts() {
     else sessionStorage.removeItem(DRAFT_KEY);
   } catch {
     // If quota is exhausted, avoid restoring an old draft that has since been sent.
-    try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* inaccessible */ }
+    try { sessionStorage.removeItem(DRAFT_KEY); } catch {
+      /* inaccessible */
+    }
   }
 }
 

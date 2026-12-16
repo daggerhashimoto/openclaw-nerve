@@ -23,6 +23,6 @@ for (const key of [
 }
 process.env.HOME = home;
 process.env.USERPROFILE = home;
-process.env.NERVE_PROJECT_ROOT = home; // Don't import legacy kanban data from the checkout.
+process.env.NERVE_PROJECT_ROOT = home;
 // server/lib/config imports dotenv/config, which would otherwise refill deleted keys.
 process.env.DOTENV_CONFIG_PATH = path.join(home, '.env');

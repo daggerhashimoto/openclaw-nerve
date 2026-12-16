@@ -93,7 +93,7 @@ describe('createHttpTransport', () => {
 
   it('times out a slow answer, reports an unreachable server, and caps a huge body', async () => {
     const base = await serve((req, res) => {
-      if (req.url?.endsWith('/slow')) return; // never answers
+      if (req.url?.endsWith('/slow')) return;
       res.writeHead(200);
       res.end('x'.repeat(2_000));
     });
@@ -110,7 +110,7 @@ describe('createHttpTransport', () => {
       if (req.url?.includes('/events')) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         res.write(': open\n\n');
-        return; // held open, as a run's stream is
+        return;
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end('{"ok":true}');

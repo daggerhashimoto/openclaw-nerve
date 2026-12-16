@@ -326,7 +326,7 @@ function rejectConnect(reason: string, ErrorCtor: new (msg: string) => Error = E
 function ensureConnection(): void {
   if (shuttingDown) return;
   if (ws || connecting) return;
-  if (!config.gatewayToken) return; // No token = can't connect
+  if (!config.gatewayToken) return;
 
   suppressReconnect = false;
   connecting = true;

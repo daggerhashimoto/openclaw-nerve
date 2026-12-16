@@ -66,7 +66,9 @@ export function useMessagePins(room: string | undefined, rows: readonly ChatMsg[
     try {
       if (changed.keys.size) localStorage.setItem(key, JSON.stringify([...changed.keys]));
       else localStorage.removeItem(key);
-    } catch { /* Storage can be disabled. Keep pins for the open chat. */ }
+    } catch {
+      /* Storage can be disabled. Keep pins for the open chat. */
+    }
   }, [changed]);
   const keys = useMemo(() => {
     if (!stored.size) return stored;

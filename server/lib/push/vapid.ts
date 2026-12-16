@@ -183,7 +183,7 @@ function publishWithLock(tmp: string, filePath: string): void {
         continue;
       }
     } catch {
-      continue; // the lock vanished between the checks; try to take it again
+      continue;
     }
     if (Date.now() > deadline) {
       throw new VapidConfigError(`Timed out waiting for ${lockPath}. Remove it if no other Nerve process is starting.`);

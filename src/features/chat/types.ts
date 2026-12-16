@@ -1,8 +1,8 @@
 export interface ImageAttachment {
   id: string;
   mimeType: string;
-  content: string; // base64
-  preview: string; // data URL for display
+  content: string;
+  preview: string;
   name: string;
 }
 

@@ -127,7 +127,9 @@ async function findTranscript(sessionId: string, sessionsDir = config.sessionsDi
       const files = await readdir(sessionsDir);
       const deleted = files.find(f => f.startsWith(`${sessionId}.jsonl.deleted`));
       if (deleted) return join(sessionsDir, deleted);
-    } catch { /* dir doesn't exist */ }
+    } catch {
+      /* dir doesn't exist */
+    }
     return null;
   }
 }
@@ -165,7 +167,9 @@ async function readRuntimeFromTranscript(filePath: string): Promise<{ model: str
           done();
           return;
         }
-      } catch { /* skip malformed lines */ }
+      } catch {
+        /* skip malformed lines */
+      }
 
       // Runtime defaults are emitted near the top when present.
       if (lineCount >= 20) {

@@ -173,7 +173,7 @@ describe('CallRequestStore', () => {
 
   it('keeps counting accepted calls after the display history is pruned', async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerve-calls-'));
-    const limit = 205; // more than the 200 requests the store keeps for display
+    const limit = 205;
     const open = policy({ maxPerHour: limit, quietHours: null });
     const store = makeStore({ dataDir: tmpDir, policy: open });
     for (let i = 0; i < limit; i += 1) {

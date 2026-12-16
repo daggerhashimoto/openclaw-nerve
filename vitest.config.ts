@@ -5,7 +5,7 @@ import path from 'path';
 
 const ignored = [
   '**/node_modules/**',
-  'server-dist/**',  // Exclude compiled server output (contains duplicate .test.js files)
+  'server-dist/**',
   'bin-dist/**',
   'integrations/*/dist/**',
   '.worktrees/**',

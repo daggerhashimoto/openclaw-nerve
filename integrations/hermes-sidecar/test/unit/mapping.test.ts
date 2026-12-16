@@ -168,7 +168,7 @@ describe('paging', () => {
   it('fills a page within the limit and the bytes, always taking the first entry', () => {
     const budget = new PageBudget<string>(10, 20);
     expect(budget.offer('a', 15)).toBe(true);
-    expect(budget.offer('b', 3)).toBe(false); // 2 + 15 + 1 + 3 = 21 > 20
+    expect(budget.offer('b', 3)).toBe(false);
     const exact = new PageBudget<string>(10, 2 + 5 + 1 + 5);
     expect(exact.offer('x', 5) && exact.offer('y', 5)).toBe(true);
     expect(exact.oldestFirst()).toEqual(['y', 'x']);

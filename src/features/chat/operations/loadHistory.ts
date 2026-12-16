@@ -799,7 +799,7 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
           appendToolBlock(result, calls, block, timestamp, { keepUnansweredResults: true, questions, source: m });
         }
       }
-      flushText(); // Final text block
+      flushText();
 
       // Attach any image content blocks to the result: inline data as images; gateway-hosted media
       // (generated images) and images chat.history left out as extracted images, which load through

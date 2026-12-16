@@ -314,7 +314,9 @@ export function useVoiceInput(
 
   // Persist raw desktop preference to localStorage without mutating it on unsupported mobile web.
   useEffect(() => {
-    try { localStorage.setItem(WAKE_WORD_KEY, String(storedWakeWordEnabled)); } catch { /* noop */ }
+    try { localStorage.setItem(WAKE_WORD_KEY, String(storedWakeWordEnabled)); } catch {
+      /* noop */
+    }
   }, [storedWakeWordEnabled]);
 
   // Single primary wake phrase based on agent name + selected language.
@@ -408,7 +410,9 @@ export function useVoiceInput(
     // If we already have a running instance, abort it first
     if (recognitionRef.current) {
       intentionalStopRef.current = true;
-      try { recognitionRef.current.abort(); } catch { /* already stopped */ }
+      try { recognitionRef.current.abort(); } catch {
+        /* already stopped */
+      }
       recognitionRef.current = null;
     }
 
@@ -483,7 +487,9 @@ export function useVoiceInput(
               wakeTriggeredRef.current = true;
               // Stop recognition immediately: no longer needed and it uses the audio pipeline
               intentionalStopRef.current = true;
-              try { recognitionRef.current?.abort(); } catch { /* already stopped */ }
+              try { recognitionRef.current?.abort(); } catch {
+                /* already stopped */
+              }
               recognitionRef.current = null;
               playWakePing();
               // Delay mic acquisition until wake chime finishes (~0.35s)
@@ -600,7 +606,9 @@ export function useVoiceInput(
     // Stop recognition intentionally — we'll restart in stop mode after recording starts
     recognitionStartTokenRef.current += 1;
     intentionalStopRef.current = true;
-    try { recognitionRef.current?.abort(); } catch { /* already stopped */ }
+    try { recognitionRef.current?.abort(); } catch {
+      /* already stopped */
+    }
     recognitionRef.current = null;
 
     const startGen = ++dictationGenRef.current;
@@ -698,7 +706,9 @@ export function useVoiceInput(
     wakeTriggeredRef.current = false;
     recognitionStartTokenRef.current += 1;
     intentionalStopRef.current = true;
-    try { recognitionRef.current?.abort(); } catch { /* already stopped */ }
+    try { recognitionRef.current?.abort(); } catch {
+      /* already stopped */
+    }
     recognitionRef.current = null;
 
     if (transcribeAbortRef.current) {
@@ -766,7 +776,9 @@ export function useVoiceInput(
     try {
       recognitionRef.current?.stop();
     } catch {
-      try { recognitionRef.current?.abort(); } catch { /* already stopped */ }
+      try { recognitionRef.current?.abort(); } catch {
+        /* already stopped */
+      }
     }
     recognitionRef.current = null;
 
@@ -902,7 +914,9 @@ export function useVoiceInput(
     wakeWordEnabledRef.current = false;
     recognitionStartTokenRef.current += 1;
     intentionalStopRef.current = true;
-    try { recognitionRef.current?.abort(); } catch { /* already stopped */ }
+    try { recognitionRef.current?.abort(); } catch {
+      /* already stopped */
+    }
     recognitionRef.current = null;
     if (stateRef.current === 'listening') {
       setVoiceState('idle');
@@ -932,7 +946,9 @@ export function useVoiceInput(
 
     const clearPersistedWakeWord = () => {
       stopWakeWordListener();
-      try { localStorage.removeItem(WAKE_WORD_KEY); } catch { /* noop */ }
+      try { localStorage.removeItem(WAKE_WORD_KEY); } catch {
+        /* noop */
+      }
     };
 
     const autoStartWakeWord = () => {
@@ -1037,7 +1053,9 @@ export function useVoiceInput(
         wakeTriggeredRef.current = false;
         recognitionStartTokenRef.current += 1;
         intentionalStopRef.current = true;
-        try { recognitionRef.current?.abort(); } catch { /* already stopped */ }
+        try { recognitionRef.current?.abort(); } catch {
+          /* already stopped */
+        }
         recognitionRef.current = null;
         if (transcribeAbortRef.current) {
           transcribeAbortRef.current.abort();
@@ -1046,7 +1064,9 @@ export function useVoiceInput(
         if (mediaRecorderRef.current) {
           mediaRecorderRef.current.onstop = null;
           if (mediaRecorderRef.current.state === 'recording') {
-            try { mediaRecorderRef.current.stop(); } catch { /* already stopped */ }
+            try { mediaRecorderRef.current.stop(); } catch {
+              /* already stopped */
+            }
           }
         }
         stopStream();
@@ -1083,12 +1103,16 @@ export function useVoiceInput(
       wakeWordEnabledRef.current = false;
       recognitionStartTokenRef.current += 1;
       intentionalStopRef.current = true;
-      try { recognitionRef.current?.abort(); } catch { /* already stopped */ }
+      try { recognitionRef.current?.abort(); } catch {
+        /* already stopped */
+      }
       recognitionRef.current = null;
       if (mediaRecorderRef.current) {
         mediaRecorderRef.current.onstop = null;
         if (mediaRecorderRef.current.state === 'recording') {
-          try { mediaRecorderRef.current.stop(); } catch { /* already stopped */ }
+          try { mediaRecorderRef.current.stop(); } catch {
+            /* already stopped */
+          }
         }
       }
       stopStream();

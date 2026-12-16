@@ -76,7 +76,7 @@ export class Connection {
     const frame: EventFrame = this.ready
       ? { type: 'event', event, payload, seq: this.seq + 1 }
       : { type: 'event', event, payload };
-    if (this.phase === 'closed' || this.ws.readyState !== 1 /* OPEN */) return false;
+    if (this.phase === 'closed' || this.ws.readyState !== 1) return false;
     let data: string;
     try {
       data = JSON.stringify(frame);
@@ -104,7 +104,7 @@ export class Connection {
 
   /** Send a frame, or close the connection when its socket is backed up past the limit. */
   send(frame: OutboundFrame): boolean {
-    if (this.phase === 'closed' || this.ws.readyState !== 1 /* OPEN */) return false;
+    if (this.phase === 'closed' || this.ws.readyState !== 1) return false;
     let data: string;
     try {
       data = JSON.stringify(frame);

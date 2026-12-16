@@ -13,8 +13,8 @@ class SignInWatchTest {
 
     @Test
     fun aLoginThatFinishesWhileTheRequestIsInFlightRegistersAtOnce() {
-        val sent = watch.beforeRequest() // signed out: no cookie
-        cookie = "nerve_session=fresh" // the login completes before the 401 comes back
+        val sent = watch.beforeRequest()
+        cookie = "nerve_session=fresh"
         assertTrue(watch.notSignedIn(sent, now))
         assertFalse(watch.isWatching(now))
     }

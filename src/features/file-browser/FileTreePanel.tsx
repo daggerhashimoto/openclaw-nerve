@@ -506,7 +506,9 @@ export function FileTreePanel({
       document.removeEventListener('mouseup', onMouseUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
-      try { localStorage.setItem(WIDTH_STORAGE_KEY, String(widthRef.current)); } catch { /* ignore */ }
+      try { localStorage.setItem(WIDTH_STORAGE_KEY, String(widthRef.current)); } catch {
+        /* ignore */
+      }
       setWidth(widthRef.current);
     };
 
@@ -519,7 +521,9 @@ export function FileTreePanel({
   const handleDoubleClickResize = useCallback(() => {
     widthRef.current = DEFAULT_WIDTH;
     if (panelRef.current) panelRef.current.style.width = `${DEFAULT_WIDTH}px`;
-    try { localStorage.setItem(WIDTH_STORAGE_KEY, String(DEFAULT_WIDTH)); } catch { /* ignore */ }
+    try { localStorage.setItem(WIDTH_STORAGE_KEY, String(DEFAULT_WIDTH)); } catch {
+      /* ignore */
+    }
     setWidth(DEFAULT_WIDTH);
   }, []);
 

@@ -119,23 +119,23 @@ describe('search reveals its match inside folded rows', () => {
     searchFor('needle');
     expect(screen.getByText('1 / 6')).toBeInTheDocument();
 
-    await expectOnlyShown(container, 'needle alpha'); // system line
+    await expectOnlyShown(container, 'needle alpha');
     next();
-    await expectOnlyShown(container, 'needle bravo'); // thinking
+    await expectOnlyShown(container, 'needle bravo');
     next();
-    await expectOnlyShown(container, 'needle charlie'); // tool row result
+    await expectOnlyShown(container, 'needle charlie');
     next();
-    await expectOnlyShown(container, 'needle delta'); // tool group entry
+    await expectOnlyShown(container, 'needle delta');
     // Every entry whose result holds the query opens; the others stay folded
     expect(container.textContent).toContain('needle golf');
     expect(container.textContent).not.toContain('nothing to see');
     next();
     expect(container.textContent).not.toContain('needle golf');
-    await expectOnlyShown(container, 'needle echo'); // notification strip
+    await expectOnlyShown(container, 'needle echo');
     next();
-    await expectOnlyShown(container, 'needle foxtrot'); // referenced memories
+    await expectOnlyShown(container, 'needle foxtrot');
     next();
-    await expectOnlyShown(container, 'needle alpha'); // and round again
+    await expectOnlyShown(container, 'needle alpha');
   });
 
   it('marks the match in the opened text and scrolls to it', async () => {

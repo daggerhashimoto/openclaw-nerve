@@ -50,11 +50,11 @@ export const sanitizeHtml = (html: string): string => {
     // ALLOWED_ATTR: Strict allowlist of safe attributes
     // href is automatically sanitized by DOMPurify to block dangerous URIs
     ALLOWED_ATTR: [
-      'href',      // For links - DOMPurify blocks javascript: and data: URIs
-      'target',    // For opening links in new tabs
-      'rel',       // For noopener/noreferrer on external links
-      'class',     // For styling via CSS classes
-      'open',      // For details/summary expanded state
+      'href',
+      'target',
+      'rel',
+      'class',
+      'open',
     ],
     
     // Additional security: explicitly forbid dangerous tags even if somehow added

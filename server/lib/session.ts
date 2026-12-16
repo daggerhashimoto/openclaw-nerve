@@ -48,7 +48,7 @@ export function verifySession(token: string, secret: string): SessionPayload | n
 
   try {
     const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString()) as SessionPayload;
-    if (payload.exp < Date.now()) return null; // Expired
+    if (payload.exp < Date.now()) return null;
     return payload;
   } catch {
     return null;

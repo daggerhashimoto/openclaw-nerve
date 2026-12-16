@@ -478,7 +478,7 @@ export function useWebSocket(): UseWebSocketReturn {
       clearReconnectTimeout();
       clearConnectTimeout();
       if (wsRef.current) {
-        intentionalDisconnectRef.current = true; // prevent reconnect on cleanup close
+        intentionalDisconnectRef.current = true;
         wsRef.current.close();
         wsRef.current = null;
       }

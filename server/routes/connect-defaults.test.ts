@@ -52,7 +52,7 @@ describe('GET /api/connect-defaults', () => {
     expect(json.token).toBeNull();
     expect(json.agentName).toBe('test-agent');
     expect(json.authEnabled).toBe(false);
-    expect(json.serverSideAuth).toBe(true); // default mock has token and it's loopback
+    expect(json.serverSideAuth).toBe(true);
   });
 
   it('derives wsUrl from an https gatewayUrl as wss://', async () => {
@@ -70,7 +70,7 @@ describe('GET /api/connect-defaults', () => {
     const json = (await res.json()) as { authEnabled: boolean; serverSideAuth: boolean };
 
     expect(json.authEnabled).toBe(true);
-    expect(json.serverSideAuth).toBe(true); // auth: true -> trusted -> serverSideAuth: true
+    expect(json.serverSideAuth).toBe(true);
   });
 
   it('sets serverSideAuth: false when gateway token is missing', async () => {

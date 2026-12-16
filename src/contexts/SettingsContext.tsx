@@ -332,7 +332,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         }
       })
       .catch(() => {});
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const changeSttProvider = useCallback((provider: STTProvider) => {
     setSttProviderState(provider);

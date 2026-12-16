@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- hook intentionally co-located with provider */
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
+import { hasSeqGap, updateHighestSeq } from '@/features/chat/operations/realtimeState';
 import { useGateway } from './GatewayContext';
 import { useSettings } from './SettingsContext';
 import { getSessionKey, type Session, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type SessionsListResponse, type ChatHistoryResponse, type GranularAgentState } from '@/types';
@@ -104,7 +105,7 @@ const IDENTITY_FILE_RETRY_MS = 60_000;
 // A refresh keeps a row's old object unless one of these differs, so every field the agents
 // column, the fleet pane and the session info panel read has to be here (run state included).
 const DIFFED_SESSION_FIELDS = [
-  'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'startedAt', 'updatedAt',
+  'sessionId', 'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'startedAt', 'updatedAt',
   'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'modelProvider', 'modelInherited', 'thinking', 'thinkingLevel', 'thinkingDefault',
   'label', 'displayName', 'channel', 'parentSessionKey', 'parentId', 'endedAt',
 ] as const satisfies readonly (keyof Session)[];
@@ -119,7 +120,7 @@ function sameThinkingLevels(
   return a.every((level, i) => level.id === b[i]?.id && level.label === b[i]?.label);
 }
 
-function sameThinkingOptions(a: Session['thinkingOptions'], b: Session['thinkingOptions']): boolean {
+function sameStrings(a?: string[], b?: string[]): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
   return a.every((level, i) => level === b[i]);
@@ -266,8 +267,17 @@ interface SessionContextValue {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
+function newRosterConnection(subscribePending = false) {
+  return {
+    subscribePending,
+    seq: null as number | null,
+    dirty: false,
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+  };
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { connectionState, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
+  const { connectionState, connectionEpoch, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
   const { soundEnabled, theme } = useSettings();
   const night = theme === 'workbench-night';
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -318,6 +328,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Each pending list remembers the old totals for turns that ended during its read.
   const refreshingRef = useRef(new Map<number, Map<string, number | undefined>>());
   const eventRefreshDue = useRef(false);
+  const supportsRoster = Boolean(methods?.has('sessions.subscribe') && methods.has('sessions.list'));
+  // The connection, not a gateway URL or a session key, owns this bootstrap.
+  const roster = useRef(newRosterConnection());
   // A failed read needs discovery at the next opportunity, but must never
   // trigger the immediate follow-up reserved for an event during a refresh.
   const retryDiscovery = useRef(false);
@@ -727,15 +740,34 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const fetchAuthoritativeSessions = useCallback(async (
     openListedRoom?: (rows: Session[]) => Promise<boolean> | undefined,
     trigger?: 'poll',
+    bootstrap = false,
   ): Promise<{ rows: Session[]; discoveryFailed: boolean } | null> => {
     if (connectionState !== 'connected') return null;
     try {
       const hidden = fetchHiddenCronSessions(24 * 60, FULL_SESSIONS_LIMIT);
-      const res = await rpc('sessions.list', { limit: FULL_SESSIONS_LIMIT }) as SessionsListResponse;
-      if (!Array.isArray(res?.sessions)) return null;
+      const connection = roster.current;
+      const params = { limit: FULL_SESSIONS_LIMIT };
+      let res: SessionsListResponse | undefined;
+      if (bootstrap) {
+        // The listener is already installed. Empty params would only acknowledge.
+        try {
+          // Strict older gateways reject this opt-out. Fall back to list,
+          // never retry the subscription with legacy full-body defaults.
+          const reply = await rpc('sessions.subscribe', {
+            ...params, includeMessageBodies: false,
+          }) as { subscribed?: boolean; list?: SessionsListResponse };
+          if (reply?.subscribed === true && Array.isArray(reply.list?.sessions)) res = reply.list;
+        } catch {
+          // Partial gateways may advertise the method but reject list parameters.
+        }
+        if (connection !== roster.current) return null;
+      }
+      res ??= await rpc('sessions.list', params) as SessionsListResponse;
+      if (connection !== roster.current || !Array.isArray(res?.sessions)) return null;
       const commit = openListedRoom?.(res.sessions);
       if (commit && !await commit) return null;
       const baseSessions = mergeSessionLists(res.sessions, await hidden);
+      if (connection !== roster.current) return null;
       // Writes, missing-session events and explicit refreshes still discover
       // children independently, even when the gateway reports a complete page.
       if (trigger === 'poll' && coversKnownSessions(
@@ -858,6 +890,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshSessions = useCallback(async (trigger?: 'poll'): Promise<void> => {
     if (!mountedRef.current || connectionState !== 'connected') return;
     eventRefreshDue.current = false;
+    roster.current.dirty = false;
+    clearTimeout(roster.current.timer);
+    roster.current.timer = undefined;
     const refreshId = ++refreshStartedRef.current;
     const endedDuringRead = new Map<string, number | undefined>();
     refreshingRef.current.set(refreshId, endedDuringRead);
@@ -883,7 +918,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
       // The full list can overtake history even when sent second. Give the
       // opening chat a bounded head start. Only the full list decides readiness.
-      if (!requestedRecent.current && methods?.has('sessions.list') && !currentSessionRef.current && initial()) {
+      const bootstrap = roster.current.subscribePending;
+      roster.current.subscribePending = false;
+      if (!supportsRoster && !requestedRecent.current && methods?.has('sessions.list') && !currentSessionRef.current && initial()) {
         requestedRecent.current = true;
         let deadline: ReturnType<typeof setTimeout> | undefined;
         const startDeadline = (timeoutMs: number) => {
@@ -913,7 +950,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (opening && initial()) setSessions(rows);
         else openRoom(rows, false);
         return opening;
-      }, trigger);
+      }, trigger, bootstrap);
       if (!mountedRef.current || refreshId <= refreshLandedRef.current) return;
       if (refreshId === refreshStartedRef.current) retryDiscovery.current = !answer || answer.discoveryFailed;
       if (!answer) {
@@ -979,8 +1016,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }
           
           const changed = DIFFED_SESSION_FIELDS.some((field) => existing[field] !== newSession[field])
+            || !sameStrings(existing.activeRunIds, newSession.activeRunIds)
+            || existing.agentStatus?.note !== newSession.agentStatus?.note
+            || existing.agentStatus?.attention !== newSession.agentStatus?.attention
+            || existing.agentStatus?.expiresAt !== newSession.agentStatus?.expiresAt
             || !sameThinkingLevels(existing.thinkingLevels, newSession.thinkingLevels)
-            || !sameThinkingOptions(existing.thinkingOptions, newSession.thinkingOptions);
+            || !sameStrings(existing.thinkingOptions, newSession.thinkingOptions);
           
           if (changed) {
             hasChanges = true;
@@ -1006,17 +1047,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (mountedRef.current && refreshId >= refreshLandedRef.current) {
         setSessionsLoading(false);
       }
-      if (eventRefreshDue.current && refreshingRef.current.size === 0) {
-        void refreshSessionsRef.current();
+      if ((eventRefreshDue.current || roster.current.dirty) && refreshingRef.current.size === 0) {
+        void refreshSessionsRef.current('poll');
       }
     }
-  }, [connectionState, fetchAuthoritativeSessions, finishOpeningHistory, methods, reportSessions, rpc, setCurrentSession]);
+  }, [connectionState, fetchAuthoritativeSessions, finishOpeningHistory, methods, reportSessions, rpc, setCurrentSession, supportsRoster]);
 
   const refreshSessionsRef = useRef(refreshSessions);
   // Coalesce scheduled reads only. A manual refresh after a write must be
   // allowed to take a newer snapshot even if an earlier read is in flight.
   refreshSessionsRef.current = async (trigger) => {
     if (refreshingRef.current.size > 0 || isPollDeferred?.()) return;
+    if ((typeof document !== 'undefined' && document.visibilityState === 'hidden') || !readOnlineStatus()) return;
     // Only an accepted refresh clears the pending event. The first poll
     // after gateway backoff must still look for children independently.
     await refreshSessions(eventRefreshDue.current || retryDiscovery.current ? undefined : trigger);
@@ -1347,9 +1389,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [connectionState]);
 
+  const subscribeRoster = supportsRoster ? subscribe : null;
   // Poll sessions when connected, visible and online (reduced to 30s - WebSocket events provide real-time updates)
   useEffect(() => {
     if (connectionState !== 'connected') return;
+    const connection = newRosterConnection(supportsRoster);
+    roster.current = connection;
+    // A list-only gateway can supply native facts too. Clear them before the
+    // new viewer's first read, without changing list-only offline behavior.
+    if (supportsRoster && sessionsRef.current.length) {
+      setSessions([]);
+      setSessionsReady(false);
+      setSessionsFailure(null);
+    }
+    // Register before bootstrap: the gateway enables events before it reads
+    // the snapshot. Ignore late deliveries from a superseded socket.
+    const unsubscribeRoster = subscribeRoster?.((msg: GatewayEvent) => {
+      if (connection !== roster.current) return;
+      const gap = hasSeqGap(connection.seq, msg.seq);
+      connection.seq = updateHighestSeq(connection.seq, msg.seq);
+      if (!gap && msg.event !== 'sessions.changed') return;
+      // Deltas can be keyless or for an older incarnation. Only replace facts
+      // from a snapshot. In-flight reads drain one dirty bit in finally.
+      connection.dirty = true;
+      if (refreshingRef.current.size || connection.timer !== undefined) return;
+      connection.timer = setTimeout(() => {
+        connection.timer = undefined;
+        if (connection === roster.current) void refreshSessionsRef.current('poll');
+      }, 75);
+    });
     let iv: ReturnType<typeof setInterval> | null = null;
     let paused = false;
 
@@ -1366,6 +1434,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
     const start = () => {
       if (iv !== null) return;
+      if (paused && refreshingRef.current.size) connection.dirty = true;
       paused = false;
       void refreshSessionsRef.current('poll');
       // Polling is now just a fallback for catching missed updates
@@ -1374,8 +1443,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }, 30000);
     };
 
-    if (canPoll()) start();
-    else paused = true;
+    if (!canPoll()) paused = true;
+    else if (supportsRoster) {
+      // Let the listener fan-out mount and StrictMode discard its trial effect
+      // before sending a connection-scoped RPC that cannot be cancelled.
+      void Promise.resolve().then(() => {
+        if (connection === roster.current && canPoll()) start();
+      });
+    } else start();
 
     const onVisibility = () => {
       if (!isVisible()) {
@@ -1395,11 +1470,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       unsubscribeOnline();
+      unsubscribeRoster?.();
       if (iv !== null) clearInterval(iv);
       // A read from the previous gateway must never populate this connection.
+      clearTimeout(connection.timer);
+      // A new socket can represent a different viewer, even at the same URL.
+      // Never leave native facts behind if the next gateway is list-only or fails.
+      if (supportsRoster) {
+        setSessions([]);
+        setSessionsReady(false);
+        setSessionsFailure(null);
+      }
+      roster.current = newRosterConnection();
       invalidateRefreshes();
     };
-  }, [connectionState, invalidateRefreshes]);
+  }, [connectionState, connectionEpoch, supportsRoster, subscribeRoster, invalidateRefreshes]);
 
   // Drops sessions the gateway no longer has: their rows, pins and unread marks, and the current
   // session when it was one of them.

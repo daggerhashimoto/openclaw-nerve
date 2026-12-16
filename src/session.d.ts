@@ -1,12 +1,21 @@
 // Both builds use these types. Keep the declaration free of browser runtime imports.
 // Bump the prefix when a new client needs a field that an older relay would omit.
-export type SessionListPrefix = 'nerve.sessions.v1:';
+export type SessionListPrefix = 'nerve.sessions.v2:';
 
 /** A gateway session (main agent or sub-agent). Fields are optional due to API version variance. */
 export interface Session {
   sessionKey?: string;
   key?: string;
   id?: string;
+  /** Incarnation, not the stable session key. */
+  sessionId?: string;
+  /** Complete exact set when supplied. [] means idle; absent means unknown. */
+  activeRunIds?: string[];
+  agentStatus?: {
+    note: string;
+    expiresAt?: number;
+    attention?: 'hand' | 'key' | 'alert' | 'flag' | 'lock' | 'hourglass';
+  };
   label?: string;
   identityName?: string;
   state?: string;

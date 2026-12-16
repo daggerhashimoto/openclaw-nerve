@@ -89,9 +89,10 @@ const activeWssInstances: WebSocketServer[] = [];
 const MIN_DEFLATE_BYTES = 32 * 1024;
 const MAX_DEFLATE_BYTES = 2 * 1024 * 1024;
 
-// Keep every Session field, including nested values. The gateway's smaller row
+// Keep every Session field, projecting native roster facts separately. The gateway's smaller row
 // modes omit model controls or parent links. Force new fields to be considered here.
-const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v1:';
+const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v2:';
+const LEGACY_LIST_PREFIX = 'nerve.sessions.v1:';
 const SESSION_FIELDS = Object.keys({
   sessionKey: true, key: true, id: true, label: true, identityName: true,
   state: true, agentState: true, busy: true, processing: true, status: true,
@@ -103,20 +104,41 @@ const SESSION_FIELDS = Object.keys({
   parentSessionKey: true, parentId: true, channel: true, kind: true, displayName: true,
   startedAt: true, endedAt: true, hasActiveRun: true, lastRunError: true, lastActivityAt: true,
   spawnedBy: true, createdVia: true, lastChannel: true, participants: true,
-} satisfies Record<keyof Session, true>);
+} satisfies Record<Exclude<keyof Session, 'sessionId' | 'activeRunIds' | 'agentStatus'>, true>);
 
-/** Reduce large list replies for clients that opt in. Leave all other frames intact. */
+const ATTENTION = new Set(['hand', 'key', 'alert', 'flag', 'lock', 'hourglass']);
+
+/** Never forward arbitrary nested fields or claim an incomplete set of exact IDs. */
+function projectRosterFacts(row: Session, projected: Record<string, unknown>) {
+  if (typeof row.sessionId === 'string' && row.sessionId.trim()) projected.sessionId = row.sessionId;
+  if (Array.isArray(row.activeRunIds) && row.activeRunIds.every(id => typeof id === 'string' && id.trim())) {
+    projected.activeRunIds = row.activeRunIds;
+  }
+  const status = row.agentStatus;
+  if (typeof status?.note !== 'string' || (status.expiresAt !== undefined && !Number.isFinite(status.expiresAt))) return;
+  // Gateway 2026.12.12 limits notes to 120 UTF-16 units. Do not split a surrogate pair.
+  const note = status.note.slice(0, 120).replace(/[\uD800-\uDBFF]$/, '');
+  if (!note.trim()) return;
+  projected.agentStatus = {
+    note, expiresAt: status.expiresAt,
+    ...(status.attention && ATTENTION.has(status.attention) ? { attention: status.attention } : {}),
+  } satisfies Session['agentStatus'];
+}
+
+/** Project opted-in list and subscription replies. Leave all other frames intact. */
 function projectSessionList(data: Buffer | string, bytes: number): Buffer | string {
   // Gateway response IDs normally precede the payload. Skip parsing unrelated
   // traffic, including history and attachments that mention the marker in their body.
-  if (bytes < MIN_DEFLATE_BYTES) return data;
   const header = typeof data === 'string' ? data.slice(0, 256) : data.subarray(0, 256);
-  if (!header.includes(SESSION_LIST_PREFIX)) return data;
+  const current = header.includes(SESSION_LIST_PREFIX);
+  if (!current && (bytes < MIN_DEFLATE_BYTES || !header.includes(LEGACY_LIST_PREFIX))) return data;
+  const prefix = current ? SESSION_LIST_PREFIX : LEGACY_LIST_PREFIX;
   try {
     const reply = JSON.parse(data.toString());
     if (reply?.type !== 'res' || reply.ok !== true || typeof reply.id !== 'string'
-      || !reply.id.startsWith(SESSION_LIST_PREFIX) || !/^\d+$/.test(reply.id.slice(SESSION_LIST_PREFIX.length))) return data;
-    const rows = reply.payload?.sessions;
+      || !reply.id.startsWith(prefix) || !/^\d+$/.test(reply.id.slice(prefix.length))) return data;
+    const list = current && reply.payload?.subscribed === true ? reply.payload.list : reply.payload;
+    const rows = list?.sessions;
     if (!Array.isArray(rows) || !rows.length || rows.length > 1000) return data;
     for (const [i, row] of rows.entries()) {
       const key = row?.sessionKey || row?.key || row?.id;
@@ -125,12 +147,15 @@ function projectSessionList(data: Buffer | string, bytes: number): Buffer | stri
       for (const field of SESSION_FIELDS) {
         if (Object.hasOwn(row, field)) projected[field] = row[field];
       }
+      projectRosterFacts(row, projected);
       // Older session lists sometimes carry the channel only in origin.
       // Copy the provider alone, leaving sender details out of the projection.
       if (typeof row.origin?.provider === 'string') projected.origin = { provider: row.origin.provider };
       rows[i] = projected;
     }
     const text = JSON.stringify(reply);
+    // v2 opts into bounded rows even for small snapshots and threshold crossings.
+    if (current) return text;
     const size = Buffer.byteLength(text);
     // Crossing the compression threshold can make a smaller list cost more to send.
     return size >= MIN_DEFLATE_BYTES && size < bytes ? text : data;
@@ -156,10 +181,11 @@ export function setupWebSocketProxy(server: HttpServer | HttpsServer): void {
   const wss = new WebSocketServer({
     noServer: true,
     perMessageDeflate: {
-      // Each message gets its own dictionary. This also lets ws honor the threshold.
+      // Each message gets its own dictionary.
       serverNoContextTakeover: true,
       clientNoContextTakeover: true,
-      threshold: MIN_DEFLATE_BYTES,
+      // sendToClient applies the threshold before projection.
+      threshold: 0,
       zlibDeflateOptions: { level: 1, memLevel: 7 },
     },
   });
@@ -406,8 +432,8 @@ function createGatewayRelay(
 
   function sendToClient(data: Buffer | string, isBinary: boolean): boolean {
     const bytes = Buffer.byteLength(data);
-    const compress = handshakeComplete && !isBinary && bytes <= MAX_DEFLATE_BYTES;
-    const sent = clientSender.send(compress ? projectSessionList(data, bytes) : data, isBinary, compress);
+    const eligible = handshakeComplete && !isBinary && bytes <= MAX_DEFLATE_BYTES;
+    const sent = clientSender.send(eligible ? projectSessionList(data, bytes) : data, isBinary, eligible && bytes >= MIN_DEFLATE_BYTES);
     if (sent) gatewayToClientCount++;
     return sent;
   }

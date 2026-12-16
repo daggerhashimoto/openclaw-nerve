@@ -43,6 +43,9 @@ export interface QuestionPrompt {
   agentId?: string;
   /** Canonical session key (agent:<id>:<rest>) when the record names a session. */
   sessionKey?: string;
+  /** Only a canonical requester explicitly authorized by the Gateway, never inferred from parentage. */
+  requesterSessionKey?: string;
+  message?: string;
   runId?: string;
   createdAtMs: number;
   expiresAtMs: number;
@@ -66,7 +69,7 @@ export interface QuestionDraft {
 
 export type PromptDrafts = Record<string, QuestionDraft>;
 
-export type QuestionWindow = Pick<QuestionPrompt, 'sessionKey' | 'runId' | 'createdAtMs' | 'resolvedAtMs' | 'expiresAtMs'>;
+export type QuestionWindow = Pick<QuestionPrompt, 'sessionKey' | 'requesterSessionKey' | 'runId' | 'createdAtMs' | 'resolvedAtMs' | 'expiresAtMs'>;
 
 /** A tab-local privacy decision, without wording, options, defaults or answers. */
 export interface QuestionRedaction extends QuestionWindow {
@@ -81,7 +84,7 @@ export function questionRedactions(prompt: QuestionPrompt): QuestionRedaction[] 
   const { sessionKey, runId } = prompt;
   const createdAtMs = prompt.localCreatedAt ? 0 : prompt.createdAtMs;
   const expiresAtMs = prompt.localExpiry ? Number.MAX_SAFE_INTEGER : prompt.expiresAtMs;
-  return [{ sessionKey, runId, createdAtMs, expiresAtMs, secretIds }];
+  return [{ sessionKey, requesterSessionKey: prompt.requesterSessionKey, runId, createdAtMs, expiresAtMs, secretIds }];
 }
 
 export interface QuestionsState {
@@ -150,6 +153,7 @@ function parseQuestion(raw: unknown): QuestionItem | null {
   const options = Array.isArray(raw.options)
     ? raw.options.map(parseOption).filter((o): o is QuestionOption => o !== null)
     : [];
+  const privateField = raw.isSecret === true || Boolean(raw.secretStore);
   const defaults = Array.isArray(raw.defaultAnswers) && raw.defaultAnswers.every((v) => typeof v === 'string')
     ? raw.defaultAnswers as string[]
     : undefined;
@@ -157,12 +161,12 @@ function parseQuestion(raw: unknown): QuestionItem | null {
     questionId,
     header: typeof raw.header === 'string' ? raw.header : '',
     question,
-    options,
+    options: privateField ? [] : options,
     ...(raw.multiSelect === true ? { multiSelect: true } : {}),
     ...(raw.allowEmpty === true ? { allowEmpty: true } : {}),
     ...(raw.answerFormat === 'lines' ? { answerFormat: 'lines' as const } : {}),
-    ...(raw.isSecret !== true && defaults && defaults.length > 0 ? { defaultAnswers: defaults } : {}),
-    ...(raw.isSecret === true ? { isSecret: true } : {}),
+    ...(!privateField && defaults && defaults.length > 0 ? { defaultAnswers: defaults } : {}),
+    ...(privateField ? { isSecret: true } : {}),
   };
 }
 
@@ -204,10 +208,17 @@ export function parseQuestionRecord(raw: unknown): QuestionPrompt | null {
   const expiresAtMs = expires ?? createdAtMs + 15 * 60_000;
   const agentId = nonEmptyString(raw.agentId) ?? undefined;
   const sessionKey = canonicalQuestionSessionKey(nonEmptyString(raw.sessionKey) ?? undefined, agentId);
+  const requester = nonEmptyString(raw.requesterSessionKey);
+  const requesterSessionKey = sessionKey && requester && requester !== sessionKey &&
+    /^agent:[^:\s]+:[^\s]+$/u.test(requester) ? requester : undefined;
+  const message = nonEmptyString(raw.message);
   const status = parseStatus(raw.status) ?? 'pending';
   const answers = parseAnswers(raw.answers);
+  if (answers) for (const q of questions) if (q?.isSecret) delete answers[q.questionId];
   return {
     id,
+    ...(requesterSessionKey ? { requesterSessionKey } : {}),
+    ...(message && !questions.some(q => q?.question === message) ? { message } : {}),
     questions: questions as QuestionItem[],
     ...(agentId ? { agentId } : {}),
     ...(sessionKey ? { sessionKey } : {}),
@@ -431,8 +442,13 @@ export function applyRequested(state: QuestionsState, prompt: QuestionPrompt): Q
   const existing = state.prompts[prompt.id];
   // An ended prompt does not come back to life from a late or replayed request.
   if (existing && existing.status !== 'pending') return state;
-  // A late snapshot or replay must not roll back a renewal.
-  if (existing && prompt.expiresAtMs < existing.expiresAtMs) return state;
+  // A requester losing access must not leave its draft behind for the worker or another requester.
+  if (existing && (existing.requesterSessionKey !== prompt.requesterSessionKey || existing.sessionKey !== prompt.sessionKey)) {
+    state = dropPrompt(state, prompt.id);
+  } else if (existing && prompt.expiresAtMs < existing.expiresAtMs) {
+    // A late snapshot or replay must not roll back a renewal.
+    return state;
+  }
   if (prompt.status !== 'pending') return state;
   return {
     ...state,
@@ -490,7 +506,7 @@ export function applyPendingList(
   let next = state;
   const listedIds = new Set(listed.map((p) => p.id));
   for (const prompt of listed) {
-    if (prompt.status !== 'pending') continue;
+    if (prompt.status !== 'pending' || arrivedDuringList.has(prompt.id)) continue;
     const existing = next.prompts[prompt.id];
     if (existing?.locallyExpired) {
       if (prompt.expiresAtMs <= existing.expiresAtMs || prompt.expiresAtMs <= nowMs) continue;
@@ -565,9 +581,14 @@ export function setStep(state: QuestionsState, promptId: string, step: number): 
 
 // ─── Selectors ──────────────────────────────────────────────────────────────
 
-/** Whether a prompt belongs in a session's dock. Sessionless prompts show wherever the operator is. */
-export function promptBelongsTo(prompt: Pick<QuestionPrompt, 'sessionKey'>, sessionKey: string): boolean {
-  return !prompt.sessionKey || prompt.sessionKey === sessionKey;
+/** One prompt, even when the worker and the requester both display it. */
+export function promptSessions(prompt: Pick<QuestionPrompt, 'sessionKey' | 'requesterSessionKey'>): string[] {
+  if (!prompt.sessionKey) return [];
+  return prompt.requesterSessionKey ? [prompt.sessionKey, prompt.requesterSessionKey] : [prompt.sessionKey];
+}
+
+export function promptBelongsTo(prompt: Pick<QuestionPrompt, 'sessionKey' | 'requesterSessionKey'>, sessionKey: string): boolean {
+  return !prompt.sessionKey || prompt.sessionKey === sessionKey || prompt.requesterSessionKey === sessionKey;
 }
 
 /** Pending prompts for a session, oldest first. */
@@ -589,7 +610,7 @@ export function redactionsForSession(state: QuestionsState, sessionKey: string):
 /** Ended prompts for a session, in the order they ended: the transcript's summaries. */
 export function resolvedForSession(state: QuestionsState, sessionKey: string): QuestionPrompt[] {
   return Object.values(state.prompts)
-    .filter((p) => p.status !== 'pending' && p.sessionKey === sessionKey)
+    .filter((p) => p.status !== 'pending' && !!p.sessionKey && promptBelongsTo(p, sessionKey))
     .sort((a, b) => (a.resolvedAtMs ?? 0) - (b.resolvedAtMs ?? 0));
 }
 
@@ -597,7 +618,7 @@ export function resolvedForSession(state: QuestionsState, sessionKey: string): Q
 export function sessionsAwaitingAnswer(state: QuestionsState): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   for (const prompt of Object.values(state.prompts)) {
-    if (prompt.status === 'pending' && prompt.sessionKey) out[prompt.sessionKey] = true;
+    if (prompt.status === 'pending') for (const key of promptSessions(prompt)) out[key] = true;
   }
   return out;
 }

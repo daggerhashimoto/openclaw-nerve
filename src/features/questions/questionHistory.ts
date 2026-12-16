@@ -144,7 +144,7 @@ export class QuestionHistory {
       const invalid = this.calls.has(id) || duplicate || source.__openclaw?.truncated
         || (source.role !== 'assistant' && source.role !== 'custom');
       const prompt = invalid ? null : parseQuestionRecord({
-        id: `history:${tool}:${id}`, questions, runId: source.__openclaw?.runId,
+        id: `history:${tool}:${id}`, questions, message: args.message, runId: source.__openclaw?.runId,
         sessionKey: this.sessionKey, createdAtMs: at,
       });
       this.calls.set(id, { tool, prompt });

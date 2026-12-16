@@ -33,6 +33,7 @@
  */
 
 import { rosterAttention } from './rosterAttention';
+import { promptSessions } from '@/features/questions/questionModel';
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { NightReplies } from './NightReplies';
@@ -320,7 +321,7 @@ function questionAttentionItem(prompt: QuestionPrompt, agentId: string | undefin
     deadline: prompt.expiresAtMs,
     priority: 'high',
     freshness: 'live',
-    open: prompt.sessionKey ? { type: 'session', key: prompt.sessionKey } : null,
+    open: prompt.sessionKey ? { type: 'session', key: prompt.requesterSessionKey ?? prompt.sessionKey } : null,
     detail: { sessionKey: prompt.sessionKey },
   };
 }
@@ -589,7 +590,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   }, [questions, now]);
 
   const promptSessionKeys = useMemo(
-    () => new Set(allPendingPrompts.flatMap((p) => (p.sessionKey ? [p.sessionKey] : []))),
+    () => new Set(allPendingPrompts.flatMap(promptSessions)),
     [allPendingPrompts],
   );
 

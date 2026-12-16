@@ -1,6 +1,8 @@
 /** Only retain the answered grants, never the hello's device token or a requested scope list. */
 export interface NativeAttention {
   progress: boolean;
+  requester: boolean;
+  questions: boolean;
 }
 
 export function readNativeAttention(payload: unknown, viewerToken: boolean, trustedRelay = false): NativeAttention | null {
@@ -13,5 +15,7 @@ export function readNativeAttention(payload: unknown, viewerToken: boolean, trus
   const admin = grants.has('operator.admin');
   return {
     progress: admin || grants.has('operator.read') || grants.has('operator.write'),
+    questions: admin || grants.has('operator.questions'),
+    requester: viewerToken && (admin || grants.has('operator.questions')),
   };
 }

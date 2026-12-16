@@ -303,6 +303,8 @@ export function QuestionDock({
 
           {/* The question */}
           <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2.5">
+            {prompt.requesterSessionKey && <p className="break-all text-xs text-muted-foreground">From {prompt.sessionKey}</p>}
+            {prompt.message && <p className="mb-2 whitespace-pre-wrap break-words text-sm">{prompt.message}</p>}
             <h2 id={headingId} className="text-[1rem] font-semibold leading-[1.45] text-foreground">
               {prompt.questions.length > 1 && (
                 <span className="mr-2 font-mono text-[0.8rem] font-normal tabular text-muted-foreground">{step + 1} of {prompt.questions.length}</span>

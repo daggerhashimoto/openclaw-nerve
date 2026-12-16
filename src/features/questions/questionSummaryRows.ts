@@ -20,6 +20,7 @@ export function summaryAnswerText(prompt: QuestionPrompt, questionIndex: number)
 /** Plain text of a summary, for search and copy. */
 export function questionSummaryText(prompt: QuestionPrompt): string {
   const lines = [outcomeWords(prompt)];
+  if (prompt.message) lines.push(prompt.message);
   prompt.questions.forEach((q, i) => {
     const answer = summaryAnswerText(prompt, i);
     lines.push(answer ? `${q.question} ${answer}` : q.question);
@@ -55,8 +56,10 @@ export function questionSummaryMessage(prompt: QuestionPrompt): ChatMsg {
 
 /** Even a single run can ask the same question more than once. */
 function overlaps(history: QuestionWindow, live: QuestionWindow): boolean {
-  if (history.sessionKey && live.sessionKey && history.sessionKey !== live.sessionKey) return false;
-  if (history.runId && live.runId && history.runId !== live.runId) return false;
+  const inRequester = history.sessionKey && history.sessionKey === live.requesterSessionKey;
+  if (!inRequester && history.sessionKey && live.sessionKey && history.sessionKey !== live.sessionKey) return false;
+  // The requester is a different run; its own run id is not the worker's.
+  if (!inRequester && history.runId && live.runId && history.runId !== live.runId) return false;
   // A browser receipt before the gateway issued the request is not a
   // possible end. Keep the request instant, not the entire timeout, for dedup.
   const end = Math.max(live.createdAtMs, live.resolvedAtMs ?? live.expiresAtMs);

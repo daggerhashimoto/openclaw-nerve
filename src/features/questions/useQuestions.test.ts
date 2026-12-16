@@ -356,3 +356,68 @@ describe('useQuestions', () => {
     expect(pendingForSession(result.current.state, SESSION).map((p) => p.id)).toEqual(['q-recovered']);
   });
 });
+
+describe('requester-scoped questions', () => {
+  const parent = 'agent:main:main';
+  const delegated = lifestyleRecord({ requesterSessionKey: parent, message: 'Choose a destination',
+    questions: [{ questionId: 'key', question: 'Private key?', isSecret: true, options: [] }] });
+
+  it('shares one prompt, one masked draft and one resolution in both rooms', async () => {
+    const { hook, emit, calls } = setup();
+    emit('question.requested', delegated);
+    const api = hook.result.current;
+    expect(pendingForSession(api.state, parent)[0]).toBe(pendingForSession(api.state, SESSION)[0]);
+    expect(pendingForSession(api.state, parent)[0]).toMatchObject({ message: delegated.message, sessionKey: SESSION });
+    expect(pendingForSession(api.state, 'agent:main:other')).toEqual([]);
+    act(() => { api.routeComposerMessage(parent, 'private answer'); });
+    await act(async () => {
+      const accepted = api.submit('q-1');
+      expect(await api.skip('q-1')).toBe(false);
+      expect(await accepted).toBe(true);
+    });
+    expect(calls.filter(call => call.method === 'question.resolve')).toHaveLength(1);
+    const state = hook.result.current.state;
+    expect(JSON.stringify(state)).not.toContain('private answer');
+    for (const room of [parent, SESSION]) {
+      expect(pendingForSession(state, room)).toEqual([]);
+      expect(resolvedForSession(state, room)[0]).toMatchObject({ id: 'q-1', status: 'answered' });
+    }
+  });
+
+  it('drops the parent and its draft if the next authorized list revokes the requester', async () => {
+    const list = [delegated];
+    const { hook } = setup({ list });
+    await waitFor(() => expect(pendingForSession(hook.result.current.state, parent)).toHaveLength(1));
+    act(() => { hook.result.current.routeComposerMessage(parent, 'private answer'); });
+    list[0] = { ...delegated, requesterSessionKey: null } as typeof delegated;
+    await act(async () => { await hook.result.current.refresh(); });
+    expect(pendingForSession(hook.result.current.state, parent)).toEqual([]);
+    expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1);
+    expect(JSON.stringify(hook.result.current.state)).not.toContain('private answer');
+  });
+
+  it('forgets requester context on denial and ignores a late successful list', async () => {
+    const { hook, rpc, emit } = setup();
+    emit('question.requested', delegated);
+    act(() => { hook.result.current.routeComposerMessage(parent, 'private answer'); });
+    let finish!: (value: unknown) => void;
+    rpc.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    act(() => { void hook.result.current.refresh(); });
+    rpc.mockRejectedValueOnce(new Error('forbidden'));
+    await act(async () => { await hook.result.current.refresh(); });
+    await act(async () => finish({ questions: [delegated] }));
+    expect(hook.result.current.state.prompts).toEqual({});
+    expect(JSON.stringify(hook.result.current.state)).not.toContain('private answer');
+  });
+
+  it('does not route a requester from a service connection or a noncanonical key', async () => {
+    const { hook, initialProps, emit } = setup();
+    hook.rerender({ ...initialProps, requesterEnabled: false, connectionEpoch: 1 });
+    emit('question.requested', delegated);
+    expect(pendingForSession(hook.result.current.state, parent)).toEqual([]);
+    hook.rerender({ ...initialProps, connectionEpoch: 2 });
+    emit('question.requested', { ...delegated, requesterSessionKey: 'main' });
+    expect(pendingForSession(hook.result.current.state, parent)).toEqual([]);
+    expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1);
+  });
+});

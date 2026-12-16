@@ -326,6 +326,14 @@ describe('question summaries from chat.history', () => {
     expectPrivateHistory(state);
   });
 
+  it('redacts a delegated private answer in requester history even when the worker run differs', () => {
+    const state = applyRequested(EMPTY_QUESTIONS_STATE, {
+      ...secretPrompt, sessionKey: 'agent:worker:main', requesterSessionKey: sessionKey, runId: 'worker-run',
+    });
+    expectPrivateHistory(state);
+    expectPrivateHistory(applyPendingList(state, []));
+  });
+
   it('applies pending privacy only to the relevant room and run, without inserting a summary', () => {
     const waiting = applyRequested(EMPTY_QUESTIONS_STATE, secretPrompt);
     expectPrivateHistory(waiting);

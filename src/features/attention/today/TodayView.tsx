@@ -23,6 +23,7 @@
  * per browser. While any row is open the order is frozen (useStableOrder).
  */
 
+import { promptSessions } from '@/features/questions/questionModel';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { dayHeading, dayWord } from './dayHeading';
 import { ChevronRight } from 'lucide-react';
@@ -312,7 +313,7 @@ export const TodayView = memo(function TodayView({
   }, [summarizeActive, day.chats, board.failingNow, seenFailingKeys]);
   // Include active ask_user prompts and exclude suppressed stale chat asks on those same sessions.
   const promptSessionKeys = useMemo(
-    () => (summarizeActive ? new Set(actionableQuestions.flatMap((prompt) => (prompt.sessionKey ? [prompt.sessionKey] : []))) : new Set<string>()),
+    () => (summarizeActive ? new Set(actionableQuestions.flatMap(promptSessions)) : new Set<string>()),
     [summarizeActive, actionableQuestions],
   );
   const waitingForFacts = useMemo<AttentionItem[]>(() => {
@@ -334,7 +335,7 @@ export const TodayView = memo(function TodayView({
         deadline: prompt.expiresAtMs,
         priority: 'high',
         freshness: 'live',
-        open: prompt.sessionKey ? { type: 'session', key: prompt.sessionKey } : null,
+        open: prompt.sessionKey ? { type: 'session', key: prompt.requesterSessionKey ?? prompt.sessionKey } : null,
         detail: { ask, sessionKey: prompt.sessionKey },
       };
     });

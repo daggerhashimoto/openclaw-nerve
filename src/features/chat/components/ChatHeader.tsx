@@ -13,6 +13,7 @@ interface ChatHeaderProps {
   onReset?: () => void;
   onAbort: () => void;
   canStop?: boolean;
+  processes?: React.ReactNode;
   isGenerating: boolean;
   /** The open session's agent, set as the nameplate at the head of the row. */
   agentName?: string;
@@ -59,6 +60,7 @@ export function ChatHeader({
   onReset,
   onAbort,
   canStop = true,
+  processes,
   isGenerating,
   agentName = 'Agent',
   sessionName,
@@ -271,6 +273,7 @@ export function ChatHeader({
           )}
         </div>
 
+        {processes}
         {onCall && !callAbsent && (
           <button
             type="button"

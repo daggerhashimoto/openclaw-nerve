@@ -20,6 +20,7 @@ type Display = {
   snapshotFree?: boolean;
   ready?: boolean;
   more?: number;
+  revision: number;
 };
 
 export interface Intervention {
@@ -32,6 +33,10 @@ export interface Intervention {
   refresh: () => void;
   hideNotice: () => void;
   more?: () => void;
+  processes?: {
+    key: string; sessionId: string; canStop: boolean; rpc: Rpc; revision: string;
+    current: () => boolean;
+  };
 }
 
 type Controller = {
@@ -44,7 +49,7 @@ type Controller = {
   hideNotice: () => void;
 };
 
-const empty: Display = { rows: [] };
+const empty: Display = { rows: [], revision: 0 };
 
 function denied(error: unknown) {
   const code = (error as { code?: string })?.code;
@@ -91,12 +96,13 @@ export function useIntervention(
   const enabled = connectionState === 'connected' && Boolean(key && validId(sessionId) && (access?.read || access?.stop) && methods);
   const history = enabled && methods?.has('chat.history') && modern;
   const write = enabled && access?.write && row && writable(row);
+  const processes = enabled && access?.read && methods?.has('sessions.processes.list');
   const own = enabled && access?.profileId && methods?.has('chat.pendingInputs.own');
   const [revision, setRevision] = useState(0);
-  const scope = useMemo(() => ({ key, sessionId, enabled, history, write, own, modern, connectionState, connectionEpoch,
+  const scope = useMemo(() => ({ key, sessionId, enabled, history, write, processes, own, modern, connectionState, connectionEpoch,
     profile: access?.profileId, custody: access?.custody, read: access?.read, stop: access?.stop, methods,
     role: row?.sharingRole, invite: row?.invitedAccess, denied: row?.sendDisabledReason, revision }),
-  [key, sessionId, enabled, history, write, own, modern, connectionState, connectionEpoch,
+  [key, sessionId, enabled, history, write, processes, own, modern, connectionState, connectionEpoch,
     access?.profileId, access?.custody, access?.read, access?.stop, methods, row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, revision]);
   const [value, publish] = useState<{ scope: object; display: Display }>();
   const display = value?.scope === scope ? value.display : empty;
@@ -145,7 +151,7 @@ export function useIntervention(
   useLayoutEffect(() => { latest.current = { scope, actions, canStop, subscribe, resolveStop, stopToken, row }; });
 
   useLayoutEffect(() => {
-    if (!enabled || !sessionId || !methods || (!history && !own && !access?.stop)) return;
+    if (!enabled || !sessionId || !methods || (!history && !processes && !own && !access?.stop)) return;
     const id = JSON.stringify([key, sessionId]);
     const local = submissions.get(id) ?? new Set<string>();
     submissions.set(id, local);
@@ -188,7 +194,7 @@ export function useIntervention(
       clearTimeout(timer);
       clearTimeout(poll);
       set({ ...empty, ready: false, busy: false, exact: undefined, snapshotFree: false, runId: undefined, active: false, more: undefined,
-        notice: undefined });
+        notice: undefined, revision: state.revision + 1 });
     }
     function schedule() {
       clearTimeout(timer);
@@ -402,7 +408,7 @@ export function useIntervention(
       off();
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [scope, enabled, key, sessionId, methods, access?.custody, access?.read, access?.stop, access?.profileId, history, own, rpc, submissions, attempts, selectedRun]);
+  }, [scope, enabled, key, sessionId, methods, access?.custody, access?.read, access?.stop, access?.profileId, history, processes, own, rpc, submissions, attempts, selectedRun]);
 
   // Keep the ChatState context stable while only stream text changes.
   return useMemo(() => {
@@ -416,6 +422,12 @@ export function useIntervention(
         else current()?.hideNotice();
       },
       more: display.more ? () => current()?.refresh(display.more) : undefined,
+      processes: processes && sessionId && display.ready !== false ? {
+        key, sessionId, rpc, canStop: Boolean(write && methods?.has('sessions.processes.stop')),
+        revision: JSON.stringify([connectionEpoch, key, sessionId, revision, display.revision, write,
+          row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, access?.profileId]),
+        current: () => Boolean(current()),
+      } : undefined,
     } : undefined;
     return {
       historyRpc, intervention,
@@ -438,6 +450,7 @@ export function useIntervention(
       },
       clear: () => current()?.clear(),
     };
-  }, [scope, enabled, legacyStop, display, canStop, actions, key, rpc,
-    historyRpc, targetRun, stopToken, sessionId, submissions, history, access?.read]);
+  }, [scope, enabled, legacyStop, display, canStop, actions, processes, sessionId, key, rpc, write, methods,
+    connectionEpoch, revision, row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, access?.profileId,
+    historyRpc, targetRun, stopToken, submissions, history, access?.read]);
 }

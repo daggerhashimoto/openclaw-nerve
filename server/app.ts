@@ -23,6 +23,7 @@ import { resolveCorsOrigin } from './lib/origin-utils.js';
 
 import healthRoutes from './routes/health.js';
 import authRoutes from './routes/auth.js';
+import canvasRoutes from './routes/canvas.js';
 import ttsRoutes from './routes/tts.js';
 import transcribeRoutes from './routes/transcribe.js';
 import tokensRoutes from './routes/tokens.js';
@@ -93,7 +94,7 @@ app.use('*', cacheHeaders);
 // ── API routes ───────────────────────────────────────────────────────
 
 const routes = [
-  healthRoutes, authRoutes, ttsRoutes, transcribeRoutes,
+  healthRoutes, authRoutes, canvasRoutes, ttsRoutes, transcribeRoutes,
   tokensRoutes, memoriesRoutes, eventsRoutes, serverInfoRoutes, systemResourcesRoutes,
   codexLimitsRoutes, claudeCodeLimitsRoutes, versionRoutes, versionCheckRoutes,
   gatewayRoutes, connectDefaultsRoutes,

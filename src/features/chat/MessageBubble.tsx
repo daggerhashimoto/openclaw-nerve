@@ -292,7 +292,9 @@ function MessageBubbleInner({ msg, pinned, onPin, index, isCollapsed, isMemoryCo
         <p className="m-0 whitespace-pre-wrap break-words"><SearchHighlight text={displayContent} query={searchQuery} /></p>
       ) : (
         <Suspense fallback={<div data-loading-reply="" className="text-[0.8rem] text-muted-foreground">Loading</div>}>
-          <MarkdownRenderer content={displayContent} searchQuery={searchQuery} suppressImages={isAssistant} embedGoogleMaps onOpenWorkspacePath={onOpenWorkspacePath} pathLinkPrefixes={pathLinkPrefixes} pathLinkAliases={pathLinkAliases} onOpenBeadId={onOpenBeadId} />
+          <MarkdownRenderer
+            reviewedPreviews={isAssistant && !msg.intermediate && !msg.streaming && !msg.failed && !msg.pending}
+            content={displayContent} searchQuery={searchQuery} suppressImages={isAssistant} embedGoogleMaps onOpenWorkspacePath={onOpenWorkspacePath} pathLinkPrefixes={pathLinkPrefixes} pathLinkAliases={pathLinkAliases} onOpenBeadId={onOpenBeadId} />
         </Suspense>
       )}
       {showMore}
@@ -464,6 +466,7 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   
   // Message identity and state
   if (prev.index !== next.index) return false;
+  if (prev.msg.role !== next.msg.role) return false;
   if (prev.pinned !== next.pinned || prev.onPin !== next.onPin || (next.onPin && prev.msg !== next.msg)) return false;
   if (prev.memoryKey !== next.memoryKey) return false;
   if (prev.msg.tempId !== next.msg.tempId) return false;

@@ -219,4 +219,23 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     expect(result.current.status.state).toBe('live');
     expect(result.current.runs['c-b']).toHaveLength(1);
   });
+
+  it('reports disappeared jobs, drops their receipts and resets coverage at midnight', async () => {
+    const job = makeCron('one', 'One shot', NOW);
+    const fetchMock = vi.fn(async () => makeResponse({ ok: true, result: { entries: [{ ts: NOW }], partial: false } }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const { result, rerender } = renderHook(({ crons, dayStart }) =>
+      useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart }),
+    { initialProps: { crons: [job], dayStart: NOW - HOUR } });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledWith('/api/crons/one/runs', expect.objectContaining({
+      headers: { 'X-Nerve-Run-Since': String(NOW - HOUR) },
+    }));
+    expect(result.current.runs.one).toHaveLength(1);
+    rerender({ crons: [], dayStart: NOW - HOUR });
+    expect(result.current.runs).toEqual({});
+    expect(result.current.missingJobs).toBe(true);
+    rerender({ crons: [], dayStart: NOW + 8 * HOUR });
+    expect(result.current.missingJobs).toBe(false);
+  });
 });

@@ -24,6 +24,7 @@ import { Hono, type Context } from 'hono';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { readCronReceipts } from '../lib/cron-receipts.js';
 import { config } from '../lib/config.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
 import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
@@ -124,30 +125,30 @@ function getCronJobsFromResult(result: unknown): Record<string, unknown>[] {
   return Array.isArray(result) ? result as Record<string, unknown>[] : [];
 }
 
-function getCronRunEntriesFromResult(result: unknown): Record<string, unknown>[] {
-  const r = result as { entries?: unknown; runs?: unknown; details?: { entries?: unknown; runs?: unknown } };
-  if (Array.isArray(r?.entries)) return r.entries as Record<string, unknown>[];
-  if (Array.isArray(r?.runs)) return r.runs as Record<string, unknown>[];
-  if (Array.isArray(r?.details?.entries)) return r.details.entries as Record<string, unknown>[];
-  if (Array.isArray(r?.details?.runs)) return r.details.runs as Record<string, unknown>[];
-  return Array.isArray(result) ? result as Record<string, unknown>[] : [];
-}
-
 function getManualCronRunsFilePath(jobId: string): string {
   return join(MANUAL_CRON_RUNS_DIR, `${jobId}.jsonl`);
 }
 
-async function readManualCronRunEntries(jobId: string): Promise<Record<string, unknown>[]> {
+async function readManualCronRunEntries(jobId: string) {
+  const entries: Record<string, unknown>[] = [];
+  let partial = false;
+  if (!jobId || /[\\/]/.test(jobId)) return { entries, partial: true };
   try {
     const raw = await fs.readFile(getManualCronRunsFilePath(jobId), 'utf8');
-    return raw
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
-  } catch {
-    return [];
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line);
+        if (row && typeof row === 'object' && !Array.isArray(row) && (!row.jobId || row.jobId === jobId)) entries.push(row);
+        else partial = true;
+      } catch {
+        partial = true;
+      }
+    }
+  } catch (error) {
+    partial = (error as NodeJS.ErrnoException).code !== 'ENOENT';
   }
+  return { entries, partial };
 }
 
 function sortCronRunEntries(entries: Record<string, unknown>[]): Record<string, unknown>[] {
@@ -167,7 +168,7 @@ async function mergeManualRunStateIntoJobs(jobs: Record<string, unknown>[]): Pro
         : '';
     if (!jobId) return job;
 
-    const latestManualEntry = sortCronRunEntries(await readManualCronRunEntries(jobId))[0];
+    const latestManualEntry = sortCronRunEntries((await readManualCronRunEntries(jobId)).entries)[0];
     const latestManualTs = Number(latestManualEntry?.ts || latestManualEntry?.runAtMs || 0);
     if (!latestManualTs) return job;
 
@@ -179,6 +180,9 @@ async function mergeManualRunStateIntoJobs(jobs: Record<string, unknown>[]): Pro
       ...job,
       state: {
         ...state,
+        // Keep the legacy list timestamp without assigning scheduler status to a manual spawn.
+        schedulerLastRunAtMs: gatewayLastRunTs,
+        lastManualAtMs: latestManualTs,
         lastRunAtMs: latestManualTs,
       },
     };
@@ -229,20 +233,6 @@ function replaceCronJobsInResult(result: unknown, jobs: Record<string, unknown>[
   return result;
 }
 
-/** The gateway's run history, and what is missing when the gateway does not offer it. */
-async function getGatewayCronRunEntries(jobId: string): Promise<{ entries: Record<string, unknown>[]; missing: string | null }> {
-  try {
-    const gatewayResult = await gatewayRpcCall('cron.runs', { id: jobId, limit: 10 });
-    return { entries: getCronRunEntriesFromResult(gatewayResult), missing: null };
-  } catch (err) {
-    const missing = unsupportedRequirement(err);
-    if (!missing) {
-      console.warn('[crons] gateway runs unavailable, falling back to manual history only:', (err as Error).message);
-    }
-    return { entries: [], missing };
-  }
-}
-
 /**
  * List every cron job. cron.list returns at most 200 jobs per page and reports
  * hasMore/nextOffset beyond that, so follow the pages instead of dropping jobs.
@@ -258,7 +248,22 @@ async function listAllCronJobs(timeoutMs?: number): Promise<{ result: unknown; j
     jobs.push(...getCronJobsFromResult(page));
     pages += 1;
   }
-  return { result: pages > 1 ? { ...(first as object), hasMore: false, nextOffset: null } : first, jobs };
+  // A stopped list must not certify complete receipt coverage. Offsets may
+  // overlap while jobs are added/removed; never count the same job twice.
+  const seen = new Set<unknown>();
+  const unique = jobs.filter(job => {
+    const id = job.id ?? job.jobId;
+    if (!id) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  const incomplete = page?.hasMore === true || unique.length !== jobs.length;
+  const result = pages > 1 || incomplete ? {
+    ...(first as object), hasMore: page?.hasMore === true, nextOffset: page?.nextOffset ?? null,
+    ...(incomplete ? { partial: true } : {}),
+  } : first;
+  return { result, jobs: unique };
 }
 
 function deriveAgentIdFromSessionKey(sessionKey?: string): string | undefined {
@@ -371,19 +376,26 @@ app.post('/api/crons/:id/run', rateLimitGeneral, async (c) => {
 app.get('/api/crons/:id/runs', rateLimitGeneral, async (c) => {
   const id = c.req.param('id');
   try {
-    const { entries: gatewayEntries, missing } = await getGatewayCronRunEntries(id);
-    const manualEntries = await readManualCronRunEntries(id);
-    const entries = sortCronRunEntries([...gatewayEntries, ...manualEntries]).slice(0, 10);
-    const result = {
-      entries,
-      total: entries.length,
-      offset: 0,
-      limit: 10,
-      hasMore: false,
-      nextOffset: null,
-    };
+    const start = c.req.header('X-Nerve-Run-Since');
+    const since = start === undefined ? undefined : Number(start);
+    if (since !== undefined && (!Number.isSafeInteger(since) || since < 0 || !start?.trim())) {
+      return c.json({ ok: false, error: 'Invalid run window' }, 400);
+    }
+    c.header('Cache-Control', 'no-store');
+    const deadline = Date.now() + 12_000;
+    const manual = await readManualCronRunEntries(id);
+    const { result, failure } = await readCronReceipts(id, since, (params) => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || c.req.raw.signal.aborted) throw new Error('Run window expired');
+      return gatewayRpcCall('cron.runs', params, remaining);
+    }, manual.entries);
+    if (manual.partial) {
+      result.partial = true;
+      result.gaps.push('manual history incomplete');
+    }
+    const missing = failure ? unsupportedRequirement(failure) : null;
     // No cron.runs on this gateway and no older manual runs to show: say so rather than "no runs"
-    if (missing && entries.length === 0) return gatewayUnsupportedRead(c, missing, { result });
+    if (missing && result.entries.length === 0) return gatewayUnsupportedRead(c, missing, { result });
     return c.json({ ok: true, result });
   } catch (err) {
     return cronFailure(c, 'runs', err);

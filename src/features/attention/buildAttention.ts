@@ -353,7 +353,7 @@ function cronItems(
       open: { type: 'cron' as const, id: job.id },
     };
     const runs = [...(runsByJob?.[job.id] ?? [])]
-      .filter((entry) => entry.status.toLowerCase() !== 'skipped')
+      .filter((entry) => !entry.manual && entry.status.toLowerCase() !== 'skipped')
       .sort((a, b) => b.at - a.at);
     const newest = runs[0];
     const newestIsLater = newest !== undefined && (lastRun === undefined || newest.at > lastRun);

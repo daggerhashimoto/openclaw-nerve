@@ -62,7 +62,7 @@ async function loadCrons(signal: AbortSignal): Promise<CronJob[]> {
   const res = await fetchGatewayRoute(CRONS_URL, { signal });
   const data = await res.json().catch(() => null) as {
     ok?: boolean;
-    result?: { jobs?: unknown; details?: { jobs?: unknown } } | unknown[];
+    result?: { jobs?: unknown; details?: { jobs?: unknown }; partial?: boolean; hasMore?: boolean } | unknown[];
     error?: string;
   } | null;
   // No crons on this gateway: the source turns off (below), and nothing is listed meanwhile.
@@ -77,7 +77,11 @@ async function loadCrons(signal: AbortSignal): Promise<CronJob[]> {
         ? result.details.jobs
         : null;
   if (!rawJobs || !rawJobs.every(isRecord)) throw new Error('Unexpected response');
-  return rawJobs.map(normalizeCronJob);
+  const jobs = rawJobs.map(normalizeCronJob);
+  if (isRecord(result) && (result.partial === true || result.hasMore === true)) {
+    return jobs.map(job => ({ ...job, listPartial: true }));
+  }
+  return jobs;
 }
 
 export function useAttentionSources(

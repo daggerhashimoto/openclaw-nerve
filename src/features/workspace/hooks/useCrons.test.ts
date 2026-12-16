@@ -3,6 +3,16 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { normalizeCronJob, useCrons } from './useCrons';
 
 describe('normalizeCronJob', () => {
+  it('does not give a manual spawn the scheduler’s last status or time', () => {
+    const job = normalizeCronJob({ id: 'job', state: {
+      lastRunAtMs: 2000, lastManualAtMs: 2000, schedulerLastRunAtMs: 1000, lastRunStatus: 'error',
+    } });
+    expect(job.lastRun).toBe(new Date(1000).toISOString());
+    expect(job.lastStatus).toBe('error');
+    expect(job.lastManualAtMs).toBe(2000);
+  });
+
+
   it('preserves explicit root routing fields from the gateway', () => {
     const job = normalizeCronJob({
       id: 'cron-1',

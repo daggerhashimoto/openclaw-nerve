@@ -10,5 +10,5 @@ export function isOkCronStatus(status?: string): boolean {
 export function isFailedCronStatus(status?: string): boolean {
   if (!status) return false;
   const normalized = status.toLowerCase();
-  return !OK_STATUSES.has(normalized) && normalized !== 'skipped';
+  return ['error', 'failed', 'failure', 'timeout', 'timed-out'].includes(normalized);
 }

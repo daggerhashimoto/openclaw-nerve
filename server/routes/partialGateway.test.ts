@@ -88,7 +88,10 @@ describe('crons on a partial gateway', () => {
       const res = await app.request('/api/crons/job-1/runs');
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
-        result: { entries: [], total: 0, offset: 0, limit: 10, hasMore: false, nextOffset: null },
+        result: {
+          entries: [], total: 0, offset: 0, limit: 100, hasMore: false, nextOffset: null,
+          partial: true, gaps: ['history unavailable'],
+        },
         ...TYPED,
         missing: 'cron.runs',
       });

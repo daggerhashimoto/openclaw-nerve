@@ -14,7 +14,7 @@
  *
  * Failing holds the board's failing lane, each with its main action. Done today is a timeline,
  * strictly newest first: tasks (with the pull requests they merged) and cron failures that
- * recovered, then every successful cron run folded into one quiet line. Finished rows keep a
+ * recovered, then the day's execution counts folded into one line. Finished rows keep a
  * dark pane; the agent's hue is on its name only.
  *
  * Writes are the operator's own: Run now and Pause through Now's item actions, and Reply, Nudge
@@ -30,6 +30,7 @@ import { Pane } from '@/components/ui/Pane';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { CronReceiptFacts } from '@/features/workspace/CronReceiptFacts';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { useAgentHues, nameHueStyle } from '@/lib/agentColors';
 import { timeAgo } from '@/lib/formatting';
@@ -59,6 +60,7 @@ import {
   splitDeskChats,
   type ChatRow,
   type CronRunEntry,
+  type ReceiptCounts,
   type DayRow,
   type DaySource,
   type ReplyTarget,
@@ -136,7 +138,7 @@ export interface TodayViewProps {
   /** The sessions that request asked for: only these may shimmer while their summary is written. */
   askedSummaries?: ReadonlySet<string>;
   /** Cron run history since midnight (or earlier), from the board's one read. */
-  cronRuns: { runs: Record<string, CronRunEntry[]>; status: SourceStatus };
+  cronRuns: { runs: Record<string, CronRunEntry[]>; status: SourceStatus; partialJobs?: ReadonlySet<string>; missingJobs?: boolean };
   /** Shows Now, where what waits on the operator is. */
   onShowNow?: () => void;
   agentNames: ReadonlyMap<string, string>;
@@ -246,6 +248,8 @@ export const TodayView = memo(function TodayView({
     tasks,
     crons,
     cronRuns: cronRuns.runs,
+    partialJobs: cronRuns.partialJobs,
+    missingJobs: cronRuns.missingJobs,
     sessions,
     agentStatus,
     busyState,
@@ -254,7 +258,7 @@ export const TodayView = memo(function TodayView({
     summaries: boardSummaries,
     agentNames,
     sources: daySources,
-  }), [now, tasks, crons, cronRuns.runs, sessions, agentStatus, busyState, board, boardSummaries, agentNames, daySources]);
+  }), [now, tasks, crons, cronRuns.runs, cronRuns.partialJobs, cronRuns.missingJobs, sessions, agentStatus, busyState, board, boardSummaries, agentNames, daySources]);
 
   // Without the cron list its runs cannot be asked; the Crons note speaks for both. A lost
   // gateway is told by the view's own notice.
@@ -511,7 +515,7 @@ export const TodayView = memo(function TodayView({
 
   const doneCount = day.done.length;
   const nothingDone = doneCount === 0 && day.cronsOk.length === 0;
-  // With only the cron line under it, a 0 beside "42+ cron runs ok" reads as a bug: no count then.
+  // With only the cron line under it, a 0 beside the receipt counts reads as a bug: no count then.
   const shownDoneCount = doneCount === 0 && day.cronsOk.length > 0 ? undefined : doneCount;
   const doneSection = useMemo(
     () => (
@@ -527,6 +531,12 @@ export const TodayView = memo(function TodayView({
         {sections.open.done ? (
           <>
         <TodayNotes sources={daySources} relevant={SECTION_SOURCES.done} hidden={hiddenNote} offline={offline} compact={compact} onOpen={onOpen} />
+        {filter === null && daySources.crons.state === 'live' && (
+          <p className={cn('m-0 text-[0.8rem] text-muted-foreground', compact && 'px-4')}>
+            {stats.cronPartial && 'Partial cron history. '}
+            Since local midnight · listed jobs only. Removed jobs are not included.
+          </p>
+        )}
         {nothingDone ? (
           <Empty compact={compact} hidden={hasNotes(daySources, 'done', gateHidden)}>{`Nothing has finished ${yet}.`}</Empty>
         ) : (
@@ -546,7 +556,7 @@ export const TodayView = memo(function TodayView({
             {showOk && (
               <CronsOk
                 rows={day.cronsOk}
-                runs={stats.cronOk}
+                counts={stats.receipts}
                 partial={stats.cronPartial}
                 alone={shownDone.length === 0}
                 open={okOpen}
@@ -567,7 +577,7 @@ export const TodayView = memo(function TodayView({
         ) : null}
       </DaySection>
     ),
-    [compact, word.lower, shownDoneCount, sections.open.done, toggleSection, filter, clearFilter, daySources, hiddenNote, offline, onOpen, nothingDone, gateHidden, yet, shownDone, done.newKeys, expanded, toggle, threadSummaries, rowProps, showOk, day.cronsOk, stats.cronOk, stats.cronPartial, okOpen],
+    [compact, word.lower, shownDoneCount, sections.open.done, toggleSection, filter, clearFilter, daySources, hiddenNote, offline, onOpen, nothingDone, gateHidden, yet, shownDone, done.newKeys, expanded, toggle, threadSummaries, rowProps, showOk, day.cronsOk, stats.receipts, stats.cronPartial, okOpen],
   );
 
   // While a new paragraph is written the last one stands in, muted and dated, so it reads as the
@@ -1107,14 +1117,16 @@ function CronFacts({ row, now }: { row: DayRow; now: number }) {
   if (!cron) return null;
   const latest = cron.latest;
   const output = latest?.summary;
+  const failureRow = row.failed || row.key.endsWith(':failed');
   const line = [
-    latest ? `Last run ${formatDayClock(latest.at, now)}` : undefined,
+    latest ? `${failureRow ? 'Failed run' : latest.manual ? 'Manual record' : 'Last run'} ${formatDayClock(latest.at, now)}` : undefined,
     latest?.durationMs !== undefined ? `took ${duration(latest.durationMs)}` : undefined,
     cron.nextRun !== undefined ? `next ${formatDayClock(cron.nextRun, now)}` : cron.enabled ? undefined : 'paused',
   ].filter(Boolean).join(' · ');
   return (
     <>
-      {cron.error && (cron.failing || cron.failedAt.length > 0) && (
+      {latest && <CronReceiptFacts run={latest} />}
+      {cron.error && (
         <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{cron.error}</p>
       )}
       {output && <p data-testid="today-cron-output" className="m-0 max-w-[72ch] whitespace-pre-wrap text-[0.867rem] leading-relaxed text-foreground">{output}</p>}
@@ -1199,7 +1211,7 @@ function doneSub(row: DayRow, now: number): string {
   const failedWords = failed.length > 3 ? `${failed.length} times, last ${failed.at(-1)}` : joinWords(failed);
   if (!cron.enabled) return `Failed ${failedWords}, now paused`;
   if (cron.recoveredAt !== undefined) return `Failed ${failedWords}, recovered ${formatDayClock(cron.recoveredAt, now)}`;
-  return `Failed ${failedWords}, fine since`;
+  return `Failed ${failedWords}`;
 }
 
 function DoneRowView({
@@ -1296,13 +1308,20 @@ function DoneRowView({
   );
 }
 
-/**
- * Every successful cron run in one quiet line; it opens to a row per job. Under done rows its text
- * starts where their titles do (after the time); alone, where the chats' titles start.
- */
+function receiptCounts(counts: ReceiptCounts) {
+  return [
+    counts.okRuns && `${counts.okRuns} completed`,
+    counts.failedRuns && `${counts.failedRuns} failed`,
+    counts.skippedRuns && `${counts.skippedRuns} skipped`,
+    counts.unknownRuns && `${counts.unknownRuns} unknown`,
+    counts.manualRuns && `${counts.manualRuns} manual`,
+  ].filter(Boolean).join(' · ');
+}
+
+/** One receipt summary per listed job, independent of the board's current failures. */
 function CronsOk({
   rows,
-  runs,
+  counts,
   partial,
   alone,
   open,
@@ -1312,7 +1331,7 @@ function CronsOk({
   common,
 }: {
   rows: DayRow[];
-  runs: number;
+  counts: ReceiptCounts;
   partial: boolean;
   alone: boolean;
   open: boolean;
@@ -1322,7 +1341,7 @@ function CronsOk({
   common: RowCommon;
 }) {
   const { compact, now } = common;
-  const label = `${runs}${partial ? '+' : ''} cron ${runs === 1 && !partial ? 'run' : 'runs'} ok`;
+  const label = `Cron receipts · ${receiptCounts(counts)}${partial ? ' · partial' : ''}`;
   return (
     <div data-testid="today-crons-ok" className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
       <button
@@ -1337,7 +1356,6 @@ function CronsOk({
       </button>
       {open && rows.map((row, index) => {
         const rowOpen = expanded.has(`done:${row.key}`);
-        const count = row.cron?.okRuns ?? 0;
         return (
           <div key={row.key} className="flex min-w-0 flex-col">
             <button
@@ -1349,11 +1367,11 @@ function CronsOk({
               style={{ paddingLeft: `${rowInset(compact)}rem` }}
             >
               <TimeCell at={row.at} show={index === 0 || formatClock(rows[index - 1].at) !== formatClock(row.at)} />
-              <PaneSlot><Pane state="off" label="Ran fine" /></PaneSlot>
+              <PaneSlot><Pane state="off" label="Cron receipt" /></PaneSlot>
               <span className={cn('flex min-w-0 flex-1 flex-col', compact && 'gap-0.5')}>
                 <span className={cn('min-w-0 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]', !rowOpen && (compact ? 'line-clamp-2' : 'truncate'))}>{row.title}</span>
-                <span className={cn('min-w-0 text-muted-foreground', compact ? 'text-[0.867rem]' : 'text-[0.8rem]', !rowOpen && 'truncate')}>
-                  {`${count}${row.cron?.partial ? '+' : ''} ${count === 1 && !row.cron?.partial ? 'run' : 'runs'} ok`}
+                <span className={cn('min-w-0 text-muted-foreground', compact ? 'text-[0.867rem]' : 'text-[0.8rem]', 'break-words')}>
+                  {row.cron && receiptCounts(row.cron)}{row.cron?.partial && ' · partial'}
                 </span>
               </span>
               <Chevron open={rowOpen} compact={compact} />

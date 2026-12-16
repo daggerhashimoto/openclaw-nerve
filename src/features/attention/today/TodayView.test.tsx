@@ -152,7 +152,7 @@ function stubFetch(plan: FetchPlan = {}) {
     if (runs) {
       const entries = plan.runs?.[decodeURIComponent(runs[1])] ?? [];
       if (entries === 'fail') return reply({ ok: false, error: 'gateway down' }, false);
-      return reply({ ok: true, result: { entries } });
+      return reply({ ok: true, result: { entries, partial: false } });
     }
     if (/^\/api\/crons\/[^/]+\/run$/.exec(url)) return reply({ ok: true });
     if (url === '/api/attention/day-summary') {
@@ -862,7 +862,7 @@ describe('Today: done', () => {
     const detail = within(failing).getByTestId('today-row-detail');
     expect(detail).toHaveTextContent('Timeout');
     expect(detail).toHaveTextContent('Gave up after 3 tries');
-    expect(detail).toHaveTextContent('Last run 13:00 · took 1m 5s · next 16:00');
+    expect(detail).toHaveTextContent('Failed run 13:00 · took 1m 5s · next 16:00');
     expect(within(detail).getByRole('button', { name: 'Pause' })).toBeInTheDocument();
     // Run now keeps its slot on the row while it is open.
     expect(within(failing).getAllByRole('button', { name: /Run now|Started|Starting/ })).toHaveLength(1);
@@ -878,20 +878,45 @@ describe('Today: done', () => {
   });
 
   it('shows a failure that recovered as one quiet line', async () => {
-    stubFetch({ runs: { c1: [{ ts: at(12, 3), status: 'ok' }, { ts: at(9), status: 'error', error: 'AccessDenied' }] } });
+    stubFetch({ runs: { c1: [
+      { ts: at(12, 3), status: 'ok', deliveryStatus: 'delivered' },
+      { ts: at(9), status: 'error', error: 'AccessDenied', deliveryStatus: 'not-delivered' },
+    ] } });
     renderToday({ crons: [cron({ lastRun: new Date(at(12, 3)).toISOString() })] });
     await waitFor(() => expect(rowFor('Morning brief')).toBeDefined());
     expect(screen.queryByTestId('today-failing')).toBeNull();
     const rows = within(section('Done today')).getAllByTestId('today-row');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toHaveTextContent('Failed 09:00, recovered 12:03');
+    fireEvent.click(rows[0]);
+    const failed = screen.getByTestId('today-row-detail');
+    expect(failed).toHaveTextContent('Failed run 09:00');
+    expect(failed).toHaveTextContent('Execution: Failed');
+    expect(failed).not.toHaveTextContent('Execution: Completed');
+    expect(failed).toHaveTextContent('Scheduler delivery: Not delivered');
+    expect(failed).not.toHaveTextContent('Scheduler delivery: Delivered');
     expect(rows[0].querySelector('[data-state]')).toHaveAttribute('data-state', 'off');
+  });
+
+  it('shows all twelve receipts including an early failure, without assuming silent delivery', async () => {
+    const runs = Array.from({ length: 12 }, (_, i) => ({
+      ts: at(13 - i), runId: String(i), status: i === 11 ? 'error' : 'ok', triggerFired: false,
+    }));
+    stubFetch({ runs: { c1: runs } });
+    renderToday({ crons: [cron({ lastRun: new Date(at(13)).toISOString() })] });
+    const fold = await screen.findByTestId('today-crons-ok');
+    fireEvent.click(within(fold).getByRole('button', { name: 'Cron receipts · 11 completed · 1 failed' }));
+    fireEvent.click(within(fold).getByTestId('today-cron-ok-row'));
+    const detail = within(fold).getByTestId('today-row-detail');
+    expect(detail).toHaveTextContent('Trigger did not fire');
+    expect(detail).toHaveTextContent('Scheduler delivery: Unknown');
+    expect(detail).toHaveTextContent('Result: Unknown');
   });
 
   it('folds successful cron runs into one line that opens to a row per job with its last run', async () => {
     stubFetch({
       runs: {
-        c1: [{ ts: at(7), status: 'ok', summary: 'Brief sent to Telegram', durationMs: 4_200 }, { ts: at(6), status: 'ok' }],
+        c1: [{ ts: at(7), status: 'ok', summary: 'Brief sent to Telegram', durationMs: 4_200, completionStatus: 'failed', deliveryStatus: 'not-delivered', result: { outcome: 'done' } }, { ts: at(6), status: 'ok' }],
         c3: [{ ts: at(14), status: 'ok' }],
       },
     });
@@ -899,14 +924,18 @@ describe('Today: done', () => {
       crons: [cron({ nextRun: new Date(at(19)).toISOString() }), cron({ id: 'c3', name: 'Merge watch', lastRun: new Date(at(14)).toISOString() })],
     });
     const fold = await screen.findByTestId('today-crons-ok');
-    const toggle = within(fold).getByRole('button', { name: '3 cron runs ok' });
+    const toggle = within(fold).getByRole('button', { name: 'Cron receipts · 3 completed' });
     expect(within(fold).queryAllByTestId('today-cron-ok-row')).toHaveLength(0);
     fireEvent.click(toggle);
     const jobs = within(fold).getAllByTestId('today-cron-ok-row');
-    expect(jobs.map((row) => row.textContent)).toEqual([expect.stringContaining('Merge watch1 run ok'), expect.stringContaining('Morning brief2 runs ok')]);
+    expect(jobs.map((row) => row.textContent)).toEqual([expect.stringContaining('Merge watch1 completed'), expect.stringContaining('Morning brief2 completed')]);
     fireEvent.click(jobs[1]);
     const detail = within(fold).getByTestId('today-row-detail');
     expect(within(detail).getByTestId('today-cron-output')).toHaveTextContent('Brief sent to Telegram');
+    expect(detail).toHaveTextContent('Execution: Completed');
+    expect(detail).toHaveTextContent('Result: Reported done · unverified');
+    expect(detail).toHaveTextContent('Scheduler delivery: Not delivered');
+    expect(detail).toHaveTextContent('Overall completion: failed');
     expect(detail).toHaveTextContent('Last run 07:00 · took 4s · next 19:00');
   });
 
@@ -916,7 +945,7 @@ describe('Today: done', () => {
     const fold = await screen.findByTestId('today-crons-ok');
     expect(within(section('Done today')).queryByTestId('today-done-count')).toBeNull();
     // 4px row inset + pane + gap: no time column above it to line up with.
-    const toggle = within(fold).getByRole('button', { name: '1 cron run ok' });
+    const toggle = within(fold).getByRole('button', { name: 'Cron receipts · 1 completed' });
     expect(toggle.style.paddingLeft).toBe(`${0.25 + 0.667 + 0.625}rem`);
   });
 

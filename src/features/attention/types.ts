@@ -43,6 +43,7 @@ export interface EvidenceLink {
 
 export interface AttentionItemDetail {
   result?: string;
+  expectedRunKey?: string;
   runStatus?: TaskRunLink['status'];
   runEndedAt?: number;
   sessionKey?: string;

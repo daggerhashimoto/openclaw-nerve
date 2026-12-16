@@ -233,11 +233,11 @@ export function useKanban({ active = true, initialFilters }: { active?: boolean;
     return task;
   }, [fetchTasks]);
 
-  const abortTask = useCallback(async (id: string, note?: string): Promise<KanbanTask> => {
+  const abortTask = useCallback(async (id: string, note?: string, expectedRunKey?: string): Promise<KanbanTask> => {
     const res = await fetch(`/api/kanban/tasks/${encodeURIComponent(id)}/abort`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(note ? { note } : {}),
+      body: JSON.stringify({ note, expectedRunKey }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));

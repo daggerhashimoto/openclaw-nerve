@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { config } from './config.js';
 import { createDeviceBlock } from './device-identity.js';
-import { noteGatewayConnect, noteGatewayDisconnect, setGatewayMethodProbe } from './gateway-support.js';
+import { hasSessionFences, noteGatewayConnect, noteGatewayDisconnect, setGatewayMethodProbe } from './gateway-support.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -137,6 +137,7 @@ export function readAdvertisedMethods(hello: unknown): ReadonlySet<string> | nul
 
 /** The list the current connection's gateway sent at connect; null before connect, after a drop, or when it sent none. */
 let advertisedMethods: ReadonlySet<string> | null = null;
+let sessionFences = false;
 /**
  * Unlisted methods (see TAKEN_UNLISTED) that a gateway which did send a list refused as unknown on
  * this connection. The list cannot speak for them, so the refusal does, until the next connect.
@@ -404,6 +405,7 @@ function ensureConnection(): void {
           ws = socket;
           connected = true;
           advertisedMethods = readAdvertisedMethods(msg.payload);
+          sessionFences = hasSessionFences(msg.payload);
           refusedUnlisted.clear();
           noteGatewayConnect(advertisedMethods !== null);
           if (connectResolve) {
@@ -563,6 +565,38 @@ export async function gatewayRpcCall(
   // A method the gateway listed itself without would only be refused: refuse it here instead.
   if (gatewayLacksMethod(method)) {
     throw new GatewayMethodUnsupportedError(method);
+  }
+
+  if (method === 'sessions.delete' || method === 'sessions.reset') {
+    if (sessionFences && (typeof params.expectedSessionId !== 'string' || !params.expectedSessionId.trim())) {
+      throw new Error('Cannot verify the original physical session');
+    }
+    if (!sessionFences && params.expectedSessionId !== undefined) {
+      params = { ...params };
+      delete params.expectedSessionId;
+    }
+  }
+
+  // The board stores a launch runId and child key, not a physical session ID.
+  // Fence the exact launch on the same socket. Never retry a refused modern
+  // Stop against the whole session, including when a child link arrived late.
+  if (method === 'chat.abort' && !params.sessionId) {
+    const { sessionKey, runId } = params;
+    if (sessionFences) {
+      if (typeof runId !== 'string' || !runId.trim() || typeof sessionKey !== 'string' ||
+        !advertisedMethods?.has('sessions.describe')) throw new Error('No exact task run target');
+      const socket = ws;
+      const { session } = await gatewayRpcCall('sessions.describe', { key: sessionKey }, timeoutMs) as {
+        session?: { key?: string; sessionId?: string; activeRunIds?: string[] };
+      };
+      if (!connected || socket !== ws || session?.key !== sessionKey || !session.sessionId?.trim() ||
+        !Array.isArray(session.activeRunIds) || !session.activeRunIds.includes(runId)) {
+        throw new Error('Task run is not active on this connection');
+      }
+      params = { sessionKey, sessionId: session.sessionId, runId };
+    } else {
+      params = { sessionKey };
+    }
   }
 
   return new Promise((resolve, reject) => {

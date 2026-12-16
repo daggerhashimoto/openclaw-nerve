@@ -81,6 +81,17 @@ export function unsupportedRequirement(err: unknown): string | null {
   return typeof missing === 'string' && missing ? missing : null;
 }
 
+/** No dedicated Stop/reset fence capability. Treat any native intervention
+ * signal as modern, even on a partial method list. */
+export function hasSessionFences(hello: unknown): boolean {
+  const features = (hello as { features?: { methods?: unknown; capabilities?: unknown } })?.features;
+  const methods = features?.methods;
+  const caps = features?.capabilities;
+  return (Array.isArray(caps) && caps.includes('chat-input-custody-v1')) ||
+    (Array.isArray(methods) && ['chat.steerNow', 'chat.pendingInputs.own', 'chat.pendingInputs.dismiss',
+      'sessions.processes.list', 'sessions.processes.stop'].some(name => methods.includes(name)));
+}
+
 let connectGeneration = 0;
 let connectSentList = false;
 

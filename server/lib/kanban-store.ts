@@ -1265,7 +1265,7 @@ export class KanbanStore {
 
   // ── Workflow: Abort ──────────────────────────────────────────────
 
-  async abortTask(id: string, note?: string, actor?: string): Promise<KanbanTask> {
+  async abortTask(id: string, note?: string, actor?: string, expectedRunKey?: string): Promise<KanbanTask> {
     return this.withStore(async () => {
       const data = await this.readRaw();
       const idx = data.tasks.findIndex((t) => t.id === id);
@@ -1281,6 +1281,9 @@ export class KanbanStore {
         );
       }
 
+      if (expectedRunKey !== undefined && task.run.sessionKey !== expectedRunKey) {
+        throw new InvalidTransitionError(task.status, 'todo', 'This task run changed. Refresh before stopping it.');
+      }
       const now = Date.now();
 
       // Mark run as aborted

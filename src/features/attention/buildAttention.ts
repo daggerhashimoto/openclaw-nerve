@@ -262,7 +262,7 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
         kind: quiet ? 'gone-quiet' : 'task-running',
         section: quiet ? 'blocked' : 'progress',
         updatedAt: quiet ? activity : run.startedAt,
-        detail: { runStatus: run.status, sessionKey: linkedKey, ...(quiet ? { quietSince: activity } : {}) },
+        detail: { runStatus: run.status, expectedRunKey: run.sessionKey, sessionKey: linkedKey, ...(quiet ? { quietSince: activity } : {}) },
       });
       continue;
     }

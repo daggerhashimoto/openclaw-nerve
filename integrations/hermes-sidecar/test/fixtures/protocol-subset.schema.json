@@ -168,6 +168,26 @@
    "since": "<=2026.7",
    "scope": "operator.read"
   },
+  "chat.pendingInputs.dismiss": {
+   "since": "2026.10",
+   "scope": "operator.write"
+  },
+  "chat.steerNow": {
+   "since": "2026.11",
+   "scope": "operator.write"
+  },
+  "sessions.describe": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "sessions.processes.list": {
+   "since": "2026.9",
+   "scope": "operator.read"
+  },
+  "sessions.processes.stop": {
+   "since": "2026.9",
+   "scope": "operator.write"
+  },
   "sessions.subscribe": {
    "since": "<=2026.7",
    "scope": "operator.read"

@@ -332,6 +332,7 @@ function startCompletionMonitor(params: {
   childSessionKey: string;
   label?: string;
   cleanup: SubagentCleanupMode;
+  sessionId?: string;
   runId?: string;
   launchTimestamp: number;
 }): void {
@@ -369,6 +370,7 @@ function startCompletionMonitor(params: {
       try {
         await gatewayRpcCall('sessions.delete', {
           key: params.childSessionKey,
+          ...(params.sessionId ? { expectedSessionId: params.sessionId } : {}),
           deleteTranscript: true,
         });
       } catch (error) {
@@ -459,7 +461,7 @@ async function launchDirect(params: SpawnSubagentParams): Promise<SpawnSubagentR
     parentSessionKey: params.parentSessionKey,
     ...(params.label ? { label: params.label } : {}),
     ...(params.model ? { model: params.model } : {}),
-  }) as { key?: string; sessionKey?: string };
+  }) as { key?: string; sessionKey?: string; sessionId?: string };
 
   const sessionKey = typeof createResponse.key === 'string' && createResponse.key.trim()
     ? createResponse.key
@@ -492,6 +494,7 @@ async function launchDirect(params: SpawnSubagentParams): Promise<SpawnSubagentR
     try {
       await gatewayRpcCall('sessions.delete', {
         key: sessionKey,
+        ...(createResponse.sessionId ? { expectedSessionId: createResponse.sessionId } : {}),
         deleteTranscript: true,
       });
     } catch (rollbackError) {
@@ -503,6 +506,7 @@ async function launchDirect(params: SpawnSubagentParams): Promise<SpawnSubagentR
   startCompletionMonitor({
     parentSessionKey: params.parentSessionKey,
     childSessionKey: sessionKey,
+    sessionId: createResponse.sessionId,
     label: params.label,
     cleanup: params.cleanup ?? 'keep',
     runId: sendResponse.runId,

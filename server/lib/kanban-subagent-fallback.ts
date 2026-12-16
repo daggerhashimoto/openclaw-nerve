@@ -77,7 +77,7 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
     parentSessionKey: params.parentSessionKey,
     label: params.label,
     ...(params.model ? { model: params.model } : {}),
-  }) as { key?: string; sessionKey?: string };
+  }) as { key?: string; sessionKey?: string; sessionId?: string };
 
   const resolvedChildSessionKey = typeof createResponse.key === 'string' && createResponse.key.trim()
     ? createResponse.key
@@ -97,6 +97,7 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
     try {
       await gatewayRpcCall('sessions.delete', {
         key: resolvedChildSessionKey,
+        ...(createResponse.sessionId ? { expectedSessionId: createResponse.sessionId } : {}),
         deleteTranscript: true,
       });
     } catch {

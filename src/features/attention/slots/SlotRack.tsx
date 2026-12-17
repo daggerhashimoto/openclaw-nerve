@@ -10,6 +10,7 @@
  * - Collapses all idle top-level agents into one quiet footer strip.
  */
 
+import { SlotProgress } from './SlotProgress';
 import { memo, useState } from 'react';
 import { LayoutGrid, List } from 'lucide-react';
 import { MetaSwap, type MetaParts } from '@/components/ui/MetaSwap';
@@ -293,6 +294,7 @@ function SlotCell({
         )}
         <span className="shrink-0 font-mono text-muted-foreground">{SLOT_KIND_WORD[slot.kind]}</span>
       </div>
+      <SlotProgress slot={slot} />
     </div>
   );
 }
@@ -724,6 +726,7 @@ function PhoneSlotLead({
           </span>
         )}
       </div>
+      <SlotProgress slot={slot} />
       {tool && (
         <div className="flex min-w-0 items-center gap-2">
           <MetaSwap name={tool.name} text={tool.text} className="min-w-0 flex-1 truncate font-mono text-[0.8rem] text-foreground" />
@@ -758,7 +761,7 @@ function PhoneSlotRun({
       data-slot-kind={slot.kind}
       data-slot-state={slot.state}
       data-nav-key={slot.open || slot.stopItem ? navKey : undefined}
-      className="flex min-w-0 items-center gap-2 border-t border-border/60"
+      className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60"
     >
       <button
         type="button"
@@ -775,6 +778,7 @@ function PhoneSlotRun({
         <SlotSince slot={slot} now={now} />
       </button>
       {slot.stopItem && <SlotStopControl state={state} compact revealOnHover={false} hints={false} />}
+      {slot.progress && <div className="basis-full empty:hidden"><SlotProgress slot={slot} /></div>}
     </div>
   );
 }

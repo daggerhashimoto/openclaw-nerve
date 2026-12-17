@@ -32,6 +32,7 @@
  *   what is typed goes into that answer. When nothing waits or fails, the top card holds it instead.
  */
 
+import { rosterAttention } from './rosterAttention';
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { NightReplies } from './NightReplies';
@@ -302,6 +303,9 @@ function yieldsToPrompt(item: AttentionItem, promptSessionKeys: ReadonlySet<stri
   return item.kind === 'ask' && promptSessionKeys.has(item.detail.sessionKey ?? '');
 }
 
+/** A raised flag's key in keyboard triage. */
+const flagNavKey = (sessionKey: string) => `flag:${sessionKey}`;
+
 function questionAttentionItem(prompt: QuestionPrompt, agentId: string | undefined): AttentionItem {
   const firstQ = prompt.questions[0]?.question ?? 'Agent question';
   return {
@@ -461,6 +465,8 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     }
   }, [connected]);
 
+  const progressEnabled = active && connected && !sessionsError && sessionsReady !== false &&
+    gateway.nativeAttention?.progress && gateway.methods?.has('progressCard.get');
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
   const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart, since: Math.min(runWindow, dayStart), signal: refreshSignal });
   const laterList = useLater({ active, signal: refreshSignal });
@@ -474,6 +480,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     for (const entry of laterList.entries.values()) {
       if (entry.wake === 'time') consider(entry.until);
     }
+    for (const session of sessions) consider(session.agentStatus?.expiresAt);
     for (const approval of approvals.approvals) consider(approval.expiresAt);
     if (questions) {
       for (const prompt of Object.values(questions.state.prompts)) {
@@ -485,7 +492,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       nextLocalHour(now, WORKING_DAY_HOUR),
       ...(earliest !== null ? [earliest] : []),
     );
-  }, [laterList.entries, approvals.approvals, questions, now]);
+  }, [laterList.entries, approvals.approvals, questions, now, sessions]);
 
   useEffect(() => {
     if (!active) return;
@@ -571,9 +578,41 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     return names;
   }, [sessions]);
 
+  // Sessions currently holding a structured `ask_user` prompt in QuestionsContext: those sessions
+  // speak through AttentionQuestionCard directly, so duplicate summary-inferred chat asks yield to them
+  // and buildBoard treats them as waiting rather than working.
+  const allPendingPrompts = useMemo(() => {
+    if (!questions) return [];
+    return Object.values(questions.state.prompts)
+      .filter((p) => p.status === 'pending' && (p.expiresAtMs === undefined || p.expiresAtMs > now))
+      .sort((a, b) => a.createdAtMs - b.createdAtMs);
+  }, [questions, now]);
+
+  const promptSessionKeys = useMemo(
+    () => new Set(allPendingPrompts.flatMap((p) => (p.sessionKey ? [p.sessionKey] : []))),
+    [allPendingPrompts],
+  );
+
+  const flags = useMemo(() => connected && !sessionsError && sessionsReady !== false
+    ? rosterAttention(sessions, now).filter(flag => !promptSessionKeys.has(flag.key))
+    : [], [connected, sessionsError, sessionsReady, sessions, now, promptSessionKeys]);
+  const structured = useMemo(() => new Set([...promptSessionKeys, ...flags.map(flag => flag.key)]), [promptSessionKeys, flags]);
+  const extraCount = flags.length;
+  const nativeCards = (
+    <>
+      {flags.map(flag => (
+        <button type="button" key={flag.key} data-nav-key={flagNavKey(flag.key)} data-nav-head="" className="attention-card flex min-w-0 flex-col gap-1 p-3 text-left"
+          onClick={() => onOpen({ type: 'session', key: flag.key })}>
+          <span className="break-all text-xs text-muted-foreground">{flag.label} · {flag.key}</span>
+          <span className="break-words">{flag.note}</span>
+        </button>
+      ))}
+    </>
+  );
+
   const replyStore = useInlineReplies();
-  const chatKeys = useMemo(() => chatKeysToday(sessions, now), [sessions, now]);
-  const askKeys = useMemo(() => askChatKeys(sessions, now, laterList.entries), [sessions, now, laterList.entries]);
+  const chatKeys = useMemo(() => chatKeysToday(sessions, now).filter(key => !structured.has(key)), [sessions, now, structured]);
+  const askKeys = useMemo(() => askChatKeys(sessions, now, laterList.entries).filter(key => !structured.has(key)), [sessions, now, laterList.entries, structured]);
   const trackedChatKeys = useMemo(() => [...new Set([...askKeys, ...chatKeys])], [askKeys, chatKeys]);
   const baseSummaryKeySet = useMemo(
     () => new Set(trackedChatKeys.slice(0, MAX_SUMMARY_KEYS)),
@@ -665,21 +704,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     askReadCell.commit(nextAskRead);
   });
 
-  // Sessions currently holding a structured `ask_user` prompt in QuestionsContext: those sessions
-  // speak through AttentionQuestionCard directly, so duplicate summary-inferred chat asks yield to them
-  // and buildBoard treats them as waiting rather than working.
-  const allPendingPrompts = useMemo(() => {
-    if (!questions) return [];
-    return Object.values(questions.state.prompts)
-      .filter((p) => p.status === 'pending' && (p.expiresAtMs === undefined || p.expiresAtMs > now))
-      .sort((a, b) => a.createdAtMs - b.createdAtMs);
-  }, [questions, now]);
-
-  const promptSessionKeys = useMemo(
-    () => new Set(allPendingPrompts.flatMap((p) => (p.sessionKey ? [p.sessionKey] : []))),
-    [allPendingPrompts],
-  );
-
   const board = useMemo(
     () =>
       buildBoard({
@@ -702,6 +726,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         agentNames,
         later: laterList.entries,
         answering,
+        structured,
         awaitingSessions: promptSessionKeys,
       }),
     [
@@ -724,6 +749,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       agentNames,
       laterList.entries,
       answering,
+      structured,
       promptSessionKeys,
     ],
   );
@@ -915,8 +941,9 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         summaries,
         isHidden,
         awaiting: promptSessionKeys,
+        progress: progressEnabled ? { epoch: gateway.connectionEpoch, refresh: refreshSignal } : undefined,
       }),
-    [brief, sessions, agentStatus, busyState, streamedTokens, agentNames, summaries, isHidden, promptSessionKeys],
+    [brief, sessions, agentStatus, busyState, streamedTokens, agentNames, summaries, isHidden, promptSessionKeys, progressEnabled, gateway.connectionEpoch, refreshSignal],
   );
 
   // Top-level agent targets for the AskBox
@@ -1397,7 +1424,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     };
   });
 
-  const boardAllClear = brief.allClear && activeQuestions.length === 0 && !chatSummariesError;
+  const boardAllClear = extraCount === 0 && brief.allClear && activeQuestions.length === 0 && !chatSummariesError;
   const allClear = boardAllClear && connected && isOnline;
   const disconnectedSince = connected ? null : link.lostAt;
 
@@ -1619,6 +1646,11 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             : null;
         const key = current?.dataset.navKey;
         if (!key) return false;
+        const flag = command === 'open' && flags.find((row) => flagNavKey(row.key) === key);
+        if (flag) {
+          onOpen({ type: 'session', key: flag.key });
+          return true;
+        }
         return registry.current.get(key)?.(command) ?? false;
       },
       pickOption: (index, focusedKey) => {
@@ -1856,7 +1888,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
 
   const failingLive = actionable(failing);
   const decideLive = actionable(decide).filter((item) => !board.answered.has(item.key));
-  const needsYouCount = actionableQuestions.length + failingLive.length + decideLive.length;
+  const needsYouCount = extraCount + actionableQuestions.length + failingLive.length + decideLive.length;
   useEffect(() => {
     if (belowFoldReady || !compact || needsYouCount < 10) return;
     let frame: number | null = null;
@@ -1943,7 +1975,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     pendingQuestionCount > 0 ||
     failingRows.some((item) => Boolean(pendingOf(item))) ||
     rowItems.some((item) => Boolean(pendingOf(item)));
-  const decisionsLive = actionableQuestions.length + decideLive.length;
+  const decisionsLive = extraCount + actionableQuestions.length + decideLive.length;
   const quietClear = !plate && !hasPendingReceipts && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
   const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
   const free = slotsBoard.idle;
@@ -2132,6 +2164,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         <>
           <div data-nav-group="work" className="flex flex-col gap-2">
             {questionEntries}
+            {nativeCards}
             {!isFailurePlate && renderFailingRows()}
             {plateReceipts.length > 0 && (
               <div className="flex flex-col">{plateReceipts.map((item) => receiptFor(pendingOf(item)!))}</div>
@@ -2155,7 +2188,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {isFailurePlate && renderFailingRows()}
             {rowItems.length > 0 && renderDecideRows(rowItems, { newKeys: decideNew })}
           </div>
-          {activeQuestions.length === 0 && failing.length === 0 && decide.length === 0 && (
+          {extraCount === 0 && activeQuestions.length === 0 && failing.length === 0 && decide.length === 0 && (
             <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'needs-you')}>
               Nothing waits on you.
             </EmptyLine>
@@ -2246,7 +2279,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   // (excluding held arrivals behind the "N new · Show" pill until shown).
   const counts = {
     failing: failingLive.length,
-    waiting: actionableQuestions.length + decideLive.length,
+    waiting: decisionsLive,
     working: slotsBoard.slotCount,
   };
   const workingWord = 'working';
@@ -2325,20 +2358,22 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         !isHidden(item) &&
         (!yieldsToPrompt(item, promptSessionKeys) || replyTo.has(item.detail.sessionKey ?? '')),
     );
+    const cameWhileAway = (at: number) => currentLastLook !== null && at > currentLastLook && at <= now + 60_000;
     const coveredPromptSessions = new Set(
       visibleSinceWaiting
-        .filter(
-          (item) =>
-            yieldsToPrompt(item, promptSessionKeys) &&
-            currentLastLook !== null &&
-            item.updatedAt > currentLastLook &&
-            item.updatedAt <= now + 60_000,
-        )
+        .filter((item) => yieldsToPrompt(item, promptSessionKeys) && cameWhileAway(item.updatedAt))
         .map((item) => item.detail.sessionKey)
         .filter((key): key is string => Boolean(key)),
     );
+    // One jump per room, just as when the room supplied an inferred ask.
     const sinceQuestions = actionableQuestions
-      .filter((prompt) => !prompt.sessionKey || !coveredPromptSessions.has(prompt.sessionKey))
+      .filter((prompt) => {
+        if (!cameWhileAway(prompt.createdAtMs)) return false;
+        if (!prompt.sessionKey) return true;
+        if (coveredPromptSessions.has(prompt.sessionKey)) return false;
+        coveredPromptSessions.add(prompt.sessionKey);
+        return true;
+      })
       .map((prompt) => {
         const ownerId =
           prompt.agentId ?? (prompt.sessionKey ? getSessionAgentId(prompt.sessionKey) ?? undefined : undefined);
@@ -2723,7 +2758,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       ) : null;
     const otherQuestions = questionEntries.filter((_, index) => index !== leadIndex);
     const hasOthers = otherQuestions.length > 0 || failingRows.length > 0 || plateReceipts.length > 0 || rowItems.length > 0;
-    const othersCount = Math.max(0, needsYouCount - (leadEl ? 1 : 0));
+    const othersCount = Math.max(0, needsYouCount - extraCount - (leadEl ? 1 : 0));
     const onlyAnsweredOthers =
       otherQuestions.length === 0 &&
       failingRows.length === 0 &&
@@ -2869,6 +2904,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {notes('needs-you')}
             <div data-nav-group="work" className="flex min-w-0 flex-col gap-5">
               {leadEl && <div className="px-4">{leadEl}</div>}
+              {(extraCount > 0) && <div className="flex flex-col gap-2 px-4">{nativeCards}</div>}
               {clearCard}
               {hasOthers && (
                 <div className="flex min-w-0 flex-col gap-2">
@@ -2897,7 +2933,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
                 </div>
               )}
             </div>
-            {!leadEl && !clear && !hasOthers && (
+            {extraCount === 0 && !leadEl && !clear && !hasOthers && (
               <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'needs-you')}>
                 Nothing waits on you.
               </EmptyLine>

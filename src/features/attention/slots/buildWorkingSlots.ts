@@ -43,6 +43,7 @@ export interface WorkingSlot {
   sessionKey?: string;
   /** One-sentence thread summary when no live tool description is speaking. */
   gist?: string;
+  progress?: { epoch: number; sessionId: string; refresh: number };
   /** Running or gone-quiet task item, enabling inline Stop + confirm + Undo. */
   stopItem?: AttentionItem;
   /** Sort rank within an agent's group: 0 quiet task, 1 live task, 2 subagent/cron, 3 chat. */
@@ -74,6 +75,7 @@ export interface WorkingSlotsBoard {
 }
 
 export interface WorkingSlotsInput {
+  progress?: { epoch: number; refresh: number };
   brief: Pick<AttentionBrief, 'progress' | 'blocked' | 'seen'>;
   sessions: readonly Session[];
   agentStatus: Record<string, GranularAgentState>;
@@ -294,6 +296,12 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
     .sort((a, b) => a.hasQuiet - b.hasQuiet || b.group.slots.length - a.group.slots.length || a.index - b.index)
     .map((entry) => entry.group);
 
+  if (input.progress) {
+    for (const group of orderedGroups) for (const slot of group.slots) {
+      const sessionId = slot.sessionKey && byKey.get(slot.sessionKey)?.sessionId;
+      if (sessionId) slot.progress = { ...input.progress, sessionId };
+    }
+  }
   const slotCount = orderedGroups.reduce((sum, g) => sum + g.slots.length, 0);
   return {
     slotCount,

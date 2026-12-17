@@ -1,3 +1,5 @@
+import { isTrustedRelayTarget } from '@/features/auth/connectDefaults';
+import { readNativeAttention, type NativeAttention } from '@/lib/nativeAttention';
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
 import type { SessionListPrefix } from '@/session';
@@ -23,6 +25,7 @@ interface UseWebSocketReturn {
   connectionState: ConnectionState;
   /** Unique per successful socket, even if React batches away the connecting state. */
   connectionEpoch: number;
+  nativeAttention: NativeAttention | null;
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
   /** Reconnect now instead of when the backoff ends. Does nothing unless the socket is reconnecting. */
@@ -105,6 +108,7 @@ export function useWebSocket(): UseWebSocketReturn {
   const [connectError, setConnectError] = useState('');
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [attachmentPolicy, setAttachmentPolicy] = useState<GatewayAttachmentPolicy | null>(null);
+  const [nativeAttention, setNativeAttention] = useState<NativeAttention | null>(null);
   const [methods, setMethods] = useState<ReadonlySet<string> | null>(null);
   // The same list for `rpc`, which must see it the moment the connect reply lands
   const methodsRef = useRef<ReadonlySet<string> | null>(null);
@@ -405,6 +409,7 @@ export function useWebSocket(): UseWebSocketReturn {
               publishGatewayAnnouncesCapabilities(readGatewayAnnouncesCapabilities(response.payload));
               publishGatewayMethods(methodsRef.current);
               setMethods(methodsRef.current);
+              setNativeAttention(readNativeAttention(response.payload, Boolean(token.trim()), !token && isTrustedRelayTarget(url)));
               setConnectionEpoch(gen);
               setConnectionState('connected');
               settleConnectSuccess();
@@ -557,5 +562,5 @@ export function useWebSocket(): UseWebSocketReturn {
     };
   }, [clearReconnectTimeout, retryNow]);
 
-  return { connectionState, connectionEpoch, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
+  return { connectionState, connectionEpoch, nativeAttention: connectionState === 'connected' ? nativeAttention : null, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
 }

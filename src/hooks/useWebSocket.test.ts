@@ -1,3 +1,4 @@
+import { fetchConnectDefaults } from '@/features/auth/connectDefaults';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { socketErrorText, useWebSocket } from './useWebSocket';
@@ -857,6 +858,31 @@ describe('useWebSocket', () => {
 
     afterEach(() => {
       delete (document as unknown as { visibilityState?: string }).visibilityState;
+    });
+
+    it('permits only read-only progress on the trusted empty-token relay, never approval or requester authority', async () => {
+      const url = 'ws://localhost:8080/ws';
+      const fetchDefaults = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(JSON.stringify({ wsUrl: url, token: null, serverSideAuth: true })),
+      );
+      await fetchConnectDefaults();
+      fetchDefaults.mockRestore();
+      const sockets = trackSockets();
+      const hook = renderHook(() => useWebSocket());
+      act(() => { hook.result.current.connect(url, '').catch(() => {}); });
+      await settle();
+      const ws = sockets[0];
+      act(() => ws.simulateMessage({ type: 'event', event: 'connect.challenge', payload: { nonce: 'relay' } }));
+      const req = getConnectRequest(ws);
+      expect(req?.params).toMatchObject({ auth: { token: '' },
+        caps: ['tool-events', 'roster-message-bodies-optional'] });
+      act(() => ws.simulateMessage({ type: 'res', id: req?.id, ok: true, payload: {
+        features: { methods: ['progressCard.get'] },
+        auth: { role: 'operator', method: 'token', scopes: ['operator.admin'] },
+      } }));
+      expect(hook.result.current.nativeAttention).toMatchObject({ progress: true });
+      await loseSocket(sockets);
+      expect(hook.result.current.nativeAttention).toBeNull();
     });
 
     it('opts only session lists into the relay projection and accepts full replies after reconnect', async () => {

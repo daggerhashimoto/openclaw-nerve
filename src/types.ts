@@ -399,3 +399,36 @@ export interface ChatHistoryResponse {
   /** The conversation changed under a cursor read (a reset, a compaction, another branch): `messages` is a new tail. */
   windowReset?: boolean;
 }
+
+/** What the gateway says of one submission: waiting, withdrawn, or taken into the transcript. */
+export interface InputReceipt {
+  runId: string;
+  state?: string;
+  consumedByEventId?: string;
+  queued?: boolean;
+  cancelled?: boolean;
+}
+
+/** One input of `chat.history`'s `pendingInputs`, as sent. */
+export interface PendingInputRow {
+  id?: string; runId?: string; state?: string; queued?: boolean; endCause?: string;
+  steerNow?: { status?: string; tools?: unknown }; steerOutcome?: { status?: string; reason?: string };
+  message?: {
+    role?: string; display?: boolean; content?: unknown;
+    __openclaw?: {
+      requesterOrigin?: { operatorProfileId?: string }; senderIdentity?: { type?: string; id?: string };
+      media?: unknown[];
+    };
+  };
+}
+
+/** The parts of `chat.history` and `chat.pendingInputs.own` that the intervention controls read. */
+export interface InterventionRead {
+  sessionId?: string;
+  sessionKey?: string;
+  sessionInfo?: Session;
+  inFlightRun?: { runId?: string };
+  pendingInputs?: { items?: PendingInputRow[]; nextBefore?: number; total?: number };
+  inputReceipts?: InputReceipt[];
+  inputConsumptions?: InputReceipt[];
+}

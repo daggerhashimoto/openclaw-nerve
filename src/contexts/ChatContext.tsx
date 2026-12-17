@@ -1623,12 +1623,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           run.bufferText = '';
           run.unbased = undefined;
         }
-        if (!activeRunIdRef.current || ids.has(activeRunIdRef.current)) {
+        // The new conversation's own reply can be on screen already, from a frame or from its history.
+        const shown = activeRunIdRef.current ?? restoredRunIdRef.current;
+        if (!shown || ids.has(shown)) {
           setIsGenerating(false);
           setRunStartedAt(null);
           activeRunIdRef.current = null;
           resetStreamState();
         }
+        // No read still out for the old conversation may bring it back.
+        resetsRef.current += 1;
+        historyRefreshSeqRef.current += 1;
+        recoveryHook.resetRecoveryState();
         historyLoadRef.current = loadHistory(resetSession, { restart: true });
         return;
       }

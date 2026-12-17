@@ -1,9 +1,9 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { useGateway } from '@/contexts/GatewayContext';
-import type { GatewayEvent, Session } from '@/types';
+import type { GatewayEvent, InterventionRead, Session } from '@/types';
 import { readInterventionAccess } from '@/lib/interventionAccess';
-import { actionsFor, reconcileInputs, type InterventionRead } from './intervention';
+import { actionsFor, reconcileInputs } from './intervention';
 import { InputQueue } from './InterventionControls';
 import { useIntervention } from './useIntervention';
 
@@ -230,9 +230,9 @@ describe('native intervention', () => {
       await h.read(history([{ ...owned, queued: undefined, steerNow: { status, tools: ['exec'] } }]));
       const q = h.result.current.intervention!;
       expect(q.actions(q.rows[0])).toEqual(status === 'blocked' ? [] : ['now']);
-      h.rpc.mockResolvedValueOnce({ status: 'interrupted', tools: ['exec'] });
+      if (status === 'available') h.rpc.mockResolvedValueOnce({ status: 'interrupted', tools: ['exec'] });
       await act(async () => q.act(q.rows[0], 'now'));
-      if (status === 'blocked') h.rpc.mockReset().mockResolvedValue(history());
+      expect(h.rpc.mock.calls.filter(([m]) => m === 'chat.steerNow')).toHaveLength(status === 'available' ? 1 : 0);
     }
     expect(h.rpc).toHaveBeenCalledWith('chat.steerNow', { sessionKey: key, sessionId, runId: 'submission' });
     expect(h.result.current.intervention?.rows[0].note).toMatch(/Interruption requested/);
@@ -370,6 +370,60 @@ describe('native intervention', () => {
     expect(states()).toEqual({ older: ['queued', false], input: ['queued', false] });
     await h.read();
     expect(states()).toEqual({ older: ['unknown', true], input: ['queued', false] });
+  });
+
+  it('keeps a retained cancellation over an older page, and lets a failed dismissal be repeated', async () => {
+    const h = setup();
+    await h.read(history([{ ...owned, state: 'cancelled' }]));
+    h.rpc.mockResolvedValueOnce(history([{ ...owned, id: 'older', runId: 'older-run' }]));
+    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key, pendingBefore: 5 }); });
+    const cancelled = () => h.result.current.intervention!.rows.find(row => row.id === 'input')!;
+    const dismiss = () => act(async () => h.result.current.intervention!.act(cancelled(), 'dismiss'));
+    h.rpc.mockRejectedValueOnce(new Error('timeout'));
+    await dismiss();
+    expect(cancelled().note).toMatch(/Not dismissed/);
+    expect(h.result.current.intervention!.actions(cancelled())).toEqual(['dismiss']);
+    h.rpc.mockResolvedValueOnce({ missingIds: ['input'] });
+    await dismiss();
+    expect(cancelled()).toBeUndefined();
+    await h.read(history([]));
+    expect(h.result.current.intervention!.rows.map(row => row.id)).toEqual(['older']);
+  });
+
+  it('keeps the controls busy for a newer action when an older one settles late', async () => {
+    const h = setup();
+    await h.read();
+    const settle: (() => void)[] = [];
+    const pending = () => h.rpc.mockReturnValueOnce(new Promise(resolve => { settle.push(() => resolve({ status: 'accepted' })); }));
+    const steer = () => act(() => { const q = h.result.current.intervention!; q.act(q.rows[0], 'steer'); });
+    pending();
+    steer();
+    h.rpc.mockRejectedValueOnce(new Error('timeout'));
+    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key }).catch(() => {}); });
+    await h.read();
+    pending();
+    steer();
+    expect(h.result.current.intervention?.busy).toBe(true);
+    await act(async () => settle[0]());
+    expect(h.result.current.intervention?.busy).toBe(true);
+    await act(async () => settle[1]());
+    expect(h.result.current.intervention?.busy).toBe(false);
+  });
+
+  it('does not take Stop from the open room when another room refuses one late', async () => {
+    const h = setup();
+    await h.read();
+    let refuse!: () => void;
+    h.rpc.mockReturnValueOnce(new Promise((_resolve, reject) => { refuse = () => reject({ code: 'FORBIDDEN' }); }));
+    act(() => { void h.result.current.stop(); });
+    const other = { key: 'other', sessionId: 'other-id', activeRunIds: ['visible'] };
+    h.rerender({ row: other, epoch: 1 });
+    h.rpc.mockResolvedValueOnce({ ...history([]), sessionKey: 'other', sessionId: 'other-id' });
+    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: 'other' }); });
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    await act(async () => refuse());
+    h.rerender({ row: other, epoch: 1 });
+    expect(h.result.current.intervention?.canStop).toBe(true);
   });
 
   it('keeps a way to check again when neither history nor the own inputs can be read', async () => {

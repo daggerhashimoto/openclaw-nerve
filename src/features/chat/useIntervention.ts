@@ -1,9 +1,9 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { useGateway } from '@/contexts/GatewayContext';
-import { getSessionKey, type Session } from '@/types';
+import { getSessionKey, type InterventionRead, type Session } from '@/types';
 import {
   actionsFor, inputOutcome, inputRequest, reconcileInputs, validId, writable,
-  type InputAction, type InterventionRead, type PendingInput,
+  type InputAction, type PendingInput,
 } from './intervention';
 
 type Gateway = ReturnType<typeof useGateway>;
@@ -147,14 +147,15 @@ export function useIntervention(
     if (submissions.size > 32) submissions.delete(submissions.keys().next().value!);
     let live = true;
     let seq = 0;
-    // Reads supersede each other, but not the answer of an action in flight.
-    let actionSeq = 0;
+    // Reads supersede each other, but not the answer of the one action in flight. It also owns `busy`.
+    let operation = 0;
     let checked = false;
     let state = empty;
     let timer: ReturnType<typeof setTimeout>;
     let poll: ReturnType<typeof setTimeout>;
     let lastStop: string | undefined;
-    let stopUnconfirmed = false;
+    // The newest read that had begun when a Stop ended without confirmation; only a later one is evidence.
+    let stopUnconfirmedAt: number | undefined;
     const current = () => live && latest.current.scope === scope;
     function set(patch: Partial<Display>) {
       if (!current()) return;
@@ -167,7 +168,7 @@ export function useIntervention(
     }
     function clear() {
       ++seq;
-      ++actionSeq;
+      ++operation;
       clearTimeout(timer);
       clearTimeout(poll);
       set({ ...empty, ready: false, busy: false, exact: undefined, snapshotFree: false, runId: undefined, active: false, more: undefined,
@@ -180,7 +181,7 @@ export function useIntervention(
     function receiptIds() {
       return [...new Set([...state.rows.map(item => item.runId).filter(validId), ...local])].slice(0, 50);
     }
-    function apply(read: InterventionRead, ownOnly: boolean, before?: number) {
+    function apply(read: InterventionRead, ownOnly: boolean, request: number, before?: number) {
       if (read?.sessionId !== sessionId || (read.sessionKey !== undefined && read.sessionKey !== key)) {
         clear();
         return;
@@ -197,9 +198,9 @@ export function useIntervention(
       const runId = validId(candidate) && !candidate.startsWith('run-local:') &&
         (Array.isArray(exact) ? exact.includes(candidate) : info?.hasActiveRun !== false) ? candidate : undefined;
       // A Stop nobody confirmed may be tried again once a read that began after it still shows the reply.
-      const retryStop = stopUnconfirmed && !ownOnly && before === undefined && lastStop !== undefined &&
+      const retryStop = stopUnconfirmedAt !== undefined && request > stopUnconfirmedAt && !ownOnly && before === undefined && lastStop !== undefined &&
         (Array.isArray(exact) ? exact.includes(lastStop) : runId === lastStop);
-      if (retryStop) { lastStop = undefined; stopUnconfirmed = false; }
+      if (retryStop) { lastStop = undefined; stopUnconfirmedAt = undefined; }
       const { rows, confirmed } = access?.read ? reconcileInputs(read, state.rows, local, access?.profileId, ownOnly, before !== undefined)
         : { rows: [], confirmed: 0 };
       const next = read.pendingInputs?.nextBefore;
@@ -226,7 +227,7 @@ export function useIntervention(
       const request = ++seq;
       try {
         const read = await rpc('chat.pendingInputs.own', { sessionKey: key, ...(before ? { before } : {}) });
-        if (current() && seq === request) apply(read as InterventionRead, true, before);
+        if (current() && seq === request) apply(read as InterventionRead, true, request, before);
       } catch {
         if (current() && seq === request) { clear(); set({ notice: 'Could not check pending inputs.' }); }
       }
@@ -239,7 +240,7 @@ export function useIntervention(
       const query = ids.length ? { ...params, inputRunIds: ids } : params;
       try {
         const answer = await (options ? rpc(method, query, options) : rpc(method, query));
-        if (current() && seq === request) apply(answer as InterventionRead, false, params.pendingBefore as number | undefined);
+        if (current() && seq === request) apply(answer as InterventionRead, false, request, params.pendingBefore as number | undefined);
         return answer;
       } catch (error) {
         if (current() && seq === request) {
@@ -268,7 +269,7 @@ export function useIntervention(
       const { method, params } = inputRequest(key, sessionId, input, action);
       set({ busy: true, notice: undefined, rows: state.rows.map(row => row === input
         ? { ...row, locked: true, note: 'Checking status…' } : row) });
-      const attempt = ++actionSeq;
+      const attempt = ++operation;
       ++seq;
       // A read may have moved the input on meanwhile; the answer then says nothing about it any more.
       const mark = (note: string, locked = true) => set({ rows: state.rows.map(row =>
@@ -278,43 +279,45 @@ export function useIntervention(
         const answer = method === 'chat.pendingInputs.dismiss'
           ? await rpc('chat.pendingInputs.dismiss', params)
           : await rpc('chat.steerNow', params);
-        if (!current() || attempt !== actionSeq) return;
+        if (!current() || attempt !== operation) return;
         if (action === 'dismiss') {
           const result = answer as { dismissedIds?: string[]; missingIds?: string[] };
           if (result?.dismissedIds?.includes(input.id) || result?.missingIds?.includes(input.id)) {
             set({ rows: state.rows.filter(row => row.id !== input.id) });
-          } else mark('Dismissal unconfirmed.');
+          } else mark('Not dismissed. You can try again.', false);
         } else {
           mark(inputOutcome(action, answer), (answer as { status?: string })?.status !== 'queued');
         }
       } catch (error) {
-        if (!current() || attempt !== actionSeq) return;
+        if (!current() || attempt !== operation) return;
         if (denied(error)) { invalidateStop(false); clear(); void readOwn(); return; }
-        mark('Outcome unknown. Do not resend.');
+        // Dismissing twice does no harm. A steer may have arrived, so it is never sent again.
+        if (action === 'dismiss') mark('Not dismissed. You can try again.', false);
+        else mark('Outcome unknown. Do not resend.');
       } finally {
-        if (current() && state.busy) { set({ busy: false }); schedule(); }
+        if (current() && attempt === operation) { set({ busy: false }); schedule(); }
       }
     }
     async function stop(runId: string) {
       if (!current() || !latest.current.canStop || lastStop === runId ||
           latest.current.resolveStop(state) !== runId) return;
       lastStop = runId;
-      stopUnconfirmed = false;
-      // Reads that began before the answer cannot show whether it worked.
-      const unconfirmed = () => { stopUnconfirmed = true; ++seq; };
+      stopUnconfirmedAt = undefined;
+      const attempt = ++operation;
       set({ busy: true, stopping: runId, notice: 'Requesting stop…' });
       try {
         const result = await rpc('chat.abort', { sessionKey: key, sessionId, runId }) as { aborted?: boolean };
-        if (result?.aborted !== true) unconfirmed();
-        if (state.busy) set({ notice: result?.aborted === true ? 'Stop requested for this reply.' : 'Stop not confirmed.' });
+        if (result?.aborted !== true) stopUnconfirmedAt = seq;
+        if (attempt === operation) set({ notice: result?.aborted === true ? 'Stop requested for this reply.' : 'Stop not confirmed.' });
       } catch (error) {
-        if (denied(error)) { invalidateStop(false); clear(); }
-        else {
-          unconfirmed();
-          if (state.busy) set({ notice: 'Stop not confirmed.' });
+        if (denied(error)) {
+          if (current()) { invalidateStop(false); clear(); }
+        } else {
+          stopUnconfirmedAt = seq;
+          if (attempt === operation) set({ notice: 'Stop not confirmed.' });
         }
       } finally {
-        if (current() && state.busy) { set({ busy: false }); schedule(); }
+        if (current() && attempt === operation) { set({ busy: false }); schedule(); }
       }
     }
     controller.current = { history: observe, track, act, stop, refresh, clear, hideNotice: () => set({ notice: undefined }) };

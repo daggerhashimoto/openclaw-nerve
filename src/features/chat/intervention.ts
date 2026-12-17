@@ -1,4 +1,4 @@
-import type { Session } from '@/types';
+import type { InterventionRead, PendingInputRow, Session } from '@/types';
 
 export type InputAction = 'steer' | 'now' | 'dismiss';
 
@@ -15,29 +15,6 @@ export interface PendingInput {
   locked?: boolean;
 }
 
-type InputReceipt = { runId: string; state?: string; consumedByEventId?: string; queued?: boolean; cancelled?: boolean };
-type PendingRow = {
-  id?: string; runId?: string; state?: string; queued?: boolean; endCause?: string;
-  steerNow?: { status?: string; tools?: unknown }; steerOutcome?: { status?: string; reason?: string };
-  message?: {
-    role?: string; display?: boolean; content?: unknown;
-    __openclaw?: {
-      requesterOrigin?: { operatorProfileId?: string }; senderIdentity?: { type?: string; id?: string };
-      media?: unknown[];
-    };
-  };
-};
-
-export interface InterventionRead {
-  sessionId?: string;
-  sessionKey?: string;
-  sessionInfo?: Session;
-  inFlightRun?: { runId?: string };
-  pendingInputs?: { items?: PendingRow[]; nextBefore?: number; total?: number };
-  inputReceipts?: InputReceipt[];
-  inputConsumptions?: InputReceipt[];
-}
-
 export function validId(id: unknown): id is string {
   return typeof id === 'string' && Boolean(id.trim()) && id === id.trim();
 }
@@ -47,7 +24,7 @@ export function writable(row: Session): boolean {
     (!row.sharingRole || ['admin', 'owner', 'member'].includes(row.sharingRole));
 }
 
-function preview(message: NonNullable<PendingRow['message']>) {
+function preview(message: NonNullable<PendingInputRow['message']>) {
   const body = message.content;
   const blocks = Array.isArray(body) ? body : [];
   const text = typeof body === 'string' ? body :
@@ -62,7 +39,7 @@ function preview(message: NonNullable<PendingRow['message']>) {
 
 // A shared transcript is not an ownership list. Accept a local submission
 // identity or Gateway-projected profile; explicit foreign provenance wins.
-function owned(row: PendingRow, local: ReadonlySet<string>, profile?: string) {
+function owned(row: PendingInputRow, local: ReadonlySet<string>, profile?: string) {
   const meta = row.message?.__openclaw;
   const origin = meta?.requesterOrigin?.operatorProfileId;
   const sender = meta?.senderIdentity;
@@ -136,7 +113,10 @@ export function reconcileInputs(
   let confirmed = [...local].filter(id => consumed.has(id) && !previous.some(item => item.runId === id)).length;
   if (!ownOnly) {
     for (const old of previous) {
-      if (!old.runId || old.state === 'cancelled' || old.state === 'revoked') continue;
+      if (!old.runId || old.state === 'cancelled' || old.state === 'revoked') {
+        if (partial && !seen.has(old.id)) rows.push(old);
+        continue;
+      }
       if (consumed.has(old.runId)) { confirmed++; continue; }
       if (seen.has(old.id) || cancelled.has(old.runId) || rows.some(row => row.runId === old.runId)) continue;
       if (partial) { rows.push(old); continue; }

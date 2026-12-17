@@ -1068,3 +1068,22 @@ describe('a question a worker asks for another chat', () => {
     }
   });
 });
+
+it('never offers a private answer as a new message once its question is gone', () => {
+  const secret = { questionId: 'pin', header: 'PIN', question: 'PIN?', isSecret: true, options: [] };
+  questionsWith([makePrompt({ questions: [secret] })]);
+  const { rerender } = renderSwitchboard(true);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Reply to Linus' }), { target: { value: '1234' } });
+  questionsWith([]);
+  rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+
+  const box = screen.getByRole('textbox', { name: 'Ask Linus' });
+  expect(box).toHaveValue('1234');
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Use as a new message' })).toBeNull();
+  fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:forge:main' } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear private answer' }));
+  expect(screen.getByRole('textbox', { name: /^Ask / })).toHaveValue('');
+  expect(screen.queryByText(/Your draft is still here/)).toBeNull();
+});

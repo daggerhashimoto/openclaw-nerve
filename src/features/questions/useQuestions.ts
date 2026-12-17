@@ -87,7 +87,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   }, []);
 
   // A list snapshot and a resolution may both be in flight when the socket changes.
-  // Keep only privacy masks across a boundary; never carry drafts or authorization.
+  // Keep privacy masks and ended questions across a boundary; never carry drafts or authorization.
   const generation = useRef(0);
   const snapshots = useRef(new Set<Set<string>>());
   const recordChange = useCallback((id: string) => {
@@ -101,10 +101,16 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
       update(s => Object.keys(s.submitting).reduce((next, id) => setSubmitting(next, id, false), s));
       return invalidate;
     }
-    update(s => Object.keys(s.prompts).length ? {
-      ...EMPTY_QUESTIONS_STATE,
-      historyRedactions: [...(s.historyRedactions ?? []), ...Object.values(s.prompts).flatMap(questionRedactions)],
-    } : s);
+    update(s => {
+      const all = Object.values(s.prompts);
+      const stale = all.filter(p => p.status === 'pending' || p.requesterSessionKey);
+      if (!stale.length) return s;
+      return {
+        ...EMPTY_QUESTIONS_STATE,
+        prompts: Object.fromEntries(all.filter(p => p.status !== 'pending').map(p => [p.id, { ...p, requesterSessionKey: undefined }])),
+        historyRedactions: [...(s.historyRedactions ?? []), ...stale.flatMap(questionRedactions)],
+      };
+    });
     return invalidate;
   }, [connectionEpoch, connectionState, requesterEnabled, canResolve, update]);
 

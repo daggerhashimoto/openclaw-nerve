@@ -423,6 +423,25 @@ describe('requester-scoped questions', () => {
     expect(calls.some(call => call.method === 'question.resolve')).toBe(false);
   });
 
+  it('keeps answered questions over a reconnect, without the requester link, and drops what still waited', async () => {
+    const { hook, initialProps, emit } = setup();
+    hook.rerender({ ...initialProps, connectionEpoch: 1 });
+    emit('question.requested', delegated);
+    emit('question.resolved', { id: 'q-1', status: 'answered', answers: { key: ['private answer'] } });
+    emit('question.requested', lifestyleRecord({ id: 'q-2' }));
+    for (const epoch of [1, 2, 3]) {
+      hook.rerender({ ...initialProps, connectionState: 'reconnecting', connectionEpoch: epoch });
+      hook.rerender({ ...initialProps, connectionEpoch: epoch + 1 });
+    }
+    const state = hook.result.current.state;
+    expect(Object.keys(state.prompts)).toEqual(['q-1']);
+    expect(resolvedForSession(state, SESSION).map(p => p.id)).toEqual(['q-1']);
+    expect(resolvedForSession(state, parent)).toEqual([]);
+    expect(state.drafts).toEqual({});
+    expect(state.historyRedactions).toHaveLength(1);
+    expect(JSON.stringify(state)).not.toContain('private answer');
+  });
+
   it('does not route a requester from a service connection or a noncanonical key', async () => {
     const { hook, initialProps, emit } = setup();
     hook.rerender({ ...initialProps, requesterEnabled: false, connectionEpoch: 1 });

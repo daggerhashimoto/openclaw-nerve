@@ -137,6 +137,7 @@ export const AskBox = memo(function AskBox({
   onRouteQuestion,
   ownerMissing = false,
   questionChanged = false,
+  privateDraft = false,
   questionBusy = false,
   loading,
   compact,
@@ -153,6 +154,8 @@ export const AskBox = memo(function AskBox({
   onSelectTarget?: (sessionKey: string) => void;
   ownerMissing?: boolean;
   questionChanged?: boolean;
+  /** The text was typed for a private question that is not the one waiting now: it may only be cleared. */
+  privateDraft?: boolean;
   questionBusy?: boolean;
   /** Routes typed messages into an open `ask_user` prompt for that session when one is waiting. */
   onRouteQuestion?: (sessionKey: string, text: string) => boolean;
@@ -174,7 +177,7 @@ export const AskBox = memo(function AskBox({
   readDraft?: () => string;
 }) {
   const sessionKey = ownerMissing ? undefined : target?.sessionKey;
-  const blocked = ownerMissing || questionChanged || questionBusy;
+  const blocked = ownerMissing || questionChanged || privateDraft || questionBusy;
   const busy = useReplyBusy(config.store, sessionKey);
   const reply = useInlineReply(config.store, sessionKey, 'board');
   const { draft, setDraft, inputRef, submit, onKeyDown } = useComposer(
@@ -208,10 +211,14 @@ export const AskBox = memo(function AskBox({
         <div role="status" className="flex flex-wrap items-center gap-2 text-[0.867rem] text-foreground">
           {ownerMissing
             ? `${name ?? target?.agentId ?? 'This agent'} is unavailable. Choose another agent to send this draft.`
-            : questionChanged
+            : questionChanged || privateDraft
               ? 'The question changed. Your draft is still here.'
               : 'Submitting the previous answer. Your draft is still here.'}
-          {!ownerMissing && questionChanged && sessionKey && (
+          {privateDraft ? (
+            <button type="button" className="shell-chip max-sm:min-h-11" onClick={() => setDraft('')}>
+              Clear private answer
+            </button>
+          ) : !ownerMissing && questionChanged && sessionKey && (
             <button type="button" className="shell-chip max-sm:min-h-11" onClick={() => onSelectTarget?.(sessionKey)}>
               {replying ? 'Use for this question' : 'Use as a new message'}
             </button>

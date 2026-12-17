@@ -43,6 +43,7 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { optionValue, type QuestionPrompt } from '@/features/questions/questionModel';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import type { QuestionsApi } from '@/features/questions/useQuestions';
 import {
   getSessionAgentId,
   getTopLevelAgentSessions,
@@ -302,6 +303,11 @@ function usePlateKey(keys: string[], epoch: number | string, prefer: string | nu
 /** A summary-inferred chat ask yields to its session's `ask_user` prompt: it gets no row of its own. */
 function yieldsToPrompt(item: AttentionItem, promptSessionKeys: ReadonlySet<string>): boolean {
   return item.kind === 'ask' && promptSessionKeys.has(item.detail.sessionKey ?? '');
+}
+
+/** Whether an answer to this prompt may hold something private. */
+function asksPrivately(questions: QuestionsApi | null, promptId: string | undefined): boolean {
+  return Boolean(promptId && questions?.state.prompts[promptId]?.questions.some((q) => q.isSecret));
 }
 
 /** A raised flag's key in keyboard triage. */
@@ -1005,7 +1011,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const leadPromptAgent = leadPrompt
     ? leadPrompt.agentId ?? (leadPrompt.sessionKey ? getSessionAgentId(leadPrompt.sessionKey) ?? undefined : undefined)
     : undefined;
-  const [draftOwner, setDraftOwner] = useState<{ target: AskTarget; promptId?: string } | null>(null);
+  const [draftOwner, setDraftOwner] = useState<{ target: AskTarget; promptId?: string; secret?: boolean } | null>(null);
   // A bootstrap fallback is not evidence that a formerly listed main agent still exists.
   const owner = draftOwner && askTargets.find((t) =>
     t.sessionKey === draftOwner.target.sessionKey && (!t.initial || draftOwner.target.initial));
@@ -1037,7 +1043,11 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const pickAskTarget = useCallback((sessionKey: string) => {
     const target = askTargets.find((t) => t.sessionKey === sessionKey);
     if (!target) return;
-    if (askDraftRef.current.trim()) setDraftOwner({ target, promptId: replyToRef.current.get(sessionKey) });
+    if (askDraftRef.current.trim()) {
+      const promptId = replyToRef.current.get(sessionKey);
+      // Text typed for a private question stays private, whoever is picked next.
+      setDraftOwner((prev) => ({ target, promptId, secret: prev?.secret || asksPrivately(questionsRef.current, promptId) }));
+    }
     pinnedByDraft.current = false;
     setSelectedAskKey(sessionKey);
   }, [askTargets]);
@@ -1046,7 +1056,10 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     setAskDraftText(text);
     const { selectedAskKey: curSelected, askTarget: curTarget } = askDraftStateRef.current;
     if (!text.trim()) setDraftOwner(null);
-    else if (curTarget) setDraftOwner((prev) => prev ?? { target: curTarget, promptId: replyToRef.current.get(curTarget.sessionKey) });
+    else if (curTarget) {
+      const promptId = replyToRef.current.get(curTarget.sessionKey);
+      setDraftOwner((prev) => prev ?? { target: curTarget, promptId, secret: asksPrivately(questionsRef.current, promptId) });
+    }
     if (text.trim() && !curSelected && curTarget) {
       pinnedByDraft.current = true;
       setSelectedAskKey(curTarget.sessionKey);
@@ -1077,6 +1090,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const askPromptId = askTarget ? replyTo.get(askTarget.sessionKey) : undefined;
   const askReplying = Boolean(askPromptId);
   const questionChanged = Boolean(draftOwner?.promptId && draftOwner.promptId !== askPromptId);
+  const privateDraft = Boolean(draftOwner?.secret && !asksPrivately(questions, askPromptId));
   const questionBusy = Boolean(askPromptId && questions?.state.submitting[askPromptId]);
 
   const baseViewByKey = useMemo(() => {
@@ -2036,6 +2050,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           targets={askTargets}
           ownerMissing={ownerMissing}
           questionChanged={questionChanged}
+          privateDraft={privateDraft}
           questionBusy={questionBusy}
           onSelectTarget={pickAskTarget}
           onRouteQuestion={routeAsk}
@@ -2582,6 +2597,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           targets={askTargets}
           ownerMissing={ownerMissing}
           questionChanged={questionChanged}
+          privateDraft={privateDraft}
           questionBusy={questionBusy}
           onSelectTarget={pickAskTarget}
           onRouteQuestion={routeAsk}

@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- hook intentionally co-located with provider */
-import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useCallback, useRef, useEffect, useLayoutEffect, useState, useMemo, type ReactNode } from 'react';
 import { hasSeqGap, updateHighestSeq } from '@/features/chat/operations/realtimeState';
 import { useGateway } from './GatewayContext';
 import { useSettings } from './SettingsContext';
@@ -678,7 +678,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return { ...session, identityName };
   }), [agentName, resolvedIdentityNames, sessions]);
 
-  useEffect(() => {
+  // Before paint, so a click on a row the screen shows never meets an older list.
+  useLayoutEffect(() => {
     sessionsRef.current = displaySessions;
   }, [displaySessions]);
   

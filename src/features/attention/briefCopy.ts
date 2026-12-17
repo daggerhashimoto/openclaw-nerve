@@ -170,7 +170,7 @@ export function kindWord(item: AttentionItem): string {
     case 'proposal':
       return item.detail.proposalChange ? 'Change proposal' : 'Proposal';
     case 'task-failed':
-      return 'Run failed';
+      return item.detail.runStatus === 'aborted' ? 'Stop not confirmed' : 'Run failed';
     case 'cron-failed':
       return 'Cron failed';
     case 'session-failed':
@@ -208,7 +208,7 @@ export function reasonFor(item: AttentionItem, now: number): string {
       return ago(item.updatedAt, now);
     case 'task-failed':
     case 'session-failed':
-      return `Run failed ${ago(item.updatedAt, now)}`;
+      return `${kindWord(item)} ${ago(item.updatedAt, now)}`;
     case 'gone-quiet':
       return `Quiet for ${timeAgo(item.detail.quietSince ?? item.updatedAt, now)}`;
     case 'cron-failed': {

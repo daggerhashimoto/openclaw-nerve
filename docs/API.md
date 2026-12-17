@@ -3545,12 +3545,14 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 
 ```json
 {
+  "expectedRunKey": "<run.sessionKey of the run you want to stop>",
   "note": "Taking too long, will retry with a different approach"
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
+| `expectedRunKey` | `string` | No | The `run.sessionKey` of the run to stop. If the task has another run by now, nothing is stopped and the response is 409. Without it, the current run is stopped, whichever it is. Desk and the task drawer always send the key they show |
 | `note` | `string` | No | Abort reason (max 5000 chars). Added to `feedback` as `operator` |
 
 **Response:** The updated `KanbanTask` object with `status: "todo"`.
@@ -3559,9 +3561,10 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 
 | Status | Body | Condition |
 |--------|------|-------------|
-| 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON or `note` too long |
+| 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON, `note` too long or `expectedRunKey` empty |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
 | 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "details": "This task is not running. It is in <column title>.", "message": "<same as details>" }` | Task not `in-progress` with a running run |
+| 409 | `{ "error": "invalid_transition", "from": "in-progress", "to": "todo", "details": "This task run changed. Refresh before stopping it.", "message": "<same as details>" }` | `expectedRunKey` is not the key of the current run |
 
 ### `GET /api/kanban/proposals`
 

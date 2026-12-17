@@ -177,6 +177,23 @@ describe('buildAttention', () => {
     expect(all(brief).some((i) => i.sourceId === 'old' || i.sourceId === 'aborted')).toBe(false);
   });
 
+  it('shows a stop that was not confirmed, where the task is open or in review', () => {
+    const error = 'It may still be working.';
+    const stopped = run({ status: 'aborted', endedAt: NOW - HOUR, error });
+    const confirmed = run({ status: 'aborted', endedAt: NOW - HOUR });
+    const brief = buildAttention(input({ tasks: [
+      task({ id: 'open', run: stopped }),
+      task({ id: 'review', status: 'review', run: stopped }),
+      task({ id: 'review-confirmed', status: 'review', run: confirmed }),
+      task({ id: 'done', status: 'done', run: stopped }),
+      task({ id: 'old', run: { ...stopped, endedAt: NOW - FAILURE_WINDOW_MS - HOUR } }),
+    ] }));
+    expect(brief.blocked.map((i) => i.sourceId)).toEqual(['open']);
+    expect(brief.blocked[0]).toMatchObject({ kind: 'task-failed', updatedAt: NOW - HOUR, detail: { runStatus: 'aborted', error } });
+    const errors = Object.fromEntries(brief.decide.map((i) => [i.sourceId, i.detail.error]));
+    expect(errors).toEqual({ review: error, 'review-confirmed': undefined });
+  });
+
   it('keeps the result recovery key separate from the link to the worker session', () => {
     const failed = task({ version: 5, run: run({
       status: 'error', sessionKey: 'run-1', childSessionKey: 'child-1', resultUnavailable: true,

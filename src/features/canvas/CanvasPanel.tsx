@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { demoTiming } from './catalog';
 
 const url = '/api/canvas/' + demoTiming.digest;
@@ -15,10 +17,9 @@ async function verify(signal: AbortSignal) {
   const response = await fetch(url, { cache: 'no-store', redirect: 'error', signal });
   const error = failure(response);
   if (error) return { error };
-  const bytes = await response.arrayBuffer();
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-  if (hex !== demoTiming.digest) return { error: 'Page does not match the reviewed version.' };
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Not WebCrypto: it needs HTTPS or localhost, and Nerve also runs on plain HTTP in a tailnet.
+  if (bytesToHex(sha256(bytes)) !== demoTiming.digest) return { error: 'Page does not match the reviewed version.' };
   return { source: new TextDecoder().decode(bytes) };
 }
 
@@ -119,7 +120,7 @@ export function CanvasPanel({ compact, close }: { compact: boolean; close: () =>
 
   if (!compact) return body;
   return createPortal(
-    <dialog ref={dialog} data-canvas="" aria-label="Canvas preview" onCancel={close}
+    <dialog ref={dialog} role="dialog" aria-modal="true" data-canvas="" aria-label="Canvas preview" onCancel={close}
       className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 p-0">
       {body}
     </dialog>,

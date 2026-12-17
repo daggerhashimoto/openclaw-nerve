@@ -63,6 +63,7 @@
     "@fugood/whisper.node": "^1.0.16",
     "@hono/node-server": "^1.19.9",
     "@hono/zod-validator": "^0.7.6",
+    "@noble/hashes": "^2.5.0",
     "@tailwindcss/vite": "^4.1.18",
     "@xterm/headless": "^6.0.0",
     "class-variance-authority": "^0.7.1",

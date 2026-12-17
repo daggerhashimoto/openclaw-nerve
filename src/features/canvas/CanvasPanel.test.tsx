@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { demoTiming as page } from '../../../server/lib/demo-timing';
 import { MessageBubble } from '../chat/MessageBubble';
 import type { ChatMsg } from '../chat/types';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer';
@@ -20,7 +21,13 @@ function bubble(overrides: Partial<ChatMsg> = {}) {
   );
 }
 
+const showModal = vi.fn();
+beforeEach(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: showModal });
+});
+
 afterEach(() => {
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -51,6 +58,26 @@ it('matches the parsed href before decoding, stripping fragments or resolving pa
   render(bubble({ rawText: paths.map(p => '[Other](' + p + ')').join('\n\n') }));
   expect(await screen.findAllByRole('link')).toHaveLength(paths.length);
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+});
+
+it('verifies the page without WebCrypto, which plain HTTP does not have', async () => {
+  vi.stubGlobal('crypto', {});
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(page, { headers: { 'Content-Type': 'text/html' } })));
+  const { unmount } = render(<CanvasPanel compact={false} close={vi.fn()} />);
+  expect(await screen.findByTitle(demoTiming.title)).toHaveAttribute('src', '/api/canvas/' + demoTiming.digest);
+  unmount();
+
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(page + ' ', { headers: { 'Content-Type': 'text/html' } })));
+  render(<CanvasPanel compact={false} close={vi.fn()} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('does not match the reviewed version');
+  expect(screen.queryByTitle(demoTiming.title)).toBeNull();
+});
+
+it('is a modal dialog that the guards of shortcuts and swipes can find', () => {
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+  render(<CanvasPanel compact close={vi.fn()} />);
+  expect(showModal).toHaveBeenCalledOnce();
+  expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toHaveAttribute('aria-label', 'Canvas preview');
 });
 
 it.each([[401, 'Session expired'], [404, 'unavailable'], [503, 'service unavailable']] as const)(

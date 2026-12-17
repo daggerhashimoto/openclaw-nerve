@@ -3,7 +3,8 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 
 export const OpenCanvas = createContext<((button: HTMLButtonElement) => void) | null>(null);
 
-export function useCanvas(room: string, sessionId: string | undefined, inChat: boolean) {
+/** `interrupted`: something that the preview would cover needs the operator, so it closes. */
+export function useCanvas(room: string, sessionId: string | undefined, inChat: boolean, interrupted = false) {
   const [selection, setSelection] = useState<{
     room: string;
     sessionId?: string;
@@ -18,9 +19,12 @@ export function useCanvas(room: string, sessionId: string | undefined, inChat: b
     requestAnimationFrame(() => selection?.button.focus({ preventScroll: true }));
   }, [selection]);
 
-  if (selection && (!inChat || selection.room !== room ||
+  if (selection && (!inChat || interrupted || selection.room !== room ||
     (sessionId && selection.sessionId && sessionId !== selection.sessionId))) {
     setSelection(null);
+  } else if (selection && sessionId && !selection.sessionId) {
+    // Opened while the roster was reconnecting: the first session it names is the one to keep.
+    setSelection({ ...selection, sessionId });
   }
   useBackHandler(!!selection, close);
   return { open, close, visible: !!selection, ratio, setRatio };

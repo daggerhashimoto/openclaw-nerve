@@ -1011,7 +1011,12 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const leadPromptAgent = leadPrompt
     ? leadPrompt.agentId ?? (leadPrompt.sessionKey ? getSessionAgentId(leadPrompt.sessionKey) ?? undefined : undefined)
     : undefined;
-  const [draftOwner, setDraftOwner] = useState<{ target: AskTarget; promptId?: string; secret?: boolean } | null>(null);
+  const [draftOwner, setDraftOwner] = useState<{
+    target: AskTarget;
+    promptId?: string;
+    /** The private question the text was typed for. The text may go there or be cleared, nothing else. */
+    privateFor?: string;
+  } | null>(null);
   // A bootstrap fallback is not evidence that a formerly listed main agent still exists.
   const owner = draftOwner && askTargets.find((t) =>
     t.sessionKey === draftOwner.target.sessionKey && (!t.initial || draftOwner.target.initial));
@@ -1045,8 +1050,8 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     if (!target) return;
     if (askDraftRef.current.trim()) {
       const promptId = replyToRef.current.get(sessionKey);
-      // Text typed for a private question stays private, whoever is picked next.
-      setDraftOwner((prev) => ({ target, promptId, secret: prev?.secret || asksPrivately(questionsRef.current, promptId) }));
+      const asked = asksPrivately(questionsRef.current, promptId) ? promptId : undefined;
+      setDraftOwner((prev) => ({ target, promptId, privateFor: prev?.privateFor ?? asked }));
     }
     pinnedByDraft.current = false;
     setSelectedAskKey(sessionKey);
@@ -1058,7 +1063,12 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     if (!text.trim()) setDraftOwner(null);
     else if (curTarget) {
       const promptId = replyToRef.current.get(curTarget.sessionKey);
-      setDraftOwner((prev) => prev ?? { target: curTarget, promptId, secret: asksPrivately(questionsRef.current, promptId) });
+      const asked = asksPrivately(questionsRef.current, promptId) ? promptId : undefined;
+      // A draft can be older than the question: what is typed while a private one waits belongs to it.
+      setDraftOwner((prev) => {
+        if (prev && (prev.privateFor || !asked)) return prev;
+        return { ...(prev ?? { target: curTarget, promptId }), privateFor: asked };
+      });
     }
     if (text.trim() && !curSelected && curTarget) {
       pinnedByDraft.current = true;
@@ -1090,7 +1100,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const askPromptId = askTarget ? replyTo.get(askTarget.sessionKey) : undefined;
   const askReplying = Boolean(askPromptId);
   const questionChanged = Boolean(draftOwner?.promptId && draftOwner.promptId !== askPromptId);
-  const privateDraft = Boolean(draftOwner?.secret && !asksPrivately(questions, askPromptId));
+  const privateDraft = Boolean(draftOwner?.privateFor && draftOwner.privateFor !== askPromptId);
   const questionBusy = Boolean(askPromptId && questions?.state.submitting[askPromptId]);
 
   const baseViewByKey = useMemo(() => {

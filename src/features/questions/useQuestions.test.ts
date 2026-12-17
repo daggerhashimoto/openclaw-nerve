@@ -442,6 +442,26 @@ describe('requester-scoped questions', () => {
     expect(JSON.stringify(state)).not.toContain('private answer');
   });
 
+  it('reopens a locally expired question when its renewal comes as an event during the list read', async () => {
+    vi.useFakeTimers();
+    try {
+      const { hook, rpc, emit, clock } = setup({ now: 10_000 });
+      emit('question.requested', lifestyleRecord({ expiresAtMs: 20_000 }));
+      clock.t = 23_000;
+      await act(async () => { vi.advanceTimersByTime(13_000); });
+      expect(hook.result.current.state.prompts['q-1'].status).toBe('expired');
+      const renewed = lifestyleRecord({ expiresAtMs: 60_000 });
+      let finish!: (value: unknown) => void;
+      rpc.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      act(() => { void hook.result.current.refresh(); });
+      emit('question.requested', renewed);
+      await act(async () => finish({ questions: [renewed] }));
+      expect(hook.result.current.state.prompts['q-1'].status).toBe('pending');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not route a requester from a service connection or a noncanonical key', async () => {
     const { hook, initialProps, emit } = setup();
     hook.rerender({ ...initialProps, requesterEnabled: false, connectionEpoch: 1 });

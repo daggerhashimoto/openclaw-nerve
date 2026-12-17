@@ -1087,3 +1087,39 @@ it('never offers a private answer as a new message once its question is gone', (
   expect(screen.getByRole('textbox', { name: /^Ask / })).toHaveValue('');
   expect(screen.queryByText(/Your draft is still here/)).toBeNull();
 });
+
+describe('a private answer typed on Desk', () => {
+  const secret = [{ questionId: 'pin', header: 'PIN', question: 'PIN?', isSecret: true, options: [] }];
+  const box = () => screen.getByRole('textbox', { name: /^(Ask|Reply to) / });
+  const onlyClear = () => {
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Clear private answer' })).toBeInTheDocument();
+  };
+  const show = (rerender: (ui: React.ReactElement) => void, prompts: QuestionPrompt[]) => {
+    questionsWith(prompts);
+    rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+  };
+
+  it('is private also when the draft was started before the question came', () => {
+    questionsWith([]);
+    const { rerender } = renderSwitchboard(true);
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:linus:main' } });
+    fireEvent.change(box(), { target: { value: 'Morning' } });
+    show(rerender, [makePrompt({ questions: secret })]);
+    fireEvent.change(box(), { target: { value: '1234' } });
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    show(rerender, []);
+    onlyClear();
+  });
+
+  it('never moves to the private question of another agent', () => {
+    const other = makePrompt({ id: 'q2', agentId: 'kim', sessionKey: 'agent:kim:main', questions: secret, createdAtMs: NOW - MINUTE });
+    questionsWith([makePrompt({ questions: secret }), other]);
+    const { rerender } = renderSwitchboard(true);
+    fireEvent.change(box(), { target: { value: '1234' } });
+    show(rerender, [other]);
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:kim:main' } });
+    onlyClear();
+  });
+});

@@ -127,8 +127,10 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
       if (msg.event === 'question.requested') {
         const prompt = parse(msg.payload);
         if (!prompt || prompt.expiresAtMs <= nowRef.current()) return;
-        recordChange(prompt.id);
+        const before = stateRef.current;
         update(s => applyRequested(s, prompt));
+        // A request that changed nothing, such as the renewal of an ended question, is for the list to settle.
+        if (stateRef.current !== before) recordChange(prompt.id);
       } else if (msg.event === 'question.resolved') {
         const event = parseQuestionResolved(msg.payload);
         if (!event) return;

@@ -194,7 +194,8 @@ export function useIntervention(
       timer = setTimeout(() => refresh(), 100);
     }
     function receiptIds() {
-      return [...new Set([...state.rows.map(item => item.runId).filter(validId), ...local])].slice(0, 50);
+      // Attempts still waiting for their answer first: they must not fall out of the bounded list.
+      return [...new Set([...unresolved.keys(), ...state.rows.map(item => item.runId).filter(validId), ...local])].slice(0, 50);
     }
     function apply(read: InterventionRead, ownOnly: boolean, request: number, before?: number) {
       if (read?.sessionId !== sessionId || (read.sessionKey !== undefined && read.sessionKey !== key)) {
@@ -216,7 +217,7 @@ export function useIntervention(
       const retryStop = stopUnconfirmedAt !== undefined && request > stopUnconfirmedAt && !ownOnly && before === undefined && lastStop !== undefined &&
         (Array.isArray(exact) ? exact.includes(lastStop) : runId === lastStop);
       if (retryStop) { lastStop = undefined; stopUnconfirmedAt = undefined; }
-      const { rows, confirmed } = access?.read ? reconcileInputs(read, state.rows, local, access?.profileId, ownOnly, before !== undefined)
+      const { rows, confirmed } = access?.read ? reconcileInputs(read, state.rows, new Set([...local, ...unresolved.keys()]), access?.profileId, ownOnly, before !== undefined)
         : { rows: [], confirmed: 0 };
       const next = read.pendingInputs?.nextBefore;
       const more = Number.isSafeInteger(next) && next! > 0 && (!before || next! < before) ? next : undefined;
@@ -228,10 +229,6 @@ export function useIntervention(
           local.delete(receipt.runId);
           unresolved.delete(receipt.runId);
         }
-      }
-      for (const [id, sent] of unresolved) {
-        const shown = rows.find(row => row.runId === id);
-        if (shown && (shown.state !== sent.state || shown.now !== sent.now)) unresolved.delete(id);
       }
       // Lock rows with an attempt still out; release a lock whose attempt another view of this chat settled.
       const held = rows.map(row => !row.runId ? row
@@ -312,9 +309,12 @@ export function useIntervention(
         const answer = method === 'chat.pendingInputs.dismiss'
           ? await rpc('chat.pendingInputs.dismiss', params)
           : await rpc('chat.steerNow', params);
-        // A definite "still queued" settles this attempt, even when the display moved on meanwhile.
-        const queued = action !== 'dismiss' && (answer as { status?: string })?.status === 'queued';
-        if (queued && input.runId && unresolved.get(input.runId) === sent) unresolved.delete(input.runId);
+        // Only an answer that says nothing happened settles the attempt, also after the display moved on.
+        // A change in what the runtime can do now says nothing about it.
+        const status = (answer as { status?: string })?.status;
+        const queued = action !== 'dismiss' && status === 'queued';
+        const untouched = queued || (action === 'now' && (status === 'blocked' || status === 'unavailable'));
+        if (untouched && input.runId && unresolved.get(input.runId) === sent) unresolved.delete(input.runId);
         if (!current() || attempt !== operation) return;
         if (action === 'dismiss') {
           const result = answer as { dismissedIds?: string[]; missingIds?: string[] };

@@ -606,4 +606,29 @@ describe('native intervention', () => {
     expect(row.locked).toBe(false);
     expect(h.result.current.intervention!.actions(row)).toEqual(['steer']);
   });
+
+  it('keeps an unanswered Send now locked when the runtime changes what it can do, until it answers definitely', async () => {
+    const h = setup();
+    const waiting = (status: string) => history([{ ...owned, queued: undefined, steerNow: { status, tools: ['exec'] } }]);
+    await h.read(waiting('available'));
+    let q = h.result.current.intervention!;
+    h.rpc.mockRejectedValueOnce(new Error('timeout'));
+    await act(async () => q.act(q.rows[0], 'now'));
+    for (const status of ['blocked', 'available']) {
+      await h.read(waiting(status));
+      const row = h.result.current.intervention!.rows[0];
+      expect(row.locked).toBe(true);
+      expect(h.result.current.intervention!.actions(row)).toEqual([]);
+    }
+    expect(h.rpc.mock.calls.at(-1)?.[1]).toMatchObject({ inputRunIds: ['submission'] });
+
+    const g = setup();
+    await g.read(waiting('available'));
+    q = g.result.current.intervention!;
+    g.rpc.mockResolvedValueOnce({ status: 'blocked', tools: ['exec'] });
+    await act(async () => q.act(q.rows[0], 'now'));
+    await g.read(waiting('blocked'));
+    await g.read(waiting('available'));
+    expect(g.result.current.intervention!.actions(g.result.current.intervention!.rows[0])).toEqual(['now']);
+  });
 });

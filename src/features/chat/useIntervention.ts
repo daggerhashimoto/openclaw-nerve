@@ -50,6 +50,11 @@ function denied(error: unknown) {
   return code === 'FORBIDDEN' || code === 'UNAUTHORIZED' || code === 'MISSING_SCOPE';
 }
 
+function remember(local: Set<string>, runId: string) {
+  local.add(runId);
+  if (local.size > 50) local.delete(local.values().next().value!);
+}
+
 // A room can be Thinking before its first frame. Neither source by itself
 // selects a reply; a conflicting snapshot must not look like a missing one.
 function stopTarget(row: Session | undefined, display: Display, selected: string | null) {
@@ -96,6 +101,8 @@ export function useIntervention(
   // socket re-proves ownership via profile evidence, not an earlier login.
   const { submissions } = useMemo(() => ({ connectionEpoch, profile: access?.profileId,
     submissions: new Map<string, Set<string>>() }), [connectionEpoch, access?.profileId]);
+  // The set each scope records into. An access change drops a room's set, so a late answer cannot revive it.
+  const recordedIn = useRef(new WeakMap<object, Set<string>>());
   const historyRpc: Rpc = useCallback((method, params, options) => {
     const current = controller.current;
     return current && method === 'chat.history' && !params?.cursor && !params?.messageId
@@ -136,14 +143,18 @@ export function useIntervention(
     const id = JSON.stringify([key, sessionId]);
     const local = submissions.get(id) ?? new Set<string>();
     submissions.set(id, local);
+    recordedIn.current.set(scope, local);
     if (submissions.size > 32) submissions.delete(submissions.keys().next().value!);
     let live = true;
     let seq = 0;
+    // Reads supersede each other, but not the answer of an action in flight.
+    let actionSeq = 0;
     let checked = false;
     let state = empty;
     let timer: ReturnType<typeof setTimeout>;
     let poll: ReturnType<typeof setTimeout>;
     let lastStop: string | undefined;
+    let stopUnconfirmed = false;
     const current = () => live && latest.current.scope === scope;
     function set(patch: Partial<Display>) {
       if (!current()) return;
@@ -156,6 +167,7 @@ export function useIntervention(
     }
     function clear() {
       ++seq;
+      ++actionSeq;
       clearTimeout(timer);
       clearTimeout(poll);
       set({ ...empty, ready: false, busy: false, exact: undefined, snapshotFree: false, runId: undefined, active: false, more: undefined,
@@ -184,7 +196,11 @@ export function useIntervention(
       const candidate = read.inFlightRun?.runId;
       const runId = validId(candidate) && !candidate.startsWith('run-local:') &&
         (Array.isArray(exact) ? exact.includes(candidate) : info?.hasActiveRun !== false) ? candidate : undefined;
-      const { rows, confirmed } = access?.read ? reconcileInputs(read, state.rows, local, access?.profileId, ownOnly)
+      // A Stop nobody confirmed may be tried again once a read that began after it still shows the reply.
+      const retryStop = stopUnconfirmed && !ownOnly && before === undefined && lastStop !== undefined &&
+        (Array.isArray(exact) ? exact.includes(lastStop) : runId === lastStop);
+      if (retryStop) { lastStop = undefined; stopUnconfirmed = false; }
+      const { rows, confirmed } = access?.read ? reconcileInputs(read, state.rows, local, access?.profileId, ownOnly, before !== undefined)
         : { rows: [], confirmed: 0 };
       const next = read.pendingInputs?.nextBefore;
       const more = Number.isSafeInteger(next) && next! > 0 && (!before || next! < before) ? next : undefined;
@@ -198,6 +214,7 @@ export function useIntervention(
       set({ rows, more: access?.read ? more : undefined, ready,
         snapshotFree: read.inFlightRun == null && info?.hasActiveRun !== false,
         exact: Array.isArray(exact) ? exact : undefined, runId: lastStop === runId ? undefined : runId, active,
+        ...(retryStop ? { stopping: undefined } : {}),
         notice: confirmed ? 'Input consumed by the agent.' : state.notice === 'Could not check pending inputs.' ? undefined : state.notice });
       clearTimeout(poll);
       if (!ownOnly && rows.some(item => item.runId && !['cancelled', 'revoked'].includes(item.state))) {
@@ -211,7 +228,7 @@ export function useIntervention(
         const read = await rpc('chat.pendingInputs.own', { sessionKey: key, ...(before ? { before } : {}) });
         if (current() && seq === request) apply(read as InterventionRead, true, before);
       } catch {
-        if (current() && seq === request) clear();
+        if (current() && seq === request) { clear(); set({ notice: 'Could not check pending inputs.' }); }
       }
     }
     const observe: Rpc = async (method, params, options) => {
@@ -242,8 +259,7 @@ export function useIntervention(
     }
     function track(runId: string) {
       if (!history || !access?.read || !validId(runId) || runId.length > 256) return;
-      local.add(runId);
-      if (local.size > 50) local.delete(local.values().next().value!);
+      remember(local, runId);
       if (current()) schedule();
     }
     async function act(input: PendingInput, action: InputAction) {
@@ -252,14 +268,17 @@ export function useIntervention(
       const { method, params } = inputRequest(key, sessionId, input, action);
       set({ busy: true, notice: undefined, rows: state.rows.map(row => row === input
         ? { ...row, locked: true, note: 'Checking status…' } : row) });
-      const request = ++seq;
+      const attempt = ++actionSeq;
+      ++seq;
+      // A read may have moved the input on meanwhile; the answer then says nothing about it any more.
       const mark = (note: string, locked = true) => set({ rows: state.rows.map(row =>
-        row.id === input.id && row.runId === input.runId ? { ...row, note, locked } : row) });
+        row.id === input.id && row.runId === input.runId && row.state === input.state && row.now === input.now
+          ? { ...row, note, locked } : row) });
       try {
         const answer = method === 'chat.pendingInputs.dismiss'
           ? await rpc('chat.pendingInputs.dismiss', params)
           : await rpc('chat.steerNow', params);
-        if (!current() || request !== seq) return;
+        if (!current() || attempt !== actionSeq) return;
         if (action === 'dismiss') {
           const result = answer as { dismissedIds?: string[]; missingIds?: string[] };
           if (result?.dismissedIds?.includes(input.id) || result?.missingIds?.includes(input.id)) {
@@ -269,7 +288,7 @@ export function useIntervention(
           mark(inputOutcome(action, answer), (answer as { status?: string })?.status !== 'queued');
         }
       } catch (error) {
-        if (!current() || request !== seq) return;
+        if (!current() || attempt !== actionSeq) return;
         if (denied(error)) { invalidateStop(false); clear(); void readOwn(); return; }
         mark('Outcome unknown. Do not resend.');
       } finally {
@@ -280,13 +299,20 @@ export function useIntervention(
       if (!current() || !latest.current.canStop || lastStop === runId ||
           latest.current.resolveStop(state) !== runId) return;
       lastStop = runId;
+      stopUnconfirmed = false;
+      // Reads that began before the answer cannot show whether it worked.
+      const unconfirmed = () => { stopUnconfirmed = true; ++seq; };
       set({ busy: true, stopping: runId, notice: 'Requesting stop…' });
       try {
         const result = await rpc('chat.abort', { sessionKey: key, sessionId, runId }) as { aborted?: boolean };
+        if (result?.aborted !== true) unconfirmed();
         if (state.busy) set({ notice: result?.aborted === true ? 'Stop requested for this reply.' : 'Stop not confirmed.' });
       } catch (error) {
         if (denied(error)) { invalidateStop(false); clear(); }
-        else if (state.busy) set({ notice: 'Stop not confirmed.' });
+        else {
+          unconfirmed();
+          if (state.busy) set({ notice: 'Stop not confirmed.' });
+        }
       } finally {
         if (current() && state.busy) { set({ busy: false }); schedule(); }
       }
@@ -295,13 +321,17 @@ export function useIntervention(
     const off = latest.current.subscribe(msg => {
       if (!current() || msg.event !== 'sessions.changed') return;
       const payload = msg.payload as { sessionKey?: string; sessionId?: string; reason?: string; accessChanged?: boolean };
-      if (payload?.sessionKey && payload.sessionKey !== key) return;
-      if ((payload?.sessionId && payload.sessionId !== sessionId) || payload?.accessChanged ||
-          /access|member|sharing|permission|reset|delete|owner/i.test(payload?.reason ?? '')) {
+      const accessLost = payload?.accessChanged || /access|member|sharing|permission|reset|delete|owner/i.test(payload?.reason ?? '');
+      if (payload?.sessionKey && payload.sessionKey !== key) {
+        if (accessLost) for (const room of submissions.keys()) if (JSON.parse(room)[0] === payload.sessionKey) submissions.delete(room);
+        return;
+      }
+      if ((payload?.sessionId && payload.sessionId !== sessionId) || accessLost) {
         invalidateStop(Boolean(payload?.sessionId && payload.sessionId !== sessionId) ||
           /reset|delete/i.test(payload?.reason ?? ''));
         clear();
         local.clear();
+        submissions.delete(id);
         setRevision(v => v + 1);
       } else if (payload?.reason?.startsWith('agent.input.') || payload?.reason === 'agent.start') schedule();
     });
@@ -336,16 +366,25 @@ export function useIntervention(
     } : undefined;
     return {
       historyRpc, intervention,
-      track: (runId: string) => current()?.track(runId),
+      track: (runId: string) => {
+        const open = current();
+        if (open) { open.track(runId); return; }
+        // The operator left the room before the answer: remember it there, if that room still trusts this scope.
+        const local = recordedIn.current.get(scope);
+        if (local && history && access?.read && validId(runId) && runId.length <= 256 &&
+            submissions.get(JSON.stringify([key, sessionId])) === local) remember(local, runId);
+      },
       stop: async () => {
         if (!canStop || latest.current.stopToken !== stopToken) return;
         if (legacyStop && latest.current.scope === scope && latest.current.canStop) {
           try { await rpc('chat.abort', { sessionKey: key }); }
-          catch { publish({ scope, display: { ...empty, notice: 'Stop not confirmed.' } }); }
+          catch {
+            if (latest.current.scope === scope) publish({ scope, display: { ...empty, notice: 'Stop not confirmed.' } });
+          }
         } else if (targetRun) await current()?.stop(targetRun);
       },
       clear: () => current()?.clear(),
     };
   }, [scope, enabled, legacyStop, display, canStop, actions, key, rpc,
-    historyRpc, targetRun, stopToken]);
+    historyRpc, targetRun, stopToken, sessionId, submissions, history, access?.read]);
 }

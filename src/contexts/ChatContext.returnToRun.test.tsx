@@ -253,6 +253,28 @@ describe('ChatContext when coming back to a room mid-run', () => {
     expect(t.calls('sessions.reset')).toEqual([['sessions.reset', { key: MAIN, expectedSessionId: 'replacement' }]]);
   });
 
+  it('retires the old conversation when the roster shows the new one before the reset answers', async () => {
+    const t = await setup(MAIN);
+    t.rerenderWith({ sessionId: 'physical' });
+    t.emit('chat', t.chatFrame({ state: 'delta', seq: 1, deltaText: 'Old half' }));
+    act(() => t.getChat().handleReset());
+    t.deferred.reset = null as unknown as () => void;
+    let pending!: Promise<void>;
+    act(() => { pending = t.getChat().confirmReset(); });
+    t.rooms[MAIN] = { history: [{ ...prompt, content: 'New question' }], sessionId: 'replacement' };
+    t.rerenderWith({ sessionId: 'replacement' });
+    await act(async () => { t.deferred.reset!(); await pending; });
+    await t.settle();
+    const texts = () => t.getChat().messages.map(m => m.rawText);
+    expect(texts()).toEqual(['New question']);
+    expect(t.getChat().isGenerating).toBe(false);
+    const message = (content: string) => ({ role: 'assistant', content: [{ type: 'text', text: content }], timestamp: NOW + 5_000 });
+    t.emit('chat', t.chatFrame({ state: 'final', message: message('Old answer') }));
+    expect(texts()).toEqual(['New question']);
+    t.emit('chat', t.chatFrame({ state: 'final', runId: 'fresh', message: message('New answer') }));
+    expect(texts()).toEqual(['New question', 'New answer']);
+  });
+
   describe('a reply that finishes in another room', () => {
     const text = 'Found it: the disk is full.';
     const message = { role: 'assistant', content: [{ type: 'text', text }], timestamp: NOW + 5_000 };

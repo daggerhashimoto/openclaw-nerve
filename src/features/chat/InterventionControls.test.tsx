@@ -336,4 +336,101 @@ describe('native intervention', () => {
     expect(h.result.current.intervention?.notice).toMatch(/consumed/);
     expect(h.rpc.mock.calls.filter(([method]) => method !== 'chat.history')).toHaveLength(1);
   });
+
+  it('offers Stop again after an unconfirmed attempt, once a newer read still shows the reply', async () => {
+    const h = setup();
+    await h.read();
+    const aborts = () => h.rpc.mock.calls.filter(([m]) => m === 'chat.abort').length;
+    let release!: (value: unknown) => void;
+    h.rpc.mockReturnValueOnce(new Promise(done => { release = done; }));
+    const earlier = h.result.current.historyRpc('chat.history', { sessionKey: key });
+    h.rpc.mockRejectedValueOnce(new Error('timeout'));
+    await act(async () => h.result.current.stop());
+    expect(h.result.current.intervention).toMatchObject({ canStop: false, notice: 'Stop not confirmed.' });
+    await act(async () => { release(history()); await earlier; });
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    await h.read();
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    h.rpc.mockResolvedValueOnce({ aborted: true });
+    await act(async () => h.result.current.stop());
+    expect(aborts()).toBe(2);
+    await h.read();
+    expect(h.result.current.intervention?.canStop).toBe(false);
+  });
+
+  it('keeps newer inputs as they are when an older page or a cut list leaves them out', async () => {
+    const h = setup();
+    await h.read();
+    const older = { ...owned, id: 'older', runId: 'older-run' };
+    h.rpc.mockResolvedValueOnce(history([older]));
+    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key, pendingBefore: 5 }); });
+    const states = () => Object.fromEntries(h.result.current.intervention!.rows.map(row => [row.id, [row.state, row.locked]]));
+    expect(states()).toEqual({ older: ['queued', false], input: ['queued', false] });
+    await h.read({ ...history(), pendingInputs: { items: [owned], nextBefore: 5 } });
+    expect(states()).toEqual({ older: ['queued', false], input: ['queued', false] });
+    await h.read();
+    expect(states()).toEqual({ older: ['unknown', true], input: ['queued', false] });
+  });
+
+  it('keeps a way to check again when neither history nor the own inputs can be read', async () => {
+    const h = setup();
+    await h.read();
+    h.rpc.mockRejectedValueOnce({ code: 'FORBIDDEN' }).mockRejectedValueOnce(new Error('timeout'));
+    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key }).catch(() => {}); });
+    const q = h.result.current.intervention!;
+    expect(q).toMatchObject({ rows: [], canStop: false, notice: 'Could not check pending inputs.' });
+    render(<InputQueue value={q} />);
+    expect(screen.getByRole('button', { name: 'Check status' })).toBeEnabled();
+  });
+
+  it.each([[{ status: 'queued', reason: 'busy' }, /Another operation/, false], [new Error('timeout'), /Outcome unknown/, true]] as const)(
+    'shows a steer result although a read finished meanwhile (%j)', async (outcome, note, locked) => {
+      const h = setup();
+      await h.read();
+      const q = h.result.current.intervention!;
+      let settle!: () => void;
+      h.rpc.mockReturnValueOnce(new Promise((resolve, reject) => {
+        settle = () => (outcome instanceof Error ? reject(outcome) : resolve(outcome));
+      }));
+      act(() => q.act(q.rows[0], 'steer'));
+      await h.read();
+      await act(async () => settle());
+      const row = h.result.current.intervention!.rows[0];
+      expect(row.note).toMatch(note);
+      expect(row.locked).toBe(locked);
+    });
+
+  it('remembers a message for the room it was sent from, unless access there changed', async () => {
+    const h = setup();
+    await h.read(history([]));
+    const mine = history([{ ...owned, message: { role: 'user', content: 'mine' } }]);
+    const track = h.result.current.track;
+    h.rerender({ row: { key: 'other', sessionId: 'other-id' }, epoch: 1 });
+    act(() => track('submission'));
+    h.rerender({ row: session, epoch: 1 });
+    await h.read(mine);
+    expect(h.result.current.intervention?.rows.map(row => row.preview)).toEqual(['mine']);
+
+    const again = h.result.current.track;
+    h.rerender({ row: { key: 'other', sessionId: 'other-id' }, epoch: 1 });
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, accessChanged: true } }));
+    act(() => again('submission'));
+    h.rerender({ row: { ...session }, epoch: 1 });
+    await h.read(mine);
+    expect(h.result.current.intervention?.rows).toEqual([]);
+  });
+
+  it('leaves the notice of the open room alone when an older Stop of another room fails', async () => {
+    const h = setup({ modern: false, listed: ['chat.abort'] });
+    h.rerender({ row: { key: 'first' }, epoch: 1 });
+    let fail!: () => void;
+    h.rpc.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = () => reject(new Error('late')); }));
+    act(() => { void h.result.current.stop(); });
+    h.rerender({ row: { key: 'second' }, epoch: 1 });
+    h.rpc.mockRejectedValueOnce(new Error('now'));
+    await act(async () => h.result.current.stop());
+    expect(h.result.current.intervention?.notice).toBe('Stop not confirmed.');
+    await act(async () => fail());
+    expect(h.result.current.intervention?.notice).toBe('Stop not confirmed.');
+  });
 });

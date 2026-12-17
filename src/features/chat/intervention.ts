@@ -87,9 +87,12 @@ export function queueReason(reason?: string) {
  * History pages are bounded; disappearance from the display page proves nothing. */
 export function reconcileInputs(
   read: InterventionRead, previous: PendingInput[], local: ReadonlySet<string>,
-  profile?: string, ownOnly = false,
+  profile?: string, ownOnly = false, olderPage = false,
 ) {
   const items = read.pendingInputs?.items;
+  const before = read.pendingInputs?.nextBefore;
+  // An older page, or a list with more pages, does not say that an input it leaves out is gone.
+  const partial = olderPage || (Number.isSafeInteger(before) && before! > 0);
   const seen = new Set<string>();
   const rows: PendingInput[] = [];
   const consumed = new Set<string>();
@@ -136,6 +139,7 @@ export function reconcileInputs(
       if (!old.runId || old.state === 'cancelled' || old.state === 'revoked') continue;
       if (consumed.has(old.runId)) { confirmed++; continue; }
       if (seen.has(old.id) || cancelled.has(old.runId) || rows.some(row => row.runId === old.runId)) continue;
+      if (partial) { rows.push(old); continue; }
       rows.push({ ...old, state: 'unknown', locked: true, now: undefined, reason: undefined,
         note: 'Waiting for a delivery receipt. Do not resend.' });
     }

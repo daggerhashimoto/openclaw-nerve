@@ -1600,19 +1600,38 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         throw new Error('Conversation changed. Refresh and confirm again.');
       }
       await rpc('sessions.reset', { key: resetSession, ...(guarded ? { expectedSessionId: target?.id } : {}) });
-      if (target && sessionsRef.current.find(row => getSessionKey(row) === resetSession)?.sessionId !== target.id) return;
-      clearIntervention();
+      // The roster can show the new conversation before this answer comes. The old one is over either
+      // way, but what is on screen may by then belong to the new one.
+      const replaced = Boolean(target && sessionsRef.current.find(row => getSessionKey(row) === resetSession)?.sessionId !== target.id);
+      if (!replaced) clearIntervention();
       if (resetRuns !== resetRunsRef.current) return;
-      if (currentSessionRef.current === resetSession) {
+      if (!replaced && currentSessionRef.current === resetSession) {
         for (const id of runsRef.current.keys()) ids.add(id);
       }
       for (const id of ids) resetRuns.set(id, resetSession);
       while (resetRuns.size > MAX_RESET_RUNS) resetRuns.delete(resetRuns.keys().next().value as string);
-      runClocks.clear(resetSession);
+      if (!replaced || ids.has(runClocks.get(resetSession)?.runId ?? '')) runClocks.clear(resetSession);
       // Evict cached room and oversized-row state for the reset session even if the user switched rooms.
       msgHook.discardHistory(resetSession);
       if (discardedReply) markSessionRead(resetSession, discardedReply);
       if (currentSessionRef.current !== resetSession) return;
+      if (replaced) {
+        for (const [id, run] of runsRef.current) if (ids.has(id)) {
+          run.finalized = true;
+          run.status = undefined;
+          run.bufferRaw = '';
+          run.bufferText = '';
+          run.unbased = undefined;
+        }
+        if (!activeRunIdRef.current || ids.has(activeRunIdRef.current)) {
+          setIsGenerating(false);
+          setRunStartedAt(null);
+          activeRunIdRef.current = null;
+          resetStreamState();
+        }
+        historyLoadRef.current = loadHistory(resetSession, { restart: true });
+        return;
+      }
       resetsRef.current += 1;
       const msg = systemNotice('Session reset. Starting fresh.');
       // What was loaded belongs to the conversation that is gone, and so does every read still out for it
@@ -1648,7 +1667,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
   }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks, resetRunsRef, replyMarkers, markSessionRead,
-    guarded, connectionEpoch, session?.sessionId, clearIntervention]);
+    guarded, connectionEpoch, session?.sessionId, clearIntervention, loadHistory]);
 
   const cancelReset = useCallback(() => {
     resetTarget.current = null;

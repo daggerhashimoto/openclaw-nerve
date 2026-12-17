@@ -74,6 +74,19 @@ async function loadCronRunsWithTimeout(id: string, parentSignal: AbortSignal, si
   }
 }
 
+/** A read that broke off replaces what it reached. Older receipts of the window, already known, stay. */
+function withPages(prev: Record<string, ReceiptPage>, read: Record<string, ReceiptPage>, since: number): Record<string, ReceiptPage> {
+  const next = { ...prev, ...read };
+  for (const [id, page] of Object.entries(read)) {
+    if (!page.interrupted || !prev[id]) continue;
+    // Manual records come from Nerve's own ledger, whole, so they do not say how far the read got.
+    const reached = Math.min(...page.entries.filter((entry) => !entry.manual).map((entry) => entry.at));
+    const known = prev[id].entries.filter((entry) => !entry.manual && entry.at >= since && entry.at < reached);
+    next[id] = { ...page, entries: [...page.entries, ...known] };
+  }
+  return next;
+}
+
 const CRON_RUNS_RETRY_MS = [15_000, 30_000, 60_000] as const;
 
 interface Options {
@@ -220,7 +233,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
           });
           // Publish intermediate batches while more remain; the final batch commits atomically with status below.
           if (i + CRON_RUNS_BATCH_SIZE < pending.length && Object.keys(batchNext).length > 0) {
-            const applyRuns = () => setPages((prev) => ({ ...prev, ...batchNext }));
+            const applyRuns = () => setPages((prev) => withPages(prev, batchNext, since));
             if (wasInitial) startTransition(applyRuns);
             else applyRuns();
           }
@@ -230,7 +243,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
         if (failures.length > 0) {
           liveSignatureRef.current = null;
           const finishError = () => {
-            if (hasAccepted) setPages((prev) => ({ ...prev, ...accepted }));
+            if (hasAccepted) setPages((prev) => withPages(prev, accepted, since));
             setFetchStatus({ state: 'error', error: failures.join(', ') });
             setAnswered(question);
           };
@@ -247,7 +260,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
           retryAttempt = 0;
           liveSignatureRef.current = question;
           const finishOk = () => {
-            if (hasAccepted) setPages((prev) => ({ ...prev, ...accepted }));
+            if (hasAccepted) setPages((prev) => withPages(prev, accepted, since));
             setFetchStatus({ state: 'live', checkedAt: Date.now() });
             setAnswered(question);
           };

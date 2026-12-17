@@ -210,6 +210,22 @@ describe('cron routes', () => {
     expect((await (await read()).json()).result).not.toHaveProperty('interrupted');
   });
 
+  it('answers with what it read when the gateway takes longer than the budget, connecting included', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    gatewayRpcCall.mockResolvedValueOnce({ entries: [{ ts: 12, status: 'ok' }], hasMore: true, nextOffset: 1, total: 2 })
+      .mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const response = app.request('/api/crons/job-123/runs', { headers: { 'X-Nerve-Run-Since': '1' } });
+      await vi.waitFor(() => expect(gatewayRpcCall).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(await (await response).json()).toMatchObject({ ok: true, result: { interrupted: true, entries: [{ ts: 12 }] } });
+      expect(gatewayRpcCall).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('preserves good manual receipts around corrupt lines without duplicate starts', async () => {
     const { app, gatewayRpcCall, tempHome } = await buildApp();
     gatewayRpcCall.mockResolvedValueOnce({ entries: [], hasMore: false });

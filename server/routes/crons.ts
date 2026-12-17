@@ -99,6 +99,8 @@ function isSkippedCronRun(result: unknown): result is { ran: false; reason?: unk
 }
 const CRON_LIST_PAGE_LIMIT = 200;
 const CRON_LIST_MAX_PAGES = 50;
+/** Below Desk's own 15 s limit, so a slow gateway still gets the receipts read so far to it. */
+const CRON_RUNS_BUDGET_MS = 12_000;
 /**
  * Runs that earlier Nerve versions started as a spawned child session are
  * recorded in this ledger. The gateway has no history for them, so keep
@@ -383,6 +385,7 @@ app.post('/api/crons/:id/run', rateLimitGeneral, async (c) => {
 
 app.get('/api/crons/:id/runs', rateLimitGeneral, async (c) => {
   const id = c.req.param('id');
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const start = c.req.header('X-Nerve-Run-Since');
     const since = start === undefined ? undefined : Number(start);
@@ -390,12 +393,17 @@ app.get('/api/crons/:id/runs', rateLimitGeneral, async (c) => {
       return c.json({ ok: false, error: 'Invalid run window' }, 400);
     }
     c.header('Cache-Control', 'no-store');
-    const deadline = Date.now() + 12_000;
+    const deadline = Date.now() + CRON_RUNS_BUDGET_MS;
+    // An RPC's own timeout starts once the gateway is connected, so it alone cannot keep this one.
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('Run window expired')), CRON_RUNS_BUDGET_MS);
+    });
+    expired.catch(() => {});
     const manual = await readManualCronRunEntries(id);
     const { result, failure } = await readCronReceipts(id, since, (params) => {
       const remaining = deadline - Date.now();
       if (remaining <= 0 || c.req.raw.signal.aborted) throw new Error('Run window expired');
-      return gatewayRpcCall('cron.runs', params, remaining);
+      return Promise.race([gatewayRpcCall('cron.runs', params, remaining), expired]);
     }, manual.entries);
     if (manual.partial) {
       result.partial = true;
@@ -408,6 +416,8 @@ app.get('/api/crons/:id/runs', rateLimitGeneral, async (c) => {
     return c.json({ ok: true, result: failure && !missing ? { ...result, interrupted: true } : result });
   } catch (err) {
     return cronFailure(c, 'runs', err);
+  } finally {
+    clearTimeout(timer);
   }
 });
 

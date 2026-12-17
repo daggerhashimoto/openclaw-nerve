@@ -121,7 +121,8 @@ export async function readCronReceipts(id: string, since: number | undefined, fe
         gaps.add('history changed');
         collect(check.entries.slice(0, PAGE_SIZE), 'recheck');
       }
-    } catch {
+    } catch (err) {
+      failure ??= err;
       gaps.add('head not verified');
     }
   }

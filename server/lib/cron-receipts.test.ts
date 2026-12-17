@@ -52,9 +52,10 @@ describe('bounded cron receipt index', () => {
       vi.fn().mockResolvedValueOnce(head).mockRejectedValueOnce(new Error('gone')).mockResolvedValueOnce(head),
       vi.fn().mockResolvedValueOnce(head).mockResolvedValueOnce(tail).mockRejectedValueOnce(new Error('gone')),
     ]) {
-      const { result } = await readCronReceipts('j', 101, read, []);
+      const { result, failure } = await readCronReceipts('j', 101, read, []);
       expect(result.entries.slice(0, 10)).toEqual(head.entries);
       expect(result.partial).toBe(true);
+      expect(failure).toEqual(new Error('gone'));
     }
   });
 

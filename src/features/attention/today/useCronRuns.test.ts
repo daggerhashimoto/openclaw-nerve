@@ -239,6 +239,23 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     expect(result.current.partialJobs.size).toBe(0);
   });
 
+  it('keeps the older receipts it has when a later read breaks off before them', async () => {
+    const receipt = (minutes: number, status: string, extra = {}) => ({ ts: NOW - minutes * MINUTE, status, ...extra });
+    const manual = receipt(55, 'ok', { manual: true });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [receipt(5, 'ok'), receipt(50, 'error'), manual], partial: false } }))
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [receipt(1, 'ok'), receipt(5, 'ok'), manual], partial: true, interrupted: true } }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const { result, rerender } = renderHook(({ ran }) =>
+      useCronRuns({ active: true, crons: [makeCron('one', 'Health ping', NOW - ran * MINUTE)], cronsStatus: LIVE, dayStart: NOW - HOUR }),
+    { initialProps: { ran: 6 } });
+    await flush(50);
+    rerender({ ran: 2 });
+    await flush(50);
+    expect(result.current.status.state).toBe('error');
+    expect(result.current.runs.one.map((entry) => (NOW - entry.at) / MINUTE).sort((a, b) => a - b)).toEqual([1, 5, 50, 55]);
+  });
+
   it('does not answer for a new day until it is read, also when midnight passed while hidden', async () => {
     const fetchMock = vi.fn(async () => makeResponse({ ok: true, result: { entries: [{ ts: NOW }], partial: false } }));
     global.fetch = fetchMock as unknown as typeof fetch;

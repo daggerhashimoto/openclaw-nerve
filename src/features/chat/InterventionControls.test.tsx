@@ -576,4 +576,34 @@ describe('native intervention', () => {
     expect(row.locked).toBe(true);
     expect(h.result.current.intervention!.actions(row)).toEqual([]);
   });
+
+  it('keeps an unanswered steer locked after visiting many other chats', async () => {
+    const h = setup();
+    await h.read();
+    const q = h.result.current.intervention!;
+    h.rpc.mockReturnValueOnce(new Promise(() => {}));
+    act(() => q.act(q.rows[0], 'steer'));
+    for (let i = 0; i < 40; i++) h.rerender({ row: { key: `agent:main:room-${i}`, sessionId: `id-${i}` }, epoch: 1 });
+    h.rerender({ row: session, epoch: 1 });
+    await h.read();
+    expect(h.result.current.intervention!.rows[0].locked).toBe(true);
+  });
+
+  it('unlocks the row once a steer sent before leaving the chat answers "still queued"', async () => {
+    const h = setup();
+    await h.read();
+    const q = h.result.current.intervention!;
+    let answer!: (value: unknown) => void;
+    h.rpc.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    act(() => q.act(q.rows[0], 'steer'));
+    h.rerender({ row: { key: 'other', sessionId: 'other-id' }, epoch: 1 });
+    h.rerender({ row: session, epoch: 1 });
+    await h.read();
+    expect(h.result.current.intervention!.rows[0].locked).toBe(true);
+    await act(async () => answer({ status: 'queued', reason: 'busy' }));
+    await h.read();
+    const row = h.result.current.intervention!.rows[0];
+    expect(row.locked).toBe(false);
+    expect(h.result.current.intervention!.actions(row)).toEqual(['steer']);
+  });
 });

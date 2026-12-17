@@ -50,6 +50,8 @@ function denied(error: unknown) {
   return code === 'FORBIDDEN' || code === 'UNAUTHORIZED' || code === 'MISSING_SCOPE';
 }
 
+const UNRESOLVED = 'Outcome unknown. Do not resend.';
+
 function remember(local: Set<string>, runId: string) {
   local.add(runId);
   if (local.size > 50) local.delete(local.values().next().value!);
@@ -147,8 +149,12 @@ export function useIntervention(
     const local = submissions.get(id) ?? new Set<string>();
     submissions.set(id, local);
     recordedIn.current.set(scope, local);
-    if (submissions.size > 32) submissions.delete(submissions.keys().next().value!);
-    if (attempts.size > 32) attempts.delete(attempts.keys().next().value!);
+    // The oldest room goes first, but never one with an attempt still waiting for its answer.
+    for (const map of [submissions, attempts] as Map<string, unknown>[]) {
+      if (map.size <= 32) continue;
+      const spare = [...map.keys()].find(room => room !== id && !attempts.get(room)?.size);
+      if (spare) map.delete(spare);
+    }
     let live = true;
     let seq = 0;
     // Reads supersede each other, but not the answer of the one action in flight. It also owns `busy`.
@@ -227,8 +233,10 @@ export function useIntervention(
         const shown = rows.find(row => row.runId === id);
         if (shown && (shown.state !== sent.state || shown.now !== sent.now)) unresolved.delete(id);
       }
-      const held = rows.map(row => row.runId && unresolved.has(row.runId) && !row.locked
-        ? { ...row, locked: true, note: row.note ?? 'Outcome unknown. Do not resend.' } : row);
+      // Lock rows with an attempt still out; release a lock whose attempt another view of this chat settled.
+      const held = rows.map(row => !row.runId ? row
+        : unresolved.has(row.runId) ? (row.locked ? row : { ...row, locked: true, note: row.note ?? UNRESOLVED })
+        : row.locked && row.note === UNRESOLVED ? { ...row, locked: false, note: undefined } : row);
       const ready = !ownOnly && (!info || writable(info));
       const active = Array.isArray(exact) ? exact.length > 0 : runId ? true : info?.hasActiveRun;
       set({ rows: held, more: access?.read ? more : undefined, ready,
@@ -321,7 +329,7 @@ export function useIntervention(
         if (denied(error)) { invalidateStop(false); clear(); void readOwn(); return; }
         // Dismissing twice does no harm. A steer may have arrived, so it is never sent again.
         if (action === 'dismiss') mark('Not dismissed. You can try again.', false);
-        else mark('Outcome unknown. Do not resend.');
+        else mark(UNRESOLVED);
       } finally {
         if (current() && attempt === operation) { set({ busy: false }); schedule(); }
       }

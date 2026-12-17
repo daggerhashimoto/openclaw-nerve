@@ -81,10 +81,27 @@ describe('approval isolation', () => {
     act(() => result.current.plugins.reload());
     await waitFor(() => expect(result.current.plugins.failed).toBe(false));
   });
+  it('is not ready until both lists were read, and keeps a failure and a new request over a reload', async () => {
+    const pending: { method: string; resolve: (value: unknown) => void; reject: (error: Error) => void }[] = [];
+    rpc.mockImplementation(method => new Promise((resolve, reject) => { pending.push({ method, resolve, reject }); }));
+    const { result } = renderHook(() => useNativeApprovals(true));
+    expect(result.current.ready).toBe(false);
+    emit('plugin.approval.requested', plugin);
+    expect(result.current).toMatchObject({ ready: false, count: 1 });
+    await act(async () => { pending[0].reject(new Error('gone')); pending[1].resolve([]); });
+    expect(result.current).toMatchObject({ ready: true, failed: true, count: 1 });
+
+    act(() => result.current.plugins.reload());
+    emit('plugin.approval.requested', { ...plugin, id: 'plugin:other' });
+    expect(result.current).toMatchObject({ failed: true, count: 2 });
+    await act(async () => pending[2].resolve([]));
+    expect(result.current).toMatchObject({ ready: true, failed: false, count: 1 });
+  });
   it('does not call unadvertised APIs or read the shared relay queue', async () => {
     gateway.nativeAttention.approvals = false;
-    renderHook(() => useNativeApprovals(true));
+    const { result } = renderHook(() => useNativeApprovals(true));
     expect(rpc).not.toHaveBeenCalled();
+    expect(result.current).toMatchObject({ ready: true, failed: false });
   });
   it('requires full exact review twice, shows evidence and sends only one decision', async () => {
     rpc.mockResolvedValueOnce(review).mockResolvedValueOnce(review).mockResolvedValueOnce({ ok: true });
@@ -127,9 +144,10 @@ describe('approval isolation', () => {
     expect(rpc).not.toHaveBeenCalled();
   });
   it('rejects unrecognized, external, hidden, expired, mismatched and malformed reviews', () => {
+    expect(pluginReview(row, review, now)).toMatchObject({ allowOnce: true, deny: true });
     for (const change of [{ detail: 'changed' }, { externalResolution: {} }, { unknown: true }, { kind: 'exec' },
       { allowedDecisions: ['allow-forever'] }, { title: '' }]) {
-      expect(pluginReview(row, { approval: { ...review.approval,
+      expect(pluginReview(row, { ...review, approval: { ...review.approval,
         presentation: { ...review.approval.presentation, ...change } } }, now)).toBeNull();
     }
     expect(pluginReview(row, review, plugin.expiresAtMs)).toBeNull();

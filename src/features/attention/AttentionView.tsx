@@ -608,7 +608,9 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     : [], [connected, sessionsError, sessionsReady, sessions, now, promptSessionKeys]);
   const structured = useMemo(() => new Set([...promptSessionKeys, ...flags.map(flag => flag.key)]), [promptSessionKeys, flags]);
   const extraCount = flags.length + native.count;
-  const nativeFailed = native.plugins.failed || native.system.failed;
+  const nativeFailed = native.failed;
+  // Approvals that were not read yet, or could not be, are not a clear board.
+  const nativeUnknown = nativeFailed || !native.ready;
   const nativeCards = (
     <>
       {nativeFailed && <p role="status" className="text-sm text-muted-foreground">Some OpenClaw approvals could not be checked.</p>}
@@ -1458,7 +1460,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     };
   });
 
-  const boardAllClear = extraCount === 0 && !nativeFailed && brief.allClear && activeQuestions.length === 0 && !chatSummariesError;
+  const boardAllClear = extraCount === 0 && !nativeUnknown && brief.allClear && activeQuestions.length === 0 && !chatSummariesError;
   const allClear = boardAllClear && connected && isOnline;
   const disconnectedSince = connected ? null : link.lostAt;
 
@@ -2010,7 +2012,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     failingRows.some((item) => Boolean(pendingOf(item))) ||
     rowItems.some((item) => Boolean(pendingOf(item)));
   const decisionsLive = extraCount + actionableQuestions.length + decideLive.length;
-  const quietClear = !nativeFailed && !plate && !hasPendingReceipts && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
+  const quietClear = !nativeUnknown && !plate && !hasPendingReceipts && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
   const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
   const free = slotsBoard.idle;
 
@@ -2223,7 +2225,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {isFailurePlate && renderFailingRows()}
             {rowItems.length > 0 && renderDecideRows(rowItems, { newKeys: decideNew })}
           </div>
-          {!nativeFailed && extraCount === 0 && activeQuestions.length === 0 && failing.length === 0 && decide.length === 0 && (
+          {!nativeUnknown && extraCount === 0 && activeQuestions.length === 0 && failing.length === 0 && decide.length === 0 && (
             <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'needs-you')}>
               Nothing waits on you.
             </EmptyLine>
@@ -2320,7 +2322,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const workingWord = 'working';
   const headlineAllClear =
     boardAllClear ||
-    (!nativeFailed && sourcesAllLive(boardSources) && counts.failing === 0 && counts.waiting === 0 && counts.working === 0);
+    (!nativeUnknown && sourcesAllLive(boardSources) && counts.failing === 0 && counts.waiting === 0 && counts.working === 0);
   // A dismissed item is not coming back by itself, so the headline does not count it as later.
   const laterCount = allParkedItems.filter((parked) => !isDismissal(parked.entry)).length;
   const { parts, text: headlineText, lead: headlineLead } = headlineFor(
@@ -2969,7 +2971,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
                 </div>
               )}
             </div>
-            {!nativeFailed && extraCount === 0 && !leadEl && !clear && !hasOthers && (
+            {!nativeUnknown && extraCount === 0 && !leadEl && !clear && !hasOthers && (
               <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'needs-you')}>
                 Nothing waits on you.
               </EmptyLine>

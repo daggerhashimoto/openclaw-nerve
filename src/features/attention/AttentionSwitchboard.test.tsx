@@ -1123,3 +1123,19 @@ describe('a private answer typed on Desk', () => {
     onlyClear();
   });
 });
+
+it.each([false, true])('does not call the board clear before the OpenClaw approvals were read (compact=%s)', async (compact) => {
+  let finish: (value: unknown) => void = () => {};
+  const rpc = vi.fn((method: string) => method === 'plugin.approval.list' ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve({}));
+  gatewayMock.mockReturnValue({
+    connectionState: 'connected', connectionEpoch: 1, rpc, subscribe: () => () => {},
+    nativeAttention: { approvals: true }, methods: new Set(['plugin.approval.list']),
+  } as never);
+  summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [key, { status: 'empty' }])));
+  renderSwitchboard(compact);
+  // Everything else has answered by now.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  expect(screen.queryByText(/Nothing waits on you|Nothing needs you/)).toBeNull();
+  await act(async () => finish([]));
+  expect(screen.getAllByText(/Nothing waits on you|Nothing needs you/).length).toBeGreaterThan(0);
+});

@@ -32,6 +32,7 @@ const world = vi.hoisted(() => ({
   later: { state: 'loading' } as { state: string; checkedAt?: number },
   seen: { state: 'loading' } as { state: string; checkedAt?: number },
   connection: 'connected',
+  gateway: {} as Record<string, unknown>,
   sessionsLoading: false,
   sourceArgs: [] as Array<{ active: boolean; kanbanPollMs?: number }>,
   version: 0,
@@ -56,7 +57,7 @@ vi.mock('@/contexts/GatewayContext', async () => {
   return {
     useGateway: () => {
       useSyncExternalStore(subscribe, () => world.version);
-      return { connectionState: world.connection };
+      return { connectionState: world.connection, ...world.gateway };
     },
   };
 });
@@ -112,6 +113,7 @@ beforeEach(() => {
   world.later = LOADING;
   world.seen = LOADING;
   world.connection = 'connected';
+  world.gateway = {};
   world.sessionsLoading = false;
   world.sourceArgs = [];
   world.listeners.clear();
@@ -184,6 +186,28 @@ describe('BoardFleetReader', () => {
       answerAll(T0 + 60_500);
     });
     expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
+  });
+
+  it('holds the last counts until the plugin and system approvals were read, also after a failed read', async () => {
+    let finish: (value: unknown) => void = () => {};
+    const rpc = vi.fn((method: string) => method === 'openclaw.approval.list' ? Promise.resolve([])
+      : new Promise((resolve, reject) => { finish = (value) => (value instanceof Error ? reject(value) : resolve(value)); }));
+    world.gateway = {
+      rpc, subscribe: () => () => {}, connectionEpoch: 1, nativeAttention: { approvals: true },
+      methods: new Set(['plugin.approval.list', 'openclaw.approval.list']),
+    };
+    act(() => {
+      publishBoardFleet({ total: 1, running: 0, waiting: 1, failed: 0 });
+      publishBoardFleet(null);
+    });
+    answerAll(T0 + 200);
+    const view = render(<><BoardFleetReader active kanbanEnabled /><Probe /></>);
+    expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
+    await act(async () => finish(new Error('gone')));
+    expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await act(async () => finish([]));
+    expect(view.getByTestId('fleet').textContent).toBe('0:0:0');
   });
 
   it('keeps the last counts while the gateway is not connected', () => {

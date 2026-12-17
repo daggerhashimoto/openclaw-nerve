@@ -95,6 +95,7 @@ function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReader
   const ready =
     connected &&
     !sessionsLoading &&
+    native.ready && !native.failed &&
     answeredSince(polled.tasks, since) &&
     answeredSince(polled.proposals, since) &&
     answeredSince(polled.crons, since) &&

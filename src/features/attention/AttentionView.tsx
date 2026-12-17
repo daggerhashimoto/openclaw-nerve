@@ -590,7 +590,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   }, [questions, now]);
 
   const promptSessionKeys = useMemo(
-    () => new Set(allPendingPrompts.flatMap(promptSessions)),
+    () => new Set(allPendingPrompts.flatMap((p) => (p.sessionKey ? [p.sessionKey] : []))),
     [allPendingPrompts],
   );
 
@@ -1060,7 +1060,9 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   // The first such question per session is the one the label speaks for, and the text goes to it,
   // even when an older one of that session sits parked.
   const replyTo = new Map<string, string>();
-  for (const p of actionableQuestions) if (p.sessionKey && !replyTo.has(p.sessionKey)) replyTo.set(p.sessionKey, p.id);
+  if (questions?.canResolve !== false) {
+    for (const p of actionableQuestions) for (const key of promptSessions(p)) if (!replyTo.has(key)) replyTo.set(key, p.id);
+  }
   const hasQuestions = Boolean(questions);
   const routeAsk = useMemo(
     () =>

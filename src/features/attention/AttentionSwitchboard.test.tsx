@@ -1036,3 +1036,35 @@ it('reaches a raised flag with the board keys and opens its chat', () => {
   fireEvent.keyDown(card, { key: 'o' });
   expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: FLEET[0].key });
 });
+
+describe('a question a worker asks for another chat', () => {
+  const delegated = () => makePrompt({ sessionKey: 'agent:linus:subagent:audit', requesterSessionKey: FLEET[0].key });
+
+  it('leaves the requester its own flag', () => {
+    sessionMock.mockReturnValue({
+      sessions: [{ ...FLEET[0], agentStatus: { note: 'Choose the rollout', attention: 'hand', expiresAt: NOW + MINUTE } }, ...FLEET.slice(1)],
+      sessionsLoading: false, agentStatus: {}, busyState: {},
+    });
+    questionsWith([delegated()]);
+    renderSwitchboard();
+    expect(screen.getByText('Choose the rollout')).toBeInTheDocument();
+    expect(screen.getAllByTestId('attention-question-card')).toHaveLength(1);
+  });
+
+  it.each([true, false])('takes text for the requester as the answer only when this connection can answer (%s)', (canResolve) => {
+    const rpc = vi.fn(async () => ({}));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: () => () => {} });
+    const { route } = questionsWith([delegated()]);
+    questionsMock.mockReturnValue({ ...questionsMock(), canResolve });
+    renderSwitchboard(true);
+    const name = FLEET[0].identityName;
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: FLEET[0].key } });
+    fireEvent.change(screen.getByRole('textbox', { name: `${canResolve ? 'Reply to' : 'Ask'} ${name}` }), { target: { value: 'Ship it.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    if (canResolve) expect(route).toHaveBeenCalledWith(FLEET[0].key, 'Ship it.', 'q1');
+    else {
+      expect(route).not.toHaveBeenCalled();
+      expect(rpc).toHaveBeenCalledWith('chat.send', expect.objectContaining({ sessionKey: FLEET[0].key, message: 'Ship it.' }));
+    }
+  });
+});

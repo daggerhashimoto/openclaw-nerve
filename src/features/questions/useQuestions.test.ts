@@ -410,6 +410,19 @@ describe('requester-scoped questions', () => {
     expect(JSON.stringify(hook.result.current.state)).not.toContain('private answer');
   });
 
+  it('leaves composer text alone and says why when this connection cannot answer', async () => {
+    const { hook, initialProps, emit, calls } = setup();
+    hook.rerender({ ...initialProps, canResolve: false, connectionEpoch: 1 });
+    emit('question.requested', lifestyleRecord());
+    expect(hook.result.current.canResolve).toBe(false);
+    const before = hook.result.current.state;
+    act(() => { expect(hook.result.current.routeComposerMessage(SESSION, 'hello')).toBe(false); });
+    expect(hook.result.current.state).toBe(before);
+    await act(async () => { expect(await hook.result.current.skip('q-1')).toBe(false); });
+    expect(hook.result.current.state.errors['q-1']).toMatch(/cannot answer/);
+    expect(calls.some(call => call.method === 'question.resolve')).toBe(false);
+  });
+
   it('does not route a requester from a service connection or a noncanonical key', async () => {
     const { hook, initialProps, emit } = setup();
     hook.rerender({ ...initialProps, requesterEnabled: false, connectionEpoch: 1 });

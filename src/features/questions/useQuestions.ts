@@ -63,6 +63,8 @@ export interface QuestionsApi {
    * when false is returned, including while the prompt is busy or when it just ended.
    */
   routeComposerMessage: (sessionKey: string, text: string, promptId?: string) => boolean;
+  /** False when this connection may see questions but not answer them: typed text then stays a chat message. */
+  canResolve?: boolean;
   dismissNotice: (promptId: string) => void;
   refresh: () => Promise<void>;
 }
@@ -203,7 +205,11 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
 
   // ── Resolve ──
   const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip'): Promise<boolean> => {
-    if (connectionState !== 'connected' || !canResolve) return false;
+    if (connectionState !== 'connected') return false;
+    if (!canResolve) {
+      update((st) => setSubmitting(st, promptId, false, 'This connection cannot answer questions. Answer in OpenClaw.'));
+      return false;
+    }
     const epoch = generation.current;
     const s = stateRef.current;
     const prompt = s.prompts[promptId];
@@ -240,6 +246,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   const skip = useCallback((promptId: string) => resolve(promptId, 'skip'), [resolve]);
 
   const routeComposerMessage = useCallback((sessionKey: string, text: string, promptId?: string) => {
+    if (!canResolve) return false;
     const pending = pendingForSession(stateRef.current, sessionKey);
     const prompt = promptId === undefined ? pending[0] : pending.find((p) => p.id === promptId);
     if (!prompt || !text.trim() || stateRef.current.submitting[prompt.id]) return false;
@@ -260,10 +267,11 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
         : 'Your message is in the answer below. Check it, then submit.');
     });
     return true;
-  }, [update]);
+  }, [canResolve, update]);
 
   return useMemo(() => ({
     state,
+    canResolve,
     toggleOption,
     setFreeText,
     setStep,
@@ -272,5 +280,5 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     routeComposerMessage,
     dismissNotice,
     refresh,
-  }), [state, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, refresh]);
+  }), [state, canResolve, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, refresh]);
 }

@@ -54,16 +54,25 @@ export function questionSummaryMessage(prompt: QuestionPrompt): ChatMsg {
   };
 }
 
+function inRequester(history: QuestionWindow, live: QuestionWindow): boolean {
+  return Boolean(history.sessionKey && history.sessionKey === live.requesterSessionKey);
+}
+
 /** Even a single run can ask the same question more than once. */
 function overlaps(history: QuestionWindow, live: QuestionWindow): boolean {
-  const inRequester = history.sessionKey && history.sessionKey === live.requesterSessionKey;
-  if (!inRequester && history.sessionKey && live.sessionKey && history.sessionKey !== live.sessionKey) return false;
+  const requester = inRequester(history, live);
+  if (!requester && history.sessionKey && live.sessionKey && history.sessionKey !== live.sessionKey) return false;
   // The requester is a different run; its own run id is not the worker's.
-  if (!inRequester && history.runId && live.runId && history.runId !== live.runId) return false;
+  if (!requester && history.runId && live.runId && history.runId !== live.runId) return false;
   // A browser receipt before the gateway issued the request is not a
   // possible end. Keep the request instant, not the entire timeout, for dedup.
   const end = Math.max(live.createdAtMs, live.resolvedAtMs ?? live.expiresAtMs);
   return live.createdAtMs <= (history.resolvedAtMs ?? history.expiresAtMs) && history.createdAtMs <= end;
+}
+
+function sameOutcome(a: QuestionPrompt, b: QuestionPrompt): boolean {
+  return a.status === b.status && a.questions.every((q, i) => q.isSecret || b.questions[i].isSecret ||
+    JSON.stringify(a.answers?.[q.questionId] ?? []) === JSON.stringify(b.answers?.[q.questionId] ?? []));
 }
 
 /** Tool results don't record question.requested's id. Match one live prompt to one record. */
@@ -71,7 +80,9 @@ function sameRequest(history: QuestionPrompt, live: QuestionPrompt): boolean {
   if (!overlaps(history, live)) return false;
   if (history.id === live.id) return true;
   return history.questions.length === live.questions.length && history.questions.every((question, i) =>
-    question.questionId === live.questions[i].questionId && question.question === live.questions[i].question);
+    question.questionId === live.questions[i].questionId && question.question === live.questions[i].question) &&
+    // The requester can ask a question that looks the same itself. Two answers are then two rows.
+    (!inRequester(history, live) || sameOutcome(history, live));
 }
 
 /** Mask matching fields even if the live summary has been evicted. Never insert rows here. */

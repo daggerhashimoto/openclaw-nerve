@@ -10,7 +10,6 @@
  */
 
 import { rosterAttention } from './rosterAttention';
-import { promptSessions as sessionsForPrompt } from '@/features/questions/questionModel';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { KanbanTask } from '@/features/kanban/types';
 import { getSessionAgentId, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
@@ -63,7 +62,7 @@ export function backgroundFleet(input: BackgroundFleetInput): FleetCounts {
   const pending = input.prompts.filter(
     (prompt) => prompt.status === 'pending' && (prompt.expiresAtMs === undefined || prompt.expiresAtMs > now),
   );
-  const promptSessions = new Set(pending.flatMap(sessionsForPrompt));
+  const promptSessions = new Set(pending.flatMap((prompt) => (prompt.sessionKey ? [prompt.sessionKey] : [])));
   const flags = rosterAttention(sessions, now).filter(flag => !promptSessions.has(flag.key));
   const agentNames = agentNamesOf(sessions);
   const board = buildBoard({

@@ -334,6 +334,13 @@ describe('question summaries from chat.history', () => {
     expectPrivateHistory(applyPendingList(state, []));
   });
 
+  it('keeps a delegated answer beside a look-alike question of the requester, and one row for the same answer', () => {
+    const rows = reload([call, { ...result, content: answered({ colour: ['Blue'] }) }]);
+    const delegated = { ...live, id: 'delegated', sessionKey: 'agent:worker:main', requesterSessionKey: sessionKey, runId: 'worker-run' };
+    expect(summaries(withQuestionSummaries(rows, [{ ...delegated, answers: { colour: ['Red'] } }]))).toHaveLength(2);
+    expect(summaries(withQuestionSummaries(rows, [{ ...delegated, answers: { colour: ['Blue'] } }]))).toHaveLength(1);
+  });
+
   it('applies pending privacy only to the relevant room and run, without inserting a summary', () => {
     const waiting = applyRequested(EMPTY_QUESTIONS_STATE, secretPrompt);
     expectPrivateHistory(waiting);

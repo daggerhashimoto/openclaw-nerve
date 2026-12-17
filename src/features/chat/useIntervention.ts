@@ -21,6 +21,8 @@ type Display = {
   ready?: boolean;
   more?: number;
   revision: number;
+  /** A read of this session has answered since the last invalidation; process access needs no more. */
+  listed?: boolean;
 };
 
 export interface Intervention {
@@ -193,7 +195,7 @@ export function useIntervention(
       ++operation;
       clearTimeout(timer);
       clearTimeout(poll);
-      set({ ...empty, ready: false, busy: false, exact: undefined, snapshotFree: false, runId: undefined, active: false, more: undefined,
+      set({ ...empty, ready: false, listed: false, busy: false, exact: undefined, snapshotFree: false, runId: undefined, active: false, more: undefined,
         notice: undefined, revision: state.revision + 1 });
     }
     function schedule() {
@@ -243,7 +245,7 @@ export function useIntervention(
         : row.locked && row.note === UNRESOLVED ? { ...row, locked: false, note: undefined } : row);
       const ready = !ownOnly && (!info || writable(info));
       const active = Array.isArray(exact) ? exact.length > 0 : runId ? true : info?.hasActiveRun;
-      set({ rows: held, more: access?.read ? more : undefined, ready,
+      set({ rows: held, more: access?.read ? more : undefined, ready, listed: true,
         snapshotFree: read.inFlightRun == null && info?.hasActiveRun !== false,
         exact: Array.isArray(exact) ? exact : undefined, runId: lastStop === runId ? undefined : runId, active,
         ...(retryStop ? { stopping: undefined } : {}),
@@ -422,7 +424,7 @@ export function useIntervention(
         else current()?.hideNotice();
       },
       more: display.more ? () => current()?.refresh(display.more) : undefined,
-      processes: processes && sessionId && display.ready !== false ? {
+      processes: processes && sessionId && display.listed !== false ? {
         key, sessionId, rpc, canStop: Boolean(write && methods?.has('sessions.processes.stop')),
         revision: JSON.stringify([connectionEpoch, key, sessionId, revision, display.revision, write,
           row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, access?.profileId]),

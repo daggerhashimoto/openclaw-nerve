@@ -750,4 +750,17 @@ describe('native intervention', () => {
     expect(stops).toBe(2);
     expect(screen.queryByText('Stop process')).not.toBeInTheDocument();
   });
+
+  it('keeps the process list for a viewer whose gateway offers own inputs but no history', async () => {
+    vi.useFakeTimers();
+    const h = setup({ listed: ['sessions.processes.list', 'chat.pendingInputs.own'] });
+    h.rpc.mockResolvedValue({ ...history([]), pendingInputs: { items: [] } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(h.rpc).toHaveBeenCalledWith('chat.pendingInputs.own', { sessionKey: key });
+    const before = h.result.current.intervention?.processes?.revision;
+    expect(before).toBeDefined();
+    // An access change starts the list over under a new revision, which closes an open dialog.
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, accessChanged: true } }));
+    expect(h.result.current.intervention?.processes?.revision).not.toBe(before);
+  });
 });

@@ -724,4 +724,30 @@ describe('native intervention', () => {
     }]);
     expect(await screen.findByText(/Stop requested/)).toBeInTheDocument();
   });
+
+  it.each([new Error('timeout'), {}])('lets a process stop that was not confirmed be tried again from a fresh list (%j)', async (outcome) => {
+    const h = setup({ listed: ['sessions.processes.list', 'sessions.processes.stop'] });
+    const list = { sessionId, truncated: false,
+      processes: [{ name: 'Build', status: 'running', processId: 'process', instanceId: 'instance', canStop: true }] };
+    let stops = 0;
+    h.rpc.mockImplementation(async method => {
+      if (method === 'sessions.processes.list') return list;
+      stops += 1;
+      if (stops > 1) return { requested: true };
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    });
+    render(<ProcessList target={h.result.current.intervention!.processes!} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    fireEvent.click(await screen.findByText('Stop process'));
+    fireEvent.click(screen.getByText('Confirm stop'));
+    expect(await screen.findByText(/Stop not confirmed/)).toBeInTheDocument();
+    if (outcome instanceof Error) fireEvent.click(screen.getByText('Refresh'));
+    fireEvent.click(await screen.findByText('Stop process'));
+    expect(stops).toBe(1);
+    fireEvent.click(screen.getByText('Confirm stop'));
+    expect(await screen.findByText(/Stop requested/)).toBeInTheDocument();
+    expect(stops).toBe(2);
+    expect(screen.queryByText('Stop process')).not.toBeInTheDocument();
+  });
 });

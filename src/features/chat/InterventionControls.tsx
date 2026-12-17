@@ -102,9 +102,12 @@ export function ProcessList({ target }: { target: NonNullable<Intervention['proc
       const answer = await target.rpc('sessions.processes.stop', {
         key: target.key, sessionId: target.sessionId, processId: row.processId, instanceId: row.instanceId,
       }) as { requested?: boolean };
+      // Not confirmed: a fresh list may offer it again, with a new confirmation.
+      if (answer?.requested !== true) submitted.current.delete(row.instanceId);
       if (ticket !== seq.current || !target.current()) return;
       await load(answer?.requested === true ? 'Stop requested.' : 'Stop not confirmed.');
     } catch {
+      submitted.current.delete(row.instanceId);
       if (ticket !== seq.current || !target.current()) return;
       setRows([]);
       setMessage('Stop not confirmed. Refresh to check the process.');

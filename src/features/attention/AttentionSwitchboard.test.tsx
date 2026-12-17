@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import {
@@ -12,6 +12,7 @@ import type { QuestionsApi } from '@/features/questions/useQuestions';
 import type { Session } from '@/types';
 import { AttentionView } from './AttentionView';
 import { questionNavKey } from './itemCommands';
+import { resetBoardFleet, useBoardFleet } from './boardFleet';
 import type { OpenTarget, SourceStatus } from './types';
 
 const NOW = Date.UTC(2026, 10, 27, 14, 22);
@@ -1122,4 +1123,25 @@ describe('a private answer typed on Desk', () => {
     fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:kim:main' } });
     onlyClear();
   });
+});
+
+it.each([false, true])('does not call the board clear before the OpenClaw approvals were read (compact=%s)', async (compact) => {
+  act(() => resetBoardFleet());
+  let finish: (value: unknown) => void = () => {};
+  const rpc = vi.fn((method: string) => method === 'plugin.approval.list' ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve({}));
+  gatewayMock.mockReturnValue({
+    connectionState: 'connected', connectionEpoch: 1, rpc, subscribe: () => () => {},
+    nativeAttention: { approvals: true }, methods: new Set(['plugin.approval.list']),
+  } as never);
+  summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [key, { status: 'empty' }])));
+  renderSwitchboard(compact);
+  // Everything else has answered by now.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  expect(screen.queryByText(/Nothing waits on you|Nothing needs you/)).toBeNull();
+  const fleet = renderHook(() => useBoardFleet());
+  expect(fleet.result.current).toBeNull();
+  await act(async () => finish([]));
+  expect(fleet.result.current).toMatchObject({ waiting: 0 });
+  act(() => resetBoardFleet());
+  expect(screen.getAllByText(/Nothing waits on you|Nothing needs you/).length).toBeGreaterThan(0);
 });

@@ -17,6 +17,7 @@
  * Desk's last counts stand. It renders nothing.
  */
 
+import { useNativeApprovals } from './useNativeApprovals';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
@@ -79,6 +80,7 @@ function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReader
   const questions = useQuestionsContext();
   const { connectionState } = useGateway();
   const connected = connectionState === 'connected';
+  const native = useNativeApprovals(true);
   const approvals = useExecApprovals({ active: true, connected });
   const later = useLater({ active: true });
   const { seen, status: seenStatus } = useSeen({ active: true });
@@ -93,6 +95,7 @@ function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReader
   const ready =
     connected &&
     !sessionsLoading &&
+    native.ready &&
     answeredSince(polled.tasks, since) &&
     answeredSince(polled.proposals, since) &&
     answeredSince(polled.crons, since) &&
@@ -153,7 +156,7 @@ function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReader
     carried,
   ]);
 
-  const id = counts ? `${counts.total}:${counts.running}:${counts.waiting}:${counts.failed}` : '';
+  const id = counts ? `${counts.total}:${counts.running}:${counts.waiting + native.count}:${counts.failed}` : '';
   useEffect(() => {
     if (!id) return;
     const [total, running, waiting, failed] = id.split(':').map(Number);

@@ -32,6 +32,8 @@
  *   what is typed goes into that answer. When nothing waits or fails, the top card holds it instead.
  */
 
+import { NativeApprovalCard } from './NativeApprovalCard';
+import { useNativeApprovals } from './useNativeApprovals';
 import { rosterAttention } from './rosterAttention';
 import { promptSessions } from '@/features/questions/questionModel';
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -472,6 +474,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     }
   }, [connected]);
 
+  const native = useNativeApprovals(active, refreshSignal);
   const progressEnabled = active && connected && !sessionsError && sessionsReady !== false &&
     gateway.nativeAttention?.progress && gateway.methods?.has('progressCard.get');
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
@@ -604,9 +607,15 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     ? rosterAttention(sessions, now).filter(flag => !promptSessionKeys.has(flag.key))
     : [], [connected, sessionsError, sessionsReady, sessions, now, promptSessionKeys]);
   const structured = useMemo(() => new Set([...promptSessionKeys, ...flags.map(flag => flag.key)]), [promptSessionKeys, flags]);
-  const extraCount = flags.length;
+  const extraCount = flags.length + native.count;
+  const nativeFailed = native.failed;
+  // Approvals that were not read yet, or could not be, are not a clear board.
+  const nativeUnknown = nativeFailed || !native.ready;
   const nativeCards = (
     <>
+      {nativeFailed && <p role="status" className="text-sm text-muted-foreground">Some OpenClaw approvals could not be checked.</p>}
+      {[native.plugins, native.system].map(queue => queue.rows.map(row =>
+        <NativeApprovalCard key={row.id} row={row} reload={queue.reload} />))}
       {flags.map(flag => (
         <button type="button" key={flag.key} data-nav-key={flagNavKey(flag.key)} data-nav-head="" className="attention-card flex min-w-0 flex-col gap-1 p-3 text-left"
           onClick={() => onOpen({ type: 'session', key: flag.key })}>
@@ -1451,7 +1460,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     };
   });
 
-  const boardAllClear = extraCount === 0 && brief.allClear && activeQuestions.length === 0 && !chatSummariesError;
+  const boardAllClear = extraCount === 0 && !nativeUnknown && brief.allClear && activeQuestions.length === 0 && !chatSummariesError;
   const allClear = boardAllClear && connected && isOnline;
   const disconnectedSince = connected ? null : link.lostAt;
 
@@ -2003,7 +2012,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     failingRows.some((item) => Boolean(pendingOf(item))) ||
     rowItems.some((item) => Boolean(pendingOf(item)));
   const decisionsLive = extraCount + actionableQuestions.length + decideLive.length;
-  const quietClear = !plate && !hasPendingReceipts && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
+  const quietClear = !nativeUnknown && !plate && !hasPendingReceipts && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
   const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
   const free = slotsBoard.idle;
 
@@ -2216,7 +2225,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {isFailurePlate && renderFailingRows()}
             {rowItems.length > 0 && renderDecideRows(rowItems, { newKeys: decideNew })}
           </div>
-          {extraCount === 0 && activeQuestions.length === 0 && failing.length === 0 && decide.length === 0 && (
+          {!nativeUnknown && extraCount === 0 && activeQuestions.length === 0 && failing.length === 0 && decide.length === 0 && (
             <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'needs-you')}>
               Nothing waits on you.
             </EmptyLine>
@@ -2313,7 +2322,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const workingWord = 'working';
   const headlineAllClear =
     boardAllClear ||
-    (sourcesAllLive(boardSources) && counts.failing === 0 && counts.waiting === 0 && counts.working === 0);
+    (!nativeUnknown && sourcesAllLive(boardSources) && counts.failing === 0 && counts.waiting === 0 && counts.working === 0);
   // A dismissed item is not coming back by itself, so the headline does not count it as later.
   const laterCount = allParkedItems.filter((parked) => !isDismissal(parked.entry)).length;
   const { parts, text: headlineText, lead: headlineLead } = headlineFor(
@@ -2328,10 +2337,11 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     : null;
   const fleetId = fleet ? `${fleet.total}:${fleet.running}:${fleet.waiting}:${fleet.failed}` : '';
   useEffect(() => {
-    if (!fleetId) return;
+    // Until the approvals were read, the last counts stand.
+    if (!fleetId || !native.ready) return;
     const [total, running, waitingCount, failed] = fleetId.split(':').map(Number);
     publishBoardFleet({ total, running, waiting: waitingCount, failed });
-  }, [fleetId]);
+  }, [fleetId, native.ready]);
   useEffect(() => {
     if (!active) return;
     return () => publishBoardFleet(null);
@@ -2933,7 +2943,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             {notes('needs-you')}
             <div data-nav-group="work" className="flex min-w-0 flex-col gap-5">
               {leadEl && <div className="px-4">{leadEl}</div>}
-              {(extraCount > 0) && <div className="flex flex-col gap-2 px-4">{nativeCards}</div>}
+              {(extraCount > 0 || nativeFailed) && <div className="flex flex-col gap-2 px-4">{nativeCards}</div>}
               {clearCard}
               {hasOthers && (
                 <div className="flex min-w-0 flex-col gap-2">
@@ -2962,7 +2972,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
                 </div>
               )}
             </div>
-            {extraCount === 0 && !leadEl && !clear && !hasOthers && (
+            {!nativeUnknown && extraCount === 0 && !leadEl && !clear && !hasOthers && (
               <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'needs-you')}>
                 Nothing waits on you.
               </EmptyLine>

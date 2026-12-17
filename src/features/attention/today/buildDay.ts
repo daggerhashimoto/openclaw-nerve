@@ -636,6 +636,12 @@ export function buildDay(input: DayInput): Day {
 
       const sessionKey = cronSessionOf(job.id);
       const lastFailure = failures.at(-1);
+      // A job failing since before midnight keeps the receipt of that failure. Today's counts do not.
+      const { newest: lastRead } = latest;
+      const receipt = lastFailure ?? (
+        isFailing && latest.failed && lastRead && isFailedCronStatus(lastRead.status) && lastRead.at >= (latest.at ?? 0)
+          ? lastRead : undefined
+      );
       const recoveredAt = !latest.failed && lastFailure
         ? ok.find((entry) => entry.at > lastFailure.at)?.at
         : undefined;
@@ -650,7 +656,7 @@ export function buildDay(input: DayInput): Day {
         unknownRuns: scheduled.length - ok.length - failures.length - skipped.length,
         manualRuns: todays.length - scheduled.length,
         partial,
-        latest: lastFailure,
+        latest: receipt,
         nextRun: isoToMs(job.nextRun),
         error: lastFailure?.error ?? (isFailing ? latest.error : undefined),
       };
@@ -660,7 +666,7 @@ export function buildDay(input: DayInput): Day {
         title,
         cronId: job.id,
         agentId: sessionKey ? getSessionAgentId(sessionKey) ?? undefined : undefined,
-        sessionKey: lastFailure?.sessionKey ?? sessionKey,
+        sessionKey: receipt?.sessionKey ?? sessionKey,
         cron,
       };
 

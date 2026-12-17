@@ -31,6 +31,8 @@ export interface ReceiptPage {
   entries: CronRunEntry[];
   partial: boolean;
   hasMore: boolean;
+  /** The gateway stopped answering before the window was read: asking again can complete it. */
+  interrupted?: boolean;
 }
 
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -82,7 +84,7 @@ export function parseReceiptPage(value: unknown, jobId: string): ReceiptPage {
     if (!entry || (entry.jobId && entry.jobId !== jobId)) partial = true;
     else entries.push(entry);
   }
-  return { entries, partial, hasMore: page.hasMore === true };
+  return { entries, partial, hasMore: page.hasMore === true, ...(page.interrupted === true ? { interrupted: true } : {}) };
 }
 
 export function executionOf(run: CronReceipt) {

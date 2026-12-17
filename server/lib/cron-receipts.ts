@@ -26,8 +26,12 @@ function identity(jobId: string, row: Row) {
   // A spawned manual session isn't proof that a scheduler execution finished.
   // Without a run id, time alone can collapse unrelated sessions or conflicting receipts.
   const id = typeof row.runId === 'string' ? row.runId.trim() : '';
+  // Hermes names a run by its session only. Its delivery facts leave the row once a later run
+  // exists, so they cannot be part of what makes it the same run. A session can hold several runs.
+  const session = typeof row.sessionId === 'string' ? row.sessionId.trim() : '';
+  if (!id && session) return JSON.stringify([jobId, row.manual === true, session, time(row), row.runAtMs]);
   return JSON.stringify([jobId, row.manual === true, id || [
-    time(row), row.runAtMs, row.sessionId, row.sessionKey, row.childSessionKey, row.action,
+    time(row), row.runAtMs, row.sessionKey, row.childSessionKey, row.action,
     row.status, row.summary, row.error, row.durationMs, row.completionStatus,
     row.deliveryStatus, row.delivered, row.triggerFired, row.result,
   ]]);

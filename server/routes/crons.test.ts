@@ -200,6 +200,16 @@ describe('cron routes', () => {
     expect(gatewayRpcCall).toHaveBeenNthCalledWith(2, 'cron.runs', { id: 'job-123', limit: 100, offset: 10 }, expect.any(Number));
   });
 
+  it('says a window was interrupted when a later page fails, and keeps what it read', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    const first = { entries: [{ ts: 12, status: 'ok' }], hasMore: true, nextOffset: 1, total: 2 };
+    gatewayRpcCall.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('gateway closed')).mockResolvedValueOnce(first);
+    const read = () => app.request('/api/crons/job-123/runs', { headers: { 'X-Nerve-Run-Since': '1' } });
+    expect(await (await read()).json()).toMatchObject({ result: { interrupted: true, partial: true, entries: [{ ts: 12 }] } });
+    gatewayRpcCall.mockResolvedValueOnce({ entries: [{ ts: 12, status: 'ok' }], hasMore: false, total: 1 });
+    expect((await (await read()).json()).result).not.toHaveProperty('interrupted');
+  });
+
   it('preserves good manual receipts around corrupt lines without duplicate starts', async () => {
     const { app, gatewayRpcCall, tempHome } = await buildApp();
     gatewayRpcCall.mockResolvedValueOnce({ entries: [], hasMore: false });
@@ -385,6 +395,17 @@ describe('cron routes', () => {
     expect(data.result.jobs.map((job) => job.id)).toEqual(['job-1', 'job-2']);
     expect(data.result.hasMore).toBe(false);
     expect(gatewayRpcCall).toHaveBeenCalledWith('cron.list', { includeDisabled: true, limit: 200, offset: 1 }, undefined);
+  });
+
+  it.each([
+    ['cut by the gateway', [{ jobs: [{ id: 'a' }], total: 1, hasMore: false, truncated: true }]],
+    ['shifted by a job removed between pages', [
+      { jobs: [{ id: 'a' }], total: 3, hasMore: true, nextOffset: 1 }, { jobs: [{ id: 'c' }], total: 2, hasMore: false },
+    ]],
+  ])('marks a list %s as partial', async (_, pages) => {
+    const { app, gatewayRpcCall } = await buildApp();
+    for (const page of pages) gatewayRpcCall.mockResolvedValueOnce(page);
+    expect(await (await app.request('/api/crons')).json()).toMatchObject({ ok: true, result: { partial: true } });
   });
 
   it('rejects legacy flat fields on create with a 400 instead of forwarding them', async () => {

@@ -35,6 +35,18 @@ describe('bounded cron receipt index', () => {
     expect(result.gaps).toContain('history changed');
   });
 
+  it('keeps one receipt for a session whose delivery facts left it before the recheck', async () => {
+    const run = { ts: 110, runAtMs: 105, sessionId: 's', status: 'ok' };
+    const older = { ts: 50, runAtMs: 45, sessionId: 's', status: 'ok' };
+    const read = vi.fn()
+      .mockResolvedValueOnce({ entries: [{ ...run, deliveryStatus: 'not-delivered' }], hasMore: true, nextOffset: 1, total: 2 })
+      .mockResolvedValueOnce({ entries: [older], hasMore: false, total: 2 })
+      .mockResolvedValueOnce({ entries: [{ ts: 120, runAtMs: 115, sessionId: 'new', status: 'ok' }, run], hasMore: true, nextOffset: 2, total: 3 });
+    const { result } = await readCronReceipts('j', 40, read, []);
+    expect(result.entries.map((row) => [row.sessionId, row.ts])).toEqual([['new', 120], ['s', 110], ['s', 50]]);
+    expect(result.entries[1]).not.toHaveProperty('deliveryStatus');
+  });
+
   it('keeps earlier pages after failure or an unverifiable head', async () => {
     for (const read of [
       vi.fn().mockResolvedValueOnce(head).mockRejectedValueOnce(new Error('gone')).mockResolvedValueOnce(head),

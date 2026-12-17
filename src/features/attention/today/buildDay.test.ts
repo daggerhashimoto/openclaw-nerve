@@ -645,6 +645,21 @@ describe('ordering, sources and facts', () => {
     expect(day.failing.map((row) => [row.cronId, row.item?.kind])).toEqual([['watch', 'cron-failed']]);
   });
 
+  it('keeps the receipt of a failure from before midnight on the failing row, outside today\'s counts', () => {
+    const last = run(MIDNIGHT - 10 * MINUTE, 'error', {
+      runAt: MIDNIGHT - 12 * MINUTE, error: 'model timeout', summary: 'Got half way', sessionKey: 'agent:forge:cron:watch:run:1',
+    });
+    const watch = cron({ id: 'watch', lastStatus: 'error', lastRun: new Date(MIDNIGHT - 12 * MINUTE).toISOString() });
+    const day = buildDay(input({ now: MIDNIGHT + 10 * MINUTE, crons: [watch], cronRuns: { watch: [last] } }));
+    expect(day.failing).toHaveLength(1);
+    expect(day.failing[0]).toMatchObject({ sessionKey: last.sessionKey, cron: { latest: last, error: 'model timeout', failedRuns: 0, failedAt: [] } });
+    expect(day.stats.receipts.failedRuns).toBe(0);
+
+    const stale = run(MIDNIGHT - 3 * HOUR, 'error', { summary: 'An older failure' });
+    const behind = buildDay(input({ now: MIDNIGHT + 10 * MINUTE, crons: [watch], cronRuns: { watch: [stale] } }));
+    expect(behind.failing[0].cron?.latest).toBeUndefined();
+  });
+
   it('keeps a failing cron the operator marked seen on Now out of Done too', () => {
     const crons = [cron({ id: 'watch', name: 'location-watch', lastStatus: 'error', lastRun: new Date(at(14, 42)).toISOString() })];
     const cronRuns = { watch: [run(at(14, 42), 'error', { error: 'model timeout' })] };

@@ -243,13 +243,21 @@ async function listAllCronJobs(timeoutMs?: number): Promise<{ result: unknown; j
   const jobs = [...getCronJobsFromResult(first)];
   let page = first as { hasMore?: unknown; nextOffset?: unknown } | null;
   let pages = 1;
+  const total = (first as { total?: unknown } | null)?.total;
+  const cut = (value: unknown) => {
+    const read = value as { truncated?: unknown; partial?: unknown; total?: unknown } | null;
+    return read?.truncated === true || read?.partial === true || read?.total !== total;
+  };
+  let incomplete = cut(first);
   while (page?.hasMore === true && typeof page.nextOffset === 'number' && pages < CRON_LIST_MAX_PAGES) {
     page = await gatewayRpcCall('cron.list', { ...params, limit: CRON_LIST_PAGE_LIMIT, offset: page.nextOffset }, timeoutMs) as typeof page;
     jobs.push(...getCronJobsFromResult(page));
+    if (cut(page)) incomplete = true;
     pages += 1;
   }
-  // A stopped list must not certify complete receipt coverage. Offsets may
-  // overlap while jobs are added/removed; never count the same job twice.
+  // A stopped or cut list must not certify complete receipt coverage, nor one whose total moved
+  // between pages: a removed job shifts an unread one out. Offsets may also overlap while jobs
+  // are added/removed; never count the same job twice.
   const seen = new Set<unknown>();
   const unique = jobs.filter(job => {
     const id = job.id ?? job.jobId;
@@ -258,7 +266,7 @@ async function listAllCronJobs(timeoutMs?: number): Promise<{ result: unknown; j
     seen.add(id);
     return true;
   });
-  const incomplete = page?.hasMore === true || unique.length !== jobs.length;
+  if (page?.hasMore === true || unique.length !== jobs.length) incomplete = true;
   const result = pages > 1 || incomplete ? {
     ...(first as object), hasMore: page?.hasMore === true, nextOffset: page?.nextOffset ?? null,
     ...(incomplete ? { partial: true } : {}),
@@ -396,7 +404,8 @@ app.get('/api/crons/:id/runs', rateLimitGeneral, async (c) => {
     const missing = failure ? unsupportedRequirement(failure) : null;
     // No cron.runs on this gateway and no older manual runs to show: say so rather than "no runs"
     if (missing && result.entries.length === 0) return gatewayUnsupportedRead(c, missing, { result });
-    return c.json({ ok: true, result });
+    // A gateway that failed part way can answer later; one without cron.runs cannot.
+    return c.json({ ok: true, result: failure && !missing ? { ...result, interrupted: true } : result });
   } catch (err) {
     return cronFailure(c, 'runs', err);
   }

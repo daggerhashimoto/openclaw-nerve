@@ -220,6 +220,56 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     expect(result.current.runs['c-b']).toHaveLength(1);
   });
 
+  it('names a job whose history broke off, keeps its receipts and completes them on retry', async () => {
+    const ok = { ts: NOW - 5 * MINUTE, status: 'ok' };
+    const failed = { ts: NOW - 50 * MINUTE, status: 'error' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [ok], partial: true, interrupted: true } }))
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [ok, failed], partial: false } }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const crons = [makeCron('one', 'Health ping', NOW - 6 * MINUTE)];
+    const { result } = renderHook(() => useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart: NOW - HOUR }));
+    await flush(50);
+    expect(result.current.status).toEqual({ state: 'error', error: 'Health ping' });
+    expect(result.current.runs.one).toHaveLength(1);
+    await flush(15_100);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.status.state).toBe('live');
+    expect(result.current.runs.one).toHaveLength(2);
+    expect(result.current.partialJobs.size).toBe(0);
+  });
+
+  it('does not answer for a new day until it is read, also when midnight passed while hidden', async () => {
+    const fetchMock = vi.fn(async () => makeResponse({ ok: true, result: { entries: [{ ts: NOW }], partial: false } }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const crons = [makeCron('one', 'Health ping', NOW)];
+    const { result, rerender } = renderHook(({ dayStart }) =>
+      useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart }),
+    { initialProps: { dayStart: NOW - HOUR } });
+    await flush();
+    expect(result.current.status.state).toBe('live');
+
+    let answer: (response: Response) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    rerender({ dayStart: NOW + 8 * HOUR });
+    await flush();
+    expect(result.current.status.state).toBe('loading');
+    expect(result.current.runs.one).toHaveLength(1);
+    answer(makeResponse({ ok: true, result: { entries: [], partial: false } }));
+    await flush();
+    expect(result.current.status.state).toBe('live');
+
+    setVisibility('hidden');
+    rerender({ dayStart: NOW + 32 * HOUR });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.status.state).toBe('loading');
+    setVisibility('visible');
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(result.current.status.state).toBe('live');
+  });
+
   it('reports disappeared jobs, drops their receipts and resets coverage at midnight', async () => {
     const job = makeCron('one', 'One shot', NOW);
     const fetchMock = vi.fn(async () => makeResponse({ ok: true, result: { entries: [{ ts: NOW }], partial: false } }));

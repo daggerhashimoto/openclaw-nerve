@@ -17,10 +17,8 @@ describe('native attention connection policy', () => {
     'https://token@gateway.test', 'http://gateway.test', 'https://gateway.test/#x'])('rejects %s', controlUiUrl => {
     expect(readNativeAttention({ ...hello, controlUiUrl }, gateway, true)?.controlUi).toBeUndefined();
   });
-  it('offers a loopback Control UI only to a browser on that machine', () => {
-    const local = { ...hello, controlUiUrl: 'http://127.0.0.1:18789/' };
-    const link = (page: string) => readNativeAttention(local, 'ws://127.0.0.1:18789/ws', true, false, page)?.controlUi;
-    expect(link('localhost')).toBe(local.controlUiUrl);
-    expect(link('nerve.example.test')).toBeUndefined();
+  it.each(['localhost', '127.0.0.1', '127.0.0.2', '[::1]'])('offers no Control UI on the loopback address %s', host => {
+    const local = { ...hello, controlUiUrl: `http://${host}:18789/` };
+    expect(readNativeAttention(local, `ws://${host}:18789/ws`, true)).toMatchObject({ controlUi: undefined });
   });
 });

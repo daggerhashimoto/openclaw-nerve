@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { parseNativeApproval, type ApprovalSource, type NativeApproval } from './nativeApproval';
 
 const EMPTY: NativeApproval[] = [];
 
-/** What one connection has told about a queue. A reload keeps it; another connection starts over. */
+/** What one connection has told about a queue. */
 interface Known {
-  epoch: number;
   rows: Map<string, NativeApproval>;
   /** Only a read that succeeds clears this: an event tells about one request, not about the list. */
   failed: boolean;
@@ -15,16 +14,30 @@ interface Known {
   settled: boolean;
 }
 
+/**
+ * Kept per connection, by the grants its hello answered with: a reload keeps what is known, and the
+ * Desk and the background reader hand it to each other. Another connection starts over.
+ */
+const connections = new WeakMap<object, Partial<Record<ApprovalSource, Known>>>();
+
+function knownFor(connection: object, source: ApprovalSource): Known {
+  let queues = connections.get(connection);
+  if (!queues) connections.set(connection, queues = {});
+  return queues[source] ??= { rows: new Map(), failed: false, settled: false };
+}
+
+function refused(error: unknown): boolean {
+  return ['FORBIDDEN', 'UNAUTHORIZED', 'MISSING_SCOPE'].includes((error as { code?: string } | null)?.code ?? '');
+}
+
 function useQueue(source: ApprovalSource, active: boolean, signal: number) {
   const { rpc, subscribe, connectionState, connectionEpoch, methods, nativeAttention } = useGateway();
   const method = source === 'plugin' ? 'plugin.approval.list' : 'openclaw.approval.list';
   const enabled = active && connectionState === 'connected' && nativeAttention?.approvals && methods?.has(method);
-  const [state, setState] = useState<Omit<Known, 'rows'> & { rows: NativeApproval[] }>();
-  const known = useRef<Known | null>(null);
+  const [state, setState] = useState<{ connection: object; rows: NativeApproval[]; failed: boolean; settled: boolean }>();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (!enabled) {
-      known.current = null;
+    if (!enabled || !nativeAttention) {
       setState(undefined);
       return;
     }
@@ -32,9 +45,8 @@ function useQueue(source: ApprovalSource, active: boolean, signal: number) {
     // Events win over a list taken before they arrived, even a resolve for an
     // ID we haven't seen yet. A superseding read discards its predecessor.
     let changes = new Set<string>();
-    const queue = known.current?.epoch === connectionEpoch ? known.current
-      : { epoch: connectionEpoch, rows: new Map<string, NativeApproval>(), failed: false, settled: false };
-    known.current = queue;
+    const connection = nativeAttention;
+    const queue = knownFor(connection, source);
     const { rows } = queue;
     let timer: ReturnType<typeof setTimeout>;
     const available = () => document.visibilityState !== 'hidden' && readOnlineStatus();
@@ -46,7 +58,7 @@ function useQueue(source: ApprovalSource, active: boolean, signal: number) {
         else next = Math.min(next, row.expires);
       }
       if (next < Infinity) timer = setTimeout(publish, Math.min(next - Date.now(), 2_147_000_000));
-      setState({ ...queue, rows: [...rows.values()] });
+      setState({ ...queue, connection, rows: [...rows.values()] });
     }
     async function read() {
       const changed = new Set<string>();
@@ -71,10 +83,11 @@ function useQueue(source: ApprovalSource, active: boolean, signal: number) {
         queue.failed = false;
         queue.settled = true;
         publish();
-      } catch {
+      } catch (error) {
         if (closed || changes !== changed) return;
-        // A request that came in during the read is newer than its failure.
-        for (const id of rows.keys()) if (!changed.has(id)) rows.delete(id);
+        // A read that failed says nothing about the requests already known, and every decision reads its
+        // evidence again. A refusal does: they are not this viewer's to see any more.
+        if (refused(error)) rows.clear();
         queue.failed = true;
         queue.settled = true;
         publish();
@@ -98,7 +111,7 @@ function useQueue(source: ApprovalSource, active: boolean, signal: number) {
     const online = subscribeToOnlineStatus(read);
     document.addEventListener('visibilitychange', read);
     const poll = setInterval(() => { if (available()) void read(); }, 30_000);
-    if (rows.size) publish();
+    if (queue.settled || rows.size) publish();
     void read();
     return () => {
       closed = true;
@@ -108,8 +121,8 @@ function useQueue(source: ApprovalSource, active: boolean, signal: number) {
       online();
       off();
     };
-  }, [enabled, connectionEpoch, rpc, source, subscribe, signal, retry]);
-  const current = enabled && state?.epoch === connectionEpoch ? state : undefined;
+  }, [enabled, nativeAttention, connectionEpoch, rpc, source, subscribe, signal, retry]);
+  const current = enabled && state?.connection === nativeAttention ? state : undefined;
   return {
     rows: current?.rows ?? EMPTY, failed: current?.failed ?? false, ready: !enabled || current?.settled === true,
     reload: () => setRetry(n => n + 1),

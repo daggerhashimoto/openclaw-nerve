@@ -6,10 +6,6 @@ function normalizeLoopbackHost(hostname: string): string {
   return value;
 }
 
-export function isLoopbackHost(hostname: string): boolean {
-  return normalizeLoopbackHost(hostname) === 'loopback';
-}
-
 function effectivePort(url: URL): string {
   if (url.port) return url.port;
   if (url.protocol === 'wss:' || url.protocol === 'https:') return '443';

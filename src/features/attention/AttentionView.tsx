@@ -2337,10 +2337,11 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     : null;
   const fleetId = fleet ? `${fleet.total}:${fleet.running}:${fleet.waiting}:${fleet.failed}` : '';
   useEffect(() => {
-    if (!fleetId) return;
+    // Until the approvals were read, the last counts stand.
+    if (!fleetId || !native.ready) return;
     const [total, running, waitingCount, failed] = fleetId.split(':').map(Number);
     publishBoardFleet({ total, running, waiting: waitingCount, failed });
-  }, [fleetId]);
+  }, [fleetId, native.ready]);
   useEffect(() => {
     if (!active) return;
     return () => publishBoardFleet(null);

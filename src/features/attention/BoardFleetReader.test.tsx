@@ -188,7 +188,7 @@ describe('BoardFleetReader', () => {
     expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
   });
 
-  it('holds the last counts until the plugin and system approvals were read, also after a failed read', async () => {
+  it('holds the last counts until the plugin and system approvals were read, and no longer than that', async () => {
     let finish: (value: unknown) => void = () => {};
     const rpc = vi.fn((method: string) => method === 'openclaw.approval.list' ? Promise.resolve([])
       : new Promise((resolve, reject) => { finish = (value) => (value instanceof Error ? reject(value) : resolve(value)); }));
@@ -203,11 +203,17 @@ describe('BoardFleetReader', () => {
     answerAll(T0 + 200);
     const view = render(<><BoardFleetReader active kanbanEnabled /><Probe /></>);
     expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
-    await act(async () => finish(new Error('gone')));
+    const request = { title: 'Send draft', description: 'Send the text', pluginId: 'mail' };
+    await act(async () => finish([{ id: 'plugin:one', createdAtMs: T0, expiresAtMs: T0 + 3_600_000, request }]));
     expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-    await act(async () => finish([]));
-    expect(view.getByTestId('fleet').textContent).toBe('0:0:0');
+    await act(async () => finish(new Error('gone')));
+    // The list cannot be read: its known request still counts, and so does a review that comes in.
+    answer(() => {
+      world.tasks = [review];
+      answerAll(T0 + 31_000);
+    });
+    expect(view.getByTestId('fleet').textContent).toBe('0:2:0');
   });
 
   it('keeps the last counts while the gateway is not connected', () => {

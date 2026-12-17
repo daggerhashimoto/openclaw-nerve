@@ -33,7 +33,7 @@ const row = parseNativeApproval('plugin', plugin, now)!;
 beforeEach(() => {
   rpc.mockReset();
   gateway.connectionEpoch = 1;
-  gateway.nativeAttention.approvals = true;
+  gateway.nativeAttention = { approvals: true, progress: true, controlUi: 'https://gw.test/control' };
 });
 afterEach(() => { vi.useRealTimers(); listeners.clear(); });
 
@@ -96,6 +96,22 @@ describe('approval isolation', () => {
     expect(result.current).toMatchObject({ failed: true, count: 2 });
     await act(async () => pending[2].resolve([]));
     expect(result.current).toMatchObject({ ready: true, failed: false, count: 1 });
+  });
+  it('keeps known requests over a failed read and for the next reader, but not over a refusal', async () => {
+    rpc.mockImplementation(async method => method === 'plugin.approval.list' ? [plugin] : []);
+    const desk = renderHook(() => useNativeApprovals(true));
+    await waitFor(() => expect(desk.result.current).toMatchObject({ ready: true, count: 1 }));
+    rpc.mockRejectedValue(new Error('timeout'));
+    act(() => desk.result.current.plugins.reload());
+    await waitFor(() => expect(desk.result.current).toMatchObject({ failed: true, count: 1 }));
+    desk.unmount();
+
+    const reader = renderHook(() => useNativeApprovals(true));
+    expect(reader.result.current).toMatchObject({ ready: true, count: 1 });
+    rpc.mockRejectedValue(Object.assign(new Error('no'), { code: 'FORBIDDEN' }));
+    act(() => reader.result.current.plugins.reload());
+    await waitFor(() => expect(reader.result.current.count).toBe(0));
+    expect(reader.result.current.failed).toBe(true);
   });
   it('does not call unadvertised APIs or read the shared relay queue', async () => {
     gateway.nativeAttention.approvals = false;

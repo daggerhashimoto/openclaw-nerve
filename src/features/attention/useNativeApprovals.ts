@@ -64,7 +64,6 @@ function useQueue(source: ApprovalSource, active: boolean, signal: number) {
       const changed = new Set<string>();
       changes = changed;
       if (!available()) {
-        rows.clear();
         queue.settled = false;
         publish();
         return;

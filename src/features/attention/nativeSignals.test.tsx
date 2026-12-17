@@ -113,6 +113,24 @@ describe('approval isolation', () => {
     await waitFor(() => expect(reader.result.current.count).toBe(0));
     expect(reader.result.current.failed).toBe(true);
   });
+  it('keeps known requests while the page is hidden and when the next read fails', async () => {
+    rpc.mockImplementation(async method => method === 'plugin.approval.list' ? [plugin] : []);
+    const { result } = renderHook(() => useNativeApprovals(true));
+    await waitFor(() => expect(result.current).toMatchObject({ ready: true, count: 1 }));
+    const show = (state: string) => act(async () => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    try {
+      await show('hidden');
+      expect(result.current).toMatchObject({ ready: false, count: 1 });
+      rpc.mockRejectedValue(new Error('timeout'));
+      await show('visible');
+      await waitFor(() => expect(result.current).toMatchObject({ ready: true, failed: true, count: 1 }));
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+    }
+  });
   it('does not call unadvertised APIs or read the shared relay queue', async () => {
     gateway.nativeAttention.approvals = false;
     const { result } = renderHook(() => useNativeApprovals(true));

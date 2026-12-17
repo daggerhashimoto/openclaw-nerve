@@ -17,6 +17,7 @@ describe('clearLocalSensitiveState', () => {
     localStorage.setItem('nerve:better:agent:main:main', JSON.stringify({ improved: 'secret rewrite' }));
     localStorage.setItem('nerve:workspace:main:draft:chat', JSON.stringify({ text: 'secret' }));
     localStorage.setItem('nerve:workspace:main:config-selected', 'SOUL.md');
+    localStorage.setItem('nerve:scratchpad:draft', 'secret note');
     localStorage.setItem('oc-theme', 'nerve-dark');
     localStorage.setItem('nerve:agent-colors', '{}');
     localStorage.setItem('nerve:workspace:kanban-visible', 'true');
@@ -26,6 +27,7 @@ describe('clearLocalSensitiveState', () => {
     expect(removed.sort()).toEqual([
       'nerve-input-history',
       'nerve:better:agent:main:main',
+      'nerve:scratchpad:draft',
       'nerve:workspace:main:config-selected',
       'nerve:workspace:main:draft:chat',
     ]);

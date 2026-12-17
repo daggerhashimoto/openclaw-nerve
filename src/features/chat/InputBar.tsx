@@ -2,6 +2,7 @@ import { useRef, useEffect, useLayoutEffect, useState, useCallback, useImperativ
 import { Mic, Paperclip, X, Loader2, ArrowUp, FileText, Command, Square, Sparkles } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { useVoiceInput } from '@/features/voice/useVoiceInput';
+import { useVoiceLanguage } from '@/features/voice/useVoiceLanguage';
 import { useCoarsePointer } from '@/features/voice/useCoarsePointer';
 import { isVoiceCallActive, subscribeVoiceCallActive } from '@/features/voice-call/voiceCallActive';
 import { useTabCompletion } from '@/hooks/useTabCompletion';
@@ -625,45 +626,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     resetTabCompletion();
   }, [focusInput, resetTabCompletion, resizeInput, scheduleDeferredResize, setDraftText, syncSlashStateFromInput]);
 
-  // Fetch current language for voice phrase matching
-  const [voiceLang, setVoiceLang] = useState('en');
-  const [voicePhrasesVersion, setVoicePhrasesVersion] = useState(0);
-
-  useEffect(() => {
-    let currentController: AbortController | null = null;
-
-    const fetchLang = () => {
-      currentController?.abort();
-      const controller = new AbortController();
-      currentController = controller;
-
-      fetch('/api/language', { signal: controller.signal })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (!controller.signal.aborted && data?.language) {
-            setVoiceLang(data.language);
-          }
-        })
-        .catch((err) => {
-          if ((err as DOMException)?.name === 'AbortError') return;
-        });
-    };
-
-    const handlePhrasesChanged = () => {
-      setVoicePhrasesVersion((v) => v + 1);
-    };
-
-    fetchLang();
-    // Listen for language changes from settings
-    window.addEventListener('nerve:language-changed', fetchLang);
-    window.addEventListener('nerve:voice-phrases-changed', handlePhrasesChanged);
-    return () => {
-      window.removeEventListener('nerve:language-changed', fetchLang);
-      window.removeEventListener('nerve:voice-phrases-changed', handlePhrasesChanged);
-      currentController?.abort();
-    };
-  }, []);
-
+  const { language: voiceLang, phrasesVersion: voicePhrasesVersion } = useVoiceLanguage();
   const effectiveSttInputMode = sttProvider === 'openai' ? 'local' : sttInputMode;
 
   // The recorder captures this visit before requesting permission. Recover speech here if the

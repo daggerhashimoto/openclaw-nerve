@@ -1,0 +1,411 @@
+/**
+ * The scratchpad on this device: the server's notes, the notes still to be sent, and the text
+ * being edited. Kept outside React so a change to a note never renders the app shell.
+ *
+ * A new note goes to the device's outbox first and leaves it only when the server confirms the
+ * note under the same ID. The server's notes carry a revision that grows by one with each change:
+ * the next one in line is applied as it arrives, and any gap means reading the whole list again.
+ */
+import { useSyncExternalStore } from 'react';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
+import { createNote, deleteNote, listNotes, updateNote, type NoteSnapshot } from './api';
+import { readEdits, writeEdits } from './drafts';
+import { deviceOutbox, type Outbox } from './outbox';
+import type { Note, NoteEdit, OutboxNote } from './types';
+
+const RETRY_MIN_MS = 5_000;
+const RETRY_MAX_MS = 60_000;
+/** Device storage that has not answered by now is treated as unavailable. */
+const DEVICE_STORAGE_TIMEOUT_MS = 2_000;
+const NOTICE_MS = 2_500;
+
+export interface PadState {
+  status: 'idle' | 'loading' | 'ready' | 'failed' | 'unreadable';
+  notes: Note[];
+  /** `waiting` is set once a send did not get through, or while the device is offline. */
+  outbox: Array<OutboxNote & { waiting: boolean }>;
+  edits: Record<string, NoteEdit>;
+  /** Notes with a save or delete on its way. */
+  busy: Record<string, boolean>;
+  /** What went wrong with a note, shown in its row. */
+  problems: Record<string, string>;
+  /** The note just written, while its confirmation shows. */
+  savedId: string | null;
+}
+
+const EMPTY: PadState = {
+  status: 'idle', notes: [], outbox: [], edits: {}, busy: {}, problems: {}, savedId: null,
+};
+
+function newId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  // randomUUID is missing when Nerve is opened over plain HTTP.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+function without<T>(record: Record<string, T>, id: string): Record<string, T> {
+  if (!(id in record)) return record;
+  const rest = { ...record };
+  delete rest[id];
+  return rest;
+}
+
+function upsert(notes: Note[], note: Note): Note[] {
+  return notes.some((other) => other.id === note.id)
+    ? notes.map((other) => (other.id === note.id ? note : other))
+    : [...notes, note];
+}
+
+function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('Timed out')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Whether the note's text moved on elsewhere since this edit began. */
+export function editConflicts(edit: NoteEdit, note: Note): boolean {
+  return note.version !== edit.version && note.text !== edit.baseText;
+}
+
+export function createNotesStore(outbox: Outbox = deviceOutbox) {
+  let state = EMPTY;
+  const listeners = new Set<() => void>();
+  let running = false;
+
+  let revision = 0;
+  let refreshing: Promise<void> | null = null;
+  let refreshAgain = false;
+
+  let sending = false;
+  let sendAgain = false;
+  let sendFailures = 0;
+  let sendTimer: ReturnType<typeof setTimeout> | undefined;
+
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A note neither the device nor the server confirmed. The same text sent again keeps its ID. */
+  let unconfirmed: OutboxNote | null = null;
+  let flagChanges: Promise<void> = Promise.resolve();
+
+  function set(next: Partial<PadState>) {
+    state = { ...state, ...next };
+    for (const listener of listeners) listener();
+  }
+
+  function setProblem(id: string, message: string | null) {
+    set({ problems: message ? { ...state.problems, [id]: message } : without(state.problems, id) });
+  }
+
+  function setEdits(edits: Record<string, NoteEdit>) {
+    writeEdits(edits);
+    set({ edits });
+  }
+
+  // ── The server's notes ─────────────────────────────────────────────
+
+  function refresh(): Promise<void> {
+    if (refreshing) {
+      refreshAgain = true;
+      return refreshing;
+    }
+    refreshing = (async () => {
+      do {
+        refreshAgain = false;
+        const revisionBefore = revision;
+        const result = await listNotes();
+        if (!running) return;
+        if (result.kind !== 'ok') {
+          if (state.status !== 'ready') set({ status: result.kind === 'unreadable' ? 'unreadable' : 'failed' });
+          return;
+        }
+        // A change overtook this answer. Without one, a lower revision means the file was replaced.
+        if (result.value.revision < revision && revision !== revisionBefore) {
+          refreshAgain = true;
+          continue;
+        }
+        revision = result.value.revision;
+        set({ status: 'ready', notes: result.value.notes });
+      } while (refreshAgain);
+    })().finally(() => { refreshing = null; });
+    return refreshing;
+  }
+
+  function receive(newRevision: number, change: (notes: Note[]) => Note[]) {
+    if (state.status === 'loading') refreshAgain = true;
+    if (state.status !== 'ready' || newRevision === revision) return;
+    if (newRevision > revision) set({ notes: change(state.notes) });
+    if (newRevision === revision + 1) revision = newRevision;
+    else void refresh();
+  }
+
+  const receiveNote = ({ note, revision: newRevision }: NoteSnapshot) => receive(newRevision, (notes) => upsert(notes, note));
+
+  // ── Notes on their way ─────────────────────────────────────────────
+
+  async function dropFromOutbox(id: string) {
+    // If this fails the note is sent once more, and the server knows its ID.
+    await outbox.remove(id).catch(() => {});
+    set({ outbox: state.outbox.filter((entry) => entry.id !== id) });
+  }
+
+  /** Sends what is waiting, oldest first. Returns how long to wait when one did not get through. */
+  async function sendOutbox(): Promise<number | null> {
+    const stored = await outbox.all().catch(() => null);
+    if (!stored || !running) return null;
+    const waiting = new Map(state.outbox.map((entry) => [entry.id, entry.waiting]));
+    set({ outbox: stored.map((entry) => ({ ...entry, waiting: waiting.get(entry.id) ?? true })) });
+    for (const entry of stored) {
+      if (entry.refused) continue;
+      const result = await createNote(entry);
+      if (!running) return null;
+      if (result.kind === 'ok' || result.kind === 'deleted') {
+        if (result.kind === 'ok') receiveNote(result.value);
+        await dropFromOutbox(entry.id);
+      } else if (result.kind === 'refused') {
+        const refused = { ...entry, refused: true };
+        await outbox.put(refused).catch(() => {});
+        set({ outbox: state.outbox.map((other) => (other.id === entry.id ? { ...refused, waiting: false } : other)) });
+      } else {
+        set({ outbox: state.outbox.map((other) => ({ ...other, waiting: true })) });
+        const backoff = Math.min(RETRY_MIN_MS * 2 ** sendFailures, RETRY_MAX_MS);
+        sendFailures += 1;
+        return (result.kind === 'retry' && result.afterMs) || backoff;
+      }
+    }
+    sendFailures = 0;
+    return null;
+  }
+
+  async function flush(): Promise<void> {
+    if (sending) {
+      sendAgain = true;
+      return;
+    }
+    sending = true;
+    clearTimeout(sendTimer);
+    let waitMs: number | null = null;
+    do {
+      sendAgain = false;
+      waitMs = await sendOutbox();
+    } while (sendAgain && running);
+    sending = false;
+    if (waitMs !== null && running) sendTimer = setTimeout(() => void flush(), waitMs);
+  }
+
+  function confirmSaved(id: string) {
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => set({ savedId: null }), NOTICE_MS);
+    set({ savedId: id });
+  }
+
+  /** Keeps a new note. False means nothing has it yet, so the caller must hold on to the text. */
+  async function capture(rawText: string): Promise<boolean> {
+    const text = rawText.trim();
+    if (!text) return false;
+    const entry: OutboxNote = unconfirmed?.text === text ? unconfirmed : { id: newId(), text, createdAt: Date.now() };
+    try {
+      await within(outbox.put(entry), DEVICE_STORAGE_TIMEOUT_MS);
+    } catch {
+      // Without device storage only the server can hold the note, so wait for its answer.
+      const result = await createNote(entry);
+      unconfirmed = result.kind === 'ok' ? null : entry;
+      if (result.kind !== 'ok') return false;
+      receiveNote(result.value);
+      confirmSaved(entry.id);
+      return true;
+    }
+    unconfirmed = null;
+    set({ outbox: [...state.outbox.filter((other) => other.id !== entry.id), { ...entry, waiting: !readOnlineStatus() }] });
+    confirmSaved(entry.id);
+    void flush();
+    return true;
+  }
+
+  async function resend(id: string) {
+    const entry = state.outbox.find((other) => other.id === id);
+    if (!entry) return;
+    await outbox.put({ id, text: entry.text, createdAt: entry.createdAt }).catch(() => {});
+    await flush();
+  }
+
+  // ── Changing a note ────────────────────────────────────────────────
+
+  const find = (id: string) => state.notes.find((note) => note.id === id);
+
+  function startEdit(id: string) {
+    const note = find(id);
+    if (note) setEdits({ ...state.edits, [id]: { text: note.text, baseText: note.text, version: note.version } });
+  }
+
+  function changeEdit(id: string, text: string) {
+    const edit = state.edits[id];
+    if (edit) setEdits({ ...state.edits, [id]: { ...edit, text } });
+  }
+
+  function dropEdit(id: string) {
+    setEdits(without(state.edits, id));
+    setProblem(id, null);
+  }
+
+  async function saveEdit(id: string): Promise<void> {
+    const edit = state.edits[id];
+    const text = edit?.text.trim();
+    if (!text || state.busy[id]) return;
+    if (text === edit.baseText) {
+      dropEdit(id);
+      return;
+    }
+    setProblem(id, null);
+    set({ busy: { ...state.busy, [id]: true } });
+    const note = find(id);
+    const version = note?.text === edit.baseText ? note.version : edit.version;
+    const result = await updateNote(id, { text, version });
+    set({ busy: without(state.busy, id) });
+    if (!running) return;
+    if (result.kind === 'ok') {
+      receiveNote(result.value);
+      const typedSince = state.edits[id]?.text;
+      if (typedSince === edit.text || typedSince === undefined) dropEdit(id);
+      else setEdits({ ...state.edits, [id]: { text: typedSince, baseText: text, version: result.value.note.version } });
+    } else if (result.kind === 'conflict') {
+      receiveNote(result.value);
+    } else if (result.kind === 'deleted') {
+      set({ notes: state.notes.filter((other) => other.id !== id) });
+    } else {
+      setProblem(id, 'Could not save. Your text is kept here, so try again in a moment.');
+    }
+  }
+
+  /** Saves the edit over the text that came from the other device, which the row has just shown. */
+  async function saveEditOverNewer(id: string): Promise<void> {
+    const edit = state.edits[id];
+    const note = find(id);
+    if (!edit || !note) return;
+    setEdits({ ...state.edits, [id]: { ...edit, baseText: note.text, version: note.version } });
+    await saveEdit(id);
+  }
+
+  async function saveEditAsNew(id: string): Promise<void> {
+    const edit = state.edits[id];
+    if (!edit) return;
+    if (await capture(edit.text)) dropEdit(id);
+    else setProblem(id, 'Could not save. Your text is kept here, so try again in a moment.');
+  }
+
+  function setFlag(id: string, flag: 'pinned' | 'archived', on: boolean): Promise<void> {
+    const before = find(id);
+    if (!before) return Promise.resolve();
+    const show = (value: Pick<Note, 'pinned' | 'archivedAt'>) => set({
+      notes: state.notes.map((note) => (note.id !== id ? note
+        : flag === 'pinned' ? { ...note, pinned: value.pinned } : { ...note, archivedAt: value.archivedAt })),
+    });
+    setProblem(id, null);
+    show({ pinned: on, archivedAt: on ? Date.now() : null });
+    // One at a time, so pin and unpin in a row reach the server in that order.
+    flagChanges = flagChanges.then(async () => {
+      const result = await updateNote(id, { [flag]: on });
+      if (!running) return;
+      if (result.kind === 'ok') {
+        receiveNote(result.value);
+      } else if (result.kind === 'deleted') {
+        set({ notes: state.notes.filter((note) => note.id !== id) });
+      } else {
+        show(before);
+        const action = flag === 'pinned' ? (on ? 'pin' : 'unpin') : (on ? 'archive' : 'restore');
+        setProblem(id, `Could not ${action} this note. Try again in a moment.`);
+      }
+    });
+    return flagChanges;
+  }
+
+  async function remove(id: string): Promise<void> {
+    const note = find(id);
+    if (!note) {
+      await dropFromOutbox(id);
+      return;
+    }
+    setProblem(id, null);
+    set({ busy: { ...state.busy, [id]: true } });
+    const result = await deleteNote(id, note.version);
+    set({ busy: without(state.busy, id) });
+    if (!running) return;
+    if (result.kind === 'ok' || result.kind === 'deleted') {
+      set({ notes: state.notes.filter((other) => other.id !== id) });
+      dropEdit(id);
+    } else if (result.kind === 'conflict') {
+      receiveNote(result.value);
+      setProblem(id, 'This note changed on another device, so it was not deleted.');
+    } else {
+      setProblem(id, 'Could not delete this note. Try again in a moment.');
+    }
+  }
+
+  // ── Lifetime ───────────────────────────────────────────────────────
+
+  /** Read the notes the first time the pad opens, and again after a failure. */
+  function load(): void {
+    if (state.status === 'ready' || state.status === 'loading') return;
+    set({ status: 'loading' });
+    void refresh();
+  }
+
+  function handleServerEvent(event: { event: string; data: unknown }): void {
+    if (event.event !== 'scratchpad.changed') return;
+    const data = event.data as { revision: number; note?: Note; deletedId?: string };
+    const { note, deletedId } = data;
+    receive(data.revision, (notes) => (note ? upsert(notes, note) : notes.filter((other) => other.id !== deletedId)));
+  }
+
+  /** Back in touch with the server: send what waited and read what changed meanwhile. */
+  function handleReconnect(): void {
+    void flush();
+    if (state.status === 'ready') void refresh();
+    else if (state.status !== 'idle') load();
+  }
+
+  function start(): () => void {
+    running = true;
+    set({ edits: readEdits() });
+    void flush();
+    const unsubscribe = subscribeToOnlineStatus((online) => { if (online) handleReconnect(); });
+    const onVisible = () => { if (document.visibilityState === 'visible' && state.outbox.length > 0) void flush(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      running = false;
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisible);
+      clearTimeout(sendTimer);
+      clearTimeout(noticeTimer);
+      // Signed out: no note text stays in memory.
+      revision = 0;
+      unconfirmed = null;
+      set(EMPTY);
+    };
+  }
+
+  return {
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    start, load, handleServerEvent, handleReconnect,
+    capture, resend, startEdit, changeEdit, dropEdit, saveEdit, saveEditOverNewer, saveEditAsNew,
+    setPinned: (id: string, on: boolean) => setFlag(id, 'pinned', on),
+    setArchived: (id: string, on: boolean) => setFlag(id, 'archived', on),
+    remove,
+  };
+}
+
+export type NotesStore = ReturnType<typeof createNotesStore>;
+
+export const notesStore = createNotesStore();
+
+export function useNotes(): PadState {
+  return useSyncExternalStore(notesStore.subscribe, notesStore.getState);
+}

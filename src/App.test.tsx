@@ -2016,6 +2016,41 @@ describe('App find shortcut', () => {
   });
 });
 
+describe('App scratchpad', () => {
+  const noteShortcut = () =>
+    (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []).find((shortcut) => shortcut.key === 'j' && shortcut.meta);
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(false);
+  });
+
+  it.each(['Chat', 'Attention'])('opens and closes the note box with Cmd+J from %s', async (view) => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: `${view} chip` }));
+    act(() => noteShortcut()!.handler());
+    expect(await screen.findByRole('textbox', { name: 'Note' })).toBeInTheDocument();
+    act(() => noteShortcut()!.handler());
+    expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull();
+  });
+
+  it('answers Cmd+J over an open dialog, where the other shortcuts stand down', () => {
+    render(<App />);
+    expect(noteShortcut()).toBeDefined();
+    expect(noteShortcut()?.when).toBeUndefined();
+  });
+
+  it('offers both its commands in the palette', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByTestId('chatbox-command-trigger'));
+    const palette = await screen.findByTestId('command-palette-state');
+    expect(palette.dataset.commandIds).toContain('new-note');
+    expect(palette.dataset.commandIds).toContain('open-notes');
+  });
+});
+
 describe('App agent switch shortcut', () => {
   const arrowShortcut = (key: 'ArrowUp' | 'ArrowDown') =>
     (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []).find((shortcut) => shortcut.key === key && shortcut.meta);

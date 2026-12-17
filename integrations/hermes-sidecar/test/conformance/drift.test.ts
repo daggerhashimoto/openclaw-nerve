@@ -35,6 +35,7 @@ const published = new Set(Object.keys(vendored.names.methods));
 const NOT_GATEWAY_EVENTS: Record<string, string> = {
   'memory.changed': 'Nerve\'s own server-sent events (server/routes/events.ts), not the gateway',
   'file.changed': 'Nerve\'s own server-sent events (server/routes/events.ts), not the gateway',
+  'scratchpad.changed': 'Nerve\'s own server-sent events (server/routes/scratchpad.ts), not the gateway',
   ping: 'Nerve\'s own server-sent events keepalive',
   connected: 'Nerve\'s own server-sent events, and the calls stream (src/features/calls/useIncomingCalls.ts)',
   'call.incoming': 'Nerve\'s call operator stream (src/features/calls/useIncomingCalls.ts), not the gateway',

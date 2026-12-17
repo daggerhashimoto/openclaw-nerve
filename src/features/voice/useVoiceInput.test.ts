@@ -1488,6 +1488,100 @@ describe('useVoiceInput', () => {
     });
   });
 
+  describe('Two voice inputs on one page', () => {
+    const doubleLeftShift = () => act(async () => {
+      for (let tap = 0; tap < 2; tap += 1) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', location: 1 }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', location: 1 }));
+      }
+      await vi.runAllTimersAsync();
+    });
+    const runTimers = () => act(async () => { await vi.runAllTimersAsync(); });
+
+    async function openBoth() {
+      const toChat = vi.fn();
+      const toNote = vi.fn();
+      const chat = renderHook(() => useVoiceInput(toChat));
+      await runTimers();
+      const note = renderHook(() => useVoiceInput(toNote, 'Agent', 'en', 0, 'local', undefined, undefined, false, true));
+      await runTimers();
+      return { chat, note, toChat, toNote };
+    }
+
+    it('gives double Shift to the field on top, and back to the composer when it closes', async () => {
+      const { chat, note, toChat, toNote } = await openBoth();
+      await doubleLeftShift();
+      expect([chat.result.current.voiceState, note.result.current.voiceState]).toEqual(['idle', 'recording']);
+      await act(async () => {
+        note.result.current.stopAndTranscribe();
+        await vi.runAllTimersAsync();
+      });
+      expect(toNote).toHaveBeenCalledWith('transcribed text');
+      expect(toChat).not.toHaveBeenCalled();
+
+      note.unmount();
+      await doubleLeftShift();
+      expect(chat.result.current.voiceState).toBe('recording');
+    });
+
+    it('leaves a chat recording alone and says why the note cannot record', async () => {
+      const { chat, note } = await openBoth();
+      await act(async () => {
+        chat.result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      await act(async () => {
+        note.result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      expect(chat.result.current.voiceState).toBe('recording');
+      expect(note.result.current.voiceState).toBe('idle');
+      expect(note.result.current.error).toMatch(/already recording/);
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+    });
+
+    it('pauses the wake word while the note records, and resumes it on stop, discard and close', async () => {
+      localStorage.setItem('nerve:wakeWordEnabled', 'true');
+      const { chat, note } = await openBoth();
+      expect(chat.result.current.voiceState).toBe('listening');
+      expect(note.result.current.voiceState).toBe('idle');
+
+      for (const finish of [() => note.result.current.stopAndTranscribe(), () => note.result.current.discardRecording(), () => note.unmount()]) {
+        const wake = mockRecognition!;
+        expect(wake.started).toBe(true);
+        await act(async () => {
+          note.result.current.startRecording();
+          await vi.runAllTimersAsync();
+        });
+        expect(wake.started).toBe(false);
+        expect(MockSpeechRecognition.instances.filter((recognition) => recognition.started)).toHaveLength(1);
+
+        await act(async () => {
+          finish();
+          await vi.runAllTimersAsync();
+        });
+        expect(MockSpeechRecognition.instances.filter((recognition) => recognition.started)).toEqual([mockRecognition]);
+        expect(mockRecognition).not.toBe(wake);
+        expect(chat.result.current.voiceState).toBe('listening');
+      }
+      expect(localStorage.getItem('nerve:wakeWordEnabled')).toBe('true');
+    });
+
+    it('lets go of the microphone when permission is refused', async () => {
+      const { chat, note } = await openBoth();
+      (navigator.mediaDevices.getUserMedia as Mock).mockRejectedValueOnce(new DOMException('no', 'NotAllowedError'));
+      await act(async () => {
+        note.result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      await act(async () => {
+        chat.result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      expect(chat.result.current.voiceState).toBe('recording');
+    });
+  });
+
   describe('Stop Phrase Cleaning', () => {
     // Test the stop phrase regex using the dynamic builder
     const stopPhraseRegex = buildStopPhrasesRegex('Kim');

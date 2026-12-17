@@ -83,7 +83,7 @@ openclaw-nerve/
 │   ├── features/           # One directory per product surface:
 │   │                       #   attention, auth, beads, calls, charts, chat, command-palette,
 │   │                       #   connect, dashboard, file-browser, kanban, markdown, memory,
-│   │                       #   questions, sessions, settings, system, tts, voice, voice-call,
+│   │                       #   questions, scratchpad, sessions, settings, system, tts, voice, voice-call,
 │   │                       #   workspace
 │   ├── components/         # App chrome and shared UI (ui/ holds primitives)
 │   ├── contexts/           # Gateway, Settings, Session and Chat contexts

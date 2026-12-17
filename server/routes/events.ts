@@ -7,6 +7,7 @@
  * Event types:
  * - memory.changed  — Memory file was modified
  * - file.changed    — Workspace file was modified
+ * - scratchpad.changed — A scratchpad note was written, changed or deleted
  * - ping            — Keep-alive (every 30s)
  */
 

@@ -108,6 +108,8 @@ interface TopBarProps {
   openPanelRequest?: { panel: "workspace"; nonce: number } | null;
   /** Extra controls placed before Settings (for example, missed calls). */
   extraActions?: ReactNode;
+  /** A control at the end of the view chips' row on a phone, where the first row has no room left. */
+  phoneAction?: ReactNode;
   /** Called when a dropdown panel becomes visible so deferred data can load on demand. */
   onPanelOpen?: (panel: Exclude<PanelId, null>) => void;
 }
@@ -147,6 +149,7 @@ export function TopBar({
   fleet,
   openPanelRequest,
   extraActions,
+  phoneAction,
   onPanelOpen,
 }: TopBarProps) {
   const [activePanel, setActivePanel] = useState<PanelId>(null);
@@ -285,7 +288,7 @@ export function TopBar({
         )}
         {/* View mode toggle */}
         {onViewModeChange && (
-          <div className="seg-track order-3 flex w-full shrink-0 items-center sm:order-none sm:w-auto">
+          <div className={`seg-track order-3 flex shrink-0 items-center sm:order-none sm:w-auto ${phoneAction ? "w-[calc(100%-50px)]" : "w-full"}`}>
             <button
               onClick={() => onViewModeChange("attention")}
               title="Desk view"
@@ -323,6 +326,7 @@ export function TopBar({
             )}
           </div>
         )}
+        {phoneAction && <div className="order-3 sm:hidden">{phoneAction}</div>}
         <div ref={buttonsRef} className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1 overflow-x-auto max-[371px]:gap-0.5 sm:max-w-none sm:overflow-visible md:shrink-0">
           {/* Compact layout launchers (chat-first mode) */}
           {mobilePanelButtonsVisible && sessionsPanel && (

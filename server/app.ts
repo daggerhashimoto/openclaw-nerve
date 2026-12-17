@@ -57,6 +57,7 @@ import pushRoutes from './routes/push.js';
 import voiceCallRoutes from './routes/voice-call.js';
 import callsRoutes from './routes/calls.js';
 import nativeRoutes from './routes/native.js';
+import scratchpadRoutes from './routes/scratchpad.js';
 // activity routes removed — tab dropped from workspace panel
 
 const app = new Hono();
@@ -104,6 +105,7 @@ const routes = [
   pushRoutes,
   voiceCallRoutes, callsRoutes,
   nativeRoutes,
+  scratchpadRoutes,
 ];
 for (const route of routes) app.route('/', route);
 

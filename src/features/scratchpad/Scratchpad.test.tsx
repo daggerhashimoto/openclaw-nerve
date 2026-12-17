@@ -1,0 +1,305 @@
+/** Tests for what the operator does with the scratchpad: capture, find, change, and never lose the place. */
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestServer, makeNote } from '@/test/scratchpad-server';
+import { notesStore, ScratchpadButton, ScratchpadCapture, ScratchpadPad, useScratchpad } from '.';
+import type { OutboxNote } from './types';
+
+const device = vi.hoisted(() => ({ stored: new Map<string, unknown>(), broken: false }));
+vi.mock('./outbox', () => ({
+  deviceOutbox: {
+    all: async () => {
+      if (device.broken) throw new Error('blocked');
+      return [...device.stored.values()];
+    },
+    put: async (note: OutboxNote) => {
+      if (device.broken) throw new Error('blocked');
+      device.stored.set(note.id, note);
+    },
+    remove: async (id: string) => { device.stored.delete(id); },
+  },
+}));
+
+const voice = vi.hoisted(() => ({
+  state: 'idle',
+  hear: (() => {}) as (text: string) => void,
+  startRecording: vi.fn(),
+  stopAndTranscribe: vi.fn(),
+  discardRecording: vi.fn(),
+}));
+vi.mock('@/features/voice/useVoiceInput', () => ({
+  useVoiceInput: (onTranscription: (text: string) => void) => {
+    voice.hear = onTranscription;
+    return { ...voice, voiceState: voice.state, isStarting: false, interimTranscript: '', error: null };
+  },
+}));
+vi.mock('@/contexts/SettingsContext', () => ({
+  useSettings: () => ({ sttProvider: 'local', sttInputMode: 'hybrid' }),
+}));
+
+function Shell() {
+  const scratchpad = useScratchpad();
+  return (
+    <>
+      <textarea aria-label="Composer" />
+      <button type="button" onClick={scratchpad.toggleCapture}>Shortcut</button>
+      <ScratchpadButton scratchpad={scratchpad} />
+      <ScratchpadPad scratchpad={scratchpad} inChat />
+      <ScratchpadCapture scratchpad={scratchpad} agentName="Kim" />
+    </>
+  );
+}
+
+describe('scratchpad', () => {
+  let server: ReturnType<typeof createTestServer>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    device.stored.clear();
+    device.broken = false;
+    voice.state = 'idle';
+    vi.clearAllMocks();
+    server = createTestServer();
+    vi.stubGlobal('fetch', server.fetch);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const composer = () => screen.getByLabelText('Composer');
+  const field = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note' });
+  const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
+  const enter = (init = {}) => fireEvent.keyDown(field(), { key: 'Enter', ...init });
+
+  /** The shortcut itself does not move focus, so the composer still has it when the box opens. */
+  function openCapture() {
+    composer().focus();
+    fireEvent.click(screen.getByText('Shortcut'));
+  }
+
+  async function openPad() {
+    composer().focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Notes' }));
+    return screen.findByRole('complementary', { name: 'Notes' });
+  }
+
+  const rows = (pad: HTMLElement) => within(pad).queryAllByRole('listitem').filter((row) => row.dataset.noteRow);
+
+  describe('capture', () => {
+    it('takes a thought and gives the place back', async () => {
+      render(<Shell />);
+      openCapture();
+      expect(field()).toHaveFocus();
+      type('Buy milk');
+      enter();
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(screen.getByText('Note saved')).toBeInTheDocument();
+      await waitFor(() => expect(server.notes.map((note) => note.text)).toEqual(['Buy milk']));
+      await waitFor(() => expect(composer()).toHaveFocus());
+      expect(Object.keys(server.sent('POST')[0].body).sort()).toEqual(['createdAt', 'id', 'text']);
+
+      openCapture();
+      expect(field()).toHaveValue('');
+    });
+
+    it('saves on Enter only: not on Shift+Enter, while composing, or with nothing written', async () => {
+      render(<Shell />);
+      openCapture();
+      enter();
+      type('  ');
+      enter();
+      type('ni');
+      enter({ shiftKey: true });
+      enter({ isComposing: true });
+      await act(async () => {});
+      expect(field()).toBeInTheDocument();
+      expect(server.sent('POST')).toEqual([]);
+    });
+
+    it('keeps unsaved text through Escape, the shortcut and a reload', async () => {
+      const page = render(<Shell />);
+      openCapture();
+      type('Half a thought');
+      fireEvent.keyDown(field(), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      openCapture();
+      expect(field()).toHaveValue('Half a thought');
+      fireEvent.click(screen.getByText('Shortcut'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      page.unmount();
+      render(<Shell />);
+      openCapture();
+      expect(field()).toHaveValue('Half a thought');
+    });
+
+    it('says a note is waiting when Nerve is out of reach', async () => {
+      server.online = false;
+      render(<Shell />);
+      openCapture();
+      type('On the ferry');
+      enter();
+      expect(await screen.findByText('Saved on this device. Waiting to sync.')).toBeInTheDocument();
+      const pad = await openPad();
+      expect(within(pad).getByText(/Waiting to sync/)).toBeInTheDocument();
+      expect(within(pad).getByText('Could not load your notes.')).toBeInTheDocument();
+
+      server.online = true;
+      act(() => notesStore.handleReconnect());
+      await waitFor(() => expect(within(pad).queryByText(/Waiting to sync/)).toBeNull());
+      expect(rows(pad)).toHaveLength(1);
+      expect(server.notes).toHaveLength(1);
+    });
+
+    it('stays open with the text when neither the device nor the server could keep it', async () => {
+      device.broken = true;
+      server.online = false;
+      render(<Shell />);
+      openCapture();
+      type('Precious');
+      enter();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not save this note');
+      expect(field()).toHaveValue('Precious');
+      server.online = true;
+      enter();
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(server.notes).toHaveLength(1);
+    });
+
+    it('shows how far over the limit a note is instead of cutting it', () => {
+      render(<Shell />);
+      openCapture();
+      type('x'.repeat(20_001));
+      expect(screen.getByRole('alert')).toHaveTextContent('20,001 of 20,000 characters');
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(field().value).toHaveLength(20_001);
+    });
+
+    it('puts dictated words in the field and saves nothing by itself', async () => {
+      render(<Shell />);
+      openCapture();
+      type('Call');
+      act(() => voice.hear('the plumber'));
+      expect(field()).toHaveValue('Call the plumber');
+      expect(server.sent('POST')).toEqual([]);
+    });
+
+    it('ends a recording with Enter and drops it with Escape, keeping the box open', () => {
+      voice.state = 'recording';
+      render(<Shell />);
+      openCapture();
+      type('Call');
+      enter();
+      expect(voice.stopAndTranscribe).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(field(), { key: 'Escape' });
+      expect(voice.discardRecording).toHaveBeenCalledTimes(1);
+      expect(field()).toHaveValue('Call');
+      expect(device.stored.size).toBe(0);
+    });
+
+    it('leads to all notes', async () => {
+      render(<Shell />);
+      openCapture();
+      fireEvent.click(screen.getByRole('button', { name: 'All notes' }));
+      const pad = await screen.findByRole('complementary', { name: 'Notes' });
+      await waitFor(() => expect(within(pad).getByRole('searchbox')).toHaveFocus());
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.keyDown(within(pad).getByRole('searchbox'), { key: 'Escape' });
+      expect(screen.queryByRole('complementary')).toBeNull();
+      expect(composer()).toHaveFocus();
+    });
+  });
+
+  describe('pad', () => {
+    it('lists, finds and archives notes, and restores them', async () => {
+      server.reset([makeNote({ text: 'Old' }), makeNote({ text: 'New' }), makeNote({ text: 'Top', pinned: true, createdAt: 0 })]);
+      render(<Shell />);
+      const pad = await openPad();
+      await waitFor(() => expect(rows(pad).map((row) => row.querySelector('p')!.textContent)).toEqual(['Top', 'New', 'Old']));
+
+      fireEvent.change(within(pad).getByRole('searchbox'), { target: { value: 'ol' } });
+      expect(rows(pad)).toHaveLength(1);
+      const archive = within(pad).getByRole('button', { name: 'Archive' });
+      archive.focus();
+      fireEvent.click(archive);
+      expect(within(pad).getByText('No notes match.')).toBeInTheDocument();
+      fireEvent.change(within(pad).getByRole('searchbox'), { target: { value: '' } });
+      fireEvent.click(within(pad).getByRole('button', { name: 'Archived' }));
+      fireEvent.click(within(pad).getByRole('button', { name: 'Restore' }));
+      expect(within(pad).getByText('Nothing archived.')).toBeInTheDocument();
+      await waitFor(() => expect(server.notes.every((note) => note.archivedAt === null)).toBe(true));
+    });
+
+    it('keeps keyboard focus in the list when a row leaves it', async () => {
+      server.reset([makeNote({ text: 'Below', createdAt: 1 }), makeNote({ text: 'Above', createdAt: 2 })]);
+      render(<Shell />);
+      const pad = await openPad();
+      await waitFor(() => expect(rows(pad)).toHaveLength(2));
+      const archive = within(rows(pad)[0]).getByRole('button', { name: 'Archive' });
+      archive.focus();
+      fireEvent.click(archive);
+      expect(rows(pad)).toHaveLength(1);
+      expect(rows(pad)[0]).toContainElement(document.activeElement as HTMLElement);
+    });
+
+    it('asks before it deletes', async () => {
+      server.reset([makeNote({ text: 'Archived', archivedAt: 5 })]);
+      render(<Shell />);
+      const pad = await openPad();
+      fireEvent.click(within(pad).getByRole('button', { name: 'Archived' }));
+      fireEvent.click(await within(pad).findByRole('button', { name: 'Delete' }));
+      expect(within(pad).getByRole('button', { name: 'Keep' })).toHaveFocus();
+      fireEvent.click(within(pad).getByRole('button', { name: 'Keep' }));
+      expect(server.sent('DELETE')).toEqual([]);
+      fireEvent.click(within(pad).getByRole('button', { name: 'Delete' }));
+      fireEvent.click(within(pad).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(server.notes).toEqual([]));
+      await waitFor(() => expect(rows(pad)).toEqual([]));
+    });
+
+    it('edits in place, and shows both texts when another device got there first', async () => {
+      const note = makeNote({ text: 'Draft' });
+      server.reset([note]);
+      render(<Shell />);
+      const pad = await openPad();
+      fireEvent.click(await within(pad).findByRole('button', { name: 'Edit' }));
+      const editor = within(pad).getByRole('textbox', { name: 'Edit note' });
+      expect(editor).toHaveFocus();
+      fireEvent.change(editor, { target: { value: 'Mine' } });
+      act(() => notesStore.handleServerEvent(server.change({ ...note, text: 'Theirs', version: 2 })));
+      expect(within(pad).getByRole('alert')).toHaveTextContent('changed on another device');
+      expect(within(pad).getByText('Theirs')).toBeInTheDocument();
+      expect(editor).toHaveValue('Mine');
+      fireEvent.keyDown(editor, { key: 'Enter' });
+      expect(server.sent('PATCH')).toEqual([]);
+      fireEvent.click(within(pad).getByRole('button', { name: 'Keep both' }));
+      await waitFor(() => expect(server.notes.map((other) => other.text)).toEqual(['Theirs', 'Mine']));
+    });
+
+    it('leaves Escape to the composer while the operator writes there', async () => {
+      render(<Shell />);
+      const pad = await openPad();
+      composer().focus();
+      fireEvent.keyDown(composer(), { key: 'Escape' });
+      expect(pad).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(screen.queryByRole('complementary')).toBeNull();
+      expect(composer()).toHaveFocus();
+    });
+
+    it('opens on a new note on a phone and takes the whole screen for the list', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query.includes('639px'), addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {},
+      }));
+      render(<Shell />);
+      fireEvent.click(screen.getByRole('button', { name: 'New note' }));
+      expect(field()).toHaveFocus();
+      fireEvent.click(screen.getByRole('button', { name: 'All notes' }));
+      const pad = await screen.findByRole('dialog', { name: 'Notes' });
+      expect(within(pad).getByRole('searchbox')).not.toHaveFocus();
+      fireEvent.keyDown(pad, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+  });
+});

@@ -86,6 +86,8 @@ import { useIncomingCalls } from '@/features/calls/useIncomingCalls';
 import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls/opening';
 
 import type { CallRequest } from '@/features/calls/types';
+import { notesStore, ScratchpadButton, ScratchpadCapture, ScratchpadPad, useScratchpad } from '@/features/scratchpad';
+import type { ServerEvent } from '@/hooks/useServerEvents';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { questionTranscript } from '@/features/questions/questionSummaryRows';
 import { pendingForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
@@ -329,7 +331,12 @@ export default function App({ onLogout }: AppProps) {
   }, [startCallForRequest]);
 
   const incomingCalls = useIncomingCalls({ onAnswered: handleIncomingAnswered });
-  const { dismissMissed } = incomingCalls;
+  const { dismissMissed, handleServerEvent: handleCallEvent } = incomingCalls;
+  const scratchpad = useScratchpad();
+  const handleServerEvent = useCallback((event: ServerEvent) => {
+    handleCallEvent(event);
+    notesStore.handleServerEvent(event);
+  }, [handleCallEvent]);
   const handleCallBack = useCallback((request: CallRequest) => {
     startCallForRequest(request, 'call-back');
     void dismissMissed(request.id);
@@ -542,6 +549,7 @@ export default function App({ onLogout }: AppProps) {
   const onServerReconnect = useCallback(() => {
     resyncOpenFiles();
     setFileTreeResyncRequest((request) => request + 1);
+    notesStore.handleReconnect();
   }, [resyncOpenFiles]);
 
   // View mode state (attention | chat | kanban), persisted to localStorage
@@ -580,7 +588,7 @@ export default function App({ onLogout }: AppProps) {
   const { memories, memoriesLoading, memoriesFailed, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
-    onServerEvent: incomingCalls.handleServerEvent,
+    onServerEvent: handleServerEvent,
     onReconnect: onServerReconnect,
     enabled: !isCompactLayout || chatMounted || topBarDashboardNeeded,
   });
@@ -1039,6 +1047,11 @@ export default function App({ onLogout }: AppProps) {
     }
   }, [paletteOpen, viewMode, searchOpen, isGenerating, handleAbort]);
 
+  const handleToggleCapture = useCallback(() => {
+    setPaletteOpen(false);
+    scratchpad.toggleCapture();
+  }, [scratchpad]);
+
   // Get current session's context usage for StatusBar
   const currentSessionData = useMemo(() => {
     return sessions.find(s => getSessionKey(s) === currentSession);
@@ -1382,6 +1395,8 @@ export default function App({ onLogout }: AppProps) {
     }] : []),
     { key: 'k', meta: true, when: () => !isModalDialogOpen(), handler: handleOpenPalette },
     { key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: handleToggleFileBrowser },
+    // A thought can come anywhere, so Cmd+J also works over an open drawer or dialog.
+    { key: 'j', meta: true, handler: handleToggleCapture },
     // Cmd+F opens chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
     ...(viewMode === 'chat' ? [{ key: 'f', meta: true, when: () => !isModalDialogOpen(), handler: toggleSearch, skipInEditor: true }] : []),
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },
@@ -1405,8 +1420,8 @@ export default function App({ onLogout }: AppProps) {
   );
 
   const commands = useMemo(
-    () => [...staticCommands, ...agentSwitchCommands, ...sessionCommands],
-    [staticCommands, agentSwitchCommands, sessionCommands],
+    () => [...staticCommands, ...scratchpad.commands, ...agentSwitchCommands, ...sessionCommands],
+    [staticCommands, scratchpad.commands, agentSwitchCommands, sessionCommands],
   );
 
   const workspaceSearch = useMemo<WorkspaceSearch | undefined>(() => {
@@ -1902,16 +1917,20 @@ export default function App({ onLogout }: AppProps) {
             performanceMode={performanceMode}
             activity={shellActivity}
             fleet={shellFleet}
+            phoneAction={scratchpad.phone && <ScratchpadButton scratchpad={scratchpad} />}
             extraActions={
-              <MissedCallsButton
-                missed={incomingCalls.missed}
-                unseenMissed={incomingCalls.unseenMissed}
-                describeAgent={describeMissedCaller}
-                onOpen={() => { void incomingCalls.markMissedSeen(); }}
-                onCallBack={handleCallBack}
-                onDismiss={(id) => { void incomingCalls.dismissMissed(id); }}
-                onOpenChange={setMissedPanelOpen}
-              />
+              <>
+                {!scratchpad.phone && <ScratchpadButton scratchpad={scratchpad} />}
+                <MissedCallsButton
+                  missed={incomingCalls.missed}
+                  unseenMissed={incomingCalls.unseenMissed}
+                  describeAgent={describeMissedCaller}
+                  onOpen={() => { void incomingCalls.markMissedSeen(); }}
+                  onCallBack={handleCallBack}
+                  onDismiss={(id) => { void incomingCalls.dismissMissed(id); }}
+                  onOpenChange={setMissedPanelOpen}
+                />
+              </>
             }
             openPanelRequest={topBarPanelRequest}
             onPanelOpen={handleTopBarPanelOpen}
@@ -2112,6 +2131,7 @@ export default function App({ onLogout }: AppProps) {
             />
           </div>
         ))}
+        <ScratchpadPad scratchpad={scratchpad} inChat={viewMode === 'chat'} />
       </main>
 
       {/* Status Bar. Not on a phone's Desk: its heading already gives the counts, and the room is
@@ -2137,6 +2157,8 @@ export default function App({ onLogout }: AppProps) {
           />
         </div>
       )}
+
+      <ScratchpadCapture scratchpad={scratchpad} agentName={agentName} />
 
       {/* Command Palette */}
       {(paletteOpen || paletteMounted) && (

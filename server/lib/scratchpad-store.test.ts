@@ -1,0 +1,161 @@
+/** Tests for the scratchpad note store: what could lose a note, copy one, or bring one back. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  NoteConflictError,
+  NoteDeletedError,
+  NoteNotFoundError,
+  ScratchpadStore,
+  ScratchpadUnreadableError,
+} from './scratchpad-store.js';
+
+describe('ScratchpadStore', () => {
+  let dir: string;
+  let file: string;
+  let clock: number;
+  let store: ScratchpadStore;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'scratchpad-store-'));
+    file = path.join(dir, 'scratchpad', 'notes.json');
+    clock = 1_000;
+    store = new ScratchpadStore(file, () => clock);
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('starts empty without a file, and a fresh store reads back what was written', async () => {
+    expect(await store.list()).toEqual({ notes: [], revision: 0 });
+    const { note } = await store.create({ id: randomUUID(), text: 'Buy milk', createdAt: 900 });
+    expect(note).toMatchObject({ text: 'Buy milk', createdAt: 900, updatedAt: 1_000, version: 1, pinned: false, archivedAt: null });
+    expect(await new ScratchpadStore(file).list()).toEqual({ notes: [note], revision: 1 });
+  });
+
+  it('stores the text and times of a note and nothing about where it was written', async () => {
+    const { note } = await store.create({ id: randomUUID(), text: 'x' });
+    expect(Object.keys(note).sort()).toEqual(['archivedAt', 'createdAt', 'id', 'pinned', 'text', 'updatedAt', 'version']);
+  });
+
+  it('keeps the file to its owner', async () => {
+    await store.create({ id: randomUUID(), text: 'x' });
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    expect((await fs.stat(path.dirname(file))).mode & 0o777).toBe(0o700);
+  });
+
+  it('answers a repeated create with the note it already made', async () => {
+    const id = randomUUID();
+    const first = await store.create({ id, text: 'Once' });
+    const again = await store.create({ id, text: 'Once' });
+    expect(again).toEqual({ ...first, changed: false });
+    expect((await store.list()).notes).toHaveLength(1);
+  });
+
+  it('makes one note when the same create arrives many times at once', async () => {
+    const id = randomUUID();
+    const results = await Promise.all(Array.from({ length: 10 }, () => store.create({ id, text: 'Once' })));
+    expect(results.filter((result) => result.changed)).toHaveLength(1);
+    expect((await store.list()).notes).toHaveLength(1);
+  });
+
+  it('keeps every note when many are written at once', async () => {
+    const ids = Array.from({ length: 25 }, () => randomUUID());
+    await Promise.all(ids.map((id, index) => store.create({ id, text: `Note ${index}` })));
+    const { notes, revision } = await store.list();
+    expect(new Set(notes.map((note) => note.id))).toEqual(new Set(ids));
+    expect(revision).toBe(25);
+  });
+
+  it('does not bring a deleted note back when its create is sent again', async () => {
+    const id = randomUUID();
+    await store.create({ id, text: 'Gone' });
+    await store.remove(id, 1);
+    await expect(store.create({ id, text: 'Gone' })).rejects.toBeInstanceOf(NoteDeletedError);
+    expect((await store.list()).notes).toEqual([]);
+  });
+
+  it('does not let a device clock that runs ahead date a note in the future', async () => {
+    const { note } = await store.create({ id: randomUUID(), text: 'x', createdAt: 5_000 });
+    expect(note.createdAt).toBe(1_000);
+  });
+
+  it('refuses the second of two edits based on the same version and hands back the first', async () => {
+    const id = randomUUID();
+    await store.create({ id, text: 'Draft' });
+    const results = await Promise.allSettled([
+      store.update(id, { text: 'From the phone', version: 1 }),
+      store.update(id, { text: 'From the desk', version: 1 }),
+    ]);
+    expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+    const refusal = (results[1] as PromiseRejectedResult).reason as NoteConflictError;
+    expect(refusal).toBeInstanceOf(NoteConflictError);
+    expect(refusal.latest).toMatchObject({ text: 'From the phone', version: 2 });
+    expect((await store.list()).notes[0].text).toBe('From the phone');
+  });
+
+  it('accepts an edit that was already saved, so a retry after a lost answer is not a conflict', async () => {
+    const id = randomUUID();
+    await store.create({ id, text: 'Draft' });
+    await store.update(id, { text: 'Final', version: 1 });
+    expect(await store.update(id, { text: 'Final', version: 1 })).toMatchObject({ changed: false, revision: 2 });
+  });
+
+  it('pins and archives without touching the version, so an edit open elsewhere still saves', async () => {
+    const id = randomUUID();
+    await store.create({ id, text: 'Draft' });
+    clock = 2_000;
+    await store.update(id, { pinned: true, archived: true });
+    const { note } = await store.update(id, { text: 'Final', version: 1 });
+    expect(note).toMatchObject({ text: 'Final', version: 2, pinned: true, archivedAt: 2_000 });
+    expect((await store.update(id, { archived: false })).note).toMatchObject({ archivedAt: null, pinned: true });
+  });
+
+  it('refuses to delete text the operator has not seen', async () => {
+    const id = randomUUID();
+    await store.create({ id, text: 'Draft' });
+    await store.update(id, { text: 'Much longer now', version: 1 });
+    await expect(store.remove(id, 1)).rejects.toBeInstanceOf(NoteConflictError);
+    expect(await store.remove(id, 2)).toEqual({ revision: 3 });
+    expect(await store.remove(id, 2)).toBeNull();
+  });
+
+  it('tells a deleted note from one it never had', async () => {
+    const id = randomUUID();
+    await store.create({ id, text: 'x' });
+    await store.remove(id, 1);
+    await expect(store.update(id, { pinned: true })).rejects.toBeInstanceOf(NoteDeletedError);
+    await expect(store.update(randomUUID(), { pinned: true })).rejects.toBeInstanceOf(NoteNotFoundError);
+  });
+
+  it.each([
+    ['cut off', '{"schemaVersion":1,"revision":3,"notes":[{"id":"a","text":"secret plan'],
+    ['empty', ''],
+    ['not a note list', '{"schemaVersion":1,"revision":3,"notes":{"text":"secret plan"},"deletedIds":[]}'],
+    ['holding a broken note', '{"schemaVersion":1,"revision":3,"notes":[{"text":"secret plan"}],"deletedIds":[]}'],
+    ['from a newer Nerve', '{"schemaVersion":2,"notes":[{"text":"secret plan"}]}'],
+  ])('leaves a file that is %s as it is and does not quote it', async (_name, content) => {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, content);
+    for (const attempt of [store.list(), store.create({ id: randomUUID(), text: 'New' })]) {
+      const error = await attempt.then(() => null, (err: unknown) => err as Error);
+      expect(error).toBeInstanceOf(ScratchpadUnreadableError);
+      expect(error!.message).not.toContain('secret');
+    }
+    expect(await fs.readFile(file, 'utf-8')).toBe(content);
+  });
+
+  it('keeps the old file and the next write when one write fails', async () => {
+    const { note } = await store.create({ id: randomUUID(), text: 'Kept' });
+    // A folder in the temporary file's place makes the write fail for any user, root included.
+    await fs.mkdir(`${file}.tmp`);
+    await expect(store.create({ id: randomUUID(), text: 'Lost?' })).rejects.toThrow();
+    expect((await store.list()).notes).toEqual([note]);
+    await fs.rmdir(`${file}.tmp`);
+    await store.create({ id: randomUUID(), text: 'Second try' });
+    expect((await store.list()).notes.map((entry) => entry.text)).toEqual(['Kept', 'Second try']);
+  });
+});

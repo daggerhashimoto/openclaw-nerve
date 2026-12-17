@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { StrictMode, forwardRef, useImperativeHandle, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import App from './App';
+import { demoTiming } from './features/canvas/catalog';
+import { PreviewAction } from './features/canvas/PreviewAction';
 import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
 import { AGENT_HUES, resetAgentHues, shadeFor } from '@/lib/agentColors';
 import { BackNavigationProvider } from '@/pwa/BackNavigationProvider';
@@ -223,6 +225,9 @@ vi.mock('@/contexts/SettingsContext', () => ({
     showSystemResources: settingsContext.showSystemResources,
   }),
 }));
+
+/** The link the chat panel shows; its Preview button opens Canvas. */
+const previewLink = vi.hoisted(() => ({ href: '' }));
 
 vi.mock('@/hooks/useConnectionManager', () => ({
   useConnectionManager: () => ({
@@ -468,6 +473,7 @@ vi.mock('@/features/chat/ChatPanel', () => ({
           data-session-name={props.sessionName ?? ''}
           data-agent-hue={props.agentHue ?? ''}
         />
+        <PreviewAction href={previewLink.href} />
         {props.showCommandPaletteButton
           ? <button type="button" data-testid="chatbox-command-trigger" aria-label="Open command palette" onClick={() => props.onOpenCommandPalette?.()}>Open Commands From Composer</button>
           : null}
@@ -1916,6 +1922,38 @@ describe('App Escape shortcut ownership', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('missed-calls-panel')).not.toBeInTheDocument());
     await waitFor(() => expect(hasEscape()).toBe(true));
+  });
+});
+
+describe('App Canvas preview and an incoming call', () => {
+  const ring = () => act(() => (dashboardOptions.current as { onServerEvent: (event: { event: string; data: unknown }) => void }).onServerEvent({
+    event: 'call.incoming',
+    data: { request: {
+      id: 'call_Canvas123456', agentId: 'alpha', sessionKey: 'agent:alpha:main', reason: 'Deploy decision', urgency: 'normal',
+      createdAt: Date.now(), ringUntil: Date.now() + 45_000, state: 'ringing', updatedAt: Date.now(),
+    } },
+  }));
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    previewLink.href = demoTiming.path;
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: vi.fn() });
+  });
+
+  afterEach(() => {
+    previewLink.href = '';
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+  });
+
+  it.each([[true, 0], [false, 1]])('compact %s leaves %i previews open when a call rings', async (compact, left) => {
+    mockViewport(compact);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
+    expect(screen.getAllByRole('region', { name: 'Canvas', hidden: true })).toHaveLength(1);
+    ring();
+    expect(await screen.findByTestId('incoming-call-sheet')).toBeInTheDocument();
+    expect(screen.queryAllByRole('region', { name: 'Canvas', hidden: true })).toHaveLength(left);
   });
 });
 

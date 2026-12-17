@@ -1,3 +1,4 @@
+import { PreviewAction } from '@/features/canvas/PreviewAction';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import type { PluggableList } from 'unified';
@@ -70,6 +71,7 @@ const REHYPE_PLUGINS: PluggableList = [
 ];
 
 interface MarkdownRendererProps {
+  reviewedPreviews?: boolean;
   content: string;
   className?: string;
   searchQuery?: string;
@@ -412,6 +414,7 @@ function BarsFence({ code, renderText }: { code: string; renderText: (text: stri
 
 /** Render markdown content with syntax highlighting, search highlighting, inline path refs, and in-doc anchors. */
 export function MarkdownRenderer({
+  reviewedPreviews = false,
   content,
   className = '',
   searchQuery,
@@ -669,6 +672,7 @@ export function MarkdownRenderer({
               >
                 {children}
               </a>
+              {reviewedPreviews && <PreviewAction href={href} />}
             </MarkdownLinkContext.Provider>
           );
         }
@@ -691,6 +695,7 @@ export function MarkdownRenderer({
     };
   }, [
     childOptions,
+    reviewedPreviews,
     embedGoogleMaps,
     currentDocumentPath,
     onOpenBeadId,

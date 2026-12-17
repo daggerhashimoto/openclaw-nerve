@@ -6,6 +6,8 @@
  * Dashboard data fetching is handled by useDashboardData.
  */
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
+import { CanvasPanel } from '@/features/canvas/CanvasPanel';
+import { OpenCanvas, useCanvas } from '@/features/canvas/useCanvas';
 import { flushSync } from 'react-dom';
 import {
   useState,
@@ -1042,6 +1044,10 @@ export default function App({ onLogout }: AppProps) {
     return sessions.find(s => getSessionKey(s) === currentSession);
   }, [sessions, currentSession]);
 
+  // The compact preview is a native modal: a call drawn outside it could not be answered.
+  const canvas = useCanvas(currentSession, currentSessionData?.sessionId, viewMode === 'chat',
+    isCompactLayout && Boolean(incomingCall || voiceCallTarget));
+  const preview = canvas.visible ? <CanvasPanel compact={isCompactLayout} close={canvas.close} /> : null;
   const contextTokens = currentSessionData?.totalTokens;
   const contextLimit = currentSessionData?.contextTokens || getContextLimit(model);
 
@@ -1540,6 +1546,7 @@ export default function App({ onLogout }: AppProps) {
   }, [setSttModel]);
 
   const chatContent = chatMounted ? (
+    <OpenCanvas.Provider value={canvas.open}>
     <TabbedContentArea
       night={night}
       onRevealFolder={revealFolder}
@@ -1635,6 +1642,7 @@ export default function App({ onLogout }: AppProps) {
         </PanelErrorBoundary>
       }
     />
+    </OpenCanvas.Provider>
   ) : null;
 
   const renderRightPanels = (onSelect: (key: string) => Promise<void> | void) => (
@@ -2080,20 +2088,26 @@ export default function App({ onLogout }: AppProps) {
         {chatMounted && (isCompactLayout ? (
           <div className={`nerve-col-center flex-1 min-w-0 min-h-0 overflow-hidden bg-background boot-panel${fullAreaView ? ' hidden' : ''}`}>
             <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
+            {preview}
           </div>
         ) : (
           <div style={{ display: fullAreaView ? 'none' : 'contents' }}>
             <ResizablePanels
-              leftPercent={panelRatio}
-              onResize={setPanelRatio}
+              leftPercent={preview ? canvas.ratio : panelRatio}
+              onResize={preview ? canvas.setRatio : setPanelRatio}
               minLeftPercent={30}
               maxLeftPercent={85}
-              rightWidthPx={fileBrowserCollapsed ? desktopRightPanelWidth : null}
-              onRightWidthChange={fileBrowserCollapsed ? undefined : setDesktopRightPanelWidth}
+              rightWidthPx={!preview && fileBrowserCollapsed ? desktopRightPanelWidth : null}
+              onRightWidthChange={preview || fileBrowserCollapsed ? undefined : setDesktopRightPanelWidth}
               leftClassName="nerve-col-center boot-panel overflow-hidden bg-background"
               rightClassName="nerve-col-right boot-panel flex flex-col bg-background"
               left={<Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>}
-              right={renderRightPanels(handleSessionChange)}
+              right={(
+                <>
+                  {preview}
+                  <div className={preview ? 'hidden' : 'contents'}>{renderRightPanels(handleSessionChange)}</div>
+                </>
+              )}
             />
           </div>
         ))}

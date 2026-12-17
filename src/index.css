@@ -2825,3 +2825,7 @@ html[data-world="workbench"] .send-btn:active:not(:disabled) {
   transform: scale(0.99);
   box-shadow: none;
 }
+
+html:has(> body > dialog[data-canvas]:modal) {
+  scrollbar-gutter: auto;
+}

@@ -53,8 +53,8 @@ it('opts in only the final assistant body without hijacking the link', async () 
 
 it('matches the parsed href before decoding, stripping fragments or resolving paths', async () => {
   const path = demoTiming.path;
-  const paths = [path + '?x', path + '#intro', path + '.html', path.toUpperCase(),
-    path.replace('demo', '../nerve-artifacts/demo'), path.replace('demo', '%64emo')];
+  const paths = [path + '?x', path + '#intro', path + '.txt', path.toUpperCase(),
+    path.replace('demo', '../nerve-artifacts/demo'), path.replace('demo', '%2e%2e/demo')];
   render(bubble({ rawText: paths.map(p => '[Other](' + p + ')').join('\n\n') }));
   expect(await screen.findAllByRole('link')).toHaveLength(paths.length);
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
@@ -97,3 +97,11 @@ it.each([[401, 'Session expired'], [404, 'unavailable'], [503, 'service unavaila
     expect(close).toHaveBeenCalledOnce();
   },
 );
+
+it('opens workspace HTML only on request and passes the decoded relative path', async () => {
+  render(bubble({ rawText: '[Report](/workspace/projects/My%20report.HTML)' }));
+  const action = await screen.findByRole('button', { name: 'Preview' });
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(action);
+  expect(open).toHaveBeenCalledWith(action, 'projects/My report.HTML');
+});

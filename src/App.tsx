@@ -1047,7 +1047,7 @@ export default function App({ onLogout }: AppProps) {
   // The compact preview is a native modal: a call drawn outside it could not be answered.
   const canvas = useCanvas(currentSession, currentSessionData?.sessionId, viewMode === 'chat',
     isCompactLayout && Boolean(incomingCall || voiceCallTarget));
-  const preview = canvas.visible ? <CanvasPanel compact={isCompactLayout} close={canvas.close} /> : null;
+  const preview = canvas.visible ? <CanvasPanel key={JSON.stringify([workspaceAgentId, canvas.path])} path={canvas.path} agentId={workspaceAgentId} compact={isCompactLayout} close={canvas.close} /> : null;
   const contextTokens = currentSessionData?.totalTokens;
   const contextLimit = currentSessionData?.contextTokens || getContextLimit(model);
 

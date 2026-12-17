@@ -6,6 +6,7 @@
  * to preserve scroll position, streaming state, and input draft.
  */
 
+import { CanvasPanel } from '../canvas/CanvasPanel';
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { type ReactNode, lazy, Suspense, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
@@ -80,6 +81,9 @@ export function TabbedContentArea({
 }: TabbedContentAreaProps) {
   const Tabs = night ? NightTabs : EditorTabBar;
   const selected = night ? openFiles.find(file => fileTabId(file.path) === activeTab) : undefined;
+  const [previewTab, setPreviewTab] = useState<string | null>(null);
+  const currentTab = JSON.stringify([workspaceAgentId, activeTab]);
+  if (previewTab && (previewTab !== currentTab || !visible)) setPreviewTab(null);
   const [comparison, setComparison] = useState<{ path: string; agentId: string } | null>(null);
   const comparing = Boolean(selected?.dirty && !selected.locked && comparison?.path === selected.path
     && comparison.agentId === workspaceAgentId);
@@ -171,6 +175,16 @@ export function TabbedContentArea({
                   workspaceAgentId={workspaceAgentId}
                 />
               ) : (
+                <div className="flex h-full min-h-0 flex-col">
+                  {/\.html?$/i.test(file.name) && activeTab === fileTabId(file.path) && visible && !file.loading && !file.error && (
+                    previewTab === currentTab
+                      ? <CanvasPanel compact={false} path={file.path} agentId={workspaceAgentId} close={() => setPreviewTab(null)} />
+                      : <button type="button" className="self-start rounded-sm border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+                          disabled={file.dirty} onClick={() => setPreviewTab(currentTab)}>
+                          {file.dirty ? 'Save to preview' : 'Preview'}
+                        </button>
+                  )}
+                  <div className={previewTab === currentTab && activeTab === fileTabId(file.path) ? 'hidden' : 'min-h-0 flex-1'}>
                 <Suspense fallback={<LoadingStatus label="Loading editor" fill />}>
                   <FileEditor
                     file={file}
@@ -179,6 +193,8 @@ export function TabbedContentArea({
                     onRetry={onRetryFile}
                   />
                 </Suspense>
+                  </div>
+                </div>
               )}
             </div>
           </div>

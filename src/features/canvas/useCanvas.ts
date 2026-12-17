@@ -1,7 +1,7 @@
 import { createContext, useCallback, useState } from 'react';
 import { useBackHandler } from '@/hooks/useBackHandler';
 
-export const OpenCanvas = createContext<((button: HTMLButtonElement) => void) | null>(null);
+export const OpenCanvas = createContext<((button: HTMLButtonElement, path?: string) => void) | null>(null);
 
 /** `interrupted`: something that the preview would cover needs the operator, so it closes. */
 export function useCanvas(room: string, sessionId: string | undefined, inChat: boolean, interrupted = false) {
@@ -9,10 +9,11 @@ export function useCanvas(room: string, sessionId: string | undefined, inChat: b
     room: string;
     sessionId?: string;
     button: HTMLButtonElement;
+    path?: string;
   } | null>(null);
   const [ratio, setRatio] = useState(47);
-  const open = useCallback((button: HTMLButtonElement) => {
-    setSelection({ room, sessionId, button });
+  const open = useCallback((button: HTMLButtonElement, path?: string) => {
+    setSelection({ room, sessionId, button, path });
   }, [room, sessionId]);
   const close = useCallback(() => {
     setSelection(null);
@@ -27,5 +28,5 @@ export function useCanvas(room: string, sessionId: string | undefined, inChat: b
     setSelection({ ...selection, sessionId });
   }
   useBackHandler(!!selection, close);
-  return { open, close, visible: !!selection, ratio, setRatio };
+  return { open, close, path: selection?.path, visible: !!selection, ratio, setRatio };
 }

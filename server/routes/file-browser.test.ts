@@ -590,6 +590,26 @@ describe('file-browser routes', () => {
   });
 
   describe('GET /api/files/read', () => {
+    it('renders only the pinned HTML in a sandboxed same-origin frame', async () => {
+      const app = await buildApp();
+      const html = '<script>document.title="Hello"</script>';
+      await fs.writeFile(path.join(tmpDir, 'test.html'), html);
+      const digest = (await import('node:crypto')).createHash('sha256').update(html).digest('hex');
+      const url = '/api/files/read?path=test.html&preview=' + digest;
+      const headers = { 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'same-origin' };
+      expect((await app.request(url)).status).toBe(403);
+      expect((await app.request(url, { headers: { ...headers, 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(403);
+      expect((await app.request(url.replace('test.html', 'MEMORY.md'), { headers })).status).toBe(403);
+      expect((await app.request(url.replace('test.html', '../test.html'), { headers })).status).toBe(403);
+      const res = await app.request(url, { headers });
+      expect(await res.text()).toBe(html);
+      expect(res.headers.get('content-security-policy')).toContain("sandbox allow-scripts; default-src 'none'");
+      expect(res.headers.get('content-security-policy')).not.toContain('allow-same-origin');
+      expect((await app.request(url, { method: 'HEAD', headers: { ...headers, 'Sec-Fetch-Dest': 'empty' } })).status).toBe(200);
+      await fs.writeFile(path.join(tmpDir, 'test.html'), 'changed');
+      expect((await app.request(url, { headers })).status).toBe(409);
+    });
+
     it('returns 400 when path is missing', async () => {
       const app = await buildApp();
       const res = await app.request('/api/files/read');

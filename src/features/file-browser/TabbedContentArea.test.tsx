@@ -67,6 +67,15 @@ describe('Workbench Night editor', () => {
     onRetryFile: vi.fn(), onRevealFolder: vi.fn(), chatPanel: <div>Conversation</div>,
   };
 
+  it('offers explicit HTML preview only for saved files', () => {
+    const html = { ...file, name: 'report.html', path: 'docs/report.html' };
+    const { rerender } = render(<TabbedContentArea {...props} activeTab={html.path} openFiles={[html]} />);
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeEnabled();
+    expect(document.querySelector('iframe')).toBeNull();
+    rerender(<TabbedContentArea {...props} activeTab={html.path} openFiles={[{ ...html, dirty: true }]} />);
+    expect(screen.getByRole('button', { name: 'Save to preview' })).toBeDisabled();
+  });
+
   it('keeps repeated intermediate folders distinct and a file named chat separate from Chat', () => {
     const files = ['a/one/common', 'b/one/common', 'a/two/common', 'b/two/common']
       .map(parent => ({ ...file, path: parent + '/guide.md' }));

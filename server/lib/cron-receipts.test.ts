@@ -49,7 +49,7 @@ describe('bounded cron receipt index', () => {
 
   it('keeps earlier pages after failure or an unverifiable head', async () => {
     for (const read of [
-      vi.fn().mockResolvedValueOnce(head).mockRejectedValueOnce(new Error('gone')).mockResolvedValueOnce(head),
+      vi.fn().mockResolvedValueOnce(head).mockRejectedValueOnce(new Error('gone')),
       vi.fn().mockResolvedValueOnce(head).mockResolvedValueOnce(tail).mockRejectedValueOnce(new Error('gone')),
     ]) {
       const { result, failure } = await readCronReceipts('j', 101, read, []);
@@ -57,6 +57,15 @@ describe('bounded cron receipt index', () => {
       expect(result.partial).toBe(true);
       expect(failure).toEqual(new Error('gone'));
     }
+  });
+
+  it('does not recheck the head of a single page: only older rows are missing when the next one fails', async () => {
+    const read = vi.fn().mockResolvedValueOnce(head).mockRejectedValue(new Error('Run window expired'));
+    const { result, failure } = await readCronReceipts('j', 101, read, []);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(result.gaps).toEqual(['history unavailable']);
+    expect(result.entries).toEqual(head.entries);
+    expect(failure).toEqual(new Error('Run window expired'));
   });
 
   it('marks legacy and Hermes partials and rejects non-advancing cursors', async () => {

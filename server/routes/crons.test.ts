@@ -203,7 +203,7 @@ describe('cron routes', () => {
   it('says a window was interrupted when a later page fails, and keeps what it read', async () => {
     const { app, gatewayRpcCall } = await buildApp();
     const first = { entries: [{ ts: 12, status: 'ok' }], hasMore: true, nextOffset: 1, total: 2 };
-    gatewayRpcCall.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('gateway closed')).mockResolvedValueOnce(first);
+    gatewayRpcCall.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('gateway closed'));
     const read = () => app.request('/api/crons/job-123/runs', { headers: { 'X-Nerve-Run-Since': '1' } });
     expect(await (await read()).json()).toMatchObject({ result: { interrupted: true, partial: true, entries: [{ ts: 12 }] } });
     gatewayRpcCall.mockResolvedValueOnce({ entries: [{ ts: 12, status: 'ok' }], hasMore: false, total: 1 });

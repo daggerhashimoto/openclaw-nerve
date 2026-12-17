@@ -44,6 +44,7 @@ export async function readCronReceipts(id: string, since: number | undefined, fe
   let head = '';
   let firstTotal: unknown;
   let offset = 0;
+  let pages = 0;
   let hasMore = false;
   let previous = Infinity;
   const read = async (start: number) => pageOf(await fetchPage({ id, limit: PAGE_SIZE, ...(start ? { offset: start } : {}) }));
@@ -80,6 +81,7 @@ export async function readCronReceipts(id: string, since: number | undefined, fe
       if (page.partial === true || page.truncated === true) gaps.add('source incomplete');
       if (page.total !== firstTotal || (page.offset !== undefined && page.offset !== offset)) gaps.add('history changed');
       const added = collect(page.entries, 'gateway');
+      pages++;
       const next = offset + page.entries.length;
       const counted = typeof page.total === 'number' && Number.isSafeInteger(page.total) && page.total >= 0;
       hasMore = page.hasMore === true || (counted && Number(page.total) > next);
@@ -113,7 +115,8 @@ export async function readCronReceipts(id: string, since: number | undefined, fe
 
   // Offset pagination is not a snapshot. Keep newly arrived receipts, but never
   // claim full coverage if the first page moved or cannot be checked again.
-  if (offset > 0) {
+  // One page alone is a snapshot and needs no check.
+  if (pages > 1) {
     try {
       const check = await read(0);
       if (check.partial === true || check.truncated === true) gaps.add('source incomplete');

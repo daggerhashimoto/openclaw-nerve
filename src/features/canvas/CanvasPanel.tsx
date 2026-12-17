@@ -121,7 +121,7 @@ export function CanvasPanel({ compact, close }: { compact: boolean; close: () =>
   if (!compact) return body;
   return createPortal(
     <dialog ref={dialog} role="dialog" aria-modal="true" data-canvas="" aria-label="Canvas preview" onCancel={close}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 p-0">
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-background pt-safe px-safe pb-safe">
       {body}
     </dialog>,
     document.body,

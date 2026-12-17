@@ -77,7 +77,9 @@ it('is a modal dialog that the guards of shortcuts and swipes can find', () => {
   vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
   render(<CanvasPanel compact close={vi.fn()} />);
   expect(showModal).toHaveBeenCalledOnce();
-  expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toHaveAttribute('aria-label', 'Canvas preview');
+  const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+  expect(dialog).toHaveAttribute('aria-label', 'Canvas preview');
+  expect(dialog).toHaveClass('pt-safe', 'px-safe', 'pb-safe');
 });
 
 it.each([[401, 'Session expired'], [404, 'unavailable'], [503, 'service unavailable']] as const)(

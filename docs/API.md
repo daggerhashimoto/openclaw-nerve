@@ -3141,7 +3141,7 @@ Task lists and board summaries include `unresolvedPrerequisiteCount` for linked 
 | `startedAt` | `number` | Epoch milliseconds |
 | `endedAt` | `number` | Epoch milliseconds |
 | `status` | `string` | `running`, `done`, `error`, `aborted` |
-| `error` | `string` | Error message when the run failed, for example `Spawn failed: ...` or `Run timed out (polling limit reached)` |
+| `error` | `string` | Error message when the run failed, for example `Spawn failed: ...` or `Run timed out (polling limit reached)`. On an `aborted` run: the gateway did not confirm that the agent stopped |
 
 The `run` link is owned by the server: `PATCH` ignores it.
 
@@ -3537,7 +3537,7 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 
 ### `POST /api/kanban/tasks/:id/abort`
 
-Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child), and a failed or slow gateway does not change the response.
+Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child), and a failed or slow gateway does not change the response. When the gateway does not confirm the stop, for example because the agent went on under another run ID, the ended run gets a `run.error` that says the agent may still be working. The task's `version` stays the same.
 
 **Rate limit:** General (60/min)
 

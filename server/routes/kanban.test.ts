@@ -3347,6 +3347,38 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
       expect(gatewayRpcMock.mock.calls.some((call) => call[0] === 'chat.abort')).toBe(true);
     });
 
+    it('says on the stopped run when the gateway did not confirm the stop, outside the next run\'s notes', async () => {
+      const { app, task } = await buildAppWithChild(async () => {
+        throw new Error('Task run is not active on this connection');
+      });
+      const latest = async () => await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+
+      const stopped = await (await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}))).json() as KanbanTask;
+      await waitInRealTime(async () => {
+        expect((await latest()).run?.error).toMatch(/may still be working/);
+      });
+      expect(await latest()).toMatchObject({ status: 'todo', version: stopped.version, feedback: [], run: { status: 'aborted' } });
+
+      const rerun = await (await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).json() as KanbanTask;
+      expect(rerun.run).toMatchObject({ status: 'running' });
+      expect(rerun.run?.error).toBeUndefined();
+    });
+
+    it('does not mark a newer run when the stop of an older one fails late', async () => {
+      let fail!: (error: Error) => void;
+      const { app, task } = await buildAppWithChild(() => new Promise((_resolve, reject) => { fail = reject; }));
+      await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}));
+      await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      fail(new Error('Timed out'));
+      await waitInRealTime(() => {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not stop agent session'), expect.any(Error));
+      });
+      const latest = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+      expect(latest.run).toMatchObject({ status: 'running' });
+      expect(latest.run?.error).toBeUndefined();
+    });
+
     it('answers without waiting for a gateway call that never returns', async () => {
       const { app, task } = await buildAppWithChild(() => new Promise(() => {}));
 

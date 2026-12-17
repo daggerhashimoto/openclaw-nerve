@@ -589,6 +589,9 @@ export async function gatewayRpcCall(
       const { session } = await gatewayRpcCall('sessions.describe', { key: sessionKey }, timeoutMs) as {
         session?: { key?: string; sessionId?: string; activeRunIds?: string[] };
       };
+      // An empty list proves the session idle: the run ended by itself and there is nothing to stop.
+      if (connected && socket === ws && session?.key === sessionKey && Array.isArray(session.activeRunIds) &&
+        !session.activeRunIds.length) return { ok: true, aborted: false, runIds: [] };
       if (!connected || socket !== ws || session?.key !== sessionKey || !session.sessionId?.trim() ||
         !Array.isArray(session.activeRunIds) || !session.activeRunIds.includes(runId)) {
         throw new Error('Task run is not active on this connection');

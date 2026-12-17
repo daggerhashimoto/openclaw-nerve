@@ -97,9 +97,11 @@ describe('gateway-rpc with a partial method list', () => {
     close = () => rpc.closeGatewayRpc();
     const request = { sessionKey: 'child', runId: 'launch' };
     const row = { key: 'child', sessionId: 'physical' };
-    for (described of [row, { ...row, activeRunIds: [] }, { ...row, activeRunIds: ['another'] }]) {
+    for (described of [row, { ...row, activeRunIds: ['another'] }]) {
       await expect(rpc.gatewayRpcCall('chat.abort', request)).rejects.toThrow(/not active/);
     }
+    described = { ...row, activeRunIds: [] };
+    await expect(rpc.gatewayRpcCall('chat.abort', request)).resolves.toEqual({ ok: true, aborted: false, runIds: [] });
     await expect(rpc.gatewayRpcCall('chat.abort', { sessionKey: 'child' })).rejects.toThrow(/exact/);
     expect(aborted).toBeUndefined();
     described = { ...row, activeRunIds: ['another', 'launch'] };

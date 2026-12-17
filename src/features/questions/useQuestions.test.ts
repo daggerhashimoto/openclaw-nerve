@@ -442,6 +442,14 @@ describe('requester-scoped questions', () => {
     expect(JSON.stringify(state)).not.toContain('private answer');
   });
 
+  it('still sends an answer in the moment between the deadline and the local expiry', async () => {
+    const { hook, emit, clock, calls } = setup({ now: 10_000 });
+    emit('question.requested', lifestyleRecord({ expiresAtMs: 20_000 }));
+    clock.t = 20_500;
+    await act(async () => { expect(await hook.result.current.skip('q-1')).toBe(true); });
+    expect(calls.filter(call => call.method === 'question.resolve')).toHaveLength(1);
+  });
+
   it('reopens a locally expired question when its renewal comes as an event during the list read', async () => {
     vi.useFakeTimers();
     try {

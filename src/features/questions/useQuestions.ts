@@ -221,7 +221,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     const epoch = generation.current;
     const s = stateRef.current;
     const prompt = s.prompts[promptId];
-    if (!prompt || prompt.status !== 'pending' || prompt.expiresAtMs <= nowRef.current() || s.submitting[promptId]) return false;
+    if (!prompt || prompt.status !== 'pending' || s.submitting[promptId]) return false;
     const drafts = s.drafts[promptId];
     if (action === 'submit' && !canSubmitPrompt(prompt, drafts)) return false;
     const params = buildResolveParams(prompt, drafts, action);

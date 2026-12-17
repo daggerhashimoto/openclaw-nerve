@@ -1596,7 +1596,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
           {questionChanged ? (
             <div role="status" className="text-[0.867rem] text-foreground">
               The question changed. Your draft is still here.{' '}
-              {privateAnswer && !question?.secret ? (
+              {privateAnswer ? (
                 <button type="button" className="min-h-11 cursor-pointer underline sm:min-h-8" onClick={() => setDraftText('')}>
                   Clear private answer
                 </button>

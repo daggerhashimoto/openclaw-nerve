@@ -243,8 +243,8 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     const receipt = (minutes: number, status: string, extra = {}) => ({ ts: NOW - minutes * MINUTE, status, ...extra });
     const manual = receipt(55, 'ok', { manual: true });
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [receipt(5, 'ok'), receipt(50, 'error'), manual], partial: false } }))
-      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [receipt(1, 'ok'), receipt(5, 'ok'), manual], partial: true, interrupted: true } }));
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [receipt(5, 'ok', { runId: 'b' }), receipt(5, 'error', { runId: 'a' }), receipt(50, 'error'), manual], partial: false } }))
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [receipt(1, 'ok'), receipt(5, 'ok', { runId: 'b' }), manual], partial: true, interrupted: true } }));
     global.fetch = fetchMock as unknown as typeof fetch;
     const { result, rerender } = renderHook(({ ran }) =>
       useCronRuns({ active: true, crons: [makeCron('one', 'Health ping', NOW - ran * MINUTE)], cronsStatus: LIVE, dayStart: NOW - HOUR }),
@@ -253,7 +253,7 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     rerender({ ran: 2 });
     await flush(50);
     expect(result.current.status.state).toBe('error');
-    expect(result.current.runs.one.map((entry) => (NOW - entry.at) / MINUTE).sort((a, b) => a - b)).toEqual([1, 5, 50, 55]);
+    expect(result.current.runs.one.map((entry) => (NOW - entry.at) / MINUTE).sort((a, b) => a - b)).toEqual([1, 5, 5, 50, 55]);
   });
 
   it('does not answer for a new day until it is read, also when midnight passed while hidden', async () => {

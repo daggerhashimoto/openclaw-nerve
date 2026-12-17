@@ -81,7 +81,9 @@ function withPages(prev: Record<string, ReceiptPage>, read: Record<string, Recei
     if (!page.interrupted || !prev[id]) continue;
     // Manual records come from Nerve's own ledger, whole, so they do not say how far the read got.
     const reached = Math.min(...page.entries.filter((entry) => !entry.manual).map((entry) => entry.at));
-    const known = prev[id].entries.filter((entry) => !entry.manual && entry.at >= since && entry.at < reached);
+    const last = new Set(page.entries.filter((entry) => entry.at === reached).map((entry) => entry.runId));
+    const known = prev[id].entries.filter((entry) => !entry.manual && entry.at >= since
+      && (entry.at < reached || (entry.at === reached && !last.has(entry.runId))));
     next[id] = { ...page, entries: [...page.entries, ...known] };
   }
   return next;

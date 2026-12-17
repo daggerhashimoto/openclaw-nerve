@@ -35,15 +35,9 @@ function PlanDetails({ sessionKey, refresh }: { sessionKey: string; refresh: num
   useEffect(() => {
     let closed = false;
     let sequence = 0;
-    let expires: ReturnType<typeof setTimeout> | undefined;
     function show(next: Plan | null) {
-      clearTimeout(expires);
-      if (next?.expiresAt !== undefined) {
-        const remaining = next.expiresAt - Date.now();
-        if (!Number.isFinite(next.expiresAt) || remaining <= 0) next = null;
-        else expires = setTimeout(() => show(next), Math.min(remaining, 2_147_000_000));
-      }
-      setPlan(next);
+      const expired = next?.expiresAt !== undefined && !(Number.isFinite(next.expiresAt) && next.expiresAt > Date.now());
+      setPlan(expired ? null : next);
     }
     async function read() {
       const request = ++sequence;
@@ -80,11 +74,25 @@ function PlanDetails({ sessionKey, refresh }: { sessionKey: string; refresh: num
     void read();
     return () => {
       closed = true;
-      clearTimeout(expires);
       off();
       document.removeEventListener('visibilitychange', resume);
     };
   }, [rpc, subscribe, sessionKey, refresh]);
+
+  // The deadline belongs to the plan on screen, not to the read that brought it: a refresh keeps it.
+  const expiresAt = plan?.expiresAt;
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      timer = setTimeout(() => {
+        if (expiresAt > Date.now()) wait();
+        else setPlan(null);
+      }, Math.min(Math.max(0, expiresAt - Date.now()), 2_147_000_000));
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
 
   if (!plan) return null;
   const done = plan.steps.filter(row => row.status === 'completed').length;

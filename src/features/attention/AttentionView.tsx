@@ -303,6 +303,9 @@ function yieldsToPrompt(item: AttentionItem, promptSessionKeys: ReadonlySet<stri
   return item.kind === 'ask' && promptSessionKeys.has(item.detail.sessionKey ?? '');
 }
 
+/** A raised flag's key in keyboard triage. */
+const flagNavKey = (sessionKey: string) => `flag:${sessionKey}`;
+
 function questionAttentionItem(prompt: QuestionPrompt, agentId: string | undefined): AttentionItem {
   const firstQ = prompt.questions[0]?.question ?? 'Agent question';
   return {
@@ -598,7 +601,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const nativeCards = (
     <>
       {flags.map(flag => (
-        <button type="button" key={flag.key} className="attention-card flex min-w-0 flex-col gap-1 p-3 text-left"
+        <button type="button" key={flag.key} data-nav-key={flagNavKey(flag.key)} data-nav-head="" className="attention-card flex min-w-0 flex-col gap-1 p-3 text-left"
           onClick={() => onOpen({ type: 'session', key: flag.key })}>
           <span className="break-all text-xs text-muted-foreground">{flag.label} · {flag.key}</span>
           <span className="break-words">{flag.note}</span>
@@ -1643,6 +1646,11 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
             : null;
         const key = current?.dataset.navKey;
         if (!key) return false;
+        const flag = command === 'open' && flags.find((row) => flagNavKey(row.key) === key);
+        if (flag) {
+          onOpen({ type: 'session', key: flag.key });
+          return true;
+        }
         return registry.current.get(key)?.(command) ?? false;
       },
       pickOption: (index, focusedKey) => {
@@ -2350,21 +2358,17 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         !isHidden(item) &&
         (!yieldsToPrompt(item, promptSessionKeys) || replyTo.has(item.detail.sessionKey ?? '')),
     );
+    const cameWhileAway = (at: number) => currentLastLook !== null && at > currentLastLook && at <= now + 60_000;
     const coveredPromptSessions = new Set(
       visibleSinceWaiting
-        .filter(
-          (item) =>
-            yieldsToPrompt(item, promptSessionKeys) &&
-            currentLastLook !== null &&
-            item.updatedAt > currentLastLook &&
-            item.updatedAt <= now + 60_000,
-        )
+        .filter((item) => yieldsToPrompt(item, promptSessionKeys) && cameWhileAway(item.updatedAt))
         .map((item) => item.detail.sessionKey)
         .filter((key): key is string => Boolean(key)),
     );
     // One jump per room, just as when the room supplied an inferred ask.
     const sinceQuestions = actionableQuestions
       .filter((prompt) => {
+        if (!cameWhileAway(prompt.createdAtMs)) return false;
         if (!prompt.sessionKey) return true;
         if (coveredPromptSessions.has(prompt.sessionKey)) return false;
         coveredPromptSessions.add(prompt.sessionKey);

@@ -66,6 +66,21 @@ describe('slot progress', () => {
     rerender(<SlotProgress slot={{ ...slot, progress: undefined }} />);
     expect(screen.queryByText(/Agent plan/)).toBeNull();
   });
+  it('removes a plan at its deadline while a refresh is still waiting', async () => {
+    vi.useFakeTimers();
+    const card = { sessionKey: key, revision: 1, steps: [{ step: 'Old step', status: 'in_progress' }], expiresAt: Date.now() + 60_000 };
+    rpc.mockResolvedValueOnce({ card }).mockImplementation(() => new Promise(() => {}));
+    const slot = (refresh: number) => ({ sessionKey: key, progress: { epoch: 1, sessionId: 's', refresh } }) as never;
+    const { rerender } = render(<SlotProgress slot={slot(0)} />);
+    await act(async () => {});
+    expect(screen.getAllByText(/Old step/).length).toBeGreaterThan(0);
+    rerender(<SlotProgress slot={slot(1)} />);
+    expect(rpc).toHaveBeenCalledTimes(2);
+    act(() => { vi.advanceTimersByTime(59_000); });
+    expect(screen.getAllByText(/Old step/).length).toBeGreaterThan(0);
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(screen.queryByText(/Old step/)).toBeNull();
+  });
   it('only promotes current explicit status, never a note by itself', () => {
     const agentStatus = { attention: 'hand', note: 'Pick a direction', expiresAt: now + 1 } as const;
     expect(rosterAttention([{ key, agentStatus }, { key: 'other', agentStatus: { note: 'Waiting?' } }], now))

@@ -598,6 +598,19 @@ describe('Attention Switchboard features', () => {
     expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Linus asked a question: 1 row.');
   });
 
+  it('a since clause names the question that came in while away, not an older one of the same room', () => {
+    awayWhileLinusAsked();
+    summariesMock.mockReturnValue({});
+    questionsWith([makePrompt({ createdAtMs: NOW - 3 * HOUR }), makePrompt({ id: 'q2', createdAtMs: NOW - MINUTE })]);
+    renderSwitchboard();
+
+    fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Linus asked a question' }));
+
+    const [older, newer] = screen.getAllByTestId('attention-question-card');
+    expect(older).not.toHaveClass('attention-hit');
+    expect(newer).toHaveClass('attention-hit');
+  });
+
   it('the since line leaves that chat ask out while its prompt is parked in Later', () => {
     awayWhileLinusAsked();
     const prompt = makePrompt();
@@ -1007,4 +1020,19 @@ it.each([false, true])('does not show an empty state beside native attention (co
   expect(screen.queryByText(/Nothing waits on you|Nothing needs you/)).toBeNull();
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/1 waiting/);
   expect(summariesMock.mock.calls.at(-1)?.[0].sessionKeys).not.toContain(FLEET[0].key);
+});
+
+it('reaches a raised flag with the board keys and opens its chat', () => {
+  sessionMock.mockReturnValue({
+    sessions: [{ ...FLEET[0], agentStatus: { note: 'Choose the rollout', attention: 'hand', expiresAt: NOW + MINUTE } }],
+    sessionsLoading: false, agentStatus: {}, busyState: {},
+  });
+  const { onOpen } = renderSwitchboard();
+  fireEvent.keyDown(document.body, { key: 'j' });
+  const card = screen.getByText('Choose the rollout').closest('button')!;
+  expect(card).toHaveFocus();
+  fireEvent.keyDown(card, { key: 'a' });
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.keyDown(card, { key: 'o' });
+  expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: FLEET[0].key });
 });

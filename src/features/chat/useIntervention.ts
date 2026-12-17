@@ -100,8 +100,10 @@ export function useIntervention(
   const controller = useRef<Controller | null>(null);
   // Keep identifiers only (never text/files) across room switches. A changed
   // socket re-proves ownership via profile evidence, not an earlier login.
-  const { submissions } = useMemo(() => ({ connectionEpoch, profile: access?.profileId,
-    submissions: new Map<string, Set<string>>() }), [connectionEpoch, access?.profileId]);
+  const { submissions, attempts } = useMemo(() => ({ connectionEpoch, profile: access?.profileId,
+    submissions: new Map<string, Set<string>>(),
+    // Steer and Send now attempts without a final answer, per room, kept like the submissions.
+    attempts: new Map<string, Map<string, Pick<PendingInput, 'state' | 'now'>>>() }), [connectionEpoch, access?.profileId]);
   // The set each scope records into. An access change drops a room's set, so a late answer cannot revive it.
   const recordedIn = useRef(new WeakMap<object, Set<string>>());
   const historyRpc: Rpc = useCallback((method, params, options) => {
@@ -146,6 +148,7 @@ export function useIntervention(
     submissions.set(id, local);
     recordedIn.current.set(scope, local);
     if (submissions.size > 32) submissions.delete(submissions.keys().next().value!);
+    if (attempts.size > 32) attempts.delete(attempts.keys().next().value!);
     let live = true;
     let seq = 0;
     // Reads supersede each other, but not the answer of the one action in flight. It also owns `busy`.
@@ -156,9 +159,10 @@ export function useIntervention(
     let poll: ReturnType<typeof setTimeout>;
     let lastStop: string | undefined;
     let stopAttempt = 0;
-    // Steer and Send now attempts without a final answer, by submission and the state they were sent for.
-    // A failed read can clear the rows; it must not make these sendable again.
-    const unresolved = new Map<string, Pick<PendingInput, 'state' | 'now'>>();
+    // By submission and the state they were sent for. A failed read or a visit to another chat can
+    // clear the rows; neither may make these sendable again.
+    const unresolved = attempts.get(id) ?? new Map<string, Pick<PendingInput, 'state' | 'now'>>();
+    attempts.set(id, unresolved);
     // The newest read that had begun when a Stop ended without confirmation; only a later one is evidence.
     let stopUnconfirmedAt: number | undefined;
     const current = () => live && latest.current.scope === scope;
@@ -287,7 +291,11 @@ export function useIntervention(
       const attempt = ++operation;
       ++seq;
       const sent = { state: input.state, now: input.now };
-      if (action !== 'dismiss' && input.runId) unresolved.set(input.runId, sent);
+      if (action !== 'dismiss' && input.runId) {
+        unresolved.set(input.runId, sent);
+        // Its receipt is asked for until it comes, also when no row shows the input any more.
+        remember(local, input.runId);
+      }
       // A read may have moved the input on meanwhile; the answer then says nothing about it any more.
       const mark = (note: string, locked = true) => set({ rows: state.rows.map(row =>
         row.id === input.id && row.runId === input.runId && row.state === input.state && row.now === input.now
@@ -346,7 +354,9 @@ export function useIntervention(
       const payload = msg.payload as { sessionKey?: string; sessionId?: string; reason?: string; accessChanged?: boolean };
       const accessLost = payload?.accessChanged || /access|member|sharing|permission|reset|delete|owner/i.test(payload?.reason ?? '');
       if (payload?.sessionKey && payload.sessionKey !== key) {
-        if (accessLost) for (const room of submissions.keys()) if (JSON.parse(room)[0] === payload.sessionKey) submissions.delete(room);
+        if (accessLost) for (const room of submissions.keys()) {
+          if (JSON.parse(room)[0] === payload.sessionKey) { submissions.delete(room); attempts.delete(room); }
+        }
         return;
       }
       if ((payload?.sessionId && payload.sessionId !== sessionId) || accessLost) {
@@ -355,6 +365,7 @@ export function useIntervention(
         clear();
         local.clear();
         submissions.delete(id);
+        attempts.delete(id);
         setRevision(v => v + 1);
       } else if (payload?.reason?.startsWith('agent.input.') || payload?.reason === 'agent.start') schedule();
     });
@@ -372,7 +383,7 @@ export function useIntervention(
       off();
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [scope, enabled, key, sessionId, methods, access?.custody, access?.read, access?.stop, access?.profileId, history, own, rpc, submissions, selectedRun]);
+  }, [scope, enabled, key, sessionId, methods, access?.custody, access?.read, access?.stop, access?.profileId, history, own, rpc, submissions, attempts, selectedRun]);
 
   // Keep the ChatState context stable while only stream text changes.
   return useMemo(() => {

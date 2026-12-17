@@ -549,4 +549,31 @@ describe('native intervention', () => {
     await act(async () => h.result.current.stop());
     expect(h.rpc).toHaveBeenCalledWith('chat.abort', { sessionKey: key, sessionId, runId: 'visible' });
   });
+
+  it('keeps asking for the receipt of a steered input that a failed read removed', async () => {
+    const h = setup();
+    await h.read();
+    const q = h.result.current.intervention!;
+    h.rpc.mockReturnValueOnce(new Promise(() => {}));
+    act(() => q.act(q.rows[0], 'steer'));
+    h.rpc.mockRejectedValueOnce(new Error('timeout'));
+    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key }).catch(() => {}); });
+    await h.read({ ...history([]), inputReceipts: [{ runId: 'submission', state: 'consumed', consumedByEventId: 'event' }] });
+    expect(h.rpc.mock.calls.at(-1)?.[1]).toMatchObject({ inputRunIds: ['submission'] });
+    expect(h.result.current.intervention?.notice).toMatch(/consumed/);
+  });
+
+  it('keeps an unanswered steer locked after leaving the chat and coming back', async () => {
+    const h = setup();
+    await h.read();
+    const q = h.result.current.intervention!;
+    h.rpc.mockReturnValueOnce(new Promise(() => {}));
+    act(() => q.act(q.rows[0], 'steer'));
+    h.rerender({ row: { key: 'other', sessionId: 'other-id' }, epoch: 1 });
+    h.rerender({ row: session, epoch: 1 });
+    await h.read();
+    const row = h.result.current.intervention!.rows[0];
+    expect(row.locked).toBe(true);
+    expect(h.result.current.intervention!.actions(row)).toEqual([]);
+  });
 });

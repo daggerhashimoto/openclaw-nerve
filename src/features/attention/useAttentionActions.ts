@@ -178,7 +178,7 @@ export async function postAction(
       return kanbanPost(`/api/kanban/tasks/${id}/execute`, { version }, keepalive);
     }
     case 'stop':
-      return kanbanPost(`/api/kanban/tasks/${id}/abort`, {}, keepalive);
+      return kanbanPost(`/api/kanban/tasks/${id}/abort`, { expectedRunKey: item.detail.expectedRunKey }, keepalive);
     case 'run-cron':
       return cronPost(`/api/crons/${id}/run`, undefined, keepalive);
     case 'pause-cron':

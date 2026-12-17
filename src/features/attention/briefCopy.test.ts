@@ -223,6 +223,9 @@ describe('reasonFor', () => {
   it('failures carry their age', () => {
     expect(reasonFor(item({ kind: 'task-failed', updatedAt: NOW - 3 * HOUR }), NOW)).toBe('Run failed 3h ago');
     expect(reasonFor(item({ kind: 'task-failed', updatedAt: NOW - 10_000 }), NOW)).toBe('Run failed just now');
+    const unconfirmed = item({ kind: 'task-failed', updatedAt: NOW - 3 * HOUR, detail: { runStatus: 'aborted' } });
+    expect(reasonFor(unconfirmed, NOW)).toBe('Stop not confirmed 3h ago');
+    expect(kindWord(unconfirmed)).toBe('Stop not confirmed');
     expect(reasonFor(item({ kind: 'session-failed', updatedAt: NOW - HOUR }), NOW))
       .toBe('Run failed 1h ago');
   });

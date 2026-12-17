@@ -89,6 +89,13 @@ describe('manifest', () => {
   it('gives each method the scope the published schema gives it', () => {
     for (const entry of METHODS) {
       const published = schema.methods[entry.name]?.scope;
+      // The pinned 2026.12.2 release predates viewer-only recovery. Pin its
+      // newer scope explicitly and still compare any schema that includes it.
+      if (entry.name === 'chat.pendingInputs.own') {
+        expect(entry).toMatchObject({ status: 'unsupported', owner: 'v1-out', scope: 'operator.sessions.read' });
+        expect(implementedMethods()).not.toContain(entry.name);
+        if (!Object.hasOwn(schema.methods, entry.name)) continue;
+      }
       if (entry.name === 'better-prompt.session.v1') {
         expect(published).toBeUndefined();
         continue;

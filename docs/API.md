@@ -3115,7 +3115,7 @@ Task lists and board summaries include `unresolvedPrerequisiteCount` for linked 
 | `createdBy` | `string` | `"operator"` or `"agent:<name>"`, as sent by the creator (default `"operator"`). For tasks created from a proposal, the proposal's `proposedBy` |
 | `createdAt` | `number` | Epoch milliseconds |
 | `updatedAt` | `number` | Epoch milliseconds |
-| `version` | `number` | CAS version. Starts at 1 and goes up by 1 on every PATCH, reorder, workflow transition (execute, approve, reject, abort, run completion) and applied update proposal |
+| `version` | `number` | CAS version. Starts at 1 and goes up by 1 on every PATCH, reorder, workflow transition (execute, approve, reject, abort, run completion), unconfirmed stop and applied update proposal |
 | `sourceSessionKey` | `string` | Optional originating session key |
 | `assignee` | `string` | Optional. `"operator"` or `"agent:<id>"`, stored in canonical form (see below) |
 | `labels` | `string[]` | Tags (max 50, each max 100 chars) |
@@ -3141,7 +3141,7 @@ Task lists and board summaries include `unresolvedPrerequisiteCount` for linked 
 | `startedAt` | `number` | Epoch milliseconds |
 | `endedAt` | `number` | Epoch milliseconds |
 | `status` | `string` | `running`, `done`, `error`, `aborted` |
-| `error` | `string` | Error message when the run failed, for example `Spawn failed: ...` or `Run timed out (polling limit reached)` |
+| `error` | `string` | Error message when the run failed, for example `Spawn failed: ...` or `Run timed out (polling limit reached)`. On an `aborted` run: the gateway did not confirm that the agent stopped |
 
 The `run` link is owned by the server: `PATCH` ignores it.
 
@@ -3537,7 +3537,7 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 
 ### `POST /api/kanban/tasks/:id/abort`
 
-Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child), and a failed or slow gateway does not change the response.
+Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child), and a failed or slow gateway does not change the response. When the gateway does not confirm the stop, for example because the agent went on under another run ID, the ended run gets a `run.error` that says the agent may still be working. That warning can arrive after the response and raises the task's `version` again, so read the task before the next versioned request.
 
 **Rate limit:** General (60/min)
 
@@ -3545,12 +3545,14 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 
 ```json
 {
+  "expectedRunKey": "<run.sessionKey of the run you want to stop>",
   "note": "Taking too long, will retry with a different approach"
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
+| `expectedRunKey` | `string` | No | The `run.sessionKey` of the run to stop. If the task has another run by now, nothing is stopped and the response is 409. Without it, the current run is stopped, whichever it is. Desk and the task drawer always send the key they show |
 | `note` | `string` | No | Abort reason (max 5000 chars). Added to `feedback` as `operator` |
 
 **Response:** The updated `KanbanTask` object with `status: "todo"`.
@@ -3559,9 +3561,10 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 
 | Status | Body | Condition |
 |--------|------|-------------|
-| 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON or `note` too long |
+| 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON, `note` too long or `expectedRunKey` empty |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
 | 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "details": "This task is not running. It is in <column title>.", "message": "<same as details>" }` | Task not `in-progress` with a running run |
+| 409 | `{ "error": "invalid_transition", "from": "in-progress", "to": "todo", "details": "This task run changed. Refresh before stopping it.", "message": "<same as details>" }` | `expectedRunKey` is not the key of the current run |
 
 ### `GET /api/kanban/proposals`
 

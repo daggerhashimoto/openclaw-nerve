@@ -22,6 +22,8 @@ let advertised: string[] | undefined;
 /** Methods the test gateway answers; anything else is refused as unknown. */
 let served: Set<string>;
 const received: string[] = [];
+let described: unknown;
+let aborted: unknown;
 
 beforeAll(async () => {
   wss = new WebSocketServer({ port: 0 });
@@ -29,7 +31,7 @@ beforeAll(async () => {
   wss.on('connection', (ws: ServerSocket) => {
     ws.send(JSON.stringify({ type: 'event', event: 'connect.challenge', payload: { nonce: 'n', ts: Date.now() } }));
     ws.on('message', (data) => {
-      const msg = JSON.parse(data.toString()) as { id: string; method: string };
+      const msg = JSON.parse(data.toString()) as { id: string; method: string; params: unknown };
       if (msg.method === 'connect') {
         ws.send(JSON.stringify({
           type: 'res', id: msg.id, ok: true,
@@ -38,7 +40,9 @@ beforeAll(async () => {
         return;
       }
       received.push(msg.method);
-      if (served.has(msg.method)) ws.send(JSON.stringify({ type: 'res', id: msg.id, ok: true, payload: { ok: true } }));
+      if (msg.method === 'chat.abort') aborted = msg.params;
+      if (served.has(msg.method)) ws.send(JSON.stringify({ type: 'res', id: msg.id, ok: true,
+        payload: msg.method === 'sessions.describe' ? { session: described } : { ok: true } }));
       else ws.send(JSON.stringify({ type: 'res', id: msg.id, ok: false, error: { code: 'INVALID_REQUEST', message: `unknown method: ${msg.method}` } }));
     });
   });
@@ -62,6 +66,7 @@ describe('gateway-rpc with a partial method list', () => {
 
   beforeEach(() => {
     received.length = 0;
+    described = aborted = undefined;
     advertised = ['chat.send', 'sessions.list'];
     served = new Set(['chat.send', 'sessions.list', 'cron.list', 'sessions.usage']);
   });
@@ -83,6 +88,46 @@ describe('gateway-rpc with a partial method list', () => {
     expect((err as Error).message).toBe('unknown method: cron.list');
     expect(support.unsupportedRequirement(err)).toBe('cron.list');
     expect(received).toEqual(['chat.send']);
+  });
+
+  it('checks the exact board launch before stopping and never widens stale or unverified targets', async () => {
+    advertised = ['chat.abort', 'sessions.describe', 'chat.steerNow'];
+    served = new Set(advertised);
+    const { rpc } = await freshRpc();
+    close = () => rpc.closeGatewayRpc();
+    const request = { sessionKey: 'child', runId: 'launch' };
+    const row = { key: 'child', sessionId: 'physical' };
+    for (described of [row, { ...row, activeRunIds: ['another'] }]) {
+      await expect(rpc.gatewayRpcCall('chat.abort', request)).rejects.toThrow(/not active/);
+    }
+    described = { ...row, activeRunIds: [] };
+    await expect(rpc.gatewayRpcCall('chat.abort', request)).resolves.toEqual({ ok: true, aborted: false, runIds: [] });
+    await expect(rpc.gatewayRpcCall('chat.abort', { sessionKey: 'child' })).rejects.toThrow(/exact/);
+    expect(aborted).toBeUndefined();
+    described = { ...row, activeRunIds: ['another', 'launch'] };
+    await rpc.gatewayRpcCall('chat.abort', request);
+    expect(aborted).toEqual({ ...request, sessionId: 'physical' });
+    expect(received.filter(method => method === 'chat.abort')).toHaveLength(1);
+  });
+
+  it('does not delete a replacement when automatic cleanup lacks the original session ID', async () => {
+    advertised = ['sessions.delete', 'chat.steerNow'];
+    served = new Set(advertised);
+    const { rpc } = await freshRpc();
+    close = () => rpc.closeGatewayRpc();
+    await expect(rpc.gatewayRpcCall('sessions.delete', { key: 'child' })).rejects.toThrow(/physical/);
+    expect(received).toHaveLength(0);
+    await rpc.gatewayRpcCall('sessions.delete', { key: 'child', expectedSessionId: 'created' });
+    expect(received).toEqual(['sessions.delete']);
+  });
+
+  it('preserves the legacy board stop wire contract', async () => {
+    advertised = ['chat.abort'];
+    served = new Set(advertised);
+    const { rpc } = await freshRpc();
+    close = () => rpc.closeGatewayRpc();
+    await rpc.gatewayRpcCall('chat.abort', { sessionKey: 'legacy', runId: 'launch' });
+    expect(aborted).toEqual({ sessionKey: 'legacy' });
   });
 
   it('sends a method OpenClaw serves without listing, and learns it only from a refusal', async () => {

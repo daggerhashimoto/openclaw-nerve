@@ -202,6 +202,7 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
           measure: measureOf(task.result),
           runStatus: run?.status,
           runEndedAt: run?.endedAt,
+          error: run?.status === 'aborted' ? run.error : undefined,
           sessionKey: linkedKey,
           links: taskLinks(task),
           version: task.version,
@@ -211,7 +212,8 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
     }
     if (!run) continue;
 
-    if (run.status === 'error') {
+    // An aborted run carries an error only when the gateway did not confirm that its agent stopped.
+    if (run.status === 'error' || (run.status === 'aborted' && run.error)) {
       const endedAt = run.endedAt ?? task.updatedAt;
       if (FAILED_TASK_STATUSES.has(task.status) && now - endedAt <= FAILURE_WINDOW_MS) {
         items.push({
@@ -262,7 +264,7 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
         kind: quiet ? 'gone-quiet' : 'task-running',
         section: quiet ? 'blocked' : 'progress',
         updatedAt: quiet ? activity : run.startedAt,
-        detail: { runStatus: run.status, sessionKey: linkedKey, ...(quiet ? { quietSince: activity } : {}) },
+        detail: { runStatus: run.status, expectedRunKey: run.sessionKey, sessionKey: linkedKey, ...(quiet ? { quietSince: activity } : {}) },
       });
       continue;
     }

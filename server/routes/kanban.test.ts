@@ -3311,6 +3311,15 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
       return { app, task, gatewayRpcMock };
     }
 
+    it('rejects a stale Desk confirmation before changing the task or stopping a replacement', async () => {
+      const { app, task, gatewayRpcMock } = await buildAppWithChild();
+      const res = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({ expectedRunKey: 'old' }));
+      expect(res.status).toBe(409);
+      expect(gatewayRpcMock.mock.calls.some(([method]) => method === 'chat.abort')).toBe(false);
+      const current = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+      expect(current.run?.status).toBe('running');
+    });
+
     it('sends chat.abort for the run\'s child session', async () => {
       const { app, task, gatewayRpcMock } = await buildAppWithChild();
 
@@ -3322,7 +3331,7 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
 
       const abortCalls = gatewayRpcMock.mock.calls.filter((call) => call[0] === 'chat.abort');
       expect(abortCalls).toHaveLength(1);
-      expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+      expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey, runId: 'run-abort' }, expect.any(Number)]);
     });
 
     it('still succeeds when the gateway call fails', async () => {
@@ -3336,6 +3345,42 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
       expect(body.status).toBe('todo');
       expect(body.run!.status).toBe('aborted');
       expect(gatewayRpcMock.mock.calls.some((call) => call[0] === 'chat.abort')).toBe(true);
+    });
+
+    it('says on the stopped run when the gateway did not confirm the stop, outside the next run\'s notes', async () => {
+      const { app, task } = await buildAppWithChild(async () => {
+        throw new Error('Task run is not active on this connection');
+      });
+      const latest = async () => await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+
+      const stopped = await (await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}))).json() as KanbanTask;
+      await waitInRealTime(async () => {
+        expect((await latest()).run?.error).toMatch(/may still be working/);
+      });
+      expect(await latest()).toMatchObject({ status: 'todo', version: stopped.version + 1, feedback: [], run: { status: 'aborted' } });
+
+      const unseen = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({ version: stopped.version }));
+      expect(unseen.status).toBe(409);
+      expect((await latest()).run?.error).toMatch(/may still be working/);
+
+      const rerun = await (await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).json() as KanbanTask;
+      expect(rerun.run).toMatchObject({ status: 'running' });
+      expect(rerun.run?.error).toBeUndefined();
+    });
+
+    it('does not mark a newer run when the stop of an older one fails late', async () => {
+      let fail!: (error: Error) => void;
+      const { app, task } = await buildAppWithChild(() => new Promise((_resolve, reject) => { fail = reject; }));
+      await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}));
+      await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      fail(new Error('Timed out'));
+      await waitInRealTime(() => {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not stop agent session'), expect.any(Error));
+      });
+      const latest = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+      expect(latest.run).toMatchObject({ status: 'running' });
+      expect(latest.run?.error).toBeUndefined();
     });
 
     it('answers without waiting for a gateway call that never returns', async () => {
@@ -3405,7 +3450,7 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
         await waitInRealTime(() => {
           expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(1);
         });
-        expect(chatAbortCalls(gatewayRpcMock)[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+        expect(chatAbortCalls(gatewayRpcMock)[0]).toEqual(['chat.abort', { sessionKey: childSessionKey, runId: 'run-late' }, expect.any(Number)]);
 
         const latest = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
         expect(latest.status).toBe('todo');
@@ -3428,7 +3473,7 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
         await waitInRealTime(() => {
           expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(1);
         });
-        expect(chatAbortCalls(gatewayRpcMock)[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+        expect(chatAbortCalls(gatewayRpcMock)[0]).toEqual(['chat.abort', { sessionKey: childSessionKey, runId: 'run-late' }, expect.any(Number)]);
 
         const latest = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
         expect(latest.status).toBe('review');
@@ -3450,7 +3495,7 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
         await waitInRealTime(() => {
           expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(1);
         });
-        expect(chatAbortCalls(gatewayRpcMock)[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+        expect(chatAbortCalls(gatewayRpcMock)[0]).toEqual(['chat.abort', { sessionKey: childSessionKey, runId: 'run-late' }, expect.any(Number)]);
       });
 
       it('leaves the child alone when the run is still going once the launch finishes', async () => {
@@ -3493,7 +3538,7 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
 
         const abortCalls = chatAbortCalls(gatewayRpcMock);
         expect(abortCalls).toHaveLength(1);
-        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey, runId: 'run-abort' }, expect.any(Number)]);
       });
 
       it('a drag to another column ends the run and sends chat.abort for the child session', async () => {
@@ -3512,7 +3557,7 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
 
         const abortCalls = chatAbortCalls(gatewayRpcMock);
         expect(abortCalls).toHaveLength(1);
-        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey, runId: 'run-abort' }, expect.any(Number)]);
       });
 
       it('still succeeds when the gateway call fails', async () => {
@@ -3613,7 +3658,7 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
 
         const abortCalls = chatAbortCalls(gatewayRpcMock);
         expect(abortCalls).toHaveLength(1);
-        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey, runId: 'run-abort' }, expect.any(Number)]);
       });
 
       it('approving a proposal that only changes the title sends nothing and the run keeps running', async () => {
@@ -3640,7 +3685,7 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
         expect(latest.run!.status).toBe('aborted');
         const abortCalls = chatAbortCalls(gatewayRpcMock);
         expect(abortCalls).toHaveLength(1);
-        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey, runId: 'run-abort' }, expect.any(Number)]);
       });
 
       describe('with markers from another card\'s result (auto mode)', () => {
@@ -3673,7 +3718,7 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
           expect(latest.run!.status).toBe('aborted');
           const abortCalls = chatAbortCalls(gatewayRpcMock);
           expect(abortCalls).toHaveLength(1);
-          expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+          expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey, runId: 'run-abort' }, expect.any(Number)]);
         });
 
         it('a marker that only changes the title sends none and the run keeps running', async () => {

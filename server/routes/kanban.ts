@@ -1060,6 +1060,7 @@ const rejectSchema = z.object({
 });
 
 const abortSchema = z.object({
+  expectedRunKey: z.string().min(1).optional(),
   note: z.string().max(5000).optional(),
 });
 
@@ -1181,15 +1182,20 @@ app.post('/api/kanban/tasks', rateLimitGeneral, async (c) => {
   }
 });
 
+const STOP_UNCONFIRMED = 'Nerve could not confirm that the agent stopped. It may still be working: check its chat before you run this task again.';
+
 /**
  * Ask the gateway to stop one child session, the same chat.abort the app's Stop sends. A request
- * only: it is not awaited and a failure is logged, so the caller never learns whether the agent
- * stopped. Does nothing without a session key.
+ * only: it is not awaited. A failure is logged and shown on the ended run (`runKey`), because the
+ * card has already left In Progress. Does nothing without a session key.
  */
-function requestChildStop(childSessionKey: string | undefined, taskId: string): void {
+function requestChildStop(childSessionKey: string | undefined, taskId: string, runKey: string, runId?: string): void {
   if (!childSessionKey) return;
-  void gatewayRpcCall('chat.abort', { sessionKey: childSessionKey }, 5_000).catch((err) => {
+  void gatewayRpcCall('chat.abort', { sessionKey: childSessionKey, runId }, 5_000).catch(async (err) => {
     console.warn(`[kanban] Could not stop agent session ${childSessionKey} for task ${taskId}:`, err);
+    await getKanbanStore().markStopUnconfirmed(taskId, runKey, STOP_UNCONFIRMED);
+  }).catch((err) => {
+    console.error(`[kanban] Could not record the unconfirmed stop of task ${taskId}:`, err);
   });
 }
 
@@ -1199,7 +1205,7 @@ function requestChildStop(childSessionKey: string | undefined, taskId: string): 
  * hold up the answer. `task` is the stored result, whose run carries the latest child session key.
  */
 function stopAgentOfRun(task: KanbanTask): void {
-  requestChildStop(task.run?.childSessionKey, task.id);
+  if (task.run) requestChildStop(task.run.childSessionKey, task.id, task.run.sessionKey, task.run.runId);
 }
 
 /** A PATCH, reorder or applied update proposal that ended a running run by changing its card's status stops the agent too. */
@@ -1763,7 +1769,7 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
         // flight. The stored run had no child session key then, so that stop sent nothing, and the
         // child the launch started is still working: ask the gateway to stop it, and watch nothing.
         console.warn(`[kanban] Run for task ${id} ended before its agent session was linked; stopping ${launchResult.childSessionKey ?? 'no known session'}`);
-        requestChildStop(launchResult.childSessionKey, id);
+        requestChildStop(launchResult.childSessionKey, id, fallbackLaunch.sessionKey, launchResult.runId);
         return;
       }
 
@@ -1902,7 +1908,7 @@ app.post('/api/kanban/tasks/:id/abort', rateLimitGeneral, async (c) => {
   }
 
   try {
-    const task = await store.abortTask(id, parsed.data.note, 'operator');
+    const task = await store.abortTask(id, parsed.data.note, 'operator', parsed.data.expectedRunKey);
     stopAgentOfRun(task);
     return c.json(task);
   } catch (err) {

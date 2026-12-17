@@ -93,7 +93,7 @@ interface TaskDetailDrawerProps {
   /** `version` is the version of the task the drawer shows, so a newer result is not approved unseen. */
   onApprove?: (id: string, note?: string, version?: number) => Promise<KanbanTask>;
   onReject?: (id: string, note: string) => Promise<KanbanTask>;
-  onAbort?: (id: string, note?: string) => Promise<KanbanTask>;
+  onAbort?: (id: string, note?: string, expectedRunKey?: string) => Promise<KanbanTask>;
 }
 
 /**
@@ -327,7 +327,7 @@ function TaskForm({ task, night, boardRows, onRelatedTask, onOpenRun, columns, r
   };
 
   const handleAbort = () => {
-    if (task && onAbort) return runWorkflow('abort', () => onAbort(task.id), 'Abort failed');
+    if (task && onAbort) return runWorkflow('abort', () => onAbort(task.id, undefined, task.run?.sessionKey), 'Abort failed');
   };
 
   // A replacement can reuse the slug and version. Invalidate old completions

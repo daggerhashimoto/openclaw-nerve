@@ -168,6 +168,10 @@
    "since": "<=2026.7",
    "scope": "operator.read"
   },
+  "sessions.subscribe": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
   "talk.catalog": {
    "since": "<=2026.7",
    "scope": "operator.read"

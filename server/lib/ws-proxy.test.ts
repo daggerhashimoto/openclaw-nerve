@@ -265,11 +265,13 @@ describe('ws-proxy', () => {
 
   describe('message relaying', () => {
     it('trims only opted-in session rows and keeps the list envelope and UI fields', async () => {
+      const accepted = once(proxyServer, 'connection');
       const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`);
       try {
         await waitForMessage(ws);
         ws.send(JSON.stringify({ type: 'req', method: 'connect', id: 'c1', params: {} }));
         expect(JSON.parse(await waitForMessage(ws)).ok).toBe(true);
+        const [socket] = await accepted;
         const relay = async (data: string | Buffer) => {
           const next = once(ws, 'message', { signal: AbortSignal.timeout(3000) });
           mockGw.broadcast(data);
@@ -292,9 +294,52 @@ describe('ws-proxy', () => {
         expect(trimmed.length).toBeLessThan(raw.length / 2);
         expect(JSON.parse(trimmed)).toEqual({ ...frame, payload: { ...payload, sessions: rows.map(row => ({ ...row, origin: { provider: 'telegram' } })) } });
 
+        // Exercise actual relay frames, not just a standalone projection helper.
+        const native = Array.from({ length: 240 }, (_, i) => ({
+          key: 'agent:a:room-' + i, sessionId: 'instance-' + i, label: 'Example'.repeat(22),
+          hasActiveRun: i !== 1, ...(i === 2 ? {} : { activeRunIds: i === 1 ? [] : ['run-' + i] }),
+          agentStatus: { note: 'Please review', attention: 'hand', ...(i === 3 ? {} : { expiresAt: 1900000000000 }) },
+          origin: { provider: 'telegram' },
+        }));
+        for (const count of [native.length, 1]) {
+          const expected = native.slice(0, count);
+          const list = { count, sessions: expected.map(row => ({
+            ...row, origin: { ...row.origin, sender: 'private' }, lastMessage: 'not part of the roster',
+            agentStatus: { ...row.agentStatus, extra: 'private' },
+          })) };
+          if (count > 1) {
+            const legacy = JSON.parse(await relay(JSON.stringify({ ...frame, payload: list })));
+            expect(legacy.payload.sessions[0]).toEqual(expected[0]);
+          }
+          for (const nested of [false, true]) {
+            const wrap = (value: object) => ({ ...frame, id: 'nerve.sessions.v2:43',
+              payload: nested ? { subscribed: true, list: value } : value });
+            const input = JSON.stringify(wrap(list));
+            const before = socket.bytesWritten;
+            const output = await relay(input);
+            if (count > 1) {
+              const wire = socket.bytesWritten - before;
+              expect(wire).toBeLessThan(Buffer.byteLength(output) / 2);
+              expect(Buffer.byteLength(output)).toBeGreaterThan(32768);
+              expect(output.length).toBeLessThan(input.length);
+            }
+            expect(JSON.parse(output)).toEqual(wrap({ count, sessions: expected }));
+          }
+        }
+
+        const malformed = JSON.parse(await relay(JSON.stringify({
+          ...frame, id: 'nerve.sessions.v2:44', payload: { sessions: [{
+            key: 'a', sessionId: {}, activeRunIds: ['valid', 123],
+            agentStatus: { note: 'n'.repeat(200), attention: 'unknown', expiresAt: 42, raw: 'private' },
+          }, { key: 'b', activeRunIds: null, agentStatus: { note: 'bad', expiresAt: {} } }] },
+        })));
+        expect(malformed.payload.sessions).toEqual([
+          { key: 'a', agentStatus: { note: 'n'.repeat(120), expiresAt: 42 } }, { key: 'b' },
+        ]);
+
         // Old clients, events, errors, malformed rows and binary payloads pass through verbatim.
         for (const other of [
-          { ...frame, id: '42' }, { ...frame, id: 'nerve.sessions.v2:42' },
+          { ...frame, id: '42' }, { ...frame, id: 'nerve.sessions.v3:42' },
           { ...frame, id: 'nerve.sessions.v1:invalid' },
           { ...frame, type: 'event' }, { ...frame, ok: false },
           { ...frame, payload: { sessions: [...sessions, null] } },

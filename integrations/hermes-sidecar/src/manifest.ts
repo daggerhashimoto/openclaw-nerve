@@ -104,6 +104,7 @@ export const METHODS: readonly MethodEntry[] = [
   m('agents.delete', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are removed with its CLI'),
   m('artifacts.download', 'operator.read', 'unsupported', 'v1-out', 'Hermes inlines media in run output; no artifact store'),
   m('better-prompt.session.v1', 'operator.write', 'unsupported', 'v1-out', 'Better is an OpenClaw plugin; Nerve hides it when unadvertised'),
+  m('sessions.subscribe', 'operator.read', 'unsupported', 'v1-out', 'Hermes already emits sessions.changed without a roster subscription'),
   m('talk.catalog', 'operator.read', 'unsupported', 'v1-out', 'voice: Hermes reports audio_api:false'),
   m('talk.client.create', 'operator.talk', 'unsupported', 'v1-out', 'voice: Hermes reports realtime_voice:false'),
   m('talk.client.close', 'operator.talk', 'unsupported', 'v1-out', 'voice'),

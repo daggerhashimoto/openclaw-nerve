@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { StrictMode, useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
 import { SessionProvider, useSessionContext } from './SessionContext';
@@ -150,6 +150,247 @@ describe('SessionContext', () => {
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
+  });
+
+  describe('native roster', () => {
+    const key = 'agent:main:main';
+    const row = { key, sessionId: 'instance', activeRunIds: ['run'], hasActiveRun: true };
+    const page = (main: object) => ({
+      sessions: [main, { key: 'agent:main:subagent:child', spawnedBy: key }],
+      count: 2, totalCount: 2, hasMore: false,
+    });
+    const methods = new Set(['sessions.list', 'sessions.subscribe', 'chat.history']);
+    const calls = (name: string) => rpcMock.mock.calls.filter(([method, params]) => method === name && !params.spawnedBy);
+    const change: GatewayEvent = { type: 'event', event: 'sessions.changed' };
+    const tick = async (ms = 100) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+    function Facts() {
+      const { sessions, sessionsReady } = useSessionContext();
+      return <div data-testid="facts" data-count={sessions.length}>{sessionsReady && JSON.stringify(sessions[0])}</div>;
+    }
+    const view = () => <SessionProvider><Facts /></SessionProvider>;
+    const facts = () => JSON.parse(screen.getByTestId('facts').textContent!);
+    beforeEach(() => {
+      vi.useFakeTimers();
+      // Model GatewayContext fan-out, keeping captured old handlers tied to
+      // their own connection for late-delivery tests.
+      const listeners = new Set<(msg: GatewayEvent) => void>();
+      subscribeMock.mockImplementation((handler: (msg: GatewayEvent) => void) => {
+        listeners.add(handler);
+        const snapshot = [...listeners];
+        subscribedHandler = msg => snapshot.forEach(listener => listener(msg));
+        return () => { listeners.delete(handler); };
+      });
+      mockUseGateway.mockImplementation(() => ({ connectionState: connectionStateValue, rpc: rpcMock, subscribe: subscribeMock, methods }));
+      rpcMock.mockImplementation(async (method, params) => {
+        if (method === 'sessions.subscribe') return { subscribed: true, list: page(row) };
+        if (method === 'sessions.list') return params.spawnedBy ? { sessions: [] } : page(row);
+        return {};
+      });
+    });
+    afterEach(() => { Reflect.deleteProperty(document, 'visibilityState'); });
+
+    it('loads one subscription snapshot, replaces exact facts on poll and retains the visible 30s fallback', async () => {
+      render(view());
+      await tick();
+      expect(calls('sessions.subscribe')).toEqual([['sessions.subscribe', { limit: 1000, includeMessageBodies: false }]]);
+      expect(calls('sessions.list')).toHaveLength(0);
+      expect(facts()).toMatchObject(row);
+      const agentStatus = { note: 'Review', attention: 'flag', expiresAt: 1900000000000 };
+      for (const next of [{ ...row, activeRunIds: [] }, { key, sessionId: 'instance', hasActiveRun: true },
+        { key, sessionId: 'instance', hasActiveRun: true, agentStatus },
+        { key, sessionId: 'replacement', hasActiveRun: true, agentStatus }]) {
+        rpcMock.mockImplementation(async method => method === 'sessions.list' ? page(next) : {});
+        await tick(30_000);
+        expect(facts()).toEqual({ ...next, identityName: 'Jen' });
+      }
+      expect(calls('sessions.list')).toHaveLength(4);
+      expect(calls('sessions.subscribe')).toHaveLength(1);
+    });
+
+    it('uses one fewer bootstrap request than the same list-only roster and waits for a visible tab', async () => {
+      const legacy = new Set(['sessions.list']);
+      mockUseGateway.mockReturnValue({ connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, methods: legacy });
+      const first = render(view());
+      await tick();
+      await tick(30_000);
+      expect(calls('sessions.list').map(([, params]) => params.limit)).toEqual([16, 1000, 1000]);
+      expect(calls('sessions.subscribe')).toHaveLength(0);
+      first.unmount();
+      rpcMock.mockClear();
+      mockUseGateway.mockReturnValue({ connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, methods });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      render(view());
+      await tick(30_100);
+      expect(calls('sessions.subscribe')).toHaveLength(0);
+      expect(calls('sessions.list')).toHaveLength(0);
+      Reflect.deleteProperty(document, 'visibilityState');
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      await tick();
+      await tick(30_000);
+      expect(calls('sessions.subscribe')).toHaveLength(1);
+      expect(calls('sessions.list').map(([, params]) => params.limit)).toEqual([1000]);
+    });
+
+    it('listens before subscribing and coalesces early invalidations into one repair', async () => {
+      let listening = false;
+      rpcMock.mockImplementation(async (method, params) => {
+        if (method === 'sessions.subscribe') {
+          listening = Boolean(subscribedHandler);
+          subscribedHandler?.(change);
+          subscribedHandler?.(change);
+          return { subscribed: true, list: page({ ...row, sessionId: 'old' }) };
+        }
+        if (method === 'sessions.list') return params.spawnedBy ? { sessions: [] } : page(row);
+        return {};
+      });
+      render(view());
+      await tick();
+      expect(listening).toBe(true);
+      expect(calls('sessions.list')).toEqual([['sessions.list', { limit: 1000 }]]);
+      expect(facts()).toMatchObject(row);
+    });
+
+    it.each(['ack', 'refused'])('falls back after %s without retrying subscribe on every poll', async mode => {
+      rpcMock.mockImplementation(async (method, params) => {
+        if (method === 'sessions.subscribe' && mode === 'refused') {
+          if ('includeMessageBodies' in params) throw new Error('unknown property includeMessageBodies');
+          return { subscribed: true, list: page({ ...row, sessionId: 'unsafe' }) };
+        }
+        return method === 'sessions.list' ? page(row) : { subscribed: true };
+      });
+      render(view());
+      await tick();
+      expect(facts()).toMatchObject(row);
+      await tick(30_000);
+      expect(calls('sessions.subscribe')).toEqual([['sessions.subscribe', { limit: 1000, includeMessageBodies: false }]]);
+      expect(calls('sessions.list')).toEqual([
+        ['sessions.list', { limit: 1000 }], ['sessions.list', { limit: 1000 }],
+      ]);
+    });
+
+    it('repairs connection sequence gaps, pausing while hidden until one visible catch-up', async () => {
+      render(view());
+      await tick();
+      rpcMock.mockClear();
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'tick', seq: 1 });
+        subscribedHandler?.({ type: 'event', event: 'tick', seq: 3 });
+      });
+      await tick();
+      expect(calls('sessions.list')).toHaveLength(1);
+      const visibility = (value: string) => act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      visibility('hidden');
+      act(() => { subscribedHandler?.(change); subscribedHandler?.(change); });
+      await tick(60_000);
+      expect(calls('sessions.list')).toHaveLength(1);
+      visibility('visible');
+      await tick();
+      expect(calls('sessions.list')).toHaveLength(2);
+      expect(calls('sessions.subscribe')).toHaveLength(0);
+    });
+
+    it('subscribes once under StrictMode and batches live bursts without per-root fanout', async () => {
+      render(<StrictMode>{view()}</StrictMode>);
+      await tick();
+      expect(calls('sessions.subscribe')).toHaveLength(1);
+      expect(calls('sessions.list')).toHaveLength(0);
+      act(() => {
+        for (let i = 0; i < 20; ++i) subscribedHandler?.({
+          ...change, payload: { sessionKey: key, session: { ...row, sessionId: 'retired', activeRunIds: [] } },
+        });
+      });
+      await tick();
+      expect(facts()).toMatchObject(row);
+      expect(rpcMock.mock.calls.filter(([m]) => m === 'sessions.list')).toHaveLength(1);
+    });
+
+    it('resubscribes across batched connection switches even with the same methods and key', async () => {
+      let connectionEpoch = 1;
+      mockUseGateway.mockImplementation(() => ({
+        connectionState: 'connected', connectionEpoch, rpc: rpcMock, subscribe: subscribeMock, methods,
+      }));
+      const { rerender } = render(view());
+      await tick();
+      expect(facts()).toMatchObject(row);
+      const old = subscribedHandler;
+      connectionEpoch++;
+      rpcMock.mockImplementation(async () => { throw new Error('access denied'); });
+      rerender(view());
+      await tick();
+      expect(calls('sessions.subscribe')).toHaveLength(2);
+      expect(screen.getByTestId('facts').textContent).toBe('');
+      expect(screen.getByTestId('facts')).toHaveAttribute('data-count', '0');
+      connectionEpoch++;
+      rpcMock.mockImplementation(async method => method === 'sessions.subscribe'
+        ? { subscribed: true, list: page({ ...row, sessionId: 'new' }) } : {});
+      rerender(view());
+      await tick();
+      act(() => old?.(change));
+      await tick();
+      expect(facts().sessionId).toBe('new');
+      expect(calls('sessions.subscribe')).toHaveLength(3);
+      expect(calls('sessions.list')).toHaveLength(1);
+    });
+
+    it('does not retain native rows on a switch to a list-only gateway that fails', async () => {
+      const { rerender } = render(view());
+      await tick();
+      expect(facts()).toMatchObject(row);
+      mockUseGateway.mockReturnValue({
+        connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, methods: new Set(['sessions.list']),
+      });
+      rpcMock.mockImplementation(async () => ({}));
+      rerender(view());
+      await tick();
+      expect(calls('sessions.subscribe')).toHaveLength(1);
+      expect(screen.getByTestId('facts').textContent).toBe('');
+      expect(screen.getByTestId('facts')).toHaveAttribute('data-count', '0');
+    });
+
+    it('clears facts from a list-only viewer before a failed native bootstrap', async () => {
+      mockUseGateway.mockReturnValue({
+        connectionState: 'connected', connectionEpoch: 1, rpc: rpcMock, subscribe: subscribeMock,
+        methods: new Set(['sessions.list']),
+      });
+      const { rerender } = render(view());
+      await tick();
+      expect(facts()).toMatchObject(row);
+      mockUseGateway.mockReturnValue({
+        connectionState: 'connected', connectionEpoch: 2, rpc: rpcMock, subscribe: subscribeMock, methods,
+      });
+      rpcMock.mockImplementation(async () => ({}));
+      rerender(view());
+      await tick();
+      expect(calls('sessions.subscribe')).toHaveLength(1);
+      expect(screen.getByTestId('facts').textContent).toBe('');
+      expect(screen.getByTestId('facts')).toHaveAttribute('data-count', '0');
+    });
+
+    it('discards late A and B bootstrap replies and handlers after reconnecting to A', async () => {
+      const pending: Array<(value: unknown) => void> = [];
+      rpcMock.mockImplementation(async method => method === 'sessions.subscribe'
+        ? new Promise(resolve => pending.push(resolve)) : {});
+      const { rerender } = render(view());
+      await tick();
+      const old = subscribedHandler;
+      for (const state of ['reconnecting', 'connected', 'reconnecting', 'connected'] as const) {
+        connectionStateValue = state;
+        rerender(view());
+        await tick();
+      }
+      expect(pending).toHaveLength(3);
+      for (const i of [2, 1, 0]) {
+        await act(async () => pending[i]({ subscribed: true, list: page({ ...row, sessionId: String(i) }) }));
+        await tick();
+      }
+      act(() => old?.(change));
+      await tick();
+      expect(facts().sessionId).toBe('2');
+      expect(calls('sessions.list')).toHaveLength(0);
+    });
   });
 
   it('reports a failed first list, recovers on retry and keeps the last good rows on a later failure', async () => {

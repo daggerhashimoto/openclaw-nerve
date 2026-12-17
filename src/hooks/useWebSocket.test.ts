@@ -869,6 +869,13 @@ describe('useWebSocket', () => {
       act(() => simulateAuthHandshake(ws));
 
       const params = { limit: 1000 };
+      const subscription = result.current.rpc('sessions.subscribe', params);
+      const sub = JSON.parse(ws.sentMessages.at(-1)!);
+      expect(sub.id).toMatch(/^nerve\.sessions\.v2:\d+$/);
+      const hello = ws.sentMessages.map(raw => JSON.parse(raw)).find(msg => msg.method === 'connect');
+      expect(hello.params.caps).toEqual(['tool-events', 'roster-message-bodies-optional']);
+      act(() => ws.simulateMessage({ type: 'res', id: sub.id, ok: true, payload: { subscribed: true } }));
+      await expect(subscription).resolves.toEqual({ subscribed: true });
       const list = result.current.rpc('sessions.list', params);
       const other = result.current.rpc('sessions.get', { key: 'main' });
       const [a, b] = ws.sentMessages.slice(-2).map(raw => JSON.parse(raw));
@@ -879,7 +886,7 @@ describe('useWebSocket', () => {
       });
       await expect(list).resolves.toEqual(payload);
       await expect(other).resolves.toEqual({ key: 'main' });
-      expect(a).toEqual({ type: 'req', method: 'sessions.list', id: expect.stringMatching(/^nerve\.sessions\.v1:\d+$/), params });
+      expect(a).toEqual({ type: 'req', method: 'sessions.list', id: expect.stringMatching(/^nerve\.sessions\.v2:\d+$/), params });
       expect(b.id).toMatch(/^\d+$/);
     });
 

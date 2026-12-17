@@ -11,7 +11,7 @@ type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecti
 
 // An opaque request ID lets the Nerve relay recognize list replies without changing
 // gateway parameters. An older relay will return the full rows as usual.
-const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v1:';
+const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v2:';
 
 interface PendingReq {
   resolve: (value: unknown) => void;
@@ -21,6 +21,8 @@ interface PendingReq {
 interface UseWebSocketReturn {
   isPollDeferred: () => boolean;
   connectionState: ConnectionState;
+  /** Unique per successful socket, even if React batches away the connecting state. */
+  connectionEpoch: number;
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
   /** Reconnect now instead of when the backoff ends. Does nothing unless the socket is reconnecting. */
@@ -98,6 +100,7 @@ function getOrCreateInstanceId(): string {
  * client works behind reverse proxies and HTTPS termination.
  */
 export function useWebSocket(): UseWebSocketReturn {
+  const [connectionEpoch, setConnectionEpoch] = useState(0);
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [connectError, setConnectError] = useState('');
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
@@ -199,7 +202,7 @@ export function useWebSocket(): UseWebSocketReturn {
         return reject(new GatewayRequestError(`unknown method: ${method}`, 'INVALID_REQUEST', { notListed: true }));
       }
       const sequence = ++reqIdRef.current;
-      const id = method === 'sessions.list' ? SESSION_LIST_PREFIX + sequence : String(sequence);
+      const id = method === 'sessions.list' || method === 'sessions.subscribe' ? SESSION_LIST_PREFIX + sequence : String(sequence);
       pendingRef.current[id] = { resolve, reject };
       try {
         ws.send(JSON.stringify({ type: 'req', id, method, params }));
@@ -374,7 +377,8 @@ export function useWebSocket(): UseWebSocketReturn {
               role: 'operator',
               scopes: ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals', 'operator.pairing'],
               auth: { token },
-              caps: ['tool-events']
+              // Keep bodies for exact chat subscriptions, not roster observers.
+              caps: ['tool-events', 'roster-message-bodies-optional']
             }
           });
           try { ws.send(handshake); } catch { stop(); return; }
@@ -401,6 +405,7 @@ export function useWebSocket(): UseWebSocketReturn {
               publishGatewayAnnouncesCapabilities(readGatewayAnnouncesCapabilities(response.payload));
               publishGatewayMethods(methodsRef.current);
               setMethods(methodsRef.current);
+              setConnectionEpoch(gen);
               setConnectionState('connected');
               settleConnectSuccess();
               watchHeartbeat(response.payload);
@@ -552,5 +557,5 @@ export function useWebSocket(): UseWebSocketReturn {
     };
   }, [clearReconnectTimeout, retryNow]);
 
-  return { connectionState, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
+  return { connectionState, connectionEpoch, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
 }

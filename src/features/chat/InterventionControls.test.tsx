@@ -402,8 +402,8 @@ describe('native intervention', () => {
     });
     pending();
     steer('input');
-    h.rpc.mockRejectedValueOnce(new Error('timeout'));
-    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key }).catch(() => {}); });
+    // A read of another conversation clears the queue and cancels what was in flight
+    await h.read({ ...two, sessionId: 'other' });
     await h.read(two);
     pending();
     steer('second');
@@ -490,6 +490,25 @@ describe('native intervention', () => {
     expect(h.result.current.intervention?.notice).toBe('Stop not confirmed.');
     await act(async () => fail());
     expect(h.result.current.intervention?.notice).toBe('Stop not confirmed.');
+  });
+
+  it('keeps Stop after a failed read, and settles a queued steer that answers after one', async () => {
+    const h = setup();
+    await h.read();
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    const q = h.result.current.intervention!;
+    let answer!: (value: unknown) => void;
+    h.rpc.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    act(() => q.act(q.rows[0], 'steer'));
+    h.rpc.mockRejectedValueOnce(new Error('timeout'));
+    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key }).catch(() => {}); });
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    await h.read();
+    expect(h.result.current.intervention!.rows[0].locked).toBe(true);
+    await act(async () => answer({ status: 'queued', reason: 'busy' }));
+    const row = h.result.current.intervention!.rows[0];
+    expect(row).toMatchObject({ locked: false, note: 'Another operation is in progress.' });
+    expect(h.result.current.intervention!.actions(row)).toEqual(['steer']);
   });
 
   it('keeps an unanswered steer locked when a failed read clears the rows', async () => {

@@ -1651,21 +1651,27 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
       historyRefreshSeqRef.current += 1;
       recoveryHook.resetRecoveryState();
-      setIsGenerating(false);
-      setRunStartedAt(null);
-      activeRunIdRef.current = null;
-      endedRunIdRef.current = null;
+      // When the roster has moved, a reply on screen that was not captured above is the new conversation's
+      const shownRun = activeRunIdRef.current ?? restoredRunIdRef.current;
+      const keepShown = rosterMoved && Boolean(shownRun) && !ids.has(shownRun!);
+      if (!keepShown) {
+        setIsGenerating(false);
+        setRunStartedAt(null);
+        activeRunIdRef.current = null;
+        endedRunIdRef.current = null;
+      }
       // Preserve finalized-run tombstones so delayed pre-reset chat_final frames cannot append
       // stale replies onto the fresh transcript, while clearing active buffers and unbased state.
-      for (const run of runsRef.current.values()) {
+      for (const [id, run] of runsRef.current) {
+        if (rosterMoved && !ids.has(id)) continue;
         run.finalized = true;
         run.status = undefined;
         run.bufferRaw = '';
         run.bufferText = '';
         run.unbased = undefined;
       }
-      pruneRunRegistry(runsRef.current, null);
-      resetStreamState();
+      pruneRunRegistry(runsRef.current, keepShown ? shownRun! : null);
+      if (!keepShown) resetStreamState();
       msgHook.setAllMessages([msg]);
       msgHook.applyMessageWindow([msg], true);
       // The new conversation may already have rows of its own

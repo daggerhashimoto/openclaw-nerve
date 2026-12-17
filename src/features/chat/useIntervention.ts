@@ -259,9 +259,9 @@ export function useIntervention(
         return answer;
       } catch (error) {
         if (current() && seq === request) {
-          clear();
-          if (denied(error)) { invalidateStop(false); void readOwn(); }
-          else set({ notice: 'Could not check pending inputs.' });
+          if (denied(error)) { clear(); invalidateStop(false); void readOwn(); }
+          // A failed read says nothing against the reply or the actions in flight: only the rows go.
+          else set({ rows: [], more: undefined, notice: 'Could not check pending inputs.' });
         }
         throw error;
       }
@@ -286,7 +286,8 @@ export function useIntervention(
         ? { ...row, locked: true, note: 'Checking status…' } : row) });
       const attempt = ++operation;
       ++seq;
-      if (action !== 'dismiss' && input.runId) unresolved.set(input.runId, { state: input.state, now: input.now });
+      const sent = { state: input.state, now: input.now };
+      if (action !== 'dismiss' && input.runId) unresolved.set(input.runId, sent);
       // A read may have moved the input on meanwhile; the answer then says nothing about it any more.
       const mark = (note: string, locked = true) => set({ rows: state.rows.map(row =>
         row.id === input.id && row.runId === input.runId && row.state === input.state && row.now === input.now
@@ -295,6 +296,9 @@ export function useIntervention(
         const answer = method === 'chat.pendingInputs.dismiss'
           ? await rpc('chat.pendingInputs.dismiss', params)
           : await rpc('chat.steerNow', params);
+        // A definite "still queued" settles this attempt, even when the display moved on meanwhile.
+        const queued = action !== 'dismiss' && (answer as { status?: string })?.status === 'queued';
+        if (queued && input.runId && unresolved.get(input.runId) === sent) unresolved.delete(input.runId);
         if (!current() || attempt !== operation) return;
         if (action === 'dismiss') {
           const result = answer as { dismissedIds?: string[]; missingIds?: string[] };
@@ -302,8 +306,6 @@ export function useIntervention(
             set({ rows: state.rows.filter(row => row.id !== input.id) });
           } else mark('Not dismissed. You can try again.', false);
         } else {
-          const queued = (answer as { status?: string })?.status === 'queued';
-          if (queued && input.runId) unresolved.delete(input.runId);
           mark(inputOutcome(action, answer), !queued);
         }
       } catch (error) {

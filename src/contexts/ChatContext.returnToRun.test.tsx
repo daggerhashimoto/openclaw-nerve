@@ -299,6 +299,25 @@ describe('ChatContext when coming back to a room mid-run', () => {
     expect(texts()).toEqual(['New question', 'New answer']);
   });
 
+  it('keeps a reply of the new conversation that an empty read restored before the reset answered', async () => {
+    const t = await setup(MAIN);
+    t.rerenderWith({ sessionId: 'physical' });
+    act(() => t.getChat().handleReset());
+    t.deferred.reset = null as unknown as () => void;
+    let pending!: Promise<void>;
+    act(() => { pending = t.getChat().confirmReset(); });
+    t.rooms[MAIN] = { history: [], sessionId: 'replacement', sessionInfo: { hasActiveRun: true }, inFlightRun: { ...IN_FLIGHT, runId: 'fresh' } };
+    t.rerenderWith({ sessionId: 'replacement' });
+    await act(async () => { await t.getChat().loadHistory(); });
+    expect(t.getChat().isGenerating).toBe(true);
+    await act(async () => { t.deferred.reset!(); await pending; });
+    await t.settle();
+    expect(t.getChat().isGenerating).toBe(true);
+    t.emit('chat', t.chatFrame({ state: 'final', runId: 'fresh',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'New answer' }], timestamp: NOW + 5_000 } }));
+    expect(t.getChat().messages.map(m => m.rawText)).toContain('New answer');
+  });
+
   it('clears the old transcript when the new conversation is empty and the roster moved first', async () => {
     const t = await setup(MAIN);
     t.rooms[MAIN] = { history: [prompt], sessionId: 'physical' };

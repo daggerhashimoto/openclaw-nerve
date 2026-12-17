@@ -89,6 +89,16 @@ function withPages(prev: Record<string, ReceiptPage>, read: Record<string, Recei
   return next;
 }
 
+/** Now can look back further than today. A read that broke off before today began still holds today whole. */
+function coversDay(page: ReceiptPage, dayStart: number): boolean {
+  return page.completeAfter !== undefined && page.completeAfter < dayStart;
+}
+
+/** How a read ended: an error naming the jobs it could not read, or live. */
+function settled(failures: string[]): SourceStatus {
+  return failures.length ? { state: 'error', error: failures.join(', ') } : { state: 'live', checkedAt: Date.now() };
+}
+
 const CRON_RUNS_RETRY_MS = [15_000, 30_000, 60_000] as const;
 
 interface Options {
@@ -104,7 +114,11 @@ interface Options {
 
 export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayStart, signal = 0 }: Options): {
   runs: Record<string, CronRunEntry[]>;
+  /** The whole window Now reads. */
   status: SourceStatus;
+  /** Today's part of that window. */
+  dayStatus: SourceStatus;
+  /** Jobs whose receipts of today can be incomplete. */
   partialJobs: ReadonlySet<string>;
   missingJobs: boolean;
 } {
@@ -112,6 +126,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
   const [missingDay, setMissingDay] = useState<number>();
   const seenJobs = useRef<{ dayStart: number; ids: Set<string> }>({ dayStart, ids: new Set() });
   const [fetchStatus, setFetchStatus] = useState<SourceStatus>({ state: 'loading' });
+  const [dayFetchStatus, setDayFetchStatus] = useState<SourceStatus>({ state: 'loading' });
   const [answered, setAnswered] = useState<string | null>(null);
   const liveSignatureRef = useRef<string | null>(null);
   const completedJobSigRef = useRef<Map<string, string>>(new Map());
@@ -185,7 +200,8 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
       const pending = asked.filter(({ id, jobSig }) => completedJobSigRef.current.get(id) !== jobSig);
       if (pending.length === 0) {
         liveSignatureRef.current = question;
-        setFetchStatus((prev) => (prev.state === 'live' ? prev : { state: 'live', checkedAt: Date.now() }));
+        setFetchStatus((prev) => (prev.state === 'live' ? prev : settled([])));
+        setDayFetchStatus((prev) => (prev.state === 'live' ? prev : settled([])));
         setAnswered((prev) => (prev === question ? prev : question));
         return;
       }
@@ -196,6 +212,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
       try {
         const wasInitial = liveSignatureRef.current === null;
         const failures: string[] = [];
+        const dayFailures: string[] = [];
         const accepted: Record<string, ReceiptPage> = {};
         for (let i = 0; i < pending.length; i += CRON_RUNS_BATCH_SIZE) {
           const batch = pending.slice(i, i + CRON_RUNS_BATCH_SIZE);
@@ -210,6 +227,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
             const { id, name, jobSig, expected } = batch[offset];
             if (result.status === 'rejected') {
               failures.push(name);
+              dayFailures.push(name);
               return;
             }
             // The gateway keeps no run history: the job is read, with no runs to add, not a failure
@@ -225,13 +243,16 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
             const { entries, interrupted } = result.value;
             if ((expected && !entries.some((entry) => entry.at >= since)) || (interrupted && !entries.length)) {
               failures.push(name);
+              dayFailures.push(name);
               return;
             }
             batchNext[id] = result.value;
             accepted[id] = result.value;
             // The rows below the break can hold the failure these recovered from: say so, and ask again
-            if (interrupted) failures.push(name);
-            else completedJobSigRef.current.set(id, jobSig);
+            if (interrupted) {
+              failures.push(name);
+              if (!coversDay(result.value, dayStart)) dayFailures.push(name);
+            } else completedJobSigRef.current.set(id, jobSig);
           });
           // Publish intermediate batches while more remain; the final batch commits atomically with status below.
           if (i + CRON_RUNS_BATCH_SIZE < pending.length && Object.keys(batchNext).length > 0) {
@@ -246,7 +267,8 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
           liveSignatureRef.current = null;
           const finishError = () => {
             if (hasAccepted) setPages((prev) => withPages(prev, accepted, since));
-            setFetchStatus({ state: 'error', error: failures.join(', ') });
+            setFetchStatus(settled(failures));
+            setDayFetchStatus(settled(dayFailures));
             setAnswered(question);
           };
           if (wasInitial) startTransition(finishError);
@@ -263,7 +285,8 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
           liveSignatureRef.current = question;
           const finishOk = () => {
             if (hasAccepted) setPages((prev) => withPages(prev, accepted, since));
-            setFetchStatus({ state: 'live', checkedAt: Date.now() });
+            setFetchStatus(settled([]));
+            setDayFetchStatus(settled([]));
             setAnswered(question);
           };
           if (wasInitial) startTransition(finishOk);
@@ -315,18 +338,19 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
     for (const job of crons) {
       const page = pages[job.id];
       if (page?.entries?.length) runs[job.id] = page.entries;
-      if (page?.partial) partialJobs.add(job.id);
+      if (page?.partial && !coversDay(page, dayStart)) partialJobs.add(job.id);
     }
     return { runs, partialJobs };
-  }, [crons, pages]);
+  }, [crons, pages, dayStart]);
 
-  const status = useMemo<SourceStatus>(() => {
+  const { status, dayStatus } = useMemo<{ status: SourceStatus; dayStatus: SourceStatus }>(() => {
+    const both = (status: SourceStatus) => ({ status, dayStatus: status });
     // Without the cron list the runs cannot be asked; the Crons note speaks for both.
-    if (cronsStatus.state !== 'live') return cronsStatus;
-    if (!signature) return { state: 'live', checkedAt: cronsStatus.checkedAt };
-    if (answered !== question) return LOADING_STATUS;
-    return fetchStatus;
-  }, [cronsStatus, signature, question, answered, fetchStatus]);
+    if (cronsStatus.state !== 'live') return both(cronsStatus);
+    if (!signature) return both({ state: 'live', checkedAt: cronsStatus.checkedAt });
+    if (answered !== question) return both(LOADING_STATUS);
+    return { status: fetchStatus, dayStatus: dayFetchStatus };
+  }, [cronsStatus, signature, question, answered, fetchStatus, dayFetchStatus]);
 
-  return { runs, status, partialJobs, missingJobs: missingDay === dayStart };
+  return { runs, status, dayStatus, partialJobs, missingJobs: missingDay === dayStart };
 }

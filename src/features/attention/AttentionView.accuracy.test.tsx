@@ -167,7 +167,7 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     });
     seenMock.mockImplementation(() => ({ seen: new Set(seenSet), mark: markSeenSpy }));
     approvalsMock.mockReturnValue({ approvals: [], status: LIVE, reload: vi.fn(), forget: vi.fn() });
-    cronRunsMock.mockReturnValue({ runs: {}, status: LIVE });
+    cronRunsMock.mockReturnValue({ runs: {}, status: LIVE, dayStatus: LIVE });
   });
 
   afterEach(() => {
@@ -196,6 +196,26 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
 
     expect(screen.queryByTestId('attention-since-line')).not.toBeNull();
+  });
+
+  it('names a failed cron history read without calling a whole Today partial', () => {
+    const failed = { state: 'error', error: 'Health ping' };
+    sourcesMock.mockReturnValue({
+      tasks: [],
+      proposals: [],
+      crons: [{ id: 'one', name: 'Health ping', enabled: true, scheduleKind: 'every', payloadKind: 'agentTurn', lastRun: new Date(NOW - MINUTE).toISOString(), lastStatus: 'ok' }],
+      sources: { tasks: LIVE, proposals: LIVE, crons: LIVE },
+      refresh: vi.fn(),
+    });
+    const cronRuns = { runs: { one: [{ at: NOW - MINUTE, status: 'ok' }] }, status: failed, partialJobs: new Set(), missingJobs: false };
+    cronRunsMock.mockReturnValue({ ...cronRuns, dayStatus: LIVE });
+    const { container, rerender } = render(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(container.textContent).toMatch(/Cron runs[^.]*Health ping/);
+    expect(screen.getByTestId('today-crons-ok').textContent).not.toContain('partial');
+
+    cronRunsMock.mockReturnValue({ ...cronRuns, dayStatus: failed });
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.getByTestId('today-crons-ok').textContent).toContain('partial');
   });
 
   it('prefers recorded inactiveAt over a slightly later stored lastLook timestamp at exact AWAY_MS boundary', () => {

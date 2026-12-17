@@ -33,6 +33,8 @@ export interface ReceiptPage {
   hasMore: boolean;
   /** The gateway stopped answering before the window was read: asking again can complete it. */
   interrupted?: boolean;
+  /** Set when unread older rows are the only gap: every receipt after this time is here. */
+  completeAfter?: number;
 }
 
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -84,7 +86,16 @@ export function parseReceiptPage(value: unknown, jobId: string): ReceiptPage {
     if (!entry || (entry.jobId && entry.jobId !== jobId)) partial = true;
     else entries.push(entry);
   }
-  return { entries, partial, hasMore: page.hasMore === true, ...(page.interrupted === true ? { interrupted: true } : {}) };
+  const interrupted = page.interrupted === true;
+  const onlyOlderMissing = interrupted && page.truncated !== true && entries.length === raw.length
+    && Array.isArray(page.gaps) && page.gaps.length > 0 && page.gaps.every((gap) => gap === 'history unavailable');
+  // Manual records come from Nerve's own ledger, whole, so they do not say how far the read got.
+  const reached = Math.min(...entries.filter((entry) => !entry.manual).map((entry) => entry.at));
+  return {
+    entries, partial, hasMore: page.hasMore === true,
+    ...(interrupted ? { interrupted } : {}),
+    ...(onlyOlderMissing && Number.isFinite(reached) ? { completeAfter: reached } : {}),
+  };
 }
 
 export function executionOf(run: CronReceipt) {

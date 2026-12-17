@@ -25,4 +25,18 @@ describe('receipt projection', () => {
     expect(parseReceiptPage({ entries: [{ jobId: 'k', ts: 1 }, {}, null], partial: false }, 'j'))
       .toMatchObject({ entries: [], partial: true });
   });
+
+  it('says how far back a read that broke off is complete, only when nothing else is uncertain', () => {
+    const page = { entries: [{ ts: 30 }, { ts: 20 }, { ts: 5, manual: true }], partial: true, interrupted: true, gaps: ['history unavailable'] };
+    expect(parseReceiptPage(page, 'j').completeAfter).toBe(20);
+    for (const other of [
+      { ...page, gaps: ['history unavailable', 'history changed'] },
+      { ...page, gaps: [] },
+      { ...page, gaps: undefined },
+      { ...page, interrupted: undefined },
+      { ...page, truncated: true },
+      { ...page, entries: [...page.entries, null] },
+      { ...page, entries: [{ ts: 5, manual: true }] },
+    ]) expect(parseReceiptPage(other, 'j')).not.toHaveProperty('completeAfter');
+  });
 });

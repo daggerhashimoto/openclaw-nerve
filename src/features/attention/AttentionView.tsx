@@ -2614,7 +2614,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     counts: { failing: counts.failing, waiting: counts.waiting },
     summaries,
     askedSummaries,
-    cronRuns,
+    cronRuns: { ...cronRuns, status: cronRuns.dayStatus },
     agentNames,
     replies,
     disconnectedSince,

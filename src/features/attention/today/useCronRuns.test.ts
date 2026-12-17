@@ -256,6 +256,36 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     expect(result.current.runs.one.map((entry) => (NOW - entry.at) / MINUTE).sort((a, b) => a - b)).toEqual([1, 5, 5, 50, 55]);
   });
 
+  it('keeps today whole when only history before today could not be read', async () => {
+    const page = (minutes: number[], gaps = ['history unavailable']) => makeResponse({ ok: true, result: {
+      entries: minutes.map((ago) => ({ ts: NOW - ago * MINUTE, status: 'ok' })), partial: true, interrupted: true, gaps } });
+    const read = async (...answers: Response[]) => {
+      const fetchMock = vi.fn();
+      for (const answer of answers) fetchMock.mockResolvedValueOnce(answer);
+      fetchMock.mockResolvedValue(makeResponse({ ok: false, error: 'down' }, 502));
+      global.fetch = fetchMock as unknown as typeof fetch;
+      const crons = [makeCron('one', 'Health ping', NOW - 6 * MINUTE)];
+      const { result } = renderHook(() =>
+        useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart: NOW - HOUR, since: NOW - 24 * HOUR }));
+      await flush(50);
+      return { result, fetchMock };
+    };
+
+    const past = await read(page([5, 90]));
+    expect(past.result.current.status).toEqual({ state: 'error', error: 'Health ping' });
+    expect(past.result.current.dayStatus.state).toBe('live');
+    expect(past.result.current.partialJobs.size).toBe(0);
+    await flush(15_100);
+    expect(past.fetchMock).toHaveBeenCalledTimes(2);
+    expect(past.result.current.dayStatus).toEqual({ state: 'error', error: 'Health ping' });
+
+    for (const answer of [page([5, 50]), page([5, 60]), page([5, 90], ['history unavailable', 'head not verified'])]) {
+      const { result } = await read(answer);
+      expect(result.current.dayStatus).toEqual({ state: 'error', error: 'Health ping' });
+      expect(result.current.partialJobs.has('one')).toBe(true);
+    }
+  });
+
   it('does not answer for a new day until it is read, also when midnight passed while hidden', async () => {
     const fetchMock = vi.fn(async () => makeResponse({ ok: true, result: { entries: [{ ts: NOW }], partial: false } }));
     global.fetch = fetchMock as unknown as typeof fetch;

@@ -392,17 +392,21 @@ describe('native intervention', () => {
 
   it('keeps the controls busy for a newer action when an older one settles late', async () => {
     const h = setup();
-    await h.read();
+    const two = history([owned, { ...owned, id: 'second', runId: 'second-run' }]);
+    await h.read(two);
     const settle: (() => void)[] = [];
     const pending = () => h.rpc.mockReturnValueOnce(new Promise(resolve => { settle.push(() => resolve({ status: 'accepted' })); }));
-    const steer = () => act(() => { const q = h.result.current.intervention!; q.act(q.rows[0], 'steer'); });
+    const steer = (id: string) => act(() => {
+      const q = h.result.current.intervention!;
+      q.act(q.rows.find(row => row.id === id)!, 'steer');
+    });
     pending();
-    steer();
+    steer('input');
     h.rpc.mockRejectedValueOnce(new Error('timeout'));
     await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key }).catch(() => {}); });
-    await h.read();
+    await h.read(two);
     pending();
-    steer();
+    steer('second');
     expect(h.result.current.intervention?.busy).toBe(true);
     await act(async () => settle[0]());
     expect(h.result.current.intervention?.busy).toBe(true);
@@ -486,5 +490,44 @@ describe('native intervention', () => {
     expect(h.result.current.intervention?.notice).toBe('Stop not confirmed.');
     await act(async () => fail());
     expect(h.result.current.intervention?.notice).toBe('Stop not confirmed.');
+  });
+
+  it('keeps an unanswered steer locked when a failed read clears the rows', async () => {
+    const h = setup();
+    await h.read();
+    const q = h.result.current.intervention!;
+    h.rpc.mockReturnValueOnce(new Promise(() => {}));
+    act(() => q.act(q.rows[0], 'steer'));
+    h.rpc.mockRejectedValueOnce(new Error('timeout'));
+    await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key }).catch(() => {}); });
+    await h.read();
+    const row = h.result.current.intervention!.rows[0];
+    expect(row.locked).toBe(true);
+    expect(h.result.current.intervention!.actions(row)).toEqual([]);
+  });
+
+  it('announces a consumption from a compatibility receipt once', async () => {
+    const h = setup();
+    act(() => h.result.current.track('submission'));
+    const read = { ...history([]), inputConsumptions: [{ runId: 'submission', consumedByEventId: 'event' }] };
+    await h.read(read);
+    expect(h.result.current.intervention?.notice).toMatch(/consumed/);
+    act(() => h.result.current.intervention!.hideNotice());
+    await h.read(read);
+    expect(h.result.current.intervention?.notice).toBeUndefined();
+  });
+
+  it('offers no Stop when history says the reply has ended, and keeps Stop free of a pending dismissal', async () => {
+    const h = setup();
+    await h.read({ ...history(), sessionInfo: { hasActiveRun: false } });
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    await h.read(history([{ ...owned, state: 'cancelled' }]));
+    const q = h.result.current.intervention!;
+    h.rpc.mockReturnValueOnce(new Promise(() => {}));
+    act(() => q.act(q.rows[0], 'dismiss'));
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    h.rpc.mockResolvedValueOnce({ aborted: true });
+    await act(async () => h.result.current.stop());
+    expect(h.rpc).toHaveBeenCalledWith('chat.abort', { sessionKey: key, sessionId, runId: 'visible' });
   });
 });

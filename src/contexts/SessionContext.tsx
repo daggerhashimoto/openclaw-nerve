@@ -1570,8 +1570,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     } finally {
       // Mirror what the gateway actually deleted, also when a later delete in the tree failed.
-      if (connection === roster.current) forgetDeletedSessions(deletedKeys.filter(key => !guarded ||
-        sessionsRef.current.find(row => getSessionKey(row) === key)?.sessionId === observed.get(key)));
+      // A row with another ID is a replacement and stays; a row a refresh already removed is cleaned up too.
+      if (connection === roster.current) forgetDeletedSessions(deletedKeys.filter(key => {
+        const row = sessionsRef.current.find(item => getSessionKey(item) === key);
+        return !guarded || !row || row.sessionId === observed.get(key);
+      }));
     }
   }, [findDescendantSessionKeys, forgetDeletedSessions, listAuthoritativeSessions, fetchAuthoritativeSessions,
     interventionAccess?.guarded, sessions, rpc, connectionEpoch]);

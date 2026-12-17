@@ -1018,6 +1018,34 @@ describe('SessionContext', () => {
       expect(deleteCalls()).toEqual([child]);
     });
 
+    it('cleans up a deleted session that a refresh already removed', async () => {
+      const target = 'agent:ops:subagent:gone';
+      let stored = [{ sessionKey: 'agent:ops:main', sessionId: 'main-id' }, { sessionKey: target, sessionId: 'gone-id' }];
+      let finish!: () => void;
+      rpcMock.mockImplementation(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: stored };
+        if (method === 'sessions.delete') {
+          await new Promise<void>(resolve => { finish = resolve; });
+          return { ok: true, deleted: true };
+        }
+        return {};
+      });
+      localStorage.setItem(PINNED_SESSIONS_STORAGE_KEY, JSON.stringify([target]));
+      resetPinnedSessionsCache();
+      onTestFinished(() => { localStorage.removeItem(PINNED_SESSIONS_STORAGE_KEY); resetPinnedSessionsCache(); });
+      const fail = vi.fn();
+      render(<SessionProvider><SessionRefreshProbe /><DeleteProbe target={target} onError={fail} /></SessionProvider>);
+      await waitFor(() => expect(listedKeys()).toContain(target));
+      await act(async () => screen.getByTestId('delete').click());
+      await waitFor(() => expect(deleteCalls()).toEqual([target]));
+      stored = [stored[0]];
+      await act(async () => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(listedKeys()).not.toContain(target));
+      await act(async () => { finish(); });
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(PINNED_SESSIONS_STORAGE_KEY) ?? '[]')).not.toContain(target));
+      expect(fail).not.toHaveBeenCalled();
+    });
+
     it('refuses an agent main session up front instead of deleting its children first', async () => {
       installDeleteGateway([
         { sessionKey: 'agent:main:main', label: 'Main' },

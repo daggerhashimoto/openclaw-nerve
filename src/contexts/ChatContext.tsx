@@ -1600,12 +1600,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         throw new Error('Conversation changed. Refresh and confirm again.');
       }
       await rpc('sessions.reset', { key: resetSession, ...(guarded ? { expectedSessionId: target?.id } : {}) });
-      // The roster can show the new conversation before this answer comes. The old one is over either
-      // way, but what is on screen may by then belong to the new one.
-      const replaced = Boolean(target && sessionsRef.current.find(row => getSessionKey(row) === resetSession)?.sessionId !== target.id);
-      if (!replaced) clearIntervention();
+      // The roster and the history can both show the new conversation before this answer comes. The old
+      // one is over either way. What the screen shows decides what goes: a transcript read from the new
+      // conversation stays, one of the old conversation (or of none known) is cleared.
+      const rosterMoved = Boolean(target && sessionsRef.current.find(row => getSessionKey(row) === resetSession)?.sessionId !== target.id);
+      const shown = currentSessionRef.current === resetSession ? msgHook.heldSessionId(resetSession) : null;
+      const replaced = Boolean(target && shown && shown !== target.id);
+      if (!rosterMoved && !replaced) clearIntervention();
       if (resetRuns !== resetRunsRef.current) return;
-      if (!replaced && currentSessionRef.current === resetSession) {
+      if (!rosterMoved && !replaced && currentSessionRef.current === resetSession) {
         for (const id of runsRef.current.keys()) ids.add(id);
       }
       for (const id of ids) resetRuns.set(id, resetSession);
@@ -1665,6 +1668,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       resetStreamState();
       msgHook.setAllMessages([msg]);
       msgHook.applyMessageWindow([msg], true);
+      // The new conversation may already have rows of its own
+      if (rosterMoved) historyLoadRef.current = loadHistory(resetSession, { restart: true });
     } catch (e) {
       if (currentSessionRef.current !== resetSession) return;
       const errMsg = e instanceof Error ? e.message : String(e);

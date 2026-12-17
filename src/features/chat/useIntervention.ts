@@ -60,7 +60,8 @@ function remember(local: Set<string>, runId: string) {
 function stopTarget(row: Session | undefined, display: Display, selected: string | null) {
   const ids = row?.activeRunIds;
   const exact = display.exact;
-  if (!row || !writable(row) || display.ready === false || display.busy) return;
+  // Queue actions have their own busy state; Stop does not wait for them.
+  if (!row || !writable(row) || display.ready === false || display.active === false) return;
   let id = selected;
   if (id === null) {
     if (!display.ready || !display.snapshotFree || row.hasActiveRun === false ||
@@ -154,6 +155,10 @@ export function useIntervention(
     let timer: ReturnType<typeof setTimeout>;
     let poll: ReturnType<typeof setTimeout>;
     let lastStop: string | undefined;
+    let stopAttempt = 0;
+    // Steer and Send now attempts without a final answer, by submission and the state they were sent for.
+    // A failed read can clear the rows; it must not make these sendable again.
+    const unresolved = new Map<string, Pick<PendingInput, 'state' | 'now'>>();
     // The newest read that had begun when a Stop ended without confirmation; only a later one is evidence.
     let stopUnconfirmedAt: number | undefined;
     const current = () => live && latest.current.scope === scope;
@@ -205,14 +210,24 @@ export function useIntervention(
         : { rows: [], confirmed: 0 };
       const next = read.pendingInputs?.nextBefore;
       const more = Number.isSafeInteger(next) && next! > 0 && (!before || next! < before) ? next : undefined;
-      for (const receipt of Array.isArray(read.inputReceipts) ? read.inputReceipts : []) {
+      // The same receipts reconciliation trusts: the new form, or the compatibility list when it is absent.
+      const receipts = Array.isArray(read.inputReceipts) ? read.inputReceipts
+        : Array.isArray(read.inputConsumptions) ? read.inputConsumptions.map(receipt => ({ ...receipt, state: 'consumed' })) : [];
+      for (const receipt of receipts) {
         if ((receipt?.state === 'consumed' && validId(receipt.consumedByEventId)) || receipt?.cancelled === true) {
           local.delete(receipt.runId);
+          unresolved.delete(receipt.runId);
         }
       }
+      for (const [id, sent] of unresolved) {
+        const shown = rows.find(row => row.runId === id);
+        if (shown && (shown.state !== sent.state || shown.now !== sent.now)) unresolved.delete(id);
+      }
+      const held = rows.map(row => row.runId && unresolved.has(row.runId) && !row.locked
+        ? { ...row, locked: true, note: row.note ?? 'Outcome unknown. Do not resend.' } : row);
       const ready = !ownOnly && (!info || writable(info));
       const active = Array.isArray(exact) ? exact.length > 0 : runId ? true : info?.hasActiveRun;
-      set({ rows, more: access?.read ? more : undefined, ready,
+      set({ rows: held, more: access?.read ? more : undefined, ready,
         snapshotFree: read.inFlightRun == null && info?.hasActiveRun !== false,
         exact: Array.isArray(exact) ? exact : undefined, runId: lastStop === runId ? undefined : runId, active,
         ...(retryStop ? { stopping: undefined } : {}),
@@ -271,6 +286,7 @@ export function useIntervention(
         ? { ...row, locked: true, note: 'Checking status…' } : row) });
       const attempt = ++operation;
       ++seq;
+      if (action !== 'dismiss' && input.runId) unresolved.set(input.runId, { state: input.state, now: input.now });
       // A read may have moved the input on meanwhile; the answer then says nothing about it any more.
       const mark = (note: string, locked = true) => set({ rows: state.rows.map(row =>
         row.id === input.id && row.runId === input.runId && row.state === input.state && row.now === input.now
@@ -286,7 +302,9 @@ export function useIntervention(
             set({ rows: state.rows.filter(row => row.id !== input.id) });
           } else mark('Not dismissed. You can try again.', false);
         } else {
-          mark(inputOutcome(action, answer), (answer as { status?: string })?.status !== 'queued');
+          const queued = (answer as { status?: string })?.status === 'queued';
+          if (queued && input.runId) unresolved.delete(input.runId);
+          mark(inputOutcome(action, answer), !queued);
         }
       } catch (error) {
         if (!current() || attempt !== operation) return;
@@ -303,21 +321,21 @@ export function useIntervention(
           latest.current.resolveStop(state) !== runId) return;
       lastStop = runId;
       stopUnconfirmedAt = undefined;
-      const attempt = ++operation;
-      set({ busy: true, stopping: runId, notice: 'Requesting stop…' });
+      const attempt = ++stopAttempt;
+      set({ stopping: runId, notice: 'Requesting stop…' });
       try {
         const result = await rpc('chat.abort', { sessionKey: key, sessionId, runId }) as { aborted?: boolean };
         if (result?.aborted !== true) stopUnconfirmedAt = seq;
-        if (attempt === operation) set({ notice: result?.aborted === true ? 'Stop requested for this reply.' : 'Stop not confirmed.' });
+        if (attempt === stopAttempt) set({ notice: result?.aborted === true ? 'Stop requested for this reply.' : 'Stop not confirmed.' });
       } catch (error) {
         if (denied(error)) {
           if (current()) { invalidateStop(false); clear(); }
         } else {
           stopUnconfirmedAt = seq;
-          if (attempt === operation) set({ notice: 'Stop not confirmed.' });
+          if (attempt === stopAttempt) set({ notice: 'Stop not confirmed.' });
         }
       } finally {
-        if (current() && attempt === operation) { set({ busy: false }); schedule(); }
+        if (current() && attempt === stopAttempt) schedule();
       }
     }
     controller.current = { history: observe, track, act, stop, refresh, clear, hideNotice: () => set({ notice: undefined }) };

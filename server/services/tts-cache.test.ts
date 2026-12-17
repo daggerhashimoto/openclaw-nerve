@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // Mock config before importing the module
 vi.mock('../lib/config.js', () => ({
   config: {
-    ttsCacheTtlMs: 5000, // 5 seconds for testing
+    ttsCacheTtlMs: 5000,
     ttsCacheMax: 3,
   },
 }));
@@ -86,7 +86,7 @@ describe('tts-cache', () => {
 
   it('should enforce memory budget (100 MB)', () => {
     // Create buffers that total over 100MB
-    const big = Buffer.alloc(40 * 1024 * 1024); // 40 MB each
+    const big = Buffer.alloc(40 * 1024 * 1024);
 
     setTtsCache('a', big);
     setTtsCache('b', big);
@@ -96,7 +96,7 @@ describe('tts-cache', () => {
 
     // Adding a third 40MB buffer → 120MB total, should evict oldest to get under budget
     setTtsCache('c', big);
-    expect(getTtsCache('a')).toBeNull(); // evicted
+    expect(getTtsCache('a')).toBeNull();
     expect(getTtsCache('c')).not.toBeNull();
   });
 

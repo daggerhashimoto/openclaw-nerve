@@ -15,7 +15,7 @@ import { transcribe as transcribeOpenAI } from '../services/openai-whisper.js';
 import { transcribeLocal, isModelAvailable, getActiveModel, setWhisperModel, getDownloadProgress, getSystemInfo } from '../services/whisper-local.js';
 import { rateLimitTranscribe, rateLimitGeneral } from '../middleware/rate-limit.js';
 
-const MAX_FILE_SIZE = config.limits.transcribe; // 12 MB
+const MAX_FILE_SIZE = config.limits.transcribe;
 
 /** MIME types accepted for transcription */
 const ALLOWED_AUDIO_TYPES = new Set([
@@ -231,12 +231,12 @@ app.get('/api/language/support', rateLimitGeneral, (c) => {
     edgeTtsVoices: l.edgeTtsVoices,
     stt: {
       local: l.code === 'en' || isMultilingual,
-      openai: true, // OpenAI Whisper supports all languages
+      openai: true,
     },
     tts: {
-      edge: true, // All supported languages have Edge voices
+      edge: true,
       qwen3: l.qwen3Language !== null,
-      openai: true, // OpenAI auto-detects
+      openai: true,
     },
   }));
 

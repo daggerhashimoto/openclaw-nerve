@@ -527,7 +527,9 @@ export function useModelEffort(): UseModelEffortReturn {
     } else {
       const nextEffortSelection = currentSessionThinking || INHERITED_EFFORT_VALUE;
       setSelectedEffort(nextEffortSelection);
-      try { localStorage.setItem(getEffortKey(currentSession), nextEffortSelection); } catch { /* ignore */ }
+      try { localStorage.setItem(getEffortKey(currentSession), nextEffortSelection); } catch {
+        /* ignore */
+      }
     }
   }
 
@@ -639,7 +641,9 @@ export function useModelEffort(): UseModelEffortReturn {
           if (data.model != null) resolvedModel = data.model;
           if (!resolvedThinking) resolvedThinking = normalizeThinkingLevel(data.thinking);
         }
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
 
       if (resolvedThinking && !signal.cancelled) {
         setResolvedSessionThinking(prev => prev[currentSession] === resolvedThinking
@@ -662,7 +666,9 @@ export function useModelEffort(): UseModelEffortReturn {
               const job = jobs.find((j: { id: string }) => j.id === jobIdMatch[1]);
               if (job?.payload?.model) resolvedModel = job.payload.model;
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         }
       }
 
@@ -737,7 +743,9 @@ export function useModelEffort(): UseModelEffortReturn {
     setSelectedModel(next);
     // Lock sync-back so polling doesn't revert the optimistic update
     modelLockUntilRef.current = Date.now() + OPTIMISTIC_LOCK_MS;
-    try { localStorage.setItem(MODEL_KEY, next); } catch { /* ignore */ }
+    try { localStorage.setItem(MODEL_KEY, next); } catch {
+      /* ignore */
+    }
 
     // Cancel any pending confirmation poll from a previous rapid change
     if (confirmTimerRef.current) {
@@ -803,7 +811,9 @@ export function useModelEffort(): UseModelEffortReturn {
               next = alt.id;
               patchModel = alt.id;
               if (currentSessionRef.current === pickedInRoom) setSelectedModel(next);
-              try { localStorage.setItem(MODEL_KEY, next); } catch { /* ignore */ }
+              try { localStorage.setItem(MODEL_KEY, next); } catch {
+                /* ignore */
+              }
               wsSucceeded = true;
             } catch (alternativeErr) {
               if (isGatewayBusy(alternativeErr)) throw alternativeErr;
@@ -883,7 +893,9 @@ export function useModelEffort(): UseModelEffortReturn {
       if (!stillInRoom()) return;
       setSelectedModel(prev);
       modelLockUntilRef.current = 0;
-      try { localStorage.setItem(MODEL_KEY, prev); } catch { /* ignore */ }
+      try { localStorage.setItem(MODEL_KEY, prev); } catch {
+        /* ignore */
+      }
 
       const refusal = err instanceof PickRefused ? err.refusal : null;
       const restriction = refusal ? readRuntimeRestriction(refusal) : null;
@@ -924,7 +936,9 @@ export function useModelEffort(): UseModelEffortReturn {
       await rpc('sessions.patch', nativePermissionsPatch(sessionKey, pickedModel, restriction));
       recordPickedModel(sessionKey, pickedModel);
       void refreshSessions();
-      try { localStorage.setItem(MODEL_KEY, pickedModel); } catch { /* ignore */ }
+      try { localStorage.setItem(MODEL_KEY, pickedModel); } catch {
+        /* ignore */
+      }
     } catch (err) {
       if (!inRoom()) return;
       setSelectedModel(selectedModel);
@@ -1001,7 +1015,9 @@ export function useModelEffort(): UseModelEffortReturn {
     const nextEffort = next as EffortSelection;
     setSelectedEffort(nextEffort);
     effortLockUntilRef.current = Date.now() + OPTIMISTIC_LOCK_MS;
-    try { localStorage.setItem(getEffortKey(pickedInRoom), nextEffort); } catch { /* ignore */ }
+    try { localStorage.setItem(getEffortKey(pickedInRoom), nextEffort); } catch {
+      /* ignore */
+    }
 
     if (effortUnlockTimerRef.current) {
       clearTimeout(effortUnlockTimerRef.current);
@@ -1054,7 +1070,9 @@ export function useModelEffort(): UseModelEffortReturn {
       const errMsg = (err as Error).message || 'Unknown error';
       console.warn('[useModelEffort] All effort change attempts failed:', errMsg);
       const prev = pick.confirmed;
-      try { localStorage.setItem(getEffortKey(pickedInRoom), prev); } catch { /* ignore */ }
+      try { localStorage.setItem(getEffortKey(pickedInRoom), prev); } catch {
+        /* ignore */
+      }
       if (!stillInRoom()) return;
       setSelectedEffort(prev);
       effortLockUntilRef.current = 0;

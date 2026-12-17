@@ -399,7 +399,7 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
     const postReadyOffset = buffer.length;
     pty.write('/usage\r');
     await sleep(1000);
-    pty.write('\r'); // confirmation Enter
+    pty.write('\r');
 
     // Step 5: Poll for usage data to appear (max 10s)
     const gotUsage = await pollFor(

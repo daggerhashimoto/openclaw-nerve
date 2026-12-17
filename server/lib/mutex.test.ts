@@ -66,7 +66,7 @@ describe('createMutex', () => {
     );
 
     await Promise.all(promises);
-    expect(counter).toBe(10); // Without mutex this would likely be < 10
+    expect(counter).toBe(10);
   });
 
   it('should create independent mutexes', async () => {

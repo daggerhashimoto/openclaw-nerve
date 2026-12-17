@@ -284,7 +284,7 @@ describe('transcribe routes', () => {
       const json = (await res.json()) as { languages: Array<Record<string, unknown>>; currentModel: string; isMultilingual: boolean };
       expect(Array.isArray(json.languages)).toBe(true);
       expect(json.currentModel).toBe('base.en');
-      expect(json.isMultilingual).toBe(false);  // base.en ends with .en
+      expect(json.isMultilingual).toBe(false);
     });
   });
 });

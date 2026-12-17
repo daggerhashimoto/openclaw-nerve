@@ -31,7 +31,7 @@ const MAX_STORE_SIZE = 10_000;
 
 // Cleanup old entries every 5 minutes
 const CLEANUP_INTERVAL = 5 * 60 * 1000;
-const MAX_WINDOW_MS = 60 * 1000; // largest window used by any preset
+const MAX_WINDOW_MS = 60 * 1000;
 
 function cleanup(): void {
   const now = Date.now();
@@ -46,7 +46,7 @@ function cleanup(): void {
 
 // Interval-based cleanup so entries don't pile up during idle periods
 const cleanupInterval = setInterval(cleanup, CLEANUP_INTERVAL);
-cleanupInterval.unref(); // don't keep process alive just for cleanup
+cleanupInterval.unref();
 
 /**
  * Trusted proxy IPs that are allowed to set X-Forwarded-For / X-Real-IP.

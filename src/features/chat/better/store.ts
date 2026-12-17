@@ -112,7 +112,9 @@ export function getBetterRun(sessionKey: string): BetterRun | null {
 function changed() {
   version += 1;
   for (const listener of listeners) {
-    try { listener(); } catch { /* a broken subscriber must not stop the others */ }
+    try { listener(); } catch {
+      /* a broken subscriber must not stop the others */
+    }
   }
 }
 
@@ -175,11 +177,15 @@ function writeReceipt(run: BetterRun) {
     ...(run.undoText !== undefined ? { undoText: run.undoText } : {}),
     ...(run.startedAt !== undefined ? { startedAt: run.startedAt } : {}),
   };
-  try { localStorage.setItem(storageKey(run.sessionKey), JSON.stringify(held)); } catch { /* private mode, quota */ }
+  try { localStorage.setItem(storageKey(run.sessionKey), JSON.stringify(held)); } catch {
+    /* private mode, quota */
+  }
 }
 
 function clearReceipt(sessionKey: string) {
-  try { localStorage.removeItem(storageKey(sessionKey)); } catch { /* ignore */ }
+  try { localStorage.removeItem(storageKey(sessionKey)); } catch {
+    /* ignore */
+  }
 }
 
 // ------------------------------------------------------------------ wiring

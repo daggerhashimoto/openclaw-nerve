@@ -87,7 +87,7 @@ export default defineConfig({
     },
   },
   build: {
-    sourcemap: false, // No sourcemaps in production
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks(id) {

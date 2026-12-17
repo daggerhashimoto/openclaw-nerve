@@ -333,7 +333,7 @@ export function useKanbanDragDrop({
       if (!task) return;
       dropIntentRef.current = null;
       setActiveTask(task);
-      snapshotRef.current = tasks.map((t) => ({ ...t })); // deep-ish clone
+      snapshotRef.current = tasks.map((t) => ({ ...t }));
     },
     [tasks],
   );
@@ -392,7 +392,7 @@ export function useKanbanDragDrop({
         // Ensure moved card is at newIndex
         const withoutActive = destAll.filter((t) => t.id !== activeId);
         const activeItem = destAll.find((t) => t.id === activeId);
-        if (!activeItem) return prev; // task deleted concurrently, bail out
+        if (!activeItem) return prev;
         withoutActive.splice(newIndex, 0, activeItem);
 
         const orderMap = new Map<string, number>();

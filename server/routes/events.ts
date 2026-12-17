@@ -31,7 +31,7 @@ class SSEBroadcaster extends EventEmitter {
 
   private constructor() {
     super();
-    this.setMaxListeners(100); // one per connected client
+    this.setMaxListeners(100);
   }
 
   static getInstance(): SSEBroadcaster {

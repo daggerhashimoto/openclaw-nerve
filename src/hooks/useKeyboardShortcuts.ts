@@ -2,7 +2,7 @@ import { useEffect, useCallback, useRef } from 'react';
 
 export interface ShortcutConfig {
   key: string;
-  meta?: boolean;      // Cmd on Mac, Ctrl on Win/Linux
+  meta?: boolean;
   ctrl?: boolean;
   shift?: boolean;
   alt?: boolean;

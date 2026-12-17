@@ -467,7 +467,7 @@ describe('sessions routes', () => {
     const res = await app.request('/api/sessions/spawn-subagent', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ task: 'do something' }), // missing parentSessionKey
+      body: JSON.stringify({ task: 'do something' }),
     });
     expect(res.status).toBe(400);
     const json = (await res.json()) as Record<string, unknown>;

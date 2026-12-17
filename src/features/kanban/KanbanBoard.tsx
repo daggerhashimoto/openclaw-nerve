@@ -153,7 +153,7 @@ export const KanbanBoard = memo(function KanbanBoard({
       clearDragResetTimer();
       setDragError(null);
       isDraggingRef.current = true;
-      setDragOverride(propTasks); // snapshot current state
+      setDragOverride(propTasks);
       onDragStart(event);
     },
     [clearDragResetTimer, onDragStart, propTasks],

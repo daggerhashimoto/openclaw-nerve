@@ -22,7 +22,7 @@ interface VersionCache {
   checkedAt: number;
 }
 
-const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const CACHE_TTL_MS = 60 * 60 * 1000;
 let cache: VersionCache | null = null;
 let inFlightCheck: Promise<{ version: string; source: 'release' | 'tag' } | null> | null = null;
 const projectDir = resolve(__dirname, '../..');
@@ -42,7 +42,7 @@ function readSudoRestartUnit(): string | null {
   try {
     return sudoRestartUnitFromCgroup(readFileSync('/proc/self/cgroup', 'utf-8'), process.getuid?.());
   } catch {
-    return null; // not Linux
+    return null;
   }
 }
 

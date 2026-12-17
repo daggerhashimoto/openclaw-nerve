@@ -204,7 +204,9 @@ function readSystemdGatewayToken(): string | null {
       const content = readFileSync(p, 'utf-8');
       const match = content.match(/OPENCLAW_GATEWAY_TOKEN=(\S+)/);
       if (match?.[1]) return match[1];
-    } catch { /* skip */ }
+    } catch {
+      /* skip */
+    }
   }
   return null;
 }
@@ -918,12 +920,12 @@ function needsPrePair(gatewayToken?: string): boolean {
   try {
     const paired = JSON.parse(readFileSync(pairedPath, 'utf-8')) as Record<string, unknown>;
 
-    if (!existsSync(identityPath)) return true; // No Nerve identity yet
+    if (!existsSync(identityPath)) return true;
 
     const stored = JSON.parse(readFileSync(identityPath, 'utf-8'));
     const deviceId = stored.deviceId;
 
-    if (!paired[deviceId]) return true; // Nerve not registered
+    if (!paired[deviceId]) return true;
 
     const existing = paired[deviceId] as {
       scopes?: string[];

@@ -68,7 +68,10 @@ beforeAll(async () => {
   dataDir = await makeTempDir('nerve-data');
   nerveWorkspace = await makeTempDir('nerve-workspace');
   process.env.NERVE_DATA_DIR = dataDir;
-  app.route('/', (await import(/* @vite-ignore */ FILE_BROWSER_ROUTES) as { default: Hono }).default);
+  app.route('/', (await import(
+    /* @vite-ignore */
+    FILE_BROWSER_ROUTES
+  ) as { default: Hono }).default);
   home = await makeHermesHome();
   h = await startHarness({ env: { HERMES_SIDECAR_HERMES_HOME: home } });
   const mutable = nerveConfig as unknown as Record<string, unknown>;

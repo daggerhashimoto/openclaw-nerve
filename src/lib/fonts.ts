@@ -6,7 +6,7 @@ export interface Font {
   name: FontName;
   label: string;
   family: string;
-  googleFontsUrl?: string; // URL for lazy-loading from Google Fonts
+  googleFontsUrl?: string;
 }
 
 /**

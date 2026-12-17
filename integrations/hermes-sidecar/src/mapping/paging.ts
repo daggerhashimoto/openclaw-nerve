@@ -59,7 +59,7 @@ export function utf8Bytes(value: unknown): number {
  */
 export class PageBudget<T> {
   private readonly items: T[] = [];
-  private bytes = 2; // "[" and "]"
+  private bytes = 2;
   private readonly limit: number;
   private readonly maxBytes: number;
 

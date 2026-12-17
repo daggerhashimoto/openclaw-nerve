@@ -3807,10 +3807,10 @@ describe('SessionContext', () => {
       await screen.findByText('Cron: Nightly');
 
       await act(async () => {
-        screen.getByTestId('refresh-sessions').click(); // A: held
+        screen.getByTestId('refresh-sessions').click();
       });
       await act(async () => {
-        screen.getByTestId('refresh-sessions').click(); // B: finds the file
+        screen.getByTestId('refresh-sessions').click();
       });
       await waitFor(() => expect(hiddenCount).toBe(3));
       await act(async () => {
@@ -3818,7 +3818,7 @@ describe('SessionContext', () => {
       });
 
       await act(async () => {
-        screen.getByTestId('refresh-sessions').click(); // C: must still ask
+        screen.getByTestId('refresh-sessions').click();
       });
       await waitFor(() => expect(hiddenCount).toBe(4));
       expect(screen.getByText('Cron: Nightly')).toBeInTheDocument();
@@ -3880,7 +3880,7 @@ describe('SessionContext', () => {
       render(<SessionProvider><SessionLabels /><SessionRefreshProbe /></SessionProvider>);
       await waitFor(() => expect(hiddenCount).toBe(1));
       await act(async () => {
-        screen.getByTestId('refresh-sessions').click(); // reports missing and starts the pause
+        screen.getByTestId('refresh-sessions').click();
       });
       await waitFor(() => expect(hiddenCount).toBe(2));
       await act(async () => {
@@ -3888,7 +3888,7 @@ describe('SessionContext', () => {
       });
 
       await act(async () => {
-        screen.getByTestId('refresh-sessions').click(); // must ask despite the pause
+        screen.getByTestId('refresh-sessions').click();
       });
       await waitFor(() => expect(hiddenCount).toBe(3));
       expect(await screen.findByText('Cron: Nightly')).toBeInTheDocument();

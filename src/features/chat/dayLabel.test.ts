@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { dayKey, dayLabel } from './utils';
 
 describe('dayLabel', () => {
-  const now = new Date(2026, 10, 2, 15, 30); // 2 Nov 2026, local time
+  const now = new Date(2026, 10, 2, 15, 30);
 
   it('names today and yesterday in words', () => {
     expect(dayLabel(new Date(2026, 10, 2, 1, 0), now)).toBe('Today');

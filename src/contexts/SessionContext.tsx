@@ -419,7 +419,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setCurrentSessionRaw(key);
     if (!night || !unreadSessionKeysRef.current.get(key)) markSessionRead(key);
     if (key) {
-      try { sessionStorage.setItem(OPEN_SESSION_STORAGE_KEY, key); } catch { /* ignore storage errors */ }
+      try { sessionStorage.setItem(OPEN_SESSION_STORAGE_KEY, key); } catch {
+        /* ignore storage errors */
+      }
     }
   }, [markSessionRead, night]);
 

@@ -99,7 +99,7 @@ const EMPTY_COLON_ASSIGNMENT = /^((?:export\s+)?[\w.-]+):\s*$/;
 /** The comment lines that sit directly above a key, with no blank line between. */
 function commentRunAbove(gap: string): string[] {
   const lines = gap.split('\n');
-  lines.pop(); // what precedes the key on its own line: indentation only
+  lines.pop();
   const run: string[] = [];
   while (lines.length > 0 && lines[lines.length - 1].trim().startsWith('#')) {
     run.unshift(lines.pop()!.trim());
@@ -126,7 +126,7 @@ export function extractUnmanagedEntries(content: string): string[] {
     consumed = end;
     const key = match[1];
     if (MANAGED_KEY_SET.has(key)) continue;
-    kept.delete(key); // re-insert so the entry sits where its last assignment was
+    kept.delete(key);
     const assignment = match[0].trim().replace(EMPTY_COLON_ASSIGNMENT, '$1=');
     kept.set(key, [...commentRunAbove(gap), assignment].join('\n'));
   }
@@ -256,7 +256,9 @@ function writePrivateFile(destination: string, content: string | Buffer): void {
     }
     renameSync(tmpPath, destination);
   } catch (err) {
-    try { unlinkSync(tmpPath); } catch { /* preserve the original failure */ }
+    try { unlinkSync(tmpPath); } catch {
+      /* preserve the original failure */
+    }
     throw err;
   }
 }

@@ -47,19 +47,19 @@ describe('unread sessions logic', () => {
   it('does not mark subagent as unread if currently viewing it', () => {
     const set = new Set<string>();
     const result = addUnread(set, subagentKey, subagentKey);
-    expect(result).toBe(set); // same reference — no change
+    expect(result).toBe(set);
   });
 
   it('does not mark main session as unread', () => {
     const set = new Set<string>();
     const result = addUnread(set, mainKey, 'some:other:session');
-    expect(result).toBe(set); // same reference — no change
+    expect(result).toBe(set);
   });
 
   it('does not duplicate if already unread', () => {
     const set = new Set<string>([subagentKey]);
     const result = addUnread(set, subagentKey, mainKey);
-    expect(result).toBe(set); // same reference — no change
+    expect(result).toBe(set);
   });
 
   it('clears unread when session is selected (markSessionRead)', () => {

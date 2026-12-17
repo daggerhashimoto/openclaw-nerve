@@ -45,7 +45,9 @@ export function generateSelfSignedCert(projectRoot: string): CertResult {
       ],
       { stdio: 'pipe', timeout: 15_000 },
     );
-    try { chmodSync(keyPath, 0o600); } catch { /* non-fatal */ }
+    try { chmodSync(keyPath, 0o600); } catch {
+      /* non-fatal */
+    }
     return { ok: true, message: 'Self-signed certificate generated at certs/' };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

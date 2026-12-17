@@ -97,7 +97,7 @@ describe('orchestrate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.detectServiceManager.mockReturnValue(null);
-    vi.mocked(resolveVersion).mockReset(); // drops a once-value a failed test left unused
+    vi.mocked(resolveVersion).mockReset();
     mocks.refreshBundledSkills.mockReturnValue({ ok: true });
     mocks.rollback.mockResolvedValue({ success: true, snapshot: { version: '1.0.0' } });
     mocks.checkHealth.mockResolvedValue({ healthy: true, versionMatch: true, reportedVersion: '1.1.0' });

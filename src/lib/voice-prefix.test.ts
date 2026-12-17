@@ -34,15 +34,15 @@ describe('Voice Prefix Detection', () => {
 
     it('should reject non-voice messages', () => {
       expect(isVoiceMessage('hello world')).toBe(false);
-      expect(isVoiceMessage('[Voice] hello')).toBe(false); // Case sensitive
+      expect(isVoiceMessage('[Voice] hello')).toBe(false);
       expect(isVoiceMessage('[VOICE] hello')).toBe(false);
       expect(isVoiceMessage('voice hello')).toBe(false);
       expect(isVoiceMessage('')).toBe(false);
     });
 
     it('should reject partial matches', () => {
-      expect(isVoiceMessage('[voice]hello')).toBe(false); // Missing space
-      expect(isVoiceMessage(' [voice] hello')).toBe(false); // Leading space
+      expect(isVoiceMessage('[voice]hello')).toBe(false);
+      expect(isVoiceMessage(' [voice] hello')).toBe(false);
       expect(isVoiceMessage('message [voice] inside')).toBe(false);
     });
 

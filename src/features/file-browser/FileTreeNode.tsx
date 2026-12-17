@@ -245,7 +245,7 @@ export function FileTreeNode({
             <ChevronRight className="shrink-0 text-muted-foreground" size={14} />
           )
         ) : (
-          <span className="shrink-0 w-3.5" /> /* spacer for alignment */
+          <span className="shrink-0 w-3.5" />
         )}
 
         {/* No type icons: the chevron says folder, weight says folder, and the name does the rest */}

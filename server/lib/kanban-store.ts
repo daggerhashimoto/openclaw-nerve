@@ -24,10 +24,10 @@ import { createMutex } from './mutex.js';
 function slugify(title: string, max = 30): string {
   return title
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')   // non-alphanumeric → dash
-    .replace(/^-+|-+$/g, '')        // trim leading/trailing dashes
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
     .slice(0, max)
-    .replace(/-+$/, '');            // trim trailing dash after slice
+    .replace(/-+$/, '');
 }
 
 /** Build a unique task ID from the title, appending -2, -3… on collision. */

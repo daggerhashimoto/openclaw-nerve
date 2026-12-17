@@ -183,7 +183,7 @@ describe('BoundedWebSocketSender', () => {
     let accepted = 0;
     while (sender.send(Buffer.alloc(64 * 1024), true)) accepted++;
 
-    expect(accepted).toBe(16); // 16 x 64 KiB fills the 1 MiB queue cap
+    expect(accepted).toBe(16);
     expect(socket.sent).toHaveLength(1);
     expect(socket.bufferedAmount).toBe(20 * MiB);
     expect(onOverflow).toHaveBeenCalledTimes(1);

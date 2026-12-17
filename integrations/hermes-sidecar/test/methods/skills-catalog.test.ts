@@ -59,15 +59,15 @@ describe('skills config block', () => {
 
   it('answers unknown for forms it does not take on', () => {
     for (const text of [
-      'skills:\n  disabled: &a [x]\n', // anchor
-      'skills:\n  disabled:\n    - x\n    nested: y\n', // not a list
-      'skills:\n  disabled: [x\n', // unterminated
-      'skills:\n  disabled: [x]\n  disabled: [y]\n', // twice
-      'skills:\n  disabled: [x]\nskills:\n  disabled: [y]\n', // block twice
-      'skills: {disabled: [x]}\n', // flow mapping
-      '"skills":\n  disabled: [x]\n', // a quoted key
-      'skills:\n\tdisabled: [x]\n', // tab
-      'a: 1\n---\nskills:\n  disabled: [x]\n', // two documents
+      'skills:\n  disabled: &a [x]\n',
+      'skills:\n  disabled:\n    - x\n    nested: y\n',
+      'skills:\n  disabled: [x\n',
+      'skills:\n  disabled: [x]\n  disabled: [y]\n',
+      'skills:\n  disabled: [x]\nskills:\n  disabled: [y]\n',
+      'skills: {disabled: [x]}\n',
+      '"skills":\n  disabled: [x]\n',
+      'skills:\n\tdisabled: [x]\n',
+      'a: 1\n---\nskills:\n  disabled: [x]\n',
       'skills:\n  platform_disabled:\n    api_server: *b\n',
     ]) {
       expect(parseSkillsConfig(text), text).toBeNull();

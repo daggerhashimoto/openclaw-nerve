@@ -43,7 +43,7 @@ export function openFrameLog(file: string, secrets: readonly string[], maxBytes 
     throw new Error(`cannot make the frame log private (chmod 600 ${file}): ${code}`);
   }
   const stream = fs.createWriteStream(file, { fd, flags: 'a' });
-  stream.on('error', () => { /* a debugging aid must never take the sidecar down */ });
+  stream.on('error', () => {});
   let written = 0;
   try {
     written = fs.statSync(file).size;

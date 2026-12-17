@@ -330,7 +330,7 @@ export class GatewayEndpoint<Ctx> {
       if (conn.ready) conn.sendEvent('shutdown', { reason });
     }
     await Promise.all(conns.map((conn) => new Promise<void>((resolve) => {
-      if (conn.ws.readyState === 3 /* CLOSED */) return resolve();
+      if (conn.ws.readyState === 3) return resolve();
       const timer = setTimeout(() => { conn.ws.terminate(); resolve(); }, timeoutMs);
       timer.unref();
       conn.ws.once('close', () => { clearTimeout(timer); resolve(); });

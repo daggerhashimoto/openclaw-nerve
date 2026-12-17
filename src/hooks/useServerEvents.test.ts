@@ -10,7 +10,7 @@ class MockEventSource {
   onopen: (() => void) | null = null;
   onerror: (() => void) | null = null;
   onmessage: ((e: MessageEvent) => void) | null = null;
-  readyState = 0; // CONNECTING
+  readyState = 0;
   
   private eventListeners: Map<string, ((e: MessageEvent) => void)[]> = new Map();
   
@@ -20,7 +20,7 @@ class MockEventSource {
     
     // Simulate async connection
     setTimeout(() => {
-      this.readyState = 1; // OPEN
+      this.readyState = 1;
       this.onopen?.();
     }, 10);
   }
@@ -45,12 +45,12 @@ class MockEventSource {
   }
   
   simulateError() {
-    this.readyState = 2; // CLOSED
+    this.readyState = 2;
     this.onerror?.();
   }
   
   close() {
-    this.readyState = 2; // CLOSED
+    this.readyState = 2;
     const idx = MockEventSource.instances.indexOf(this);
     if (idx >= 0) MockEventSource.instances.splice(idx, 1);
   }

@@ -8,7 +8,7 @@
  * @module
  */
 
-const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const DEFAULT_TTL_MS = 5 * 60 * 1000;
 
 interface CacheSlot<T> {
   data: T | null;
@@ -30,7 +30,7 @@ export function createCachedFetch<T>(
   opts?: { isValid?: (result: T) => boolean },
 ): () => Promise<T> {
   const slot: CacheSlot<T> = { data: null, ts: 0, ttl: ttlMs, inFlight: null };
-  const FAILURE_TTL_MS = 30_000; // retry failures after 30s, not 5min
+  const FAILURE_TTL_MS = 30_000;
 
   return async () => {
     const now = Date.now();

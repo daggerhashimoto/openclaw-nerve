@@ -18,13 +18,13 @@ export function pcm16ToWav(pcm: Buffer): Buffer {
   wav.writeUInt32LE(36 + pcm.length, 4);
   wav.write('WAVE', 8);
   wav.write('fmt ', 12);
-  wav.writeUInt32LE(16, 16); // PCM format chunk size
-  wav.writeUInt16LE(1, 20); // PCM
-  wav.writeUInt16LE(1, 22); // mono
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
   wav.writeUInt32LE(SAMPLE_RATE, 24);
-  wav.writeUInt32LE(SAMPLE_RATE * 2, 28); // 16-bit mono byte rate
-  wav.writeUInt16LE(2, 32); // block alignment
-  wav.writeUInt16LE(16, 34); // bits per sample
+  wav.writeUInt32LE(SAMPLE_RATE * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
   wav.write('data', 36);
   wav.writeUInt32LE(pcm.length, 40);
   pcm.copy(wav, 44);

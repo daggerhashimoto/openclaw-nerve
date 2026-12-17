@@ -45,19 +45,19 @@ DRY_RUN=false
 GATEWAY_TOKEN=""
 GATEWAY_URL_OVERRIDE=""
 ACCESS_MODE=""
-NON_INTERACTIVE=false    # --non-interactive: never prompt, even when a terminal is attached
+NON_INTERACTIVE=false
 ENV_MISSING=false
-ENV_UNVERIFIED=false      # .env came from the gateway fallback after the setup wizard failed, so its token was never checked
+ENV_UNVERIFIED=false
 SYSTEMD_UNIT_FILE="/etc/systemd/system/nerve.service"
-SYSTEMD_RUN_DIR="/run/systemd/system"  # exists only while systemd is the running init system
-SERVICE_STARTED=false     # a service manager (re)started Nerve during this run
-NERVE_RUNNING=false       # Nerve then answered its /health check
-SERVICE_INCOMPLETE=false  # the service step failed or needs root, so Nerve is not running
-START_STEPS=()            # commands the user still has to run to start Nerve
-LOGS_HINT=""              # command that shows the service logs, once a service exists
-RESTART_CMD=""            # command that restarts the service, once a service exists
+SYSTEMD_RUN_DIR="/run/systemd/system"
+SERVICE_STARTED=false
+NERVE_RUNNING=false
+SERVICE_INCOMPLETE=false
+START_STEPS=()
+LOGS_HINT=""
+RESTART_CMD=""
 NOT_RUNNING_HEADLINE="Nerve is installed but not running yet."
-ROOT_PREFIX="sudo "       # prefix for printed commands that need root
+ROOT_PREFIX="sudo "
 if [[ $EUID -eq 0 ]]; then ROOT_PREFIX=""; fi
 
 # ── Colors ────────────────────────────────────────────────────────────
@@ -227,7 +227,7 @@ nerve_port() {
 nerve_health_url() {
   local port host
   port=$(nerve_port)
-  [[ -n "$port" ]] || return 0  # no reachable port, so no URL
+  [[ -n "$port" ]] || return 0
   host=$(env_file_value HOST)
   host="${host#"${host%%[![:space:]]*}"}"
   host="${host%"${host##*[![:space:]]}"}"
@@ -1705,7 +1705,7 @@ echo ""
 
 # Detect port from .env
 local_port=$(nerve_port)
-local_port="${local_port:-3080}"  # an unusable PORT is reported above; setup defaults to 3080
+local_port="${local_port:-3080}"
 
 if [[ "$DRY_RUN" == "true" ]]; then
   echo -e "     ${YELLOW}${BOLD}⊘  Dry run complete — nothing was modified${NC}"
@@ -1730,8 +1730,8 @@ else
   if [[ "$NERVE_RUNNING" == "true" ]]; then
     url_len=${#local_url}
     # Box must fit both the header text and the URL, with breathing room
-    header_len=29  # "Open Nerve in your browser:" + padding
-    url_line_len=$((url_len + 4))  # "→ " + url + padding
+    header_len=29
+    url_line_len=$((url_len + 4))
     if [[ $header_len -gt $url_line_len ]]; then
       box_inner=$((header_len + 4))
     else
@@ -1799,12 +1799,12 @@ fi
 if [[ "$ENV_MISSING" == "true" ]] || [[ ! -f "${INSTALL_DIR}/.env" ]]; then
   warn "Install complete but Nerve is not fully configured"
   printf '  %b  %b→%b Run: %s\n' "$RAIL" "$CYAN" "$NC" "cd $(shell_quote "$INSTALL_DIR") && npm run setup"
-  exit 2  # partial success — installed but non-functional
+  exit 2
 fi
 if [[ "$SERVICE_INCOMPLETE" == "true" ]]; then
-  exit 2  # installed, but Nerve is not running: the steps printed above say why and what to run
+  exit 2
 fi
 if [[ "$ENV_UNVERIFIED" == "true" ]]; then
-  exit 2  # installed with a gateway token the setup wizard never checked: the notice above says to run npm run setup
+  exit 2
 fi
 exit 0

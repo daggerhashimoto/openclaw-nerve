@@ -92,8 +92,8 @@ async function getContext(): Promise<WhisperContext> {
       console.warn(
         `[whisper-local] Vulkan init failed, retrying on CPU: ${(err as Error).message}`,
       );
-      vulkanBackendAvailable = false; // poison the cache so future inits skip the probe
-      gpuDetected = null; // force detectGpu() to recompute so getSystemInfo() reports the post-fallback state
+      vulkanBackendAvailable = false;
+      gpuDetected = null;
       return initWhisper({ filePath: modelPath(), useGpu: false });
     }
   };
@@ -224,7 +224,9 @@ async function downloadModel(model: string): Promise<{ ok: boolean; message: str
     }
 
     // Clean up partial file
-    try { unlinkSync(tmpPath); } catch { /* ignore */ }
+    try { unlinkSync(tmpPath); } catch {
+      /* ignore */
+    }
 
     // Clear error/cancel state after a moment
     setTimeout(() => {
@@ -353,7 +355,9 @@ function hasVulkanBackend(): boolean {
     execSync('vulkaninfo --summary', { stdio: 'pipe', timeout: 3000 });
     vulkanBackendAvailable = true;
     return vulkanBackendAvailable;
-  } catch { /* fall through */ }
+  } catch {
+    /* fall through */
+  }
   vulkanBackendAvailable = hasVulkanIcdManifest();
   return vulkanBackendAvailable;
 }
@@ -363,7 +367,9 @@ function detectGpu(): boolean {
   if (gpuDetected !== null) return gpuDetected;
   try {
     // Try nvidia-smi (CUDA)
-    try { execSync('nvidia-smi', { stdio: 'pipe', timeout: 3000 }); gpuDetected = true; return true; } catch { /* no nvidia */ }
+    try { execSync('nvidia-smi', { stdio: 'pipe', timeout: 3000 }); gpuDetected = true; return true; } catch {
+      /* no nvidia */
+    }
     // Reuse the Vulkan probe so vulkaninfo is spawned at most once per process.
     if (hasVulkanBackend()) { gpuDetected = true; return true; }
     // macOS Metal is always available on Apple Silicon
@@ -404,11 +410,11 @@ function hasFfmpeg(): boolean {
 function convertToWav(inputPath: string, outputPath: string): void {
   execFileSync('ffmpeg', [
     '-i', inputPath,
-    '-ar', '16000',       // 16kHz sample rate (required by Whisper)
-    '-ac', '1',            // mono
-    '-sample_fmt', 's16',  // 16-bit signed PCM
+    '-ar', '16000',
+    '-ac', '1',
+    '-sample_fmt', 's16',
     '-f', 'wav',
-    '-y',                  // overwrite output
+    '-y',
     outputPath,
   ], { stdio: 'pipe', timeout: 30_000 });
 }
@@ -508,7 +514,11 @@ export async function transcribeLocal(
     return { ok: false, status: 500, message: 'Local transcription failed: ' + (err as Error).message };
   } finally {
     // 5. Always clean up temp files
-    try { unlinkSync(inputTmp); } catch { /* ignore */ }
-    try { unlinkSync(wavTmp); } catch { /* ignore */ }
+    try { unlinkSync(inputTmp); } catch {
+      /* ignore */
+    }
+    try { unlinkSync(wavTmp); } catch {
+      /* ignore */
+    }
   }
 }

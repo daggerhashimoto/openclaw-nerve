@@ -30,7 +30,9 @@ describe('device-identity', () => {
     process.env = { ...originalEnv };
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   });
 
   describe('getDeviceIdentity', () => {

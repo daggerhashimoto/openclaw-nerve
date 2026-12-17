@@ -19,7 +19,7 @@ const { speakMock } = vi.hoisted(() => ({ speakMock: vi.fn() }));
 
 const SESSION = 'agent:main:main';
 const RUN = 'run-1';
-const NOW = 1_700_000_015_000; // middle of a 30s bucket, keeps message signatures stable
+const NOW = 1_700_000_015_000;
 
 function textMessage(text: string, timestamp: number) {
   return { role: 'assistant', content: [{ type: 'text', text }], timestamp };

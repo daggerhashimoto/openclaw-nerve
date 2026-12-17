@@ -20,7 +20,7 @@ type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecti
 const TELEGRAM = 'agent:main:telegram:direct:42';
 const OTHER = 'agent:main:main';
 const RUN = 'run-tg-1';
-const NOW = 1_700_000_015_000; // middle of a 30s bucket, keeps message signatures stable
+const NOW = 1_700_000_015_000;
 
 const earlier = { role: 'user', content: 'Earlier', timestamp: NOW - 60_000, __openclaw: { id: 'e1' } };
 const inbound = { role: 'user', content: [{ type: 'text', text: 'Hi from Telegram' }], timestamp: NOW + 100, __openclaw: { id: 'u1', seq: 2 } };

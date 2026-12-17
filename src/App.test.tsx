@@ -1666,7 +1666,7 @@ describe('App kanban visibility gating', () => {
     Object.defineProperty(proto, 'releasePointerCapture', {
       configurable: true,
       writable: true,
-      value() { /* nothing to release in the model */ },
+      value() {},
     });
 
     try {

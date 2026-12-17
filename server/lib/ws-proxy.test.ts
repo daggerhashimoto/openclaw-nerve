@@ -426,7 +426,9 @@ describe('ws-proxy', () => {
               clearTimeout(timer);
               resolve();
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         });
       });
 
@@ -501,7 +503,7 @@ describe('ws-proxy', () => {
       const ws = new WebSocket(
         `ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`,
       );
-      await waitForMessage(ws); // consume challenge
+      await waitForMessage(ws);
 
       // Send a message from client through proxy
       ws.send(JSON.stringify({ type: 'req', method: 'ping', id: 'p1' }));
@@ -557,12 +559,12 @@ describe('ws-proxy', () => {
       const ws = new WebSocket(
         `ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`,
       );
-      await waitForMessage(ws); // Wait for challenge = connection established
+      await waitForMessage(ws);
 
       const closePromise = waitForClose(ws);
       closeAllWebSockets();
       const { code } = await closePromise;
-      expect(code).toBe(1001); // Server shutting down
+      expect(code).toBe(1001);
     });
   });
 
@@ -598,7 +600,9 @@ describe('ws-proxy', () => {
               clearTimeout(timer);
               resolve();
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         });
       });
 
@@ -643,7 +647,9 @@ describe('ws-proxy', () => {
               clearTimeout(timer);
               resolve();
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         });
       });
 
@@ -688,7 +694,9 @@ describe('ws-proxy', () => {
               clearTimeout(timer);
               resolve();
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         });
       });
 
@@ -732,7 +740,9 @@ describe('ws-proxy', () => {
               clearTimeout(timer);
               resolve();
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         });
       });
 
@@ -744,7 +754,7 @@ describe('ws-proxy', () => {
 
     it('sends connect without device identity on challenge timeout', async () => {
       const originalTimeout = _internals.challengeTimeoutMs;
-      _internals.challengeTimeoutMs = 200; // Short timeout for testing
+      _internals.challengeTimeoutMs = 200;
 
       // Create a minimal gateway that never sends a challenge
       const ncServer = createHttpServer();
@@ -839,7 +849,9 @@ describe('ws-proxy', () => {
               clearTimeout(timer);
               resolve();
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         });
       });
 
@@ -882,7 +894,9 @@ describe('ws-proxy', () => {
                 }));
               }
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         });
       });
 
@@ -917,7 +931,9 @@ describe('ws-proxy', () => {
                 clearTimeout(timer);
                 resolve();
               }
-            } catch { /* ignore */ }
+            } catch {
+              /* ignore */
+            }
           });
         });
 
@@ -992,7 +1008,9 @@ describe('ws-proxy', () => {
                 clearTimeout(timer);
                 resolve();
               }
-            } catch { /* ignore */ }
+            } catch {
+              /* ignore */
+            }
           });
         });
         ws.send(JSON.stringify({ type: 'req', method: 'connect', id, params }));

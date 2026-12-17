@@ -81,7 +81,7 @@ export function resolveRunId(
   return null;
 }
 
-const STALE_RUN_MS = 5 * 60 * 1000; // 5 minutes
+const STALE_RUN_MS = 5 * 60 * 1000;
 const MAX_RETAINED_FINALIZED_RUNS = 24;
 
 export function pruneRunRegistry(runs: Map<string, RunState>, activeRunId: string | null): void {

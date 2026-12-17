@@ -346,7 +346,7 @@ function createGatewayRelay(
 
   // Buffer client messages until gateway connection is open (with cap)
   const MAX_PENDING = 100;
-  const MAX_BYTES = 1024 * 1024; // 1 MB
+  const MAX_BYTES = 1024 * 1024;
   let pending: { data: Buffer | string; isBinary: boolean }[] = [];
   let pendingBytes = 0;
 
@@ -480,7 +480,9 @@ function createGatewayRelay(
               dispatchConnect(challengeNonce);
             }
           }
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
 
       if (clientWs.readyState === WebSocket.OPEN) sendToClient(data, isBinary);
@@ -546,9 +548,11 @@ function createGatewayRelay(
           const msg = JSON.parse(data.toString());
           if (msg.type === 'req' && msg.method === 'connect' && msg.params) {
             savedConnectMsg = msg;
-            return; // Do NOT add to pending buffer
+            return;
           }
-        } catch { /* pass through */ }
+        } catch {
+          /* pass through */
+        }
       }
 
       if (!enqueuePending(data, isBinary)) {
@@ -574,7 +578,9 @@ function createGatewayRelay(
             }
             return;
           }
-        } catch { /* pass through to pending queue */ }
+        } catch {
+          /* pass through to pending queue */
+        }
       }
 
       if (!enqueuePending(data, isBinary)) {
@@ -598,7 +604,9 @@ function createGatewayRelay(
           }
           return;
         }
-      } catch { /* pass through */ }
+      } catch {
+        /* pass through */
+      }
     }
 
     sendToGateway(data, isBinary);

@@ -29,7 +29,7 @@ describe('extractImages', () => {
       const text = '![doc](https://example.com/file.pdf)';
       const { images, cleaned } = extractImages(text);
       expect(images).toHaveLength(0);
-      expect(cleaned).toContain('![doc]'); // preserved
+      expect(cleaned).toContain('![doc]');
     });
 
     it('handles empty alt text', () => {

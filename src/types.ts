@@ -7,14 +7,14 @@ export type AgentStatusKind = 'IDLE' | 'THINKING' | 'STREAMING' | 'DONE' | 'ERRO
 /** Fine-grained agent state including current tool activity. */
 export interface GranularAgentState {
   status: AgentStatusKind;
-  toolName?: string;        // e.g., "read", "exec", "web_search"
-  toolDescription?: string; // e.g., "Reading src/types.ts"
+  toolName?: string;
+  toolDescription?: string;
   /**
    * Tool calls started in the current run: counts up on every tool start (also a second call to the
    * same tool) and starts over with the run. It tells two calls of one tool apart.
    */
   toolSeq?: number;
-  since: number;            // Date.now() of last state change
+  since: number;
 }
 
 /** Extract the canonical key from a Session object (handles API inconsistency). */
@@ -248,8 +248,8 @@ export interface ContentBlock {
     sizeBytes?: number;
   };
   /** Image content block fields (from gateway) */
-  data?: string;       // base64 image data
-  mimeType?: string;   // e.g. "image/jpeg"
+  data?: string;
+  mimeType?: string;
   omitted?: boolean;
   bytes?: number;
   /** On an omitted image from current OpenClaw: the id artifacts.download returns its bytes by. */

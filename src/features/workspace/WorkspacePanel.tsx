@@ -138,7 +138,9 @@ function getInitialTab(canShowKanban: boolean): TabId {
     if (stored && allowedTabs.includes(stored as TabId)) {
       return stored as TabId;
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   return 'memory';
 }
 
@@ -199,7 +201,9 @@ export function WorkspacePanel({
     });
     try {
       localStorage.setItem(STORAGE_KEY, tab);
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }, []);
 
   // The cron is handed to CronsTab in the same render that shows the tab, so its row can scroll
@@ -231,7 +235,9 @@ export function WorkspacePanel({
       if (localStorage.getItem(STORAGE_KEY) === 'kanban') {
         localStorage.setItem(STORAGE_KEY, activeTab);
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }, [activeTab, kanbanVisible, handleTabChange]);
 
   const memoryTarget = focusRequest?.memory;

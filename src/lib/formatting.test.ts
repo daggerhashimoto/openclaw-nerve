@@ -50,32 +50,32 @@ describe('timeAgo', () => {
   });
 
   it('should return "now" for timestamps less than 60s ago', () => {
-    const ts = Date.now() - 30_000; // 30 seconds ago
+    const ts = Date.now() - 30_000;
     expect(timeAgo(ts)).toBe('now');
   });
 
   it('should return minutes for timestamps less than 1 hour ago', () => {
-    const ts = Date.now() - 5 * 60_000; // 5 minutes ago
+    const ts = Date.now() - 5 * 60_000;
     expect(timeAgo(ts)).toBe('5m');
   });
 
   it('should return hours for timestamps less than 1 day ago', () => {
-    const ts = Date.now() - 3 * 3_600_000; // 3 hours ago
+    const ts = Date.now() - 3 * 3_600_000;
     expect(timeAgo(ts)).toBe('3h');
   });
 
   it('should return days for timestamps more than 1 day ago', () => {
-    const ts = Date.now() - 2 * 86_400_000; // 2 days ago
+    const ts = Date.now() - 2 * 86_400_000;
     expect(timeAgo(ts)).toBe('2d');
   });
 
   it('should accept Date objects', () => {
-    const ts = new Date(Date.now() - 120_000); // 2 minutes ago
+    const ts = new Date(Date.now() - 120_000);
     expect(timeAgo(ts)).toBe('2m');
   });
 
   it('should accept ISO date strings', () => {
-    const ts = new Date(Date.now() - 7200_000).toISOString(); // 2 hours ago
+    const ts = new Date(Date.now() - 7200_000).toISOString();
     expect(timeAgo(ts)).toBe('2h');
   });
 
@@ -159,7 +159,7 @@ describe('fmtK', () => {
 
   it('should format numbers 1000+ with k suffix', () => {
     expect(fmtK(1000)).toBe('1k');
-    expect(fmtK(1500)).toBe('2k'); // rounds to nearest
+    expect(fmtK(1500)).toBe('2k');
     expect(fmtK(50_000)).toBe('50k');
   });
 });

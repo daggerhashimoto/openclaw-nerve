@@ -213,7 +213,7 @@ describe('file-utils', () => {
   describe('MAX_FILE_SIZE constant', () => {
     it('exports the correct file size limit', async () => {
       const { MAX_FILE_SIZE } = await import('./file-utils.js');
-      expect(MAX_FILE_SIZE).toBe(1_048_576); // 1 MB
+      expect(MAX_FILE_SIZE).toBe(1_048_576);
     });
   });
 });

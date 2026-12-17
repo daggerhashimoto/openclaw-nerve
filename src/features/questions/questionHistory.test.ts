@@ -354,7 +354,7 @@ describe('question summaries from chat.history', () => {
 
   it.each([0, 50])('keeps a missing gateway expiry open after %i newer resolutions', (count) => {
     const prompt = parseQuestionRecord({ ...secretPrompt, expiresAtMs: undefined })!;
-    const later = prompt.expiresAtMs + 1000; // even beyond the dock's local timeout
+    const later = prompt.expiresAtMs + 1000;
     const raw = [{ ...call, timestamp: later }, { ...secretResult, timestamp: later + 100 }];
     const rows = reload(raw);
     let state = applyRequested(EMPTY_QUESTIONS_STATE, prompt);

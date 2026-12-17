@@ -121,6 +121,7 @@ openclaw-nerve/
 - **UI work follows [DESIGN.md](DESIGN.md)**: colours, type, the pane state marker, the 28px row unit, motion and copy rules. Reuse its tokens and components instead of adding one-off styles.
 - **`@/` import alias** maps to `src/`.
 - **Tests sit next to the code** they cover (`foo.ts` and `foo.test.ts`).
+- **No inline comments in code files**: a comment never shares a line with code. Put it on its own line above, or make the code clearer. Tool directives too: write `// eslint-disable-next-line <rule>` above the line, and put `/* @vite-ignore */` on its own line inside `import()`. The only exception is a legally required notice that cannot be placed on its own line (see [AGENTS.md](AGENTS.md)).
 - **Cross-feature imports** exist; keep them narrow and free of cycles.
 - **Server routes** live in `server/routes/` and are mounted in `server/app.ts`. Shared logic goes in `server/lib/`, provider clients in `server/services/`, request handling in `server/middleware/`.
 

@@ -62,7 +62,7 @@ describe('readSessionUsage', () => {
 });
 
 describe('calendarOf and windowOf', () => {
-  const now = Date.UTC(2026, 11, 10, 1, 30); // 2026-12-10 01:30 UTC, 04:30 in Istanbul
+  const now = Date.UTC(2026, 11, 10, 1, 30);
 
   it('reads Nerve\'s own request: specific dates in an IANA zone, both days whole', () => {
     const params = { agentScope: 'all', startDate: '2026-11-11', endDate: '2026-12-10', mode: 'specific', timeZone: 'Europe/Istanbul' };

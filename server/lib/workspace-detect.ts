@@ -15,8 +15,8 @@
 import { access } from 'node:fs/promises';
 import { config } from './config.js';
 
-const CACHE_TTL_MS = 60_000; // 60 seconds
-const NEGATIVE_CACHE_TTL_MS = 5_000; // 5 seconds for missing workspaces so newly created ones recover quickly
+const CACHE_TTL_MS = 60_000;
+const NEGATIVE_CACHE_TTL_MS = 5_000;
 
 interface CacheEntry {
   isLocal: boolean;

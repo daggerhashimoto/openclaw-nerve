@@ -15,7 +15,7 @@ const MAX_ENTRIES = 100;
  */
 export function useInputHistory() {
   const historyRef = useRef<string[]>([]);
-  const indexRef = useRef(-1); // -1 = not navigating
+  const indexRef = useRef(-1);
   const draftRef = useRef('');
 
   // Load from localStorage on mount
@@ -58,7 +58,7 @@ export function useInputHistory() {
         historyRef.current.length > 0 &&
         historyRef.current[0] === trimmed
       ) {
-        return; // suppress duplicate of last entry
+        return;
       }
       historyRef.current.unshift(trimmed);
       if (historyRef.current.length > MAX_ENTRIES) {
@@ -103,7 +103,7 @@ export function useInputHistory() {
     indexRef.current--;
 
     if (indexRef.current < 0) {
-      return draftRef.current; // back to original draft
+      return draftRef.current;
     }
     return historyRef.current[indexRef.current];
   }, []);

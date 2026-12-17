@@ -77,12 +77,12 @@ describe('QuestionDock', () => {
     const onSubmit = vi.fn();
     render(<Harness onSubmit={onSubmit} onSkip={vi.fn()} />);
     const dock = screen.getByRole('heading', { name: /When will you use/ }).closest('section')!;
-    fireEvent.keyDown(dock, { key: '2' }); // Evenings, advances
-    fireEvent.keyDown(dock, { key: '1' }); // Weather (multi: stays)
-    fireEvent.keyDown(dock, { key: 'Enter', ctrlKey: true }); // next
+    fireEvent.keyDown(dock, { key: '2' });
+    fireEvent.keyDown(dock, { key: '1' });
+    fireEvent.keyDown(dock, { key: 'Enter', ctrlKey: true });
     expect(screen.getByRole('heading', { name: /Which tuna/ })).toBeInTheDocument();
-    fireEvent.keyDown(dock, { key: '1' }); // Skipjack
-    fireEvent.keyDown(dock, { key: 'Enter', ctrlKey: true }); // submit
+    fireEvent.keyDown(dock, { key: '1' });
+    fireEvent.keyDown(dock, { key: 'Enter', ctrlKey: true });
     expect(onSubmit).toHaveBeenCalledWith('q-1');
   });
 

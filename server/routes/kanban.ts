@@ -72,7 +72,9 @@ function parseGatewayResponse(result: unknown): Record<string, unknown> {
     // Gateway wraps tool results in { content: [{ type: "text", text: "..." }] }
     const content = r.content as Array<Record<string, unknown>> | undefined;
     if (content?.[0]?.text && typeof content[0].text === 'string') {
-      try { return JSON.parse(content[0].text); } catch { /* fall through */ }
+      try { return JSON.parse(content[0].text); } catch {
+        /* fall through */
+      }
     }
     // Also check details (some tools put parsed data there)
     if (r.details && typeof r.details === 'object') return r.details as Record<string, unknown>;

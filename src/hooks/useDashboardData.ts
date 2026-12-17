@@ -37,9 +37,9 @@ function watchAvailability(check: () => void) {
 
 // Polling intervals - much longer now since SSE/WS provide real-time updates
 // These are just safety nets for edge cases
-const MEMORY_POLL_INTERVAL = 60000; // 60s fallback (was 10s)
+const MEMORY_POLL_INTERVAL = 60000;
 
-const TOKEN_POLL_INTERVAL = 60000;  // 60s fallback (was 30s)
+const TOKEN_POLL_INTERVAL = 60000;
 
 export type FileChangedHandler = (path: string, agentId: string) => void;
 
@@ -191,7 +191,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     // The range on screen again: nothing changes, so the range effect would never refetch what is cleared here.
     if (range === tokenRangeRef.current) return;
     setTokenRangeState(range);
-    setTokenData(null); // Numbers for another range would read as this one's until the answer lands.
+    setTokenData(null);
   }, []);
 
   // The next panel must never mount with the previous agent's rows or sandbox status.
@@ -288,7 +288,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
           setRemoteWorkspace(data?.remoteWorkspace === true);
         }
       })
-      .catch(() => { /* Keep the known location during an outage. */ });
+      .catch(() => {});
     
     // Polling as safety net — SSE/WS provide real-time updates
     const memIv = setInterval(() => refreshMemories(controller.signal), MEMORY_POLL_INTERVAL);

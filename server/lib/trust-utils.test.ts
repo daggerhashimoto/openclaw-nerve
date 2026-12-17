@@ -11,8 +11,10 @@ vi.mock('./config.js', () => ({
 
 describe('trust-utils', () => {
   beforeEach(() => {
-    (config as any).auth = false; // eslint-disable-line @typescript-eslint/no-explicit-any
-    (config as any).gatewayToken = 'test-token'; // eslint-disable-line @typescript-eslint/no-explicit-any
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (config as any).auth = false;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (config as any).gatewayToken = 'test-token';
   });
 
   describe('LOOPBACK_RE', () => {
@@ -151,25 +153,29 @@ describe('trust-utils', () => {
 
   describe('isRequestTrusted', () => {
     it('is trusted if global auth is enabled regardless of IP', () => {
-      (config as any).auth = true; // eslint-disable-line @typescript-eslint/no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (config as any).auth = true;
       const req = { socket: { remoteAddress: '8.8.8.8' }, headers: {} };
       expect(isRequestTrusted(req)).toBe(true);
     });
 
     it('is trusted if IP is loopback and auth is disabled', () => {
-      (config as any).auth = false; // eslint-disable-line @typescript-eslint/no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (config as any).auth = false;
       const req = { socket: { remoteAddress: '127.0.0.1' }, headers: {} };
       expect(isRequestTrusted(req)).toBe(true);
     });
 
     it('is NOT trusted if IP is external and auth is disabled', () => {
-      (config as any).auth = false; // eslint-disable-line @typescript-eslint/no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (config as any).auth = false;
       const req = { socket: { remoteAddress: '8.8.8.8' }, headers: {} };
       expect(isRequestTrusted(req)).toBe(false);
     });
 
     it('is NOT trusted if direct loopback is a proxy for an external user', () => {
-      (config as any).auth = false; // eslint-disable-line @typescript-eslint/no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (config as any).auth = false;
       const req = { 
         socket: { remoteAddress: '127.0.0.1' }, 
         headers: { 'x-forwarded-for': '8.8.8.8' } 
@@ -185,7 +191,8 @@ describe('trust-utils', () => {
     });
 
     it('returns false if gateway token is missing', () => {
-      (config as any).gatewayToken = ''; // eslint-disable-line @typescript-eslint/no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (config as any).gatewayToken = '';
       const req = { socket: { remoteAddress: '127.0.0.1' }, headers: {} };
       expect(canInjectGatewayToken(req)).toBe(false);
     });

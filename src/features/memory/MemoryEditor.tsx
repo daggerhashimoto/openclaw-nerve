@@ -14,7 +14,7 @@ import { clearPersistedDraft, encodeDraftPart, readPersistedDraft, writePersiste
 interface MemoryEditorProps {
   agentId: string;
   title: string;
-  date?: string; // For daily files
+  date?: string;
   onSave: () => void;
   onCancel: () => void;
 }

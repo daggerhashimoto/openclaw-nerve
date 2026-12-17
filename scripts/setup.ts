@@ -213,7 +213,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  printBanner(); // no-ops when NERVE_INSTALLER is set
+  printBanner();
 
   // Clean up stale .env.tmp from previous interrupted runs
   cleanupTmp(ENV_PATH);

@@ -559,7 +559,7 @@ describe('desk hardening regressions — hook', () => {
 });
 
 describe('desk hardening regressions — AttentionView integration', () => {
-  const BASE_NOW = new Date(2026, 11, 7, 15, 0, 5).getTime(); // :05 of the minute
+  const BASE_NOW = new Date(2026, 11, 7, 15, 0, 5).getTime();
   const MINUTE = 60_000;
   const HOUR = 3_600_000;
 

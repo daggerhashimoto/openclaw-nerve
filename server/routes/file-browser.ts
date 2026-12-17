@@ -48,12 +48,12 @@ const app = new Hono();
 
 interface TreeEntry {
   name: string;
-  path: string;         // relative to workspace root
+  path: string;
   type: 'file' | 'directory';
-  size?: number;        // bytes, files only
-  mtime?: number;       // epoch ms
-  binary?: boolean;     // true for binary files
-  children?: TreeEntry[] | null; // null = not loaded, [] = empty dir
+  size?: number;
+  mtime?: number;
+  binary?: boolean;
+  children?: TreeEntry[] | null;
   // Directories whose own listing exceeded its page budget: set to true and
   // include `childrenNextCursor` so the caller can resume at
   // `?path=<this.path>&cursor=<childrenNextCursor>`.

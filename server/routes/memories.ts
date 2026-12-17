@@ -106,7 +106,7 @@ function deleteSectionFromLines(lines: string[], sectionTitle: string): string[]
   }
 
   if (sectionStart === -1) {
-    return null; // Section not found
+    return null;
   }
 
   // Remove lines from sectionStart to sectionEnd (exclusive)
@@ -135,7 +135,7 @@ function deleteItemFromLines(lines: string[], itemText: string): string[] | null
   });
 
   if (filtered.length === originalLength) {
-    return null; // Nothing was removed
+    return null;
   }
 
   return filtered;
@@ -161,7 +161,7 @@ function wholeDayEntry(lines: string[], name: string): { title: string; head: st
 interface DeleteOptions {
   text: string;
   type?: 'section' | 'item' | 'daily';
-  date?: string; // For daily files: YYYY-MM-DD
+  date?: string;
 }
 
 function getMemoryFilePath(workspace: Pick<AgentWorkspace, 'memoryPath' | 'memoryDir'>, date?: string): string {

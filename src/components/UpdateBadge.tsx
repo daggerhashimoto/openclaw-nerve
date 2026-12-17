@@ -17,7 +17,7 @@ interface VersionCheck {
   sudoRestartUnit?: string | null;
 }
 
-const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;

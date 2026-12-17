@@ -24,7 +24,7 @@ const app = new Hono();
 interface RawLimitWindow {
   used_percent: number;
   left_percent: number;
-  resets_at: string; // human-readable from CLI, e.g. "7:59pm (UTC)"
+  resets_at: string;
 }
 
 interface NormalisedLimitWindow {

@@ -167,7 +167,7 @@ describe('SpawnAgentDialog', () => {
     const modelSelect = await screen.findByRole('button', { name: 'Select model' });
     fireEvent.click(modelSelect);
     expect(await screen.findByRole('option', { name: 'jev-1.14' })).toBeInTheDocument();
-    fireEvent.click(modelSelect); // close the model menu before opening Thinking
+    fireEvent.click(modelSelect);
 
     // While the choice is inherited, the primary model's levels drive the picker.
     fireEvent.click(screen.getByRole('button', { name: 'Select thinking level' }));

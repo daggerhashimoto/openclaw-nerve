@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXIT_CODES, UpdateError } from './types.js';
 
-const EXEC_TIMEOUT = 300_000; // 5 minutes
+const EXEC_TIMEOUT = 300_000;
 
 /** Staged and unstaged changes are absent from the recovery snapshot. */
 export function requireCleanCheckout(cwd: string): void {

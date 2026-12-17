@@ -1950,7 +1950,7 @@ describe('App Canvas preview and an incoming call', () => {
     mockViewport(compact);
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
-    expect(await screen.findByRole('region', { name: 'Canvas', hidden: true })).toBeInTheDocument();
+    expect(screen.getAllByRole('region', { name: 'Canvas', hidden: true })).toHaveLength(1);
     ring();
     expect(await screen.findByTestId('incoming-call-sheet')).toBeInTheDocument();
     expect(screen.queryAllByRole('region', { name: 'Canvas', hidden: true })).toHaveLength(left);

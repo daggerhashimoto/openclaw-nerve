@@ -6,6 +6,7 @@
  * Dashboard data fetching is handled by useDashboardData.
  */
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
+import { CanvasPanel } from '@/features/canvas/CanvasPanel';
 import { OpenCanvas, useCanvas } from '@/features/canvas/useCanvas';
 import { flushSync } from 'react-dom';
 import {
@@ -93,7 +94,6 @@ import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods'
 
 // Lazy-loaded features (not needed in initial bundle)
 const SettingsDrawer = lazy(() => import('@/features/settings/SettingsDrawer').then(m => ({ default: m.SettingsDrawer })));
-const CanvasPanel = lazy(() => import('@/features/canvas/CanvasPanel').then(m => ({ default: m.CanvasPanel })));
 const CommandPalette = lazy(() => import('@/features/command-palette/CommandPalette').then(m => ({ default: m.CommandPalette })));
 
 // Lazy-loaded side panels
@@ -1047,13 +1047,7 @@ export default function App({ onLogout }: AppProps) {
   // The compact preview is a native modal: a call drawn outside it could not be answered.
   const canvas = useCanvas(currentSession, currentSessionData?.sessionId, viewMode === 'chat',
     isCompactLayout && Boolean(incomingCall || voiceCallTarget));
-  const preview = canvas.visible ? (
-    <PanelErrorBoundary name="Canvas">
-      <Suspense fallback={<LoadingStatus label="Loading preview" fill />}>
-        <CanvasPanel compact={isCompactLayout} close={canvas.close} />
-      </Suspense>
-    </PanelErrorBoundary>
-  ) : null;
+  const preview = canvas.visible ? <CanvasPanel compact={isCompactLayout} close={canvas.close} /> : null;
   const contextTokens = currentSessionData?.totalTokens;
   const contextLimit = currentSessionData?.contextTokens || getContextLimit(model);
 

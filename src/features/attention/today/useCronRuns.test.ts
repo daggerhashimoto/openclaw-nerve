@@ -219,4 +219,120 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     expect(result.current.status.state).toBe('live');
     expect(result.current.runs['c-b']).toHaveLength(1);
   });
+
+  it('names a job whose history broke off, keeps its receipts and completes them on retry', async () => {
+    const ok = { ts: NOW - 5 * MINUTE, status: 'ok' };
+    const failed = { ts: NOW - 50 * MINUTE, status: 'error' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [ok], partial: true, interrupted: true } }))
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [ok, failed], partial: false } }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const crons = [makeCron('one', 'Health ping', NOW - 6 * MINUTE)];
+    const { result } = renderHook(() => useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart: NOW - HOUR }));
+    await flush(50);
+    expect(result.current.status).toEqual({ state: 'error', error: 'Health ping' });
+    expect(result.current.runs.one).toHaveLength(1);
+    await flush(15_100);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.status.state).toBe('live');
+    expect(result.current.runs.one).toHaveLength(2);
+    expect(result.current.partialJobs.size).toBe(0);
+  });
+
+  it('keeps the older receipts it has when a later read breaks off before them', async () => {
+    const receipt = (minutes: number, status: string, extra = {}) => ({ ts: NOW - minutes * MINUTE, status, ...extra });
+    const manual = receipt(55, 'ok', { manual: true });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [receipt(5, 'ok', { runId: 'b' }), receipt(5, 'error', { runId: 'a' }), receipt(50, 'error'), manual], partial: false } }))
+      .mockResolvedValueOnce(makeResponse({ ok: true, result: { entries: [receipt(1, 'ok'), receipt(5, 'ok', { runId: 'b' }), manual], partial: true, interrupted: true } }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const { result, rerender } = renderHook(({ ran }) =>
+      useCronRuns({ active: true, crons: [makeCron('one', 'Health ping', NOW - ran * MINUTE)], cronsStatus: LIVE, dayStart: NOW - HOUR }),
+    { initialProps: { ran: 6 } });
+    await flush(50);
+    rerender({ ran: 2 });
+    await flush(50);
+    expect(result.current.status.state).toBe('error');
+    expect(result.current.runs.one.map((entry) => (NOW - entry.at) / MINUTE).sort((a, b) => a - b)).toEqual([1, 5, 5, 50, 55]);
+  });
+
+  it('keeps today whole when only history before today could not be read', async () => {
+    const page = (minutes: number[], gaps = ['history unavailable']) => makeResponse({ ok: true, result: {
+      entries: minutes.map((ago) => ({ ts: NOW - ago * MINUTE, status: 'ok' })), partial: true, interrupted: true, gaps } });
+    const read = async (...answers: Response[]) => {
+      const fetchMock = vi.fn();
+      for (const answer of answers) fetchMock.mockResolvedValueOnce(answer);
+      fetchMock.mockResolvedValue(makeResponse({ ok: false, error: 'down' }, 502));
+      global.fetch = fetchMock as unknown as typeof fetch;
+      const crons = [makeCron('one', 'Health ping', NOW - 6 * MINUTE)];
+      const { result } = renderHook(() =>
+        useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart: NOW - HOUR, since: NOW - 24 * HOUR }));
+      await flush(50);
+      return { result, fetchMock };
+    };
+
+    const past = await read(page([5, 90]));
+    expect(past.result.current.status).toEqual({ state: 'error', error: 'Health ping' });
+    expect(past.result.current.dayStatus.state).toBe('live');
+    expect(past.result.current.partialJobs.size).toBe(0);
+    await flush(15_100);
+    expect(past.fetchMock).toHaveBeenCalledTimes(2);
+    expect(past.result.current.dayStatus).toEqual({ state: 'error', error: 'Health ping' });
+
+    for (const answer of [page([5, 50]), page([5, 60]), page([5, 90], ['history unavailable', 'head not verified'])]) {
+      const { result } = await read(answer);
+      expect(result.current.dayStatus).toEqual({ state: 'error', error: 'Health ping' });
+      expect(result.current.partialJobs.has('one')).toBe(true);
+    }
+  });
+
+  it('does not answer for a new day until it is read, also when midnight passed while hidden', async () => {
+    const fetchMock = vi.fn(async () => makeResponse({ ok: true, result: { entries: [{ ts: NOW }], partial: false } }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const crons = [makeCron('one', 'Health ping', NOW)];
+    const { result, rerender } = renderHook(({ dayStart }) =>
+      useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart }),
+    { initialProps: { dayStart: NOW - HOUR } });
+    await flush();
+    expect(result.current.status.state).toBe('live');
+
+    let answer: (response: Response) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    rerender({ dayStart: NOW + 8 * HOUR });
+    await flush();
+    expect(result.current.status.state).toBe('loading');
+    expect(result.current.runs.one).toHaveLength(1);
+    answer(makeResponse({ ok: true, result: { entries: [], partial: false } }));
+    await flush();
+    expect(result.current.status.state).toBe('live');
+
+    setVisibility('hidden');
+    rerender({ dayStart: NOW + 32 * HOUR });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.status.state).toBe('loading');
+    setVisibility('visible');
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(result.current.status.state).toBe('live');
+  });
+
+  it('reports disappeared jobs, drops their receipts and resets coverage at midnight', async () => {
+    const job = makeCron('one', 'One shot', NOW);
+    const fetchMock = vi.fn(async () => makeResponse({ ok: true, result: { entries: [{ ts: NOW }], partial: false } }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const { result, rerender } = renderHook(({ crons, dayStart }) =>
+      useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart }),
+    { initialProps: { crons: [job], dayStart: NOW - HOUR } });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledWith('/api/crons/one/runs', expect.objectContaining({
+      headers: { 'X-Nerve-Run-Since': String(NOW - HOUR) },
+    }));
+    expect(result.current.runs.one).toHaveLength(1);
+    rerender({ crons: [], dayStart: NOW - HOUR });
+    expect(result.current.runs).toEqual({});
+    expect(result.current.missingJobs).toBe(true);
+    rerender({ crons: [], dayStart: NOW + 8 * HOUR });
+    expect(result.current.missingJobs).toBe(false);
+  });
 });

@@ -15,6 +15,7 @@ import { CronDialog } from './CronDialog';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { Pane } from '@/components/ui/Pane';
 import { paneStateLabel, type PaneState } from '@/lib/paneState';
+import { CronReceiptFacts } from '../CronReceiptFacts';
 import { isFailedCronStatus, isOkCronStatus } from '../cronStatus';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
@@ -112,9 +113,11 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
   onRun: (id: string) => Promise<boolean | undefined>;
   onDelete: (id: string) => void;
   onEdit: (job: CronJob) => void;
-  onFetchRuns: (id: string) => Promise<CronRun[]>;
+  onFetchRuns: (id: string, onCoverage?: (note: string) => void) => Promise<CronRun[]>;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [coverage, setCoverage] = useState('');
+  const [shown, setShown] = useState(20);
   const [runs, setRuns] = useState<CronRun[]>([]);
   const running = starting || Boolean(job.running);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -155,7 +158,8 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
 
   const historyUnavailable = useGatewayRouteUnsupported(cronRunsUrl(job.id));
 
-  const showRuns = useCallback(() => onFetchRuns(job.id).then(history => {
+  const showRuns = useCallback(() => onFetchRuns(job.id, setCoverage).then(history => {
+    setShown(20);
     setRuns(history);
     setExpanded(true);
   }), [job.id, onFetchRuns]);
@@ -177,7 +181,7 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
 
   const handleRun = useCallback(async () => {
     const ok = await onRun(job.id);
-    if (ok && expanded) setRuns(await onFetchRuns(job.id));
+    if (ok && expanded) setRuns(await onFetchRuns(job.id, setCoverage));
   }, [expanded, job.id, onFetchRuns, onRun]);
 
   const handleDeleteClick = useCallback(() => {
@@ -194,21 +198,12 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
 
   const name = job.name || job.label || job.id;
   const lastOk = isOkCronStatus(job.lastStatus);
-  // Detect delivery-only failures: task ran but delivery failed
-  const errorLower = job.lastError?.toLowerCase() ?? '';
-  const isDeliveryFailure = !lastOk && (
-    errorLower.includes('channel is required')
-    || (job.lastDeliveryStatus === 'error' && errorLower.includes('channel'))
-    || errorLower.includes('delivery')
-  );
-  const taskSucceeded = lastOk || isDeliveryFailure;
-  // Light temperature: an enabled job whose last run broke keeps a red pane until it runs clean
-  const broken = job.enabled && (isFailedCronStatus(job.lastStatus) || isDeliveryFailure);
+  const broken = job.enabled && isFailedCronStatus(job.lastStatus);
   const executionLabel = job.payloadKind === 'agentTurn' ? 'Private session' : 'Main thread event';
   const paneState: PaneState = running ? 'live' : broken ? 'error' : 'off';
   const schedule = humanSchedule(job);
-  const outcome = isDeliveryFailure ? 'Delivery failed' : lastOk ? 'Passed'
-    : isFailedCronStatus(job.lastStatus) ? 'Failed' : job.lastStatus ? 'Skipped' : 'Last run';
+  const outcome = lastOk ? 'Completed'
+    : isFailedCronStatus(job.lastStatus) ? 'Failed' : job.lastStatus === 'skipped' ? 'Skipped' : 'Unknown';
   const historyLabel = expanded ? 'Hide run history' : 'Show run history';
 
   return (
@@ -348,14 +343,9 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
           {running && (
             <div className="text-live-text">Running now.</div>
           )}
-          {job.lastError && !taskSucceeded && !running && (
+          {job.lastError && !lastOk && !running && (
             <div className={`line-clamp-2 break-words ${broken ? 'text-destructive' : ''}`} title={job.lastError}>
               {job.lastError}
-            </div>
-          )}
-          {isDeliveryFailure && !running && (
-            <div className={`line-clamp-2 break-words ${broken ? 'text-destructive' : ''}`} title={job.lastError}>
-              Delivery failed. Check cron settings.
             </div>
           )}
         </div>
@@ -363,12 +353,13 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
 
       {expanded && (
         <div className="job-history pb-1 pl-[1.917rem] pr-3 text-[0.8rem]">
-          {!runs.length && (
+          {coverage && !historyUnavailable && <div className="py-1 text-muted-foreground">{coverage}</div>}
+          {!runs.length && (!coverage || historyUnavailable) && (
             <div className="flex min-h-[var(--row-unit)] items-center text-muted-foreground">
               {historyUnavailable ? 'Run history is not available on this gateway.' : 'No run history yet.'}
             </div>
           )}
-          {runs.map((r, i) => {
+          {runs.slice(0, shown).map((r, i) => {
             const runPane: PaneState = isFailedCronStatus(r.status) ? 'error' : 'off';
             return (
               <div className="job-run" key={i}>
@@ -377,11 +368,11 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
                   <span className="min-w-0 flex-1 truncate font-mono tabular" title={fullTime(r.timestamp)}>
                     {r.timestamp ? relativeTime(r.timestamp) : 'unknown time'}
                   </span>
-                  <span className={runPane === 'error' ? 'shrink-0 text-destructive' : 'shrink-0'}>{r.status}</span>
                   {r.duration !== undefined && (
                     <span className="shrink-0 font-mono tabular">{Math.round(r.duration / 1000)}s</span>
                   )}
                 </div>
+                <div className="pb-1 pl-[1.033rem]"><CronReceiptFacts run={r} /></div>
                 {r.error && (
                   <div className="pb-1 pl-[1.033rem] break-words text-destructive" title={r.error}>{r.error}</div>
                 )}
@@ -391,6 +382,11 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
               </div>
             );
           })}
+          {runs.length > shown && (
+            <button type="button" className="py-2 text-muted-foreground hover:text-foreground" onClick={() => setShown(n => n + 20)}>
+              Show earlier runs ({runs.length - shown} more)
+            </button>
+          )}
         </div>
       )}
     </div>

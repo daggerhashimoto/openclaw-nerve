@@ -1976,7 +1976,7 @@ Cron routes go through the gateway's `cron.*` RPC methods (`cron.list`, `cron.ge
 
 ### `GET /api/crons`
 
-Lists all cron jobs, including disabled ones. The gateway returns at most 200 jobs per page; Nerve follows the pages (up to 50) and returns them as one list. For jobs with an entry in the old manual-run ledger (see `GET /api/crons/:id/runs`) newer than the gateway's `state.lastRunAtMs`, Nerve raises that timestamp.
+Lists all cron jobs, including disabled ones. The gateway returns at most 200 jobs per page; Nerve follows the pages (up to 50) and returns them as one list. `partial: true` marks a list that may lack jobs: the gateway cut it, the page limit was reached, or it changed between pages. For jobs with an entry in the old manual-run ledger (see `GET /api/crons/:id/runs`) newer than the gateway's `state.lastRunAtMs`, Nerve raises that timestamp and also returns the original as `state.schedulerLastRunAtMs` (0 if absent) and the manual timestamp as `state.lastManualAtMs`. A spawned child is not evidence of scheduler success.
 
 **Response:**
 
@@ -2084,9 +2084,11 @@ Every job is run with `cron.run` in `force` mode, so the gateway scheduler runs 
 
 ### `GET /api/crons/:id/runs`
 
-Returns the last 10 run history entries, newest first, merged from the gateway's `cron.runs` and the manual-run records that earlier Nerve versions wrote to `~/.openclaw/cron/nerve-manual-runs/<jobId>.jsonl` (when a run was started as a spawned session). Nerve no longer writes those records, because manual runs now appear in the gateway's own history, but it still shows the existing ones. If the gateway cannot return runs, only the old records are shown.
+Returns recent receipts for one job, newest first. With no window, reads one gateway page (100 records). The optional `X-Nerve-Run-Since` header is an inclusive Unix timestamp in milliseconds, calculated by the client (local midnight, or earlier for the Now board). Nerve reads until the first page crossing that boundary, including older rows on that page. The read stops at 10 pages or after 12 seconds, connecting to the gateway included, and rechecks the first page after paging. No transcript or all-jobs scope is used.
 
-**Response:**
+Nerve merges deduplicated legacy manual records from `~/.openclaw/cron/nerve-manual-runs/<jobId>.jsonl` without writing to that ledger. Gateway and manual sources are distinct. `total` counts returned rows, not the lifetime run count. `hasMore` indicates older rows, not an HTTP cursor. `partial` and `gaps` flag uncertain coverage (including legacy or partial sources, overlap, caps, or a changed head). When the gateway fails part way, the receipts read so far come with `interrupted: true`, and asking again can complete them. Removed jobs are outside the list, but this route does not check the list: if the gateway cannot return runs, old manual records can still appear, and the ledger of a removed job stays readable by its id, to everyone who can use this route, until the file is deleted.
+
+**Response (without a window):**
 
 ```json
 {
@@ -2095,9 +2097,11 @@ Returns the last 10 run history entries, newest first, merged from the gateway's
     "entries": [],
     "total": 0,
     "offset": 0,
-    "limit": 10,
+    "limit": 100,
     "hasMore": false,
-    "nextOffset": null
+    "nextOffset": null,
+    "partial": false,
+    "gaps": []
   }
 }
 ```

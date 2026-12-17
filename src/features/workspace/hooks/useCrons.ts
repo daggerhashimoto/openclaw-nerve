@@ -2,6 +2,7 @@
  * useCrons: fetch, toggle, run, add, update, and delete cron jobs.
  */
 
+import { parseReceiptPage, type CronReceipt } from '../cronReceipts';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
@@ -48,23 +49,23 @@ export interface CronJob {
   running?: boolean;
   nextRun?: string;
   lastRun?: string;
+  lastManualAtMs?: number;
+  listPartial?: boolean;
   lastStatus?: string;
   lastError?: string;
   lastDeliveryStatus?: string;
 }
 
-export interface CronRun {
+export interface CronRun extends CronReceipt {
   timestamp: string;
-  status: string;
   duration?: number;
-  error?: string;
-  summary?: string;
 }
 
 export function normalizeCronJob(j: Record<string, unknown>): CronJob {
   const sched = (j.schedule || {}) as Record<string, unknown>;
   const payload = (j.payload || {}) as Record<string, unknown>;
   const state = (j.state || {}) as Record<string, unknown>;
+  const lastRun = state.schedulerLastRunAtMs ?? state.lastRunAtMs ?? j.lastRunAtMs;
   const delivery = (j.delivery || undefined) as CronDelivery | undefined;
 
   const scheduleKind = (sched.kind as string) || (sched.everyMs ? 'every' : sched.expr ? 'cron' : sched.at ? 'at' : 'every');
@@ -104,10 +105,11 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     nextRun: state.nextRunAtMs
       ? new Date(state.nextRunAtMs as number).toISOString()
       : undefined,
-    lastRun: state.lastRunAtMs
-      ? new Date(state.lastRunAtMs as number).toISOString()
+    lastManualAtMs: typeof state.lastManualAtMs === 'number' ? state.lastManualAtMs : undefined,
+    lastRun: lastRun
+      ? new Date(lastRun as number).toISOString()
       : undefined,
-    lastStatus: state.lastStatus as string | undefined,
+    lastStatus: (state.lastRunStatus ?? state.lastStatus ?? j.lastRunStatus) as string | undefined,
     lastError: state.lastError as string | undefined,
     lastDeliveryStatus: state.lastDeliveryStatus as string | undefined,
   };
@@ -248,26 +250,18 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
     }
   }, [loadJobs, setErrorState]);
 
-  const fetchRuns = useCallback(async (id: string): Promise<CronRun[]> => {
+  const fetchRuns = useCallback(async (id: string, onCoverage?: (note: string) => void): Promise<CronRun[]> => {
     try {
-      const res = await fetchGatewayRoute(cronRunsUrl(id));
-      const data = await res.json().catch(() => null) as {
-        ok?: boolean;
-        result?: { entries?: unknown[]; runs?: unknown[]; details?: { entries?: unknown[] } };
-        error?: string;
-      } | null;
-      // No run history on this gateway: none to list, and the row says so (useGatewayRouteUnsupported)
+      const since = new Date().setHours(0, 0, 0, 0);
+      const res = await fetchGatewayRoute(cronRunsUrl(id), { headers: { 'X-Nerve-Run-Since': String(since) } });
+      const data = await res.json();
       if (isGatewayUnsupported(data)) return [];
-      if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch runs');
-      const rawRuns = data.result?.entries || data.result?.runs || data.result?.details?.entries || (Array.isArray(data.result) ? data.result : []);
-      return (rawRuns as Record<string, unknown>[]).map(r => ({
-        timestamp: r.timestamp as string || (r.ts ? new Date(r.ts as number).toISOString() : ''),
-        status: (r.status as string) || 'unknown',
-        duration: (r.durationMs as number) ?? (r.duration as number),
-        error: r.error as string | undefined,
-        summary: r.summary as string | undefined,
-      }));
+      if (!res.ok || !data?.ok) throw new Error('Failed to fetch runs');
+      const page = parseReceiptPage(data.result, id);
+      onCoverage?.(page.partial ? 'Partial run history.' : page.hasMore ? 'Recent runs only. Older history omitted.' : '');
+      return page.entries.map(run => ({ ...run, timestamp: new Date(run.at).toISOString(), duration: run.durationMs }));
     } catch {
+      onCoverage?.('Run history could not be read.');
       return [];
     }
   }, []);

@@ -15,10 +15,11 @@
  *   for a cron, what its runs say today;
  * - done: tasks that reached done today, each with the pull requests it merged today, and crons
  *   that failed today but no longer fail ("failed 09:00, recovered 12:03"), strictly newest first;
- * - cronsOk: successful cron runs, folded into one quiet line with a row per job.
+ * - cronsOk: cron receipts, folded into one quiet line with a row per job.
  */
 
 import type { KanbanTask, TaskActor } from '@/features/kanban/types';
+import type { CronRunEntry } from '@/features/workspace/cronReceipts';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
 import {
@@ -39,9 +40,6 @@ import type { ChatState } from '../buildBoard';
 
 export { channelOf };
 
-/** `/api/crons/:id/runs` answers at most this many runs per job. */
-export const CRON_RUNS_LIMIT = 10;
-
 const ENDED_STATUSES = new Set(['done', 'failed', 'interrupted', 'killed', 'timeout']);
 /**
  * Ends that are failures. A run stopped or interrupted (`killed`, `interrupted`, or any end with
@@ -59,16 +57,14 @@ const CONTEXT_REF_RE = /\b(?:after|before|since|from|per|see|refs?|related\s+to|
 export type DaySource = 'tasks' | 'crons' | 'cronRuns' | 'sessions';
 export type DayKind = 'task' | 'cron' | 'session';
 
-/** One cron run as `/api/crons/:id/runs` reports it, normalized. */
-export interface CronRunEntry {
-  at: number;
-  /** When the run started (the gateway's runAtMs), the time the job's own lastRun names */
-  runAt?: number;
-  status: string;
-  error?: string;
-  summary?: string;
-  durationMs?: number;
-  sessionKey?: string;
+export type { CronRunEntry } from '@/features/workspace/cronReceipts';
+
+export interface ReceiptCounts {
+  okRuns: number;
+  failedRuns: number;
+  skippedRuns: number;
+  unknownRuns: number;
+  manualRuns: number;
 }
 
 /** Where a Nudge or Ask on a row goes, with a line of context for the agent. */
@@ -86,7 +82,7 @@ export interface MergedPr {
 }
 
 /** What a cron row knows about its job today. */
-export interface CronDay {
+export interface CronDay extends ReceiptCounts {
   /** The latest run failed and the job is enabled: the same rule as Now's Failing. */
   failing: boolean;
   enabled: boolean;
@@ -94,13 +90,12 @@ export interface CronDay {
   failedAt: number[];
   /** The first good run after today's last failure, when the job is no longer failing. */
   recoveredAt?: number;
-  /** Today's good runs, and whether the run list was cut short inside today. */
-  okRuns: number;
+  /** Whether the source could guarantee coverage of the window. */
   partial: boolean;
-  /** The newest run read, for the open row's output and duration. */
+  /** The newest relevant receipt: the last failure on a failure row, otherwise the last record. */
   latest?: CronRunEntry;
   nextRun?: number;
-  /** The newest failure's error. */
+  /** The error belonging to this receipt, or board fallback when no history exists. */
   error?: string;
 }
 
@@ -174,11 +169,12 @@ export interface DayStats {
   done: number;
   merged: number;
   cronOk: number;
+  receipts: ReceiptCounts;
   /** Cron jobs failing now. A failure a later run recovered is not counted. */
   cronFailed: number;
   /** Everything failing now, as the board counts it. */
   failing: number;
-  /** A job's run list was cut at the limit inside today, so the ok count is at least this. */
+  /** One or more visible jobs have incomplete coverage. */
   cronPartial: boolean;
 }
 
@@ -188,6 +184,8 @@ export interface DayInput {
   crons: CronJob[];
   /** Runs per job id, for the jobs that ran today. */
   cronRuns: Record<string, CronRunEntry[]>;
+  partialJobs?: ReadonlySet<string>;
+  missingJobs?: boolean;
   sessions: Session[];
   agentStatus: Record<string, GranularAgentState>;
   busyState: Record<string, boolean>;
@@ -392,7 +390,7 @@ export interface CronLatest {
 export function cronLatestState(job: CronJob, runs: CronRunEntry[] | undefined): CronLatest {
   const lastRun = isoToMs(job.lastRun);
   const sorted = [...(runs ?? [])]
-    .filter((entry) => entry.status.toLowerCase() !== 'skipped')
+    .filter((entry) => !entry.manual && entry.status.toLowerCase() !== 'skipped')
     .sort((a, b) => b.at - a.at);
   const newest = sorted[0];
   const fromHistory = newest !== undefined && (lastRun === undefined || newest.at > lastRun);
@@ -608,8 +606,12 @@ export function buildDay(input: DayInput): Day {
   const failing: DayRow[] = [];
   const cronLines: DayRow[] = [];
   const cronsOk: DayRow[] = [];
-  let cronOk = 0;
-  let cronPartial = false;
+  const midnight = startOfLocalDay(now);
+  const receipts: ReceiptCounts = { okRuns: 0, failedRuns: 0, skippedRuns: 0, unknownRuns: 0, manualRuns: 0 };
+  const cronPartial = Boolean(
+    input.missingJobs || input.partialJobs?.size || input.crons.some(job => job.listPartial) ||
+    input.sources.cronRuns.state !== 'live' || input.sources.crons.state !== 'live',
+  );
   // The board decides what is failing; a cron there carries what today's runs say about it.
   const failingCrons = new Map<string, AttentionItem>();
   for (const item of input.failingItems) if (item.kind === 'cron-failed') failingCrons.set(item.sourceId, item);
@@ -623,16 +625,23 @@ export function buildDay(input: DayInput): Day {
     for (const job of input.crons) {
       const entries = input.cronRuns[job.id] ?? [];
       const latest = cronLatestState(job, entries);
-      const todays = entries.filter((entry) => today(entry.at)).sort((a, b) => a.at - b.at);
-      const oldest = entries.length > 0 ? Math.min(...entries.map((entry) => entry.at)) : undefined;
-      const partial = entries.length >= CRON_RUNS_LIMIT && oldest !== undefined && oldest >= dayStart;
-      const ok = todays.filter((entry) => isOkCronStatus(entry.status));
-      const failures = todays.filter((entry) => isFailedCronStatus(entry.status) && entry.status.toLowerCase() !== 'skipped');
+      const todays = entries.filter(entry => entry.at >= midnight && entry.at <= now).sort((a, b) => a.at - b.at);
+      const partial = input.partialJobs?.has(job.id) ?? false;
+      const scheduled = todays.filter(entry => !entry.manual);
+      const ok = scheduled.filter(entry => isOkCronStatus(entry.status));
+      const failures = scheduled.filter(entry => isFailedCronStatus(entry.status));
+      const skipped = scheduled.filter(entry => entry.status.toLowerCase() === 'skipped');
       const isFailing = failingCrons.has(job.id);
-      if (!isFailing && failures.length === 0 && ok.length === 0) continue;
+      if (!isFailing && !todays.length) continue;
 
       const sessionKey = cronSessionOf(job.id);
       const lastFailure = failures.at(-1);
+      // A job failing since before midnight keeps the receipt of that failure. Today's counts do not.
+      const { newest: lastRead } = latest;
+      const receipt = lastFailure ?? (
+        isFailing && latest.failed && lastRead && isFailedCronStatus(lastRead.status) && lastRead.at >= (latest.at ?? 0)
+          ? lastRead : undefined
+      );
       const recoveredAt = !latest.failed && lastFailure
         ? ok.find((entry) => entry.at > lastFailure.at)?.at
         : undefined;
@@ -642,8 +651,12 @@ export function buildDay(input: DayInput): Day {
         failedAt: failures.map((entry) => entry.at),
         ...(recoveredAt !== undefined ? { recoveredAt } : {}),
         okRuns: ok.length,
-        partial: partial && ok.length > 0,
-        latest: latest.newest,
+        failedRuns: failures.length,
+        skippedRuns: skipped.length,
+        unknownRuns: scheduled.length - ok.length - failures.length - skipped.length,
+        manualRuns: todays.length - scheduled.length,
+        partial,
+        latest: receipt,
         nextRun: isoToMs(job.nextRun),
         error: lastFailure?.error ?? (isFailing ? latest.error : undefined),
       };
@@ -653,7 +666,7 @@ export function buildDay(input: DayInput): Day {
         title,
         cronId: job.id,
         agentId: sessionKey ? getSessionAgentId(sessionKey) ?? undefined : undefined,
-        sessionKey: latest.newest?.sessionKey ?? sessionKey,
+        sessionKey: receipt?.sessionKey ?? sessionKey,
         cron,
       };
 
@@ -664,10 +677,18 @@ export function buildDay(input: DayInput): Day {
         cronLines.push({ ...base, key: `cron:${job.id}:failed`, at: recoveredAt ?? lastFailure.at, failed: false });
       }
 
-      if (ok.length > 0) {
-        cronOk += ok.length;
-        if (cron.partial) cronPartial = true;
-        cronsOk.push({ ...base, key: `cron:${job.id}:ok`, at: ok.at(-1)!.at, failed: false });
+      const newest = todays.at(-1);
+      if (newest) {
+        receipts.okRuns += cron.okRuns;
+        receipts.failedRuns += cron.failedRuns;
+        receipts.skippedRuns += cron.skippedRuns;
+        receipts.unknownRuns += cron.unknownRuns;
+        receipts.manualRuns += cron.manualRuns;
+        cronsOk.push({
+          ...base, key: `cron:${job.id}:ok`, at: newest.at, failed: false,
+          sessionKey: newest.sessionKey ?? sessionKey,
+          cron: { ...cron, latest: newest, error: newest.error },
+        });
       }
     }
   }
@@ -771,7 +792,8 @@ export function buildDay(input: DayInput): Day {
       runs: [...chatRows.values()].filter((row) => row.spawned).length,
       done: tasks.length,
       merged,
-      cronOk,
+      cronOk: receipts.okRuns,
+      receipts,
       cronFailed: failingCrons.size,
       failing: input.failingItems.length,
       cronPartial,

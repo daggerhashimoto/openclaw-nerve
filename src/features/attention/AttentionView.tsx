@@ -99,7 +99,7 @@ import { PhoneMotion, SlotRack, type LiveSlotWork } from './slots/SlotRack';
 import { summaryAwaited } from './summaryShimmer';
 import type { SwipeConfig } from './SwipeRow';
 import { Clocked, DotRow } from './textBits';
-import { startOfWorkingDay, WORKING_DAY_HOUR } from './today/buildDay';
+import { startOfLocalDay, WORKING_DAY_HOUR } from './today/buildDay';
 import { dayHeading } from './today/dayHeading';
 import type { TodaySection } from './today/todaySections';
 import { TodayView, type TodayParts } from './today/TodayView';
@@ -451,7 +451,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     [sessions],
   );
   const now = Math.max(currentTick, latestSessionAt, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
-  const dayStart = startOfWorkingDay(now);
+  const dayStart = startOfLocalDay(now);
 
   useEffect(() => {
     const wasConnected = prevConnectedRef.current;
@@ -462,7 +462,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   }, [connected]);
 
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
-  const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart), signal: refreshSignal });
+  const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart, since: Math.min(runWindow, dayStart), signal: refreshSignal });
   const laterList = useLater({ active, signal: refreshSignal });
   const { seen, status: seenStatus, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
 
@@ -2614,7 +2614,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     counts: { failing: counts.failing, waiting: counts.waiting },
     summaries,
     askedSummaries,
-    cronRuns,
+    cronRuns: { ...cronRuns, status: cronRuns.dayStatus },
     agentNames,
     replies,
     disconnectedSince,

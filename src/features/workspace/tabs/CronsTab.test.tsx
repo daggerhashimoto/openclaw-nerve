@@ -157,7 +157,10 @@ describe('CronsTab', () => {
   });
 
   it('focusCronId expands that cron row', async () => {
-    const fetchRuns = vi.fn(async () => [{ timestamp: new Date().toISOString(), status: 'ok' }]);
+    const fetchRuns = vi.fn(async () => [
+      { timestamp: new Date().toISOString(), status: 'ok', completionStatus: 'failed', deliveryStatus: 'not-delivered', result: { outcome: 'blocked' } },
+      { timestamp: new Date().toISOString(), status: 'skipped', triggerFired: false },
+    ]);
     mockUseCrons.mockReturnValue({
       jobs: [makeJob('cron-1', 'Nightly digest'), makeJob('cron-2', 'Weekly review')],
       activeCount: 0,
@@ -178,7 +181,11 @@ describe('CronsTab', () => {
     await waitFor(() => expect(focused).toHaveAttribute('aria-expanded', 'true'));
     expect(screen.getByRole('button', { name: 'Nightly digest' })).toHaveAttribute('aria-expanded', 'false');
     expect(fetchRuns).toHaveBeenCalledTimes(1);
-    expect(fetchRuns).toHaveBeenCalledWith('cron-2');
+    expect(fetchRuns).toHaveBeenCalledWith('cron-2', expect.any(Function));
+    expect(screen.getByText('Completed')).toBeInTheDocument();
+    expect(screen.getByText('Result: Reported blocked · unverified')).toBeInTheDocument();
+    expect(screen.getByText('Scheduler delivery: Not delivered')).toBeInTheDocument();
+    expect(screen.getByText('Scheduler delivery: Unknown')).toBeInTheDocument();
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect((scrollIntoView.mock.contexts[0] as Element).contains(focused)).toBe(true);
   });

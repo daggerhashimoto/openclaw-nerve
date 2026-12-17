@@ -7,7 +7,6 @@ import { buildAttention } from '../buildAttention';
 import { buildBoard, type Board } from '../buildBoard';
 import type { ThreadSummary } from '../useAttentionSummaries';
 import {
-  CRON_RUNS_LIMIT,
   buildDay,
   cronLatestState,
   firstSentence,
@@ -388,19 +387,42 @@ describe('cron runs', () => {
     expect(day.failing.map((row) => row.item?.key).sort()).toEqual(nowFailing.map((item) => item.key).sort());
   });
 
+  it('counts execution separately from delivery and manual starts, rolling at midnight not 04:00', () => {
+    const runs = [
+      run(MIDNIGHT - 1, 'error'), run(MIDNIGHT, 'error', { deliveryStatus: 'unknown' }),
+      run(MIDNIGHT + 1, 'ok', { completionStatus: 'failed', deliveryStatus: 'not-delivered' }),
+      run(MIDNIGHT + 2, 'skipped'), run(MIDNIGHT + 3, 'unknown'),
+      run(MIDNIGHT + 4, 'ok', { manual: true, action: 'spawned' }),
+    ];
+    const day = buildDay(input({ now: MIDNIGHT + 5, crons: [cron()], cronRuns: { c1: runs } }));
+    expect(day.stats.receipts).toEqual({ okRuns: 1, failedRuns: 1, unknownRuns: 1, skippedRuns: 1, manualRuns: 1 });
+    expect(day.done[0].cron?.latest).toEqual(runs[1]);
+    expect(day.cronsOk[0].cron?.latest).toEqual(runs[5]);
+    expect(buildDay(input({ now: MIDNIGHT + 24 * HOUR, crons: [cron()], cronRuns: { c1: runs } })).cronsOk).toEqual([]);
+  });
+
+  it('does not recover a scheduler failure from a later manual spawn', () => {
+    const day = buildDay(input({ crons: [cron({ lastStatus: 'error' })], cronRuns: {
+      c1: [run(at(7), 'error'), run(at(8), 'ok', { action: 'spawned', manual: true })],
+    } }));
+    expect(day.failing).toHaveLength(1);
+    expect(day.stats.receipts).toMatchObject({ okRuns: 0, failedRuns: 1, manualRuns: 1 });
+  });
+
   it('folds good runs into a row per job, marking a run list cut at the limit as partial', () => {
-    const many = Array.from({ length: CRON_RUNS_LIMIT }, (_, i) => run(at(14, 55) - i * 5 * MINUTE));
+    const many = Array.from({ length: 10 }, (_, i) => run(at(14, 55) - i * 5 * MINUTE));
     const some = [run(at(6)), run(at(7))];
     const day = buildDay(input({
       crons: [cron({ id: 'watch', name: 'nerve-pr-merge-watch' }), cron({ id: 'hourly', name: 'Hourly sync' })],
       cronRuns: { watch: many, hourly: some },
+      partialJobs: new Set(['watch']),
     }));
     expect(day.cronsOk.map((row) => [row.title, row.at, row.cron?.okRuns, row.cron?.partial])).toEqual([
-      ['nerve-pr-merge-watch', at(14, 55), CRON_RUNS_LIMIT, true],
+      ['nerve-pr-merge-watch', at(14, 55), 10, true],
       ['Hourly sync', at(7), 2, false],
     ]);
     expect(day.done).toEqual([]);
-    expect(day.stats).toMatchObject({ cronOk: CRON_RUNS_LIMIT + 2, cronPartial: true });
+    expect(day.stats).toMatchObject({ cronOk: 10 + 2, cronPartial: true });
   });
 
   it('attaches the job\'s cron session and its newest run for the open row', () => {
@@ -621,6 +643,21 @@ describe('ordering, sources and facts', () => {
     }));
     expect(day.done.map((row) => row.key)).toEqual(['task:a']);
     expect(day.failing.map((row) => [row.cronId, row.item?.kind])).toEqual([['watch', 'cron-failed']]);
+  });
+
+  it('keeps the receipt of a failure from before midnight on the failing row, outside today\'s counts', () => {
+    const last = run(MIDNIGHT - 10 * MINUTE, 'error', {
+      runAt: MIDNIGHT - 12 * MINUTE, error: 'model timeout', summary: 'Got half way', sessionKey: 'agent:forge:cron:watch:run:1',
+    });
+    const watch = cron({ id: 'watch', lastStatus: 'error', lastRun: new Date(MIDNIGHT - 12 * MINUTE).toISOString() });
+    const day = buildDay(input({ now: MIDNIGHT + 10 * MINUTE, crons: [watch], cronRuns: { watch: [last] } }));
+    expect(day.failing).toHaveLength(1);
+    expect(day.failing[0]).toMatchObject({ sessionKey: last.sessionKey, cron: { latest: last, error: 'model timeout', failedRuns: 0, failedAt: [] } });
+    expect(day.stats.receipts.failedRuns).toBe(0);
+
+    const stale = run(MIDNIGHT - 3 * HOUR, 'error', { summary: 'An older failure' });
+    const behind = buildDay(input({ now: MIDNIGHT + 10 * MINUTE, crons: [watch], cronRuns: { watch: [stale] } }));
+    expect(behind.failing[0].cron?.latest).toBeUndefined();
   });
 
   it('keeps a failing cron the operator marked seen on Now out of Done too', () => {

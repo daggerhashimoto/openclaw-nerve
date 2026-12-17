@@ -1955,6 +1955,17 @@ describe('App Canvas preview and an incoming call', () => {
     expect(await screen.findByTestId('incoming-call-sheet')).toBeInTheDocument();
     expect(screen.queryAllByRole('region', { name: 'Canvas', hidden: true })).toHaveLength(left);
   });
+
+  it.each([[true, 0], [false, 1]])('compact %s leaves %i previews open when a note is written', async (compact, left) => {
+    mockViewport(compact);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
+    expect(await screen.findByRole('region', { name: 'Canvas', hidden: true })).toBeInTheDocument();
+    const shortcut = vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0].find((item) => item.key === 'j' && item.meta);
+    act(() => shortcut?.handler());
+    expect(await screen.findByRole('dialog', { name: 'New note' })).toBeInTheDocument();
+    expect(screen.queryAllByRole('region', { name: 'Canvas', hidden: true })).toHaveLength(left);
+  });
 });
 
 describe('App Escape and a running reply', () => {

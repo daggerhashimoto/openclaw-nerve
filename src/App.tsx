@@ -1057,9 +1057,9 @@ export default function App({ onLogout }: AppProps) {
     return sessions.find(s => getSessionKey(s) === currentSession);
   }, [sessions, currentSession]);
 
-  // The compact preview is a native modal: a call drawn outside it could not be answered.
+  // The compact preview is a native modal: a call or a new note drawn outside it could not be used.
   const canvas = useCanvas(currentSession, currentSessionData?.sessionId, viewMode === 'chat',
-    isCompactLayout && Boolean(incomingCall || voiceCallTarget), workspaceAgentId);
+    isCompactLayout && (scratchpad.captureOpen || Boolean(incomingCall || voiceCallTarget)), workspaceAgentId);
   const preview = canvas.visible ? <CanvasPanel key={JSON.stringify([canvas.agentId, canvas.path])} path={canvas.path} agentId={canvas.agentId} compact={isCompactLayout} close={canvas.close} /> : null;
   const contextTokens = currentSessionData?.totalTokens;
   const contextLimit = currentSessionData?.contextTokens || getContextLimit(model);

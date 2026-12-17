@@ -1036,3 +1036,90 @@ it('reaches a raised flag with the board keys and opens its chat', () => {
   fireEvent.keyDown(card, { key: 'o' });
   expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: FLEET[0].key });
 });
+
+describe('a question a worker asks for another chat', () => {
+  const delegated = () => makePrompt({ sessionKey: 'agent:linus:subagent:audit', requesterSessionKey: FLEET[0].key });
+
+  it('leaves the requester its own flag', () => {
+    sessionMock.mockReturnValue({
+      sessions: [{ ...FLEET[0], agentStatus: { note: 'Choose the rollout', attention: 'hand', expiresAt: NOW + MINUTE } }, ...FLEET.slice(1)],
+      sessionsLoading: false, agentStatus: {}, busyState: {},
+    });
+    questionsWith([delegated()]);
+    renderSwitchboard();
+    expect(screen.getByText('Choose the rollout')).toBeInTheDocument();
+    expect(screen.getAllByTestId('attention-question-card')).toHaveLength(1);
+  });
+
+  it.each([true, false])('takes text for the requester as the answer only when this connection can answer (%s)', (canResolve) => {
+    const rpc = vi.fn(async () => ({}));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: () => () => {} });
+    const { route } = questionsWith([delegated()]);
+    questionsMock.mockReturnValue({ ...questionsMock(), canResolve });
+    renderSwitchboard(true);
+    const name = FLEET[0].identityName;
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: FLEET[0].key } });
+    fireEvent.change(screen.getByRole('textbox', { name: `${canResolve ? 'Reply to' : 'Ask'} ${name}` }), { target: { value: 'Ship it.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    if (canResolve) expect(route).toHaveBeenCalledWith(FLEET[0].key, 'Ship it.', 'q1');
+    else {
+      expect(route).not.toHaveBeenCalled();
+      expect(rpc).toHaveBeenCalledWith('chat.send', expect.objectContaining({ sessionKey: FLEET[0].key, message: 'Ship it.' }));
+    }
+  });
+});
+
+it('never offers a private answer as a new message once its question is gone', () => {
+  const secret = { questionId: 'pin', header: 'PIN', question: 'PIN?', isSecret: true, options: [] };
+  questionsWith([makePrompt({ questions: [secret] })]);
+  const { rerender } = renderSwitchboard(true);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Reply to Linus' }), { target: { value: '1234' } });
+  questionsWith([]);
+  rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+
+  const box = screen.getByRole('textbox', { name: 'Ask Linus' });
+  expect(box).toHaveValue('1234');
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Use as a new message' })).toBeNull();
+  fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:forge:main' } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear private answer' }));
+  expect(screen.getByRole('textbox', { name: /^Ask / })).toHaveValue('');
+  expect(screen.queryByText(/Your draft is still here/)).toBeNull();
+});
+
+describe('a private answer typed on Desk', () => {
+  const secret = [{ questionId: 'pin', header: 'PIN', question: 'PIN?', isSecret: true, options: [] }];
+  const box = () => screen.getByRole('textbox', { name: /^(Ask|Reply to) / });
+  const onlyClear = () => {
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Clear private answer' })).toBeInTheDocument();
+  };
+  const show = (rerender: (ui: React.ReactElement) => void, prompts: QuestionPrompt[]) => {
+    questionsWith(prompts);
+    rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+  };
+
+  it('is private also when the draft was started before the question came', () => {
+    questionsWith([]);
+    const { rerender } = renderSwitchboard(true);
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:linus:main' } });
+    fireEvent.change(box(), { target: { value: 'Morning' } });
+    show(rerender, [makePrompt({ questions: secret })]);
+    fireEvent.change(box(), { target: { value: '1234' } });
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    show(rerender, []);
+    onlyClear();
+  });
+
+  it('never moves to the private question of another agent', () => {
+    const other = makePrompt({ id: 'q2', agentId: 'kim', sessionKey: 'agent:kim:main', questions: secret, createdAtMs: NOW - MINUTE });
+    questionsWith([makePrompt({ questions: secret }), other]);
+    const { rerender } = renderSwitchboard(true);
+    fireEvent.change(box(), { target: { value: '1234' } });
+    show(rerender, [other]);
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:kim:main' } });
+    onlyClear();
+  });
+});

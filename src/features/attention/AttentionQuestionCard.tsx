@@ -150,6 +150,8 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
 
   const { state } = questionsApi;
   const promptDrafts = state.drafts[prompt.id];
+  const chatKey = prompt.requesterSessionKey ?? prompt.sessionKey;
+  const context = prompt.message && <span className="mb-1 block max-h-32 overflow-auto whitespace-pre-wrap break-words text-sm font-normal">{prompt.message}</span>;
   const step = Math.min(state.steps[prompt.id] ?? 0, Math.max(0, prompt.questions.length - 1));
   const question = prompt.questions[step];
   const draft = question ? promptDrafts?.[question.questionId] : undefined;
@@ -196,8 +198,8 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
       skip();
       return true;
     }
-    if (command === 'open' && prompt.sessionKey) {
-      onOpen({ type: 'session', key: prompt.sessionKey });
+    if (command === 'open' && chatKey) {
+      onOpen({ type: 'session', key: chatKey });
       return true;
     }
     if (command === 'later' && later) {
@@ -265,10 +267,10 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
       {agentName}
     </span>
   );
-  const openChatButton = prompt.sessionKey && (
+  const openChatButton = chatKey && (
     <button
       type="button"
-      onClick={() => onOpen({ type: 'session', key: prompt.sessionKey! })}
+      onClick={() => onOpen({ type: 'session', key: chatKey! })}
       className={cn(TEXT_BUTTON, compact ? 'inline-flex min-h-[2.933rem] shrink-0 items-center text-[0.867rem]' : 'text-[0.8rem]')}
     >
       Open chat
@@ -424,6 +426,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
             </span>
             <span className="min-w-0 break-words">asks you · {whenNode}{stepWords}</span>
           </div>
+          {context}
           <h3 id={headingId} className="m-0 line-clamp-2 text-[1rem] font-medium leading-snug text-foreground">
             {question.question}
           </h3>
@@ -511,6 +514,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
           </nav>
         )}
 
+        {context}
         <h3
           ref={headingRef}
           id={headingId}
@@ -614,10 +618,10 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
             <span className="font-mono tabular text-muted-foreground">{ageWords}</span>
           )}
           {later && <LaterMenu control={later} compact={compact} hint={hints} />}
-          {prompt.sessionKey && (
+          {chatKey && (
             <button
               type="button"
-              onClick={() => onOpen({ type: 'session', key: prompt.sessionKey! })}
+              onClick={() => onOpen({ type: 'session', key: chatKey! })}
               className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
             >
               Open chat
@@ -651,6 +655,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
 
       {/* Question prompt + optional thread gist */}
       <div className="flex flex-col gap-1">
+        {context}
         <h3
           id={headingId}
           data-nav-head=""

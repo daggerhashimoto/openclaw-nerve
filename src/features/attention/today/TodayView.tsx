@@ -334,7 +334,7 @@ export const TodayView = memo(function TodayView({
         deadline: prompt.expiresAtMs,
         priority: 'high',
         freshness: 'live',
-        open: prompt.sessionKey ? { type: 'session', key: prompt.sessionKey } : null,
+        open: prompt.sessionKey ? { type: 'session', key: prompt.requesterSessionKey ?? prompt.sessionKey } : null,
         detail: { ask, sessionKey: prompt.sessionKey },
       };
     });

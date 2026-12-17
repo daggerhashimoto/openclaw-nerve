@@ -8,7 +8,7 @@ describe('native attention connection policy', () => {
     expect(readNativeAttention({}, true)).toBeNull();
     expect(readNativeAttention({ auth: { ...hello.auth, method: 'device-token' } }, true)).toBeNull();
     expect(readNativeAttention(hello, true)).toEqual({
-      progress: true,
+      progress: true, questions: false, requester: false,
     });
   });
 });

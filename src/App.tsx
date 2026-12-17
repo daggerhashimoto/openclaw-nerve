@@ -243,7 +243,7 @@ export default function App({ onLogout }: AppProps) {
   const [selectedQuestion, setSelectedQuestion] = useState<{ room: string; id: string } | null>(null);
   const activeQuestion = pendingQuestions.find((p) => selectedQuestion?.room === currentSession && p.id === selectedQuestion.id)
     ?? pendingQuestions[0];
-  const composerQuestion: ComposerQuestion | undefined = activeQuestion && questions ? {
+  const composerQuestion: ComposerQuestion | undefined = activeQuestion && questions && questions.canResolve !== false ? {
     id: activeQuestion.id,
     busy: Boolean(questions.state.submitting[activeQuestion.id]),
     secret: activeQuestion.questions.some((q) => q.isSecret),

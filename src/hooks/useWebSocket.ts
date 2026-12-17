@@ -382,7 +382,8 @@ export function useWebSocket(): UseWebSocketReturn {
               scopes: ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals', 'operator.pairing'],
               auth: { token },
               // Keep bodies for exact chat subscriptions, not roster observers.
-              caps: ['tool-events', 'roster-message-bodies-optional']
+              caps: ['tool-events', 'roster-message-bodies-optional', 'question-form-message',
+                ...(token.trim() ? ['question-requester-session'] : [])]
             }
           });
           try { ws.send(handshake); } catch { stop(); return; }

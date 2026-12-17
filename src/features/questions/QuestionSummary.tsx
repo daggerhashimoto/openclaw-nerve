@@ -23,6 +23,7 @@ export function QuestionSummary({ prompt, searchQuery }: { prompt: QuestionPromp
         </span>
         <span className={`ml-auto ${timeClass}`}>{time}</span>
       </div>
+      {prompt.message && <p className="whitespace-pre-wrap break-words"><SearchHighlight text={prompt.message} query={searchQuery} /></p>}
       <dl className="mt-0.5 grid grid-cols-1 gap-x-4 gap-y-1 text-[0.867rem] sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         {prompt.questions.map((q, i) => {
           const answer = summaryAnswerText(prompt, i);

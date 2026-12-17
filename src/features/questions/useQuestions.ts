@@ -4,7 +4,7 @@
  * reconnect and session switch, expires prompts whose time ran out, and
  * answers or skips with question.resolve.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GatewayEvent } from '@/types';
 import { gatewayLacksNow, useGatewayLacks } from '@/lib/gatewayMethods';
 import {
@@ -12,6 +12,7 @@ import {
   applyPendingList,
   applyRequested,
   applyResolved,
+  questionRedactions,
   buildAnswerMap,
   buildResolveParams,
   canSubmitPrompt,
@@ -37,6 +38,9 @@ export interface UseQuestionsInput {
   rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
   subscribe: (handler: (msg: GatewayEvent) => void) => () => void;
   connectionState: ConnectionState;
+  connectionEpoch?: number;
+  requesterEnabled?: boolean;
+  canResolve?: boolean;
   /** The open session: switching sessions refreshes the pending list. */
   currentSessionKey: string;
   /** Clock, injectable for tests. */
@@ -59,6 +63,8 @@ export interface QuestionsApi {
    * when false is returned, including while the prompt is busy or when it just ended.
    */
   routeComposerMessage: (sessionKey: string, text: string, promptId?: string) => boolean;
+  /** False when this connection may see questions but not answer them: typed text then stays a chat message. */
+  canResolve?: boolean;
   dismissNotice: (promptId: string) => void;
   refresh: () => Promise<void>;
 }
@@ -66,7 +72,7 @@ export interface QuestionsApi {
 /** Errors that mean the prompt is gone from the gateway (answered elsewhere, expired, or unknown). */
 const GONE_ERROR = /not found|no longer|unavailable|expired|already (?:answered|resolved)|not pending/iu;
 
-export function useQuestions({ rpc, subscribe, connectionState, currentSessionKey, now = Date.now }: UseQuestionsInput): QuestionsApi {
+export function useQuestions({ rpc, subscribe, connectionState, currentSessionKey, connectionEpoch, requesterEnabled = true, canResolve = true, now = Date.now }: UseQuestionsInput): QuestionsApi {
   const [state, setState] = useState<QuestionsState>(EMPTY_QUESTIONS_STATE);
   const stateRef = useRef(state);
   const nowRef = useRef(now);
@@ -80,64 +86,93 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     setState(next);
   }, []);
 
-  // Prompts that arrived while a list request was in flight are newer than its snapshot.
-  const listInFlightRef = useRef(0);
-  const listSeqRef = useRef(0);
-  const appliedListSeqRef = useRef(0);
-  const arrivedDuringListRef = useRef<Set<string>>(new Set());
-  const resolvedDuringListRef = useRef<Set<string>>(new Set());
-
-  // ── Gateway events ──
-  useEffect(() => subscribe((msg) => {
-    if (msg.type !== 'event') return;
-    if (msg.event === 'question.requested') {
-      const prompt = parseQuestionRecord(msg.payload);
-      if (!prompt) return;
-      if (listInFlightRef.current > 0) arrivedDuringListRef.current.add(prompt.id);
-      update((s) => applyRequested(s, prompt));
-    } else if (msg.event === 'question.resolved') {
-      const event = parseQuestionResolved(msg.payload);
-      if (!event) return;
-      // A resolution can beat even the first snapshot, before we know the prompt.
-      if (listInFlightRef.current > 0) resolvedDuringListRef.current.add(event.id);
-      update((s) => applyResolved(s, event, nowRef.current()));
+  // A list snapshot and a resolution may both be in flight when the socket changes.
+  // Keep privacy masks and ended questions across a boundary; never carry drafts or authorization.
+  const generation = useRef(0);
+  const snapshots = useRef(new Set<Set<string>>());
+  const recordChange = useCallback((id: string) => {
+    for (const changed of snapshots.current) changed.add(id);
+  }, []);
+  useLayoutEffect(() => {
+    const epoch = ++generation.current;
+    const invalidate = () => { generation.current = epoch + 1; };
+    snapshots.current.clear();
+    if (connectionEpoch === undefined) {
+      update(s => Object.keys(s.submitting).reduce((next, id) => setSubmitting(next, id, false), s));
+      return invalidate;
     }
-  }), [subscribe, update]);
+    update(s => {
+      const all = Object.values(s.prompts);
+      const stale = all.filter(p => p.status === 'pending' || p.requesterSessionKey);
+      if (!stale.length) return s;
+      return {
+        ...EMPTY_QUESTIONS_STATE,
+        prompts: Object.fromEntries(all.filter(p => p.status !== 'pending').map(p => [p.id, { ...p, requesterSessionKey: undefined }])),
+        historyRedactions: [...(s.historyRedactions ?? []), ...stale.flatMap(questionRedactions)],
+      };
+    });
+    return invalidate;
+  }, [connectionEpoch, connectionState, requesterEnabled, canResolve, update]);
 
-  // Recovery: question.list
+  const parse = useCallback((value: unknown) => {
+    const prompt = parseQuestionRecord(value);
+    if (prompt && !requesterEnabled) delete prompt.requesterSessionKey;
+    return prompt;
+  }, [requesterEnabled]);
+
+  useEffect(() => {
+    if (connectionState !== 'connected') return;
+    return subscribe((msg) => {
+      if (msg.type !== 'event') return;
+      if (msg.event === 'question.requested') {
+        const prompt = parse(msg.payload);
+        if (!prompt || prompt.expiresAtMs <= nowRef.current()) return;
+        const before = stateRef.current;
+        update(s => applyRequested(s, prompt));
+        // A request that changed nothing, such as the renewal of an ended question, is for the list to settle.
+        if (stateRef.current !== before) recordChange(prompt.id);
+      } else if (msg.event === 'question.resolved') {
+        const event = parseQuestionResolved(msg.payload);
+        if (!event) return;
+        recordChange(event.id);
+        update(s => applyResolved(s, event, nowRef.current()));
+      }
+    });
+  }, [connectionState, connectionEpoch, parse, subscribe, update, recordChange]);
+
   const refresh = useCallback(async () => {
-    // A gateway that listed its methods without question.list has no list to recover from.
-    if (gatewayLacksNow('question.list')) return;
-    const seq = ++listSeqRef.current;
-    listInFlightRef.current += 1;
-    if (listInFlightRef.current === 1) {
-      arrivedDuringListRef.current.clear();
-      resolvedDuringListRef.current.clear();
-    }
+    if (connectionState !== 'connected' || gatewayLacksNow('question.list')) return;
+    // A successful snapshot supersedes earlier reads; a transient failure does not.
+    const older = [...snapshots.current];
+    const changed = new Set<string>();
+    snapshots.current.add(changed);
     try {
       const result = await rpcRef.current('question.list', {}) as { questions?: unknown } | null;
-      if (seq < appliedListSeqRef.current) return;
-      const raw = Array.isArray(result?.questions) ? result.questions : null;
-      if (!raw) return;
-      appliedListSeqRef.current = seq;
-      const listed = raw.map(parseQuestionRecord)
-        .filter((p): p is QuestionPrompt => p !== null && !resolvedDuringListRef.current.has(p.id));
-      const arrived = new Set(arrivedDuringListRef.current);
+      if (!snapshots.current.has(changed) || !Array.isArray(result?.questions)) return;
+      for (const read of older) snapshots.current.delete(read);
       const nowMs = nowRef.current();
-      update((s) => applyPendingList(s, listed, arrived, nowMs));
+      const listed = result.questions.map(parse)
+        .filter((p): p is QuestionPrompt => !!p && p.expiresAtMs > nowMs && !changed.has(p.id));
+      update(s => applyPendingList(s, listed, changed, nowMs));
     } catch (err) {
-      // An older gateway without question.* methods, or a lost connection: keep what we have.
-      console.debug('[questions] question.list failed:', err);
+      if (snapshots.current.has(changed) && /scope|permission|denied|forbidden|unauthorized|not authorized/i.test(String(err))) {
+        snapshots.current.clear();
+        generation.current++;
+        update(s => applyPendingList(s, []));
+      }
     } finally {
-      listInFlightRef.current -= 1;
+      snapshots.current.delete(changed);
     }
-  }, [update]);
+  }, [connectionState, parse, update]);
 
   const listAbsent = useGatewayLacks('question.list');
   useEffect(() => {
     if (connectionState !== 'connected' || listAbsent) return;
     void refresh();
-  }, [connectionState, currentSessionKey, listAbsent, refresh]);
+    const resume = () => { if (document.visibilityState === 'visible') void refresh(); };
+    document.addEventListener('visibilitychange', resume);
+    return () => document.removeEventListener('visibilitychange', resume);
+  }, [connectionState, connectionEpoch, currentSessionKey, listAbsent, refresh]);
 
   // ── Expiry ──
   const nextExpiry = nextExpiryMs(state);
@@ -178,6 +213,12 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
 
   // ── Resolve ──
   const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip'): Promise<boolean> => {
+    if (connectionState !== 'connected') return false;
+    if (!canResolve) {
+      update((st) => setSubmitting(st, promptId, false, 'This connection cannot answer questions. Answer in OpenClaw.'));
+      return false;
+    }
+    const epoch = generation.current;
     const s = stateRef.current;
     const prompt = s.prompts[promptId];
     if (!prompt || prompt.status !== 'pending' || s.submitting[promptId]) return false;
@@ -188,27 +229,32 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     update((st) => setSubmitting(st, promptId, true));
     try {
       const result = await rpcRef.current('question.resolve', params) as { status?: unknown; answers?: unknown } | null;
-      const parsed = parseQuestionResolved({ id: promptId, ...(result ?? {}) });
+      if (generation.current !== epoch) return false;
+      recordChange(promptId);
+      const parsed = parseQuestionResolved({ ...(result ?? {}), id: promptId });
       const t = nowRef.current();
       update((st) => applyResolved(st, parsed ?? (action === 'submit'
         ? { id: promptId, status: 'answered', ...(answers ? { answers } : {}) }
         : { id: promptId, status: 'cancelled' }), t));
       return true;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      if (generation.current !== epoch) return false;
+      const reason = err instanceof Error ? err.message : String(err);
+      const message = prompt.questions.some(q => q.isSecret) ? 'Check the private field and refresh before retrying.' : reason;
       update((st) => setSubmitting(st, promptId, false, action === 'submit'
         ? `The answer was not accepted: ${message}`
         : `The question could not be skipped: ${message}`));
       // The prompt may have ended elsewhere; the gateway's list says whether it still waits.
-      if (GONE_ERROR.test(message)) void refresh();
+      if (GONE_ERROR.test(reason)) void refresh();
       return false;
     }
-  }, [update, refresh]);
+  }, [canResolve, connectionState, recordChange, update, refresh]);
 
   const submit = useCallback((promptId: string) => resolve(promptId, 'submit'), [resolve]);
   const skip = useCallback((promptId: string) => resolve(promptId, 'skip'), [resolve]);
 
   const routeComposerMessage = useCallback((sessionKey: string, text: string, promptId?: string) => {
+    if (!canResolve) return false;
     const pending = pendingForSession(stateRef.current, sessionKey);
     const prompt = promptId === undefined ? pending[0] : pending.find((p) => p.id === promptId);
     if (!prompt || !text.trim() || stateRef.current.submitting[prompt.id]) return false;
@@ -229,21 +275,11 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
         : 'Your message is in the answer below. Check it, then submit.');
     });
     return true;
-  }, [update]);
-
-  // A lost connection settles any answer still in flight; the reconnect's list says where it stands.
-  useEffect(() => {
-    if (connectionState === 'disconnected' || connectionState === 'reconnecting') {
-      update((s) => {
-        let next = s;
-        for (const id of Object.keys(s.submitting)) next = setSubmitting(next, id, false);
-        return next;
-      });
-    }
-  }, [connectionState, update]);
+  }, [canResolve, update]);
 
   return useMemo(() => ({
     state,
+    canResolve,
     toggleOption,
     setFreeText,
     setStep,
@@ -252,5 +288,5 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     routeComposerMessage,
     dismissNotice,
     refresh,
-  }), [state, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, refresh]);
+  }), [state, canResolve, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, refresh]);
 }

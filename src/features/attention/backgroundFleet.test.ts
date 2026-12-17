@@ -139,6 +139,8 @@ describe('backgroundFleet', () => {
 
   it('leaves out a question that ran out, was answered, or is parked', () => {
     expect(backgroundFleet(input({ prompts: [prompt({ expiresAtMs: NOW - 1 })] })).waiting).toBe(0);
+    const flagged = { ...KIM, agentStatus: { note: 'Choose the rollout', attention: 'hand' as const } };
+    expect(backgroundFleet(input({ sessions: [flagged, TAYLOR], prompts: [prompt({ sessionKey: 'agent:taylor:main', requesterSessionKey: KIM.key })] })).waiting).toBe(2);
     expect(backgroundFleet(input({ prompts: [prompt({ status: 'answered' as QuestionPrompt['status'] })] })).waiting).toBe(0);
     const key = questionNavKey('q1');
     const parked: LaterEntry = { key, wake: 'time', until: NOW + 60 * MIN, parkedAt: NOW - MIN };

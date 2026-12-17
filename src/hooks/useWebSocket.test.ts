@@ -875,12 +875,12 @@ describe('useWebSocket', () => {
       act(() => ws.simulateMessage({ type: 'event', event: 'connect.challenge', payload: { nonce: 'relay' } }));
       const req = getConnectRequest(ws);
       expect(req?.params).toMatchObject({ auth: { token: '' },
-        caps: ['tool-events', 'roster-message-bodies-optional'] });
+        caps: ['tool-events', 'roster-message-bodies-optional', 'question-form-message'] });
       act(() => ws.simulateMessage({ type: 'res', id: req?.id, ok: true, payload: {
         features: { methods: ['progressCard.get'] },
         auth: { role: 'operator', method: 'token', scopes: ['operator.admin'] },
       } }));
-      expect(hook.result.current.nativeAttention).toMatchObject({ progress: true });
+      expect(hook.result.current.nativeAttention).toMatchObject({ progress: true, requester: false });
       await loseSocket(sockets);
       expect(hook.result.current.nativeAttention).toBeNull();
     });
@@ -899,7 +899,7 @@ describe('useWebSocket', () => {
       const sub = JSON.parse(ws.sentMessages.at(-1)!);
       expect(sub.id).toMatch(/^nerve\.sessions\.v2:\d+$/);
       const hello = ws.sentMessages.map(raw => JSON.parse(raw)).find(msg => msg.method === 'connect');
-      expect(hello.params.caps).toEqual(['tool-events', 'roster-message-bodies-optional']);
+      expect(hello.params.caps).toEqual(['tool-events', 'roster-message-bodies-optional', 'question-form-message', 'question-requester-session']);
       act(() => ws.simulateMessage({ type: 'res', id: sub.id, ok: true, payload: { subscribed: true } }));
       await expect(subscription).resolves.toEqual({ subscribed: true });
       const list = result.current.rpc('sessions.list', params);

@@ -795,6 +795,20 @@ describe('InputBar', () => {
     expect(input).toHaveValue('');
   });
 
+  it('does not move a private draft to another private question', () => {
+    const route = vi.fn(() => true);
+    const bar = (id: string) => <InputBar onSend={vi.fn()} isGenerating={false} question={{ id, secret: true, busy: false, route }} />;
+    const { rerender } = render(bar('first'));
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: 'private-example' } });
+    rerender(bar('second'));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(route).not.toHaveBeenCalled();
+    expect(screen.queryByText('Use for this question')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear private answer' }));
+    expect(input).toHaveValue('');
+  });
+
   it('does not turn a busy, changed or closed question into a chat send', () => {
     const onSend = vi.fn();
     const route = vi.fn(() => false);

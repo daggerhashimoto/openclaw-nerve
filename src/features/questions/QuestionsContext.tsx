@@ -8,9 +8,13 @@ const QuestionsContext = createContext<QuestionsApi | null>(null);
 
 /** OpenClaw ask_user questions for every session, answered from the dock above the composer. */
 export function QuestionsProvider({ children }: { children: ReactNode }) {
-  const { rpc, subscribe, connectionState } = useGateway();
+  const { rpc, subscribe, connectionState, connectionEpoch, nativeAttention, methods } = useGateway();
   const { currentSession } = useSessionContext();
-  const api = useQuestions({ rpc, subscribe, connectionState, currentSessionKey: currentSession });
+  const api = useQuestions({
+    rpc, subscribe, connectionState, connectionEpoch, currentSessionKey: currentSession,
+    requesterEnabled: nativeAttention?.requester === true,
+    canResolve: (!methods || methods.has('question.resolve')) && (nativeAttention?.questions ?? true),
+  });
   return <QuestionsContext.Provider value={api}>{children}</QuestionsContext.Provider>;
 }
 

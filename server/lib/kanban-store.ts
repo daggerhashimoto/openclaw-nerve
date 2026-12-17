@@ -1317,13 +1317,18 @@ export class KanbanStore {
     });
   }
 
-  /** Say on an ended run that its agent may not have stopped. A newer run of the task is left alone. */
+  /**
+   * Say on an ended run that its agent may not have stopped. A newer run of the task is left alone.
+   * A new version, so an open task reloads and a run started from the old one is refused.
+   */
   async markStopUnconfirmed(id: string, runKey: string, error: string): Promise<void> {
     await this.withStore(async () => {
       const data = await this.readRaw();
       const task = data.tasks.find((t) => t.id === id);
       if (task?.run?.sessionKey !== runKey || task.run.status !== 'aborted') return;
       task.run.error = error;
+      task.updatedAt = Date.now();
+      task.version += 1;
       await this.writeRaw(data);
     });
   }

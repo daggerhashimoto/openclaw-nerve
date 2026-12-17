@@ -3357,7 +3357,11 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
       await waitInRealTime(async () => {
         expect((await latest()).run?.error).toMatch(/may still be working/);
       });
-      expect(await latest()).toMatchObject({ status: 'todo', version: stopped.version, feedback: [], run: { status: 'aborted' } });
+      expect(await latest()).toMatchObject({ status: 'todo', version: stopped.version + 1, feedback: [], run: { status: 'aborted' } });
+
+      const unseen = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({ version: stopped.version }));
+      expect(unseen.status).toBe(409);
+      expect((await latest()).run?.error).toMatch(/may still be working/);
 
       const rerun = await (await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).json() as KanbanTask;
       expect(rerun.run).toMatchObject({ status: 'running' });

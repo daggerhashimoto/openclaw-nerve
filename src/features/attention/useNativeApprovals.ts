@@ -21,16 +21,18 @@ function useQueue(source: ApprovalSource, active: boolean, signal: number) {
     // ID we haven't seen yet. A superseding read discards its predecessor.
     let changes = new Set<string>();
     const rows = new Map<string, NativeApproval>();
+    // Only a read that succeeds clears this: an event tells about one request, not about the list.
+    let failed = false;
     let timer: ReturnType<typeof setTimeout>;
     const available = () => document.visibilityState !== 'hidden' && readOnlineStatus();
-    function publish(failed = false) {
+    function publish() {
       clearTimeout(timer);
       let next = Infinity;
       for (const row of rows.values()) {
         if (row.expires <= Date.now()) rows.delete(row.id);
         else next = Math.min(next, row.expires);
       }
-      if (next < Infinity) timer = setTimeout(() => publish(failed), Math.min(next - Date.now(), 2_147_000_000));
+      if (next < Infinity) timer = setTimeout(publish, Math.min(next - Date.now(), 2_147_000_000));
       setState({ epoch: connectionEpoch, rows: [...rows.values()], failed });
     }
     async function read() {
@@ -52,11 +54,13 @@ function useQueue(source: ApprovalSource, active: boolean, signal: number) {
           const row = parseNativeApproval(source, raw, Date.now());
           if (row && !changed.has(row.id)) rows.set(row.id, row);
         }
+        failed = false;
         publish();
       } catch {
         if (closed || changes !== changed) return;
         rows.clear();
-        publish(true);
+        failed = true;
+        publish();
       }
     }
     const off = subscribe(msg => {

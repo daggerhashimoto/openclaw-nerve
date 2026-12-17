@@ -69,6 +69,18 @@ describe('approval isolation', () => {
     expect(result.current.plugins.rows.map(item => item.id)).toEqual(['plugin:other']);
     expect(rpc).toHaveBeenCalledTimes(2);
   });
+  it('keeps saying a list could not be read while events arrive, until a read succeeds', async () => {
+    rpc.mockRejectedValue(new Error('gone'));
+    const { result } = renderHook(() => useNativeApprovals(true));
+    await waitFor(() => expect(result.current.plugins.failed).toBe(true));
+    emit('plugin.approval.requested', plugin);
+    expect(result.current.plugins).toMatchObject({ failed: true, rows: [{ id: plugin.id }] });
+    emit('plugin.approval.resolved', { id: plugin.id });
+    expect(result.current.plugins).toMatchObject({ failed: true, rows: [] });
+    rpc.mockResolvedValue([]);
+    act(() => result.current.plugins.reload());
+    await waitFor(() => expect(result.current.plugins.failed).toBe(false));
+  });
   it('does not call unadvertised APIs or read the shared relay queue', async () => {
     gateway.nativeAttention.approvals = false;
     renderHook(() => useNativeApprovals(true));

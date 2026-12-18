@@ -300,9 +300,22 @@ async function finishWriterLock(lock: string, owner: string): Promise<void> {
   } catch {
     await delay(20);
     await releaseWriterLock(lock, owner).catch(() => {
-      console.warn('[scratchpad] Could not remove the writer marker; the next writer will retry');
+      console.warn('[scratchpad] Could not remove the writer marker; retrying in the background');
+      retryWriterCleanup(lock, owner, 0);
     });
   }
+}
+
+/**
+ * The finished state lives only in this process, so a writer in another process would wait on a
+ * marker that names this live process. Keep trying to remove it until it is gone.
+ */
+function retryWriterCleanup(lock: string, owner: string, attempt: number): void {
+  const timer = setTimeout(() => {
+    if (!finishedOwners.has(owner)) return;
+    releaseWriterLock(lock, owner).catch(() => retryWriterCleanup(lock, owner, attempt + 1));
+  }, Math.min(30_000, 100 * 2 ** attempt));
+  timer.unref?.();
 }
 
 async function releaseWriterLock(lock: string, owner: string): Promise<void> {
@@ -331,14 +344,18 @@ export class ScratchpadStore {
   private readonly withLock = createMutex();
   private readonly unsyncedParents = new Set<string>();
   private pendingChange?: PendingChange;
+  /** The newest revision this store has read or written. */
+  private observedRevision = 0;
 
   constructor(filePath: string = defaultScratchpadPath(), now: () => number = Date.now) {
     this.filePath = filePath;
     this.now = now;
     // A previous writer may have made the scratchpad and data directories but failed to sync them.
-    const dataDir = path.dirname(path.dirname(path.resolve(filePath)));
-    this.unsyncedParents.add(dataDir);
-    this.unsyncedParents.add(path.dirname(dataDir));
+    // Any of their ancestors can be new too, so all of them are synced once.
+    for (let dir = path.dirname(path.dirname(path.resolve(filePath))); ; dir = path.dirname(dir)) {
+      this.unsyncedParents.add(dir);
+      if (dir === path.dirname(dir)) break;
+    }
   }
 
   private withWriteLock<T>(write: () => Promise<T>): Promise<T> {
@@ -359,7 +376,9 @@ export class ScratchpadStore {
   /** After a successful request, publish the latest rename, even if this request changed nothing. */
   announcePending(announce: (change: PendingChange) => void): void {
     if (!this.pendingChange) return;
-    announce(this.pendingChange);
+    // Another process committed since: this change may no longer be true. Its own clients only
+    // hear about that change from it, and a later event's revision gap makes them read the list.
+    if (this.pendingChange.revision >= this.observedRevision) announce(this.pendingChange);
     this.pendingChange = undefined;
   }
 
@@ -444,7 +463,9 @@ export class ScratchpadStore {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return emptyData();
       throw err;
     }
-    return parseData(raw);
+    const data = parseData(raw);
+    this.observedRevision = Math.max(this.observedRevision, data.revision);
+    return data;
   }
 
   private async commit(data: ScratchpadData, change: { note: ScratchpadNote } | { deletedId: string }): Promise<number> {
@@ -460,6 +481,7 @@ export class ScratchpadStore {
         await file.close();
       }
       await fs.promises.rename(tmp, this.filePath);
+      this.observedRevision = Math.max(this.observedRevision, data.revision);
       // A failed directory sync can still leave this revision visible. If another
       // change overtakes it, clients see a revision gap and reload the full list.
       this.pendingChange = { revision: data.revision, ...change };

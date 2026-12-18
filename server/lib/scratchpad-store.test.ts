@@ -220,6 +220,70 @@ describe('ScratchpadStore', () => {
     expect(close).toHaveBeenCalledTimes(stage === 'open' ? 0 : 1);
   });
 
+  it('drops a missed announcement that another process has overtaken', async () => {
+    const { open } = fs;
+    // The next sync of the scratchpad directory fails; everything else is real.
+    const failSync = () => {
+      let failing = true;
+      vi.spyOn(fs, 'open').mockImplementation(async (name, flags, mode) => {
+        if (!failing || name !== path.dirname(file)) return open(name, flags, mode);
+        failing = false;
+        return { sync: async () => { throw Object.assign(new Error('I/O failure'), { code: 'EIO' }); }, close: async () => {} } as unknown as fs.FileHandle;
+      });
+    };
+    const announced: number[] = [];
+    // On its own, the missed change is announced by the next successful request.
+    failSync();
+    await expect(store.create({ id: randomUUID(), text: 'Missed' })).rejects.toThrow('I/O failure');
+    vi.restoreAllMocks();
+    await store.list();
+    store.announcePending((change) => announced.push(change.revision));
+    expect(announced).toEqual([1]);
+    // Overtaken by another writer, it is not.
+    failSync();
+    await expect(store.create({ id: randomUUID(), text: 'Missed again' })).rejects.toThrow('I/O failure');
+    vi.restoreAllMocks();
+    await new ScratchpadStore(file).create({ id: randomUUID(), text: 'Newer elsewhere' });
+    await store.list();
+    store.announcePending((change) => announced.push(change.revision));
+    expect(announced).toEqual([1]);
+  });
+
+  it('keeps removing a finished writer marker in the background after both attempts fail', async () => {
+    const lock = `${file}.lock`;
+    const { rm } = fs;
+    let failures = 2;
+    vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (String(target).startsWith(lock + path.sep) && failures > 0) {
+        failures -= 1;
+        throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      }
+      return rm(target, options);
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await store.create({ id: randomUUID(), text: 'Kept' });
+    expect(await fs.readdir(lock)).toHaveLength(1);
+    await vi.waitFor(async () => expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']), { timeout: 2_000 });
+  });
+
+  it('syncs every ancestor of a new data directory once', async () => {
+    const deep = path.join(dir, 'a', 'b', 'c', 'scratchpad', 'notes.json');
+    const { open } = fs;
+    const opened: string[] = [];
+    vi.spyOn(fs, 'open').mockImplementation(async (name, flags, mode) => {
+      if (flags === 'r') opened.push(String(name));
+      return open(name, flags, mode);
+    });
+    const deepStore = new ScratchpadStore(deep);
+    await deepStore.create({ id: randomUUID(), text: 'Deep' });
+    for (const ancestor of [path.join(dir, 'a', 'b', 'c'), path.join(dir, 'a', 'b'), path.join(dir, 'a'), dir, path.parse(dir).root]) {
+      expect(opened).toContain(ancestor);
+    }
+    opened.length = 0;
+    await deepStore.create({ id: randomUUID(), text: 'Again' });
+    expect(opened).toEqual([path.dirname(deep)]);
+  });
+
   it('syncs an existing note on each create retry before confirming it', async () => {
     const input = { id: randomUUID(), text: 'Pending' };
     const first = await store.create(input);

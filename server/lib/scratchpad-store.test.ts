@@ -121,6 +121,24 @@ describe('ScratchpadStore', () => {
     expect(await fs.readdir(lock)).toHaveLength(1);
   });
 
+  it('syncs the parent of every new directory on the first write only', async () => {
+    const data = path.join(dir, 'data');
+    const nested = new ScratchpadStore(path.join(data, 'scratchpad', 'notes.json'));
+    const synced: string[] = [];
+    const { open } = fs;
+    vi.spyOn(fs, 'open').mockImplementation(async (name, flags, mode) => {
+      if (name !== data && name !== dir) return open(name, flags, mode);
+      return {
+        sync: async () => { synced.push(name); },
+        close: async () => {},
+      } as unknown as fs.FileHandle;
+    });
+    await nested.create({ id: randomUUID(), text: 'First' });
+    expect(synced).toEqual([data, dir]);
+    await nested.create({ id: randomUUID(), text: 'Second' });
+    expect(synced).toEqual([data, dir]);
+  });
+
   it('syncs and closes the parent directory after rename before acknowledging a save', async () => {
     const events: string[] = [];
     const { open, rename } = fs;

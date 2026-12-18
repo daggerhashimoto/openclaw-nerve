@@ -164,6 +164,19 @@ async function ownerEnded(marker: string): Promise<boolean> {
   return now !== 0 && now !== started;
 }
 
+async function syncDirectory(directory: string): Promise<void> {
+  try {
+    const dir = await fs.promises.open(directory, 'r');
+    try {
+      await dir.sync();
+    } finally {
+      await dir.close();
+    }
+  } catch {
+    // Best effort: some platforms do not allow opening or syncing directories.
+  }
+}
+
 /**
  * Publish a non-empty directory in one rename: it cannot replace another non-empty
  * directory, and there is no window where the lock has no identifiable owner.
@@ -174,7 +187,18 @@ async function acquireWriterLock(file: string): Promise<() => Promise<void>> {
   const lock = `${file}.lock`;
   const owner = `${process.pid}.${await startedAt('self')}.${randomUUID()}`;
   const candidate = `${lock}.${owner}`;
-  await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const directory = path.resolve(path.dirname(file));
+  const firstCreated = await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
+  if (firstCreated) {
+    // Each new directory has an entry in its parent, up to and including the first one made.
+    let child = directory;
+    while (child !== path.dirname(child)) {
+      const parent = path.dirname(child);
+      await syncDirectory(parent);
+      if (child === firstCreated) break;
+      child = parent;
+    }
+  }
   await fs.promises.mkdir(candidate, { mode: 0o700 });
   try {
     await fs.promises.writeFile(path.join(candidate, owner), '', { mode: 0o600 });
@@ -336,16 +360,7 @@ export class ScratchpadStore {
       throw err;
     }
     // Persist the rename too, where the filesystem supports syncing directories.
-    try {
-      const dir = await fs.promises.open(path.dirname(this.filePath), 'r');
-      try {
-        await dir.sync();
-      } finally {
-        await dir.close();
-      }
-    } catch {
-      // Best effort: some platforms do not allow opening or syncing directories.
-    }
+    await syncDirectory(path.dirname(this.filePath));
     return data.revision;
   }
 }

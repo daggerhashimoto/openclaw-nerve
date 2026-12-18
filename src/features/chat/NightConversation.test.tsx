@@ -119,6 +119,24 @@ it('matches an unnumbered reply from the run that ended, never a cached answer b
   expect(replyIndex([{ ...recorded, intermediate: true }], notice)).toBe(-1);
 });
 
+it('does not treat a user-role system notification as a prompt after an unnumbered reply', () => {
+  const notice = { runId: 'r1', preview: '', received: 60000, earliestReplyAt: 40000 };
+  const recorded = { ...reply, terminalRunId: undefined };
+  const notification = { ...user, isSystemNotification: true, timestamp: new Date(45000) };
+  expect(replyIndex([recorded, notification], notice)).toBe(0);
+  expect(replyIndex([recorded, user, notification], notice)).toBe(-1);
+});
+
+it('prefers numbered matches and refuses ambiguous unnumbered history for a bare notice', () => {
+  const notice = { runId: 'r1', preview: '', received: 60000, earliestReplyAt: 40000 };
+  const unnumbered = { ...reply, terminalRunId: undefined };
+  const other = { ...reply, terminalRunId: 'other' };
+  expect(replyIndex([unnumbered, other], notice)).toBe(-1);
+  expect(replyIndex([other, unnumbered], notice)).toBe(-1);
+  expect(replyIndex([reply, unnumbered], notice)).toBe(0);
+  expect(replyIndex([{ ...other, timestamp: new Date(39000) }, unnumbered], notice)).toBe(1);
+});
+
 it('ignores older, intermediate and streaming replies while waiting for a background final', () => {
   expect(replyIndex([{ ...reply, terminalRunId: 'different' }, { ...reply, intermediate: true }, { ...reply, streaming: true }], marker)).toBe(-1);
   expect(replyIndex([user, tool, reply], marker)).toBe(2);

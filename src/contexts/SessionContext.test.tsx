@@ -1,9 +1,10 @@
 import { StrictMode, useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
+import { render, renderHook, screen, waitFor, act, cleanup } from '@testing-library/react';
 import { SessionProvider, useSessionContext, type RosterEvidence } from './SessionContext';
 import { getSessionKey, type GatewayEvent } from '@/types';
 import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
+import { replyIndex } from '@/features/sessions/replyMarkers';
 import { sessionPaneState } from '@/lib/paneState';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from '@/features/sessions/pinnedSessions';
 
@@ -2962,6 +2963,135 @@ describe('SessionContext', () => {
     expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-run', 'next');
     await lifecycle('end', 'unseen-start');
     expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-run', 'unseen-start');
+  });
+
+  describe('Workbench Night reply identity', () => {
+    const sessionKey = 'agent:reviewer:main';
+    let result: { current: ReturnType<typeof useSessionContext> };
+    const marker = () => result.current.replyMarkers?.get(sessionKey);
+    const matches = (terminalRunId?: string) => replyIndex([{
+      role: 'assistant', rawText: 'Report ready', html: '', timestamp: new Date(43000), terminalRunId,
+    }], marker());
+    const chat = (state: string, runId = 'chat-id') => act(() => {
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey, runId, state, phase: 'preparing_workspace' } });
+    });
+    const lifecycle = (phase: string, runId = 'internal') => act(() => {
+      subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey, runId, stream: 'lifecycle', data: { phase, startedAt: 40000 } } });
+    });
+    const final = (at = 43000) => act(() => result.current.noteReply?.(sessionKey, 'chat-id', 'Report ready', at));
+    const read = () => {
+      expect(result.current.unreadSessions[sessionKey]).toBe(true);
+      act(() => result.current.setCurrentSession(sessionKey));
+      act(() => result.current.markSessionRead(sessionKey, marker()));
+      act(() => result.current.setCurrentSession('agent:main:main'));
+      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
+    };
+
+    beforeEach(async () => {
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
+        sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey, updatedAt: 39000 }],
+      } : {});
+      result = renderHook(() => useSessionContext(), { wrapper: SessionProvider }).result;
+      await waitFor(() => expect(result.current.currentSession).toBe('agent:main:main'));
+    });
+
+    it.each(['chat-id', 'internal'])('keeps a read bare notice read when its full final follows (notice id %s)', (id) => {
+      chat('started');
+      lifecycle('end', id);
+      read();
+      chat('final');
+      final();
+      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
+      chat('final', 'different-chat');
+      expect(marker()?.runId).toBe('different-chat');
+    });
+
+    it('ignores a replay with a different timestamp after reading a numbered final', () => {
+      chat('final');
+      final();
+      read();
+      final(44000);
+      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
+    });
+
+    it('keeps a read final read when its other id first arrives in a late notice', () => {
+      chat('started');
+      chat('final');
+      final();
+      read();
+      lifecycle('end');
+      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
+      chat('final');
+      final();
+      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
+      lifecycle('end', 'new-run');
+      expect(marker()?.runId).toBe('new-run');
+    });
+
+    it('keeps the answer and both ids when the other notice is past the ping window', () => {
+      chat('final');
+      final();
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.now() + 10000);
+      lifecycle('end');
+      expect(marker()?.preview).toBe('Report ready');
+      expect(matches('internal')).toBe(0);
+      expect(matches('chat-id')).toBe(0);
+    });
+
+    it('remembers a read lifecycle notice when the chat id first arrives with the final', () => {
+      lifecycle('start');
+      lifecycle('end');
+      read();
+      final();
+      chat('final');
+      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
+    });
+
+    it('adds a late transcript id while the room is open without marking the next turn read', () => {
+      chat('final');
+      final();
+      act(() => result.current.setCurrentSession(sessionKey));
+      lifecycle('end');
+      expect(matches('internal')).toBe(0);
+      chat('status', 'next');
+      act(() => result.current.markSessionRead(sessionKey, marker()));
+      act(() => result.current.setCurrentSession('agent:main:main'));
+      chat('final', 'next');
+      expect(marker()?.runId).toBe('next');
+    });
+
+    it('keeps the lifecycle start bound when the bare chat final uses another id', () => {
+      lifecycle('start');
+      chat('final');
+      expect(marker()?.earliestReplyAt).toBe(40000);
+      expect(matches()).toBe(0);
+    });
+
+    it('uses last activity for a delayed unnumbered reply after a v4 status', () => {
+      chat('status');
+      chat('final');
+      expect(marker()?.earliestReplyAt).toBe(39001);
+      expect(matches()).toBe(0);
+    });
+
+    it('matches numbered history under either id of a bare completion, never another run', () => {
+      lifecycle('start');
+      chat('final');
+      expect(matches('chat-id')).toBe(0);
+      expect(matches('internal')).toBe(0);
+      expect(matches('other')).toBe(-1);
+    });
+
+    it('retains both start ids and the gateway time when v4 progress follows lifecycle start', () => {
+      lifecycle('start');
+      chat('status');
+      lifecycle('end');
+      expect(marker()?.earliestReplyAt).toBe(40000);
+      expect(matches('chat-id')).toBe(0);
+      expect(matches('internal')).toBe(0);
+    });
   });
 
   it('uses the last known session activity when a delayed start has no gateway timestamp', async () => {

@@ -8,7 +8,7 @@ import { playPing } from '@/features/voice/audio-feedback';
 import { describeToolUse, extractText } from '@/utils/helpers';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { extractLifecycleStartedAt } from '@/features/chat/operations/runClock';
-import type { ReplyMarker } from '@/features/sessions/replyMarkers';
+import { completeReplyTurn, type ReplyMarker, type ReplySource, type ReplyTurn } from '@/features/sessions/replyMarkers';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
@@ -326,12 +326,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const unreadSessionKeysRef = useRef(unreadSessionKeys);
   // A gateway can name the same turn differently in agent and chat events.
   // Keep only the latest turn per root, independent of the visible unread badge.
-  const replyTurns = useRef(new Map<string, {
-    runId: string;
-    earliestReplyAt?: number;
-    finished?: { runId: string; at: number };
-    read?: { runId: string; replyAt: number };
-  }>());
+  const replyTurns = useRef(new Map<string, ReplyTurn>());
   const resetRunsRef = useRef(new Map<string, string>());
   const soundEnabledRef = useRef(soundEnabled);
   const terminalPingSeenRef = useRef<Map<string, number>>(new Map());
@@ -442,9 +437,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (expected && marker !== expected) return;
     // A replay can carry the full final as well as the completion notice. Retain no chat text.
     const turn = replyTurns.current.get(key);
-    if (turn && marker?.runId && marker.replyAt !== undefined) {
-      turn.read = { runId: marker.runId, replyAt: marker.replyAt };
-    }
+    if (marker?.runId && turn?.runIds.includes(marker.runId)) turn.read = true;
     const next = new Map(unreadSessionKeysRef.current);
     next.delete(key);
     unreadSessionKeysRef.current = next;
@@ -724,11 +717,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     currentSessionRef.current = currentSession;
   }, [currentSession]);
 
-  const startReplyTurn = useCallback((key: string, runId: string | undefined, startedAt?: number | null) => {
+  const startReplyTurn = useCallback((key: string, runId: string | undefined, source: ReplySource, startedAt?: number | null) => {
     if (!night || !runId || !isTopLevelAgentSessionKey(key)) return;
     const prior = replyTurns.current.get(key);
-    if (prior?.runId === runId) {
+    if (prior?.runIds.includes(runId)) {
       if (startedAt && !prior.finished) prior.earliestReplyAt = startedAt;
+      return;
+    }
+    // Status and lifecycle start can describe the same active turn.
+    if (prior && !prior.finished && prior.startedBy !== source && prior.runIds.length === 1) {
+      prior.runIds = [...prior.runIds, runId];
+      if (startedAt) prior.earliestReplyAt = startedAt;
       return;
     }
     // Start events may themselves be delayed. Without a gateway clock, only
@@ -740,53 +739,47 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         session?.endedAt ?? 0, prior?.finished?.at ?? 0);
       if (last > 0 && last <= Date.now()) earliestReplyAt = last + 1;
     }
-    replyTurns.current.set(key, { runId, earliestReplyAt });
+    replyTurns.current.set(key, { runIds: [runId], startedBy: source, earliestReplyAt });
   }, [night]);
 
-  const markSessionUnread = useCallback((sessionKey: string, runId?: string, preview?: string, replyAt?: number) => {
-    if (!sessionKey || currentSessionRef.current === sessionKey) return;
+  const markSessionUnread = useCallback((
+    sessionKey: string, runId?: string, preview?: string, replyAt?: number, source: ReplySource = 'chat',
+  ) => {
+    if (!sessionKey) return;
     const marks = unreadSessionKeysRef.current;
     const existing = marks.get(sessionKey);
     if (marks.has(sessionKey) && !night) return;
-    const turn = replyTurns.current.get(sessionKey);
-    if (turn?.read && runId === turn.read.runId && replyAt === turn.read.replyAt) return;
-    // Lifecycle and final arrive in either order. The empty notice must never erase the actual words.
-    if (existing && !preview && (!runId || existing.runId === runId)) return;
+    const now = Date.now();
+    let turn: ReplyTurn | undefined;
+    let marker: ReplyMarker | undefined;
+    if (night && runId && isTopLevelAgentSessionKey(sessionKey)) {
+      const completion = completeReplyTurn(replyTurns.current.get(sessionKey), runId, source, now);
+      turn = completion.turn;
+      replyTurns.current.set(sessionKey, turn);
+      if (turn.read) return;
+      // A second notice may add a transcript id, even while the room is open.
+      // Preserve the original answer and never recreate a dismissed marker.
+      if (completion.repeated && preview === undefined) {
+        if (!existing?.runId || !turn.runIds.includes(existing.runId) || existing.runIds === turn.runIds) return;
+        marker = { ...existing, runIds: turn.runIds };
+      }
+    }
+    if (!marker) {
+      if (currentSessionRef.current === sessionKey) return;
+      if (existing && !preview && (!runId || existing.runId === runId)) return;
+      // Errors are unread notices too, but have no answer to wait for.
+      if (night && (runId || preview !== undefined)) {
+        marker = {
+          runId, runIds: turn?.runIds, received: now, preview: preview ?? '', replyAt,
+          earliestReplyAt: turn?.earliestReplyAt,
+        };
+      }
+    }
     const next = new Map(marks);
-    const earliestReplyAt = turn && turn.runId === runId ? turn.earliestReplyAt : undefined;
-    // Errors are unread notices too, but have no answer to wait for.
-    next.set(sessionKey, night && (runId || preview !== undefined)
-      ? { runId, received: Date.now(), preview: preview ?? '', replyAt, earliestReplyAt }
-      : undefined);
+    next.set(sessionKey, marker);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
   }, [night]);
-
-  const noteCompletion = useCallback((key: string, runId: string | undefined, lifecycle: boolean) => {
-    if (night && runId) {
-      const turn = replyTurns.current.get(key);
-      const now = Date.now();
-      // A second notice must not replace a final's identity or recreate its badge after reading.
-      // A new start resets this pair, even when consecutive runs finish close together.
-      if (turn?.finished) {
-        if (runId === turn.runId || runId === turn.finished.runId) return;
-        // A gateway can omit the start. Only coalesce an unpaired lifecycle end
-        // with a just-delivered answer, never with a different bare notice.
-        if (lifecycle && turn.runId === turn.finished.runId
-          && unreadSessionKeysRef.current.get(key)?.replyAt !== undefined
-          && now - turn.finished.at < TERMINAL_PING_DEDUP_MS) {
-          // Keep both ids so the same lifecycle notice is also ignored after leaving.
-          turn.finished.runId = runId;
-          return;
-        }
-      }
-      replyTurns.current.set(key, {
-        ...(turn && !turn.finished ? turn : { runId }),
-        finished: { runId, at: now },
-      });
-    }
-    markSessionUnread(key, runId);
-  }, [night, markSessionUnread]);
 
   const pingSession = useCallback((sessionKey: string, runId?: string) => {
     if (!sessionKey || currentSessionRef.current === sessionKey || !soundEnabledRef.current) return;
@@ -1275,12 +1268,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (ap.stream === 'lifecycle') {
             const phase = (ap.data as Record<string, unknown> | undefined)?.phase;
             if (phase === 'start') {
-              startReplyTurn(sk, runId, extractLifecycleStartedAt(ap.data));
+              startReplyTurn(sk, runId, 'lifecycle', extractLifecycleStartedAt(ap.data));
               setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
             } else if (phase === 'end') {
               setGranularStatus(sk, { status: 'DONE', since: Date.now() });
               if (isTopLevelAgentSessionKey(sk)) {
-                noteCompletion(sk, runId, true);
+                markSessionUnread(sk, runId, undefined, undefined, 'lifecycle');
                 pingSession(sk, eventRunId(ap));
               }
               scheduleTurnEndRefresh();
@@ -1314,8 +1307,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const cp = typedPayload as ChatEventPayload;
           const state = cp.state || '';
 
+          if (state === 'started' || state === 'status') startReplyTurn(sk, runId, 'chat');
           if (state === 'started') {
-            startReplyTurn(sk, runId);
             setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
             if (!night && isTopLevelAgentSessionKey(sk)) {
               markSessionUnread(sk);
@@ -1326,7 +1319,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           } else if (state === 'final') {
             setGranularStatus(sk, { status: 'DONE', since: Date.now() });
             if (isTopLevelAgentSessionKey(sk)) {
-              noteCompletion(sk, runId, false);
+              markSessionUnread(sk, runId);
               pingSession(sk, eventRunId(cp));
             }
             scheduleTurnEndRefresh();
@@ -1374,7 +1367,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       unsub();
     };
-  }, [night, subscribe, setGranularStatus, countStreamedText, markSessionUnread, startReplyTurn, noteCompletion, pingSession, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
+  }, [night, subscribe, setGranularStatus, countStreamedText, markSessionUnread, startReplyTurn, pingSession, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;

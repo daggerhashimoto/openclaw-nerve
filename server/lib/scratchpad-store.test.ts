@@ -88,7 +88,7 @@ describe('ScratchpadStore', () => {
   it('recovers a lock left by a dead writer even when two instances race to reclaim it', async () => {
     const lock = `${file}.lock`;
     await fs.mkdir(lock, { recursive: true });
-    await fs.writeFile(path.join(lock, `2147483647.${randomUUID()}`), '');
+    await fs.writeFile(path.join(lock, `2147483647.0.${randomUUID()}`), '');
     const second = new ScratchpadStore(file);
     await Promise.allSettled([
       store.create({ id: randomUUID(), text: 'One' }),
@@ -96,6 +96,29 @@ describe('ScratchpadStore', () => {
     ]);
     expect((await store.list()).revision).toBe(2);
     expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
+  });
+
+  it.skipIf(process.platform !== 'linux')('recovers a lock whose PID now belongs to a process that started later', async () => {
+    const lock = `${file}.lock`;
+    await fs.mkdir(lock, { recursive: true });
+    // This test's own PID is alive, but not since tick 1: the system gave it to a new process.
+    await fs.writeFile(path.join(lock, `${process.pid}.1.${randomUUID()}`), '');
+    await store.create({ id: randomUUID(), text: 'After a crash' });
+    expect((await store.list()).revision).toBe(1);
+    expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
+  });
+
+  it('keeps waiting for a live writer whose start time matches', async () => {
+    const lock = `${file}.lock`;
+    await fs.mkdir(lock, { recursive: true });
+    const stat = await fs.readFile('/proc/self/stat', 'utf8').catch(() => '');
+    const started = stat ? stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] : '0';
+    await fs.writeFile(path.join(lock, `${process.pid}.${started}.${randomUUID()}`), '');
+    // Each look at the clock moves it a second on, so the five-second wait runs out quickly.
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 1_000));
+    await expect(store.create({ id: randomUUID(), text: 'Waits' })).rejects.toThrow('Timed out waiting for scratchpad writer');
+    expect(await fs.readdir(lock)).toHaveLength(1);
   });
 
   it('syncs and closes the parent directory after rename before acknowledging a save', async () => {

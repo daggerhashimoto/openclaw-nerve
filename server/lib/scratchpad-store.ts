@@ -136,6 +136,34 @@ export function defaultScratchpadPath(): string {
   return path.join(root, 'scratchpad', 'notes.json');
 }
 
+/** When a process started, in clock ticks since boot (Linux). 0 where /proc is not available. */
+async function startedAt(pid: number | 'self'): Promise<number> {
+  try {
+    const stat = await fs.promises.readFile(`/proc/${pid}/stat`, 'utf8');
+    // The command name can hold spaces and parentheses; the fields after its last ')' cannot.
+    const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
+    return Number.isSafeInteger(ticks) ? ticks : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Whether the writer named by a lock marker has ended. A dead PID has; so has a live one that
+ * started at another time than the marker says, since the system gave that PID to a new process.
+ */
+async function ownerEnded(marker: string): Promise<boolean> {
+  const [pid, started] = marker.split('.').map(Number);
+  try {
+    process.kill(pid, 0);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+  if (!started) return false;
+  const now = await startedAt(pid);
+  return now !== 0 && now !== started;
+}
+
 /**
  * Publish a non-empty directory in one rename: it cannot replace another non-empty
  * directory, and there is no window where the lock has no identifiable owner.
@@ -144,7 +172,7 @@ export function defaultScratchpadPath(): string {
  */
 async function acquireWriterLock(file: string): Promise<() => Promise<void>> {
   const lock = `${file}.lock`;
-  const owner = `${process.pid}.${randomUUID()}`;
+  const owner = `${process.pid}.${await startedAt('self')}.${randomUUID()}`;
   const candidate = `${lock}.${owner}`;
   await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await fs.promises.mkdir(candidate, { mode: 0o700 });
@@ -167,16 +195,9 @@ async function acquireWriterLock(file: string): Promise<() => Promise<void>> {
       if (entries.length === 0) {
         // Empty after release; some platforms cannot rename over an empty directory.
         await fs.promises.rmdir(lock).catch(() => {});
-      } else if (entries.length === 1 && /^\d+\.[a-f0-9-]+$/.test(entries[0])) {
-        const pid = Number(entries[0].split('.')[0]);
-        try {
-          process.kill(pid, 0);
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code === 'ESRCH') {
-            await releaseWriterLock(lock, entries[0]);
-            continue;
-          }
-        }
+      } else if (entries.length === 1 && /^\d+\.\d+\.[a-f0-9-]+$/.test(entries[0]) && await ownerEnded(entries[0])) {
+        await releaseWriterLock(lock, entries[0]);
+        continue;
       }
       await delay(20);
     }

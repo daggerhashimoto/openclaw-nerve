@@ -115,6 +115,30 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function decodeCronJobs(result: unknown): CronJob[] {
+  const rawJobs = Array.isArray(result)
+    ? result
+    : isRecord(result) && Array.isArray(result.jobs)
+      ? result.jobs
+      : isRecord(result) && isRecord(result.details) && Array.isArray(result.details.jobs)
+        ? result.details.jobs
+        : null;
+  if (!rawJobs || !rawJobs.every(isRecord)) {
+    throw new Error('Unexpected response');
+  }
+  const jobs = rawJobs.map(normalizeCronJob);
+  const listPartial = isRecord(result) && (
+    result.partial === true
+    || result.hasMore === true
+    || (!Array.isArray(result.jobs) && isRecord(result.details) && (result.details.partial === true || result.details.hasMore === true))
+  );
+  return listPartial ? jobs.map(job => ({ ...job, listPartial: true })) : jobs;
+}
+
 /** How often the jobs are loaded again while the Crons tab is in view. */
 const CRONS_POLL_MS = 30_000;
 /** How long after Run now the jobs are loaded again. The gateway answers when the run is queued, so the reload straight after still shows the run before. */
@@ -155,14 +179,13 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
     inFlightRef.current += 1;
     try {
       const res = await fetchGatewayRoute(CRONS_URL);
-      const data = await res.json().catch(() => null) as { ok?: boolean; result?: { jobs?: unknown[]; details?: { jobs?: unknown[] } }; error?: string } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; result?: unknown; error?: string } | null;
       if (isGatewayUnsupported(data)) {
         setJobs([]);
         return;
       }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
-      const rawJobs = data.result?.jobs || data.result?.details?.jobs || (Array.isArray(data.result) ? data.result : []);
-      setJobs((rawJobs as Record<string, unknown>[]).map(normalizeCronJob));
+      setJobs(decodeCronJobs(data.result));
       const failed = loadErrorRef.current;
       if (failed !== null) {
         loadErrorRef.current = null;

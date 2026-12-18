@@ -14,7 +14,7 @@ import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import {
   BOARD_TASKS, BOARD_TIMEOUT_MS, DESK_TASKS, PENDING_PROPOSALS, boardTag, proposalReads, taskReads,
 } from '@/features/kanban/lib/boardReads';
-import { normalizeCronJob, type CronJob } from '@/features/workspace/hooks/useCrons';
+import { decodeCronJobs, type CronJob } from '@/features/workspace/hooks/useCrons';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
@@ -41,10 +41,6 @@ export interface AttentionSources {
   refresh: () => void;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function isPageVisible(): boolean {
   return typeof document === 'undefined' || document.visibilityState !== 'hidden';
 }
@@ -57,31 +53,18 @@ async function loadProposals(signal: AbortSignal) {
   return proposalReads.read(PENDING_PROPOSALS, signal);
 }
 
-/** Parsed the way `useCrons.fetchJobs` parses the same endpoint, rejecting missing jobs arrays. */
+/** Decodes `/api/crons` with the shared `decodeCronJobs` helper so `useCrons` and Attention stay aligned. */
 async function loadCrons(signal: AbortSignal): Promise<CronJob[]> {
   const res = await fetchGatewayRoute(CRONS_URL, { signal });
   const data = await res.json().catch(() => null) as {
     ok?: boolean;
-    result?: { jobs?: unknown; details?: { jobs?: unknown }; partial?: boolean; hasMore?: boolean } | unknown[];
+    result?: unknown;
     error?: string;
   } | null;
   // No crons on this gateway: the source turns off (below), and nothing is listed meanwhile.
   if (isGatewayUnsupported(data)) return [];
   if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
-  const result = data.result;
-  const rawJobs = Array.isArray(result)
-    ? result
-    : isRecord(result) && Array.isArray(result.jobs)
-      ? result.jobs
-      : isRecord(result) && isRecord(result.details) && Array.isArray(result.details.jobs)
-        ? result.details.jobs
-        : null;
-  if (!rawJobs || !rawJobs.every(isRecord)) throw new Error('Unexpected response');
-  const jobs = rawJobs.map(normalizeCronJob);
-  if (isRecord(result) && (result.partial === true || result.hasMore === true)) {
-    return jobs.map(job => ({ ...job, listPartial: true }));
-  }
-  return jobs;
+  return decodeCronJobs(data.result);
 }
 
 export function useAttentionSources(

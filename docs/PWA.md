@@ -131,6 +131,11 @@ marker in browser storage and retries on reconnect, manual retry or next load.
 Wait for confirmation before handing over the device. If the browser blocks
 both local and session storage the lock can only protect the current page.
 
+One thing stays: a scratchpad note the server has not confirmed yet is kept in
+this browser's IndexedDB (`nerve-scratchpad`), because no other copy exists. It
+is sent after the next sign-in. Unsaved scratchpad text is cleared with the
+other drafts.
+
 ## Offline behavior
 
 When a navigation fails because the network is down, the worker returns the
@@ -142,6 +147,15 @@ query and fragment.
 `/api/*` requests are not answered from cache while offline; the app sees a
 network error and its existing disconnected state, rather than fabricated
 data.
+
+Scratchpad notes are the one thing the app takes while it is offline. A new
+note is stored in IndexedDB, marked **Waiting to sync**, and sent when the
+connection is back: on the browser's `online` event, when the event stream
+reconnects, when the app comes to the front, and on a timer that backs off to
+one minute. The note's ID is made on the device, so sending it twice never makes
+two notes. Changes to existing notes need the server; text that could not be
+saved stays in its editor. The worker has no part in this, so the app has to be
+open for waiting notes to be sent.
 
 ## Android standalone behavior
 
@@ -180,7 +194,7 @@ directly. App views then go back to Chat before the app can exit.
 `useOnlineStatus` watches `online`/`offline`. While the browser is offline the app shows
 **Offline. The gateway is unreachable and messages will not send.** and the composer
 refuses to send without clearing the draft or its attachments. There is no offline
-queue: a message is either accepted by the Gateway or marked **Not sent** (with a
+queue for messages (scratchpad notes have one, see [Offline behavior](#offline-behavior)): a message is either accepted by the Gateway or marked **Not sent** (with a
 `Send error:` line giving the reason). A send the Gateway refuses, for example while its
 socket is reconnecting although the browser is online, puts the text back in the composer
 (above anything typed since) and keeps the attached files and screenshots, and says why,

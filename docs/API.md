@@ -35,6 +35,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Codex limits](#codex-limits)
 - [Claude Code limits](#claude-code-limits)
 - [Kanban](#kanban)
+- [Scratchpad](#scratchpad)
 - [Web push](#web-push)
 - [Voice calls](#voice-calls)
 - [Agent calls](#agent-calls)
@@ -378,6 +379,7 @@ Each client has a bounded send queue (64 messages or 256 KiB) and a 5-second wri
 | `file.changed` | Workspace file changed (file watcher) | `path`, `agentId` |
 | `call.incoming` | An agent call request started ringing | `request` (see [Agent calls](#agent-calls)) |
 | `call.updated` | A call request changed: answered, declined, missed, cancelled, expired, seen or dismissed | `request` |
+| `scratchpad.changed` | A scratchpad note was written, changed or deleted | `revision`, and `note` or `deletedId` (see [Scratchpad](#scratchpad)) |
 
 The client listens for the events in the table above.
 
@@ -3796,6 +3798,74 @@ Each column:
 
 ---
 
+## Scratchpad
+
+The operator's notes. They are stored in `${NERVE_DATA_DIR:-~/.nerve}/scratchpad/notes.json` (mode `600`). A note is its text and its times; Nerve does not record which chat, task or file was open when it was written. Note text is never logged, pushed or shown on the Desk.
+
+Reads use the Polling limiter (150/min) and writes the General one (60/min). Every change is broadcast as a [`scratchpad.changed`](#event-types) event.
+
+**Note object:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | `string` | UUID picked by the device that wrote the note |
+| `text` | `string` | 1 to 20,000 characters, as written |
+| `pinned` | `boolean` | Listed first |
+| `archivedAt` | `number \| null` | When it was archived (epoch ms), or `null` |
+| `createdAt` | `number` | When it was written, by the device's clock, never later than the server's |
+| `updatedAt` | `number` | Last change of any kind |
+| `version` | `number` | Goes up by one when the text changes. Pinning and archiving leave it alone |
+
+`revision` in the answers below is a counter for the whole file. It goes up by one with every change, so a client that sees a gap knows to read the list again.
+
+If `notes.json` is not valid, every route answers 503 `{ "error": "store_unreadable" }` and the file is left as it is.
+
+### `GET /api/scratchpad/notes`
+
+Every note, archived ones included, in no particular order. Search happens in the client, which keeps the words out of the request log.
+
+```json
+{ "notes": [{ "id": "0b9f6c1e-6f0e-4a55-9d0a-3f2f0f6b7c11", "text": "Renew the domain", "pinned": false, "archivedAt": null, "createdAt": 1797500000000, "updatedAt": 1797500000000, "version": 1 }], "revision": 12 }
+```
+
+### `POST /api/scratchpad/notes`
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `id` | `string` | Yes | A new UUID |
+| `text` | `string` | Yes | 1 to 20,000 characters, not only spaces |
+| `createdAt` | `number` | No | When it was written (epoch ms). Defaults to now |
+
+Answers `{ "note": { ... }, "revision": 13 }` with 201. The same `id` again answers 200 with the note as it stands now and changes nothing, so a create whose answer was lost can be sent again. An `id` that was deleted since answers 410.
+
+### `PATCH /api/scratchpad/notes/:id`
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `text` | `string` | The new text. Needs `version` |
+| `version` | `number` | The version the new text was based on |
+| `pinned` | `boolean` | Pin or unpin |
+| `archived` | `boolean` | Archive or restore |
+
+Send at least one of `text`, `pinned` and `archived`. Answers `{ "note": { ... }, "revision": 14, "changed": true }`. `changed` is `false` when the note already matched the request. As with a repeated POST (200), that revision belongs to the whole file, not necessarily this note. If it is ahead of the client, read the list again.
+
+### `DELETE /api/scratchpad/notes/:id?version=<version>`
+
+Deletes the note for good if its text is still at `version`. Answers `{ "ok": true }`, also when it was already deleted.
+
+**Errors:**
+
+| Status | Body | Condition |
+|--------|------|-----------|
+| 400 | `{ "error": "validation_error", "details": "..." }` | Invalid body or missing `version` |
+| 404 | `{ "error": "not_found" }` | No such note |
+| 409 | `{ "error": "version_conflict", "latest": { ... }, "revision": 14 }` | The text changed since `version`. `latest` is the note as it stands |
+| 410 | `{ "error": "deleted" }` | The note was deleted |
+| 500 | `{ "error": "Internal server error" }` | A write could not be confirmed, including a disk sync failure. Retry with the same note ID. |
+| 503 | `{ "error": "store_unreadable" }` | `notes.json` is damaged, was written by a newer Nerve, or a write would overflow a counter |
+
+---
+
 ## Web push
 
 Device subscriptions for the service worker's push notifications. Subscriptions are stored in `${NERVE_DATA_DIR:-~/.nerve}/push/subscriptions.json` (mode `600`). All routes require a session when `NERVE_AUTH=true`. Server code sends notifications through `sendPush` (`server/lib/push/send.ts`); there is no HTTP route that sends arbitrary content. The payload format and click behaviour are in [PWA](./PWA.md#web-push).
@@ -4165,7 +4235,7 @@ Rate limiting is applied per route, not globally: each endpoint above states its
 | **TTS** | `POST /api/tts` | 10 requests / 60 seconds |
 | **Transcribe** | `POST /api/transcribe` | 30 requests / 60 seconds |
 | **General** | Most other `/api/*` routes | 60 requests / 60 seconds |
-| **Polling** | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals` | 150 requests / 60 seconds |
+| **Polling** | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals`, `GET /api/scratchpad/notes` | 150 requests / 60 seconds |
 | **Restart** | `POST /api/gateway/restart` | 3 requests / 60 seconds |
 
 **Rate limit headers** are included on every response from a limited route:

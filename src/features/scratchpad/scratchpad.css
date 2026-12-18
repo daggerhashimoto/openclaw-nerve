@@ -1,0 +1,143 @@
+/* The scratchpad. On a desktop the pad stands at the right end of the room, beside it or over it.
+   Over the chat it is no wider than the Agents column usually is, which keeps Send in reach. */
+.scratchpad-dock {
+  --pad-width: min(20rem, 100vw);
+  position: relative;
+  z-index: 30;
+  flex-shrink: 0;
+  width: 0;
+}
+/* Nerve keeps room for a scrollbar on both sides of anything that scrolls. Here that would set the
+   text off from the lines and controls around it. */
+.scratchpad-scroll {
+  scrollbar-gutter: auto;
+}
+
+.scratchpad-panel {
+  --pad-ground: var(--color-card);
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: var(--pad-width);
+  outline: none;
+}
+.scratchpad-dock[data-placement="over"] .scratchpad-panel {
+  animation: scratchpad-arrive 200ms var(--arrive-ease);
+}
+.scratchpad-dock[data-placement="beside"] {
+  width: var(--pad-width);
+}
+.scratchpad-dock[data-placement="beside"] .scratchpad-panel {
+  --pad-ground: var(--color-background);
+  border-left: 1px solid var(--color-border);
+  background-color: var(--pad-ground);
+}
+@media (min-width: 1600px) {
+  .scratchpad-dock {
+    --pad-width: 25.6rem;
+  }
+}
+@keyframes scratchpad-arrive {
+  from { opacity: 0; transform: translateX(12px); }
+}
+
+/* A phone gives it the whole screen. Doubled so it wins over the shared dialog's placement. */
+.scratchpad-screen.scratchpad-screen {
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: auto;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  translate: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--color-background);
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+.scratchpad-row {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+.scratchpad-row-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  min-height: var(--row-unit);
+}
+.scratchpad-row-meta {
+  min-width: 0;
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+}
+.scratchpad-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+/* With a mouse the actions come forward over the end of the line, as on the Desk, so nothing moves
+   when they show. Touch always shows them. */
+@media (hover: hover) and (pointer: fine) {
+  .scratchpad-row-foot {
+    position: relative;
+  }
+  .scratchpad-row-actions {
+    position: absolute;
+    inset: 0 0 0 auto;
+    padding-left: 12px;
+    background-color: var(--pad-ground, var(--color-background));
+    opacity: 0;
+    transition: opacity var(--switch-duration) var(--switch-ease);
+  }
+  .scratchpad-row:is(:hover, :focus-within) .scratchpad-row-actions {
+    opacity: 1;
+  }
+}
+
+/* A second action: muted underlined text (DESIGN.md, The Action Tier Rule). */
+.scratchpad-text-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--row-unit);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--color-muted-foreground);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--color-muted-foreground) 50%, transparent);
+  text-underline-offset: 4px;
+  transition: color var(--switch-duration) var(--switch-ease);
+}
+.scratchpad-text-action:hover {
+  color: var(--color-foreground);
+}
+.scratchpad-text-action:disabled {
+  opacity: 0.5;
+}
+.scratchpad-text-action:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid var(--color-ring);
+  outline-offset: 1px;
+}
+@media (max-width: 639px) {
+  .scratchpad-text-action {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    font-size: 0.867rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scratchpad-dock[data-placement="over"] .scratchpad-panel {
+    animation: none;
+  }
+}

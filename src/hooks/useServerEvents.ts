@@ -10,6 +10,7 @@
  * - memory.changed: Memory file was modified
  * - file.changed: Workspace file was modified
  * - call.incoming / call.updated: an agent call request rang or changed
+ * - scratchpad.changed: a scratchpad note was written, changed or deleted
  */
 
 import { useEffect, useRef, useCallback, useState } from 'react';
@@ -125,6 +126,7 @@ export function useServerEvents(
     es.addEventListener('file.changed', handleEvent);
     es.addEventListener('call.incoming', handleEvent);
     es.addEventListener('call.updated', handleEvent);
+    es.addEventListener('scratchpad.changed', handleEvent);
 
     // Also handle generic message events (fallback)
     es.onmessage = handleEvent;

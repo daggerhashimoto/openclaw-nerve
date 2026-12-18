@@ -10,12 +10,15 @@
  */
 import { clearBetterClientState } from '@/features/chat/better/store';
 import { clearComposerDrafts } from '@/features/chat/composerDrafts';
+import { SCRATCHPAD_STORAGE_PREFIX } from '@/features/scratchpad/drafts';
 
 const SENSITIVE_STORAGE_PREFIXES = [
   'nerve-input-history',
   'nerve:workspace:',
   // Better receipts hold the original prompt, its rewrite and the Undo text.
   'nerve:better:',
+  // Unsaved note text. Notes the server has not confirmed stay in their outbox: nothing else has them.
+  SCRATCHPAD_STORAGE_PREFIX,
 ] as const;
 
 /**

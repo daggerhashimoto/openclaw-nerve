@@ -18,6 +18,9 @@ const originalFetch = global.fetch;
 const onlineStatus = vi.hoisted(() => ({ value: true }));
 const warmSounds = vi.hoisted(() => vi.fn());
 const renderBackgroundReader = vi.hoisted(() => vi.fn());
+vi.mock('@/features/voice-call/VoiceCallOverlay', () => ({
+  VoiceCallOverlay: ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>End call</button>,
+}));
 vi.mock('@/features/voice/audio-feedback', () => ({ warmSounds }));
 const connection = vi.hoisted(() => ({
   state: 'connected' as 'disconnected' | 'connecting' | 'connected' | 'reconnecting',
@@ -1925,15 +1928,17 @@ describe('App Escape shortcut ownership', () => {
   });
 });
 
-describe('App Canvas preview and an incoming call', () => {
-  const ring = () => act(() => (dashboardOptions.current as { onServerEvent: (event: { event: string; data: unknown }) => void }).onServerEvent({
-    event: 'call.incoming',
-    data: { request: {
-      id: 'call_Canvas123456', agentId: 'alpha', sessionKey: 'agent:alpha:main', reason: 'Deploy decision', urgency: 'normal',
-      createdAt: Date.now(), ringUntil: Date.now() + 45_000, state: 'ringing', updatedAt: Date.now(),
-    } },
-  }));
+function ring() {
+  const request = {
+    id: 'call_Canvas123456', agentId: 'alpha', sessionKey: 'agent:alpha:main', reason: 'Deploy decision', urgency: 'normal',
+    createdAt: Date.now(), ringUntil: Date.now() + 45_000, state: 'ringing', updatedAt: Date.now(),
+  };
+  act(() => (dashboardOptions.current as { onServerEvent: (event: { event: string; data: unknown }) => void })
+    .onServerEvent({ event: 'call.incoming', data: { request } }));
+  return request;
+}
 
+describe('App Canvas preview and an incoming call', () => {
   beforeEach(() => {
     localStorage.clear();
     seedChatLanding();
@@ -1953,6 +1958,17 @@ describe('App Canvas preview and an incoming call', () => {
     expect(screen.getAllByRole('region', { name: 'Canvas', hidden: true })).toHaveLength(1);
     ring();
     expect(await screen.findByTestId('incoming-call-sheet')).toBeInTheDocument();
+    expect(screen.queryAllByRole('region', { name: 'Canvas', hidden: true })).toHaveLength(left);
+  });
+
+  it.each([[true, 0], [false, 1]])('compact %s leaves %i previews open when a note is written', async (compact, left) => {
+    mockViewport(compact);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
+    expect(await screen.findByRole('region', { name: 'Canvas', hidden: true })).toBeInTheDocument();
+    const shortcut = vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0].find((item) => item.key === 'j' && item.meta);
+    act(() => shortcut?.handler());
+    expect(await screen.findByRole('dialog', { name: 'New note' })).toBeInTheDocument();
     expect(screen.queryAllByRole('region', { name: 'Canvas', hidden: true })).toHaveLength(left);
   });
 });
@@ -2013,6 +2029,108 @@ describe('App find shortcut', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
     expect(findShortcut()).toBeDefined();
+  });
+});
+
+describe('App scratchpad', () => {
+  const noteShortcut = () =>
+    (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []).find((shortcut) => shortcut.key === 'j' && shortcut.meta);
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(false);
+  });
+
+  it.each(['Chat', 'Attention'])('opens and closes the note box with Cmd+J from %s', async (view) => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: `${view} chip` }));
+    act(() => noteShortcut()!.handler());
+    expect(await screen.findByRole('textbox', { name: 'Note' })).toBeInTheDocument();
+    act(() => noteShortcut()!.handler());
+    expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull();
+  });
+
+  it('ignores Cmd+J repeat but accepts a separate press over the open note dialog', async () => {
+    render(<App />);
+    const press = (repeat: boolean) => {
+      const shortcut = noteShortcut()!;
+      if (shortcut.when?.(new KeyboardEvent('keydown', { key: 'j', metaKey: true, repeat })) !== false) {
+        act(() => shortcut.handler());
+      }
+    };
+    press(false);
+    const field = await screen.findByRole('textbox', { name: 'Note' });
+    press(true);
+    expect(field).toHaveFocus();
+    press(false);
+    expect(field).not.toBeInTheDocument();
+  });
+
+  it('leaves Escape to a ringing call while the desktop Notes dock stays open', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Notes' }));
+    const dock = await screen.findByRole('complementary', { name: 'Notes' });
+    await act(async () => {});
+    ring();
+    await screen.findByTestId('incoming-call-answer');
+    (document.activeElement as HTMLElement | null)?.blur();
+    // The first Escape silences the ringer; the second one must not reach Notes either.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.getByRole('complementary', { name: 'Notes' })).toBe(dock);
+  });
+
+  it.each(['capture', 'phone pad', 'closed'])('gives incoming and answered calls priority over Notes (%s)', async (surface) => {
+    if (surface === 'phone pad') {
+      const match = window.matchMedia;
+      window.matchMedia = (query) => ({ ...match(query), matches: query === '(max-width: 639px)' });
+      onTestFinished(() => { window.matchMedia = match; });
+    }
+    render(<App />);
+    if (surface !== 'closed') {
+      act(() => noteShortcut()!.handler());
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Note' }), { target: { value: 'Before the call' } });
+      if (surface === 'phone pad') {
+        fireEvent.click(screen.getByRole('button', { name: 'All notes' }));
+        await screen.findByRole('dialog', { name: 'Notes' });
+        fireEvent.change(screen.getByRole('searchbox', { name: 'Search notes' }), { target: { value: 'Invoice' } });
+      }
+    }
+    await act(async () => {});
+    const request = ring();
+    const answer = await screen.findByTestId('incoming-call-answer');
+    expect(screen.queryByRole('dialog', { name: /^(New note|Notes)$/ })).toBeNull();
+    act(() => noteShortcut()!.handler());
+    expect(screen.queryByRole('dialog', { name: /^(New note|Notes)$/ })).toBeNull();
+    answer.focus();
+    expect(answer).toHaveFocus();
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ request: { ...request, state: 'answered' } }));
+    fireEvent.click(answer);
+    const end = await screen.findByRole('button', { name: 'End call' });
+    act(() => noteShortcut()!.handler());
+    end.focus();
+    expect(end).toHaveFocus();
+    expect(screen.queryByRole('dialog', { name: /^(New note|Notes)$/ })).toBeNull();
+    fireEvent.click(end);
+    if (surface === 'closed') {
+      expect(screen.queryByRole('dialog', { name: 'New note' })).toBeNull();
+      return;
+    }
+    if (surface === 'phone pad') {
+      expect(await screen.findByRole('searchbox', { name: 'Search notes' })).toHaveValue('Invoice');
+      fireEvent.click(screen.getByRole('button', { name: 'New note' }));
+    }
+    expect(await screen.findByRole('textbox', { name: 'Note' })).toHaveValue('Before the call');
+  });
+
+  it('offers both its commands in the palette', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByTestId('chatbox-command-trigger'));
+    const palette = await screen.findByTestId('command-palette-state');
+    expect(palette.dataset.commandIds).toContain('new-note');
+    expect(palette.dataset.commandIds).toContain('open-notes');
   });
 });
 

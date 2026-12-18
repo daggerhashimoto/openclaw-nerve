@@ -5,6 +5,14 @@ import type { STTInputMode } from '@/contexts/SettingsContext';
 import { getWakeWordSupport } from './wakeWordSupport';
 import { matchesCoarsePointer } from './coarsePointer';
 import { isVoiceCallActive, subscribeVoiceCallActive } from '@/features/voice-call/voiceCallActive';
+import {
+  claimMicrophone,
+  claimVoiceKeys,
+  hasVoiceKeys,
+  microphoneHeldByOther,
+  releaseMicrophone,
+  subscribeMicrophone,
+} from './microphone';
 
 // ─── Phrases from server config ──────────────────────────────────────────────
 
@@ -197,7 +205,8 @@ function endsWithPhrase(transcript: string, phrases: string[], language: string)
   return buildTrailingPhraseRegex(normalizedPhrases).test(normalizedTranscript);
 }
 
-function cleanTranscript(text: string, stopPhrasesRegex: RegExp): string {
+function cleanTranscript(text: string, stopPhrasesRegex: RegExp | null): string {
+  if (!stopPhrasesRegex) return text.trim();
   return (text || '').trim().replace(stopPhrasesRegex, '').trim();
 }
 
@@ -213,6 +222,8 @@ function cleanTranscript(text: string, stopPhrasesRegex: RegExp): string {
  * @param language - Active language code used for recognition and phrase matching.
  * @param phrasesVersion - Incrementing token to force phrase reloads after config edits.
  * @param sttInputMode - Finalization strategy for browser vs backend transcription.
+ * @param dictationOnly - For a field on top of the page: it takes the Shift keys while it is
+ *   mounted and treats all phrases as text rather than commands.
  */
 /** Map ISO 639-1 language code to BCP-47 locale for Web Speech API. */
 export const LANG_TO_BCP47: Record<string, string> = {
@@ -259,7 +270,9 @@ export function useVoiceInput(
   roomKey?: string,
   retainRecipient?: () => () => void,
   privatePrompt = false,
+  dictationOnly = false,
 ) {
+  const [micOwner] = useState(() => Symbol('voice-input'));
   const [state, setState] = useState<VoiceState>('idle');
   const stateRef = useRef<VoiceState>('idle');
   const [isStarting, setIsStarting] = useState(false);
@@ -301,7 +314,7 @@ export function useVoiceInput(
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const recognitionStartTokenRef = useRef(0);
   const wakeWordSupport = useMemo(() => getWakeWordSupport(), []);
-  const wakeWordSupported = wakeWordSupport.supported;
+  const wakeWordSupported = wakeWordSupport.supported && !dictationOnly;
   const [storedWakeWordEnabled, setStoredWakeWordEnabled] = useState(() => {
     try { return localStorage.getItem(WAKE_WORD_KEY) === 'true'; } catch { return false; }
   });
@@ -325,9 +338,10 @@ export function useVoiceInput(
   // Phrases loaded from server config — refetch when language or phrase config changes
   const [phrases, setPhrases] = useState<VoicePhrases>(phrasesCache?.phrases || DEFAULT_PHRASES);
   useEffect(() => {
+    if (dictationOnly) return;
     invalidatePhrasesCache();
     fetchVoicePhrases(language).then(setPhrases);
-  }, [language, phrasesVersion]);
+  }, [dictationOnly, language, phrasesVersion]);
 
   // Use a single wake phrase per language (custom phrase wins over generated default).
   const wakePhrases = useMemo(() => {
@@ -336,13 +350,13 @@ export function useVoiceInput(
   }, [agentName, language, phrases.wakePhrases, defaultWakePhrase]);
 
   const stopPhrasesRegex = useMemo(
-    () => buildStopPhrasesRegex(agentName, {
+    () => dictationOnly ? null : buildStopPhrasesRegex(agentName, {
       language,
       stopPhrases: phrases.stopPhrases,
       cancelPhrases: phrases.cancelPhrases,
       wakePhrases,
     }),
-    [agentName, language, phrases.cancelPhrases, phrases.stopPhrases, wakePhrases],
+    [agentName, dictationOnly, language, phrases.cancelPhrases, phrases.stopPhrases, wakePhrases],
   );
   // Refs to access current values in callbacks without stale closures
   // (event handlers are set up once but need fresh phrase values)
@@ -393,7 +407,8 @@ export function useVoiceInput(
     streamRef.current = null;
     mediaRecorderRef.current = null;
     chunksRef.current = [];
-  }, []);
+    releaseMicrophone(micOwner);
+  }, [micOwner]);
 
   const resetBrowserTranscript = useCallback(() => {
     browserTranscriptRef.current = '';
@@ -404,6 +419,8 @@ export function useVoiceInput(
   // Start or restart the single recognition instance
   const ensureRecognition = useCallback((mode: 'wake' | 'stop') => {
     if (voiceCallActiveRef.current || isVoiceCallActive()) return;
+    // Another field is recording: the wake word resumes when it lets go of the microphone.
+    if (mode === 'wake' && microphoneHeldByOther(micOwner)) return;
     modeRef.current = mode;
     const startToken = ++recognitionStartTokenRef.current;
 
@@ -458,6 +475,7 @@ export function useVoiceInput(
           const cleaned = cleanTranscript(full, stopPhrasesRegexRef.current);
           browserTranscriptRef.current = cleaned;
           setInterimTranscript(cleaned);
+          if (!stopPhrasesRegexRef.current) return;
         }
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -552,7 +570,7 @@ export function useVoiceInput(
       }
     }, 200);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- refs are stable, deps are intentionally minimal to avoid recreation
-  }, [trackedTimeout]);
+  }, [trackedTimeout, micOwner]);
 
   const ensureRecognitionRef = useRef(ensureRecognition);
   ensureRecognitionRef.current = ensureRecognition;
@@ -598,6 +616,12 @@ export function useVoiceInput(
     const MediaRecorderCtor = typeof window === 'undefined' ? undefined : window.MediaRecorder;
     if (!MediaRecorderCtor) {
       setError('This browser cannot record audio. Update Safari (iOS 14.3+) or Chrome and try again.');
+      return;
+    }
+
+    if (!claimMicrophone(micOwner)) {
+      wakeTriggeredRef.current = false;
+      setError('Nerve is already recording in another field. Finish that first.');
       return;
     }
 
@@ -696,8 +720,10 @@ export function useVoiceInput(
     } finally {
       isStartingRef.current = false;
       setIsStarting(false);
+      // No stream means the recording never started.
+      if (!streamRef.current) releaseMicrophone(micOwner);
     }
-  }, [resetBrowserTranscript, setVoiceState]);
+  }, [micOwner, resetBrowserTranscript, setVoiceState]);
 
   const doDiscard = useCallback(() => {
     dictationGenRef.current += 1;
@@ -996,7 +1022,7 @@ export function useVoiceInput(
   useEffect(() => {
     let shiftDownAlone = false;
     const keydownHandler = (e: KeyboardEvent) => {
-      if (voiceCallActiveRef.current || isVoiceCallActive()) {
+      if (voiceCallActiveRef.current || isVoiceCallActive() || !hasVoiceKeys(micOwner)) {
         shiftDownAlone = false;
         return;
       }
@@ -1007,7 +1033,7 @@ export function useVoiceInput(
       }
     };
     const keyupHandler = (e: KeyboardEvent) => {
-      if (voiceCallActiveRef.current || isVoiceCallActive()) {
+      if (voiceCallActiveRef.current || isVoiceCallActive() || !hasVoiceKeys(micOwner)) {
         shiftDownAlone = false;
         return;
       }
@@ -1043,6 +1069,23 @@ export function useVoiceInput(
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only effect, trackedTimeout is stable ref-based
   }, []);
+
+  useEffect(() => (dictationOnly ? claimVoiceKeys(micOwner) : undefined), [dictationOnly, micOwner]);
+
+  // Two recognizers on one page abort each other, so the wake word pauses while another field records.
+  useEffect(() => subscribeMicrophone((changedBy) => {
+    if (changedBy === micOwner || stateRef.current !== 'listening') return;
+    if (microphoneHeldByOther(micOwner)) {
+      recognitionStartTokenRef.current += 1;
+      intentionalStopRef.current = true;
+      try { recognitionRef.current?.abort(); } catch {
+        /* already stopped */
+      }
+      recognitionRef.current = null;
+    } else {
+      ensureRecognitionRef.current('wake');
+    }
+  }), [micOwner]);
 
   // Suspend wake-word recognition and abort active dictation whenever a realtime voice call is active.
   useEffect(() => {

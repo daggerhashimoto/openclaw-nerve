@@ -317,10 +317,12 @@ describe('authMiddleware', () => {
 
       it('opens no look-alike path with the notes token', async () => {
         const app = createTestApp();
-        for (const url of ['/api/notesX', '/api/notes-archive', '/API/NOTES', '/api/scratchpad/notes/', '/api/x/../scratchpad/notes']) {
+        for (const url of ['/api/notesX', '/api/notes-archive', '/api/scratchpad/notes/', '/api/x/../scratchpad/notes']) {
           const res = await app.request(url, { headers: bearer(NOTES_TOKEN) });
           expect(res.status, url).toBe(401);
         }
+        // Not an API path to the middleware, and the case-sensitive router has no route for it.
+        expect((await app.request('/API/NOTES', { headers: bearer(NOTES_TOKEN) })).status).toBe(404);
       });
 
       it('does not let the calls token open /api/notes', async () => {

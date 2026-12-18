@@ -3119,6 +3119,30 @@ describe('SessionContext', () => {
       expect(unread()).toBe(false);
     });
 
+    it('publishes a link that arrives during another theme to the marker it kept', () => {
+      start('internal', 40000);
+      chat('final', 'chat-id');
+      reply('chat-id', 'Report ready', 60000);
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
+      rerender();
+      link('internal', 'chat-id');
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      rerender();
+      expect([...marker()!.runIds!].sort()).toEqual(['chat-id', 'internal']);
+      expect(replyIndex([row('internal', 43000)], marker())).toBe(0);
+    });
+
+    it('surfaces a lifecycle-only reply that is found only inside its own run', () => {
+      start('a-life', 40000);
+      end('a-life', 44000);
+      chat('final', 'b-chat', { message: { role: 'assistant', content: 'Second', timestamp: 48000 } });
+      reply('b-chat', 'Second', 48000);
+      act(() => result.current.markSessionRead(sessionKey, marker()));
+      expect(marker()).toMatchObject({ runId: 'a-life', surfaced: true, earliestReplyAt: 40000, endedAt: 44000 });
+      const user = (text: string, at: number): ChatMsg => ({ role: 'user', rawText: text, html: '', timestamp: new Date(at) });
+      expect(replyIndex([user('Go', 39000), row(undefined, 43000, 'First'), user('Next', 45000), row(undefined, 48000, 'Second')], marker())).toBe(1);
+    });
+
     it('records a gateway link that arrives during another theme', () => {
       chat('final', 'chat-id', { message: { role: 'assistant', content: 'Report ready', timestamp: 43000 } });
       reply('chat-id', 'Report ready', 43000);

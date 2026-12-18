@@ -459,7 +459,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // A newer reply that arrived as an empty notice while this one kept the marker is still unseen.
     const owed = options?.discarded ? undefined : turns?.takeOwed();
     if (owed) {
-      next.set(key, { runId: owed.runIds[0], runIds: owed.runIds, received: Date.now(), preview: '', replyAt: owed.replyAt, earliestReplyAt: owed.earliestReplyAt });
+      next.set(key, {
+        runId: owed.runIds[0], runIds: owed.runIds, received: Date.now(), preview: '', surfaced: true,
+        replyAt: owed.replyAt, earliestReplyAt: owed.earliestReplyAt, endedAt: owed.endedAt,
+      });
     }
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
@@ -1305,8 +1308,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const key = change?.sessionKey;
         if (typeof key === 'string' && isTopLevelAgentSessionKey(key) && typeof change?.runId === 'string' && change.runId
           && typeof change.clientRunId === 'string' && change.clientRunId && change.runId !== change.clientRunId) {
-          if (night) linkReplyRuns(key, change.runId, change.clientRunId);
-          else replyTurns.current.get(key)?.link(change.runId, change.clientRunId);
+          // Published to a marker that outlived a theme change too; no tracker is started outside Night.
+          if (night || replyTurns.current.has(key)) linkReplyRuns(key, change.runId, change.clientRunId);
         }
       }
 

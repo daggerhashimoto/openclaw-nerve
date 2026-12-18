@@ -154,6 +154,17 @@ describe('replyIndex', () => {
     expect(replyIndex([user('First?', 39000), row('First', 42000), ...later], { ...owed, replyAt: undefined })).toBe(-1);
   });
 
+  it('finds a surfaced reply with no reply time only inside its own run, never a newer row', () => {
+    const user = (text: string, at: number): ChatMsg => ({ role: 'user', rawText: text, html: '', timestamp: new Date(at) });
+    const rows = [user('First?', 39000), row('First', 43000), user('Next', 45000), row('Second', 48000)];
+    const owed = { runId: 'a-life', runIds: ['a-life'], received: 60000, preview: '', surfaced: true, earliestReplyAt: 40000 };
+    expect(replyIndex(rows, { ...owed, endedAt: 44000 })).toBe(1);
+    // An untimed end leaves no upper bound: no window at all.
+    expect(replyIndex(rows, owed)).toBe(-1);
+    // A numbered row of another run inside the window makes the match ambiguous.
+    expect(replyIndex([...rows.slice(0, 1), row('Other', 42000, { terminalRunId: 'x' }), ...rows.slice(1)], { ...owed, endedAt: 44000 })).toBe(-1);
+  });
+
   it('prefers the exact run id over a later delivered post with the same words', () => {
     const marker = { runId: 'run', received: 60000, preview: 'Ready', replyAt: 43000 };
     const rows = [row('Ready', 43000, { terminalRunId: 'run' }), row('Ready', 44000, { delivered: true })];

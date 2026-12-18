@@ -11,6 +11,14 @@ export interface ReplyMarker {
   earliestReplyAt?: number;
   /** Timestamp from the actual final, which can precede delivery by several seconds. */
   replyAt?: number;
+  /**
+   * A reply surfaced again after a newer one was read. Its row is older than the latest prompt, so it is
+   * found only by id, exact reply time, or inside its own run on the gateway clock (`earliestReplyAt`
+   * to `endedAt`), never by a guess at a newer row.
+   */
+  surfaced?: boolean;
+  /** Gateway end of the reply's run: the upper bound of its window. */
+  endedAt?: number;
   preview: string;
 }
 
@@ -245,9 +253,12 @@ export function replyIndex(rows: ChatMsg[], marker: ReplyMarker | undefined): nu
     if (row.role === 'user' && !row.isSystemNotification) beforePrompt = true;
     if (row.role !== 'assistant' || row.streaming || row.intermediate || row.isThinking || isBlankAssistantRow(row)) continue;
     const id = row.terminalRunId ?? row.liveFinal?.runId ?? row.reconciledRunId;
+    const inWindow = row.timestamp.getTime() >= earliest && (marker.endedAt === undefined || row.timestamp.getTime() <= marker.endedAt);
+    // A surfaced reply has a window only with both ends known; a first notice, after the latest prompt.
+    const windowed = marker.surfaced ? marker.endedAt !== undefined && inWindow : !beforePrompt && inWindow;
     if (marker.runId && id) {
       if (matchesId(id) || matchesId(row.reconciledRunId)) return i;
-      if (bare && !beforePrompt && row.timestamp.getTime() >= earliest) conflictingRun = true;
+      if (bare && windowed) conflictingRun = true;
       continue;
     }
     // An unnumbered answer before the latest prompt cannot satisfy a bare notice.
@@ -255,7 +266,7 @@ export function replyIndex(rows: ChatMsg[], marker: ReplyMarker | undefined): nu
       if (marker.replyAt !== undefined
         && (row.timestamp.getTime() === marker.replyAt || row.reconciledFinal?.timestamp === marker.replyAt)) return i;
       // Prefer a numbered match. Time alone cannot disambiguate two runs.
-      if (!row.delivered && !beforePrompt && candidate < 0 && row.timestamp.getTime() >= earliest) candidate = i;
+      if (!row.delivered && windowed && candidate < 0) candidate = i;
       continue;
     }
     // Either side can lack an id. Match a delayed final by its timestamp and words.

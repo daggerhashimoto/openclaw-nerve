@@ -268,6 +268,18 @@ async function releaseWriterLock(lock: string, owner: string): Promise<void> {
   await fs.promises.rmdir(lock).catch(() => {});
 }
 
+// Only commit creates snapshots, always under the writer lock. Once we own it,
+// any remaining snapshot belongs to an interrupted write and may hold deleted text.
+async function removeAbandonedSnapshots(file: string): Promise<void> {
+  const directory = path.dirname(file);
+  const prefix = path.basename(file) + '.';
+  for (const entry of await fs.promises.readdir(directory, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.startsWith(prefix) && entry.name.endsWith('.tmp')) {
+      await fs.promises.unlink(path.join(directory, entry.name));
+    }
+  }
+}
+
 export class ScratchpadStore {
   private readonly filePath: string;
   private readonly now: () => number;
@@ -282,6 +294,7 @@ export class ScratchpadStore {
     return this.withLock(async () => {
       const release = await acquireWriterLock(this.filePath);
       try {
+        await removeAbandonedSnapshots(this.filePath);
         return await write();
       } finally {
         await release();

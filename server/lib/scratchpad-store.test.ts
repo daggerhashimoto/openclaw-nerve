@@ -174,6 +174,29 @@ describe('ScratchpadStore', () => {
     expect(events).toEqual(['rename', 'open r', 'sync', 'close']);
   });
 
+  it('removes abandoned snapshots before deleting a note but leaves unrelated files alone', async () => {
+    const id = randomUUID();
+    await store.create({ id, text: 'Private' });
+    await fs.copyFile(file, `${file}.123.${randomUUID()}.tmp`);
+    await fs.copyFile(file, `${file}.456.${randomUUID()}.tmp`);
+    await fs.writeFile(`${file}.bak`, '');
+    await fs.writeFile(path.join(path.dirname(file), 'other.tmp'), '');
+    await store.remove(id, 1);
+    expect(await fs.readFile(file, 'utf8')).not.toContain('Private');
+    expect((await fs.readdir(path.dirname(file))).sort()).toEqual(['notes.json', 'notes.json.bak', 'other.tmp']);
+  });
+
+  it('does not confirm deletion if a snapshot cannot be cleaned up', async () => {
+    const id = randomUUID();
+    await store.create({ id, text: 'Private' });
+    await fs.copyFile(file, `${file}.123.${randomUUID()}.tmp`);
+    vi.spyOn(fs, 'unlink').mockRejectedValueOnce(new Error('busy'));
+    await expect(store.remove(id, 1)).rejects.toThrow('busy');
+    expect((await store.list()).notes).toHaveLength(1);
+    await expect(store.remove(id, 1)).resolves.toEqual({ revision: 2 });
+    expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
+  });
+
   it('does not bring a deleted note back when its create is sent again', async () => {
     const id = randomUUID();
     await store.create({ id, text: 'Gone' });

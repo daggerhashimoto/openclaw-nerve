@@ -5,6 +5,7 @@ import { SessionProvider, useSessionContext, type RosterEvidence } from './Sessi
 import { getSessionKey, type GatewayEvent } from '@/types';
 import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { replyIndex } from '@/features/sessions/replyMarkers';
+import type { ChatMsg } from '@/features/chat/types';
 import { sessionPaneState } from '@/lib/paneState';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from '@/features/sessions/pinnedSessions';
 
@@ -2930,7 +2931,7 @@ describe('SessionContext', () => {
     expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
   });
 
-  it.each(['internal', 'chat-id'])('keeps the actual final and ignores replays after reading (start id %s)', async (startId) => {
+  it.each(['before', 'after'])('keeps a read reply read when its other id is linked %s its notice arrives', async (when) => {
     mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
     const sessionKey = 'agent:reviewer:main';
     rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
@@ -2938,374 +2939,203 @@ describe('SessionContext', () => {
     } : {});
     render(<SessionProvider><SessionUnreadProbe /></SessionProvider>);
     await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
-    const lifecycle = (phase: 'start' | 'end', runId: string) => act(async () => {
-      subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey, runId, stream: 'lifecycle', data: phase === 'start' ? { phase, startedAt: 40000 } : { phase, endedAt: 44000 } } });
+    const send = (event: string, payload: Record<string, unknown>) => act(async () => {
+      subscribedHandler?.({ type: 'event', event, payload: { sessionKey, ...payload } });
     });
-    await lifecycle('start', startId);
-    await act(async () => {
-      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey, runId: 'chat-id', state: 'final' } });
-    });
+    const link = () => send('sessions.changed', { phase: 'end', runId: 'internal', clientRunId: 'chat-id' });
+    await send('agent', { runId: 'internal', stream: 'lifecycle', data: { phase: 'start', startedAt: 40000 } });
+    if (when === 'before') await link();
+    await send('chat', { runId: 'chat-id', state: 'final' });
     act(() => screen.getByTestId('reviewer-final').click());
-    await lifecycle('end', 'internal');
     expect(screen.getByTestId('reviewer-marker')).toHaveTextContent('Report ready');
     act(() => screen.getByTestId('select-reviewer').click());
     act(() => screen.getByTestId('reviewer-read').click());
     act(() => screen.getByTestId('select-main').click());
-    await lifecycle('end', 'chat-id');
-    await lifecycle('end', 'internal');
+    await send('agent', { runId: 'internal', stream: 'lifecycle', data: { phase: 'end', endedAt: 44000 } });
+    if (when === 'after') {
+      // Until the gateway links the ids, the notice may be a new reply: shown, never hidden.
+      expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
+      await link();
+    }
     expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('false');
+    await send('chat', { runId: 'chat-id', state: 'final' });
     act(() => screen.getByTestId('reviewer-final').click());
+    await send('agent', { runId: 'internal', stream: 'lifecycle', data: { phase: 'end', endedAt: 44000 } });
     expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('false');
-    await lifecycle('start', 'next');
-    await lifecycle('end', 'next');
+    await send('agent', { runId: 'next', stream: 'lifecycle', data: { phase: 'start', startedAt: 50000 } });
+    await send('agent', { runId: 'next', stream: 'lifecycle', data: { phase: 'end', endedAt: 52000 } });
     expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
-    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-start', '40000');
     expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-run', 'next');
-    await lifecycle('end', 'unseen-start');
-    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-run', 'unseen-start');
+    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-start', '50000');
   });
 
   describe('Workbench Night reply identity', () => {
     const sessionKey = 'agent:reviewer:main';
     let result: { current: ReturnType<typeof useSessionContext> };
+    let rerender: (props?: unknown) => void;
     const marker = () => result.current.replyMarkers?.get(sessionKey);
-    const matches = (terminalRunId?: string) => replyIndex([{
-      role: 'assistant', rawText: 'Report ready', html: '', timestamp: new Date(43000), terminalRunId,
-    }], marker());
-    const chat = (state: string, runId = 'chat-id', startedAt?: number) => act(() => {
-      subscribedHandler?.({ type: 'event', event: 'chat', payload: {
-        sessionKey, runId, state, ...(state === 'status' && { phase: 'preparing_workspace' }), ...(startedAt && { startedAt }),
-      } });
+    const unread = () => Boolean(result.current.unreadSessions[sessionKey]);
+    const send = (event: string, payload: Record<string, unknown>) => act(() => {
+      subscribedHandler?.({ type: 'event', event, payload: { sessionKey, ...payload } });
     });
-    const lifecycle = (
-      phase: 'start' | 'end', runId = 'internal',
-      timing: { startedAt?: number; endedAt?: number } = phase === 'start' ? { startedAt: 40000 } : { endedAt: 44000 },
-    ) => act(() => {
-      subscribedHandler?.({ type: 'event', event: 'agent', payload: {
-        sessionKey, runId, stream: 'lifecycle', data: { phase, ...timing },
-      } });
-    });
-    const final = (at = 43000) => act(() => result.current.noteReply?.(sessionKey, 'chat-id', 'Report ready', at));
+    const chat = (state: string, runId: string, extra: Record<string, unknown> = {}) => send('chat', { runId, state, ...extra });
+    const start = (runId: string, startedAt?: number) =>
+      send('agent', { runId, stream: 'lifecycle', data: { phase: 'start', ...(startedAt && { startedAt }) } });
+    // A real lifecycle end carries only its end time, or nothing.
+    const end = (runId: string, endedAt?: number) =>
+      send('agent', { runId, stream: 'lifecycle', data: { phase: 'end', ...(endedAt && { endedAt }) } });
+    const link = (runId: string, clientRunId: string) => send('sessions.changed', { phase: 'end', runId, clientRunId });
+    const reply = (runId: string, text: string, at: number) => act(() => result.current.noteReply?.(sessionKey, runId, text, at));
     const read = () => {
-      expect(result.current.unreadSessions[sessionKey]).toBe(true);
       act(() => result.current.setCurrentSession(sessionKey));
       act(() => result.current.markSessionRead(sessionKey, marker()));
       act(() => result.current.setCurrentSession('agent:main:main'));
-      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
+      expect(unread()).toBe(false);
     };
+    const row = (id: string | undefined, at = 43000, text = 'Report ready'): ChatMsg =>
+      ({ role: 'assistant', rawText: text, html: '', timestamp: new Date(at), terminalRunId: id });
 
     beforeEach(async () => {
       mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
       rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
         sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey, updatedAt: 39000 }],
       } : {});
-      result = renderHook(() => useSessionContext(), { wrapper: SessionProvider }).result;
+      const hook = renderHook(() => useSessionContext(), { wrapper: SessionProvider });
+      result = hook.result;
+      rerender = hook.rerender;
       await waitFor(() => expect(result.current.currentSession).toBe('agent:main:main'));
     });
 
-    it.each(['chat-id', 'internal'])('keeps a read bare notice read when its full final follows (notice id %s)', (id) => {
-      chat('started');
-      lifecycle('end', id);
+    it('keeps a reply read across replays under the same id, in either stream order', () => {
+      end('run', 44000);
       read();
-      chat('final');
-      final();
-      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
-      chat('final', 'different-chat');
-      expect(marker()?.runId).toBe('different-chat');
+      chat('final', 'run');
+      reply('run', 'Report ready', 43000);
+      end('run', 44000);
+      expect(unread()).toBe(false);
+      chat('final', 'run');
+      reply('run', 'Report ready', 45000);
+      expect(unread()).toBe(false);
     });
 
-    it('ignores a replay with a different timestamp after reading a numbered final', () => {
-      chat('final');
-      final();
+    it('shows a reply under an unknown id as unread, even right after reading another (no timing guesses)', () => {
+      start('a-life', 40000);
+      chat('final', 'a-chat');
+      reply('a-chat', 'First', 43000);
       read();
-      final(44000);
-      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
+      // The next run's start was missed; its end and final use one id.
+      end('b', 49000);
+      expect(unread()).toBe(true);
+      chat('final', 'b');
+      reply('b', 'Second', 48000);
+      expect(marker()).toMatchObject({ runId: 'b', preview: 'Second' });
     });
 
-    it('keeps a read final read when its other id first arrives in a late notice', () => {
-      chat('started');
-      chat('final');
-      final();
-      read();
-      lifecycle('end');
-      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
-      chat('final');
-      final();
-      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
-      lifecycle('end', 'new-run');
-      expect(marker()?.runId).toBe('new-run');
-    });
-
-    it('keeps the answer and both ids when the other notice is past the ping window', () => {
-      chat('final');
-      final();
-      vi.useFakeTimers();
-      vi.setSystemTime(Date.now() + 10000);
-      lifecycle('end');
-      expect(marker()?.preview).toBe('Report ready');
-      expect(matches('internal')).toBe(0);
-      expect(matches('chat-id')).toBe(0);
-    });
-
-    it('remembers a read lifecycle notice when the chat id first arrives with the final', () => {
-      lifecycle('start');
-      lifecycle('end');
-      read();
-      final();
-      chat('final');
-      expect(result.current.unreadSessions[sessionKey]).toBeFalsy();
-    });
-
-    it('adds a late transcript id while the room is open without marking the next turn read', () => {
-      chat('final');
-      final();
-      act(() => result.current.setCurrentSession(sessionKey));
-      lifecycle('end');
-      expect(matches('internal')).toBe(0);
-      chat('status', 'next');
-      act(() => result.current.markSessionRead(sessionKey, marker()));
-      act(() => result.current.setCurrentSession('agent:main:main'));
-      chat('final', 'next');
-      expect(marker()?.runId).toBe('next');
-    });
-
-    it('keeps the first reply visible when its late lifecycle end crosses the next chat status', () => {
-      chat('final');
-      final();
-      chat('status', 'b-chat');
-      lifecycle('end', 'a-life');
-      expect(marker()).toMatchObject({ runId: 'chat-id', preview: 'Report ready', replyAt: 43000 });
-      expect(matches('a-life')).toBe(0);
-      expect(matches('b-chat')).toBe(-1);
+    it('lets a link only clear the reply it names, never another one', () => {
+      chat('final', 'a-chat');
+      reply('a-chat', 'First', 43000);
       read();
       chat('final', 'b-chat');
-      expect(marker()?.runIds).toEqual(['b-chat']);
+      reply('b-chat', 'Second', 48000);
+      link('b-life', 'b-chat');
+      link('a-life', 'a-chat');
+      expect(unread()).toBe(true);
+      expect(marker()).toMatchObject({ runId: 'b-chat', preview: 'Second' });
+      expect([...marker()!.runIds!].sort()).toEqual(['b-chat', 'b-life']);
     });
 
-    it('remembers which marker was read after a newer start and ignores both old ids', () => {
-      lifecycle('start', 'a-life');
-      chat('final');
-      final();
-      chat('status', 'b-chat');
-      read();
-      lifecycle('end', 'a-life');
-      expect(marker()).toBeUndefined();
-      final();
-      expect(marker()).toBeUndefined();
+    it('keeps the words of an unread reply when an unproven empty notice arrives', () => {
       chat('final', 'b-chat');
-      expect(marker()?.runIds).toEqual(['b-chat']);
+      reply('b-chat', 'Second', 48000);
+      end('b-life', 49000);
+      expect(marker()).toMatchObject({ runId: 'b-chat', preview: 'Second' });
+      link('b-life', 'b-chat');
+      expect(marker()).toMatchObject({ runId: 'b-chat', preview: 'Second' });
+      expect(replyIndex([row('b-life', 48000, 'Second')], marker())).toBe(0);
     });
 
-    it('never lets an older replay replace the newer answer', () => {
-      chat('final');
-      final();
-      chat('status', 'b-chat');
-      chat('final', 'b-chat');
-      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
-      const second = marker();
-      final();
-      expect(marker()).toBe(second);
+    it('leaves a newer reply marked when a late notice of an older run arrives', () => {
+      end('b', 48000);
+      chat('final', 'b');
+      expect(marker()?.runId).toBe('b');
+      // Without the link, the older run's late end is told apart by the gateway clock.
+      end('a-life', 44000);
+      expect(marker()?.runId).toBe('b');
+      reply('a-chat', 'First', 43000);
+      expect(marker()?.runId).toBe('b');
     });
 
-    it('routes a late lifecycle interval to the older read answer after both replies finish', () => {
-      chat('final');
-      final();
-      read();
-      chat('status', 'b-chat');
-      chat('final', 'b-chat');
-      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
-      const second = marker();
-      lifecycle('end', 'a-life', { endedAt: 44000 });
-      expect(marker()).toBe(second);
-      chat('final', 'b-chat');
-      expect(marker()).toBe(second);
-      read();
-      lifecycle('end', 'a-life', { endedAt: 44000 });
-      expect(marker()).toBeUndefined();
-    });
-
-    it('leaves B’s bare marker intact when A’s end arrives before B’s preview', () => {
-      chat('final');
-      final();
-      read();
-      chat('status', 'b-chat');
-      chat('final', 'b-chat');
-      const second = marker();
-      lifecycle('end', 'a-life');
-      expect(marker()).toBe(second);
-      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
-      expect(marker()).toMatchObject({ runIds: ['b-chat'], preview: 'Second answer' });
-    });
-
-    it('never assigns an untimed end to the newer of two possible answers', () => {
-      chat('final');
-      final();
-      chat('status', 'b-chat');
-      chat('final', 'b-chat');
-      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
-      const second = marker();
-      lifecycle('end', 'a-life', {});
-      expect(marker()).toBe(second);
-    });
-
-    it('checks the chat gateway start before consuming a live chat for a lifecycle interval', () => {
-      chat('started', 'b-chat', 45000);
-      lifecycle('end', 'a-life', { startedAt: 40000, endedAt: 44000 });
-      expect(marker()?.runIds).toEqual(['a-life']);
-      read();
-      lifecycle('end', 'b-life', { startedAt: 45000, endedAt: 49000 });
-      expect(marker()).toMatchObject({ runIds: ['b-chat', 'b-life'], earliestReplyAt: 45000 });
-    });
-
-    it('does not replace an unread answer with an unplaced older end', () => {
-      chat('final');
-      final();
-      const answer = marker();
-      lifecycle('end', 'older', { endedAt: 41000 });
-      expect(marker()).toBe(answer);
-      read();
-      lifecycle('end');
-      expect(marker()).toBeUndefined();
-    });
-
-    it.each([
-      ['untimed', {}],
-      ['end-only', { endedAt: 44000 }],
-    ] as const)('keeps B live across an %s late lifecycle end for read A', (_, timing) => {
-      chat('final');
-      final();
-      read();
-      chat('status', 'b-chat');
-      lifecycle('end', 'a-life', timing);
-      const premature = marker();
-      if (premature) read();
-      chat('final', 'b-chat');
-      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
-      expect(marker()).toMatchObject({ runId: 'b-chat', runIds: ['b-chat'], preview: 'Second answer', earliestReplyAt: 43001 });
-      expect(premature).toBeUndefined();
-    });
-
-    it('keeps an unproven lifecycle notice separate even when it is read during a live chat', () => {
-      chat('status', 'b-chat');
-      lifecycle('end', 'unknown', {});
-      expect(marker()?.runIds).toEqual(['unknown']);
-      read();
-      chat('final', 'b-chat');
-      expect(marker()).toMatchObject({ runIds: ['b-chat'], earliestReplyAt: 39001 });
-    });
-
-    it('does not inherit a read chat turn when the next lifecycle start was missed', () => {
-      chat('started');
-      chat('final');
-      final();
-      read();
-      lifecycle('end', 'b-life', { startedAt: 45000, endedAt: 49000 });
-      expect(marker()?.runIds).toEqual(['b-life']);
-    });
-
-    it('does not inherit a read lifecycle turn for a final after its gateway end', () => {
-      lifecycle('start');
-      lifecycle('end', 'internal', { endedAt: 42000 });
-      read();
-      final();
-      expect(marker()?.runIds).toEqual(['chat-id']);
-    });
-
-    it('does not let a lone lifecycle start timestamp claim a later full chat reply', () => {
-      lifecycle('end', 'a-life', { startedAt: 40000 });
-      read();
-      final();
-      expect(marker()?.runIds).toEqual(['chat-id']);
-    });
-
-    it('treats an unknown opposite completion without timing evidence as unread', () => {
-      chat('final');
-      final();
-      read();
-      lifecycle('end', 'b-life', {});
-      expect(marker()?.runIds).toEqual(['b-life']);
-    });
-
-    it('separates a same-stream completion with a missed start from an unfinished chat', () => {
-      chat('started', 'abandoned');
-      chat('final');
-      expect(marker()?.runIds).toEqual(['chat-id']);
-    });
-
-    it.each(['aborted', 'error'])('retires the old chat on %s before the next lifecycle start', (state) => {
-      chat('started', 'abandoned');
-      chat(state, 'abandoned');
-      lifecycle('start');
-      lifecycle('end');
-      expect(marker()?.runIds).toEqual(['internal']);
-    });
-
-    it('uses the prior gateway reply for a bare chat completion even when its status was missed', () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(60000);
-      chat('final');
-      final(55000);
-      read();
-      chat('final', 'next');
-      const row = { role: 'assistant' as const, rawText: 'Next answer', html: '', timestamp: new Date(56000) };
-      expect(replyIndex([row], marker())).toBe(0);
-      expect(replyIndex([{ ...row, timestamp: new Date(55000) }], marker())).toBe(-1);
-    });
-
-    it('keeps a gateway interval distinct from a later chat final frame without a start', () => {
-      lifecycle('start');
-      lifecycle('end', 'internal', { endedAt: 42000 });
-      read();
-      act(() => {
-        subscribedHandler?.({ type: 'event', event: 'chat', payload: {
-          sessionKey, runId: 'next', state: 'final', message: { role: 'assistant', content: 'Next answer', timestamp: 48000 },
-        } });
-      });
-      expect(marker()?.runIds).toEqual(['next']);
-    });
-
-    it('uses gateway reply time instead of local receipt time for the next status bound', () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(60000);
-      chat('final');
-      final(59000);
-      vi.setSystemTime(60010);
-      chat('status', 'next');
-      chat('final', 'next');
-      const row = { role: 'assistant' as const, rawText: 'Next answer', html: '', timestamp: new Date(59999) };
-      expect(replyIndex([row], marker())).toBe(0);
-      expect(replyIndex([{ ...row, timestamp: new Date(59000) }], marker())).toBe(-1);
-    });
-
-    it('keeps the lifecycle start bound when the bare chat final uses another id', () => {
-      lifecycle('start');
-      chat('final');
+    it('matches numbered history under any linked id, never another run', () => {
+      start('internal', 40000);
+      link('internal', 'chat-id');
+      chat('final', 'chat-id');
       expect(marker()?.earliestReplyAt).toBe(40000);
-      expect(matches()).toBe(0);
+      expect(replyIndex([row('internal')], marker())).toBe(0);
+      expect(replyIndex([row('chat-id')], marker())).toBe(0);
+      expect(replyIndex([row('other')], marker())).toBe(-1);
     });
 
-    it('uses last activity for a delayed unnumbered reply after a v4 status', () => {
-      chat('status');
-      chat('final');
-      expect(marker()?.earliestReplyAt).toBe(39001);
-      expect(matches()).toBe(0);
+    it('keeps reply tracking across a theme change, so a read reply stays read', () => {
+      chat('final', 'chat-id');
+      reply('chat-id', 'Report ready', 43000);
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
+      rerender();
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      rerender();
+      expect(marker()?.runId).toBe('chat-id');
+      read();
+      chat('final', 'chat-id');
+      reply('chat-id', 'Report ready', 43000);
+      expect(unread()).toBe(false);
     });
 
-    it('matches numbered history under either id of a bare completion, never another run', () => {
-      lifecycle('start');
-      chat('final');
-      expect(matches('chat-id')).toBe(0);
-      expect(matches('internal')).toBe(0);
-      expect(matches('other')).toBe(-1);
-    });
-
-    it('retains both start ids and the gateway time when v4 progress follows lifecycle start', () => {
-      lifecycle('start');
-      chat('status');
-      lifecycle('end');
-      expect(marker()?.earliestReplyAt).toBe(40000);
-      expect(matches('chat-id')).toBe(0);
-      expect(matches('internal')).toBe(0);
+    // Every order the gateway can produce for one reply following another. The next reply must show as
+    // unread and stay so until read; the previous one, once read, must never come back.
+    const ids = { same: ['b', 'b'], linked: ['b-life', 'b-chat'] } as const;
+    const cases = [];
+    for (const mode of ['same', 'linked-before', 'linked-after'] as const) {
+      for (const previous of ['none', 'read'] as const) {
+        for (const started of [true, false]) {
+          for (const order of ['end-first', 'final-first'] as const) {
+            for (const endShape of ['endedAt', 'untimed'] as const) cases.push({ mode, previous, started, order, endShape });
+          }
+        }
+      }
+    }
+    it.each(cases)('next reply unread, previous stays read: %o', ({ mode, previous, started, order, endShape }) => {
+      const [life, client] = mode === 'same' ? ids.same : ids.linked;
+      const [aLife, aClient] = mode === 'same' ? ['a', 'a'] : ['a-life', 'a-chat'];
+      const linked = mode !== 'same';
+      if (previous === 'read') {
+        start(aLife, 40000);
+        if (linked) link(aLife, aClient);
+        chat('final', aClient);
+        reply(aClient, 'First', 43000);
+        end(aLife, endShape === 'endedAt' ? 44000 : undefined);
+        read();
+      }
+      if (started) {
+        chat('started', client);
+        start(life, 45000);
+      }
+      if (mode === 'linked-before') link(life, client);
+      const finish = () => { chat('final', client); reply(client, 'Second', 48000); };
+      const stop = () => end(life, endShape === 'endedAt' ? 49000 : undefined);
+      if (order === 'end-first') { stop(); finish(); } else { finish(); stop(); }
+      if (mode === 'linked-after') link(life, client);
+      expect(unread()).toBe(true);
+      expect(marker()).toMatchObject({ runId: client, preview: 'Second' });
+      expect(replyIndex([row(life, 48000, 'Second')], marker())).toBe(0);
+      read();
+      // Every replay of either reply, under any of its ids, changes nothing.
+      for (const [id, text, at] of [[aClient, 'First', 43000], [client, 'Second', 48000]] as const) {
+        if (previous === 'none' && text === 'First') continue;
+        chat('final', id);
+        reply(id, text, at);
+      }
+      if (previous === 'read') end(aLife, 44000);
+      end(life, 49000);
+      expect(unread()).toBe(false);
     });
   });
 

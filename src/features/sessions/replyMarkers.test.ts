@@ -2,50 +2,74 @@ import { describe, expect, it } from 'vitest';
 import { ReplyTurns } from './replyMarkers';
 
 describe('ReplyTurns', () => {
-  it('assigns an end-only notice to the last reply at or before the end', () => {
+  it('treats the same id on both streams as one reply, in either order', () => {
+    for (const order of [['chat', 'lifecycle'], ['lifecycle', 'chat']] as const) {
+      const turns = new ReplyTurns();
+      expect(turns.complete('run', order[0], {}).repeated).toBe(false);
+      turns.read('run');
+      expect(turns.complete('run', order[1], {})).toMatchObject({ repeated: true, turn: { read: true, finished: 'both' } });
+    }
+  });
+
+  it('never pairs different ids by timing alone, so an unseen reply is never hidden', () => {
+    const turns = new ReplyTurns();
+    turns.start('a-chat', 0, 40000);
+    turns.complete('a-chat', 'chat', { replyAt: 43000 });
+    turns.read('a-chat');
+    // Its lifecycle end, or the next run whose start was missed: without the gateway's link, unknown.
+    const end = turns.complete('a-life', 'lifecycle', { endedAt: 44000 });
+    expect(end).toMatchObject({ repeated: false, turn: { runIds: ['a-life'] } });
+    expect(end.turn.read).toBeUndefined();
+  });
+
+  it('pairs ids the gateway links, before or after either completion, and keeps the read', () => {
+    const before = new ReplyTurns();
+    before.link('a-life', 'a-chat');
+    before.complete('a-chat', 'chat', { replyAt: 43000 });
+    before.read('a-chat');
+    expect(before.complete('a-life', 'lifecycle', { endedAt: 44000 })).toMatchObject({ repeated: true, turn: { read: true } });
+
+    const after = new ReplyTurns();
+    after.complete('a-chat', 'chat', { replyAt: 43000 });
+    after.read('a-chat');
+    after.complete('a-life', 'lifecycle', { endedAt: 44000 });
+    const merged = after.link('a-life', 'a-chat');
+    expect(merged).toMatchObject({ read: true, finished: 'both', replyAt: 43000, endedAt: 44000 });
+    expect(merged!.runIds.sort()).toEqual(['a-chat', 'a-life']);
+    expect(after.complete('a-life', 'lifecycle', {})).toMatchObject({ repeated: true, turn: { read: true } });
+  });
+
+  it('does not let a link to one reply touch another', () => {
     const turns = new ReplyTurns();
     turns.complete('a-chat', 'chat', { replyAt: 43000 });
-    turns.complete('b-chat', 'chat', { replyAt: 48000 });
-    const end = turns.complete('b-life', 'lifecycle', { endedAt: 48000 });
-    expect(end?.turn.runIds).toEqual(['b-chat', 'b-life']);
-    expect(turns.complete('a-life', 'lifecycle', { endedAt: 44000 })).toBeUndefined();
-    expect(turns.complete('b-chat', 'chat', {})?.turn.runIds).toEqual(['b-chat', 'b-life']);
-  });
-
-  it('records the first reply time even if the bare chat marker was already read', () => {
-    const turns = new ReplyTurns();
-    turns.complete('a-chat', 'chat', {});
     turns.read('a-chat');
-    turns.complete('a-chat', 'chat', { replyAt: 43000 });
-    turns.complete('a-chat', 'chat', { replyAt: 49000 });
-    expect(turns.complete('a-life', 'lifecycle', { endedAt: 44000 })).toBeUndefined();
-    expect(turns.complete('a-life', 'lifecycle', {})).toBeUndefined();
-  });
-
-  it('never consumes a live chat for an end-only notice even without a prior gateway bound', () => {
-    const turns = new ReplyTurns();
-    turns.start('b-chat', 'chat', 0);
-    turns.complete('a-life', 'lifecycle', { endedAt: 44000 });
-    turns.read('a-life');
-    const final = turns.complete('b-chat', 'chat', { replyAt: 48000 });
-    expect(final?.turn).toMatchObject({ startedBy: 'chat', runIds: ['b-chat'] });
-  });
-
-  it('does not overwrite a newer chat marker with a known delayed lifecycle end', () => {
-    const turns = new ReplyTurns();
-    turns.start('a-life', 'lifecycle', 0, 40000);
     turns.complete('b-chat', 'chat', { replyAt: 48000 });
-    const marker = { runId: 'b-chat', preview: 'Second answer', received: 50000, replyAt: 48000 };
-    expect(turns.complete('a-life', 'lifecycle', { endedAt: 44000 }, marker)).toBeUndefined();
-    expect(turns.complete('b-chat', 'chat', {})?.turn.runIds).toEqual(['b-chat']);
+    turns.link('b-life', 'b-chat');
+    const end = turns.complete('b-life', 'lifecycle', {});
+    expect(end.repeated).toBe(true);
+    expect(end.turn.read).toBeFalsy();
   });
 
-  it('keeps the lifecycle start when a chat final falls outside its interval', () => {
+  it('bounds history by the gateway start of the run, also through a link', () => {
     const turns = new ReplyTurns();
-    turns.start('b-life', 'lifecycle', 0, 45000);
-    turns.complete('a-chat', 'chat', { replyAt: 49000 });
-    turns.read('a-chat');
-    const end = turns.complete('b-life', 'lifecycle', { endedAt: 48000 });
-    expect(end?.turn).toMatchObject({ startedAt: 45000, runIds: ['b-life'] });
+    turns.start('b-life', 0, 45000);
+    turns.link('b-life', 'b-chat');
+    expect(turns.complete('b-chat', 'chat', {}).turn.earliestReplyAt).toBe(45000);
+  });
+
+  it('falls back to the last gateway time, never the client clock', () => {
+    const turns = new ReplyTurns();
+    turns.complete('a', 'chat', { replyAt: 43000 });
+    expect(turns.complete('b', 'lifecycle', {}).turn.earliestReplyAt).toBe(43001);
+    turns.start('c', 50000, undefined);
+    expect(turns.complete('c', 'chat', {}).turn.earliestReplyAt).toBe(50001);
+  });
+
+  it('forgets the start of a run that was aborted', () => {
+    const turns = new ReplyTurns();
+    turns.start('a', 0, 40000);
+    turns.cancel('a');
+    turns.complete('z', 'chat', { replyAt: 30000 });
+    expect(turns.complete('a', 'chat', {}).turn.earliestReplyAt).toBe(30001);
   });
 });

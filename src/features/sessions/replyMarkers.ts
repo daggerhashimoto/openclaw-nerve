@@ -22,167 +22,125 @@ export interface ReplyTiming {
   replyAt?: number;
 }
 
-interface ReplyTurn extends ReplyTiming {
-  runIds: readonly string[];
-  startedBy?: ReplySource | 'both';
-  earliestReplyAt?: number;
-  finished?: ReplySource | 'both';
+interface ReplyTurn {
+  runIds: string[];
   read?: boolean;
+  finished?: ReplySource | 'both';
+  /** Gateway clock: when the answer was written, and when its run ended. */
+  replyAt?: number;
+  endedAt?: number;
+  /** Lower bound for matching history when the gateway sends only a completion notice. */
+  earliestReplyAt?: number;
 }
 
-function otherStream(turn: ReplyTurn, source: ReplySource) {
-  return turn.startedBy !== source && turn.startedBy !== 'both' && turn.runIds.length === 1;
-}
+/** Completed turns kept per root. Ids and gateway times only, never chat text. */
+const KEEP = 8;
 
-function completedAt(turn?: ReplyTurn) {
-  return Math.max(turn?.replyAt ?? 0, turn?.endedAt ?? 0);
-}
+const completedAt = (turn?: ReplyTurn) => Math.max(turn?.replyAt ?? 0, turn?.endedAt ?? 0);
 
-// A different stream alone cannot transfer a read. Require a matching start
-// or a chat timestamp within the lifecycle. Without an end time, only a
-// lifecycle we actually saw start, with no intervening turn, can claim a
-// later chat final. An untimed notice may enrich a visible answer, not a read.
-function matchesEnd(turn: ReplyTurn, source: ReplySource, timing: ReplyTiming, latest: boolean, marker?: ReplyMarker) {
-  if (turn.finished === source || turn.finished === 'both' || turn.runIds.length !== 1) return false;
-  const reply = turn.replyAt ?? timing.replyAt;
-  const start = turn.startedAt ?? timing.startedAt;
-  const end = turn.endedAt ?? timing.endedAt;
-  if (source === 'chat' && !end && (!turn.startedBy || !latest)) return false;
-  if (reply && end && reply > end) return false;
-  if (turn.startedAt && timing.startedAt) return turn.startedAt === timing.startedAt;
-  if (start && turn.earliestReplyAt && start < turn.earliestReplyAt) return false;
-  if (reply && start) return reply >= start;
-  if (reply && end) return source === 'lifecycle' || (!!turn.earliestReplyAt && reply >= turn.earliestReplyAt);
-  return source === 'lifecycle' && marker?.runId === turn.runIds[0] && !!marker.preview;
-}
-
-/** One live run and the last two completions per root. Keep ids and times, never chat text. */
+/**
+ * Which completions of a root belong to the same reply.
+ *
+ * Two run ids are the same reply only on proof: they are equal, or the gateway linked them. It can
+ * name one run differently in chat events (the client's run id) and in agent events (its own), and
+ * says so in its `sessions.changed` start and end snapshots, which carry both `runId` and
+ * `clientRunId`. Arrival order and timing are never proof. A completion of a run not yet known is a
+ * new reply, so the worst case is a badge that shows twice until the link arrives, never a reply
+ * hidden behind one that was read.
+ */
 export class ReplyTurns {
-  private live?: ReplyTurn;
-  private history: ReplyTurn[] = [];
+  /** Ids the gateway reported as one run, each mapped to the shared set. */
+  private links = new Map<string, Set<string>>();
+  /** Gateway-time lower bound of runs that started and have not completed. */
+  private starts = new Map<string, number | undefined>();
+  /** Newest first. */
+  private turns: ReplyTurn[] = [];
 
-  private completed(runId: string) {
-    return this.history.find(turn => turn.runIds.includes(runId));
+  private group(runId: string): string[] {
+    return [...(this.links.get(runId) ?? [runId])];
+  }
+
+  private find(runId: string) {
+    const ids = this.group(runId);
+    return this.turns.find(turn => turn.runIds.some(id => ids.includes(id)));
   }
 
   // Client receipt can lag the next answer. Only compare gateway clocks.
   private afterLast(activity = 0) {
-    const at = Math.max(activity, completedAt(this.history[0]));
+    const at = Math.max(activity, completedAt(this.turns[0]));
     return at > 0 ? at + 1 : undefined;
   }
 
+  private bound(runId: string) {
+    for (const id of this.group(runId)) if (this.starts.has(id)) return this.starts.get(id);
+  }
+
   read(runId: string) {
-    const turn = this.completed(runId);
+    const turn = this.find(runId);
     if (turn) turn.read = true;
   }
 
-  start(runId: string, source: ReplySource, activity: number, startedAt?: number) {
-    if (this.completed(runId)) return;
-    const live = this.live;
-    const pairedStart = live && otherStream(live, source)
-      && (!startedAt || !live.earliestReplyAt || startedAt >= live.earliestReplyAt)
-      && (!live.startedAt || live.startedAt > completedAt(this.history[0]));
-    if (live && (live.runIds.includes(runId) || pairedStart)) {
-      if (!live.runIds.includes(runId)) live.runIds = [...live.runIds, runId];
-      if (live.startedBy !== source) live.startedBy = 'both';
-      if (startedAt) {
-        live.startedAt = startedAt;
-        live.earliestReplyAt = startedAt;
-      }
-      return;
-    }
-    this.live = {
-      runIds: [runId], startedBy: source, startedAt,
-      earliestReplyAt: startedAt ?? this.afterLast(activity),
-    };
+  /** When the reply of this run completed, on the gateway's clock. */
+  completedAt(runId: string) {
+    const at = completedAt(this.find(runId));
+    return at > 0 ? at : undefined;
+  }
+
+  start(runId: string, activity: number, startedAt?: number) {
+    if (this.find(runId)) return;
+    const bound = startedAt ?? this.bound(runId) ?? this.afterLast(activity);
+    for (const id of this.group(runId)) this.starts.set(id, bound);
+    while (this.starts.size > 16) this.starts.delete(this.starts.keys().next().value!);
   }
 
   cancel(runId: string | undefined) {
-    if (runId && this.completed(runId)) return;
-    if (!runId || this.live?.runIds.includes(runId)) this.live = undefined;
+    if (runId) for (const id of this.group(runId)) this.starts.delete(id);
   }
 
-  private alias(source: ReplySource, timing: ReplyTiming, marker?: ReplyMarker) {
-    const { startedAt, endedAt } = timing;
-    if (endedAt && !startedAt) {
-      // Only the last completion before this end can own it. Don't skip
-      // past a later reply just because it already has both ids.
-      const previous = this.history.find(turn => {
-        const at = turn.replyAt ?? turn.endedAt;
-        return at && at <= endedAt;
-      });
-      return previous && matchesEnd(previous, source, timing, false, marker) ? previous : undefined;
+  /**
+   * The gateway reported that two ids name one run. Returns the turn that now holds both, merging
+   * two turns that were counted apart; it is read if either was.
+   */
+  link(a: string, b: string): ReplyTurn | undefined {
+    if (a === b) return;
+    const first = this.find(a);
+    const second = this.find(b);
+    const ids = new Set([...this.group(a), ...this.group(b)]);
+    for (const id of ids) this.links.set(id, ids);
+    const bound = this.bound(a) ?? this.bound(b);
+    if (this.starts.has(a) || this.starts.has(b)) for (const id of ids) this.starts.set(id, bound);
+    const turn = first ?? second;
+    if (!turn) return;
+    if (first && second && first !== second) {
+      first.read = first.read || second.read;
+      first.finished = first.finished === second.finished ? first.finished : 'both';
+      first.replyAt ??= second.replyAt;
+      first.endedAt ??= second.endedAt;
+      first.earliestReplyAt = Math.min(first.earliestReplyAt ?? Infinity, second.earliestReplyAt ?? Infinity);
+      if (!Number.isFinite(first.earliestReplyAt)) first.earliestReplyAt = undefined;
+      this.turns = this.turns.filter(other => other !== second);
     }
-    // An untimed end cannot distinguish two adjacent chat replies.
-    if (source === 'lifecycle' && !startedAt && this.history.length > 1) return;
-    return this.history.find((turn, index) =>
-      matchesEnd(turn, source, timing, index === 0 && !this.live, marker));
+    turn.runIds = [...new Set([...turn.runIds, ...ids])];
+    return turn;
   }
 
-  complete(runId: string, source: ReplySource, timing: ReplyTiming, marker?: ReplyMarker) {
-    const live = this.live;
-    const known = live?.runIds.includes(runId) ? live : undefined;
-    const latest = this.history[0];
-    let turn = this.completed(runId);
-
-    // The raw chat frame can be bare. Retry the interval check when the
-    // actual reply supplies its timestamp, before publishing its preview.
-    const bare = turn && turn === latest && turn.finished === 'chat' && !turn.replyAt && timing.replyAt ? turn : undefined;
-    if (!turn || bare) {
-      const candidate = this.alias(source, timing, marker);
-      const start = known ?? (bare?.startedBy ? bare : undefined);
-      const reply = timing.replyAt ?? candidate?.replyAt;
-      if (candidate && (!start || (start.earliestReplyAt && reply && reply >= start.earliestReplyAt))) {
-        if (bare) {
-          this.history.shift();
-          if (bare.read) candidate.read = true;
-        }
-        if (known) this.live = undefined;
-        turn = candidate;
-      }
-    }
-
+  /**
+   * A chat final or lifecycle end. Returns the turn and whether it was already known; the turn is
+   * marked `read` when the operator has seen this reply.
+   */
+  complete(runId: string, source: ReplySource, timing: ReplyTiming) {
+    let turn = this.find(runId);
+    const repeated = !!turn;
     if (!turn) {
-      // A status can follow an older reply before its lifecycle end arrives.
-      // Even an end after the status bound says nothing about when it began.
-      const proven = live && otherStream(live, source) && timing.startedAt && live.earliestReplyAt
-        && timing.startedAt >= live.earliestReplyAt;
-      // A delayed, unplaced end must not displace a newer answer, even
-      // when we recognise its id from an earlier start.
-      const at = timing.endedAt ?? timing.replyAt ?? timing.startedAt;
-      if (marker && at && at < Math.max(completedAt(latest), latest?.startedAt ?? 0)) {
-        if (known) this.live = undefined;
-        return;
-      }
-      if (live && (known || proven)) {
-        turn = live;
-        this.live = undefined;
-      } else {
-        // With an outstanding chat and a just-read answer, an untimed end
-        // proves neither a new reply nor which of those two runs it belongs to.
-        if (source === 'lifecycle' && !timing.startedAt && !timing.endedAt
-          && (marker || (live && latest?.read && latest.finished === 'chat'))) return;
-        const bound = live && otherStream(live, source) ? live.earliestReplyAt : undefined;
-        turn = { runIds: [runId], earliestReplyAt: bound ?? this.afterLast() };
-      }
-      this.history = [turn, ...this.history.slice(0, 1)];
+      turn = { runIds: this.group(runId), earliestReplyAt: timing.startedAt ?? this.bound(runId) ?? this.afterLast() };
+      this.turns = [turn, ...this.turns].slice(0, KEEP);
+    } else if (!turn.runIds.includes(runId)) {
+      turn.runIds = [...new Set([...turn.runIds, ...this.group(runId)])];
     }
-    if (!turn.runIds.includes(runId)) turn.runIds = [...turn.runIds, runId];
-    if (timing.startedAt) {
-      turn.startedAt = timing.startedAt;
-      turn.earliestReplyAt = timing.startedAt;
-    }
+    for (const id of turn.runIds) this.starts.delete(id);
     if (timing.endedAt) turn.endedAt = timing.endedAt;
     if (timing.replyAt && (!turn.read || !turn.replyAt)) turn.replyAt = timing.replyAt;
-    const repeated = !!turn.finished;
-    turn.finished = repeated && turn.finished !== source ? 'both' : source;
-    const ownsMarker = !!marker?.runId && turn.runIds.includes(marker.runId);
-    if (!ownsMarker && (turn.read || turn !== this.history[0])) return;
-    // A bare chat marker can find the transcript under the lifecycle id
-    // without transferring a read or consuming the start before its end.
-    if (!repeated && source === 'chat' && !turn.replyAt && this.live?.startedAt && otherStream(this.live, source)) {
-      return { turn: { ...turn, runIds: [...turn.runIds, ...this.live.runIds] }, repeated };
-    }
+    turn.finished = turn.finished && turn.finished !== source ? 'both' : source;
     return { turn, repeated };
   }
 }

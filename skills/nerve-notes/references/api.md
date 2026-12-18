@@ -114,7 +114,7 @@ curl -sS "$NERVE_URL/api/notes/$ID" \
 | `text` | `string` | Yes | 1 to 20,000 characters, not only spaces |
 | `id` | `string` | No | A UUID; the server picks one when it is missing |
 
-Answers `201 { "note": { ... }, "revision": 36 }` when the note is new. The same `id` again answers `200` with the note as it stands, so a create whose answer was lost can be sent again; the text of a retry is ignored. An `id` that was deleted answers `410`.
+Answers `201 { "note": { ... }, "revision": 36 }` when the note is new. The same `id` again answers `200` with the note as it stands, so a create whose answer was lost can be sent again; the text of a retry is ignored. Only a caller that sends its own `id` gets this: without one, every request makes a new note, so send one (for example from `uuidgen`) when you may retry. An `id` that was deleted answers `410`.
 
 ```bash
 curl -sS -X POST "$NERVE_URL/api/notes" \

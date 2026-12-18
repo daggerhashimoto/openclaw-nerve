@@ -66,20 +66,35 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
   running: runningProp,
   children,
 }: SessionInfoPanelProps) {
-  const [open, setOpen] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const openTimer = useRef<ReturnType<typeof setTimeout>>(null);
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>(null);
+  const [hover, setHover] = useState<'idle' | 'pending' | 'open'>('idle');
+  const triggerRef = useRef<HTMLDivElement>(null);
+  const hovering = hover !== 'idle';
+  const open = hover === 'open';
+  const dismiss = useCallback(() => setHover('idle'), []);
 
-  const handleEnter = useCallback(() => {
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-    openTimer.current = setTimeout(() => setOpen(true), 500);
-  }, []);
+  useEffect(() => {
+    if (!hovering) return;
 
-  const handleLeave = useCallback(() => {
-    if (openTimer.current) { clearTimeout(openTimer.current); openTimer.current = null; }
-    closeTimer.current = setTimeout(() => setOpen(false), 150);
-  }, []);
+    const timer = setTimeout(() => {
+      setHover(current => current === 'pending' ? 'open' : current);
+    }, 500);
+    // A session row can change under the pointer without delivering a mouseleave.
+    const handleMove = (event: PointerEvent) => {
+      if (!triggerRef.current?.contains(event.target as Node)) dismiss();
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismiss();
+    };
+    document.addEventListener('pointermove', handleMove, true);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('blur', dismiss);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('pointermove', handleMove, true);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('blur', dismiss);
+    };
+  }, [hovering, dismiss]);
 
   /* For cron/subagent sessions, resolve the actual model used */
   const [actualModel, setActualModel] = useState<string | null>(null);
@@ -126,14 +141,6 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
     return () => { cancelled = true; };
   }, [open, sessionKey, sessionType]);
 
-  /* Cleanup timers on unmount */
-  useEffect(() => {
-    return () => {
-      if (openTimer.current) clearTimeout(openTimer.current);
-      if (closeTimer.current) clearTimeout(closeTimer.current);
-    };
-  }, []);
-
   /* Derived values */
   const model = actualModel ?? session.model ?? 'unknown';
   const thinking = session.thinking ?? session.thinkingLevel;
@@ -147,9 +154,11 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
 
   return (
     <div
+      ref={triggerRef}
       className="relative flex-1 min-w-0"
-      onMouseEnter={handleEnter}
-      onMouseLeave={handleLeave}
+      onMouseEnter={() => { if (!hovering) setHover('pending'); }}
+      onMouseLeave={dismiss}
+      onPointerCancel={dismiss}
     >
       {/* Trigger */}
       <div className="cursor-default min-w-0 overflow-hidden">
@@ -159,7 +168,6 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
       {/* Panel */}
       {open && (
         <div
-          ref={panelRef}
           className="pointer-events-none absolute left-0 top-full z-50 mt-1 w-60 rounded-[3px] border border-border bg-popover text-popover-foreground nerve-menu-shadow"
         >
           <div className="px-3 py-2">

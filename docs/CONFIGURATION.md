@@ -325,6 +325,14 @@ Agents can ring the operator in Nerve with the `call_operator` tool (see [`integ
 
 Only one call rings at a time; a second caller gets `busy`. That is fixed, not configurable.
 
+### Agent notes
+
+Agents can read and work with the operator's notes (the same notes as the Scratchpad) with the `nerve_notes` tool (see `integrations/openclaw-nerve-notes`, built separately from Nerve).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NERVE_NOTES_TOKEN` | *(empty)* | Bearer token the `nerve_notes` plugin sends. It opens only `/api/notes`: list, search, read, create and edit notes, and it never opens `/api/calls`, the Scratchpad UI routes or any other API. Deleting a note stays operator-only; an agent archives instead. Unset: bearer callers are refused, so agents cannot reach the API; the operator's own session still works. Setting it lets agents read every note, so note text enters agent context and can reach the model provider serving that agent (see [SECURITY.md](./SECURITY.md)). Generate one with `openssl rand -hex 32`. |
+
 ### API base URLs
 
 Override these for proxies, self-hosted endpoints or compatible APIs.

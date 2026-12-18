@@ -189,6 +189,31 @@ describe('SessionContext', () => {
     });
     afterEach(() => { Reflect.deleteProperty(document, 'visibilityState'); });
 
+    it('hands out a new row once a list read that began after an access change lands, though no field moved', async () => {
+      const seen: object[] = [];
+      function Rows() {
+        const { sessions } = useSessionContext();
+        const main = sessions.find(item => getSessionKey(item) === key);
+        if (main && seen.at(-1) !== main) seen.push(main);
+        return null;
+      }
+      render(<SessionProvider><Rows /></SessionProvider>);
+      await tick();
+      const before = seen.at(-1);
+      expect(before).toMatchObject(row);
+      act(() => subscribedHandler!(change));
+      await tick();
+      expect(seen.at(-1)).toBe(before);
+      act(() => subscribedHandler!({ ...change, payload: { sessionKey: key, reason: 'members' } }));
+      await tick();
+      const after = seen.at(-1);
+      expect(after).not.toBe(before);
+      expect(after).toMatchObject(row);
+      act(() => subscribedHandler!(change));
+      await tick();
+      expect(seen.at(-1)).toBe(after);
+    });
+
     it('loads one subscription snapshot, replaces exact facts on poll and retains the visible 30s fallback', async () => {
       render(view());
       await tick();

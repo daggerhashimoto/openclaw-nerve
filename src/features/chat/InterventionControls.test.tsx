@@ -631,4 +631,58 @@ describe('native intervention', () => {
     await g.read(waiting('available'));
     expect(g.result.current.intervention!.actions(g.result.current.intervention!.rows[0])).toEqual(['now']);
   });
+
+  it('keeps an unanswered steer locked through an access change of the same conversation', async () => {
+    const h = setup();
+    await h.read();
+    const q = h.result.current.intervention!;
+    h.rpc.mockImplementationOnce(() => new Promise(() => {}));
+    await act(async () => { void q.act(q.rows[0], 'steer'); });
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, reason: 'members' } }));
+    h.rerender({ row: { ...session }, epoch: 1 });
+    await h.read();
+    const row = h.result.current.intervention!.rows[0];
+    expect(row).toMatchObject({ locked: true, note: 'Outcome unknown. Do not resend.' });
+    expect(h.result.current.intervention!.actions(row)).toEqual([]);
+    // A replaced conversation takes the attempt with it.
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, reason: 'reset' } }));
+    h.rerender({ row: { ...session }, epoch: 1 });
+    await h.read();
+    expect(h.result.current.intervention!.rows[0].locked).toBe(false);
+  });
+
+  it('leaves Send now available after a definite refusal when the next read still offers it', async () => {
+    const h = setup();
+    const waiting = history([{ ...owned, queued: undefined, steerNow: { status: 'available', tools: ['exec'] } }]);
+    await h.read(waiting);
+    const q = h.result.current.intervention!;
+    h.rpc.mockResolvedValueOnce({ status: 'blocked', tools: ['exec'] });
+    await act(async () => q.act(q.rows[0], 'now'));
+    await h.read(waiting);
+    const row = h.result.current.intervention!.rows[0];
+    expect(row.locked).toBe(false);
+    expect(h.result.current.intervention!.actions(row)).toEqual(['now']);
+  });
+
+  it('ignores a late answer to the Stop of an earlier reply', async () => {
+    const h = setup();
+    h.select(null);
+    h.rerender({ row: roster, epoch: 1 });
+    await h.read(exact);
+    let first!: (value: unknown) => void;
+    h.rpc.mockImplementationOnce(() => new Promise(resolve => { first = resolve; }));
+    await act(async () => { void h.result.current.stop(); });
+    // That reply ends and the next one starts.
+    const next = { ...roster, activeRunIds: ['next-1'] };
+    const nextRead = { ...exact, sessionInfo: { hasActiveRun: true, activeRunIds: ['next-1'] } };
+    h.rerender({ row: next, epoch: 1 });
+    await h.read(nextRead);
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    h.rpc.mockResolvedValueOnce({ aborted: true });
+    await act(async () => h.result.current.stop());
+    await act(async () => first({ aborted: false }));
+    await h.read(nextRead);
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    expect(h.result.current.intervention?.notice).toBe('Stop requested for this reply.');
+  });
 });

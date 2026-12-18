@@ -897,7 +897,7 @@ describe('useWebSocket', () => {
       const params = { limit: 1000 };
       const subscription = result.current.rpc('sessions.subscribe', params);
       const sub = JSON.parse(ws.sentMessages.at(-1)!);
-      expect(sub.id).toMatch(/^nerve\.sessions\.v2:\d+$/);
+      expect(sub.id).toMatch(/^nerve\.sessions\.v3:\d+$/);
       const hello = ws.sentMessages.map(raw => JSON.parse(raw)).find(msg => msg.method === 'connect');
       expect(hello.params.caps).toEqual(['tool-events', 'roster-message-bodies-optional', 'question-form-message', 'question-requester-session', 'plugin-approvals']);
       act(() => ws.simulateMessage({ type: 'res', id: sub.id, ok: true, payload: { subscribed: true } }));
@@ -912,7 +912,7 @@ describe('useWebSocket', () => {
       });
       await expect(list).resolves.toEqual(payload);
       await expect(other).resolves.toEqual({ key: 'main' });
-      expect(a).toEqual({ type: 'req', method: 'sessions.list', id: expect.stringMatching(/^nerve\.sessions\.v2:\d+$/), params });
+      expect(a).toEqual({ type: 'req', method: 'sessions.list', id: expect.stringMatching(/^nerve\.sessions\.v3:\d+$/), params });
       expect(b.id).toMatch(/^\d+$/);
     });
 

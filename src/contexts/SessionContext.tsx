@@ -12,6 +12,7 @@ import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
 import { setAgentRoster } from '@/lib/agentColors';
+import { changesAccess } from '@/lib/interventionAccess';
 import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS } from '@/features/chat/operations/inFlightRun';
@@ -320,6 +321,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // starts; one that answers after a later refresh has landed is an older snapshot and is dropped, and
   // one that started before a delete landed leaves the deleted rows out (key -> refreshes started by then).
   const deletedBeforeRefreshRef = useRef(new Map<string, number>());
+  // Sessions whose access changed, by the last refresh begun before the change ('*' when unkeyed).
+  const accessChangedBeforeRefreshRef = useRef(new Map<string, number>());
   // Removed agents, by id: a refresh that started before a removal drops every session of that agent.
   const removedAgentsBeforeRefreshRef = useRef(new Map<string, number>());
   const refreshStartedRef = useRef(0);
@@ -967,6 +970,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSessionsReady(true);
       const deletedBefore = deletedBeforeRefreshRef.current;
       const removedAgentsBefore = removedAgentsBeforeRefreshRef.current;
+      // Rows read after an access change are new evidence, even when no listed field moved: hand them
+      // out as new objects, so guards voided by the change (useIntervention) see a newer row.
+      const accessChanged = accessChangedBeforeRefreshRef.current;
+      const renewed = new Set([...accessChanged].filter(([, startedBy]) => startedBy < refreshId).map(([key]) => key));
+      for (const key of renewed) accessChanged.delete(key);
       const newSessions = answer.rows.filter((session) => {
         const key = getSessionKey(session);
         const agentId = getSessionAgentId(key);
@@ -1027,7 +1035,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             || !sameThinkingLevels(existing.thinkingLevels, newSession.thinkingLevels)
             || !sameStrings(existing.thinkingOptions, newSession.thinkingOptions);
           
-          if (changed) {
+          if (changed || renewed.has(key) || renewed.has('*')) {
             hasChanges = true;
             return newSession;
           }
@@ -1144,6 +1152,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const unsub = subscribe((msg: GatewayEvent) => {
       const evt = msg.event;
       const p = (msg.payload || {}) as EventPayload;
+
+      if (evt === 'sessions.changed' && changesAccess(msg.payload)) {
+        const changed = (msg.payload as { sessionKey?: unknown } | undefined)?.sessionKey;
+        accessChangedBeforeRefreshRef.current.set(typeof changed === 'string' && changed ? changed : '*', refreshStartedRef.current);
+      }
 
       // A heartbeat is not work to show: it leaves the session dark.
       const beat = heartbeatRuns.observe(msg);

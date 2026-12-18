@@ -311,8 +311,8 @@ describe('ws-proxy', () => {
             const legacy = JSON.parse(await relay(JSON.stringify({ ...frame, payload: list })));
             expect(legacy.payload.sessions[0]).toEqual(expected[0]);
           }
-          for (const nested of [false, true]) {
-            const wrap = (value: object) => ({ ...frame, id: 'nerve.sessions.v2:43',
+          for (const [nested, version] of [[false, 3], [true, 3], [false, 2], [true, 2]] as const) {
+            const wrap = (value: object) => ({ ...frame, id: `nerve.sessions.v${version}:43`,
               payload: nested ? { subscribed: true, list: value } : value });
             const input = JSON.stringify(wrap(list));
             const before = socket.bytesWritten;
@@ -328,7 +328,7 @@ describe('ws-proxy', () => {
         }
 
         const malformed = JSON.parse(await relay(JSON.stringify({
-          ...frame, id: 'nerve.sessions.v2:44', payload: { sessions: [{
+          ...frame, id: 'nerve.sessions.v3:44', payload: { sessions: [{
             key: 'a', sessionId: {}, activeRunIds: ['valid', 123],
             agentStatus: { note: 'n'.repeat(200), attention: 'unknown', expiresAt: 42, raw: 'private' },
           }, { key: 'b', activeRunIds: null, agentStatus: { note: 'bad', expiresAt: {} } }] },
@@ -339,7 +339,7 @@ describe('ws-proxy', () => {
 
         // Old clients, events, errors, malformed rows and binary payloads pass through verbatim.
         for (const other of [
-          { ...frame, id: '42' }, { ...frame, id: 'nerve.sessions.v3:42' },
+          { ...frame, id: '42' }, { ...frame, id: 'nerve.sessions.v4:42' },
           { ...frame, id: 'nerve.sessions.v1:invalid' },
           { ...frame, type: 'event' }, { ...frame, ok: false },
           { ...frame, payload: { sessions: [...sessions, null] } },

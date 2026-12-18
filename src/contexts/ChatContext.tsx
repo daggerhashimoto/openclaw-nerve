@@ -14,7 +14,7 @@
  * - Gateway event subscription (delegating to hook methods)
  * - Wiring hook outputs into the context value
  */
-import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useCallback, useRef, useEffect, useLayoutEffect, useState, useMemo, type ReactNode } from 'react';
 import { useIntervention, type Intervention } from '@/features/chat/useIntervention';
 import { useGateway } from './GatewayContext';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
@@ -185,7 +185,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const speakRef = useRef(speak);
   const connectionStateRef = useRef(connectionState);
 
-  useEffect(() => {
+  // Before paint: a Reset answer that lands right after a new list must not meet the old one.
+  useLayoutEffect(() => {
     currentSessionRef.current = currentSession;
     sessionsRef.current = sessions;
     isGeneratingRef.current = isGenerating;

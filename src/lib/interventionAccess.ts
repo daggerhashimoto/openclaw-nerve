@@ -1,5 +1,12 @@
 import { readGatewayMethods } from './gatewayPolicy';
 
+/** A `sessions.changed` payload that may change who can do what in a conversation, or end it. */
+export function changesAccess(payload: unknown): boolean {
+  const change = payload as { accessChanged?: unknown; reason?: unknown } | null | undefined;
+  return Boolean(change?.accessChanged) ||
+    /access|member|sharing|permission|reset|delete|owner/i.test(typeof change?.reason === 'string' ? change.reason : '');
+}
+
 /** New queue/process rights are viewer-only. A trusted relay retains existing reply Stop. */
 export interface InterventionAccess {
   guarded: boolean;

@@ -1,5 +1,5 @@
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
-import { useRef, useEffect, useMemo, useState, useCallback } from 'react';
+import { useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback } from 'react';
 import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
 import type { AgentRemovalInfo, RemoveAgentOpts, SpawnSessionOpts } from '@/contexts/SessionContext';
@@ -174,6 +174,10 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   const [expandedState, setExpandedState] = useState<Record<string, boolean>>({});
   const { pinnedKeys, togglePin } = usePinnedSessions();
 
+  // A failed delete may mean the list changed under the dialog; confirming again then uses the current one.
+  const onDeleteRef = useRef(onDelete);
+  useLayoutEffect(() => { onDeleteRef.current = onDelete; });
+
   const handleDelete = useCallback(async () => {
     if (!deleteTarget || !onDelete) return;
     setDeleting(true);
@@ -184,7 +188,8 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     } catch (err) {
       console.error('Failed to delete session:', err);
       // Keep the dialog open so the operator can see why nothing, or only part of the tree, was deleted.
-      setDeleteTarget({ ...deleteTarget, error: err instanceof Error ? err.message : String(err) });
+      setDeleteTarget({ ...deleteTarget, remove: onDeleteRef.current ?? deleteTarget.remove,
+        error: err instanceof Error ? err.message : String(err) });
     } finally {
       setDeleting(false);
     }

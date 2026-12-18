@@ -92,7 +92,9 @@ const MAX_DEFLATE_BYTES = 2 * 1024 * 1024;
 
 // Keep every Session field, projecting native roster facts separately. The gateway's smaller row
 // modes omit model controls or parent links. Force new fields to be considered here.
-const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v2:';
+const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v3:';
+// v2 clients predate the access fields and ignore them, so they get the same projection.
+const PREVIOUS_LIST_PREFIX = 'nerve.sessions.v2:';
 const LEGACY_LIST_PREFIX = 'nerve.sessions.v1:';
 const SESSION_FIELDS = Object.keys({
   sessionKey: true, key: true, id: true, label: true, identityName: true,
@@ -134,9 +136,10 @@ function projectSessionList(data: Buffer | string, bytes: number): Buffer | stri
   // Gateway response IDs normally precede the payload. Skip parsing unrelated
   // traffic, including history and attachments that mention the marker in their body.
   const header = typeof data === 'string' ? data.slice(0, 256) : data.subarray(0, 256);
-  const current = header.includes(SESSION_LIST_PREFIX);
+  const modern = [SESSION_LIST_PREFIX, PREVIOUS_LIST_PREFIX].find(marker => header.includes(marker));
+  const current = modern !== undefined;
   if (!current && (bytes < MIN_DEFLATE_BYTES || !header.includes(LEGACY_LIST_PREFIX))) return data;
-  const prefix = current ? SESSION_LIST_PREFIX : LEGACY_LIST_PREFIX;
+  const prefix = modern ?? LEGACY_LIST_PREFIX;
   try {
     const reply = JSON.parse(data.toString());
     if (reply?.type !== 'res' || reply.ok !== true || typeof reply.id !== 'string'

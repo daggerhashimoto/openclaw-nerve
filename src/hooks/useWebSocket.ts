@@ -14,7 +14,7 @@ type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecti
 
 // An opaque request ID lets the Nerve relay recognize list replies without changing
 // gateway parameters. An older relay will return the full rows as usual.
-const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v2:';
+const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v3:';
 
 interface PendingReq {
   resolve: (value: unknown) => void;

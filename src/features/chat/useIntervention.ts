@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { changesAccess } from '@/lib/interventionAccess';
 import type { useGateway } from '@/contexts/GatewayContext';
 import { getSessionKey, type InterventionRead, type Session } from '@/types';
 import {
@@ -322,7 +323,8 @@ export function useIntervention(
             set({ rows: state.rows.filter(row => row.id !== input.id) });
           } else mark('Not dismissed. You can try again.', false);
         } else {
-          mark(inputOutcome(action, answer), !queued);
+          // A definite refusal says nothing happened, so it locks nothing.
+          mark(inputOutcome(action, answer), !untouched);
         }
       } catch (error) {
         if (!current() || attempt !== operation) return;
@@ -343,14 +345,17 @@ export function useIntervention(
       set({ stopping: runId, notice: 'Requesting stop…' });
       try {
         const result = await rpc('chat.abort', { sessionKey: key, sessionId, runId }) as { aborted?: boolean };
+        // The answer to an earlier Stop says nothing about the one asked since.
+        if (attempt !== stopAttempt) return;
         if (result?.aborted !== true) stopUnconfirmedAt = seq;
-        if (attempt === stopAttempt) set({ notice: result?.aborted === true ? 'Stop requested for this reply.' : 'Stop not confirmed.' });
+        set({ notice: result?.aborted === true ? 'Stop requested for this reply.' : 'Stop not confirmed.' });
       } catch (error) {
         if (denied(error)) {
+          // A refused right holds for every reply, so this applies also when it answers an earlier Stop.
           if (current()) { invalidateStop(false); clear(); }
-        } else {
+        } else if (attempt === stopAttempt) {
           stopUnconfirmedAt = seq;
-          if (attempt === stopAttempt) set({ notice: 'Stop not confirmed.' });
+          set({ notice: 'Stop not confirmed.' });
         }
       } finally {
         if (current() && attempt === stopAttempt) schedule();
@@ -360,10 +365,16 @@ export function useIntervention(
     const off = latest.current.subscribe(msg => {
       if (!current() || msg.event !== 'sessions.changed') return;
       const payload = msg.payload as { sessionKey?: string; sessionId?: string; reason?: string; accessChanged?: boolean };
-      const accessLost = payload?.accessChanged || /access|member|sharing|permission|reset|delete|owner/i.test(payload?.reason ?? '');
+      const accessLost = changesAccess(payload);
+      // What proves ownership goes with any access change. An attempt still waiting for its answer stays
+      // until its conversation is replaced or gone, so regained rights cannot send it a second time.
+      const gone = (room: string) => /reset|delete/i.test(payload?.reason ?? '') ||
+        Boolean(payload?.sessionId && payload.sessionId !== JSON.parse(room)[1]);
       if (payload?.sessionKey && payload.sessionKey !== key) {
-        if (accessLost) for (const room of submissions.keys()) {
-          if (JSON.parse(room)[0] === payload.sessionKey) { submissions.delete(room); attempts.delete(room); }
+        if (accessLost) for (const room of new Set([...submissions.keys(), ...attempts.keys()])) {
+          if (JSON.parse(room)[0] !== payload.sessionKey) continue;
+          submissions.delete(room);
+          if (gone(room)) attempts.delete(room);
         }
         return;
       }
@@ -373,7 +384,7 @@ export function useIntervention(
         clear();
         local.clear();
         submissions.delete(id);
-        attempts.delete(id);
+        if (gone(id)) attempts.delete(id);
         setRevision(v => v + 1);
       } else if (payload?.reason?.startsWith('agent.input.') || payload?.reason === 'agent.start') schedule();
     });

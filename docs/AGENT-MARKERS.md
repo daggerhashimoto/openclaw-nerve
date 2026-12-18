@@ -2,7 +2,7 @@
 
 Nerve renders more than plain markdown in agent replies: charts, flow diagrams, math, maps, image galleries, clickable file paths, collapsible sections and a few markers. This page is the index of all of them and of how they are implemented.
 
-The agent-facing reference, with the syntax, limits and a copy-paste example for each, is the **`nerve-rich-output` skill** (`skills/nerve-rich-output/`). The installer puts it, with `nerve-kanban`, into OpenClaw's shared skills directory so every agent has it (see [How agents learn about them](#how-agents-learn-about-them)). Keep agent-facing syntax in the skill and implementation details here, so the two do not drift.
+The agent-facing reference, with the syntax, limits and a copy-paste example for each, is the **`nerve-rich-output` skill** (`skills/nerve-rich-output/`). The installer puts it, with the other bundled skills, into OpenClaw's shared skills directory so every agent has it (see [How agents learn about them](#how-agents-learn-about-them)). Keep agent-facing syntax in the skill and implementation details here, so the two do not drift.
 
 | Renderer | Written as | Parsed by | Applies to | Details |
 |----------|------------|-----------|------------|---------|
@@ -29,7 +29,7 @@ Only the TTS, chart and Kanban renderers are markers that Nerve strips from the 
 
 Nerve injects nothing into the prompt except the voice hint for `[tts:...]`, so an agent only uses a renderer it has been taught. Two things teach it:
 
-1. **The `nerve-rich-output` skill.** `install.sh`, `npm run setup`, `npm run skills:install` and `npm run update` put it into `<OpenClaw state dir>/skills`, which every agent reads, together with `nerve-kanban` and `nerve-questions`. The last one teaches no renderer but the question dock: its description alone, which is in every prompt, tells an agent in Nerve to put a choice to the user with `ask_user` rather than as a list in prose, and its body has the limits and the `(Recommended)` label the dock shows as a badge. Its description lists the cases (data, comparisons, processes, formulas, places, images, files), so an agent loads it when it presents one.
+1. **The `nerve-rich-output` skill.** `install.sh`, `npm run setup`, `npm run skills:install` and `npm run update` put it into `<OpenClaw state dir>/skills`, which every agent reads, together with `nerve-kanban`, `nerve-notes` and `nerve-questions`. The last one teaches no renderer but the question dock: its description alone, which is in every prompt, tells an agent in Nerve to put a choice to the user with `ask_user` rather than as a list in prose, and its body has the limits and the `(Recommended)` label the dock shows as a badge. Its description lists the cases (data, comparisons, processes, formulas, places, images, files), so an agent loads it when it presents one.
 2. **An always-on pointer, optional.** `skills/nerve-rich-output/agent-guidance/nerve-rendering.md` is a short file (18 lines, about 500 tokens) that says what renders in Nerve and points to the skill, with the webchat-only rule first. It also tells the agent to put a choice to the user with OpenClaw's `ask_user` tool, which Nerve shows as a form above the composer, instead of listing the options in prose. OpenClaw's Agent Guidance plugin adds it to the prompt of the agents you list. It is off by default; to turn it on, copy the file to a directory outside every agent workspace and add the plugin entry (add `agent-guidance` to `plugins.allow` too if you use that list), then `openclaw plugins reload agent-guidance`:
 
 ```json

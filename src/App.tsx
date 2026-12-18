@@ -549,7 +549,6 @@ export default function App({ onLogout }: AppProps) {
   const onServerReconnect = useCallback(() => {
     resyncOpenFiles();
     setFileTreeResyncRequest((request) => request + 1);
-    notesStore.handleReconnect();
   }, [resyncOpenFiles]);
 
   // View mode state (attention | chat | kanban), persisted to localStorage

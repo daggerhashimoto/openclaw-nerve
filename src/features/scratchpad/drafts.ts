@@ -6,7 +6,8 @@ import type { NoteEdit, OutboxNote } from './types';
 
 export const SCRATCHPAD_STORAGE_PREFIX = 'nerve:scratchpad:';
 const DRAFT_KEY = `${SCRATCHPAD_STORAGE_PREFIX}draft`;
-const EDITS_KEY = `${SCRATCHPAD_STORAGE_PREFIX}edits`;
+const LEGACY_EDITS_KEY = `${SCRATCHPAD_STORAGE_PREFIX}edits`;
+const EDIT_PREFIX = `${SCRATCHPAD_STORAGE_PREFIX}edit:`;
 
 function read(key: string): string {
   try {
@@ -50,17 +51,48 @@ export function writeDraft(text: string): void {
   if (!text) writePending('draft', null);
 }
 
-export function readEdits(): Record<string, NoteEdit> {
+function isEdit(value: unknown): value is NoteEdit {
+  const edit = value as Partial<NoteEdit> | null;
+  return typeof edit?.text === 'string' && typeof edit.baseText === 'string' && typeof edit.version === 'number';
+}
+
+function parse(key: string): unknown {
   try {
-    const raw = JSON.parse(read(EDITS_KEY) || '{}') as Record<string, Partial<NoteEdit> | null>;
-    return Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, NoteEdit] => (
-      typeof entry[1]?.text === 'string' && typeof entry[1].baseText === 'string' && typeof entry[1].version === 'number'
-    )));
+    return JSON.parse(read(key) || 'null');
   } catch {
-    return {};
+    return null;
   }
 }
 
-export function writeEdits(edits: Record<string, NoteEdit>): void {
-  write(EDITS_KEY, Object.keys(edits).length > 0 ? JSON.stringify(edits) : '');
+/** Move the old map once. A per-note copy may already be newer, or a previous migration interrupted. */
+export function readEdits(): Record<string, NoteEdit> {
+  const edits = new Map<string, NoteEdit>();
+  const legacy = parse(LEGACY_EDITS_KEY);
+  if (legacy && typeof legacy === 'object') {
+    for (const [id, edit] of Object.entries(legacy)) {
+      if (isEdit(edit)) edits.set(id, edit);
+    }
+  }
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(EDIT_PREFIX)) continue;
+      const edit = parse(key);
+      if (isEdit(edit)) edits.set(key.slice(EDIT_PREFIX.length), edit);
+    }
+    if (legacy) {
+      for (const [id, edit] of edits) {
+        const key = EDIT_PREFIX + id;
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(edit));
+      }
+      localStorage.removeItem(LEGACY_EDITS_KEY);
+    }
+  } catch {
+    // Keep the old map if there was not enough space to finish.
+  }
+  return Object.fromEntries(edits);
+}
+
+export function writeEdit(id: string, edit: NoteEdit | null): void {
+  write(EDIT_PREFIX + id, edit ? JSON.stringify(edit) : '');
 }

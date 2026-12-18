@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestServer, makeNote } from '@/test/scratchpad-server';
 import { clearLocalSensitiveState } from '@/pwa/session';
-import { readDraft, writeDraft } from './drafts';
-import { createNotesStore, editConflicts, type NotesStore } from './notesStore';
+import { readDraft, readEdits, readPending, SCRATCHPAD_STORAGE_PREFIX, writeDraft } from './drafts';
+import { createNotesStore, editConflicts, saveNotice, type NotesStore } from './notesStore';
 import type { Outbox } from './outbox';
 import type { OutboxNote } from './types';
 
@@ -26,6 +26,12 @@ function createDevice() {
     } satisfies Outbox,
   };
   return device;
+}
+
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  return { wait, release };
 }
 
 describe('notes store', () => {
@@ -59,6 +65,96 @@ describe('notes store', () => {
   }
 
   const texts = (store: NotesStore) => store.getState().notes.map((note) => note.text);
+
+  function holdPosts() {
+    const pause = gate();
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof server.fetch>) => {
+      const response = await server.fetch(...args);
+      if (args[1]?.method === 'POST') await pause.wait;
+      return response;
+    });
+    return pause.release;
+  }
+
+  function holdWrites() {
+    const pause = gate();
+    const put = device.outbox.put;
+    device.outbox.put = async (entry) => {
+      await pause.wait;
+      await put(entry);
+    };
+    return pause.release;
+  }
+
+  it('joins a reopened draft save until storage commits, not a subsequent new draft', async () => {
+    const store = await openPage();
+    const release = holdWrites();
+    const first = store.capture('One');
+    const reopened = store.capture('One');
+    const separate = store.capture('Another', 'edit-id');
+    await settle();
+    expect(store.getState().savedId).toBeNull();
+    expect(server.sent('POST')).toEqual([]);
+    release();
+    expect(await Promise.all([first, reopened, separate])).toEqual([true, true, true]);
+    await settle();
+    expect(texts(store)).toEqual(['One', 'Another']);
+    await store.capture('One');
+    await settle();
+    expect(texts(store)).toEqual(['One', 'Another', 'One']);
+    expect(new Set(server.notes.map((note) => note.id)).size).toBe(3);
+  });
+
+  it('distinguishes a device save, a refusal and a confirmed save in the notice', async () => {
+    const store = await openPage();
+    server.replyWith = () => new Response(null, { status: 413 });
+    const release = holdPosts();
+    await store.capture('Keep');
+    await settle();
+    expect(store.getState().outbox[0].delivery).toBe('pending');
+    expect(saveNotice(store.getState())).toBe('Saved on this device');
+    release();
+    await settle();
+    expect(store.getState().outbox[0].delivery).toBe('refused');
+    expect(saveNotice(store.getState())).toBe('Nerve did not accept this note.');
+    server.replyWith = null;
+    await store.resend(store.getState().outbox[0].id);
+    expect(saveNotice(store.getState())).toBe('Note saved');
+  });
+
+  it.each([true, false])('ignores late writes after sign-out (restarted: %s)', async (restart) => {
+    const store = await openPage();
+    const release = holdWrites();
+    const saving = store.capture('Private');
+    stops.pop()!();
+    if (restart) {
+      stops.push(store.start());
+      await settle();
+    }
+    release();
+    await saving;
+    await settle();
+    expect(store.getState()).toMatchObject({ outbox: [], savedId: null });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(device.stored.size).toBe(1);
+    expect(server.sent('POST')).toEqual([]);
+  });
+
+  it('ignores a previous session’s direct send before clearing pending state', async () => {
+    device.broken = true;
+    const store = await openPage();
+    const release = holdPosts();
+    const saving = store.capture('Private');
+    await settle();
+    const pending = readPending('draft');
+    expect(pending).not.toBeNull();
+    stops.pop()!();
+    stops.push(store.start());
+    release();
+    expect(await saving).toBe(false);
+    expect(readPending('draft')).toEqual(pending);
+    expect(store.getState()).toMatchObject({ notes: [], savedId: null });
+  });
 
   it('saves a note and forgets its own copy only once the server has it', async () => {
     const store = await openPage();
@@ -162,6 +258,121 @@ describe('notes store', () => {
     expect(server.notes.map((note) => note.text)).toEqual(['Keep me']);
   });
 
+  it('honours Retry-After across a queued capture, a reconnect and a visibility change', async () => {
+    const store = await openPage();
+    const release = holdPosts();
+    server.replyWith = () => new Response(null, { status: 429, headers: { 'Retry-After': '30' } });
+    await store.capture('First');
+    await settle();
+    expect(server.sent('POST')).toHaveLength(1);
+    await store.capture('Second');
+    server.replyWith = null;
+    release();
+    await settle();
+    expect(server.sent('POST')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    store.handleReconnect();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await store.capture('Third');
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(server.sent('POST')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(texts(store)).toEqual(['First', 'Second', 'Third']);
+  });
+
+  it('does not bypass Retry-After when a device write stalls and later commits', async () => {
+    const store = await openPage();
+    server.replyWith = () => new Response(null, { status: 429, headers: { 'Retry-After': '30' } });
+    await store.capture('First');
+    await settle();
+    server.replyWith = null;
+    const release = holdWrites();
+    const saving = store.capture('Second');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await saving).toBe(false);
+    release();
+    await settle();
+    store.handleReconnect();
+    expect(await store.capture('Second')).toBe(true);
+    await vi.advanceTimersByTimeAsync(27_999);
+    expect(server.sent('POST')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(texts(store)).toEqual(['First', 'Second']);
+  });
+
+  it('drains notes queued during a successful send without waiting for backoff', async () => {
+    const store = await openPage();
+    const release = holdPosts();
+    await store.capture('First');
+    await settle();
+    await store.capture('Second');
+    release();
+    await settle();
+    expect(texts(store)).toEqual(['First', 'Second']);
+  });
+
+  it.each(['stalled', 'rejected'])('retries a %s outbox read without another trigger', async (failure) => {
+    await device.outbox.put(makeNote({ text: 'Waiting' }));
+    const read = vi.spyOn(device.outbox, 'all');
+    if (failure === 'stalled') read.mockImplementationOnce(() => new Promise(() => {}));
+    else read.mockRejectedValueOnce(new Error('busy'));
+    const store = await openPage();
+    await vi.advanceTimersByTimeAsync(failure === 'stalled' ? 6_999 : 4_999);
+    expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(texts(store)).toEqual(['Waiting']);
+  });
+
+  it('does not let a stalled cleanup block later notes', async () => {
+    const store = await openPage();
+    vi.spyOn(device.outbox, 'remove').mockImplementationOnce(() => new Promise(() => {}));
+    await store.capture('First');
+    await settle();
+    await store.capture('Second');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(texts(store)).toEqual(['First', 'Second']);
+  });
+
+  it('bounds the refusal and manual retry writes without claiming a failed retry succeeded', async () => {
+    const store = await openPage();
+    const release = holdPosts();
+    server.replyWith = () => new Response(null, { status: 413 });
+    await store.capture('Refused');
+    await settle();
+    const id = store.getState().outbox[0].id;
+    vi.spyOn(device.outbox, 'put').mockImplementationOnce(() => new Promise(() => {}));
+    release();
+    server.replyWith = null;
+    await settle();
+    await store.capture('Next');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(texts(store)).toEqual(['Next']);
+    vi.spyOn(device.outbox, 'put').mockImplementationOnce(() => new Promise(() => {}));
+    const retry = store.resend(id);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(store.getState().problems[id]).toMatch(/Try again/);
+    await retry;
+    await store.resend(id);
+    expect(texts(store)).toEqual(['Next', 'Refused']);
+  });
+
+  it.each(['rejected', 'stalled'])('keeps a refused note visible after a %s device delete until retry succeeds', async (failure) => {
+    const note = makeNote({ text: 'Keep until deleted' });
+    await device.outbox.put({ ...note, refused: true });
+    const store = await openPage();
+    const remove = vi.spyOn(device.outbox, 'remove');
+    if (failure === 'stalled') remove.mockImplementationOnce(() => new Promise(() => {}));
+    else remove.mockRejectedValueOnce(new Error('busy'));
+    const deleting = store.remove(note.id);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(store.getState().outbox).toMatchObject([{ id: note.id, refused: true }]);
+    expect(store.getState().problems[note.id]).toMatch(/Try again/);
+    await deleting;
+    await store.remove(note.id);
+    expect(store.getState()).toMatchObject({ outbox: [], problems: {} });
+    expect(device.stored.size).toBe(0);
+  });
+
   it('waits as long as the rate limit asks', async () => {
     const store = await openPage();
     server.replyWith = () => new Response('Too many requests', { status: 429, headers: { 'Retry-After': '30' } });
@@ -262,6 +473,31 @@ describe('notes store', () => {
   });
 
   describe('live changes', () => {
+    it('catches up on first subscription after a read, leaving unopened Notes idle', async () => {
+      const store = await openPage(false);
+      const idle = await openPage(false);
+      store.load();
+      await settle();
+      server.change(makeNote({ text: 'Before subscription' }));
+      const connected = { event: 'connected', data: {} };
+      store.handleServerEvent(connected);
+      idle.handleServerEvent(connected);
+      await settle();
+      expect(texts(store)).toEqual(['Before subscription']);
+      expect(idle.getState().status).toBe('idle');
+      expect(server.sent('GET')).toHaveLength(2);
+    });
+
+    it('queues a catch-up read when reconnect overtakes the first read', async () => {
+      const store = await openPage(false);
+      store.load();
+      server.change(makeNote({ text: 'During read' }));
+      store.handleReconnect();
+      await settle();
+      expect(texts(store)).toEqual(['During read']);
+      expect(server.sent('GET')).toHaveLength(2);
+    });
+
     it('retries a failed reconnect read with backoff until the list is current', async () => {
       const store = await openPage();
       server.change(makeNote({ text: 'While away' }));
@@ -511,10 +747,46 @@ describe('notes store', () => {
       expect(server.notes[0].text).toBe('Mine, and more');
     });
 
+    it('keeps independent edits from two tabs even when one drops its stale copy', async () => {
+      const other = makeNote();
+      server.reset([note, other]);
+      const first = await openPage();
+      const second = await openPage();
+      first.startEdit(note.id);
+      second.startEdit(other.id);
+      first.changeEdit(note.id, 'First');
+      second.changeEdit(other.id, 'Second');
+      expect(readEdits()).toMatchObject({ [note.id]: { text: 'First' }, [other.id]: { text: 'Second' } });
+      first.dropEdit(note.id);
+      expect(readEdits()).toMatchObject({ [other.id]: { text: 'Second' } });
+      clearLocalSensitiveState();
+      expect(readEdits()).toEqual({});
+    });
+
+    it('migrates the legacy edit map once without overwriting a newer per-note edit', () => {
+      const old = SCRATCHPAD_STORAGE_PREFIX + 'edits';
+      const edit = { text: 'Old', baseText: 'Draft', version: 1 };
+      localStorage.setItem(old, JSON.stringify({ a: edit, b: edit }));
+      localStorage.setItem(SCRATCHPAD_STORAGE_PREFIX + 'edit:a', JSON.stringify({ ...edit, text: 'New' }));
+      expect(readEdits()).toEqual({ a: { ...edit, text: 'New' }, b: edit });
+      expect(localStorage.getItem(old)).toBeNull();
+      expect(readEdits().b).toEqual(edit);
+    });
+
+    it('deletes against the reviewed version even after an event updates the row', async () => {
+      const store = await openEdit('Draft');
+      const reviewed = store.getState().notes[0].version;
+      store.handleServerEvent(server.change({ ...note, text: 'New', version: 2 }));
+      await store.remove(note.id, reviewed);
+      expect(server.notes).toHaveLength(1);
+      expect(texts(store)).toEqual(['New']);
+      expect(store.getState().problems[note.id]).toMatch(/not deleted/);
+    });
+
     it('does not delete text that changed unseen', async () => {
       const store = await openEdit('Draft');
       server.change({ ...note, text: 'Much longer', version: 2 });
-      await store.remove(note.id);
+      await store.remove(note.id, note.version);
       expect(server.notes).toHaveLength(1);
       expect(texts(store)).toEqual(['Much longer']);
       expect(store.getState().problems[note.id]).toMatch(/not deleted/);

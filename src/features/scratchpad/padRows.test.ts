@@ -16,14 +16,14 @@ describe('padRows', () => {
       makeNote({ id: 'pinned', createdAt: 2, pinned: true }),
       makeNote({ id: 'archived', createdAt: 9, archivedAt: 10 }),
     ];
-    const outbox = [{ id: 'unsent', text: 'x', createdAt: 4, waiting: true }];
+    const outbox = [{ id: 'unsent', text: 'x', createdAt: 4, delivery: 'pending' as const, waiting: true }];
     expect(ids(padRows(state({ notes, outbox }), false, ''))).toEqual(['pinned', 'new', 'unsent', 'old']);
     expect(ids(padRows(state({ notes, outbox }), true, ''))).toEqual(['archived']);
   });
 
   it('shows a note once while its confirmation is still settling', () => {
     const notes = [makeNote({ id: 'a' })];
-    const outbox = [{ id: 'a', text: 'x', createdAt: 4, waiting: false }];
+    const outbox = [{ id: 'a', text: 'x', createdAt: 4, delivery: 'pending' as const, waiting: false }];
     expect(ids(padRows(state({ notes, outbox }), false, ''))).toEqual(['a']);
   });
 

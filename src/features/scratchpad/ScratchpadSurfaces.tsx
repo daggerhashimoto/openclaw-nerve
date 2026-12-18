@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react';
 import { NotebookPen } from 'lucide-react';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { CaptureDialog } from './CaptureDialog';
-import { useNotes } from './notesStore';
+import { saveNotice, useNotes } from './notesStore';
 import { useMediaQuery } from './useMediaQuery';
 import type { Scratchpad } from './useScratchpad';
 import './scratchpad.css';
@@ -65,13 +65,12 @@ export function ScratchpadCapture({ scratchpad, agentName }: { scratchpad: Scrat
 }
 
 function SavedNotice() {
-  const { savedId, outbox } = useNotes();
-  const waiting = outbox.some((note) => note.id === savedId && note.waiting);
+  const message = saveNotice(useNotes());
   return (
     <div role="status" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,2.933rem)+3rem)] z-50 flex justify-center px-2">
-      {savedId && (
+      {message && (
         <p className="animate-in fade-in-0 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground duration-[120ms] nerve-menu-shadow">
-          {waiting ? 'Saved on this device. Waiting to sync.' : 'Note saved'}
+          {message}
         </p>
       )}
     </div>

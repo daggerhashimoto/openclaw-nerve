@@ -2986,11 +2986,11 @@ describe('SessionContext', () => {
       send('agent', { runId, stream: 'lifecycle', data: { phase: 'end', ...(endedAt && { endedAt }) } });
     const link = (runId: string, clientRunId: string) => send('sessions.changed', { phase: 'end', runId, clientRunId });
     const reply = (runId: string, text: string, at: number) => act(() => result.current.noteReply?.(sessionKey, runId, text, at));
-    const read = () => {
+    const read = (cleared = true) => {
       act(() => result.current.setCurrentSession(sessionKey));
       act(() => result.current.markSessionRead(sessionKey, marker()));
       act(() => result.current.setCurrentSession('agent:main:main'));
-      expect(unread()).toBe(false);
+      if (cleared) expect(unread()).toBe(false);
     };
     const row = (id: string | undefined, at = 43000, text = 'Report ready'): ChatMsg =>
       ({ role: 'assistant', rawText: text, html: '', timestamp: new Date(at), terminalRunId: id });
@@ -3006,15 +3006,33 @@ describe('SessionContext', () => {
       await waitFor(() => expect(result.current.currentSession).toBe('agent:main:main'));
     });
 
-    it('keeps a reply read across replays under the same id, in either stream order', () => {
-      end('run', 44000);
+    it.each(['end-first', 'final-first'])('keeps a reply read across replays under the same id (%s)', (order) => {
+      if (order === 'end-first') end('run', 44000);
+      else { chat('final', 'run', { message: { role: 'assistant', content: 'Report ready', timestamp: 43000 } }); reply('run', 'Report ready', 43000); }
       read();
-      chat('final', 'run');
+      chat('final', 'run', { message: { role: 'assistant', content: 'Report ready', timestamp: 43000 } });
       reply('run', 'Report ready', 43000);
       end('run', 44000);
       expect(unread()).toBe(false);
       chat('final', 'run');
       reply('run', 'Report ready', 45000);
+      expect(unread()).toBe(false);
+    });
+
+    it.each(['no link', 'linked'])('surfaces an empty-notice reply once the reply that kept the marker is read (%s)', (variant) => {
+      chat('final', 'a-chat', { message: { role: 'assistant', content: 'First', timestamp: 43000 } });
+      reply('a-chat', 'First', 43000);
+      // A lifecycle-only run: no chat final carries its words.
+      start('b-life', 50000);
+      end('b-life', 51000);
+      if (variant === 'linked') link('b-life', 'b-chat');
+      expect(marker()).toMatchObject({ runId: 'a-chat', preview: 'First' });
+      act(() => result.current.markSessionRead(sessionKey, marker()));
+      expect(unread()).toBe(true);
+      expect(marker()?.runIds).toContain('b-life');
+      expect(marker()?.earliestReplyAt).toBe(50000);
+      read();
+      end('b-life', 51000);
       expect(unread()).toBe(false);
     });
 
@@ -3056,12 +3074,27 @@ describe('SessionContext', () => {
 
     it('leaves a newer reply marked when a late notice of an older run arrives', () => {
       end('b', 48000);
-      chat('final', 'b');
+      chat('final', 'b', { message: { role: 'assistant', content: 'Second', timestamp: 47000 } });
       expect(marker()?.runId).toBe('b');
-      // Without the link, the older run's late end is told apart by the gateway clock.
+      // Without the link, the older run's late notices are told apart by the gateway clock, like with like.
       end('a-life', 44000);
       expect(marker()?.runId).toBe('b');
       reply('a-chat', 'First', 43000);
+      expect(marker()?.runId).toBe('b');
+      // The gateway links the older run's two ids: one reply, owed once, back after the newer is read.
+      link('a-life', 'a-chat');
+      read(false);
+      expect([...marker()!.runIds!].sort()).toEqual(['a-chat', 'a-life']);
+      read();
+    });
+
+    it('never loses a reply whose marker gives way when the clocks prove nothing', () => {
+      // A bare end, then words of another run timed before it: a reply time says nothing against an end time.
+      end('b', 48000);
+      reply('a-chat', 'First', 43000);
+      expect(marker()).toMatchObject({ runId: 'a-chat', preview: 'First' });
+      act(() => result.current.markSessionRead(sessionKey, marker()));
+      expect(unread()).toBe(true);
       expect(marker()?.runId).toBe('b');
     });
 
@@ -3094,7 +3127,7 @@ describe('SessionContext', () => {
     const ids = { same: ['b', 'b'], linked: ['b-life', 'b-chat'] } as const;
     const cases = [];
     for (const mode of ['same', 'linked-before', 'linked-after'] as const) {
-      for (const previous of ['none', 'read'] as const) {
+      for (const previous of ['none', 'read', 'unread'] as const) {
         for (const started of [true, false]) {
           for (const order of ['end-first', 'final-first'] as const) {
             for (const endShape of ['endedAt', 'untimed'] as const) cases.push({ mode, previous, started, order, endShape });
@@ -3106,30 +3139,40 @@ describe('SessionContext', () => {
       const [life, client] = mode === 'same' ? ids.same : ids.linked;
       const [aLife, aClient] = mode === 'same' ? ['a', 'a'] : ['a-life', 'a-chat'];
       const linked = mode !== 'same';
-      if (previous === 'read') {
+      if (previous !== 'none') {
         start(aLife, 40000);
         if (linked) link(aLife, aClient);
-        chat('final', aClient);
+        chat('final', aClient, { message: { role: 'assistant', content: 'First', timestamp: 43000 } });
         reply(aClient, 'First', 43000);
         end(aLife, endShape === 'endedAt' ? 44000 : undefined);
-        read();
+        if (previous === 'read') read();
       }
       if (started) {
         chat('started', client);
         start(life, 45000);
       }
       if (mode === 'linked-before') link(life, client);
-      const finish = () => { chat('final', client); reply(client, 'Second', 48000); };
+      const finish = () => {
+        chat('final', client, { message: { role: 'assistant', content: 'Second', timestamp: 48000 } });
+        reply(client, 'Second', 48000);
+      };
       const stop = () => end(life, endShape === 'endedAt' ? 49000 : undefined);
       if (order === 'end-first') { stop(); finish(); } else { finish(); stop(); }
       if (mode === 'linked-after') link(life, client);
       expect(unread()).toBe(true);
       expect(marker()).toMatchObject({ runId: client, preview: 'Second' });
       expect(replyIndex([row(life, 48000, 'Second')], marker())).toBe(0);
-      read();
+      read(previous !== 'unread');
+      // An unread previous reply whose marker gave way comes back until it is read too.
+      if (previous === 'unread') {
+        expect(unread()).toBe(true);
+        expect(marker()?.runIds).toContain(aClient);
+        read();
+      }
       // Every replay of either reply, under any of its ids, changes nothing.
       for (const [id, text, at] of [[aClient, 'First', 43000], [client, 'Second', 48000]] as const) {
-        if (previous === 'none' && text === 'First') continue;
+        // An unread previous reply was never read here: only the read one must stay quiet.
+        if (previous !== 'read' && text === 'First') continue;
         chat('final', id);
         reply(id, text, at);
       }

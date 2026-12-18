@@ -72,4 +72,30 @@ describe('ReplyTurns', () => {
     turns.complete('z', 'chat', { replyAt: 30000 });
     expect(turns.complete('a', 'chat', {}).turn.earliestReplyAt).toBe(30001);
   });
+
+  it('forgets the links of replies it no longer keeps, and of runs that never completed', () => {
+    const turns = new ReplyTurns();
+    for (let i = 0; i < 9; i += 1) {
+      turns.link(`life-${i}`, `chat-${i}`);
+      turns.link(`life-${i}`, `chat-${i}`);
+      turns.complete(`chat-${i}`, 'chat', { replyAt: 1000 + i });
+    }
+    // The oldest reply dropped out with its link: its other id is a new reply again.
+    expect(turns.complete('life-0', 'lifecycle', {}).repeated).toBe(false);
+    expect(turns.complete('life-8', 'lifecycle', {}).repeated).toBe(true);
+    for (let i = 0; i < 200; i += 1) turns.link(`orphan-${i}`, `orphan-chat-${i}`);
+    expect(turns.complete('orphan-0', 'lifecycle', {}).repeated).toBe(false);
+    expect((turns as unknown as { links: Map<string, unknown> }).links.size).toBeLessThanOrEqual(64 + 2);
+  });
+
+  it('owes a marker to an unread reply only, and hands each out once', () => {
+    const turns = new ReplyTurns();
+    turns.complete('a', 'chat', {});
+    turns.complete('b', 'chat', {});
+    turns.read('a');
+    turns.owe('a');
+    turns.owe('b');
+    expect(turns.takeOwed()?.runIds).toEqual(['b']);
+    expect(turns.takeOwed()).toBeUndefined();
+  });
 });

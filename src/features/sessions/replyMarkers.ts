@@ -25,6 +25,8 @@ export interface ReplyTiming {
 interface ReplyTurn {
   runIds: string[];
   read?: boolean;
+  /** Unread, but the marker was kept for another reply's words: it is owed one when that is read. */
+  owed?: boolean;
   finished?: ReplySource | 'both';
   /** Gateway clock: when the answer was written, and when its run ended. */
   replyAt?: number;
@@ -80,10 +82,23 @@ export class ReplyTurns {
     if (turn) turn.read = true;
   }
 
-  /** When the reply of this run completed, on the gateway's clock. */
-  completedAt(runId: string) {
-    const at = completedAt(this.find(runId));
-    return at > 0 ? at : undefined;
+  /** This reply is unread but has no marker of its own while another reply keeps it. */
+  owe(runId: string) {
+    const turn = this.find(runId);
+    if (turn && !turn.read) turn.owed = true;
+  }
+
+  /** The newest reply still owed a marker, taken off the list. */
+  takeOwed(): ReplyTurn | undefined {
+    const turn = this.turns.find(other => other.owed && !other.read);
+    if (turn) turn.owed = false;
+    return turn;
+  }
+
+  /** When this run's reply was written and when the run ended, on the gateway's clock. */
+  times(runId: string): ReplyTiming {
+    const turn = this.find(runId);
+    return { replyAt: turn?.replyAt, endedAt: turn?.endedAt };
   }
 
   start(runId: string, activity: number, startedAt?: number) {
@@ -103,16 +118,21 @@ export class ReplyTurns {
    */
   link(a: string, b: string): ReplyTurn | undefined {
     if (a === b) return;
+    // Every start and end snapshot repeats the link.
+    if (this.group(a).includes(b)) return this.find(a);
     const first = this.find(a);
     const second = this.find(b);
     const ids = new Set([...this.group(a), ...this.group(b)]);
     for (const id of ids) this.links.set(id, ids);
+    // Links of runs that never completed here (another tab's room, a lost end) age out.
+    while (this.links.size > 64) this.links.delete(this.links.keys().next().value!);
     const bound = this.bound(a) ?? this.bound(b);
     if (this.starts.has(a) || this.starts.has(b)) for (const id of ids) this.starts.set(id, bound);
     const turn = first ?? second;
     if (!turn) return;
     if (first && second && first !== second) {
       first.read = first.read || second.read;
+      first.owed = (first.owed || second.owed) && !first.read;
       first.finished = first.finished === second.finished ? first.finished : 'both';
       first.replyAt ??= second.replyAt;
       first.endedAt ??= second.endedAt;
@@ -133,7 +153,9 @@ export class ReplyTurns {
     const repeated = !!turn;
     if (!turn) {
       turn = { runIds: this.group(runId), earliestReplyAt: timing.startedAt ?? this.bound(runId) ?? this.afterLast() };
-      this.turns = [turn, ...this.turns].slice(0, KEEP);
+      this.turns = [turn, ...this.turns];
+      // Forget the oldest reply, and the links that only it used.
+      for (const dropped of this.turns.splice(KEEP)) for (const id of dropped.runIds) this.links.delete(id);
     } else if (!turn.runIds.includes(runId)) {
       turn.runIds = [...new Set([...turn.runIds, ...this.group(runId)])];
     }

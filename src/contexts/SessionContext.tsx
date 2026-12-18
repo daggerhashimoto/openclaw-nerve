@@ -447,9 +447,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const marker = unreadSessionKeysRef.current.get(key);
     if (expected && marker !== expected) return;
     // A replay can carry the full final as well as the completion notice. Retain no chat text.
-    if (marker?.runId) replyTurns.current.get(key)?.read(marker.runId);
+    const turns = replyTurns.current.get(key);
+    if (marker?.runId) turns?.read(marker.runId);
     const next = new Map(unreadSessionKeysRef.current);
     next.delete(key);
+    // A newer reply that arrived as an empty notice while this one kept the marker is still unseen.
+    const owed = turns?.takeOwed();
+    if (owed) {
+      next.set(key, { runId: owed.runIds[0], runIds: owed.runIds, received: Date.now(), preview: '', replyAt: owed.replyAt, earliestReplyAt: owed.earliestReplyAt });
+    }
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
   }, []);
@@ -763,15 +769,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (!owns || sameIds(existing!.runIds, runIds)) return;
         marker = { ...existing!, runIds };
       }
-      // A late notice of an older run (by the gateway's clock) leaves a newer reply's marker in place.
-      const at = frame.replyAt ?? frame.endedAt;
-      const newer = existing?.runId ? turnsFor(sessionKey).completedAt(existing.runId) ?? existing.replyAt : undefined;
-      if (!marker && existing && !owns && newer !== undefined && at !== undefined && at < newer) return;
+      // A late notice of an older run leaves a newer reply's marker in place. Only like is compared
+      // with like on the gateway's clock: a run writes its reply before it ends, so a reply time says
+      // nothing against an end time. The older reply is owed a marker of its own.
+      if (!marker && existing?.runId && !owns) {
+        const shown = turnsFor(sessionKey).times(existing.runId);
+        const replyAt = shown.replyAt ?? existing.replyAt;
+        if ((frame.replyAt !== undefined && replyAt !== undefined && frame.replyAt < replyAt)
+          || (frame.endedAt !== undefined && shown.endedAt !== undefined && frame.endedAt < shown.endedAt)) {
+          turnsFor(sessionKey).owe(runId);
+          return;
+        }
+      }
     }
     if (!marker) {
       if (currentSessionRef.current === sessionKey) return;
-      // An empty notice never erases the words of a reply that is still unread.
-      if (existing && !preview && (!runId || existing.runId === runId || existing.preview)) return;
+      if (existing && !preview && (!runId || existing.runId === runId)) return;
+      // An empty notice never erases the words of a reply that is still unread. It is owed a marker
+      // of its own once that one is read.
+      if (existing?.preview && !preview) {
+        if (night && runId && isTopLevelAgentSessionKey(sessionKey)) turnsFor(sessionKey).owe(runId);
+        return;
+      }
+      // A reply whose marker gives way to another, still unread, is owed one of its own.
+      if (night && existing?.runId && existing.runId !== runId && isTopLevelAgentSessionKey(sessionKey)) {
+        turnsFor(sessionKey).owe(existing.runId);
+      }
       // Errors are unread notices too, but have no answer to wait for.
       if (night && (runId || preview !== undefined)) {
         marker = {

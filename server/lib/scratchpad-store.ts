@@ -315,8 +315,9 @@ async function releaseWriterLock(lock: string, owner: string): Promise<void> {
 async function removeAbandonedSnapshots(file: string): Promise<void> {
   const directory = path.dirname(file);
   const prefix = path.basename(file) + '.';
+  const snapshot = /^\d+\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/;
   for (const entry of await fs.promises.readdir(directory, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.startsWith(prefix) && entry.name.endsWith('.tmp')) {
+    if (entry.isFile() && entry.name.startsWith(prefix) && snapshot.test(entry.name.slice(prefix.length))) {
       await fs.promises.unlink(path.join(directory, entry.name));
     }
   }

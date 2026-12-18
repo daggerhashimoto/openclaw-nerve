@@ -247,6 +247,14 @@ describe('ScratchpadStore', () => {
     expect((await fs.readdir(path.dirname(file))).sort()).toEqual(['notes.json', 'notes.json.bak', 'other.tmp']);
   });
 
+  it('preserves temporary files without the exact snapshot PID and UUID', async () => {
+    const names = ['backup', '123.not-a-uuid', `backup.${randomUUID()}`, `123.${randomUUID()}.copy`];
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    for (const name of names) await fs.writeFile(`${file}.${name}.tmp`, 'backup');
+    await store.create({ id: randomUUID(), text: 'New' });
+    for (const name of names) expect(await fs.readFile(`${file}.${name}.tmp`, 'utf8')).toBe('backup');
+  });
+
   it('does not confirm deletion if a snapshot cannot be cleaned up', async () => {
     const id = randomUUID();
     await store.create({ id, text: 'Private' });

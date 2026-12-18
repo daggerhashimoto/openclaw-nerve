@@ -305,26 +305,37 @@ describe('native chat progress', () => {
     expect(screen.getByText('Check 3')).toBeInTheDocument();
   });
 
-  it.each([undefined, 300])('recognizes an early save when the running signal supplies a local clock of %s', async runStartedAt => {
-    rpc.mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: 100 } })
-      .mockResolvedValueOnce({ card: { ...snapshot(2).card, updatedAt: 250 } });
-    const { rerender } = render(widget());
+  it.each([
+    { startedAt: undefined, runStartedAt: undefined },
+    { startedAt: undefined, runStartedAt: 300 },
+    { startedAt: 100, runStartedAt: 300 },
+  ])('recognizes a save after idle with session start $startedAt and local start $runStartedAt', async ({ startedAt, runStartedAt }) => {
+    const row = { ...session, startedAt };
+    rpc.mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: 110 } })
+      .mockResolvedValueOnce({ card: { ...snapshot(2).card, updatedAt: 210 } });
+    const { rerender } = render(widget(row));
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
-    rerender(widget({ ...session, endedAt: 200 }, { running: false }));
+    rerender(widget({ ...row, endedAt: 180 }, { running: false }));
     await changed(2);
     expect(region()).toBeNull();
-    rerender(widget(session, { runStartedAt }));
+    rerender(widget(row, { runStartedAt }));
     expect(screen.getByText('Check 2')).toBeInTheDocument();
   });
 
-  it('does not count a delayed save from before the previous task ended as an early save', async () => {
-    rpc.mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: 100 } })
-      .mockResolvedValueOnce({ card: { ...snapshot(2).card, updatedAt: 150 } });
-    const { rerender } = render(widget());
+  it.each([
+    { savedAt: 150, startedAt: undefined, nextStart: undefined },
+    { savedAt: 150, startedAt: 100, nextStart: 100 },
+    { savedAt: 180, startedAt: 100, nextStart: 100 },
+    { savedAt: 210, startedAt: 100, nextStart: 250 },
+  ])('keeps an old save at $savedAt hidden with session start $nextStart', async ({ savedAt, startedAt, nextStart }) => {
+    const row = { ...session, startedAt };
+    rpc.mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: 110 } })
+      .mockResolvedValueOnce({ card: { ...snapshot(2).card, updatedAt: savedAt } });
+    const { rerender } = render(widget(row));
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
-    rerender(widget({ ...session, endedAt: 200 }, { running: false }));
+    rerender(widget({ ...row, endedAt: 180 }, { running: false }));
     await changed(2);
-    rerender(widget());
+    rerender(widget({ ...row, startedAt: nextStart }, { runStartedAt: 300 }));
     expect(region()).toBeNull();
   });
 
@@ -627,6 +638,34 @@ describe('progress updates', () => {
     await changed(1);
     await act(async () => accept({ status: 'accepted', revision: 1 }));
     expect(ask()).toBeEnabled();
+  });
+
+  it.each([false, true])('uses a new key for a replacement card on reconnect (saw empty slot %s)', async sawEmpty => {
+    rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce({ status: 'accepted', revision: 1 });
+    const { rerender } = render(widget());
+    await screen.findByText('Check 1');
+    await act(async () => { fireEvent.click(ask()); });
+    const refreshes = () => rpc.mock.calls.filter(([method]) => method === 'progressCard.refresh');
+    expect(screen.getByRole('button', { name: 'Waiting for a progress update' })).toBeDisabled();
+    gateway.connectionEpoch++;
+    if (sawEmpty) {
+      rpc.mockResolvedValueOnce({ card: null });
+      await act(async () => rerender(widget()));
+      expect(region()).toBeNull();
+    }
+    // OpenClaw increments the stored revision on both clear and replacement.
+    rpc.mockResolvedValueOnce(snapshot(3)).mockResolvedValueOnce({ status: 'accepted', revision: 3 });
+    if (sawEmpty) await changed(3);
+    else await act(async () => rerender(widget()));
+    expect(screen.getByText('Check 3')).toBeInTheDocument();
+    expect(refreshes()).toHaveLength(1);
+    await act(async () => { fireEvent.click(ask()); });
+    const requests = refreshes();
+    expect(requests).toHaveLength(2);
+    for (const [, params] of requests) {
+      expect(params).toEqual({ sessionKey: key, idempotencyKey: expect.any(String) });
+    }
+    expect(requests[1][1]).not.toEqual(requests[0][1]);
   });
 
   it('rechecks once after a delay and reuses the same key on explicit retry', async () => {

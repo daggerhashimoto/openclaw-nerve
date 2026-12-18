@@ -29,8 +29,9 @@ interface Choice {
 function startsNewTask(choice: Choice, card: ProgressCard, taskStart: number, running: boolean, startedAt?: number) {
   if (card.revision <= choice.revision) return false;
   const { idle } = choice;
-  // A local clock can begin after the first save. An explicit session start takes precedence.
-  if (running && !startedAt && idle?.earlySave && card.revision === idle.revision) return true;
+  // The local clock can start after the first save while the session list still shows the previous run.
+  const freshStart = startedAt && startedAt > choice.observedThrough;
+  if (running && !freshStart && idle?.earlySave && card.revision === idle.revision) return true;
   if (card.updatedAt !== undefined && card.updatedAt < taskStart) return false;
   if (card.updatedAt === undefined && idle && card.revision <= idle.revision) return false;
   return taskStart > choice.observedThrough || (running && !!idle && card.revision > idle.revision);
@@ -132,8 +133,8 @@ function SessionProgress({
     if (!choice || !card) return;
     if (newTask) onChoose(undefined);
     else if (!running && choice.idle?.revision !== card.revision) {
-      const afterEnd = !endedAt || (card.updatedAt !== undefined && card.updatedAt > endedAt);
-      const earlySave = !taskStart && afterEnd && !!choice.idle && card.revision > choice.idle.revision;
+      const afterEnd = endedAt ? (card.updatedAt ?? 0) > endedAt : !taskStart;
+      const earlySave = afterEnd && !!choice.idle && card.revision > choice.idle.revision;
       onChoose({ ...choice, idle: { revision: card.revision, earlySave } });
     }
   }, [choice, card, newTask, running, taskStart, endedAt, onChoose]);

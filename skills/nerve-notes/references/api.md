@@ -44,7 +44,7 @@ The limit is per client IP, request method and request path. Over the limit the 
 | `updatedAt` | `number` | Last change of any kind (epoch ms) |
 | `version` | `number` | Goes up by one when the text changes. Pinning and archiving leave it alone |
 
-`revision` in every response is a counter for the whole notes file: it goes up by one with every change. It is not the note's `version`.
+`revision` in list, search, get, create and PATCH answers is a counter for the whole notes file: it goes up by one with every change. It is not the note's `version`.
 
 ---
 
@@ -57,7 +57,7 @@ Lists notes, pinned first, then by `updatedAt` newest first, then `id` ascending
 | Query parameter | Values | Default | Description |
 |-----------------|--------|---------|-------------|
 | `archived` | `exclude`, `include`, `only` | `exclude` | Archived notes left out, included, or shown alone |
-| `pinned` | `true`, `false` | — | Only pinned, or only unpinned notes |
+| `pinned` | `true`, `false` | (none) | Only pinned, or only unpinned notes |
 | `limit` | `1` to `500` | `100` | Page size |
 | `offset` | `0` or more | `0` | Notes to skip after filtering |
 
@@ -84,7 +84,7 @@ Searches note text. It is a `POST` so the search words stay out of URLs and the 
 | `archived` | `string` | No | `exclude` (default), `include` or `only` |
 | `limit` | `number` | No | 1 to 100, default 20 |
 
-Matching ignores case and accents (NFKD, combining marks removed, lower-cased) and every term must appear somewhere in the note. Results are ranked by total term occurrences, then pinned, then `updatedAt` newest first (then `id`). `total` counts every match before `limit`.
+Matching ignores case and accents (NFKD, combining marks removed, lower-cased, final `ς` read as `σ` and `ß` as `ss`) and every term must appear somewhere in the note. Results are ranked by total term occurrences, then pinned, then `updatedAt` newest first (then `id`). `total` counts every match before `limit`.
 
 ```bash
 curl -sS -X POST "$NERVE_URL/api/notes/search" \
@@ -103,6 +103,7 @@ curl -sS -X POST "$NERVE_URL/api/notes/search" \
 Returns `{ "note": { ... }, "revision": 35 }`. `404 { "error": "not_found" }` for an unknown id; `410 { "error": "deleted" }` for a deleted note.
 
 ```bash
+ID=0b9f6c1e-6f0e-4a55-9d0a-3f2f0f6b7c11   # a note id from a list or search answer
 curl -sS "$NERVE_URL/api/notes/$ID" \
   -H "Authorization: Bearer $NERVE_NOTES_TOKEN"
 ```
@@ -117,9 +118,10 @@ curl -sS "$NERVE_URL/api/notes/$ID" \
 Answers `201 { "note": { ... }, "revision": 36 }` when the note is new. The same `id` again answers `200` with the note as it stands, so a create whose answer was lost can be sent again; the text of a retry is ignored. Only a caller that sends its own `id` gets this: without one, every request makes a new note, so send one (for example from `uuidgen`) when you may retry. An `id` that was deleted answers `410`.
 
 ```bash
+NOTE_ID=$(uuidgen | tr 'A-Z' 'a-z')   # keep it: a retry sends the same id
 curl -sS -X POST "$NERVE_URL/api/notes" \
   -H "Authorization: Bearer $NERVE_NOTES_TOKEN" -H 'Content-Type: application/json' \
-  -d '{ "text": "Renew the domain before 3 March" }'
+  -d "{ \"id\": \"$NOTE_ID\", \"text\": \"Renew the domain before 3 March\" }"
 ```
 
 ### `PATCH /api/notes/:id`
@@ -151,11 +153,7 @@ curl -sS -X PATCH "$NERVE_URL/api/notes/$ID" \
 
 Operator only. Deletes the note for good if its text is still at `version` and answers `{ "ok": true }`, also when it was already deleted. An agent bearer gets `403 { "error": "operator_only" }` before the store is touched; agents archive instead. Other errors match the Scratchpad delete and PATCH.
 
-```bash
-curl -sS -X DELETE "$NERVE_URL/api/notes/$ID?version=3"
-```
-
-With `NERVE_AUTH=true`, the operator sends the session cookie instead of a bearer token.
+Agents cannot use it, so there is no agent example. The operator's own Nerve session (the session cookie when `NERVE_AUTH=true`) sends it, for example from the Scratchpad view.
 
 ---
 
@@ -171,5 +169,6 @@ With `NERVE_AUTH=true`, the operator sends the session cookie instead of a beare
 | 409 | `{ "error": "version_conflict", "latest": { ... }, "revision": 37 }` | The text changed since `version`. `latest` is the note as it stands |
 | 410 | `{ "error": "deleted" }` | The note was deleted |
 | 429 | plain text `Too many requests. Please try again later.` | Rate limit exceeded; `Retry-After` gives the seconds |
-| 500 | `{ "error": "Internal server error" }` | A write could not be confirmed, including a disk sync failure. Retry with the same note ID |
+| 413 | plain text `Request body too large` | The body is over the server's size limit; refused before auth |
+| 500 | `{ "error": "Internal server error" }` | A write could not be confirmed, including a disk sync failure; it may still have been applied. Check with `GET` or search first; a create can be sent again with the same `id` |
 | 503 | `{ "error": "store_unreadable" }` | `notes.json` is damaged, was written by a newer Nerve, or a write would overflow a counter |

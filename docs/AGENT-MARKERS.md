@@ -2,7 +2,7 @@
 
 Nerve renders more than plain markdown in agent replies: charts, flow diagrams, math, maps, image galleries, clickable file paths, collapsible sections and a few markers. This page is the index of all of them and of how they are implemented.
 
-The agent-facing reference, with the syntax, limits and a copy-paste example for each, is the **`nerve-rich-output` skill** (`skills/nerve-rich-output/`). The installer puts it, with `nerve-kanban`, into OpenClaw's shared skills directory so every agent has it (see [How agents learn about them](#how-agents-learn-about-them)). Keep agent-facing syntax in the skill and implementation details here, so the two do not drift.
+The agent-facing reference, with the syntax, limits and a copy-paste example for each, is the **`nerve-rich-output` skill** (`skills/nerve-rich-output/`). The installer puts it, with the other bundled skills, into OpenClaw's shared skills directory so every agent has it (see [How agents learn about them](#how-agents-learn-about-them)). Keep agent-facing syntax in the skill and implementation details here, so the two do not drift.
 
 | Renderer | Written as | Parsed by | Applies to | Details |
 |----------|------------|-----------|------------|---------|

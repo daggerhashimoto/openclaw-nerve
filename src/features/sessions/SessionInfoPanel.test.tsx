@@ -17,6 +17,82 @@ describe('SessionInfoPanel hover delay', () => {
     vi.useRealTimers();
   });
 
+  function hoverSession() {
+    vi.useFakeTimers();
+    render(
+      <>
+        <SessionInfoPanel session={baseSession}>
+          <span>Hover target</span>
+        </SessionInfoPanel>
+        <div>Chat</div>
+      </>
+    );
+    const target = screen.getByText('Hover target');
+    fireEvent.mouseEnter(target);
+    return target;
+  }
+
+  it('dismisses the details immediately when the pointer leaves for chat', () => {
+    const target = hoverSession();
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByText('Model')).toBeInTheDocument();
+
+    fireEvent.mouseLeave(target, { relatedTarget: screen.getByText('Chat') });
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+  });
+
+  it('cannot reopen after repeated enter events followed by one exit', () => {
+    const target = hoverSession();
+    act(() => { vi.advanceTimersByTime(100); });
+    fireEvent.mouseEnter(target);
+    act(() => { vi.advanceTimersByTime(100); });
+    fireEvent.mouseLeave(target);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+  });
+
+  it.each([200, 500])('recovers from a missed leave when the pointer moves to chat after %i ms', (delay) => {
+    const target = hoverSession();
+    act(() => { vi.advanceTimersByTime(delay); });
+    fireEvent.pointerMove(target);
+    if (delay === 500) expect(screen.getByText('Model')).toBeInTheDocument();
+
+    fireEvent.pointerMove(screen.getByText('Chat'));
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+  });
+
+  it('cancels the pending hover on window blur and allows a fresh hover', () => {
+    const target = hoverSession();
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent.blur(window);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+
+    fireEvent.mouseEnter(target);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByText('Model')).toBeInTheDocument();
+    fireEvent.blur(window);
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+  });
+
+  it('dismisses the details on pointer cancellation', () => {
+    const target = hoverSession();
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByText('Model')).toBeInTheDocument();
+    fireEvent.pointerCancel(target);
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+  });
+
+  it('lets Escape dismiss the details without requiring a click', () => {
+    hoverSession();
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByText('Model')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+  });
+
   it('omits the context row without a total and keeps zero distinct from positive usage', () => {
     vi.useFakeTimers();
     const panel = (session: Session) => <SessionInfoPanel session={session}><span>Hover target</span></SessionInfoPanel>;
@@ -34,17 +110,7 @@ describe('SessionInfoPanel hover delay', () => {
   });
 
   it('does not open the popup immediately on hover', () => {
-    vi.useFakeTimers();
-    render(
-      <SessionInfoPanel session={baseSession}>
-        <span>Hover target</span>
-      </SessionInfoPanel>
-    );
-
-    const wrapper = screen.getByText('Hover target').closest('.relative');
-    fireEvent.mouseEnter(wrapper!);
-
-    // Should not be visible yet
+    hoverSession();
     expect(screen.queryByText('Model')).not.toBeInTheDocument();
 
     act(() => { vi.advanceTimersByTime(499); });
@@ -52,32 +118,15 @@ describe('SessionInfoPanel hover delay', () => {
   });
 
   it('opens the popup after the delay', () => {
-    vi.useFakeTimers();
-    render(
-      <SessionInfoPanel session={baseSession}>
-        <span>Hover target</span>
-      </SessionInfoPanel>
-    );
-
-    const wrapper = screen.getByText('Hover target').closest('.relative');
-    fireEvent.mouseEnter(wrapper!);
-
+    hoverSession();
     act(() => { vi.advanceTimersByTime(500); });
     expect(screen.getByText('Model')).toBeInTheDocument();
   });
 
   it('cancels the popup if the cursor leaves before the delay', () => {
-    vi.useFakeTimers();
-    render(
-      <SessionInfoPanel session={baseSession}>
-        <span>Hover target</span>
-      </SessionInfoPanel>
-    );
-
-    const wrapper = screen.getByText('Hover target').closest('.relative');
-    fireEvent.mouseEnter(wrapper!);
+    const target = hoverSession();
     act(() => { vi.advanceTimersByTime(300); });
-    fireEvent.mouseLeave(wrapper!);
+    fireEvent.mouseLeave(target);
     act(() => { vi.advanceTimersByTime(500); });
 
     expect(screen.queryByText('Model')).not.toBeInTheDocument();

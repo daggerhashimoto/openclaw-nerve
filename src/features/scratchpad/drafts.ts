@@ -1,8 +1,8 @@
 /**
- * Unsaved scratchpad text in localStorage, so a reload does not lose it. Both keys are cleared on
+ * Unsaved scratchpad text in localStorage, so a reload does not lose it. All keys are cleared on
  * sign-out (see `src/pwa/session.ts`).
  */
-import type { NoteEdit } from './types';
+import type { NoteEdit, OutboxNote } from './types';
 
 export const SCRATCHPAD_STORAGE_PREFIX = 'nerve:scratchpad:';
 const DRAFT_KEY = `${SCRATCHPAD_STORAGE_PREFIX}draft`;
@@ -25,8 +25,30 @@ function write(key: string, value: string): void {
   }
 }
 
+/** The ID belongs to this exact text, not to later notes written in the same field. */
+export function readPending(source: string): OutboxNote | null {
+  try {
+    const raw = read(`${SCRATCHPAD_STORAGE_PREFIX}pending:${source}`);
+    if (!raw) return null;
+    const entry = JSON.parse(raw) as Partial<OutboxNote>;
+    if (typeof entry.id === 'string' && typeof entry.text === 'string' && typeof entry.createdAt === 'number') {
+      return { id: entry.id, text: entry.text, createdAt: entry.createdAt };
+    }
+  } catch {
+    // No usable retry information. The draft is stored separately.
+  }
+  return null;
+}
+
+export function writePending(source: string, entry: OutboxNote | null): void {
+  write(`${SCRATCHPAD_STORAGE_PREFIX}pending:${source}`, entry ? JSON.stringify(entry) : '');
+}
+
 export const readDraft = () => read(DRAFT_KEY);
-export const writeDraft = (text: string) => write(DRAFT_KEY, text);
+export function writeDraft(text: string): void {
+  write(DRAFT_KEY, text);
+  if (!text) writePending('draft', null);
+}
 
 export function readEdits(): Record<string, NoteEdit> {
   try {

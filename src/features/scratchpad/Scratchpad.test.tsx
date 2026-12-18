@@ -277,6 +277,26 @@ describe('scratchpad', () => {
       await waitFor(() => expect(server.notes.map((other) => other.text)).toEqual(['Theirs', 'Mine']));
     });
 
+    it.each(['Keep both', 'Save as a new note'])('guards the limit and pending save for %s', async (action) => {
+      const note = makeNote({ text: 'Draft' });
+      server.reset([note]);
+      render(<Shell />);
+      const pad = await openPad();
+      fireEvent.click(await within(pad).findByRole('button', { name: 'Edit' }));
+      const editor = within(pad).getByRole('textbox', { name: 'Edit note' });
+      fireEvent.change(editor, { target: { value: 'x'.repeat(20_001) } });
+      act(() => notesStore.handleServerEvent(server.change(action === 'Keep both'
+        ? { ...note, text: 'Theirs', version: 2 } : { deletedId: note.id })));
+      const save = within(pad).getByRole('button', { name: action });
+      expect(save).toBeDisabled();
+      if (action === 'Keep both') expect(within(pad).getByText('Replace it with mine')).toBeDisabled();
+      fireEvent.change(editor, { target: { value: 'Mine' } });
+      fireEvent.click(save);
+      expect(save).toBeDisabled();
+      expect(editor).toHaveAttribute('readonly');
+      await waitFor(() => expect(editor).not.toBeInTheDocument());
+    });
+
     it('leaves Escape to the composer while the operator writes there', async () => {
       render(<Shell />);
       const pad = await openPad();

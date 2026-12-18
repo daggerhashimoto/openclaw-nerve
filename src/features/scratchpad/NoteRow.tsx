@@ -126,14 +126,15 @@ function EditNote({ id, note, edit, busy }: { id: string; note?: Note; edit: Not
   const length = edit.text.trim().length;
   const newer = note && editConflicts(edit, note) ? note : null;
   const settled = Boolean(note) && !newer;
-  const canSave = settled && length > 0 && length <= NOTE_TEXT_MAX && !busy;
+  const canSave = length > 0 && length <= NOTE_TEXT_MAX && !busy;
 
   return (
     <NoteField
       value={edit.text}
       onChange={(text) => notesStore.changeEdit(id, text)}
-      onEnter={() => { if (canSave) void notesStore.saveEdit(id); }}
+      onEnter={() => { if (settled && canSave) void notesStore.saveEdit(id); }}
       label="Edit note"
+      readOnly={busy}
       autoFocus={autoFocus}
       textClassName="max-h-[50dvh] text-[0.933rem] leading-normal"
     >
@@ -159,13 +160,13 @@ function EditNote({ id, note, edit, busy }: { id: string; note?: Note; edit: Not
           </>
         ) : (
           <>
-            <button type="button" className="scratchpad-text-action" onClick={() => notesStore.dropEdit(id)}>Discard mine</button>
+            <button type="button" className="scratchpad-text-action" disabled={busy} onClick={() => notesStore.dropEdit(id)}>Discard mine</button>
             {newer && (
-              <button type="button" className="scratchpad-text-action" disabled={busy} onClick={() => void notesStore.saveEditOverNewer(id)}>
+              <button type="button" className="scratchpad-text-action" disabled={!canSave} onClick={() => void notesStore.saveEditOverNewer(id)}>
                 Replace it with mine
               </button>
             )}
-            <Button variant="outline" size="xs" className="max-sm:h-[44px] max-sm:px-3.5" disabled={length === 0 || busy} onClick={() => void notesStore.saveEditAsNew(id)}>
+            <Button variant="outline" size="xs" className="max-sm:h-[44px] max-sm:px-3.5" disabled={!canSave} onClick={() => void notesStore.saveEditAsNew(id)}>
               {newer ? 'Keep both' : 'Save as a new note'}
             </Button>
           </>

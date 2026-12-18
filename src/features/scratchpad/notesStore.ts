@@ -9,9 +9,9 @@
 import { useSyncExternalStore } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { createNote, deleteNote, listNotes, updateNote, type NoteSnapshot } from './api';
-import { readEdits, writeEdits } from './drafts';
+import { readEdits, readPending, writeEdits, writePending } from './drafts';
 import { deviceOutbox, type Outbox } from './outbox';
-import type { Note, NoteEdit, OutboxNote } from './types';
+import { NOTE_TEXT_MAX, type Note, type NoteEdit, type OutboxNote } from './types';
 
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
@@ -88,8 +88,8 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   let sendTimer: ReturnType<typeof setTimeout> | undefined;
 
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  /** A note neither the device nor the server confirmed. The same text sent again keeps its ID. */
-  let unconfirmed: OutboxNote | null = null;
+  /** Also keep retry IDs in memory when localStorage is blocked. */
+  const unconfirmed = new Map<string, OutboxNote>();
   let flagChanges: Promise<void> = Promise.resolve();
 
   function set(next: Partial<PadState>) {
@@ -203,23 +203,36 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     set({ savedId: id });
   }
 
+  function forgetPending(source: string, id?: string) {
+    if (!id || unconfirmed.get(source)?.id === id) unconfirmed.delete(source);
+    if (!id || readPending(source)?.id === id) writePending(source, null);
+  }
+
   /** Keeps a new note. False means nothing has it yet, so the caller must hold on to the text. */
-  async function capture(rawText: string): Promise<boolean> {
+  async function capture(rawText: string, source = 'draft'): Promise<boolean> {
     const text = rawText.trim();
-    if (!text) return false;
-    const entry: OutboxNote = unconfirmed?.text === text ? unconfirmed : { id: newId(), text, createdAt: Date.now() };
+    if (!text || text.length > NOTE_TEXT_MAX) return false;
+    const pending = unconfirmed.get(source) ?? readPending(source);
+    if (pending && pending.text !== text) forgetPending(source, pending.id);
+    const entry: OutboxNote = pending?.text === text ? pending : { id: newId(), text, createdAt: Date.now() };
     try {
       await within(outbox.put(entry), DEVICE_STORAGE_TIMEOUT_MS);
     } catch {
-      // Without device storage only the server can hold the note, so wait for its answer.
+      if (!running) return false;
+      // Remember the ID before sending: the page can reload while the answer is on its way.
+      unconfirmed.set(source, entry);
+      writePending(source, entry);
       const result = await createNote(entry);
-      unconfirmed = result.kind === 'ok' ? null : entry;
+      if (result.kind === 'ok' || result.kind === 'refused' || result.kind === 'deleted') {
+        forgetPending(source, entry.id);
+      }
+      if (!running) return false;
       if (result.kind !== 'ok') return false;
       receiveNote(result.value);
       confirmSaved(entry.id);
       return true;
     }
-    unconfirmed = null;
+    forgetPending(source, entry.id);
     set({ outbox: [...state.outbox.filter((other) => other.id !== entry.id), { ...entry, waiting: !readOnlineStatus() }] });
     confirmSaved(entry.id);
     void flush();
@@ -248,6 +261,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   }
 
   function dropEdit(id: string) {
+    forgetPending(id);
     setEdits(without(state.edits, id));
     setProblem(id, null);
   }
@@ -255,7 +269,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   async function saveEdit(id: string): Promise<void> {
     const edit = state.edits[id];
     const text = edit?.text.trim();
-    if (!text || state.busy[id]) return;
+    if (!text || text.length > NOTE_TEXT_MAX || state.busy[id]) return;
     if (text === edit.baseText) {
       dropEdit(id);
       return;
@@ -285,16 +299,25 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   async function saveEditOverNewer(id: string): Promise<void> {
     const edit = state.edits[id];
     const note = find(id);
-    if (!edit || !note) return;
+    const length = edit?.text.trim().length;
+    if (!note || !length || length > NOTE_TEXT_MAX || state.busy[id]) return;
     setEdits({ ...state.edits, [id]: { ...edit, baseText: note.text, version: note.version } });
     await saveEdit(id);
   }
 
   async function saveEditAsNew(id: string): Promise<void> {
     const edit = state.edits[id];
-    if (!edit) return;
-    if (await capture(edit.text)) dropEdit(id);
-    else setProblem(id, 'Could not save. Your text is kept here, so try again in a moment.');
+    if (!edit || state.busy[id]) return;
+    setProblem(id, null);
+    set({ busy: { ...state.busy, [id]: true } });
+    try {
+      const kept = await capture(edit.text, id);
+      if (!running || state.edits[id]?.text !== edit.text) return;
+      if (kept) dropEdit(id);
+      else setProblem(id, 'Could not save. Your text is kept here, so try again in a moment.');
+    } finally {
+      set({ busy: without(state.busy, id) });
+    }
   }
 
   function setFlag(id: string, flag: 'pinned' | 'archived', on: boolean): Promise<void> {
@@ -383,7 +406,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
       clearTimeout(noticeTimer);
       // Signed out: no note text stays in memory.
       revision = 0;
-      unconfirmed = null;
+      unconfirmed.clear();
       set(EMPTY);
     };
   }

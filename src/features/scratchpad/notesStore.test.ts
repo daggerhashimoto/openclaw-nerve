@@ -1,6 +1,8 @@
 /** Tests for the notes on this device: none lost, none copied, none overwritten unseen. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestServer, makeNote } from '@/test/scratchpad-server';
+import { clearLocalSensitiveState } from '@/pwa/session';
+import { readDraft, writeDraft } from './drafts';
 import { createNotesStore, editConflicts, type NotesStore } from './notesStore';
 import type { Outbox } from './outbox';
 import type { OutboxNote } from './types';
@@ -189,7 +191,48 @@ describe('notes store', () => {
     expect(store.getState()).toMatchObject({ notes: [], outbox: [] });
   });
 
+  it('rejects overlong text before it reaches the outbox', async () => {
+    const store = await openPage();
+    expect(await store.capture('x'.repeat(20_001))).toBe(false);
+    expect(device.stored.size).toBe(0);
+    expect(server.sent('POST')).toEqual([]);
+  });
+
   describe('without device storage', () => {
+    it('reuses a draft ID after a lost answer and reload, but not after success', async () => {
+      device.broken = true;
+      const first = await openPage();
+      writeDraft('Once');
+      server.loseAnswers = true;
+      expect(await first.capture(readDraft())).toBe(false);
+      stops.pop()!();
+      server.loseAnswers = false;
+      const retry = await openPage();
+      expect(await retry.capture(readDraft())).toBe(true);
+      expect(server.sent('POST')[1].body.id).toBe(server.sent('POST')[0].body.id);
+      expect(server.notes).toHaveLength(1);
+      const next = await openPage();
+      expect(await next.capture('Once')).toBe(true);
+      expect(server.notes).toHaveLength(2);
+    });
+
+    it('forgets a pending ID after a definite refusal or sign-out', async () => {
+      device.broken = true;
+      const store = await openPage();
+      server.replyWith = () => Response.json({ error: 'validation_error' }, { status: 400 });
+      expect(await store.capture('Once')).toBe(false);
+      server.replyWith = null;
+      server.loseAnswers = true;
+      expect(await store.capture('Once')).toBe(false);
+      expect(server.sent('POST')[1].body.id).not.toBe(server.sent('POST')[0].body.id);
+      stops.pop()!();
+      clearLocalSensitiveState();
+      const next = await openPage();
+      server.loseAnswers = false;
+      expect(await next.capture('Once')).toBe(true);
+      expect(server.notes).toHaveLength(2);
+    });
+
     it('waits for the server before it calls a note saved', async () => {
       device.broken = true;
       const store = await openPage();
@@ -298,6 +341,19 @@ describe('notes store', () => {
       await settle();
       expect(server.notes.map((other) => other.text)).toEqual(['Theirs', 'Mine']);
       expect(store.getState().edits).toEqual({});
+    });
+
+    it('keeps both only once on a double tap and retains text changed during capture', async () => {
+      const store = await openEdit('Mine');
+      store.handleServerEvent(server.change({ ...note, text: 'Theirs', version: 2 }));
+      const saving = store.saveEditAsNew(note.id);
+      const again = store.saveEditAsNew(note.id);
+      store.changeEdit(note.id, 'Mine, and more');
+      await Promise.all([saving, again]);
+      await settle();
+      expect(server.notes.map((other) => other.text)).toEqual(['Theirs', 'Mine']);
+      expect(store.getState().edits[note.id].text).toBe('Mine, and more');
+      expect(store.getState().busy).toEqual({});
     });
 
     it('is not a conflict when the other device only pinned the note', async () => {

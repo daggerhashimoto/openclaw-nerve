@@ -315,6 +315,14 @@ describe('authMiddleware', () => {
         }
       });
 
+      it('opens no look-alike path with the notes token', async () => {
+        const app = createTestApp();
+        for (const url of ['/api/notesX', '/api/notes-archive', '/API/NOTES', '/api/scratchpad/notes/', '/api/x/../scratchpad/notes']) {
+          const res = await app.request(url, { headers: bearer(NOTES_TOKEN) });
+          expect(res.status, url).toBe(401);
+        }
+      });
+
       it('does not let the calls token open /api/notes', async () => {
         const app = createTestApp();
         const res = await app.request('/api/notes', { headers: bearer(CALLS_TOKEN) });

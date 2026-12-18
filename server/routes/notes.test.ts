@@ -486,6 +486,31 @@ describe('/api/notes', () => {
       expect(none).toEqual({ results: [], total: 0, revision: 5 });
     });
 
+    it('folds final sigma and sharp s, expands compatibility characters, and keeps snippets well formed', async () => {
+      type SearchBody = { results: Array<{ note: ScratchpadNote; snippet: string }>; total: number };
+      const search = async (query: string) =>
+        (await (await send('POST', '/api/notes/search', { query }, BEARER)).json()) as SearchBody;
+      const greek = await createNote('Η ΟΔΟΣ ΠΡΟΣ ΤΟ ΣΠΙΤΙ');
+      const german = await createNote('Hauptstraße 5');
+      const ligature = await createNote('The ﬁnal ﬁle list');
+      // Each emoji is two UTF-16 units: a snippet cut through one would leave half of it.
+      const astral = await createNote(`${'😀'.repeat(150)} needle ${'🎉'.repeat(150)}`);
+
+      expect((await search('οδός')).results.map((r) => r.note.id)).toEqual([greek.id]);
+      expect((await search('ΟΔΟΣ')).results.map((r) => r.note.id)).toEqual([greek.id]);
+      expect((await search('HAUPTSTRASSE')).results.map((r) => r.note.id)).toEqual([german.id]);
+      expect((await search('straße')).results.map((r) => r.note.id)).toEqual([german.id]);
+      expect((await search('final file')).results.map((r) => r.note.id)).toEqual([ligature.id]);
+
+      const needle = await search('needle');
+      expect(needle.results.map((r) => r.note.id)).toEqual([astral.id]);
+      const snippet = needle.results[0].snippet;
+      expect(snippet).toContain('needle');
+      expect(snippet.startsWith('…') && snippet.endsWith('…')).toBe(true);
+      expect(Array.from(snippet.slice(1, -1)).length).toBeLessThanOrEqual(160);
+      expect(snippet).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    });
+
     it('breaks occurrence ties by pin, then updatedAt, then caps the results at limit', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(1_000);

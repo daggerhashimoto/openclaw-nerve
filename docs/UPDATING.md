@@ -196,16 +196,16 @@ The updater that runs is the one you already have, so the update from 1.6.0 runs
 
   If an update already ended with exit 70, see [The service restart command fails](#the-service-restart-command-fails-exit-50-or-70).
 
-- **Every install.** The 1.6.0 updater installs no skills, so agents miss the new `nerve-questions` and `nerve-rich-output` skills and keep the 1.6.0 copy of `nerve-kanban` in `~/.openclaw/workspace/skills`. After the update, run once:
+- **Every install.** The 1.6.0 updater installs no skills, so agents miss the new `nerve-questions`, `nerve-rich-output` and `nerve-notes` skills and keep the 1.6.0 copy of `nerve-kanban` in `~/.openclaw/workspace/skills`. After the update, run once:
 
   ```bash
   cd ~/nerve
   npm run skills:install
   ```
 
-  It installs all three skills in the gateway's state directory (`~/.openclaw/skills` by default) and removes the old `nerve-kanban` copy (one that is a symbolic link is left in place, with a warning). Run it with the gateway's `OPENCLAW_STATE_DIR` or `OPENCLAW_PROFILE=<name>` when the gateway sets one, and on the gateway host when `GATEWAY_URL` points at another machine; [Configuration](CONFIGURATION.md#6-advanced-settings-optional) covers both.
+  It installs all four skills in the gateway's state directory (`~/.openclaw/skills` by default) and removes the old `nerve-kanban` copy (one that is a symbolic link is left in place, with a warning). Run it with the gateway's `OPENCLAW_STATE_DIR` or `OPENCLAW_PROFILE=<name>` when the gateway sets one, and on the gateway host when `GATEWAY_URL` points at another machine; [Configuration](CONFIGURATION.md#6-advanced-settings-optional) covers both.
 
-  A gateway host with no Nerve checkout cannot run the command. There, copy the three folders under Nerve's `skills/` into the gateway's `<state dir>/skills` by hand, then delete the old `<state dir>/workspace/skills/nerve-kanban` folder on that host: a workspace skill outranks a shared one, so the main agent would keep the 1.6.0 copy. Leave it if it is a symbolic link you made yourself.
+  A gateway host with no Nerve checkout cannot run the command. There, copy the four folders under Nerve's `skills/` into the gateway's `<state dir>/skills` by hand, then delete the old `<state dir>/workspace/skills/nerve-kanban` folder on that host: a workspace skill outranks a shared one, so the main agent would keep the 1.6.0 copy. Leave it if it is a symbolic link you made yourself.
 
 From the next update on, the updater does both itself.
 

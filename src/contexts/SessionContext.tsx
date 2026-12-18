@@ -7,7 +7,7 @@ import { getSessionKey, type Session, type GatewayEvent, type EventPayload, type
 import { playPing } from '@/features/voice/audio-feedback';
 import { describeToolUse, extractText } from '@/utils/helpers';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
-import { extractLifecycleStartedAt } from '@/features/chat/operations/runClock';
+import { activeSessionStartedAt, extractLifecycleStartedAt } from '@/features/chat/operations/runClock';
 import { ReplyTurns, type ReplyMarker, type ReplySource, type ReplyTiming } from '@/features/sessions/replyMarkers';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
@@ -727,7 +727,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!night || !runId || !isTopLevelAgentSessionKey(key)) return;
     const session = sessionsRef.current.find(row => getSessionKey(row) === key);
     const activity = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0, session?.endedAt ?? 0);
-    turnsFor(key).start(runId, source, activity, startedAt ?? undefined);
+    const rowStart = source === 'chat' && session?.activeRunIds?.includes(runId) ? activeSessionStartedAt(session) : null;
+    turnsFor(key).start(runId, source, activity, startedAt ?? rowStart ?? undefined);
   }, [night, turnsFor]);
 
   const markSessionUnread = useCallback((
@@ -745,6 +746,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (night && runId && isTopLevelAgentSessionKey(sessionKey)) {
       const completion = turnsFor(sessionKey).complete(runId, frame.source, frame, existing);
       if (!completion) return;
+      // A previously bare chat frame now matches a lifecycle notice we read.
+      if (completion.turn.read) return markSessionRead(sessionKey, existing);
       runIds = completion.turn.runIds;
       earliestReplyAt = completion.turn.earliestReplyAt;
       // A second notice may add a transcript id, even while the room is open.
@@ -768,7 +771,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     next.set(sessionKey, marker);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
-  }, [night, turnsFor]);
+  }, [markSessionRead, night, turnsFor]);
 
   const pingSession = useCallback((sessionKey: string, runId?: string) => {
     if (!sessionKey || currentSessionRef.current === sessionKey || !soundEnabledRef.current) return;
@@ -1272,7 +1275,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               }
               scheduleTurnEndRefresh();
             } else if (phase === 'error') {
-              replyTurns.current.get(sk)?.cancel(runId, 'lifecycle');
+              replyTurns.current.get(sk)?.cancel(runId);
               setGranularStatus(sk, { status: 'ERROR', since: Date.now() });
               if (isTopLevelAgentSessionKey(sk)) {
                 markSessionUnread(sk);
@@ -1302,8 +1305,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const cp = typedPayload as ChatEventPayload;
           const state = cp.state || '';
 
-          if (state === 'started' || state === 'status') startReplyTurn(sk, runId, 'chat');
-          if (state === 'aborted' || state === 'error') replyTurns.current.get(sk)?.cancel(runId, 'chat');
+          if (state === 'started' || state === 'status') startReplyTurn(sk, runId, 'chat', extractLifecycleStartedAt(cp));
+          if (state === 'aborted' || state === 'error') replyTurns.current.get(sk)?.cancel(runId);
           if (state === 'started') {
             setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
             if (!night && isTopLevelAgentSessionKey(sk)) {

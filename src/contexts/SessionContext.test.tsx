@@ -2939,7 +2939,7 @@ describe('SessionContext', () => {
     render(<SessionProvider><SessionUnreadProbe /></SessionProvider>);
     await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
     const lifecycle = (phase: 'start' | 'end', runId: string) => act(async () => {
-      subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey, runId, stream: 'lifecycle', data: { phase, startedAt: 40000 } } });
+      subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey, runId, stream: 'lifecycle', data: phase === 'start' ? { phase, startedAt: 40000 } : { phase, endedAt: 44000 } } });
     });
     await lifecycle('start', startId);
     await act(async () => {
@@ -2972,12 +2972,17 @@ describe('SessionContext', () => {
     const matches = (terminalRunId?: string) => replyIndex([{
       role: 'assistant', rawText: 'Report ready', html: '', timestamp: new Date(43000), terminalRunId,
     }], marker());
-    const chat = (state: string, runId = 'chat-id') => act(() => {
-      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey, runId, state, phase: 'preparing_workspace' } });
+    const chat = (state: string, runId = 'chat-id', startedAt?: number) => act(() => {
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: {
+        sessionKey, runId, state, ...(state === 'status' && { phase: 'preparing_workspace' }), ...(startedAt && { startedAt }),
+      } });
     });
-    const lifecycle = (phase: string, runId = 'internal', startedAt: number | null = 40000, endedAt?: number) => act(() => {
+    const lifecycle = (
+      phase: 'start' | 'end', runId = 'internal',
+      timing: { startedAt?: number; endedAt?: number } = phase === 'start' ? { startedAt: 40000 } : { endedAt: 44000 },
+    ) => act(() => {
       subscribedHandler?.({ type: 'event', event: 'agent', payload: {
-        sessionKey, runId, stream: 'lifecycle', data: { phase, ...(startedAt && { startedAt }), endedAt },
+        sessionKey, runId, stream: 'lifecycle', data: { phase, ...timing },
       } });
     });
     const final = (at = 43000) => act(() => result.current.noteReply?.(sessionKey, 'chat-id', 'Report ready', at));
@@ -3110,11 +3115,83 @@ describe('SessionContext', () => {
       chat('final', 'b-chat');
       act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
       const second = marker();
-      lifecycle('end', 'a-life', 40000, 44000);
+      lifecycle('end', 'a-life', { endedAt: 44000 });
+      expect(marker()).toBe(second);
+      chat('final', 'b-chat');
       expect(marker()).toBe(second);
       read();
-      lifecycle('end', 'a-life', 40000, 44000);
+      lifecycle('end', 'a-life', { endedAt: 44000 });
       expect(marker()).toBeUndefined();
+    });
+
+    it('leaves B’s bare marker intact when A’s end arrives before B’s preview', () => {
+      chat('final');
+      final();
+      read();
+      chat('status', 'b-chat');
+      chat('final', 'b-chat');
+      const second = marker();
+      lifecycle('end', 'a-life');
+      expect(marker()).toBe(second);
+      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
+      expect(marker()).toMatchObject({ runIds: ['b-chat'], preview: 'Second answer' });
+    });
+
+    it('never assigns an untimed end to the newer of two possible answers', () => {
+      chat('final');
+      final();
+      chat('status', 'b-chat');
+      chat('final', 'b-chat');
+      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
+      const second = marker();
+      lifecycle('end', 'a-life', {});
+      expect(marker()).toBe(second);
+    });
+
+    it('checks the chat gateway start before consuming a live chat for a lifecycle interval', () => {
+      chat('started', 'b-chat', 45000);
+      lifecycle('end', 'a-life', { startedAt: 40000, endedAt: 44000 });
+      expect(marker()?.runIds).toEqual(['a-life']);
+      read();
+      lifecycle('end', 'b-life', { startedAt: 45000, endedAt: 49000 });
+      expect(marker()).toMatchObject({ runIds: ['b-chat', 'b-life'], earliestReplyAt: 45000 });
+    });
+
+    it('does not replace an unread answer with an unplaced older end', () => {
+      chat('final');
+      final();
+      const answer = marker();
+      lifecycle('end', 'older', { endedAt: 41000 });
+      expect(marker()).toBe(answer);
+      read();
+      lifecycle('end');
+      expect(marker()).toBeUndefined();
+    });
+
+    it.each([
+      ['untimed', {}],
+      ['end-only', { endedAt: 44000 }],
+    ] as const)('keeps B live across an %s late lifecycle end for read A', (_, timing) => {
+      chat('final');
+      final();
+      read();
+      chat('status', 'b-chat');
+      lifecycle('end', 'a-life', timing);
+      const premature = marker();
+      if (premature) read();
+      chat('final', 'b-chat');
+      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
+      expect(marker()).toMatchObject({ runId: 'b-chat', runIds: ['b-chat'], preview: 'Second answer', earliestReplyAt: 43001 });
+      expect(premature).toBeUndefined();
+    });
+
+    it('keeps an unproven lifecycle notice separate even when it is read during a live chat', () => {
+      chat('status', 'b-chat');
+      lifecycle('end', 'unknown', {});
+      expect(marker()?.runIds).toEqual(['unknown']);
+      read();
+      chat('final', 'b-chat');
+      expect(marker()).toMatchObject({ runIds: ['b-chat'], earliestReplyAt: 39001 });
     });
 
     it('does not inherit a read chat turn when the next lifecycle start was missed', () => {
@@ -3122,20 +3199,20 @@ describe('SessionContext', () => {
       chat('final');
       final();
       read();
-      lifecycle('end', 'b-life', 45000);
+      lifecycle('end', 'b-life', { startedAt: 45000, endedAt: 49000 });
       expect(marker()?.runIds).toEqual(['b-life']);
     });
 
     it('does not inherit a read lifecycle turn for a final after its gateway end', () => {
       lifecycle('start');
-      lifecycle('end', 'internal', 40000, 42000);
+      lifecycle('end', 'internal', { endedAt: 42000 });
       read();
       final();
       expect(marker()?.runIds).toEqual(['chat-id']);
     });
 
     it('does not let a lone lifecycle start timestamp claim a later full chat reply', () => {
-      lifecycle('end', 'a-life');
+      lifecycle('end', 'a-life', { startedAt: 40000 });
       read();
       final();
       expect(marker()?.runIds).toEqual(['chat-id']);
@@ -3145,7 +3222,7 @@ describe('SessionContext', () => {
       chat('final');
       final();
       read();
-      lifecycle('end', 'b-life', null);
+      lifecycle('end', 'b-life', {});
       expect(marker()?.runIds).toEqual(['b-life']);
     });
 
@@ -3177,7 +3254,7 @@ describe('SessionContext', () => {
 
     it('keeps a gateway interval distinct from a later chat final frame without a start', () => {
       lifecycle('start');
-      lifecycle('end', 'internal', 40000, 42000);
+      lifecycle('end', 'internal', { endedAt: 42000 });
       read();
       act(() => {
         subscribedHandler?.({ type: 'event', event: 'chat', payload: {

@@ -220,8 +220,22 @@ function sameIdentityNames(a: Record<string, string>, b: Record<string, string>)
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }
 
+/**
+ * Which list read last vouched for a session's access fields. Chat events patch rows too, but they
+ * are not roster evidence, so only a list read that lands moves `readAt`.
+ */
+export interface RosterEvidence {
+  /** The id of the latest list read begun so far. */
+  started(): number;
+  /** The id of the latest list read that landed with this session in it, or 0. */
+  readAt(sessionKey: string): number;
+  /** Called after every list read that lands. */
+  subscribe(listener: () => void): () => void;
+}
+
 interface SessionContextValue {
   sessions: Session[];
+  roster: RosterEvidence;
   sessionsLoading: boolean;
   /**
    * True once a refresh has landed an authoritative list from the gateway. Unlike
@@ -322,6 +336,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // one that started before a delete landed leaves the deleted rows out (key -> refreshes started by then).
   const deletedBeforeRefreshRef = useRef(new Map<string, number>());
   // Sessions whose access changed, by the last refresh begun before the change ('*' when unkeyed).
+  // The list read that last landed with each session, and who wants to hear of one.
+  const rosterReadRef = useRef(new Map<string, number>());
+  const rosterListenersRef = useRef(new Set<() => void>());
   const accessChangedBeforeRefreshRef = useRef(new Map<string, number>());
   // Removed agents, by id: a refresh that started before a removal drops every session of that agent.
   const removedAgentsBeforeRefreshRef = useRef(new Map<string, number>());
@@ -982,6 +999,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           && refreshId > ((agentId && removedAgentsBefore.get(agentId)) || 0);
       });
       reportSessions?.(newSessions);
+      for (const row of newSessions) rosterReadRef.current.set(getSessionKey(row), refreshId);
       for (const [key, startedBy] of deletedBefore) {
         if (startedBy <= refreshId) deletedBefore.delete(key);
       }
@@ -1049,6 +1067,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       });
       if (nextCurrentSession === null) setCurrentSessionRaw(null);
       else setCurrentSession(nextCurrentSession);
+      for (const listener of [...rosterListenersRef.current]) listener();
     } catch (err) {
       console.debug('[SessionContext] Failed to refresh sessions:', err);
       if (mountedRef.current && refreshId === refreshStartedRef.current) {
@@ -1723,8 +1742,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     updateSessionFromEvent(sessionKey, { label });
   }, [rpc, updateSessionFromEvent]);
 
+  const rosterEvidence = useMemo<RosterEvidence>(() => ({
+    started: () => refreshStartedRef.current,
+    readAt: key => rosterReadRef.current.get(key) ?? 0,
+    subscribe: listener => {
+      rosterListenersRef.current.add(listener);
+      return () => { rosterListenersRef.current.delete(listener); };
+    },
+  }), []);
+
   const value = useMemo<SessionContextValue>(() => ({
     sessions: displaySessions,
+    roster: rosterEvidence,
     sessionsLoading,
     sessionsReady,
     sessionsError: sessionsFailure ? 'Can’t load agents' : null,
@@ -1750,7 +1779,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     agentName,
     defaultSessionKey,
   }), [
-    displaySessions, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
+    displaySessions, rosterEvidence, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead, night, unreadSessionKeys, markSessionUnread,
     refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     updateSessionFromEvent, agentName, defaultSessionKey,

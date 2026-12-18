@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { changesAccess } from '@/lib/interventionAccess';
 import type { useGateway } from '@/contexts/GatewayContext';
+import type { RosterEvidence } from '@/contexts/SessionContext';
 import { getSessionKey, type InterventionRead, type Session } from '@/types';
 import {
   actionsFor, inputOutcome, inputRequest, reconcileInputs, validId, writable,
@@ -53,12 +54,19 @@ type Controller = {
 
 const empty: Display = { rows: [], revision: 0 };
 
-type Invalidation = { row: Session; replaced: boolean; epoch: number };
+/** What an access or incarnation change voided, with the latest list read begun before it. */
+type Invalidation = { row: Session; replaced: boolean; epoch: number; before: number };
 
-/** Roster evidence an access or incarnation change voided: the same row, or any row of a replaced session. */
-function voids(stale: Invalidation | null, row: Session | undefined, epoch: number, sessionId: string | undefined, key: string) {
-  return Boolean(stale && row && stale.epoch === epoch && (stale.row === row ||
-    (stale.replaced && stale.row.sessionId === sessionId && getSessionKey(stale.row) === key)));
+/**
+ * Whether the roster still offers only evidence that the change voided. A replaced incarnation never
+ * comes back. Otherwise a list read begun after the change is needed; chat events that patch the row
+ * are not one. Without list read evidence (older callers), only a new row object counts.
+ */
+function voids(stale: Invalidation | undefined, row: Session | undefined, epoch: number, sessionId: string | undefined,
+  key: string, roster?: RosterEvidence) {
+  if (!stale || !row || stale.epoch !== epoch || getSessionKey(stale.row) !== key) return false;
+  if (stale.replaced && stale.row.sessionId === sessionId) return true;
+  return roster ? roster.readAt(key) <= stale.before : stale.row === row;
 }
 
 function denied(error: unknown) {
@@ -97,6 +105,7 @@ function stopTarget(row: Session | undefined, display: Display, selected: string
 export function useIntervention(
   gateway: Gateway, key: string, row: Session | undefined,
   selectedRun: () => string | null, generating: boolean, unavailable: (id: string) => boolean,
+  evidence?: RosterEvidence,
 ) {
   const { rpc, methods, interventionAccess: access, connectionState, connectionEpoch, subscribe } = gateway;
   const sessionId = row?.sessionId;
@@ -135,20 +144,28 @@ export function useIntervention(
     display.exact?.length !== 0;
   const allowed = Boolean(write && display.ready && !display.busy);
   // A fresh history response cannot re-authorize the roster evidence that
-  // a permission or incarnation change just invalidated.
-  const invalidated = useRef<Invalidation | null>(null);
-  // The same evidence for process Stop, which is drawn from it: only a newer roster row restores write access.
-  const [voided, setVoided] = useState<Invalidation | null>(null);
-  const rosterVoided = voids(voided, row, connectionEpoch, sessionId, key);
+  // a permission or incarnation change just invalidated. Kept per session, so a change in one chat
+  // does not lift another's.
+  const invalidated = useRef(new Map<string, Invalidation>());
+  // The same evidence for process Stop, which is drawn from it, as state for rendering.
+  const [voided, setVoided] = useState<ReadonlyMap<string, Invalidation>>(() => new Map());
+  const rosterVoided = voids(voided.get(key), row, connectionEpoch, sessionId, key, evidence);
+  // A list read that lifts an invalidation shows Stop again, also when it changed no row.
+  useEffect(() => evidence?.subscribe(() => {
+    const lifted = [...invalidated.current].filter(([room, stale]) => !stale.replaced && evidence.readAt(room) > stale.before);
+    if (!lifted.length) return;
+    for (const [room] of lifted) invalidated.current.delete(room);
+    setVoided(new Map(invalidated.current));
+  }), [evidence]);
   const [targetRun, setTargetRun] = useState<string>();
   // Re-read live refs both after frames and immediately before dispatch.
   const resolveStop = useCallback((state: Display) => {
     if (!enabled || !access?.stop || !generating || !methods?.has('chat.abort') ||
         !row || row.sessionId !== sessionId || getSessionKey(row) !== key) return;
-    if (voids(invalidated.current, row, connectionEpoch, sessionId, key)) return;
+    if (voids(invalidated.current.get(key), row, connectionEpoch, sessionId, key, evidence)) return;
     const id = stopTarget(row, state, selectedRun());
     return id && !unavailable(id) ? id : undefined;
-  }, [enabled, access?.stop, generating, methods, row, sessionId, key, selectedRun, unavailable, connectionEpoch]);
+  }, [enabled, access?.stop, generating, methods, row, sessionId, key, selectedRun, unavailable, connectionEpoch, evidence]);
   const syncTarget = useCallback(() => {
     const next = resolveStop(display);
     if (targetRun !== next) setTargetRun(next);
@@ -158,8 +175,8 @@ export function useIntervention(
   const stopToken = useMemo(() => ({ scope, targetRun, canStop }), [scope, targetRun, canStop]);
   const actions = useCallback((input: PendingInput) => allowed && methods
     ? actionsFor(input, methods, active) : [], [allowed, methods, active]);
-  const latest = useRef({ scope, actions, canStop, subscribe, resolveStop, stopToken, row });
-  useLayoutEffect(() => { latest.current = { scope, actions, canStop, subscribe, resolveStop, stopToken, row }; });
+  const latest = useRef({ scope, actions, canStop, subscribe, resolveStop, stopToken, row, evidence });
+  useLayoutEffect(() => { latest.current = { scope, actions, canStop, subscribe, resolveStop, stopToken, row, evidence }; });
 
   useLayoutEffect(() => {
     if (!enabled || !sessionId || !methods || (!history && !processes && !own && !access?.stop)) return;
@@ -198,8 +215,8 @@ export function useIntervention(
     function invalidateStop(replaced: boolean) {
       const roster = latest.current.row;
       if (!roster) return;
-      invalidated.current = { row: roster, replaced, epoch: scope.connectionEpoch };
-      setVoided(invalidated.current);
+      invalidated.current.set(key, { row: roster, replaced, epoch: scope.connectionEpoch, before: latest.current.evidence?.started() ?? 0 });
+      setVoided(new Map(invalidated.current));
     }
     function clear() {
       ++seq;

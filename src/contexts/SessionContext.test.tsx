@@ -1,7 +1,7 @@
 import { StrictMode, useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
-import { SessionProvider, useSessionContext } from './SessionContext';
+import { SessionProvider, useSessionContext, type RosterEvidence } from './SessionContext';
 import { getSessionKey, type GatewayEvent } from '@/types';
 import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { sessionPaneState } from '@/lib/paneState';
@@ -188,6 +188,32 @@ describe('SessionContext', () => {
       });
     });
     afterEach(() => { Reflect.deleteProperty(document, 'visibilityState'); });
+
+    it('moves roster read evidence only with list reads that land, unchanged ones too, never with chat events', async () => {
+      const seen: { evidence?: RosterEvidence } = {};
+      function Probe() {
+        const { roster } = useSessionContext();
+        useEffect(() => { seen.evidence = roster; });
+        return null;
+      }
+      render(<SessionProvider><Probe /></SessionProvider>);
+      await tick();
+      const evidence = seen.evidence!;
+      const first = evidence.readAt(key);
+      expect(first).toBeGreaterThan(0);
+      expect(evidence.readAt('agent:main:unknown')).toBe(0);
+      const heard = vi.fn();
+      const off = evidence.subscribe(heard);
+      act(() => subscribedHandler!({ type: 'event', event: 'agent',
+        payload: { sessionKey: key, runId: 'run', stream: 'lifecycle', data: { phase: 'start' } } }));
+      expect(evidence.readAt(key)).toBe(first);
+      const started = evidence.started();
+      act(() => subscribedHandler!(change));
+      await tick();
+      expect(evidence.readAt(key)).toBeGreaterThan(started);
+      expect(heard).toHaveBeenCalled();
+      off();
+    });
 
     it('hands out a new row once a list read that began after an access change lands, though no field moved', async () => {
       const seen: object[] = [];

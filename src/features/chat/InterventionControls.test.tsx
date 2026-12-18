@@ -37,14 +37,22 @@ function setup({ viewer = true, relay = false, listed = methods, modern = true }
   let run: string | null = 'visible';
   const selected = () => run;
   const ended = new Set<string>();
+  // Session list reads as SessionContext reports them: every chat counts as read by each one.
+  let reads = 1;
+  const listeners = new Set<() => void>();
+  const evidence = {
+    started: () => reads, readAt: () => reads,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+  const rosterRead = () => act(() => { reads += 1; listeners.forEach(listener => listener()); });
   const hook = renderHook(({ row, epoch }: { row: Session; epoch: number }) =>
-    useIntervention({ ...gateway, connectionEpoch: epoch }, row.key!, row, selected, true, id => ended.has(id)),
+    useIntervention({ ...gateway, connectionEpoch: epoch }, row.key!, row, selected, true, id => ended.has(id), evidence),
   { initialProps: { row: session as Session, epoch: 1 } });
   const read = async (result: unknown = history()) => {
     rpc.mockResolvedValueOnce(result);
     await act(async () => { await hook.result.current.historyRpc('chat.history', { sessionKey: key }); });
   };
-  return { ...hook, rpc, read, ended, emit: (msg: GatewayEvent) => event(msg), select: (id: string | null) => { run = id; } };
+  return { ...hook, rpc, read, ended, rosterRead, emit: (msg: GatewayEvent) => event(msg), select: (id: string | null) => { run = id; } };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -773,7 +781,7 @@ describe('native intervention', () => {
     expect(h.result.current.intervention?.processes).toBeDefined();
   });
 
-  it('offers no process stop after an access change until a newer roster row confirms write access', async () => {
+  it('offers no process stop after an access change until a session list read begun after it lands', async () => {
     const h = setup();
     await h.read();
     expect(h.result.current.intervention?.processes?.canStop).toBe(true);
@@ -782,7 +790,10 @@ describe('native intervention', () => {
     await h.read();
     h.rerender({ row: session, epoch: 1 });
     expect(h.result.current.intervention?.processes?.canStop).toBe(false);
+    // A chat event patches the row into a new object; that is no list read.
     h.rerender({ row: { ...session }, epoch: 1 });
+    expect(h.result.current.intervention?.processes?.canStop).toBe(false);
+    h.rosterRead();
     expect(h.result.current.intervention?.processes?.canStop).toBe(true);
   });
 
@@ -801,5 +812,23 @@ describe('native intervention', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('button', { name: 'Stop process Watch (p-watch)' })).toHaveFocus();
+  });
+
+  it("keeps each chat's voided Stop until a list read lifts it, also across room switches", async () => {
+    const h = setup();
+    h.select(null);
+    h.rerender({ row: roster, epoch: 1 });
+    await h.read(exact);
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, accessChanged: true } }));
+    const other = { key: 'agent:main:other', sessionId: 'other-1', hasActiveRun: true, activeRunIds: ['other-run'] };
+    h.rerender({ row: other, epoch: 1 });
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: other.key, accessChanged: true } }));
+    h.rerender({ row: { ...roster }, epoch: 1 });
+    await h.read(exact);
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    h.rosterRead();
+    await h.read(exact);
+    expect(h.result.current.intervention?.canStop).toBe(true);
   });
 });

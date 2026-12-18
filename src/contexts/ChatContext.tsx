@@ -167,7 +167,7 @@ const MAX_RESET_RUNS = 128;
 export function ChatProvider({ children }: { children: ReactNode }) {
   const gateway = useGateway();
   const { connectionState, rpc, subscribe, connectionEpoch, interventionAccess } = gateway;
-  const { currentSession, sessions, finishOpeningHistory, noteReply, replyMarkers, markSessionRead, resetRunsRef: sessionResets } = useSessionContext();
+  const { currentSession, sessions, roster, finishOpeningHistory, noteReply, replyMarkers, markSessionRead, resetRunsRef: sessionResets } = useSessionContext();
   const { soundEnabled, speak } = useSettings();
 
   // ─── Shared state ─────────────────────────────────────────────────────────
@@ -308,7 +308,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     Boolean(runsRef.current.get(id)?.finalized) || heartbeatRuns.isHeartbeat(id), [heartbeatRuns]);
   const session = sessions.find(row => getSessionKey(row) === currentSession);
   const { historyRpc, intervention, track, stop: handleAbort, clear: clearIntervention } =
-    useIntervention(gateway, currentSession, session, selectedRun, isGenerating, unavailableRun);
+    useIntervention(gateway, currentSession, session, selectedRun, isGenerating, unavailableRun, roster);
   const msgHook = useChatMessages({
     rpc: historyRpc,
     currentSessionRef,

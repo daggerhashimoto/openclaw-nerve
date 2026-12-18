@@ -13,6 +13,7 @@
  * @module
  */
 
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -148,15 +149,32 @@ export function defaultScratchpadPath(): string {
 }
 
 /** When a process started, in clock ticks since boot (Linux). 0 where /proc is not available. */
-async function startedAt(pid: number | 'self'): Promise<number> {
+/**
+ * When a process started: clock ticks since boot from /proc on Linux, seconds since the epoch from
+ * `ps` elsewhere (macOS). One source per platform, so a marker is only ever compared with its own
+ * kind. 0 when it cannot be read, which never counts as a different process.
+ */
+export async function processStartTime(pid: number, source: 'proc' | 'ps' = process.platform === 'linux' ? 'proc' : 'ps'): Promise<number> {
   try {
-    const stat = await fs.promises.readFile(`/proc/${pid}/stat`, 'utf8');
-    // The command name can hold spaces and parentheses; the fields after its last ')' cannot.
-    const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
-    return Number.isSafeInteger(ticks) ? ticks : 0;
+    if (source === 'proc') {
+      const stat = await fs.promises.readFile(`/proc/${pid}/stat`, 'utf8');
+      // The command name can hold spaces and parentheses; the fields after its last ')' cannot.
+      const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
+      return Number.isSafeInteger(ticks) && ticks > 0 ? ticks : 0;
+    }
+    const out = await new Promise<string>((resolve, reject) => {
+      execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C' }, timeout: 2_000 },
+        (err, stdout) => (err ? reject(err) : resolve(stdout)));
+    });
+    const seconds = Math.floor(Date.parse(out.trim()) / 1000);
+    return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0;
   } catch {
     return 0;
   }
+}
+
+async function startedAt(pid: number | 'self'): Promise<number> {
+  return processStartTime(pid === 'self' ? process.pid : pid);
 }
 
 // A PID alone cannot distinguish two stores in this process. Only the exact marker

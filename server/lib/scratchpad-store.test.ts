@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  processStartTime,
   NoteConflictError,
   NoteDeletedError,
   NoteNotFoundError,
@@ -153,6 +154,14 @@ describe('ScratchpadStore', () => {
     expect(synced).toEqual([data, dir]);
     await nested.create({ id: randomUUID(), text: 'Second' });
     expect(synced).toEqual([data, dir]);
+  });
+
+  it('reads a comparable start time where /proc is missing, as on macOS', async () => {
+    const first = await processStartTime(process.pid, 'ps');
+    expect(first).toBeGreaterThan(1_600_000_000);
+    expect(Math.abs(first - Math.floor((Date.now() - process.uptime() * 1000) / 1000))).toBeLessThanOrEqual(2);
+    expect(await processStartTime(process.pid, 'ps')).toBe(first);
+    expect(await processStartTime(2147483647, 'ps')).toBe(0);
   });
 
   it('syncs and closes the parent directory after rename before acknowledging a save', async () => {

@@ -6,6 +6,7 @@ const TIMEOUT_MS = 15_000;
 export interface NoteSnapshot {
   note: Note;
   revision: number;
+  changed: boolean;
 }
 
 /** What became of a request. `retry` means nobody can say it was done, so it has to be asked again. */
@@ -22,15 +23,15 @@ function isNote(value: unknown): value is Note {
   return typeof note?.id === 'string' && typeof note.text === 'string' && typeof note.version === 'number';
 }
 
-function asSnapshot(note: unknown, revision: unknown): NoteSnapshot | null {
-  return isNote(note) && typeof revision === 'number' ? { note, revision } : null;
+function asSnapshot(note: unknown, revision: unknown, changed: boolean): NoteSnapshot | null {
+  return isNote(note) && typeof revision === 'number' ? { note, revision, changed } : null;
 }
 
 async function request<T>(
   method: string,
   url: string,
   body: unknown,
-  read: (data: Record<string, unknown>) => T | null,
+  read: (data: Record<string, unknown>, status: number) => T | null,
 ): Promise<ApiResult<T>> {
   let res: Response;
   let data: Record<string, unknown> | null;
@@ -47,10 +48,10 @@ async function request<T>(
   }
   if (res.ok) {
     // A proxy or a hotel Wi-Fi page can answer 200 as well. Only Nerve's own answer counts.
-    const value = data && read(data);
+    const value = data && read(data, res.status);
     return value ? { kind: 'ok', value } : { kind: 'retry' };
   }
-  const latest = res.status === 409 && asSnapshot(data?.latest, data?.revision);
+  const latest = res.status === 409 && asSnapshot(data?.latest, data?.revision, false);
   if (latest) return { kind: 'conflict', value: latest };
   if ((res.status === 404 && data?.error === 'not_found') || (res.status === 410 && data?.error === 'deleted')) {
     return { kind: 'deleted' };
@@ -68,14 +69,16 @@ export function listNotes(): Promise<ApiResult<{ notes: Note[]; revision: number
 }
 
 export function createNote({ id, text, createdAt }: OutboxNote): Promise<ApiResult<NoteSnapshot>> {
-  return request('POST', NOTES_URL, { id, text, createdAt }, ({ note, revision }) => {
-    const snapshot = asSnapshot(note, revision);
+  return request('POST', NOTES_URL, { id, text, createdAt }, ({ note, revision }, status) => {
+    const snapshot = asSnapshot(note, revision, status === 201);
     return snapshot?.note.id === id ? snapshot : null;
   });
 }
 
 export function updateNote(id: string, patch: NotePatch): Promise<ApiResult<NoteSnapshot>> {
-  return request('PATCH', `${NOTES_URL}/${encodeURIComponent(id)}`, patch, ({ note, revision }) => asSnapshot(note, revision));
+  return request('PATCH', `${NOTES_URL}/${encodeURIComponent(id)}`, patch, ({ note, revision, changed }) => (
+    asSnapshot(note, revision, changed === true)
+  ));
 }
 
 export function deleteNote(id: string, version: number): Promise<ApiResult<true>> {

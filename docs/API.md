@@ -3847,7 +3847,7 @@ Answers `{ "note": { ... }, "revision": 13 }` with 201. The same `id` again answ
 | `pinned` | `boolean` | Pin or unpin |
 | `archived` | `boolean` | Archive or restore |
 
-Send at least one of `text`, `pinned` and `archived`. Answers `{ "note": { ... }, "revision": 14 }`.
+Send at least one of `text`, `pinned` and `archived`. Answers `{ "note": { ... }, "revision": 14, "changed": true }`. `changed` is `false` when the note already matched the request. As with a repeated POST (200), that revision belongs to the whole file, not necessarily this note. If it is ahead of the client, read the list again.
 
 ### `DELETE /api/scratchpad/notes/:id?version=<version>`
 

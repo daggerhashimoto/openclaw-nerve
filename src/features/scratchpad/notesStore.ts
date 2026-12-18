@@ -37,6 +37,10 @@ const EMPTY: PadState = {
   status: 'idle', notes: [], outbox: [], edits: {}, busy: {}, problems: {}, savedId: null,
 };
 
+function retryDelay(failures: number, result: { kind: string; afterMs?: number }): number {
+  return result.afterMs || Math.min(RETRY_MIN_MS * 2 ** failures, RETRY_MAX_MS);
+}
+
 function newId(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   // randomUUID is missing when Nerve is opened over plain HTTP.
@@ -74,13 +78,18 @@ export function editConflicts(edit: NoteEdit, note: Note): boolean {
 }
 
 export function createNotesStore(outbox: Outbox = deviceOutbox) {
+  // Only the snapshot shown to the operator includes optimistic flags.
   let state = EMPTY;
+  let visible = state;
+  const pendingFlags = new Set<{ id: string; patch: Partial<Pick<Note, 'pinned' | 'archivedAt'>> }>();
   const listeners = new Set<() => void>();
   let running = false;
 
   let revision = 0;
   let refreshing: Promise<void> | null = null;
   let refreshAgain = false;
+  let refreshFailures = 0;
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   let sending = false;
   let sendAgain = false;
@@ -94,6 +103,11 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
 
   function set(next: Partial<PadState>) {
     state = { ...state, ...next };
+    visible = state;
+    for (const { id, patch } of pendingFlags) {
+      const notes = visible.notes.map((note) => note.id === id ? { ...note, ...patch } : note);
+      visible = { ...visible, notes };
+    }
     for (const listener of listeners) listener();
   }
 
@@ -109,6 +123,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   // ── The server's notes ─────────────────────────────────────────────
 
   function refresh(): Promise<void> {
+    clearTimeout(refreshTimer);
     if (refreshing) {
       refreshAgain = true;
       return refreshing;
@@ -119,10 +134,19 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
         const revisionBefore = revision;
         const result = await listNotes();
         if (!running) return;
+        // A second read was requested while this one was on its way. Do not replace newer notes.
+        if (refreshAgain) continue;
         if (result.kind !== 'ok') {
-          if (state.status !== 'ready') set({ status: result.kind === 'unreadable' ? 'unreadable' : 'failed' });
+          if (state.status !== 'ready') {
+            set({ status: result.kind === 'unreadable' ? 'unreadable' : 'failed' });
+          } else {
+            const backoff = retryDelay(refreshFailures, result);
+            refreshFailures += 1;
+            refreshTimer = setTimeout(() => void refresh(), backoff);
+          }
           return;
         }
+        refreshFailures = 0;
         // A change overtook this answer. Without one, a lower revision means the file was replaced.
         if (result.value.revision < revision && revision !== revisionBefore) {
           refreshAgain = true;
@@ -135,15 +159,23 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     return refreshing;
   }
 
-  function receive(newRevision: number, change: (notes: Note[]) => Note[]) {
+  function receive(newRevision: number, change: (notes: Note[]) => Note[], changed: boolean) {
     if (state.status === 'loading') refreshAgain = true;
-    if (state.status !== 'ready' || newRevision === revision) return;
+    if (state.status !== 'ready') {
+      // A confirmed note can leave the outbox even before we have a complete list.
+      set({ notes: change(state.notes) });
+      return;
+    }
+    if (newRevision === revision) return;
     if (newRevision > revision) set({ notes: change(state.notes) });
-    if (newRevision === revision + 1) revision = newRevision;
+    // A retry or conflict can report another note's revision, even the very next one.
+    if (changed && newRevision === revision + 1) revision = newRevision;
     else void refresh();
   }
 
-  const receiveNote = ({ note, revision: newRevision }: NoteSnapshot) => receive(newRevision, (notes) => upsert(notes, note));
+  function receiveNote({ note, revision, changed }: NoteSnapshot) {
+    receive(revision, (notes) => upsert(notes, note), changed);
+  }
 
   // ── Notes on their way ─────────────────────────────────────────────
 
@@ -172,9 +204,9 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
         set({ outbox: state.outbox.map((other) => (other.id === entry.id ? { ...refused, waiting: false } : other)) });
       } else {
         set({ outbox: state.outbox.map((other) => ({ ...other, waiting: true })) });
-        const backoff = Math.min(RETRY_MIN_MS * 2 ** sendFailures, RETRY_MAX_MS);
+        const backoff = retryDelay(sendFailures, result);
         sendFailures += 1;
-        return (result.kind === 'retry' && result.afterMs) || backoff;
+        return backoff;
       }
     }
     sendFailures = 0;
@@ -321,24 +353,22 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   }
 
   function setFlag(id: string, flag: 'pinned' | 'archived', on: boolean): Promise<void> {
-    const before = find(id);
-    if (!before) return Promise.resolve();
-    const show = (value: Pick<Note, 'pinned' | 'archivedAt'>) => set({
-      notes: state.notes.map((note) => (note.id !== id ? note
-        : flag === 'pinned' ? { ...note, pinned: value.pinned } : { ...note, archivedAt: value.archivedAt })),
-    });
+    if (!find(id)) return Promise.resolve();
+    const patch = flag === 'pinned' ? { pinned: on } : { archivedAt: on ? Date.now() : null };
+    const pending = { id, patch };
+    pendingFlags.add(pending);
     setProblem(id, null);
-    show({ pinned: on, archivedAt: on ? Date.now() : null });
     // One at a time, so pin and unpin in a row reach the server in that order.
     flagChanges = flagChanges.then(async () => {
+      if (!pendingFlags.has(pending)) return;
       const result = await updateNote(id, { [flag]: on });
-      if (!running) return;
+      if (!pendingFlags.delete(pending)) return;
       if (result.kind === 'ok') {
         receiveNote(result.value);
+        setProblem(id, null);
       } else if (result.kind === 'deleted') {
         set({ notes: state.notes.filter((note) => note.id !== id) });
       } else {
-        show(before);
         const action = flag === 'pinned' ? (on ? 'pin' : 'unpin') : (on ? 'archive' : 'restore');
         setProblem(id, `Could not ${action} this note. Try again in a moment.`);
       }
@@ -378,10 +408,11 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   }
 
   function handleServerEvent(event: { event: string; data: unknown }): void {
-    if (event.event !== 'scratchpad.changed') return;
+    if (!running || event.event !== 'scratchpad.changed') return;
+    if (state.status === 'idle' && !state.notes.length) return;
     const data = event.data as { revision: number; note?: Note; deletedId?: string };
     const { note, deletedId } = data;
-    receive(data.revision, (notes) => (note ? upsert(notes, note) : notes.filter((other) => other.id !== deletedId)));
+    receive(data.revision, (notes) => (note ? upsert(notes, note) : notes.filter((other) => other.id !== deletedId)), true);
   }
 
   /** Back in touch with the server: send what waited and read what changed meanwhile. */
@@ -396,23 +427,26 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     set({ edits: readEdits() });
     void flush();
     const unsubscribe = subscribeToOnlineStatus((online) => { if (online) handleReconnect(); });
-    const onVisible = () => { if (document.visibilityState === 'visible' && state.outbox.length > 0) void flush(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') void flush(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       running = false;
       unsubscribe();
       document.removeEventListener('visibilitychange', onVisible);
       clearTimeout(sendTimer);
+      clearTimeout(refreshTimer);
+      refreshFailures = 0;
       clearTimeout(noticeTimer);
       // Signed out: no note text stays in memory.
       revision = 0;
       unconfirmed.clear();
+      pendingFlags.clear();
       set(EMPTY);
     };
   }
 
   return {
-    getState: () => state,
+    getState: () => visible,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };

@@ -98,7 +98,7 @@ app.patch('/api/scratchpad/notes/:id', rateLimitGeneral, async (c) => {
   try {
     const { note, revision, changed } = await getScratchpadStore().update(c.req.param('id'), patch);
     if (changed) broadcast('scratchpad.changed', { revision, note });
-    return c.json({ note, revision });
+    return c.json({ note, revision, changed });
   } catch (err) {
     return storeError(c, err);
   }

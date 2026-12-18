@@ -85,6 +85,15 @@ describe('scratchpad routes', () => {
     }
   });
 
+  it('distinguishes a PATCH that changed the note from one that only reports the file revision', async () => {
+    const note = await create();
+    const url = `/api/scratchpad/notes/${note.id}`;
+    expect(await (await send('PATCH', url, { pinned: true })).json()).toMatchObject({ changed: true, revision: 2 });
+    await create('Another note');
+    expect(await (await send('PATCH', url, { pinned: true })).json()).toMatchObject({ changed: false, revision: 3 });
+    expect(events).toHaveLength(3);
+  });
+
   it('pins, archives, restores and deletes, and broadcasts each change', async () => {
     const note = await create();
     const url = `/api/scratchpad/notes/${note.id}`;

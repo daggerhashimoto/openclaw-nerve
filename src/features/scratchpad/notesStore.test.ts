@@ -115,6 +115,16 @@ describe('notes store', () => {
     expect(device.stored.size).toBe(0);
   });
 
+  it('flushes another tab’s outbox entry when this empty tab becomes visible', async () => {
+    const store = await openPage();
+    await device.outbox.put({ id: 'other-tab', text: 'Shared', createdAt: 100 });
+    expect(store.getState().outbox).toEqual([]);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(texts(store)).toEqual(['Shared']);
+    expect(device.stored.size).toBe(0);
+  });
+
   it('sends what a closed page left behind', async () => {
     server.online = false;
     const before = await openPage();
@@ -252,6 +262,108 @@ describe('notes store', () => {
   });
 
   describe('live changes', () => {
+    it('retries a failed reconnect read with backoff until the list is current', async () => {
+      const store = await openPage();
+      server.change(makeNote({ text: 'While away' }));
+      server.replyWith = () => new Response(null, { status: 503 });
+      store.handleReconnect();
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(store.getState().status).toBe('ready');
+      expect(server.sent('GET')).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(server.sent('GET')).toHaveLength(3);
+      server.replyWith = null;
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(texts(store)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(texts(store)).toEqual(['While away']);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(server.sent('GET')).toHaveLength(4);
+    });
+
+    it('cancels a pending read retry on a newer refresh or sign-out', async () => {
+      const store = await openPage();
+      server.replyWith = () => new Response(null, { status: 503 });
+      store.handleReconnect();
+      await settle();
+      server.replyWith = null;
+      store.handleReconnect();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(server.sent('GET')).toHaveLength(3);
+      server.replyWith = () => new Response(null, { status: 503 });
+      store.handleReconnect();
+      await settle();
+      stops.pop()!();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(server.sent('GET')).toHaveLength(4);
+    });
+
+    it.each([false, true])('keeps a confirmed create visible after a failed load (blocked storage: %s)', async (broken) => {
+      device.broken = broken;
+      server.reset([makeNote({ text: 'Older' })]);
+      server.online = false;
+      const store = await openPage();
+      server.online = true;
+      expect(await store.capture('New')).toBe(true);
+      await settle();
+      expect(store.getState()).toMatchObject({ status: 'failed', outbox: [] });
+      expect(texts(store)).toEqual(['New']);
+      store.load();
+      await settle();
+      expect(store.getState().status).toBe('ready');
+      expect(texts(store)).toEqual(['Older', 'New']);
+    });
+
+    it.each(['POST', 'PATCH'])('does not consume another note’s event on an unchanged %s', async (method) => {
+      const note = makeNote({ text: 'Existing' });
+      server.reset([note]);
+      if (method === 'POST') await device.outbox.put({ ...note, refused: true });
+      const store = await openPage();
+      const event = server.change(makeNote({ text: 'Other' }));
+      if (method === 'POST') {
+        await store.resend(note.id);
+      } else {
+        server.replyWith = () => {
+          server.replyWith = null;
+          return Response.json({ note, revision: server.revision, changed: false });
+        };
+        await store.setPinned(note.id, false);
+      }
+      await settle();
+      expect(server.sent(method)).toHaveLength(1);
+      expect(server.sent('GET')).toHaveLength(2);
+      expect(texts(store)).toEqual(['Existing', 'Other']);
+      store.handleServerEvent(event);
+      expect(texts(store)).toEqual(['Existing', 'Other']);
+    });
+
+    it('still applies a delayed event if the read after an unchanged PATCH fails', async () => {
+      const note = makeNote({ text: 'Existing' });
+      server.reset([note]);
+      const store = await openPage();
+      const event = server.change(makeNote({ text: 'Delayed' }));
+      server.replyWith = () => {
+        server.replyWith = () => new Response(null, { status: 503 });
+        return Response.json({ note, revision: server.revision, changed: false });
+      };
+      await store.setPinned(note.id, false);
+      await settle();
+      store.handleServerEvent(event);
+      expect(texts(store)).toEqual(['Existing', 'Delayed']);
+    });
+
+    it('accepts a new POST and a changed PATCH in order without another read', async () => {
+      const store = await openPage();
+      await store.capture('Mine');
+      await settle();
+      const note = server.notes[0];
+      server.replyWith = () => Response.json({ note: { ...note, pinned: true }, revision: 2, changed: true });
+      await store.setPinned(note.id, true);
+      await settle();
+      expect(store.getState().notes[0].pinned).toBe(true);
+      expect(server.sent('GET')).toHaveLength(1);
+    });
+
     it('applies the next change in line without reading the list again', async () => {
       const store = await openPage();
       store.handleServerEvent(server.change(makeNote({ text: 'From the phone' })));
@@ -407,6 +519,47 @@ describe('notes store', () => {
       expect(texts(store)).toEqual(['Much longer']);
       expect(store.getState().problems[note.id]).toMatch(/not deleted/);
     });
+  });
+
+  it('clears a failed pin warning when the queued unpin succeeds', async () => {
+    const note = makeNote();
+    server.reset([note]);
+    const store = await openPage();
+    server.replyWith = () => {
+      server.replyWith = () => Response.json({ note, revision: 0, changed: false });
+      return new Response(null, { status: 503 });
+    };
+    await Promise.all([store.setPinned(note.id, true), store.setPinned(note.id, false)]);
+    expect(store.getState().problems).toEqual({});
+    expect(store.getState().notes).toEqual([note]);
+  });
+
+  it.each(['setPinned', 'setArchived'] as const)('rolls back two failed %s actions to the confirmed note', async (setFlag) => {
+    const note = makeNote();
+    server.reset([note]);
+    const store = await openPage();
+    server.online = false;
+    await Promise.all([store[setFlag](note.id, true), store[setFlag](note.id, false)]);
+    expect(store.getState().notes).toEqual([note]);
+    expect(store.getState().problems[note.id]).toMatch(/Could not (unpin|restore)/);
+  });
+
+  it.each(['setPinned', 'setArchived'] as const)('keeps the first %s success when the queued reversal fails', async (setFlag) => {
+    const note = makeNote();
+    server.reset([note]);
+    const store = await openPage();
+    const confirmed = setFlag === 'setPinned' ? { ...note, pinned: true } : { ...note, archivedAt: 123 };
+    server.replyWith = () => {
+      server.replyWith = () => new Response(null, { status: 503 });
+      return Response.json({ note: confirmed, revision: 1, changed: true });
+    };
+    const first = store[setFlag](note.id, true);
+    const second = store[setFlag](note.id, false);
+    await first;
+    expect(store.getState().notes).toEqual([note]);
+    await second;
+    expect(store.getState().notes).toEqual([confirmed]);
+    expect(store.getState().problems[note.id]).toMatch(/Could not (unpin|restore)/);
   });
 
   it('shows a pin at once and takes it back when the server cannot be reached', async () => {

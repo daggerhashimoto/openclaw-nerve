@@ -2068,6 +2068,20 @@ describe('App scratchpad', () => {
     expect(field).not.toBeInTheDocument();
   });
 
+  it('leaves Escape to a ringing call while the desktop Notes dock stays open', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Notes' }));
+    const dock = await screen.findByRole('complementary', { name: 'Notes' });
+    await act(async () => {});
+    ring();
+    await screen.findByTestId('incoming-call-answer');
+    (document.activeElement as HTMLElement | null)?.blur();
+    // The first Escape silences the ringer; the second one must not reach Notes either.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.getByRole('complementary', { name: 'Notes' })).toBe(dock);
+  });
+
   it.each(['capture', 'phone pad', 'closed'])('gives incoming and answered calls priority over Notes (%s)', async (surface) => {
     if (surface === 'phone pad') {
       const match = window.matchMedia;

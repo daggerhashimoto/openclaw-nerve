@@ -187,10 +187,19 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   // so an older answer cannot undo a newer event. It does not move the list's revision.
   const partialRevisions = new Map<string, number>();
 
+  /** A note this device saw deleted. Before a complete list, nothing older may bring it back. */
+  function removedHere(id: string) {
+    if (state.status !== 'ready') partialRevisions.set(id, Number.POSITIVE_INFINITY);
+    // A list read that began before the delete would show the note again.
+    if (state.status === 'loading') refreshAgain = true;
+    set({ notes: state.notes.filter((other) => other.id !== id) });
+  }
+
   function receive(newRevision: number, id: string, change: (notes: Note[]) => Note[], changed: boolean) {
     if (state.status === 'loading') refreshAgain = true;
     if (state.status !== 'ready') {
-      if (newRevision < (partialRevisions.get(id) ?? 0)) return;
+      // A snapshot no newer than what this note already showed, or one of a note deleted here, is stale.
+      if (newRevision <= (partialRevisions.get(id) ?? -1)) return;
       partialRevisions.set(id, newRevision);
       // A confirmed note can leave the outbox even before we have a complete list.
       set({ notes: change(state.notes) });
@@ -426,7 +435,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     } else if (result.kind === 'conflict') {
       receiveNote(result.value);
     } else if (result.kind === 'deleted') {
-      set({ notes: state.notes.filter((other) => other.id !== id) });
+      removedHere(id);
     } else {
       setProblem(id, 'Could not save. Your text is kept here, so try again in a moment.');
     }
@@ -473,7 +482,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
         receiveNote(result.value);
         setProblem(id, null);
       } else if (result.kind === 'deleted') {
-        set({ notes: state.notes.filter((note) => note.id !== id) });
+        removedHere(id);
       } else {
         const action = flag === 'pinned' ? (on ? 'pin' : 'unpin') : (on ? 'archive' : 'restore');
         setProblem(id, `Could not ${action} this note. Try again in a moment.`);
@@ -504,7 +513,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     if (active !== session) return;
     set({ busy: without(state.busy, id) });
     if (result.kind === 'ok' || result.kind === 'deleted') {
-      set({ notes: state.notes.filter((other) => other.id !== id) });
+      removedHere(id);
       dropEdit(id);
     } else if (result.kind === 'conflict') {
       receiveNote(result.value);

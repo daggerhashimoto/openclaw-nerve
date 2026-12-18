@@ -48,6 +48,7 @@ export function ScratchpadPad({ scratchpad, inChat }: { scratchpad: Scratchpad; 
       <LazyPad
         placement={phone ? 'screen' : beside ? 'beside' : 'over'}
         suspended={phone && scratchpad.callHasPriority}
+        callActive={scratchpad.callHasPriority}
         onClose={closePad}
         onNewNote={openCapture}
         returnFocusRef={returnFocusRef}

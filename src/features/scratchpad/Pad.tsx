@@ -10,6 +10,8 @@ interface PadProps {
   /** The whole screen on a phone; beside the room, or over its right end, on anything wider. */
   placement: 'screen' | 'beside' | 'over';
   suspended: boolean;
+  /** A call is ringing or open: Escape and Back belong to it, also while the dock stays. */
+  callActive?: boolean;
   onClose: () => void;
   onNewNote: () => void;
   /** Where focus goes when the pad closes. */
@@ -76,10 +78,10 @@ function PadScreen({ onClose, onNewNote, returnFocusRef, filters }: PadViewProps
   );
 }
 
-function PadDock({ placement, onClose, onNewNote, returnFocusRef, filters }: PadViewProps) {
+function PadDock({ placement, callActive = false, onClose, onNewNote, returnFocusRef, filters }: PadViewProps) {
   const panelRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  useBackHandler(true, onClose);
+  useBackHandler(!callActive, onClose);
 
   useEffect(() => {
     rememberFocus(returnFocusRef, panelRef.current);
@@ -90,7 +92,7 @@ function PadDock({ placement, onClose, onNewNote, returnFocusRef, filters }: Pad
   // Escape is the pad's while focus is in it or nowhere. In the composer it still stops a reply.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (callActive || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
       const target = event.target as Node | null;
       if (target !== document.body && !panelRef.current?.contains(target)) return;
       event.preventDefault();
@@ -98,7 +100,7 @@ function PadDock({ placement, onClose, onNewNote, returnFocusRef, filters }: Pad
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [callActive, onClose]);
 
   return (
     <div className="scratchpad-dock" data-placement={placement}>

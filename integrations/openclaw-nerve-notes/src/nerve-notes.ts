@@ -243,15 +243,22 @@ function formatRevision(value: unknown): string {
   return typeof value === 'number' && Number.isFinite(value) ? `, revision ${value}` : '';
 }
 
+/** Answers to a write that do not say whether Nerve applied it. */
+const WRITE_UNCERTAIN_STATUSES = new Set([500, 502, 504]);
+
 function previewText(text: string, max = PREVIEW_CHARS): string {
   const oneLine = text.replace(/\s+/g, ' ').trim();
   const chars = Array.from(oneLine);
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : oneLine;
 }
 
-/** Note-derived content cannot carry the frame's marker spelling. */
+/**
+ * Note-derived content cannot carry the frame's marker spelling. Only a marker look-alike is
+ * touched, so ordinary text (a shell here-string `<<<`, say) comes back exactly as stored and a
+ * get, edit, update round trip never rewrites it. The random nonce is what makes a frame unforgeable.
+ */
 function neutralizeNoteData(text: string): string {
-  return text.replaceAll('<<<', '‹‹‹');
+  return text.replace(/<<<(?=\s*(?:END_)?NERVE_NOTES_DATA)/giu, '‹‹‹');
 }
 
 function frameNoteData(text: string, nonce: string): string[] {
@@ -599,6 +606,12 @@ export async function runNerveNotes(
           writeLostError(writeAction, `could not read Nerve's response: ${describeError(error)}`);
         }
         fail(token, `Could not read Nerve's notes response: ${describeError(error)}`);
+      }
+      // A 500 can come after the store committed the write (the directory sync runs after the
+      // rename), and a proxy's 502 or 504 says nothing about whether Nerve applied it.
+      if (writeAction && WRITE_UNCERTAIN_STATUSES.has(response.status)) {
+        if (attempt < maxAttempts) continue;
+        writeLostError(writeAction, `Nerve answered ${response.status}`);
       }
       if (!response.ok && !(options.acceptStatuses ?? []).includes(response.status)) {
         throwNotesHttpError(response, body, { noteId: options.noteId, origin }, token);

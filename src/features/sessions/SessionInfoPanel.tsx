@@ -72,12 +72,20 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
   const open = hover === 'open';
   const dismiss = useCallback(() => setHover('idle'), []);
 
-  useEffect(() => {
-    if (!hovering) return;
+  const pending = hover === 'pending';
 
+  // The open delay follows the pending state, not the hover as a whole, so a leave and a
+  // re-enter that React batches together (open, idle, pending) still arm a fresh timer.
+  useEffect(() => {
+    if (!pending) return;
     const timer = setTimeout(() => {
       setHover(current => current === 'pending' ? 'open' : current);
     }, 500);
+    return () => clearTimeout(timer);
+  }, [pending]);
+
+  useEffect(() => {
+    if (!hovering) return;
     // A session row can change under the pointer without delivering a mouseleave.
     const handleMove = (event: PointerEvent) => {
       if (!triggerRef.current?.contains(event.target as Node)) dismiss();
@@ -89,7 +97,6 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
     document.addEventListener('keydown', handleKey);
     window.addEventListener('blur', dismiss);
     return () => {
-      clearTimeout(timer);
       document.removeEventListener('pointermove', handleMove, true);
       document.removeEventListener('keydown', handleKey);
       window.removeEventListener('blur', dismiss);
@@ -156,7 +163,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
     <div
       ref={triggerRef}
       className="relative flex-1 min-w-0"
-      onMouseEnter={() => { if (!hovering) setHover('pending'); }}
+      onMouseEnter={() => setHover(current => current === 'idle' ? 'pending' : current)}
       onMouseLeave={dismiss}
       onPointerCancel={dismiss}
     >

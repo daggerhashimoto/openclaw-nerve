@@ -21,9 +21,11 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
   const enabled = connectionState === 'connected' && nativeAttention?.progress && methods?.has('progressCard.get')
     && (!target.params.agentId || nativeAttention.progressAgentScope);
   const [card, setCard] = useState<ProgressCard | null>(null);
-  const [stale, setStale] = useState(false);
+  const [readState, setReadState] = useState<'current' | 'updating' | 'stale'>('current');
   const [retry, reload] = useReducer((n: number) => n + 1, 0);
   const minimumRevision = useRef(0);
+  // A gateway event can arrive before React disables the previous card's action.
+  const confirmRevision = useCallback((revision: number) => revision === minimumRevision.current, []);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const recheck = useCallback(() => {
     if (retryTimer.current === undefined) reload();
@@ -40,7 +42,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
     }
 
     function retryRead(allowRetry: boolean, delay = 2000) {
-      setStale(true);
+      setReadState('stale');
       if (allowRetry) retryTimer.current = setTimeout(() => void read(false), Math.max(2000, delay));
     }
 
@@ -55,14 +57,14 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
         const next = parseProgressCard(result?.card, target.key);
         if (next && next.revision < minimumRevision.current) return retryRead(allowRetry);
         minimumRevision.current = next?.revision ?? 0;
-        setStale(false);
+        setReadState('current');
         setCard(next);
         if (result?.card === null) onClear?.();
       } catch (error) {
         if (closed || sequence !== request) return;
         if (!transient(error)) {
           minimumRevision.current = 0;
-          setStale(false);
+          setReadState('current');
           setCard(null);
           return;
         }
@@ -77,9 +79,9 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
       const hint = change.revision;
       if (hint !== null && !(typeof hint === 'number' && Number.isSafeInteger(hint) && hint > minimumRevision.current)) return;
       minimumRevision.current = hint ?? 0;
+      setReadState(hint === null ? 'current' : 'updating');
       // A replacement can overtake the read that would have returned an empty card.
       if (hint === null) {
-        setStale(false);
         setCard(null);
         onClear?.();
       }
@@ -107,7 +109,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
         if (expiresAt > Date.now()) schedule();
         else {
           minimumRevision.current = 0;
-          setStale(false);
+          setReadState('current');
           setCard(null);
           onClear?.();
         }
@@ -117,5 +119,10 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
     return () => clearTimeout(timer);
   }, [expiresAt, onClear]);
 
-  return { card: enabled ? card : null, stale: Boolean(enabled && stale), reload, recheck, target };
+  return {
+    card: enabled ? card : null,
+    stale: Boolean(enabled && readState === 'stale'),
+    confirmRevision: enabled && readState === 'current' ? confirmRevision : undefined,
+    reload, recheck, target,
+  };
 }

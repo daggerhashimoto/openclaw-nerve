@@ -566,6 +566,32 @@ describe('session progress preview', () => {
 });
 
 describe('progress updates', () => {
+  it('blocks updates from the instant a newer save is announced until its card loads', async () => {
+    let finish!: (value: unknown) => void;
+    rpc.mockResolvedValueOnce(snapshot(1))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ status: 'accepted', revision: 2 });
+    render(widget());
+    await screen.findByText('Check 1');
+    const button = ask();
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({ type: 'event', event: 'progressCard.changed', payload: { sessionKey: key, revision: 2 } });
+      }
+      fireEvent.click(button);
+    });
+    expect(screen.getByText('Check 1')).toBeInTheDocument();
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(ask()).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    fireEvent.click(button);
+    expect(rpc).toHaveBeenCalledTimes(2);
+    await act(async () => finish(snapshot(2)));
+    expect(screen.getByText('Check 2')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(ask()); });
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual(['progressCard.get', 'progressCard.get', 'progressCard.refresh']);
+  });
+
   it('keeps reads available without granting an update to read-only users or restricted sessions', async () => {
     rpc.mockResolvedValueOnce(snapshot(1));
     gateway.nativeAttention.progressWrite = false;
@@ -814,6 +840,26 @@ describe('progress updates', () => {
       expect(params).toEqual({ sessionKey: key, idempotencyKey: expect.any(String) });
     }
     expect(requests[1][1]).not.toEqual(requests[0][1]);
+  });
+
+  it.each([false, true])('starts a fresh request only after a confirmed terminal failure (terminal %s)', async terminal => {
+    const code = terminal ? 'PROGRESS_CARD_REFRESH_TERMINAL' : 'BUSY';
+    rpc.mockResolvedValueOnce(snapshot(1))
+      .mockRejectedValueOnce(new GatewayRequestError('Unavailable', 'UNAVAILABLE', { code }))
+      .mockResolvedValueOnce({ status: 'accepted', revision: 1 });
+    render(widget());
+    await screen.findByText('Check 1');
+    await act(async () => { fireEvent.click(ask()); });
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(terminal ? 'The agent couldn’t update this card.' : 'Couldn’t request an update.')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry progress update' })); });
+    const requests = rpc.mock.calls.filter(([method]) => method === 'progressCard.refresh');
+    expect(requests).toHaveLength(2);
+    for (const [, params] of requests) {
+      expect(params).toEqual({ sessionKey: key, idempotencyKey: expect.any(String) });
+    }
+    if (terminal) expect(requests[1][1]).not.toEqual(requests[0][1]);
+    else expect(requests[1][1]).toEqual(requests[0][1]);
   });
 
   it('rechecks once after a delay and reuses the same key on explicit retry', async () => {

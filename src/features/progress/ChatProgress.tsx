@@ -5,6 +5,7 @@ import { Pane } from '@/components/ui/Pane';
 import { useGateway } from '@/contexts/GatewayContext';
 import { writable as sessionWritable } from '@/features/chat/intervention';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { isGatewayRefusal } from '@/lib/gatewayRequestError';
 import { getSessionKey, type Session } from '@/types';
 import { summarizeProgress, type ProgressCard } from './cardModel';
 import { ProgressDetails, ProgressReadError } from './ProgressDetails';
@@ -41,9 +42,10 @@ function startsNewTask(choice: Choice, card: ProgressCard, { startedAt = 0, ende
   return start > observedThrough || (running && idleRevision !== undefined);
 }
 
-type Update = { baseline: number; idempotencyKey: string } & (
-  | { status: 'waiting'; deadline: number }
-  | { status: 'sending' | 'failed' | 'late' }
+type Update = { baseline: number } & (
+  | { status: 'waiting'; idempotencyKey: string; deadline: number }
+  | { status: 'sending' | 'failed' | 'late'; idempotencyKey: string }
+  | { status: 'terminal'; idempotencyKey?: never }
 );
 
 interface Room {
@@ -135,7 +137,7 @@ function SessionProgress(props: SessionProgressProps) {
     sessionKey, agentId, startedAt, endedAt, runStartedAt, running, compact, writable, choice,
     update, replaceUpdate, onChoose, onClear,
   } = props;
-  const { card, stale, reload, recheck, target } = useProgressCard(sessionKey, { agentId, onClear });
+  const { card, stale, confirmRevision, reload, recheck, target } = useProgressCard(sessionKey, { agentId, onClear });
   const detailsId = useId();
 
   const newTask = choice && card && startsNewTask(choice, card, props);
@@ -192,7 +194,7 @@ function SessionProgress(props: SessionProgressProps) {
               dateTime={updated.toISOString()} title={'Updated ' + updated.toLocaleString()}>
               {updated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </time>}
-            {writable && !stale && <RequestUpdate revision={card.revision} params={target.params}
+            {writable && !stale && <RequestUpdate revision={card.revision} confirmRevision={confirmRevision} params={target.params}
               pending={answered ? undefined : update} replaceUpdate={replaceUpdate} />}
             <button type="button" className="progress-ask" aria-label="Dismiss task progress"
               title="Hide progress for this task" onClick={() => choose('dismissed')}>
@@ -211,16 +213,24 @@ function SessionProgress(props: SessionProgressProps) {
 interface RequestProps {
   params: { sessionKey: string; agentId?: string };
   revision: number;
+  confirmRevision: ((revision: number) => boolean) | undefined;
   pending?: Update;
   replaceUpdate: ReplaceUpdate;
 }
 
-function RequestUpdate({ params, revision, pending, replaceUpdate }: RequestProps) {
+const updateMessages = {
+  late: 'No update yet.',
+  terminal: 'The agent couldn’t update this card.',
+  failed: 'Couldn’t request an update.',
+};
+
+function RequestUpdate({ params, revision, confirmRevision, pending, replaceUpdate }: RequestProps) {
   const { rpc } = useGateway();
-  const busy = pending?.status === 'sending' || pending?.status === 'waiting';
+  const status = pending?.status;
+  const busy = status === 'sending' || status === 'waiting';
 
   async function request() {
-    if (busy) return;
+    if (busy || !confirmRevision?.(revision)) return;
     const idempotencyKey = pending?.idempotencyKey ?? crypto.randomUUID?.() ??
       'progress-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     const attempt: Update = { idempotencyKey, baseline: Math.max(revision, pending?.baseline ?? 0), status: 'sending' };
@@ -236,9 +246,14 @@ function RequestUpdate({ params, revision, pending, replaceUpdate }: RequestProp
         });
         return;
       }
-    } catch {
-      // The gateway may have accepted the request before the connection failed.
+    } catch (error) {
+      const details = isGatewayRefusal(error) ? error.details : null;
+      if (details && typeof details === 'object' && 'code' in details && details.code === 'PROGRESS_CARD_REFRESH_TERMINAL') {
+        replaceUpdate(attempt, { status: 'terminal', baseline: revision });
+        return;
+      }
     }
+    // Otherwise the gateway may have accepted the request before the connection failed.
     replaceUpdate(attempt, { ...attempt, status: 'failed' });
   }
 
@@ -246,12 +261,12 @@ function RequestUpdate({ params, revision, pending, replaceUpdate }: RequestProp
     : pending ? 'Retry progress update' : 'Ask agent for a progress update';
   return (
     <>
-      {pending && !busy && (
+      {status && !busy && (
         <span className="order-last basis-full px-2 pb-1 text-muted-foreground" role="status">
-          {pending.status === 'failed' ? 'Couldn’t request an update.' : 'No update yet.'}
+          {updateMessages[status]}
         </span>
       )}
-      <button type="button" aria-label={label} title={label} className="progress-ask progress-request" onClick={request} disabled={busy}>
+      <button type="button" aria-label={label} title={label} className="progress-ask progress-request" onClick={request} disabled={busy || !confirmRevision}>
         <RefreshCw size={14} className={busy ? 'motion-safe:animate-spin' : undefined} aria-hidden="true" />
         <span>{busy ? 'Waiting' : pending ? 'Retry update' : 'Ask for update'}</span>
       </button>

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { demoTiming as page } from '../../../server/lib/demo-timing';
 import { MessageBubble } from '../chat/MessageBubble';
@@ -104,4 +104,16 @@ it('opens workspace HTML only on request and passes the decoded relative path', 
   expect(open).not.toHaveBeenCalled();
   fireEvent.click(action);
   expect(open).toHaveBeenCalledWith(action, 'projects/My report.HTML');
+});
+
+it('previews an empty workspace HTML file as an empty page', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'HEAD'
+    ? new Response(null, { headers: { 'Content-Type': 'text/html' } })
+    : new Response(JSON.stringify({ ok: true, content: '' }), { headers: { 'Content-Type': 'application/json' } })));
+  const { container } = render(<CanvasPanel compact={false} close={vi.fn()} path="docs/empty.html" />);
+  await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+  expect(container.querySelector('iframe')!.getAttribute('src')).toBe('/api/files/read?path=docs%2Fempty.html&preview=' +
+    'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Source' })).toBeEnabled();
 });

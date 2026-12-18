@@ -597,8 +597,15 @@ describe('file-browser routes', () => {
       const digest = (await import('node:crypto')).createHash('sha256').update(html).digest('hex');
       const url = '/api/files/read?path=test.html&preview=' + digest;
       const headers = { 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'same-origin' };
-      expect((await app.request(url)).status).toBe(403);
-      expect((await app.request(url, { headers: { ...headers, 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(403);
+      // Plain HTTP on a tailnet IP: the browser sends no fetch metadata, and the CSP sandbox still applies.
+      const bare = await app.request(url);
+      expect(bare.status).toBe(200);
+      expect(bare.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+      for (const wrong of [{ 'Sec-Fetch-Site': 'cross-site' }, { 'Sec-Fetch-Site': 'same-site' }, { 'Sec-Fetch-Dest': 'document' },
+        { 'Sec-Fetch-Dest': 'empty' }, { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': undefined }]) {
+        const sent = Object.fromEntries(Object.entries({ ...headers, ...wrong }).filter(([, value]) => value !== undefined)) as Record<string, string>;
+        expect((await app.request(url, { headers: sent })).status).toBe(403);
+      }
       expect((await app.request(url.replace('test.html', 'MEMORY.md'), { headers })).status).toBe(403);
       expect((await app.request(url.replace('test.html', '../test.html'), { headers })).status).toBe(403);
       const res = await app.request(url, { headers });

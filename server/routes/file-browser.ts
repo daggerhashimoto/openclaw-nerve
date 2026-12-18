@@ -649,6 +649,16 @@ app.get('/api/files/resolve', async (c) => {
 
 // Only a same-origin iframe may render the exact snapshot fetched by Canvas.
 // Ordinary file reads remain JSON, including for HTML.
+// Browsers send fetch metadata only to trustworthy origins (HTTPS, localhost), so a tailnet IP over
+// plain HTTP gets none. Where it is sent it must name a same-origin frame, or the panel's HEAD check.
+// Either way the CSP sandbox below gives the page an opaque origin without the app's cookies or API.
+function previewFetchAllowed(c: Context) {
+  const dest = c.req.header('Sec-Fetch-Dest');
+  const site = c.req.header('Sec-Fetch-Site');
+  if (site !== undefined && site !== 'same-origin') return false;
+  return dest === undefined || dest === 'iframe' || (dest === 'empty' && c.req.method === 'HEAD');
+}
+
 function previewResponse(c: Context, content: string, digest: string) {
   if (Buffer.byteLength(content) > MAX_FILE_SIZE) return c.body(null, 413);
   if (createHash('sha256').update(content).digest('hex') !== digest) return c.body(null, 409);
@@ -668,10 +678,7 @@ function previewResponse(c: Context, content: string, digest: string) {
 app.get('/api/files/read', async (c) => {
   const preview = c.req.query('preview');
   if (preview !== undefined && (!/^[a-f0-9]{64}$/.test(preview) ||
-      !/\.html?$/i.test(c.req.query('path') ?? '') ||
-      !['iframe', 'empty'].includes(c.req.header('Sec-Fetch-Dest') ?? '') ||
-      c.req.header('Sec-Fetch-Site') !== 'same-origin' ||
-      (c.req.header('Sec-Fetch-Dest') === 'empty' && c.req.method !== 'HEAD'))) {
+      !/\.html?$/i.test(c.req.query('path') ?? '') || !previewFetchAllowed(c))) {
     return c.body(null, 403);
   }
   const filePath = c.req.query('path');

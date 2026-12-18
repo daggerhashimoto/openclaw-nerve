@@ -50,7 +50,8 @@ function DocumentView({ retry, path, agentId }: Target & { retry: () => void }) 
     const { signal } = controller;
     void verify(signal, { path, agentId }).then(result => {
       if (signal.aborted) return;
-      if (result.source && result.url) {
+      // An empty file is a valid, empty page.
+      if (typeof result.source === 'string' && result.url) {
         setUrl(result.url);
         setSource(result.source);
       }
@@ -90,7 +91,7 @@ function DocumentView({ retry, path, agentId }: Target & { retry: () => void }) 
     <>
       <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1">
         <button className={control} aria-pressed={!raw} onClick={() => setRaw(false)}>Preview</button>
-        <button className={control} aria-pressed={raw} disabled={!source} onClick={() => setRaw(true)}>Source</button>
+        <button className={control} aria-pressed={raw} disabled={!url} onClick={() => setRaw(true)}>Source</button>
         <span className="ml-auto px-2 text-xs text-muted-foreground">{path ? 'Workspace HTML · sandbox' : 'Reviewed HTML · sandbox'}</span>
       </div>
       {error && !raw && (
@@ -101,7 +102,7 @@ function DocumentView({ retry, path, agentId }: Target & { retry: () => void }) 
       )}
       {!error && !ready && !raw && <p role="status" className="p-4 text-sm">Loading preview…</p>}
       {raw && <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-4 font-mono text-xs">{source}</pre>}
-      {source && !error && (
+      {url && !error && (
         <iframe title={path ?? demoTiming.title} className="min-h-0 w-full flex-1 border-0" hidden={raw || !ready}
           src={url} sandbox="allow-scripts" referrerPolicy="no-referrer" onLoad={checkFrame} />
       )}

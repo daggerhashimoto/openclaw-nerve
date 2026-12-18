@@ -76,6 +76,22 @@ describe('Workbench Night editor', () => {
     expect(screen.getByRole('button', { name: 'Save to preview' })).toBeDisabled();
   });
 
+  it('shows the editor with its error when the previewed file fails, and returns focus to Preview on close', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    const html = { ...file, name: 'report.html', path: 'docs/report.html' };
+    const { rerender } = render(<TabbedContentArea {...props} activeTab={html.path} openFiles={[html]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(screen.getByRole('region', { name: 'Canvas' })).toBeInTheDocument();
+    expect((await screen.findByTestId('file-editor')).parentElement).toHaveClass('hidden');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('button', { name: 'Preview' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    rerender(<TabbedContentArea {...props} activeTab={html.path} openFiles={[{ ...html, error: 'File was deleted' }]} />);
+    expect(screen.queryByRole('region', { name: 'Canvas' })).toBeNull();
+    expect(screen.getByTestId('file-editor').parentElement).not.toHaveClass('hidden');
+    vi.unstubAllGlobals();
+  });
+
   it('keeps repeated intermediate folders distinct and a file named chat separate from Chat', () => {
     const files = ['a/one/common', 'b/one/common', 'a/two/common', 'b/two/common']
       .map(parent => ({ ...file, path: parent + '/guide.md' }));

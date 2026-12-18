@@ -180,16 +180,30 @@ async function ownerEnded(marker: string): Promise<boolean> {
   return now !== 0 && now !== started;
 }
 
+function unsupportedDirectorySync(err: unknown): boolean {
+  // Linux accepts a read-only directory handle. fsync can report EINVAL for
+  // unsupported descriptors; other filesystems report operation-not-supported.
+  const code = (err as NodeJS.ErrnoException).code;
+  return code === 'EINVAL' || code === 'ENOTSUP' || code === 'EOPNOTSUPP';
+}
+
 async function syncDirectory(directory: string): Promise<void> {
+  let dir: fs.promises.FileHandle;
   try {
-    const dir = await fs.promises.open(directory, 'r');
-    try {
-      await dir.sync();
-    } finally {
-      await dir.close();
-    }
-  } catch {
-    // Best effort: some platforms do not allow opening or syncing directories.
+    dir = await fs.promises.open(directory, 'r');
+  } catch (err) {
+    // Some platforms refuse directory handles outright. These codes are only
+    // expected on open, not when flushing or closing a handle we already got.
+    const code = (err as NodeJS.ErrnoException).code;
+    if (unsupportedDirectorySync(err) || code === 'EISDIR' || code === 'EPERM' || code === 'EACCES') return;
+    throw err;
+  }
+  try {
+    await dir.sync();
+  } catch (err) {
+    if (!unsupportedDirectorySync(err)) throw err;
+  } finally {
+    await dir.close();
   }
 }
 
@@ -295,7 +309,10 @@ export class ScratchpadStore {
       const release = await acquireWriterLock(this.filePath);
       try {
         await removeAbandonedSnapshots(this.filePath);
-        return await write();
+        const result = await write();
+        // Even a no-op retry can be the first successful sync after a rename.
+        await syncDirectory(path.dirname(this.filePath));
+        return result;
       } finally {
         await release();
       }
@@ -403,8 +420,6 @@ export class ScratchpadStore {
       await fs.promises.unlink(tmp).catch(() => {});
       throw err;
     }
-    // Persist the rename too, where the filesystem supports syncing directories.
-    await syncDirectory(path.dirname(this.filePath));
     return data.revision;
   }
 }

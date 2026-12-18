@@ -166,12 +166,46 @@ describe('ScratchpadStore', () => {
       if (name !== path.dirname(file)) return open(name, flags, mode);
       events.push('open ' + flags);
       return {
-        sync: async () => { events.push('sync'); throw new Error('unsupported'); },
+        sync: async () => { events.push('sync'); throw Object.assign(new Error('unsupported'), { code: 'EINVAL' }); },
         close: async () => { events.push('close'); },
       } as unknown as fs.FileHandle;
     });
     await store.create({ id: randomUUID(), text: 'Durable' });
     expect(events).toEqual(['rename', 'open r', 'sync', 'close']);
+  });
+
+  it.each([
+    ['open', 'EMFILE'], ['sync', 'EIO'], ['sync', 'EACCES'], ['close', 'EIO'],
+  ])('fails a save on directory %s error %s after rename', async (stage, code) => {
+    const { open } = fs;
+    const error = Object.assign(new Error(code), { code });
+    const close = vi.fn(async () => { if (stage === 'close') throw error; });
+    vi.spyOn(fs, 'open').mockImplementation(async (name, flags, mode) => {
+      if (name !== path.dirname(file)) return open(name, flags, mode);
+      if (stage === 'open') throw error;
+      return {
+        sync: async () => { if (stage === 'sync') throw error; },
+        close,
+      } as unknown as fs.FileHandle;
+    });
+    await expect(store.create({ id: randomUUID(), text: 'Pending' })).rejects.toBe(error);
+    expect((await store.list()).revision).toBe(1);
+    expect(close).toHaveBeenCalledTimes(stage === 'open' ? 0 : 1);
+  });
+
+  it('syncs an existing note on each create retry before confirming it', async () => {
+    const input = { id: randomUUID(), text: 'Pending' };
+    const first = await store.create(input);
+    const { open } = fs;
+    const sync = vi.fn().mockRejectedValueOnce(Object.assign(new Error('I/O failure'), { code: 'EIO' }))
+      .mockResolvedValue(undefined);
+    vi.spyOn(fs, 'open').mockImplementation(async (name, flags, mode) => {
+      if (name !== path.dirname(file)) return open(name, flags, mode);
+      return { sync, close: async () => {} } as unknown as fs.FileHandle;
+    });
+    await expect(store.create(input)).rejects.toThrow('I/O failure');
+    await expect(store.create(input)).resolves.toEqual({ ...first, changed: false });
+    expect(sync).toHaveBeenCalledTimes(2);
   });
 
   it('removes abandoned snapshots before deleting a note but leaves unrelated files alone', async () => {

@@ -30,7 +30,7 @@ export function progressTarget(sessionKey: string, agentId?: string | null) {
 // OpenClaw allows one measured progress element at the start of an otherwise Markdown note.
 // Only the label and numeric values cross into the UI. No agent-authored HTML is mounted.
 function parseNote(markdown: string): Pick<ProgressCard, 'measure' | 'note'> {
-  const tag = /^<progress\b([^<>]*)>\s*<\/progress>/i.exec(markdown);
+  const tag = /^<progress\b((?:"[^"]*"|'[^']*'|[^<>"'])*)>\s*<\/progress>/i.exec(markdown);
   if (!tag) return { note: markdown };
   const note = markdown.slice(tag[0].length).trim();
   const attrs = new Map<string, string>();

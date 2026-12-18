@@ -1,18 +1,21 @@
+import { useGateway } from '@/contexts/GatewayContext';
 import { summarizeProgress } from '@/features/progress/cardModel';
-import { ProgressDetails } from '@/features/progress/ProgressDetails';
+import { ProgressDetails, ProgressReadError } from '@/features/progress/ProgressDetails';
 import { useProgressCard } from '@/features/progress/useProgressCard';
 import type { WorkingSlot } from './buildWorkingSlots';
 
 export function SlotProgress({ slot }: { slot: WorkingSlot }) {
+  const { nativeAttention } = useGateway();
   const target = slot.progress;
   if (!target || !slot.sessionKey) return null;
-  return <PlanDetails key={JSON.stringify([target.epoch, slot.sessionKey, target.sessionId, slot.agentId])}
-    sessionKey={slot.sessionKey} agentId={slot.agentId} refresh={target.refresh} />;
+  const agentId = nativeAttention?.progressAgentScope ? slot.agentId : undefined;
+  return <PlanDetails key={JSON.stringify([target.epoch, slot.sessionKey, target.sessionId, slot.agentId, agentId])}
+    sessionKey={slot.sessionKey} agentId={agentId} refresh={target.refresh} />;
 }
 
 function PlanDetails({ sessionKey, agentId, refresh }: { sessionKey: string; agentId?: string; refresh: number }) {
   const { card, stale, reload } = useProgressCard(sessionKey, { agentId, refresh });
-  if (!card) return null;
+  if (!card) return stale ? <ProgressReadError reload={reload} /> : null;
   const { done, headline } = summarizeProgress(card);
   return (
     <details className="min-w-0 break-words text-[0.867rem] text-muted-foreground">

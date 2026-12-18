@@ -205,7 +205,7 @@ function LiveChatPanel(props: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyo
 export default function App({ onLogout }: AppProps) {
   // Gateway state
   const {
-    connectionState, connectionEpoch, connectError, reconnectAttempt, retryNow, model,
+    connectionState, connectError, reconnectAttempt, retryNow, model,
   } = useGateway();
 
   // Browser connectivity, so the installed app can say plainly when nothing can be sent.
@@ -1633,7 +1633,6 @@ export default function App({ onLogout }: AppProps) {
             onCall={currentRootAgentId ? handleCallAgent : undefined}
             progressCard={
               <ChatProgress
-                key={connectionEpoch}
                 active={viewMode === 'chat' && activeTab === 'chat' && pendingQuestions.length === 0}
                 session={currentSessionData}
                 agentId={currentRootAgentId}

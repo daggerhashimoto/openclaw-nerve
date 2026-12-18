@@ -27,6 +27,12 @@ describe('OpenClaw progress snapshots', () => {
     expect(summarizeProgress(note)).toMatchObject({ complete: false, headline: 'Waiting on review' });
   });
 
+  it.each(['"', "'"])('extracts a count even when a label includes a quoted > with %s', quote => {
+    const card = parse({ markdown: '<progress aria-label=' + quote + 'Files > 1MB' + quote + ' max="4" value="1"></progress>\nReviewing' });
+    expect(card?.measure).toEqual({ label: 'Files > 1MB', value: 1, max: 4 });
+    expect(card?.note).toBe('Reviewing');
+  });
+
   it('keeps references readable when the note is collapsed', () => {
     const card = parse({ markdown: '### [PR #120](https://example.org) <b>ready</b>\nNext line' })!;
     expect(summarizeProgress(card).headline).toBe('PR #120 ready');

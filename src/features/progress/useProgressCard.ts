@@ -54,6 +54,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
         if (closed || sequence !== request) return;
         if (!transient(error)) {
           minimumRevision.current = 0;
+          setStale(false);
           setCard(null);
           return;
         }
@@ -70,6 +71,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
       minimumRevision.current = hint ?? 0;
       // A replacement can overtake the read that would have returned an empty card.
       if (hint === null) {
+        setStale(false);
         setCard(null);
         onClear?.();
       }
@@ -97,6 +99,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
         if (expiresAt > Date.now()) schedule();
         else {
           minimumRevision.current = 0;
+          setStale(false);
           setCard(null);
           onClear?.();
         }
@@ -106,5 +109,5 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
     return () => clearTimeout(timer);
   }, [expiresAt, onClear]);
 
-  return { card: enabled ? card : null, stale, reload, target };
+  return { card: enabled ? card : null, stale: Boolean(enabled && stale), reload, target };
 }

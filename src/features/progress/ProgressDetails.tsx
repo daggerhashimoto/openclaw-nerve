@@ -22,6 +22,15 @@ function StepIcon({ state, paused }: { state: StepState; paused: boolean }) {
   );
 }
 
+export function ProgressReadError({ reload, hasCard = false }: { reload: () => void; hasCard?: boolean }) {
+  return (
+    <div role="status" className="flex items-center gap-2 px-3 text-[0.867rem] text-muted-foreground">
+      {hasCard ? 'Progress may be out of date.' : 'Couldn’t load task progress.'}
+      <button type="button" className="min-h-8 cursor-pointer underline" onClick={reload}>Retry</button>
+    </div>
+  );
+}
+
 export function ProgressDetails({ id, card, paused = false }: { id?: string; card: ProgressCard; paused?: boolean }) {
   const { steps, note, measure } = card;
   const viewport = useRef<HTMLDivElement>(null);

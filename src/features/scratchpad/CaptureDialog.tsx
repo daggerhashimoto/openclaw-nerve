@@ -76,6 +76,16 @@ export function CaptureDialog({ agentName, onClose, onShowNotes, discardDictatio
     return () => window.removeEventListener('keydown', escape, true);
   }, [onClose]);
 
+  // The voice hook also starts on the second left Shift release, even with its button disabled.
+  useLayoutEffect(() => {
+    if (!saving) return;
+    const blockDictation = (event: KeyboardEvent) => {
+      if (event.key === 'Shift' && event.location === 1) event.stopPropagation();
+    };
+    window.addEventListener('keyup', blockDictation, true);
+    return () => window.removeEventListener('keyup', blockDictation, true);
+  }, [saving]);
+
   const length = text.trim().length;
   const canSave = length > 0 && length <= NOTE_TEXT_MAX && !dictating && !saving;
 
@@ -171,9 +181,9 @@ export function CaptureDialog({ agentName, onClose, onShowNotes, discardDictatio
               onClick={(event) => {
                 if (document.activeElement === event.currentTarget) fieldRef.current?.focus();
                 if (recording) voice.stopAndTranscribe();
-                else void voice.startRecording();
+                else if (!saving) void voice.startRecording();
               }}
-              disabled={callActive || transcribing || voice.isStarting}
+              disabled={saving || callActive || transcribing || voice.isStarting}
               aria-label={micLabel}
               aria-pressed={recording}
               title={micLabel}

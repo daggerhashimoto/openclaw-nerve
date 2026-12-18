@@ -117,6 +117,12 @@ export const config = {
   sessionSecret: process.env.NERVE_SESSION_SECRET || '',
   sessionTtlMs: Number(process.env.NERVE_SESSION_TTL || 30 * 24 * 60 * 60 * 1000),
 
+  // Agent notes API (see server/lib/notes-auth.ts)
+  notes: {
+    /** Bearer token for agent/plugin callers of /api/notes. Unset: only cookie callers. */
+    token: process.env.NERVE_NOTES_TOKEN || '',
+  },
+
   // Agent → operator call requests (see server/lib/call-requests.ts)
   calls: {
     /** Bearer token for agent/plugin callers of /api/calls. Unset: only cookie callers. */

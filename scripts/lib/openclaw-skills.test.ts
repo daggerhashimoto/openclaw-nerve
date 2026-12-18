@@ -362,8 +362,8 @@ describe('the skills Nerve bundles', () => {
   const bundled = fileURLToPath(new URL('../../skills', import.meta.url));
   const names = readdirSync(bundled).filter((entry) => existsSync(path.join(bundled, entry, 'SKILL.md')));
 
-  it('ships nerve-kanban, nerve-rich-output and nerve-questions', () => {
-    expect(names).toEqual(expect.arrayContaining(['nerve-kanban', 'nerve-rich-output', 'nerve-questions']));
+  it('ships nerve-kanban, nerve-notes, nerve-rich-output and nerve-questions', () => {
+    expect(names).toEqual(expect.arrayContaining(['nerve-kanban', 'nerve-notes', 'nerve-rich-output', 'nerve-questions']));
   });
 
   it.each(names)('%s has frontmatter whose name is its folder and a description', (name) => {
@@ -373,6 +373,17 @@ describe('the skills Nerve bundles', () => {
     expect(/^description: .{20,}$/m.test(frontmatter)).toBe(true);
   });
 
+  it.each(names)('%s has frontmatter a strict YAML parser accepts', (name) => {
+    // OpenClaw's own loader forgives a plain value with ": " in it; strict YAML (and ClawHub) does not.
+    const text = readFileSync(path.join(bundled, name, 'SKILL.md'), 'utf-8');
+    const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+    for (const line of frontmatter.split('\n').filter((entry) => /^[\w-]+: /.test(entry))) {
+      const value = line.slice(line.indexOf(': ') + 2);
+      if (/^['"|>]/.test(value)) continue;
+      expect(value, `${name}: ${line}`).not.toMatch(/: |\s#/);
+    }
+  });
+
   it('keeps every description under the 160 characters OpenClaw asks for', () => {
     for (const name of names) {
       const text = readFileSync(path.join(bundled, name, 'SKILL.md'), 'utf-8');
@@ -380,6 +391,23 @@ describe('the skills Nerve bundles', () => {
       // nerve-kanban predates the guideline and is not part of this card.
       if (name !== 'nerve-kanban') expect(description.length).toBeLessThanOrEqual(160);
     }
+  });
+
+  describe('nerve-notes', () => {
+    const skillDir = path.join(bundled, 'nerve-notes');
+
+    it('has no em dashes or emojis', () => {
+      for (const file of ['SKILL.md', 'references/api.md']) {
+        expect(readFileSync(path.join(skillDir, file), 'utf-8'), file).not.toMatch(/[\u2013\u2014\u{1F300}-\u{1FAFF}]/u);
+      }
+    });
+
+    it('shows no update example that sends a version without text', () => {
+      const text = readFileSync(path.join(skillDir, 'SKILL.md'), 'utf-8');
+      for (const line of text.split('\n').filter((entry) => entry.includes('"action": "update"'))) {
+        if (line.includes('"version"')) expect(line, line).toContain('"text"');
+      }
+    });
   });
 
   describe('nerve-questions', () => {

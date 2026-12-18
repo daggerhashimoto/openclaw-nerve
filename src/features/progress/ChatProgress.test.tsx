@@ -119,7 +119,7 @@ describe('native chat progress', () => {
     expect(screen.queryByText('Check 8')).toBeNull();
   });
 
-  it('keeps disclosure and dismissal local to a card until a read confirms removal', async () => {
+  it('keeps disclosure and dismissal through edits to the same task until removal', async () => {
     rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce(snapshot(2)).mockResolvedValueOnce({ card: null })
       .mockResolvedValueOnce(snapshot(2)).mockResolvedValueOnce(snapshot(3)).mockResolvedValueOnce({ card: null })
       .mockResolvedValueOnce(snapshot(1));
@@ -138,6 +138,77 @@ describe('native chat progress', () => {
     await changed(1);
     expect(screen.getByRole('list', { name: 'Steps' })).toBeInTheDocument();
     expect(rpc.mock.calls.every(([method]) => method === 'progressCard.get')).toBe(true);
+  });
+
+  it('waits for the next run’s own card without flashing the dismissed one or needing a clear', async () => {
+    const note = (revision: number, updatedAt: number) => ({
+      card: { sessionKey: key, revision, updatedAt, markdown: 'Reviewing reports' },
+    });
+    rpc.mockResolvedValueOnce(note(1, 110)).mockResolvedValueOnce(note(2, 160))
+      .mockResolvedValueOnce(note(3, 190)).mockResolvedValueOnce(note(4, 210));
+    const { rerender } = render(widget(session, { runStartedAt: 100 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
+    await changed(2);
+    expect(region()).toBeNull();
+    rerender(widget(session, { running: false }));
+    rerender(widget(session, { runStartedAt: 200 }));
+    expect(region()).toBeNull();
+    await changed(3);
+    expect(region()).toBeNull();
+    await changed(4);
+    expect(screen.getByRole('button', { name: 'Collapse task progress' })).toBeInTheDocument();
+    rerender(widget(session, { running: false }));
+    expect(region()).toBeInTheDocument();
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual(Array(4).fill('progressCard.get'));
+  });
+
+  it('resets disclosure for a card replaced while viewing another session, even with the same steps', async () => {
+    const before = snapshot(4);
+    const after = { card: { ...before.card, revision: 5, updatedAt: 320 } };
+    before.card.updatedAt = 120;
+    rpc.mockResolvedValueOnce(before).mockResolvedValueOnce({ card: null }).mockResolvedValueOnce(after);
+    const { rerender } = render(widget({ ...session, startedAt: 100 }));
+    await screen.findByText('Check 4');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse task progress' }));
+    await act(async () => rerender(widget({ key: 'agent:other:main' })));
+    await act(async () => rerender(widget({ ...session, startedAt: 300 })));
+    expect(screen.getByRole('list', { name: 'Steps' })).toBeInTheDocument();
+  });
+
+  it('keeps a mid-run card live and honors dismissal when the local clock began after the saved card', async () => {
+    const first = snapshot(1);
+    first.card.updatedAt = 100;
+    rpc.mockResolvedValueOnce(first).mockResolvedValueOnce(snapshot(2));
+    render(widget(session, { runStartedAt: 200 }));
+    await screen.findByRole('list', { name: 'Steps' });
+    expect(screen.queryByText('Paused')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss task progress' }));
+    await changed(2);
+    expect(region()).toBeNull();
+  });
+
+  it('shows the next card collapsed on a phone when the session only reports idle and running', async () => {
+    rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce(snapshot(2)).mockResolvedValueOnce(snapshot(3));
+    const { rerender } = render(widget(session, { compact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
+    await changed(2);
+    rerender(widget(session, { compact: true, running: false }));
+    rerender(widget(session, { compact: true }));
+    expect(region()).toBeNull();
+    await changed(3);
+    expect(expand()).toHaveTextContent('Check 3');
+  });
+
+  it('honors a clear followed immediately by a replacement even if the empty read is superseded', async () => {
+    let finish!: (value: unknown) => void;
+    rpc.mockResolvedValueOnce(snapshot(1)).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(snapshot(3));
+    render(widget());
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
+    await changed(null);
+    await changed(3);
+    await act(async () => finish({ card: null }));
+    expect(screen.getByText('Check 3')).toBeInTheDocument();
   });
 
   it('recovers on visibility, retries a read without contacting the agent and removes denied data', async () => {

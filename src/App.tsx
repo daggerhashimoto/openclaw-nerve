@@ -1637,6 +1637,7 @@ export default function App({ onLogout }: AppProps) {
                 active={viewMode === 'chat' && activeTab === 'chat' && pendingQuestions.length === 0}
                 session={currentSessionData}
                 agentId={currentRootAgentId}
+                runStartedAt={runStartedAt}
                 compact={isCompactLayout}
                 running={isGenerating || (!!currentSessionData && isSessionLive(currentSessionData, busyState, agentStatus))}
               />

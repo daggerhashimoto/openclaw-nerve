@@ -11,17 +11,26 @@ interface Props {
   active: boolean;
   session?: Session;
   agentId?: string | null;
+  runStartedAt?: number | null;
   compact: boolean;
   running: boolean;
 }
 
-type Choice = 'open' | 'closed' | 'dismissed';
+interface Choice {
+  mode: 'open' | 'closed' | 'dismissed';
+  revision: number;
+  observedThrough: number;
+  idleRevision?: number;
+}
 
-export function ChatProgress({ active, session, agentId, compact, running }: Props) {
+export function ChatProgress({ active, session, agentId, runStartedAt, compact, running }: Props) {
   const { nativeAttention, methods, connectionState } = useGateway();
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const sessionKey = session && getSessionKey(session);
   const id = JSON.stringify([sessionKey, session?.sessionId, agentId]);
+  const choose = useCallback((choice: Choice) => {
+    setChoices(previous => ({ ...previous, [id]: choice }));
+  }, [id]);
   const forget = useCallback(() => {
     setChoices(previous => {
       if (!(id in previous)) return previous;
@@ -38,8 +47,8 @@ export function ChatProgress({ active, session, agentId, compact, running }: Pro
     !session.sendDisabledReason && (!session.invitedAccess || session.invitedAccess === 'send');
   return (
     <SessionProgress key={id} sessionKey={sessionKey} agentId={agentId} running={running}
-      startedAt={session.startedAt} compact={compact} writable={writable} choice={choices[id]}
-      onChoose={choice => setChoices(previous => ({ ...previous, [id]: choice }))} onClear={forget} />
+      startedAt={session.startedAt} runStartedAt={runStartedAt} compact={compact} writable={writable} choice={choices[id]}
+      onChoose={choose} onClear={forget} />
   );
 }
 
@@ -47,6 +56,7 @@ interface SessionProgressProps {
   sessionKey: string;
   agentId?: string | null;
   startedAt?: number;
+  runStartedAt?: number | null;
   running: boolean;
   compact: boolean;
   writable: boolean;
@@ -55,14 +65,37 @@ interface SessionProgressProps {
   onClear: () => void;
 }
 
-function SessionProgress({ sessionKey, agentId, startedAt, running, compact, writable, choice, onChoose, onClear }: SessionProgressProps) {
+function SessionProgress({
+  sessionKey, agentId, startedAt, runStartedAt, running, compact, writable, choice, onChoose, onClear,
+}: SessionProgressProps) {
   const { card, stale, reload, target } = useProgressCard(sessionKey, { agentId, onClear });
   const detailsId = useId();
-  if (!card || choice === 'dismissed') return null;
+
+  // OpenClaw can overwrite a session's card without clearing it between runs.
+  // The local clock may begin mid-run, so only a later start can end a choice.
+  const latestStart = Math.max(startedAt ?? 0, runStartedAt ?? 0);
+  const newTask = choice && card && card.revision > choice.revision &&
+    (card.updatedAt === undefined || card.updatedAt >= latestStart) && (
+      latestStart > choice.observedThrough ||
+      (running && choice.idleRevision !== undefined && card.revision > choice.idleRevision)
+    );
+  useEffect(() => {
+    if (!choice || !card) return;
+    if (newTask) onClear();
+    else if (!running && choice.idleRevision !== card.revision) {
+      onChoose({ ...choice, idleRevision: card.revision });
+    }
+  }, [choice, card, newTask, running, onClear, onChoose]);
+
+  const mode = newTask ? undefined : choice?.mode;
+  if (!card || mode === 'dismissed') return null;
+  const choose = (mode: Choice['mode']) => onChoose({
+    mode, revision: card.revision, observedThrough: Math.max(card.updatedAt ?? 0, runStartedAt ?? 0),
+  });
   const { done, complete, current, headline } = summarizeProgress(card);
   const fromOlderRun = !!startedAt && !!card.updatedAt && card.updatedAt < startedAt;
   const paused = !!current && (!running || fromOlderRun);
-  const open = choice ? choice === 'open' : !(compact || complete || paused || fromOlderRun);
+  const open = mode ? mode === 'open' : !(compact || complete || paused || fromOlderRun);
   const updated = card.updatedAt ? new Date(card.updatedAt) : null;
   const count = card.steps.length ? done + '/' + card.steps.length : '';
   const Chevron = open ? ChevronDown : ChevronUp;
@@ -74,7 +107,7 @@ function SessionProgress({ sessionKey, agentId, startedAt, running, compact, wri
         <section className="task-progress" aria-label="Task progress">
           <div className="flex min-w-0 shrink-0 flex-wrap items-center px-1">
             <button type="button" className="progress-toggle" aria-expanded={open} aria-controls={open ? detailsId : undefined}
-              aria-label={open ? 'Collapse task progress' : 'Expand task progress'} onClick={() => onChoose(open ? 'closed' : 'open')}>
+              aria-label={open ? 'Collapse task progress' : 'Expand task progress'} onClick={() => choose(open ? 'closed' : 'open')}>
               <Chevron size={14} className="shrink-0" aria-hidden="true" />
               <span className="progress-title font-medium"><span>Task </span>progress</span>
               {count && <span className="shrink-0 font-mono tabular text-muted-foreground">{count}</span>}
@@ -87,7 +120,7 @@ function SessionProgress({ sessionKey, agentId, startedAt, running, compact, wri
             </time>}
             {writable && !stale && <RequestUpdate revision={card.revision} params={target.params} reload={reload} />}
             <button type="button" className="progress-ask" aria-label="Dismiss task progress"
-              title="Hide in this chat until reload or a new card" onClick={() => onChoose('dismissed')}>
+              title="Hide progress for this task" onClick={() => choose('dismissed')}>
               <X size={15} aria-hidden="true" />
             </button>
           </div>

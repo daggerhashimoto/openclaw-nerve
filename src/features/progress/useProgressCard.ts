@@ -14,7 +14,7 @@ function transient(error: unknown) {
   return error instanceof Error && /timeout|timed out|temporarily unavailable|network error/i.test(error.message);
 }
 
-/** Mount per connection, session key and session incarnation. A change event only asks for a fresh read. */
+/** Mount per connection, session key and session incarnation. */
 export function useProgressCard(sessionKey: string, { agentId, refresh, onClear }: Options = {}) {
   const { rpc, subscribe, nativeAttention, methods, connectionState } = useGateway();
   const target = useMemo(() => progressTarget(sessionKey, agentId), [sessionKey, agentId]);
@@ -68,6 +68,11 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
       const hint = change.revision;
       if (hint !== null && !(typeof hint === 'number' && Number.isSafeInteger(hint) && hint > minimumRevision.current)) return;
       minimumRevision.current = hint ?? 0;
+      // A replacement can overtake the read that would have returned an empty card.
+      if (hint === null) {
+        setCard(null);
+        onClear?.();
+      }
       void read();
     });
     const resume = () => {

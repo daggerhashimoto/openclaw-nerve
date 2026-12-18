@@ -19,7 +19,7 @@
         "items": {
           "type": "string"
         },
-        "description": "Agent ids that get the nerve_notes tool. Empty or omitted means every agent. Subagent sessions of a listed agent are included."
+        "description": "Agent ids that get the nerve_notes tool, trimmed and compared lower-case. Empty or omitted means every agent; entries must be non-blank strings. Subagent sessions of a listed agent are included."
       }
     },
     "additionalProperties": false

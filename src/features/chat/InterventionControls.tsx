@@ -61,6 +61,15 @@ export function ProcessList({ target }: { target: NonNullable<Intervention['proc
   const seq = useRef(0);
   const submitted = useRef(new Set<string>());
   useEffect(() => () => { ++seq.current; }, []);
+  // Keyboard and screen reader users land in the confirmation, and back on its Stop after Cancel.
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const stopButtons = useRef(new Map<string, HTMLButtonElement>());
+  const returnTo = useRef<string>(undefined);
+  useEffect(() => {
+    if (confirm) cancelRef.current?.focus();
+    else if (returnTo.current) stopButtons.current.get(returnTo.current)?.focus();
+    returnTo.current = undefined;
+  }, [confirm]);
 
   async function load(notice = '') {
     if (!target.current()) return;
@@ -128,18 +137,22 @@ export function ProcessList({ target }: { target: NonNullable<Intervention['proc
           <DialogDescription>Stopping a reply does not stop these commands. Stop only the process you select.</DialogDescription>
         </DialogHeader>
         <ul className="min-w-0 divide-y divide-border">
-          {rows.map(row => <li key={row.instanceId} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+          {rows.map(row => { const label = `${row.name || 'Command'} (${row.processId})`; return <li key={row.instanceId} className="flex flex-wrap items-center gap-2 py-2 text-sm">
             <div className="min-w-0 flex-[1_1_12rem] break-all">
               <p>{row.name || 'Command'}</p>
               <p className="font-mono text-xs text-muted-foreground">{row.processId} · {row.status}</p>
             </div>
             {target.canStop && row.canStop === true && row.status === 'running' && !submitted.current.has(row.instanceId) &&
-              (confirm === row ? <div className="flex flex-wrap items-center gap-2">
+              (confirm === row ? <div role="group" aria-label={`Stop ${label}?`} className="flex flex-wrap items-center gap-2">
                 <span>Stop this process?</span>
-                <button type="button" className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
-                <button type="button" className={button + ' text-destructive'} onClick={() => void stop(row)}>Confirm stop</button>
-              </div> : <button type="button" className={button} disabled={busy} onClick={() => setConfirm(row)}>Stop process</button>)}
-          </li>)}
+                <button type="button" ref={cancelRef} className={button}
+                  onClick={() => { returnTo.current = row.instanceId; setConfirm(undefined); }}>Cancel</button>
+                <button type="button" aria-label={`Confirm stop of ${label}`} className={button + ' text-destructive'}
+                  onClick={() => void stop(row)}>Confirm stop</button>
+              </div> : <button type="button" aria-label={`Stop process ${label}`} className={button} disabled={busy}
+                ref={element => { if (element) stopButtons.current.set(row.instanceId, element); else stopButtons.current.delete(row.instanceId); }}
+                onClick={() => setConfirm(row)}>Stop process</button>)}
+          </li>; })}
         </ul>
         {truncated && <p className="text-sm text-muted-foreground">Partial list. Other processes may be running.</p>}
         <p role="status" className="text-sm">{busy ? 'Checking processes…' : message}</p>

@@ -785,4 +785,21 @@ describe('native intervention', () => {
     h.rerender({ row: { ...session }, epoch: 1 });
     expect(h.result.current.intervention?.processes?.canStop).toBe(true);
   });
+
+  it('names each process stop and moves focus into the confirmation and back', async () => {
+    const h = setup({ listed: ['sessions.processes.list', 'sessions.processes.stop'] });
+    const build = { name: 'Build', status: 'running', processId: 'p-build', instanceId: 'build', canStop: true };
+    const watch = { name: 'Watch', status: 'running', processId: 'p-watch', instanceId: 'watch', canStop: true };
+    h.rpc.mockResolvedValueOnce({ sessionId, processes: [build, watch], truncated: false });
+    render(<ProcessList target={h.result.current.intervention!.processes!} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    const stopWatch = await screen.findByRole('button', { name: 'Stop process Watch (p-watch)' });
+    expect(screen.getByRole('button', { name: 'Stop process Build (p-build)' })).toBeInTheDocument();
+    fireEvent.click(stopWatch);
+    const prompt = screen.getByRole('group', { name: 'Stop Watch (p-watch)?' });
+    expect(prompt).toContainElement(screen.getByRole('button', { name: 'Confirm stop of Watch (p-watch)' }));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Stop process Watch (p-watch)' })).toHaveFocus();
+  });
 });

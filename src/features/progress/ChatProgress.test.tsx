@@ -254,6 +254,16 @@ describe('native chat progress', () => {
     expect(screen.getByText('Check 1')).toBeInTheDocument();
   });
 
+  it('shows a card again when a reconnect returns a lower revision from a reset store', async () => {
+    rpc.mockResolvedValueOnce(snapshot(5)).mockResolvedValueOnce(snapshot(2));
+    const { rerender } = render(widget());
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
+    expect(region()).toBeNull();
+    gateway.connectionEpoch++;
+    await act(async () => rerender(widget()));
+    expect(screen.getByText('Check 2')).toBeInTheDocument();
+  });
+
   it('drops a dismissal when the reconnect read confirms the card is gone', async () => {
     rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce({ card: null }).mockResolvedValueOnce(snapshot(1));
     const { rerender } = render(widget());

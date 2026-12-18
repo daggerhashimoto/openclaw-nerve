@@ -32,6 +32,15 @@ describe('native attention connection policy', () => {
       progressWrite: true, approvals: false, requester: false,
     });
   });
+  it('offers no update request to a connection whose session cap is below write', () => {
+    const writer = { auth: { ...hello.auth, scopes: ['operator.write'] } };
+    for (const sessionCap of ['view', 'suggest']) {
+      expect(readNativeAttention({ auth: { ...writer.auth, sessionCap } }, gateway, true)).toMatchObject({
+        progress: true, progressWrite: false,
+      });
+    }
+    expect(readNativeAttention({ auth: { ...writer.auth, sessionCap: 'write' } }, gateway, true)?.progressWrite).toBe(true);
+  });
   it.each(['https://elsewhere.test', 'https://gateway.test/?token=x', 'javascript:alert(1)',
     'https://token@gateway.test', 'http://gateway.test', 'https://gateway.test/#x'])('rejects %s', controlUiUrl => {
     expect(readNativeAttention({ ...hello, controlUiUrl }, gateway, true)?.controlUi).toBeUndefined();

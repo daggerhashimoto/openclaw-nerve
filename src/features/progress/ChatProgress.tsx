@@ -28,7 +28,10 @@ interface Choice {
 }
 
 function startsNewTask(choice: Choice, card: ProgressCard, { startedAt = 0, endedAt, runStartedAt, running }: SessionProgressProps) {
-  if (card.revision <= choice.revision) return false;
+  // Revisions only grow for one progress store. A lower one means the store was reset or replaced,
+  // so the dismissed card is gone and this one is new.
+  if (card.revision < choice.revision) return true;
+  if (card.revision === choice.revision) return false;
   const { idleRevision, observedThrough } = choice;
   const { updatedAt } = card;
   // A local clock can start after the first save. Use gateway times regardless of when the read finished.
@@ -224,6 +227,10 @@ const updateMessages = {
   failed: 'Couldn’t request an update.',
 };
 
+function newRefreshKey(): string {
+  return crypto.randomUUID?.() ?? 'progress-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+}
+
 function RequestUpdate({ params, revision, confirmRevision, pending, replaceUpdate }: RequestProps) {
   const { rpc } = useGateway();
   const status = pending?.status;
@@ -231,8 +238,7 @@ function RequestUpdate({ params, revision, confirmRevision, pending, replaceUpda
 
   async function request() {
     if (busy || !confirmRevision?.(revision)) return;
-    const idempotencyKey = pending?.idempotencyKey ?? crypto.randomUUID?.() ??
-      'progress-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    const idempotencyKey = pending?.idempotencyKey ?? newRefreshKey();
     const attempt: Update = { idempotencyKey, baseline: Math.max(revision, pending?.baseline ?? 0), status: 'sending' };
     replaceUpdate(pending, attempt);
     try {

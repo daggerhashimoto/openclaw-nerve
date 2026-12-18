@@ -25,7 +25,7 @@ function controlUiLink(raw: unknown, gateway: string): string | undefined {
 
 export function readNativeAttention(payload: unknown, gateway: string, viewerToken: boolean, trustedRelay = false): NativeAttention | null {
   const hello = payload as {
-    auth?: { role?: unknown; scopes?: unknown; method?: unknown };
+    auth?: { role?: unknown; scopes?: unknown; method?: unknown; sessionCap?: unknown };
     features?: { capabilities?: unknown };
     controlUiUrl?: unknown;
   } | null;
@@ -38,7 +38,9 @@ export function readNativeAttention(payload: unknown, gateway: string, viewerTok
   const capabilities = hello?.features?.capabilities;
   return {
     progress: admin || grants.has('operator.read') || grants.has('operator.write'),
-    progressWrite: admin || grants.has('operator.write'),
+    // A connection capped below write (view or suggest) may read progress but not ask for updates,
+    // the same rule interventionAccess applies to every other session write.
+    progressWrite: (admin || grants.has('operator.write')) && (auth.sessionCap === undefined || auth.sessionCap === 'write'),
     progressAgentScope: Array.isArray(capabilities) && capabilities.includes('progress-card-agent-scope-v1'),
     approvals: viewerToken && (admin || grants.has('operator.approvals')),
     questions: admin || grants.has('operator.questions'),

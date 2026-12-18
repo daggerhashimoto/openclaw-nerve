@@ -389,6 +389,13 @@ export class ScratchpadStore {
     });
   }
 
+  async get(id: string): Promise<{ note: ScratchpadNote; revision: number }> {
+    return this.withLock(async () => {
+      const data = await this.read();
+      return { note: this.find(data, id), revision: data.revision };
+    });
+  }
+
   async create(input: { id: string; text: string; createdAt?: number }): Promise<NoteChange> {
     return this.withWriteLock(async () => {
       const data = await this.read();

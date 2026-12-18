@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ReplyTurns } from './replyMarkers';
+import type { ChatMsg } from '@/features/chat/types';
+import { ReplyTurns, replyIndex } from './replyMarkers';
 
 describe('ReplyTurns', () => {
   it('treats the same id on both streams as one reply, in either order', () => {
@@ -97,5 +98,66 @@ describe('ReplyTurns', () => {
     turns.owe('b');
     expect(turns.takeOwed()?.runIds).toEqual(['b']);
     expect(turns.takeOwed()).toBeUndefined();
+  });
+
+  it('keeps every reply still owed a marker when more replies arrive', () => {
+    const turns = new ReplyTurns();
+    // As SessionContext does it: the shown reply is owed only after the next one completes.
+    for (let i = 1; i <= 12; i += 1) {
+      turns.complete(`r${i}`, 'chat', { replyAt: 1000 + i }, i > 1 ? `r${i - 1}` : undefined);
+      if (i > 1) turns.owe(`r${i - 1}`);
+    }
+    turns.read('r12');
+    const back: string[] = [];
+    for (let owed = turns.takeOwed(); owed; owed = turns.takeOwed()) back.push(owed.runIds[0]);
+    expect(back).toEqual(['r11', 'r10', 'r9', 'r8', 'r7', 'r6', 'r5', 'r4', 'r3', 'r2', 'r1']);
+  });
+
+  it('keeps the last gateway time when an untimed notice follows it', () => {
+    const turns = new ReplyTurns();
+    turns.complete('a', 'chat', { replyAt: 43000 });
+    turns.complete('b', 'lifecycle', {});
+    expect(turns.complete('c', 'chat', {}).turn.earliestReplyAt).toBe(43001);
+  });
+
+  it('applies the linked run start to a turn that completed before the link', () => {
+    const turns = new ReplyTurns();
+    turns.complete('z', 'chat', { replyAt: 30000 });
+    turns.start('a-life', 0, 40000);
+    expect(turns.complete('a-chat', 'chat', {}).turn.earliestReplyAt).toBe(30001);
+    expect(turns.link('a-life', 'a-chat')?.earliestReplyAt).toBe(40000);
+  });
+
+  it('keeps a read reply read after it leaves the cache of recent turns', () => {
+    const turns = new ReplyTurns();
+    turns.link('a-life', 'a-chat');
+    turns.complete('a-chat', 'chat', { replyAt: 1000 });
+    turns.read('a-chat');
+    for (let i = 0; i < 12; i += 1) turns.complete(`run-${i}`, 'chat', { replyAt: 2000 + i });
+    expect(turns.complete('a-chat', 'chat', {}).turn.read).toBe(true);
+    expect(turns.complete('a-life', 'lifecycle', {}).turn.read).toBe(true);
+    expect(turns.complete('never-seen', 'lifecycle', {}).turn.read).toBeFalsy();
+  });
+});
+
+describe('replyIndex', () => {
+  const row = (text: string, at: number, extra: Partial<ChatMsg> = {}): ChatMsg =>
+    ({ role: 'assistant', rawText: text, html: '', timestamp: new Date(at), ...extra });
+
+  it('finds a reply surfaced again without words by its id or exact time, never a newer row', () => {
+    const user = (text: string, at: number): ChatMsg => ({ role: 'user', rawText: text, html: '', timestamp: new Date(at) });
+    const owed = { runId: 'a-life', runIds: ['a-life', 'a-chat'], received: 60000, preview: '', replyAt: 43000, earliestReplyAt: 40000 };
+    const later = [user('Next', 45000), row('Posted', 46000, { delivered: true }), row('Second', 48000, { terminalRunId: 'b' })];
+    expect(replyIndex([user('First?', 39000), row('First', 43000), ...later], owed)).toBe(1);
+    expect(replyIndex([user('First?', 39000), row('First', 43000, { terminalRunId: 'a-chat' }), ...later], owed)).toBe(1);
+    // Neither id nor time known on the row: no guess at a newer one.
+    expect(replyIndex([user('First?', 39000), row('First', 42000), ...later], { ...owed, replyAt: undefined })).toBe(-1);
+  });
+
+  it('prefers the exact run id over a later delivered post with the same words', () => {
+    const marker = { runId: 'run', received: 60000, preview: 'Ready', replyAt: 43000 };
+    const rows = [row('Ready', 43000, { terminalRunId: 'run' }), row('Ready', 44000, { delivered: true })];
+    expect(replyIndex(rows, marker)).toBe(0);
+    expect(replyIndex([row('Ready', 44000, { delivered: true })], marker)).toBe(-1);
   });
 });

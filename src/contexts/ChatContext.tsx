@@ -1617,7 +1617,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (!replaced || ids.has(runClocks.get(resetSession)?.runId ?? '')) runClocks.clear(resetSession);
       // Evict cached room and oversized-row state for the reset session even if the user switched rooms.
       msgHook.discardHistory(resetSession);
-      if (discardedReply) markSessionRead(resetSession, discardedReply);
+      // The old conversation's replies go with it, also those still owed a marker.
+      markSessionRead(resetSession, discardedReply, { discarded: true });
       if (currentSessionRef.current !== resetSession) return;
       if (replaced) {
         for (const [id, run] of runsRef.current) if (ids.has(id)) {

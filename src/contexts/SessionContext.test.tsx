@@ -3108,6 +3108,41 @@ describe('SessionContext', () => {
       expect(replyIndex([row('other')], marker())).toBe(-1);
     });
 
+    it('forgets a reset conversation, so none of its replies comes back', () => {
+      reply('a-chat', 'First', 43000);
+      reply('b-chat', 'Second', 48000);
+      expect(marker()?.runId).toBe('b-chat');
+      act(() => result.current.markSessionRead(sessionKey, marker(), { discarded: true }));
+      expect(unread()).toBe(false);
+      reply('c-chat', 'Third', 60000);
+      read();
+      expect(unread()).toBe(false);
+    });
+
+    it('records a gateway link that arrives during another theme', () => {
+      chat('final', 'chat-id', { message: { role: 'assistant', content: 'Report ready', timestamp: 43000 } });
+      reply('chat-id', 'Report ready', 43000);
+      read();
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
+      rerender();
+      link('internal', 'chat-id');
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      rerender();
+      end('internal', 44000);
+      expect(unread()).toBe(false);
+    });
+
+    it('publishes the run start on the marker when a late link proves it', () => {
+      start('internal', 40000);
+      end('earlier', 44000);
+      read();
+      chat('final', 'chat-id');
+      expect(marker()?.earliestReplyAt).toBe(44001);
+      link('internal', 'chat-id');
+      expect(marker()?.earliestReplyAt).toBe(40000);
+      expect(replyIndex([row(undefined, 43000)], marker())).toBe(0);
+    });
+
     it('keeps reply tracking across a theme change, so a read reply stays read', () => {
       chat('final', 'chat-id');
       reply('chat-id', 'Report ready', 43000);

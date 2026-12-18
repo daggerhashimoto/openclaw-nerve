@@ -57,6 +57,43 @@ export class ReplyTurns {
   private starts = new Map<string, number | undefined>();
   /** Newest first. */
   private turns: ReplyTurn[] = [];
+  /**
+   * Forget the oldest replies, and the links only they used: read ones first, then ones nobody waits
+   * for. A reply still owed a marker, the newest, and the one shown now stay (up to a hard cap), so a
+   * run of unread replies can all come back one by one.
+   */
+  private trim(shown?: ReplyTurn) {
+    const spare = (turn: ReplyTurn, index: number) => index > 0 && turn !== shown;
+    while (this.turns.length > KEEP) {
+      const pick = (test: (turn: ReplyTurn) => boolean) => {
+        for (let index = this.turns.length - 1; index > 0; index -= 1) {
+          if (spare(this.turns[index], index) && test(this.turns[index])) return index;
+        }
+        return -1;
+      };
+      let index = pick(turn => !!turn.read);
+      if (index < 0) index = pick(turn => !turn.owed);
+      if (index < 0) {
+        if (this.turns.length <= KEEP * 4) return;
+        index = pick(() => true);
+        if (index < 0) return;
+      }
+      const [dropped] = this.turns.splice(index, 1);
+      for (const id of dropped.runIds) this.links.delete(id);
+    }
+  }
+
+  /** Ids of replies read here, kept longer than the turns so a late replay stays quiet. */
+  private readIds = new Set<string>();
+
+  private remember(turn: ReplyTurn) {
+    if (!turn.read) return;
+    for (const id of turn.runIds) {
+      this.readIds.delete(id);
+      this.readIds.add(id);
+    }
+    while (this.readIds.size > 128) this.readIds.delete(this.readIds.keys().next().value!);
+  }
 
   private group(runId: string): string[] {
     return [...(this.links.get(runId) ?? [runId])];
@@ -69,7 +106,8 @@ export class ReplyTurns {
 
   // Client receipt can lag the next answer. Only compare gateway clocks.
   private afterLast(activity = 0) {
-    const at = Math.max(activity, completedAt(this.turns[0]));
+    // An untimed notice must not hide the last gateway time before it.
+    const at = Math.max(activity, ...this.turns.map(completedAt));
     return at > 0 ? at + 1 : undefined;
   }
 
@@ -79,7 +117,9 @@ export class ReplyTurns {
 
   read(runId: string) {
     const turn = this.find(runId);
-    if (turn) turn.read = true;
+    if (!turn) return;
+    turn.read = true;
+    this.remember(turn);
   }
 
   /** This reply is unread but has no marker of its own while another reply keeps it. */
@@ -130,6 +170,9 @@ export class ReplyTurns {
     if (this.starts.has(a) || this.starts.has(b)) for (const id of ids) this.starts.set(id, bound);
     const turn = first ?? second;
     if (!turn) return;
+    // The run's own start is its bound, also for a turn that completed before the link: it replaces
+    // a guess from the last reply before it.
+    if (bound !== undefined) turn.earliestReplyAt = bound;
     if (first && second && first !== second) {
       first.read = first.read || second.read;
       first.owed = (first.owed || second.owed) && !first.read;
@@ -141,21 +184,28 @@ export class ReplyTurns {
       this.turns = this.turns.filter(other => other !== second);
     }
     turn.runIds = [...new Set([...turn.runIds, ...ids])];
+    this.remember(turn);
     return turn;
   }
 
   /**
    * A chat final or lifecycle end. Returns the turn and whether it was already known; the turn is
-   * marked `read` when the operator has seen this reply.
+   * marked `read` when the operator has seen this reply. `shownRunId`: the run of the marker shown
+   * now, which must stay known.
    */
-  complete(runId: string, source: ReplySource, timing: ReplyTiming) {
+  complete(runId: string, source: ReplySource, timing: ReplyTiming, shownRunId?: string) {
     let turn = this.find(runId);
+    if (!turn && this.group(runId).some(id => this.readIds.has(id))) {
+      // Read long ago and no longer cached: still read.
+      return { turn: { runIds: this.group(runId), read: true } as ReplyTurn, repeated: true };
+    }
     const repeated = !!turn;
+    const started = this.bound(runId);
+    if (turn && started !== undefined) turn.earliestReplyAt = started;
     if (!turn) {
       turn = { runIds: this.group(runId), earliestReplyAt: timing.startedAt ?? this.bound(runId) ?? this.afterLast() };
       this.turns = [turn, ...this.turns];
-      // Forget the oldest reply, and the links that only it used.
-      for (const dropped of this.turns.splice(KEEP)) for (const id of dropped.runIds) this.links.delete(id);
+      this.trim(shownRunId ? this.find(shownRunId) : undefined);
     } else if (!turn.runIds.includes(runId)) {
       turn.runIds = [...new Set([...turn.runIds, ...this.group(runId)])];
     }
@@ -174,9 +224,19 @@ export function replyExcerpt(text: string): string {
 
 export function replyIndex(rows: ChatMsg[], marker: ReplyMarker | undefined): number {
   if (!marker) return -1;
-  const bare = marker.replyAt === undefined && !marker.preview;
+  // Without words (a completion notice, or a reply surfaced again) only the id, the exact reply time
+  // or a guarded window can find the row: never just any newer row.
+  const bare = !marker.preview;
   const earliest = marker.replyAt ?? marker.earliestReplyAt ?? marker.received - 1500;
   const matchesId = (id?: string) => id && (id === marker.runId || marker.runIds?.includes(id));
+  // An exact run id wins over any match by time and words.
+  if (marker.runId) {
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      if (row.role !== 'assistant' || row.streaming || row.intermediate || row.isThinking || isBlankAssistantRow(row)) continue;
+      if (matchesId(row.terminalRunId ?? row.liveFinal?.runId ?? row.reconciledRunId) || matchesId(row.reconciledRunId)) return i;
+    }
+  }
   let beforePrompt = false;
   let candidate = -1;
   let conflictingRun = false;
@@ -192,6 +252,8 @@ export function replyIndex(rows: ChatMsg[], marker: ReplyMarker | undefined): nu
     }
     // An unnumbered answer before the latest prompt cannot satisfy a bare notice.
     if (bare) {
+      if (marker.replyAt !== undefined
+        && (row.timestamp.getTime() === marker.replyAt || row.reconciledFinal?.timestamp === marker.replyAt)) return i;
       // Prefer a numbered match. Time alone cannot disambiguate two runs.
       if (!row.delivered && !beforePrompt && candidate < 0 && row.timestamp.getTime() >= earliest) candidate = i;
       continue;
@@ -204,7 +266,7 @@ export function replyIndex(rows: ChatMsg[], marker: ReplyMarker | undefined): nu
     }
     // History can timestamp an answer well before the completion notice arrives.
     // Never extend the window to a previous turn or use it to match a conflicting id.
-    if (row.timestamp.getTime() >= earliest
+    if (!row.delivered && row.timestamp.getTime() >= earliest
       && (!marker.preview || replyExcerpt(row.rawText) === marker.preview)) return i;
   }
   return conflictingRun ? -1 : candidate;

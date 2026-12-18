@@ -264,7 +264,8 @@ interface SessionContextValue {
    */
   streamedTokens: Record<string, number>;
   unreadSessions: Record<string, boolean>;
-  markSessionRead: (key: string, expected?: ReplyMarker) => void;
+  /** `discarded`: the conversation was reset, so its replies are forgotten and none comes back. */
+  markSessionRead: (key: string, expected?: ReplyMarker, options?: { discarded?: boolean }) => void;
   replyMarkers?: ReadonlyMap<string, ReplyMarker | undefined>;
   /** Both event subscribers must reject frames of a successfully reset run. */
   resetRunsRef?: { current: Map<string, string> };
@@ -442,7 +443,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
-  const markSessionRead = useCallback((key: string, expected?: ReplyMarker) => {
+  const markSessionRead = useCallback((key: string, expected?: ReplyMarker, options?: { discarded?: boolean }) => {
+    if (options?.discarded) {
+      replyTurns.current.delete(key);
+      if (!expected) return;
+    }
     if (!unreadSessionKeysRef.current.has(key)) return;
     const marker = unreadSessionKeysRef.current.get(key);
     if (expected && marker !== expected) return;
@@ -452,7 +457,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const next = new Map(unreadSessionKeysRef.current);
     next.delete(key);
     // A newer reply that arrived as an empty notice while this one kept the marker is still unseen.
-    const owed = turns?.takeOwed();
+    const owed = options?.discarded ? undefined : turns?.takeOwed();
     if (owed) {
       next.set(key, { runId: owed.runIds[0], runIds: owed.runIds, received: Date.now(), preview: '', replyAt: owed.replyAt, earliestReplyAt: owed.earliestReplyAt });
     }
@@ -754,7 +759,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let earliestReplyAt: number | undefined;
     let marker: ReplyMarker | undefined;
     if (night && runId && isTopLevelAgentSessionKey(sessionKey)) {
-      const { turn, repeated } = turnsFor(sessionKey).complete(runId, frame.source, frame);
+      const { turn, repeated } = turnsFor(sessionKey).complete(runId, frame.source, frame, existing?.runId);
       const owns = !!existing?.runId && turn.runIds.includes(existing.runId);
       // The operator has seen this reply: a replay of it, under either of its ids, changes nothing.
       if (turn.read) {
@@ -814,9 +819,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!turn || !existing?.runId || !turn.runIds.includes(existing.runId)) return;
     // Two notices counted apart were one reply: if either was read, so is it.
     if (turn.read) return markSessionRead(key, existing);
-    if (sameIds(existing.runIds, turn.runIds)) return;
+    if (sameIds(existing.runIds, turn.runIds) && existing.earliestReplyAt === turn.earliestReplyAt) return;
     const next = new Map(unreadSessionKeysRef.current);
-    next.set(key, { ...existing, runIds: turn.runIds, earliestReplyAt: existing.earliestReplyAt ?? turn.earliestReplyAt });
+    next.set(key, { ...existing, runIds: turn.runIds, earliestReplyAt: turn.earliestReplyAt ?? existing.earliestReplyAt });
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
   }, [markSessionRead, turnsFor]);
@@ -1294,12 +1299,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // The gateway names one run in its chat events (the client's run id) and in its agent events
       // (its own) and links them in its lifecycle snapshots. That link is the only proof that two
       // completions are one reply.
-      if (evt === 'sessions.changed' && night) {
+      // Recorded in any theme while a tracker exists, so a theme change cannot lose an alias.
+      if (evt === 'sessions.changed') {
         const change = msg.payload as { sessionKey?: unknown; runId?: unknown; clientRunId?: unknown } | undefined;
         const key = change?.sessionKey;
         if (typeof key === 'string' && isTopLevelAgentSessionKey(key) && typeof change?.runId === 'string' && change.runId
           && typeof change.clientRunId === 'string' && change.clientRunId && change.runId !== change.clientRunId) {
-          linkReplyRuns(key, change.runId, change.clientRunId);
+          if (night) linkReplyRuns(key, change.runId, change.clientRunId);
+          else replyTurns.current.get(key)?.link(change.runId, change.clientRunId);
         }
       }
 

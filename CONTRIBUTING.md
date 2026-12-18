@@ -104,7 +104,7 @@ openclaw-nerve/
 ├── bin/                    # Updater CLI entry point
 ├── config/                 # TypeScript project configs
 ├── public/                 # Static assets (fonts, sounds, highlight themes)
-├── skills/                 # Bundled agent skills (nerve-kanban, nerve-questions, nerve-rich-output)
+├── skills/                 # Bundled agent skills (nerve-kanban, nerve-notes, nerve-questions, nerve-rich-output)
 ├── docs/                   # User, operator and contributor docs
 ├── install.sh              # One-command installer
 ├── DESIGN.md               # UI design system (source of truth for UI work)

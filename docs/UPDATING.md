@@ -44,7 +44,7 @@ The updater:
 7. Runs `npm install` and `npm run build` (which includes `build:server`; on older tags whose `build` script does not call `build:server`, it also runs `npm run build:server`).
 8. Restarts the systemd or launchd service.
 9. Polls `/health` and `/api/version` until the new version is serving.
-10. Refreshes the bundled agent skills (`nerve-kanban`, `nerve-rich-output`, `nerve-questions`) in OpenClaw's shared skills directory with `npm run skills:install` from the new checkout. This runs only after a healthy update, so a rollback never leaves the new release's skills behind, and a failure only prints a warning and the command to run by hand. With `--no-restart` it runs right after the build. The updater that runs is the one you already have, so the update that first brings this step runs the old updater without it: after that one update, run `npm run skills:install` once.
+10. Refreshes the bundled agent skills (`nerve-kanban`, `nerve-notes`, `nerve-rich-output`, `nerve-questions`) in OpenClaw's shared skills directory with `npm run skills:install` from the new checkout. This runs only after a healthy update, so a rollback never leaves the new release's skills behind, and a failure only prints a warning and the command to run by hand. With `--no-restart` it runs right after the build. The updater that runs is the one you already have, so the update that first brings this step runs the old updater without it: after that one update, run `npm run skills:install` once.
 
 Commit or stash changes to tracked files before updating or rolling back. `--yes` skips only the prompt. Git will also stop a checkout that would overwrite an untracked file. The updater keeps your `.env` in place.
 

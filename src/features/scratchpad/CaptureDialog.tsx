@@ -72,9 +72,11 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
     // A menu or confirmation underneath may already own Escape at document capture.
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      event.preventDefault();
+      // Nothing underneath may act on it. While composing, the input method still needs the key.
       event.stopPropagation();
-      if (!event.isComposing) onClose();
+      if (event.isComposing) return;
+      event.preventDefault();
+      onClose();
     };
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);

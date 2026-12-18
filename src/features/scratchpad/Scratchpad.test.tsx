@@ -228,7 +228,8 @@ describe('scratchpad', () => {
       const page = render(<Shell />);
       openCapture();
       await act(async () => {});
-      fireEvent.keyDown(field(), { key: 'Escape', isComposing: true });
+      // Not prevented: the input method still gets the key.
+      expect(fireEvent.keyDown(field(), { key: 'Escape', isComposing: true })).toBe(true);
       expect(cancel).not.toHaveBeenCalled();
       expect(voice.discardRecording).not.toHaveBeenCalled();
       fireEvent.keyDown(field(), { key: 'Escape' });

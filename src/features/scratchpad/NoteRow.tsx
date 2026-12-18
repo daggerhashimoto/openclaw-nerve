@@ -46,11 +46,6 @@ function NoteText({ text }: { text: string }) {
   );
 }
 
-function removeSaved(id: string, version: number) {
-  const remove: (id: string, version: number) => Promise<void> = notesStore.remove;
-  return remove(id, version);
-}
-
 function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
   const [deleteVersion, setDeleteVersion] = useState<number | null>(null);
   const archived = note.archivedAt !== null;
@@ -63,7 +58,7 @@ function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
           {note.pinned && ' · Pinned'}
         </span>
         {deleteVersion !== null ? (
-          <ConfirmDelete busy={busy} onDelete={() => void removeSaved(note.id, deleteVersion)} onKeep={() => setDeleteVersion(null)} />
+          <ConfirmDelete busy={busy} onDelete={() => void notesStore.remove(note.id, deleteVersion)} onKeep={() => setDeleteVersion(null)} />
         ) : (
           <div className="scratchpad-row-actions">
             {archived ? (
@@ -154,7 +149,7 @@ function EditNote({ id, note, edit, busy }: { id: string; note?: Note; edit: Not
       )}
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-2 pb-2">
         {deleteVersion !== null ? (
-          <ConfirmDelete busy={busy} onDelete={() => void removeSaved(id, deleteVersion)} onKeep={() => setDeleteVersion(null)} />
+          <ConfirmDelete busy={busy} onDelete={() => void notesStore.remove(id, deleteVersion)} onKeep={() => setDeleteVersion(null)} />
         ) : settled ? (
           <>
             <button type="button" className="scratchpad-text-action mr-auto" onClick={() => setDeleteVersion(note.version)}>Delete</button>

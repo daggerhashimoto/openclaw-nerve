@@ -1,13 +1,25 @@
 /** Tests for the push payload contract and delivery defaults. */
 import { describe, expect, it } from 'vitest';
 import {
+  CALL_ACTION_ANSWER,
+  CALL_ACTION_DECLINE,
+  CALL_ACTIONS,
   MAX_BODY_LENGTH,
   MAX_PAYLOAD_BYTES,
   MAX_TITLE_LENGTH,
+  PUSH_KINDS,
+  PUSH_PAYLOAD_VERSION,
   PushPayloadError,
   buildPushMessage,
   topicFromTag,
 } from './payload.js';
+import {
+  CALL_ACTION_ANSWER as WIRE_CALL_ACTION_ANSWER,
+  CALL_ACTION_DECLINE as WIRE_CALL_ACTION_DECLINE,
+  CALL_ACTIONS as WIRE_CALL_ACTIONS,
+  PUSH_KINDS as WIRE_KINDS,
+  PUSH_PAYLOAD_VERSION as WIRE_PUSH_PAYLOAD_VERSION,
+} from './wire.js';
 
 const NOW = 1_700_000_000_000;
 
@@ -182,5 +194,34 @@ describe('topicFromTag', () => {
     expect(topicFromTag('call:abc123')).toBe(hashed);
     expect(topicFromTag('call:abc124')).not.toBe(hashed);
     expect(topicFromTag('x'.repeat(80))).toHaveLength(32);
+  });
+});
+
+describe('shared wire contract', () => {
+  it('re-exports the exact wire constants from wire.ts', () => {
+    expect(PUSH_PAYLOAD_VERSION).toBe(WIRE_PUSH_PAYLOAD_VERSION);
+    expect(PUSH_KINDS).toBe(WIRE_KINDS);
+    expect(CALL_ACTIONS).toBe(WIRE_CALL_ACTIONS);
+    expect(CALL_ACTION_ANSWER).toBe(WIRE_CALL_ACTION_ANSWER);
+    expect(CALL_ACTION_DECLINE).toBe(WIRE_CALL_ACTION_DECLINE);
+  });
+
+  it('emits the wire version and a numeric sentAt matching now', () => {
+    const resolved = buildPushMessage(call, {}, NOW);
+
+    expect(resolved.message.v).toBe(PUSH_PAYLOAD_VERSION);
+    expect(typeof resolved.message.sentAt).toBe('number');
+    expect(resolved.message.sentAt).toBe(NOW);
+
+    const parsed = JSON.parse(resolved.body) as { v: number; sentAt: number };
+    expect(parsed.v).toBe(PUSH_PAYLOAD_VERSION);
+    expect(parsed.sentAt).toBe(NOW);
+  });
+
+  it('defaults sentAt to a numeric timestamp when now is omitted', () => {
+    const resolved = buildPushMessage({ kind: 'notice', title: 'T', body: 'B', tag: 'tag' });
+
+    expect(resolved.message.v).toBe(PUSH_PAYLOAD_VERSION);
+    expect(typeof resolved.message.sentAt).toBe('number');
   });
 });

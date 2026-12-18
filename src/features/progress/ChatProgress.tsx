@@ -23,18 +23,22 @@ interface Choice {
   mode: 'open' | 'closed' | 'dismissed';
   revision: number;
   observedThrough: number;
-  idle?: { revision: number; earlySave: boolean };
+  idleRevision?: number;
 }
 
-function startsNewTask(choice: Choice, card: ProgressCard, taskStart: number, running: boolean, startedAt?: number) {
+function startsNewTask(choice: Choice, card: ProgressCard, { startedAt = 0, endedAt, runStartedAt, running }: SessionProgressProps) {
   if (card.revision <= choice.revision) return false;
-  const { idle } = choice;
-  // The local clock can start after the first save while the session list still shows the previous run.
-  const freshStart = startedAt && startedAt > choice.observedThrough;
-  if (running && !freshStart && idle?.earlySave && card.revision === idle.revision) return true;
-  if (card.updatedAt !== undefined && card.updatedAt < taskStart) return false;
-  if (card.updatedAt === undefined && idle && card.revision <= idle.revision) return false;
-  return taskStart > choice.observedThrough || (running && !!idle && card.revision > idle.revision);
+  const { idleRevision, observedThrough } = choice;
+  const { updatedAt } = card;
+  // A local clock can start after the first save. Use gateway times regardless of when the read finished.
+  if (updatedAt !== undefined) {
+    if (startedAt > observedThrough) return updatedAt >= startedAt;
+    if (running && endedAt && endedAt >= observedThrough) return updatedAt > endedAt;
+  }
+  if (idleRevision !== undefined && card.revision <= idleRevision) return false;
+  const start = idleRevision === undefined ? startedAt || runStartedAt || 0 : Math.max(startedAt, runStartedAt ?? 0);
+  if (updatedAt !== undefined && updatedAt < start) return false;
+  return start > observedThrough || (running && idleRevision !== undefined);
 }
 
 type Update = { baseline: number; idempotencyKey: string } & (
@@ -45,6 +49,7 @@ type Update = { baseline: number; idempotencyKey: string } & (
 interface Room {
   choice?: Choice;
   update?: Update;
+  endedAt?: number;
 }
 
 type ReplaceUpdate = (previous: Update | undefined, next?: Update) => void;
@@ -74,7 +79,7 @@ export function ChatProgress({ active, session, agentId, runStartedAt, compact, 
       const current = previous[id] ?? {};
       const updated = change(current);
       if (current === updated) return previous;
-      if (updated.choice || updated.update) return { ...previous, [id]: updated };
+      if (updated.choice || updated.update || updated.endedAt) return { ...previous, [id]: updated };
       if (!previous[id]) return previous;
       const next = { ...previous };
       delete next[id];
@@ -89,13 +94,21 @@ export function ChatProgress({ active, session, agentId, runStartedAt, compact, 
   }, [edit]);
   const forget = useCallback(() => edit(() => ({})), [edit]);
 
+  // The next lifecycle event can arrive before the session row has its new start time.
+  const endedAt = session?.endedAt;
+  useEffect(() => {
+    if (!active || !sessionKey || !nativeAttention?.progress || running || !endedAt) return;
+    edit(current => endedAt > (current.endedAt ?? 0) ? { ...current, endedAt } : current);
+  }, [active, sessionKey, nativeAttention?.progress, running, endedAt, edit]);
+
   if (!active || !session || !sessionKey || connectionState !== 'connected' ||
       !nativeAttention?.progress || !methods?.has('progressCard.get')) return null;
 
   const writable = !legacyRead && nativeAttention.progressWrite && methods.has('progressCard.refresh') && sessionWritable(session);
   return (
     <SessionProgress key={connectionEpoch + ':' + id} sessionKey={sessionKey} agentId={legacyRead ? undefined : agentId} running={running}
-      startedAt={session.startedAt} endedAt={session.endedAt} runStartedAt={runStartedAt} compact={compact} writable={writable}
+      startedAt={session.startedAt} endedAt={Math.max(endedAt ?? 0, room?.endedAt ?? 0)}
+      runStartedAt={runStartedAt} compact={compact} writable={writable}
       choice={room?.choice} update={room?.update} replaceUpdate={replaceUpdate}
       onChoose={choose} onClear={forget} />
   );
@@ -105,7 +118,7 @@ interface SessionProgressProps {
   sessionKey: string;
   agentId?: string | null;
   startedAt?: number;
-  endedAt?: number;
+  endedAt: number;
   runStartedAt?: number | null;
   running: boolean;
   compact: boolean;
@@ -117,42 +130,42 @@ interface SessionProgressProps {
   onClear: () => void;
 }
 
-function SessionProgress({
-  sessionKey, agentId, startedAt, endedAt, runStartedAt, running, compact, writable, choice,
-  update, replaceUpdate, onChoose, onClear,
-}: SessionProgressProps) {
+function SessionProgress(props: SessionProgressProps) {
+  const {
+    sessionKey, agentId, startedAt, endedAt, runStartedAt, running, compact, writable, choice,
+    update, replaceUpdate, onChoose, onClear,
+  } = props;
   const { card, stale, reload, target } = useProgressCard(sessionKey, { agentId, onClear });
   const detailsId = useId();
 
-  // A fresh session start outranks a later local observation. After idle, the
-  // session list can still describe the previous run when a new one starts.
-  const oldSessionStart = choice?.idle && startedAt && startedAt <= choice.observedThrough;
-  const taskStart = oldSessionStart ? Math.max(startedAt, runStartedAt ?? 0) : startedAt || runStartedAt || 0;
-  const newTask = choice && card && startsNewTask(choice, card, taskStart, running, startedAt);
+  const newTask = choice && card && startsNewTask(choice, card, props);
   useEffect(() => {
     if (!choice || !card) return;
     if (newTask) onChoose(undefined);
-    else if (!running && choice.idle?.revision !== card.revision) {
-      const afterEnd = endedAt ? (card.updatedAt ?? 0) > endedAt : !taskStart;
-      const earlySave = afterEnd && !!choice.idle && card.revision > choice.idle.revision;
-      onChoose({ ...choice, idle: { revision: card.revision, earlySave } });
+    else if (!running && choice.idleRevision !== card.revision) {
+      onChoose({ ...choice, idleRevision: card.revision });
     }
-  }, [choice, card, newTask, running, taskStart, endedAt, onChoose]);
+  }, [choice, card, newTask, running, onChoose]);
 
   // Acceptance only queues a request. A newer saved revision confirms the response.
   const answered = update && update.status !== 'sending' && card && card.revision > update.baseline;
   useEffect(() => {
-    if (answered) replaceUpdate(update);
-  }, [answered, update, replaceUpdate]);
+    if (answered) return replaceUpdate(update);
+    if (update?.status !== 'waiting') return;
+    const timer = setTimeout(() => {
+      reload();
+      replaceUpdate(update, { ...update, status: 'late' });
+    }, Math.max(0, update.deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [answered, update, reload, replaceUpdate]);
 
   const mode = newTask ? undefined : choice?.mode;
-  if (mode === 'dismissed') return null;
-  if (!card) return stale ? <ProgressReadError reload={reload} /> : null;
+  if (!card || mode === 'dismissed') return stale ? <ProgressReadError reload={reload} /> : null;
   const choose = (mode: Choice['mode']) => onChoose({
-    mode, revision: card.revision, observedThrough: Math.max(card.updatedAt ?? 0, taskStart),
+    mode, revision: card.revision, observedThrough: Math.max(card.updatedAt ?? 0, startedAt || runStartedAt || 0),
   });
   const { done, complete, current, headline } = summarizeProgress(card);
-  const fromOlderRun = !!startedAt && !!card.updatedAt && card.updatedAt < startedAt;
+  const fromOlderRun = card.updatedAt !== undefined && (card.updatedAt < (startedAt ?? 0) || (running && card.updatedAt <= endedAt));
   const paused = !!current && (!running || fromOlderRun);
   const open = mode ? mode === 'open' : !(compact || complete || paused || fromOlderRun);
   const updated = card.updatedAt ? new Date(card.updatedAt) : null;
@@ -177,7 +190,7 @@ function SessionProgress({
               dateTime={updated.toISOString()} title={'Updated ' + updated.toLocaleString()}>
               {updated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </time>}
-            {writable && !stale && <RequestUpdate revision={card.revision} params={target.params} reload={reload}
+            {writable && !stale && <RequestUpdate revision={card.revision} params={target.params}
               pending={answered ? undefined : update} replaceUpdate={replaceUpdate} />}
             <button type="button" className="progress-ask" aria-label="Dismiss task progress"
               title="Hide progress for this task" onClick={() => choose('dismissed')}>
@@ -196,29 +209,19 @@ function SessionProgress({
 interface RequestProps {
   params: { sessionKey: string; agentId?: string };
   revision: number;
-  reload: () => void;
   pending?: Update;
   replaceUpdate: ReplaceUpdate;
 }
 
-function RequestUpdate({ params, revision, reload, pending, replaceUpdate }: RequestProps) {
+function RequestUpdate({ params, revision, pending, replaceUpdate }: RequestProps) {
   const { rpc } = useGateway();
   const busy = pending?.status === 'sending' || pending?.status === 'waiting';
-
-  useEffect(() => {
-    if (pending?.status !== 'waiting') return;
-    const timer = setTimeout(() => {
-      reload();
-      replaceUpdate(pending, { ...pending, status: 'late' });
-    }, Math.max(0, pending.deadline - Date.now()));
-    return () => clearTimeout(timer);
-  }, [pending, reload, replaceUpdate]);
 
   async function request() {
     if (busy) return;
     const idempotencyKey = pending?.idempotencyKey ?? crypto.randomUUID?.() ??
       'progress-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-    const attempt: Update = { idempotencyKey, baseline: revision, status: 'sending' };
+    const attempt: Update = { idempotencyKey, baseline: Math.max(revision, pending?.baseline ?? 0), status: 'sending' };
     replaceUpdate(pending, attempt);
     try {
       const response = await rpc('progressCard.refresh', { ...params, idempotencyKey }) as {
@@ -226,7 +229,9 @@ function RequestUpdate({ params, revision, reload, pending, replaceUpdate }: Req
       } | null;
       const baseline = response?.revision;
       if (response?.status === 'accepted' && typeof baseline === 'number' && Number.isSafeInteger(baseline) && baseline > 0) {
-        replaceUpdate(attempt, { idempotencyKey, status: 'waiting', baseline, deadline: Date.now() + 30_000 });
+        replaceUpdate(attempt, {
+          idempotencyKey, status: 'waiting', baseline: Math.max(attempt.baseline, baseline), deadline: Date.now() + 30_000,
+        });
         return;
       }
     } catch {

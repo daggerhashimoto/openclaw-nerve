@@ -323,6 +323,41 @@ describe('native chat progress', () => {
   });
 
   it.each([
+    { savedAt: 179, visible: false },
+    { savedAt: 180, visible: false },
+    { savedAt: 210, visible: true },
+  ])('uses the previous end for a save at $savedAt that finishes loading after the start signal', async ({ savedAt, visible }) => {
+    const row = { ...session, startedAt: 100 };
+    let finish!: (v: unknown) => void;
+    rpc.mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: 110 } })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const { rerender } = render(widget(row));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
+    rerender(widget({ ...row, endedAt: 180 }, { running: false }));
+    await changed(2);
+    rerender(widget(row, { runStartedAt: 300 }));
+    expect(region()).toBeNull();
+    await act(async () => finish({ card: { ...snapshot(2).card, updatedAt: savedAt } }));
+    if (visible) expect(screen.getByText('Check 2')).toBeInTheDocument();
+    else expect(region()).toBeNull();
+  });
+
+  it('keeps an idle save hidden until the session confirms it belongs to a new run', async () => {
+    rpc.mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: 110 } })
+      .mockResolvedValueOnce({ card: { ...snapshot(2).card, updatedAt: 150 } });
+    const { rerender } = render(widget());
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
+    rerender(widget(session, { running: false }));
+    await changed(2);
+    rerender(widget());
+    expect(region()).toBeNull();
+    rerender(widget(session, { runStartedAt: 300 }));
+    expect(region()).toBeNull();
+    rerender(widget({ ...session, startedAt: 130 }, { runStartedAt: 300 }));
+    expect(screen.getByText('Check 2')).toBeInTheDocument();
+  });
+
+  it.each([
     { savedAt: 150, startedAt: undefined, nextStart: undefined },
     { savedAt: 150, startedAt: 100, nextStart: 100 },
     { savedAt: 180, startedAt: 100, nextStart: 100 },
@@ -375,6 +410,25 @@ describe('native chat progress', () => {
     expect(region()).toBeNull();
   });
 
+  it('offers a read retry without revealing a dismissed checklist after both attempts fail', async () => {
+    vi.useFakeTimers();
+    rpc.mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: 110 } })
+      .mockRejectedValueOnce(new Error('Timeout')).mockRejectedValueOnce(new Error('Timeout'))
+      .mockResolvedValueOnce({ card: { ...snapshot(2).card, updatedAt: 210 } });
+    const { rerender } = render(widget({ ...session, startedAt: 100 }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss task progress' }));
+    rerender(widget({ ...session, startedAt: 200 }));
+    await changed(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(region()).toBeNull();
+    expect(screen.queryByText('Check 1')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
+    expect(screen.getByText('Check 2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual(Array(4).fill('progressCard.get'));
+  });
+
   it('recovers on visibility, retries a read without contacting the agent and removes denied data', async () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     rpc.mockResolvedValueOnce(snapshot(3)).mockRejectedValueOnce(new GatewayRequestError('Busy', 'UNAVAILABLE'))
@@ -409,6 +463,23 @@ describe('native chat progress', () => {
     expect(within(list).getByText('Paused')).toBeInTheDocument();
     expect(within(list).getAllByText('Complete')).toHaveLength(1);
     expect(within(list).getByText('Pending')).toBeInTheDocument();
+  });
+
+  it('keeps the previous checklist paused when a new run starts before the session list catches up', async () => {
+    const row = { ...session, startedAt: 100 };
+    rpc.mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: 110 } })
+      .mockResolvedValueOnce({ card: { ...snapshot(2).card, updatedAt: 210 } });
+    const { rerender, container } = render(widget(row));
+    await screen.findByText('Check 1');
+    rerender(widget({ ...row, endedAt: 180 }, { running: false }));
+    expect(expand()).toHaveTextContent('Paused');
+    rerender(widget(row, { runStartedAt: 300 }));
+    expect(expand()).toHaveTextContent('Paused');
+    expect(container.querySelector('.pane')).toHaveAttribute('data-state', 'off');
+    await changed(2);
+    expect(screen.getByText('Check 2')).toBeInTheDocument();
+    expect(screen.queryByText('Paused')).toBeNull();
+    expect(container.querySelector('.pane')).toHaveAttribute('data-state', 'live');
   });
 
   it('replaces the whole plan with a measured note, without mounting author HTML or remote images', async () => {
@@ -625,6 +696,46 @@ describe('progress updates', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry progress update' })); });
     expect(rpc.mock.calls[4]).toEqual(rpc.mock.calls[1]);
+  });
+
+  it('reads again at the original deadline even if stale data has hidden the write control', async () => {
+    vi.useFakeTimers();
+    rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce({ status: 'accepted', revision: 1 })
+      .mockRejectedValueOnce(new Error('Timeout')).mockRejectedValueOnce(new Error('Network error'))
+      .mockResolvedValueOnce(snapshot(2));
+    await act(async () => { render(widget()); });
+    await act(async () => { fireEvent.click(ask()); });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_999); });
+    expect(rpc).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Waiting for a progress update/ })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByText('Check 2')).toBeInTheDocument();
+    expect(ask()).toBeEnabled();
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual([
+      'progressCard.get', 'progressCard.refresh', 'progressCard.get', 'progressCard.get', 'progressCard.get',
+    ]);
+  });
+
+  it.each(['timeout', 'older acceptance'])('preserves the highest accepted revision through a retry with %s', async result => {
+    vi.useFakeTimers();
+    rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce({ status: 'accepted', revision: 2 })
+      .mockResolvedValueOnce(snapshot(1));
+    if (result === 'timeout') rpc.mockRejectedValueOnce(new Error('Timeout'));
+    else rpc.mockResolvedValueOnce({ status: 'accepted', revision: 1 });
+    rpc.mockResolvedValueOnce(snapshot(2)).mockResolvedValueOnce(snapshot(3));
+    await act(async () => { render(widget()); });
+    await act(async () => { fireEvent.click(ask()); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry progress update' })); });
+    expect(rpc.mock.calls[3]).toEqual(rpc.mock.calls[1]);
+    await changed(2);
+    expect(screen.queryByRole('button', { name: 'Ask agent for a progress update' })).toBeNull();
+    const label = result === 'timeout' ? 'Retry progress update' : 'Waiting for a progress update';
+    expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+    await changed(3);
+    expect(ask()).toBeEnabled();
   });
 
   it('drops a late acceptance if a clear already retired the request', async () => {

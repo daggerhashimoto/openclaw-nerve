@@ -15,6 +15,7 @@ import {
   gatewayRpcCall,
   isGatewayRpcShuttingDown,
 } from './gateway-rpc.js';
+import { listPollSessions } from './list-poll-sessions.js';
 
 export type SubagentCleanupMode = 'keep' | 'delete';
 
@@ -67,8 +68,6 @@ interface ExtractedLaunchResult {
 }
 
 const ROOT_SESSION_RE = /^agent:[^:]+:main$/;
-const POLL_SESSIONS_ACTIVE_MINUTES = 24 * 60;
-const POLL_SESSIONS_LIMIT = 200;
 const MONITOR_INITIAL_DELAY_MS = 3_000;
 const MONITOR_POLL_INTERVAL_MS = 5_000;
 const MONITOR_MAX_ATTEMPTS = 720;
@@ -387,11 +386,7 @@ function startCompletionMonitor(params: {
     }
 
     try {
-      const listResponse = await gatewayRpcCall('sessions.list', {
-        activeMinutes: POLL_SESSIONS_ACTIVE_MINUTES,
-        limit: POLL_SESSIONS_LIMIT,
-      }) as { sessions?: GatewaySessionSummary[] };
-      const sessions = Array.isArray(listResponse.sessions) ? listResponse.sessions : [];
+      const sessions = await listPollSessions<GatewaySessionSummary>();
       const session = sessions.find((candidate) => getSessionKey(candidate) === params.childSessionKey);
 
       if (!session) {
@@ -521,11 +516,7 @@ async function launchDirect(params: SpawnSubagentParams): Promise<SpawnSubagentR
 }
 
 async function launchViaMarker(params: SpawnSubagentParams): Promise<SpawnSubagentResult> {
-  const snapshotResponse = await gatewayRpcCall('sessions.list', {
-    activeMinutes: POLL_SESSIONS_ACTIVE_MINUTES,
-    limit: POLL_SESSIONS_LIMIT,
-  }) as { sessions?: GatewaySessionSummary[] };
-  const snapshotSessions = Array.isArray(snapshotResponse.sessions) ? snapshotResponse.sessions : [];
+  const snapshotSessions = await listPollSessions<GatewaySessionSummary>();
   const knownSessionKeysBefore = new Set(
     snapshotSessions
       .map(getSessionKey)
@@ -550,11 +541,7 @@ async function launchViaMarker(params: SpawnSubagentParams): Promise<SpawnSubage
       schedule(resolve, MARKER_DISCOVERY_POLL_MS);
     });
 
-    const listResponse = await gatewayRpcCall('sessions.list', {
-      activeMinutes: POLL_SESSIONS_ACTIVE_MINUTES,
-      limit: POLL_SESSIONS_LIMIT,
-    }) as { sessions?: GatewaySessionSummary[] };
-    const sessions = Array.isArray(listResponse.sessions) ? listResponse.sessions : [];
+    const sessions = await listPollSessions<GatewaySessionSummary>();
     const spawned = pickMarkerSpawnedChildSession(sessions, params.parentSessionKey, knownSessionKeysBefore);
     const spawnedKey = spawned ? getSessionKey(spawned) : null;
     if (spawnedKey) {

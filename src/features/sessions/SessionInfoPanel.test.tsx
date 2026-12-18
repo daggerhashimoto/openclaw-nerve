@@ -77,6 +77,44 @@ describe('SessionInfoPanel hover delay', () => {
     expect(screen.queryByText('Model')).not.toBeInTheDocument();
   });
 
+  it('reopens after a leave and a re-enter delivered in one batch', () => {
+    const target = hoverSession();
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByText('Model')).toBeInTheDocument();
+    act(() => {
+      fireEvent.mouseLeave(target);
+      fireEvent.mouseEnter(target);
+    });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByText('Model')).toBeInTheDocument();
+  });
+
+  it('blur dismisses, and a real leave and re-enter opens the details again', () => {
+    const target = hoverSession();
+    act(() => { vi.advanceTimersByTime(500); });
+    fireEvent.blur(window);
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+    fireEvent.mouseLeave(target);
+    fireEvent.mouseEnter(target);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByText('Model')).toBeInTheDocument();
+  });
+
+  it('clears the pending timer and its listeners on unmount', () => {
+    vi.useFakeTimers();
+    const { unmount } = render(
+      <SessionInfoPanel session={baseSession}>
+        <span>Hover target</span>
+      </SessionInfoPanel>,
+    );
+    fireEvent.mouseEnter(screen.getByText('Hover target'));
+    const removeDoc = vi.spyOn(document, 'removeEventListener');
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(removeDoc).toHaveBeenCalledWith('pointermove', expect.any(Function), true);
+    removeDoc.mockRestore();
+  });
+
   it('dismisses the details on pointer cancellation', () => {
     const target = hoverSession();
     act(() => { vi.advanceTimersByTime(500); });

@@ -205,7 +205,8 @@ function endsWithPhrase(transcript: string, phrases: string[], language: string)
   return buildTrailingPhraseRegex(normalizedPhrases).test(normalizedTranscript);
 }
 
-function cleanTranscript(text: string, stopPhrasesRegex: RegExp): string {
+function cleanTranscript(text: string, stopPhrasesRegex: RegExp | null): string {
+  if (!stopPhrasesRegex) return text.trim();
   return (text || '').trim().replace(stopPhrasesRegex, '').trim();
 }
 
@@ -222,7 +223,7 @@ function cleanTranscript(text: string, stopPhrasesRegex: RegExp): string {
  * @param phrasesVersion - Incrementing token to force phrase reloads after config edits.
  * @param sttInputMode - Finalization strategy for browser vs backend transcription.
  * @param dictationOnly - For a field on top of the page: it takes the Shift keys while it is
- *   mounted and leaves the wake word to the composer.
+ *   mounted and treats all phrases as text rather than commands.
  */
 /** Map ISO 639-1 language code to BCP-47 locale for Web Speech API. */
 export const LANG_TO_BCP47: Record<string, string> = {
@@ -337,9 +338,10 @@ export function useVoiceInput(
   // Phrases loaded from server config — refetch when language or phrase config changes
   const [phrases, setPhrases] = useState<VoicePhrases>(phrasesCache?.phrases || DEFAULT_PHRASES);
   useEffect(() => {
+    if (dictationOnly) return;
     invalidatePhrasesCache();
     fetchVoicePhrases(language).then(setPhrases);
-  }, [language, phrasesVersion]);
+  }, [dictationOnly, language, phrasesVersion]);
 
   // Use a single wake phrase per language (custom phrase wins over generated default).
   const wakePhrases = useMemo(() => {
@@ -348,13 +350,13 @@ export function useVoiceInput(
   }, [agentName, language, phrases.wakePhrases, defaultWakePhrase]);
 
   const stopPhrasesRegex = useMemo(
-    () => buildStopPhrasesRegex(agentName, {
+    () => dictationOnly ? null : buildStopPhrasesRegex(agentName, {
       language,
       stopPhrases: phrases.stopPhrases,
       cancelPhrases: phrases.cancelPhrases,
       wakePhrases,
     }),
-    [agentName, language, phrases.cancelPhrases, phrases.stopPhrases, wakePhrases],
+    [agentName, dictationOnly, language, phrases.cancelPhrases, phrases.stopPhrases, wakePhrases],
   );
   // Refs to access current values in callbacks without stale closures
   // (event handlers are set up once but need fresh phrase values)
@@ -473,6 +475,7 @@ export function useVoiceInput(
           const cleaned = cleanTranscript(full, stopPhrasesRegexRef.current);
           browserTranscriptRef.current = cleaned;
           setInterimTranscript(cleaned);
+          if (!stopPhrasesRegexRef.current) return;
         }
 
         for (let i = event.resultIndex; i < event.results.length; i++) {

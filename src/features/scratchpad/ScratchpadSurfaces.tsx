@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState, type ComponentProps } from 'react';
 import { NotebookPen } from 'lucide-react';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { CaptureDialog } from './CaptureDialog';
@@ -7,7 +7,12 @@ import { useMediaQuery } from './useMediaQuery';
 import type { Scratchpad } from './useScratchpad';
 import './scratchpad.css';
 
-const Pad = lazy(() => import('./Pad'));
+// React caches rejected imports on the lazy component. A boundary retry remounts
+// this wrapper, so it gets a fresh loader without changing it on ordinary renders.
+function LazyPad(props: ComponentProps<typeof import('./Pad').default>) {
+  const [Pad] = useState(() => lazy(() => import('./Pad')));
+  return <Suspense fallback={null}><Pad {...props} /></Suspense>;
+}
 
 /** The top bar's way in: the pad on a desktop, straight to a new note on a phone. */
 export function ScratchpadButton({ scratchpad }: { scratchpad: Scratchpad }) {
@@ -40,9 +45,13 @@ export function ScratchpadPad({ scratchpad, inChat }: { scratchpad: Scratchpad; 
   if (!padOpen) return null;
   return (
     <PanelErrorBoundary name="Notes">
-      <Suspense fallback={null}>
-        <Pad placement={phone ? 'screen' : beside ? 'beside' : 'over'} onClose={closePad} onNewNote={openCapture} returnFocusRef={returnFocusRef} />
-      </Suspense>
+      <LazyPad
+        placement={phone ? 'screen' : beside ? 'beside' : 'over'}
+        suspended={phone && scratchpad.callHasPriority}
+        onClose={closePad}
+        onNewNote={openCapture}
+        returnFocusRef={returnFocusRef}
+      />
     </PanelErrorBoundary>
   );
 }
@@ -54,6 +63,7 @@ export function ScratchpadCapture({ scratchpad, agentName }: { scratchpad: Scrat
       {scratchpad.captureOpen && (
         <CaptureDialog
           agentName={agentName}
+          suspended={scratchpad.callHasPriority}
           onClose={scratchpad.closeCapture}
           discardDictationRef={scratchpad.discardDictationRef}
           onShowNotes={scratchpad.padOpen ? undefined : scratchpad.openPad}

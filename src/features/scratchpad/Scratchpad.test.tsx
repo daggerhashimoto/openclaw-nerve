@@ -40,11 +40,16 @@ vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: () => ({ sttProvider: 'local', sttInputMode: 'hybrid' }),
 }));
 
-function Shell() {
+function Shell({ palette = false }: { palette?: boolean }) {
   const scratchpad = useScratchpad();
   return (
     <>
       <textarea aria-label="Composer" />
+      {palette && (
+        <div role="dialog" aria-label="Command palette">
+          <button onClick={scratchpad.commands.find((command) => command.id === 'open-notes')!.action}>Open notes</button>
+        </div>
+      )}
       <button type="button" onClick={scratchpad.toggleCapture}>Shortcut</button>
       <ScratchpadButton scratchpad={scratchpad} />
       <ScratchpadPad scratchpad={scratchpad} inChat />
@@ -88,6 +93,21 @@ describe('scratchpad', () => {
   }
 
   const rows = (pad: HTMLElement) => within(pad).queryAllByRole('listitem').filter((row) => row.dataset.noteRow);
+
+  it('retries the pad import after the first download fails', async () => {
+    vi.doMock('./Pad', () => { throw new Error('Download failed'); });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      render(<Shell />);
+      fireEvent.click(screen.getByRole('button', { name: 'Notes' }));
+      await screen.findByText('Notes crashed');
+    } finally {
+      vi.doUnmock('./Pad');
+      errors.mockRestore();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('searchbox', { name: 'Search notes' })).toBeInTheDocument();
+  });
 
   describe('capture', () => {
     it('takes a thought and gives the place back', async () => {
@@ -283,9 +303,11 @@ describe('scratchpad', () => {
       expect(within(pad).getByText('No notes match.')).toBeInTheDocument();
       fireEvent.change(within(pad).getByRole('searchbox'), { target: { value: '' } });
       fireEvent.click(within(pad).getByRole('button', { name: 'Archived' }));
+      const archivedAt = () => server.notes.find((note) => note.text === 'Old')?.archivedAt;
+      await waitFor(() => expect(archivedAt()).toEqual(expect.any(Number)));
       fireEvent.click(within(pad).getByRole('button', { name: 'Restore' }));
       expect(within(pad).getByText('Nothing archived.')).toBeInTheDocument();
-      await waitFor(() => expect(server.notes.every((note) => note.archivedAt === null)).toBe(true));
+      await waitFor(() => expect(archivedAt()).toBeNull());
     });
 
     it('keeps keyboard focus in the list when a row leaves it', async () => {
@@ -298,6 +320,25 @@ describe('scratchpad', () => {
       fireEvent.click(archive);
       expect(rows(pad)).toHaveLength(1);
       expect(rows(pad)[0]).toContainElement(document.activeElement as HTMLElement);
+    });
+
+    it.each(['archived', 'editing'])('deletes only the version shown when confirmation opened (%s)', async (path) => {
+      const note = makeNote({ text: 'First', archivedAt: path === 'archived' ? 1 : null });
+      server.reset([note]);
+      render(<Shell />);
+      const pad = await openPad();
+      const action = (name: string) => within(pad).findByRole('button', { name });
+      fireEvent.click(await action(path === 'archived' ? 'Archived' : 'Edit'));
+      fireEvent.click(await action('Delete'));
+      act(() => notesStore.handleServerEvent(server.change({ ...note, text: 'Newer', version: 2 })));
+      expect(within(pad).getByText('Newer')).toBeInTheDocument();
+      const remove = vi.spyOn(notesStore, 'remove').mockResolvedValue(undefined);
+      try {
+        fireEvent.click(await action('Delete'));
+        expect(remove).toHaveBeenCalledWith(note.id, note.version);
+      } finally {
+        remove.mockRestore();
+      }
     });
 
     it('asks before it deletes', async () => {
@@ -362,6 +403,34 @@ describe('scratchpad', () => {
       expect(pad).toBeInTheDocument();
       fireEvent.keyDown(document.body, { key: 'Escape' });
       expect(screen.queryByRole('complementary')).toBeNull();
+      expect(composer()).toHaveFocus();
+    });
+
+    it('keeps archived search through a placement change in both directions', async () => {
+      const media = Object.assign(new EventTarget(), { matches: false });
+      vi.stubGlobal('matchMedia', (query: string) => query.includes('639px') ? media : null);
+      render(<Shell />);
+      const pad = await openPad();
+      fireEvent.click(within(pad).getByRole('button', { name: 'Archived' }));
+      fireEvent.change(within(pad).getByRole('searchbox'), { target: { value: 'invoice' } });
+      for (const phone of [true, false]) {
+        media.matches = phone;
+        act(() => { media.dispatchEvent(new Event('change')); });
+        const view = await screen.findByRole(phone ? 'dialog' : 'complementary', { name: 'Notes' });
+        expect(within(view).getByRole('searchbox', { name: 'Search archived notes' })).toHaveValue('invoice');
+      }
+    });
+
+    it('keeps the return target when Open notes runs again in the palette', async () => {
+      const page = render(<Shell />);
+      const pad = await openPad();
+      page.rerender(<Shell palette />);
+      const command = screen.getByRole('button', { name: 'Open notes' });
+      command.focus();
+      fireEvent.click(command);
+      within(pad).getByRole('searchbox').focus();
+      page.rerender(<Shell />);
+      fireEvent.click(within(pad).getByRole('button', { name: 'Close notes' }));
       expect(composer()).toHaveFocus();
     });
 

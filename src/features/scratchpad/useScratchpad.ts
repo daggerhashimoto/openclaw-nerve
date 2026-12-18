@@ -7,6 +7,7 @@ export interface Scratchpad {
   /** A phone sized screen, where the top bar takes two rows and the pad the whole screen. */
   phone: boolean;
   captureOpen: boolean;
+  callHasPriority: boolean;
   /** The first attempt to leave cancels dictation instead. */
   discardDictationRef: RefObject<(() => void) | null>;
   padOpen: boolean;
@@ -22,7 +23,7 @@ export interface Scratchpad {
 }
 
 /** What the app shell needs of the scratchpad: what is open, and how to open it. The notes stay in the store. */
-export function useScratchpad(): Scratchpad {
+export function useScratchpad(callHasPriority = false): Scratchpad {
   const phone = useMediaQuery('(max-width: 639px)');
   const [captureOpen, setCaptureOpen] = useState(false);
   const [padOpen, setPadOpen] = useState(false);
@@ -31,7 +32,9 @@ export function useScratchpad(): Scratchpad {
   useEffect(() => notesStore.start(), []);
 
   const discardDictationRef = useRef<(() => void) | null>(null);
-  const openCapture = useCallback(() => setCaptureOpen(true), []);
+  const openCapture = useCallback(() => {
+    if (!callHasPriority) setCaptureOpen(true);
+  }, [callHasPriority]);
   const closeCapture = useCallback(() => {
     if (discardDictationRef.current) {
       discardDictationRef.current();
@@ -40,13 +43,15 @@ export function useScratchpad(): Scratchpad {
     setCaptureOpen(false);
     return true;
   }, []);
-  const toggleCapture = captureOpen ? closeCapture : openCapture;
+  const toggleCapture = captureOpen && !callHasPriority ? closeCapture : openCapture;
 
   const openPad = useCallback((returnTo: HTMLElement | null = null) => {
-    if (!closeCapture()) return;
+    if (phone && callHasPriority) return;
+    if (!callHasPriority && !closeCapture()) return;
+    if (padOpen) return;
     returnFocusRef.current = returnTo;
     setPadOpen(true);
-  }, [closeCapture]);
+  }, [callHasPriority, closeCapture, padOpen, phone]);
   const closePad = useCallback(() => setPadOpen(false), []);
   const togglePad = useCallback(() => {
     if (padOpen) closePad();
@@ -72,6 +77,6 @@ export function useScratchpad(): Scratchpad {
   ], [openCapture, openPad]);
 
   return {
-    phone, captureOpen, discardDictationRef, padOpen, openCapture, closeCapture, toggleCapture, openPad, closePad, togglePad, returnFocusRef, commands,
+    phone, captureOpen, callHasPriority, discardDictationRef, padOpen, openCapture, closeCapture, toggleCapture, openPad, closePad, togglePad, returnFocusRef, commands,
   };
 }

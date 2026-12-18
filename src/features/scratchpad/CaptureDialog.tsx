@@ -14,6 +14,7 @@ import { NOTE_TEXT_MAX } from './types';
 
 interface CaptureDialogProps {
   agentName: string;
+  suspended?: boolean;
   onClose: () => void;
   discardDictationRef: RefObject<(() => void) | null>;
   /**
@@ -27,7 +28,7 @@ interface CaptureDialogProps {
  * The box a thought goes into, over any view. What is typed is kept as a draft from the first
  * key, so closing the box or reloading the page loses nothing.
  */
-export function CaptureDialog({ agentName, onClose, onShowNotes, discardDictationRef }: CaptureDialogProps) {
+export function CaptureDialog({ agentName, suspended = false, onClose, onShowNotes, discardDictationRef }: CaptureDialogProps) {
   const [text, setText] = useState(readDraft);
   const textRef = useRef(text);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -58,13 +59,16 @@ export function CaptureDialog({ agentName, onClose, onShowNotes, discardDictatio
   const transcribing = voice.voiceState === 'transcribing';
   const dictating = recording || transcribing || voice.isStarting;
 
+  const { discardRecording } = voice;
   // The shortcut lives outside the dialog. Give it the same guard as its own controls and Back.
   useLayoutEffect(() => {
-    discardDictationRef.current = dictating ? voice.discardRecording : null;
+    if (suspended && dictating) discardRecording();
+    discardDictationRef.current = dictating && !suspended ? discardRecording : null;
     return () => { discardDictationRef.current = null; };
-  }, [dictating, discardDictationRef, voice.discardRecording]);
+  }, [dictating, discardDictationRef, discardRecording, suspended]);
 
   useEffect(() => {
+    if (suspended) return;
     // A menu or confirmation underneath may already own Escape at document capture.
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -74,17 +78,17 @@ export function CaptureDialog({ agentName, onClose, onShowNotes, discardDictatio
     };
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
-  }, [onClose]);
+  }, [onClose, suspended]);
 
   // The voice hook also starts on the second left Shift release, even with its button disabled.
   useLayoutEffect(() => {
-    if (!saving) return;
+    if (!saving && !suspended) return;
     const blockDictation = (event: KeyboardEvent) => {
       if (event.key === 'Shift' && event.location === 1) event.stopPropagation();
     };
     window.addEventListener('keyup', blockDictation, true);
     return () => window.removeEventListener('keyup', blockDictation, true);
-  }, [saving]);
+  }, [saving, suspended]);
 
   const length = text.trim().length;
   const canSave = length > 0 && length <= NOTE_TEXT_MAX && !dictating && !saving;
@@ -94,6 +98,9 @@ export function CaptureDialog({ agentName, onClose, onShowNotes, discardDictatio
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  // Release the focus trap and Back handler, but keep the draft even if storage is blocked.
+  if (suspended) return null;
 
   const save = async () => {
     // The words are still being spoken: Enter ends them and puts them in the field to be read first.
@@ -122,7 +129,10 @@ export function CaptureDialog({ agentName, onClose, onShowNotes, discardDictatio
         className="scratchpad-scroll top-[max(4rem,15vh)] translate-y-0 gap-0 rounded-[4px] p-0 max-sm:top-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:pt-[env(safe-area-inset-top,0px)] sm:max-w-[36rem]"
         onOpenAutoFocus={(event) => {
           // Earlier than this, focus can still be in the command palette that opened the box.
-          returnTo.current = document.activeElement as HTMLElement | null;
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && active !== document.body && !active.closest('[role="dialog"][aria-label="Command palette"]')) {
+            returnTo.current = active;
+          }
           event.preventDefault();
           const field = fieldRef.current;
           field?.focus();
@@ -130,7 +140,7 @@ export function CaptureDialog({ agentName, onClose, onShowNotes, discardDictatio
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          returnTo.current?.focus();
+          if (document.activeElement === document.body) returnTo.current?.focus();
         }}
         onInteractOutside={(event) => {
           // A stray tap must not throw away what is being said.

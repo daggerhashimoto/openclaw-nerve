@@ -46,8 +46,13 @@ function NoteText({ text }: { text: string }) {
   );
 }
 
+function removeSaved(id: string, version: number) {
+  const remove: (id: string, version: number) => Promise<void> = notesStore.remove;
+  return remove(id, version);
+}
+
 function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
-  const [confirming, setConfirming] = useState(false);
+  const [deleteVersion, setDeleteVersion] = useState<number | null>(null);
   const archived = note.archivedAt !== null;
   return (
     <>
@@ -57,13 +62,13 @@ function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
           <time dateTime={new Date(note.createdAt).toISOString()} className="font-mono tabular">{noteTime(note.createdAt)}</time>
           {note.pinned && ' · Pinned'}
         </span>
-        {confirming ? (
-          <ConfirmDelete busy={busy} onDelete={() => void notesStore.remove(note.id)} onKeep={() => setConfirming(false)} />
+        {deleteVersion !== null ? (
+          <ConfirmDelete busy={busy} onDelete={() => void removeSaved(note.id, deleteVersion)} onKeep={() => setDeleteVersion(null)} />
         ) : (
           <div className="scratchpad-row-actions">
             {archived ? (
               <>
-                <button type="button" className="scratchpad-text-action" onClick={() => setConfirming(true)}>Delete</button>
+                <button type="button" className="scratchpad-text-action" onClick={() => setDeleteVersion(note.version)}>Delete</button>
                 <Button variant="outline" size="xs" className="max-sm:h-[44px] max-sm:px-3.5" onClick={() => void notesStore.setArchived(note.id, false)}>
                   Restore
                 </Button>
@@ -120,12 +125,12 @@ function UnsentNote({ unsent }: { unsent: NonNullable<PadRow['unsent']> }) {
 }
 
 function EditNote({ id, note, edit, busy }: { id: string; note?: Note; edit: NoteEdit; busy: boolean }) {
-  const [confirming, setConfirming] = useState(false);
+  const [deleteVersion, setDeleteVersion] = useState<number | null>(null);
   // An edit brought back by a reload waits for the operator; one just begun takes the caret.
   const [autoFocus] = useState(edit.text === edit.baseText);
   const length = edit.text.trim().length;
   const newer = note && editConflicts(edit, note) ? note : null;
-  const settled = Boolean(note) && !newer;
+  const settled = note && !newer;
   const canSave = length > 0 && length <= NOTE_TEXT_MAX && !busy;
 
   return (
@@ -148,11 +153,11 @@ function EditNote({ id, note, edit, busy }: { id: string; note?: Note; edit: Not
         </div>
       )}
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-2 pb-2">
-        {confirming ? (
-          <ConfirmDelete busy={busy} onDelete={() => void notesStore.remove(id)} onKeep={() => setConfirming(false)} />
+        {deleteVersion !== null ? (
+          <ConfirmDelete busy={busy} onDelete={() => void removeSaved(id, deleteVersion)} onKeep={() => setDeleteVersion(null)} />
         ) : settled ? (
           <>
-            <button type="button" className="scratchpad-text-action mr-auto" onClick={() => setConfirming(true)}>Delete</button>
+            <button type="button" className="scratchpad-text-action mr-auto" onClick={() => setDeleteVersion(note.version)}>Delete</button>
             <button type="button" className="scratchpad-text-action" onClick={() => notesStore.dropEdit(id)}>Cancel</button>
             <Button variant="outline" size="xs" className="max-sm:h-[44px] max-sm:px-3.5" disabled={!canSave} onClick={() => void notesStore.saveEdit(id)}>
               Save

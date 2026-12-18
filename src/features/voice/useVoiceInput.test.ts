@@ -1333,6 +1333,31 @@ describe('useVoiceInput', () => {
       });
     }
 
+    it.each([
+      ['browser', 'Remind me to cancel'],
+      ['hybrid', 'Mark it done'],
+      ['local', 'Remind me to cancel'],
+    ] as const)('keeps phrase commands as note text in %s mode', async (mode, words) => {
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(
+        onTranscription, 'Agent', 'en', 0, mode, undefined, undefined, false, true,
+      ));
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      if (mode === 'local') {
+        vi.mocked(fetch).mockResolvedValueOnce(Response.json({ text: words }));
+      } else {
+        say(words, true);
+        expect(result.current.voiceState).toBe('recording');
+        expect(result.current.interimTranscript).toBe(words);
+      }
+      act(() => result.current.stopAndTranscribe());
+      await act(async () => { await vi.runAllTimersAsync(); });
+      expect(onTranscription).toHaveBeenCalledWith(words);
+    });
+
     it('keeps recording when a cancel phrase is inside a sentence', async () => {
       const { result } = await record();
 

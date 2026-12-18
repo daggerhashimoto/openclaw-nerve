@@ -332,7 +332,7 @@ export default function App({ onLogout }: AppProps) {
 
   const incomingCalls = useIncomingCalls({ onAnswered: handleIncomingAnswered });
   const { dismissMissed, handleServerEvent: handleCallEvent } = incomingCalls;
-  const scratchpad = useScratchpad();
+  const scratchpad = useScratchpad(Boolean(voiceCallTarget || incomingCalls.incoming));
   const handleServerEvent = useCallback((event: ServerEvent) => {
     handleCallEvent(event);
     notesStore.handleServerEvent(event);
@@ -1395,7 +1395,7 @@ export default function App({ onLogout }: AppProps) {
     { key: 'k', meta: true, when: () => !isModalDialogOpen(), handler: handleOpenPalette },
     { key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: handleToggleFileBrowser },
     // A thought can come anywhere, so Cmd+J also works over an open drawer or dialog.
-    { key: 'j', meta: true, handler: handleToggleCapture },
+    { key: 'j', meta: true, when: (event) => !event.repeat, handler: handleToggleCapture },
     // Cmd+F opens chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
     ...(viewMode === 'chat' ? [{ key: 'f', meta: true, when: () => !isModalDialogOpen(), handler: toggleSearch, skipInEditor: true }] : []),
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },

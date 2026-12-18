@@ -9,6 +9,7 @@ import { padRows } from './padRows';
 interface PadProps {
   /** The whole screen on a phone; beside the room, or over its right end, on anything wider. */
   placement: 'screen' | 'beside' | 'over';
+  suspended: boolean;
   onClose: () => void;
   onNewNote: () => void;
   /** Where focus goes when the pad closes. */
@@ -16,16 +17,34 @@ interface PadProps {
 }
 
 /** Note what has focus as the pad opens, unless it came through the note box and focus is nowhere. */
-function rememberFocus(returnFocusRef: RefObject<HTMLElement | null>) {
-  const active = document.activeElement;
-  if (active instanceof HTMLElement && active !== document.body) returnFocusRef.current = active;
+function rememberFocus(returnFocusRef: RefObject<HTMLElement | null>, active: EventTarget | null = document.activeElement) {
+  if (!(active instanceof HTMLElement) || active === document.body || active.closest('[role="dialog"][aria-label="Command palette"]')) return;
+  returnFocusRef.current = active;
+}
+
+// A call or a newly opened view may have already taken focus.
+function restoreFocus(returnFocusRef: RefObject<HTMLElement | null>) {
+  if (document.activeElement === document.body) returnFocusRef.current?.focus();
 }
 
 export default function Pad(props: PadProps) {
-  return props.placement === 'screen' ? <PadScreen {...props} /> : <PadDock {...props} />;
+  const [archived, setArchived] = useState(false);
+  const [query, setQuery] = useState('');
+  if (props.suspended) return null;
+  const View = props.placement === 'screen' ? PadScreen : PadDock;
+  return <View {...props} filters={{ archived, setArchived, query, setQuery }} />;
 }
 
-function PadScreen({ onClose, onNewNote, returnFocusRef }: PadProps) {
+interface PadViewProps extends PadProps {
+  filters: {
+    archived: boolean;
+    setArchived: (value: boolean) => void;
+    query: string;
+    setQuery: (value: string) => void;
+  };
+}
+
+function PadScreen({ onClose, onNewNote, returnFocusRef, filters }: PadViewProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -42,16 +61,16 @@ function PadScreen({ onClose, onNewNote, returnFocusRef }: PadProps) {
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          returnFocusRef.current?.focus();
+          restoreFocus(returnFocusRef);
         }}
       >
-        <PadContents onClose={onClose} onNewNote={onNewNote} title={<DialogTitle className="text-[0.867rem] font-semibold leading-normal">Notes</DialogTitle>} />
+        <PadContents filters={filters} onClose={onClose} onNewNote={onNewNote} title={<DialogTitle className="text-[0.867rem] font-semibold leading-normal">Notes</DialogTitle>} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function PadDock({ placement, onClose, onNewNote, returnFocusRef }: PadProps) {
+function PadDock({ placement, onClose, onNewNote, returnFocusRef, filters }: PadViewProps) {
   const panelRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   useBackHandler(true, onClose);
@@ -59,10 +78,7 @@ function PadDock({ placement, onClose, onNewNote, returnFocusRef }: PadProps) {
   useEffect(() => {
     rememberFocus(returnFocusRef);
     searchRef.current?.focus();
-    return () => {
-      // Closing the pad from inside leaves focus nowhere. Focus already back in the room stays there.
-      if (document.activeElement === document.body) returnFocusRef.current?.focus();
-    };
+    return () => restoreFocus(returnFocusRef);
   }, [returnFocusRef]);
 
   // Escape is the pad's while focus is in it or nowhere. In the composer it still stops a reply.
@@ -88,26 +104,26 @@ function PadDock({ placement, onClose, onNewNote, returnFocusRef }: PadProps) {
         onFocus={(event) => {
           // Coming from the room again: that is the place to return to now.
           const from = event.relatedTarget;
-          if (from instanceof HTMLElement && !event.currentTarget.contains(from)) returnFocusRef.current = from;
+          if (from instanceof HTMLElement && !event.currentTarget.contains(from)) rememberFocus(returnFocusRef, from);
         }}
       >
-        <PadContents onClose={onClose} onNewNote={onNewNote} searchRef={searchRef} title={<h2 className="panel-label">Notes</h2>} />
+        <PadContents filters={filters} onClose={onClose} onNewNote={onNewNote} searchRef={searchRef} title={<h2 className="panel-label">Notes</h2>} />
       </aside>
     </div>
   );
 }
 
 interface PadContentsProps {
+  filters: PadViewProps['filters'];
   title: ReactNode;
   onClose: () => void;
   onNewNote: () => void;
   searchRef?: RefObject<HTMLInputElement | null>;
 }
 
-function PadContents({ title, onClose, onNewNote, searchRef }: PadContentsProps) {
+function PadContents({ title, onClose, onNewNote, searchRef, filters }: PadContentsProps) {
   const state = useNotes();
-  const [archived, setArchived] = useState(false);
-  const [query, setQuery] = useState('');
+  const { archived, setArchived, query, setQuery } = filters;
   const rows = padRows(state, archived, query);
   useEffect(() => notesStore.load(), []);
 

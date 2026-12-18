@@ -102,6 +102,11 @@ function isNonnegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
+function isTimestamp(value: unknown): value is number {
+  // Date can represent at most 100 million days either side of the epoch.
+  return isNonnegativeInteger(value) && value <= 8_640_000_000_000_000;
+}
+
 function increment(counter: number): number {
   if (counter === Number.MAX_SAFE_INTEGER) {
     throw new ScratchpadUnreadableError('has a counter that cannot be incremented safely');
@@ -115,9 +120,9 @@ function isNote(value: unknown): value is ScratchpadNote {
     && typeof note.id === 'string'
     && typeof note.text === 'string'
     && typeof note.pinned === 'boolean'
-    && (note.archivedAt === null || isNonnegativeInteger(note.archivedAt))
-    && isNonnegativeInteger(note.createdAt)
-    && isNonnegativeInteger(note.updatedAt)
+    && (note.archivedAt === null || isTimestamp(note.archivedAt))
+    && isTimestamp(note.createdAt)
+    && isTimestamp(note.updatedAt)
     && isNonnegativeInteger(note.version) && note.version > 0;
 }
 

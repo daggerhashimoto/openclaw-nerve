@@ -321,6 +321,7 @@ describe('ScratchpadStore', () => {
   it.each([
     ['revision', '1e400'], ['revision', '-1'], ['revision', '0.5'], ['revision', '9007199254740992'],
     ['version', '1e400'], ['version', '0'], ['version', '1.5'], ['version', '9007199254740992'],
+    ['createdAt', '8640000000000001'], ['updatedAt', '8640000000000001'], ['archivedAt', '8640000000000001'],
     ['createdAt', '1e400'], ['updatedAt', '-1'], ['archivedAt', '1e400'],
   ])('does not read or overwrite a file with %s set to %s', async (field, value) => {
     await store.create({ id: randomUUID(), text: 'Kept' });
@@ -330,6 +331,13 @@ describe('ScratchpadStore', () => {
     await expect(store.list()).rejects.toBeInstanceOf(ScratchpadUnreadableError);
     await expect(store.create({ id: randomUUID(), text: 'New' })).rejects.toBeInstanceOf(ScratchpadUnreadableError);
     expect(await fs.readFile(file, 'utf8')).toBe(raw);
+  });
+
+  it('accepts timestamps at the last millisecond representable by Date', async () => {
+    clock = 8_640_000_000_000_000;
+    const { note } = await store.create({ id: randomUUID(), text: 'Kept' });
+    await store.update(note.id, { archived: true });
+    expect((await store.list()).notes[0]).toMatchObject({ createdAt: clock, updatedAt: clock, archivedAt: clock });
   });
 
   it.each(['revision', 'version'])('does not overflow the %s on edit', async (field) => {

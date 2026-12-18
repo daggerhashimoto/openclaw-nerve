@@ -1,31 +1,44 @@
 /**
  * Push payload contract and normalisation.
  *
- * This is the wire format between server code that rings the operator and the
- * service worker (`src/sw/push.ts`) that renders it. The worker-side mirror of
- * these constants lives in `src/push/contract.ts`; a unit test keeps the two
- * in sync. See docs/PWA.md ("Web push") for the full contract.
+ * This is the sender side of the wire format between server code that rings
+ * the operator and the service worker (`src/sw/push.ts`) that renders it. The
+ * shared wire constants and types live in `server/lib/push/wire.ts`; worker
+ * code re-exports them through `src/push/contract.ts`.
+ * See docs/PWA.md ("Web push") for the full contract.
  * @module
  */
 
 import crypto from 'node:crypto';
+import {
+  CALL_ACTION_ANSWER,
+  CALL_ACTION_DECLINE,
+  CALL_ACTIONS,
+  PUSH_KINDS,
+  PUSH_PAYLOAD_VERSION,
+  type CallAction,
+  type PushAction,
+  type PushKind,
+  type PushWireMessage,
+  type PushWireMessageBase,
+} from './wire.js';
 
-export const PUSH_PAYLOAD_VERSION = 1;
-
-export const PUSH_KINDS = ['call', 'notice', 'call-cancel'] as const;
-export type PushKind = (typeof PUSH_KINDS)[number];
+export {
+  CALL_ACTION_ANSWER,
+  CALL_ACTION_DECLINE,
+  CALL_ACTIONS,
+  PUSH_KINDS,
+  PUSH_PAYLOAD_VERSION,
+};
+export type {
+  CallAction,
+  PushAction,
+  PushKind,
+  PushWireMessage,
+  PushWireMessageBase,
+};
 
 export type PushUrgency = 'very-low' | 'low' | 'normal' | 'high';
-
-/** Action ids the worker understands for `kind: 'call'`. */
-export const CALL_ACTIONS = ['answer', 'decline'] as const;
-
-export interface PushAction {
-  /** Machine id, delivered back to the app on click (`answer`, `decline`, ...). */
-  action: string;
-  /** Button label. */
-  title: string;
-}
 
 /** What server code passes to `sendPush`. */
 export interface PushPayload {
@@ -45,20 +58,6 @@ export interface PushPayload {
   data?: Record<string, unknown>;
   /** At most two buttons. `call` always gets Answer / Decline. */
   actions?: PushAction[];
-}
-
-/** The JSON the worker receives. */
-export interface PushWireMessage {
-  v: typeof PUSH_PAYLOAD_VERSION;
-  kind: PushKind;
-  title: string;
-  body: string;
-  tag: string;
-  url: string;
-  data?: Record<string, unknown>;
-  actions?: PushAction[];
-  /** Server time (ms since epoch) the message was built. */
-  sentAt: number;
 }
 
 export interface PushSendOptions {
@@ -133,8 +132,8 @@ function normalizeActions(kind: PushKind, value: unknown): PushAction[] | undefi
   if (kind === 'call') {
     // The call contract is fixed so the app and worker can rely on it.
     return [
-      { action: 'answer', title: 'Answer' },
-      { action: 'decline', title: 'Decline' },
+      { action: CALL_ACTION_ANSWER, title: 'Answer' },
+      { action: CALL_ACTION_DECLINE, title: 'Decline' },
     ];
   }
   if (kind === 'call-cancel' || value === undefined) return undefined;

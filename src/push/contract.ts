@@ -1,37 +1,33 @@
 /**
  * Web push contract shared by the service worker and the app.
  *
- * Pure types and constants with no DOM or worker globals, so it compiles under
- * both the app and the worker tsconfig. The server defines the sender side in
- * `server/lib/push/payload.ts`; a unit test keeps the constants in sync.
- * Full description: docs/PWA.md ("Web push").
+ * Shared wire constants and types come from `server/lib/push/wire.ts`, while
+ * sender validation stays in `server/lib/push/payload.ts`. This module adds the
+ * client and worker specific constants and types. Pure types and constants with
+ * no DOM or worker globals, so it compiles under both the app and the worker
+ * tsconfig. Full description: docs/PWA.md ("Web push").
  */
 
-export const PUSH_PAYLOAD_VERSION = 1;
+import {
+  CALL_ACTION_ANSWER,
+  CALL_ACTION_DECLINE,
+  CALL_ACTIONS,
+  PUSH_KINDS,
+  PUSH_PAYLOAD_VERSION,
+  type CallAction,
+  type PushAction,
+  type PushKind,
+  type PushMessage,
+} from '../../server/lib/push/wire';
 
-export const PUSH_KINDS = ['call', 'notice', 'call-cancel'] as const;
-export type PushKind = (typeof PUSH_KINDS)[number];
-
-export interface PushAction {
-  action: string;
-  title: string;
-}
-
-/** The JSON body the server sends and the worker receives. */
-export interface PushMessage {
-  v: number;
-  kind: PushKind;
-  title: string;
-  body: string;
-  /** Per call: `call:<callId>`. A same-tag push replaces; `call-cancel` closes. */
-  tag: string;
-  /** Same-origin path opened on click. */
-  url: string;
-  /** For `call`: `{ callId, expiresAt, ...opaque }`. */
-  data?: Record<string, unknown>;
-  actions?: PushAction[];
-  sentAt?: number;
-}
+export {
+  CALL_ACTION_ANSWER,
+  CALL_ACTION_DECLINE,
+  CALL_ACTIONS,
+  PUSH_KINDS,
+  PUSH_PAYLOAD_VERSION,
+};
+export type { CallAction, PushAction, PushKind, PushMessage };
 
 /**
  * Message the worker posts to an open Nerve window on `notificationclick`.
@@ -55,6 +51,3 @@ export interface PushActionMessage {
 /** Query parameters the worker adds to the opened URL for a call. */
 export const CALL_QUERY_PARAM = 'call';
 export const CALL_ACTION_QUERY_PARAM = 'action';
-
-export const CALL_ACTION_ANSWER = 'answer';
-export const CALL_ACTION_DECLINE = 'decline';

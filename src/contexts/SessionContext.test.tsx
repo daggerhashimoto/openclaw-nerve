@@ -190,10 +190,11 @@ describe('SessionContext', () => {
     afterEach(() => { Reflect.deleteProperty(document, 'visibilityState'); });
 
     it('moves roster read evidence only with list reads that land, unchanged ones too, never with chat events', async () => {
-      const seen: { evidence?: RosterEvidence } = {};
+      const seen: { evidence?: RosterEvidence; row?: object } = {};
       function Probe() {
-        const { roster } = useSessionContext();
-        useEffect(() => { seen.evidence = roster; });
+        const { roster, sessions } = useSessionContext();
+        const main = sessions.find(item => getSessionKey(item) === key);
+        useEffect(() => { seen.evidence = roster; seen.row = main; });
         return null;
       }
       render(<SessionProvider><Probe /></SessionProvider>);
@@ -204,8 +205,11 @@ describe('SessionContext', () => {
       expect(evidence.readAt('agent:main:unknown')).toBe(0);
       const heard = vi.fn();
       const off = evidence.subscribe(heard);
-      act(() => subscribedHandler!({ type: 'event', event: 'agent',
-        payload: { sessionKey: key, runId: 'run', stream: 'lifecycle', data: { phase: 'start' } } }));
+      // A chat event patches the row into a new object; that is no list read.
+      const unpatched = seen.row;
+      act(() => subscribedHandler!({ type: 'event', event: 'chat', payload: { sessionKey: key, runId: 'run', state: 'delta' } }));
+      expect(seen.row).not.toBe(unpatched);
+      expect(seen.row).toMatchObject({ state: 'delta' });
       expect(evidence.readAt(key)).toBe(first);
       const started = evidence.started();
       act(() => subscribedHandler!(change));

@@ -763,4 +763,26 @@ describe('native intervention', () => {
     act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, accessChanged: true } }));
     expect(h.result.current.intervention?.processes?.revision).not.toBe(before);
   });
+
+  it('keeps the process list when an own-input read fails', async () => {
+    vi.useFakeTimers();
+    const h = setup({ listed: ['sessions.processes.list', 'chat.pendingInputs.own'] });
+    h.rpc.mockRejectedValue(new Error('timeout'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(h.rpc).toHaveBeenCalledWith('chat.pendingInputs.own', { sessionKey: key });
+    expect(h.result.current.intervention?.processes).toBeDefined();
+  });
+
+  it('offers no process stop after an access change until a newer roster row confirms write access', async () => {
+    const h = setup();
+    await h.read();
+    expect(h.result.current.intervention?.processes?.canStop).toBe(true);
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, accessChanged: true } }));
+    expect(h.result.current.intervention?.processes?.canStop).toBe(false);
+    await h.read();
+    h.rerender({ row: session, epoch: 1 });
+    expect(h.result.current.intervention?.processes?.canStop).toBe(false);
+    h.rerender({ row: { ...session }, epoch: 1 });
+    expect(h.result.current.intervention?.processes?.canStop).toBe(true);
+  });
 });

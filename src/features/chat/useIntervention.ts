@@ -53,6 +53,14 @@ type Controller = {
 
 const empty: Display = { rows: [], revision: 0 };
 
+type Invalidation = { row: Session; replaced: boolean; epoch: number };
+
+/** Roster evidence an access or incarnation change voided: the same row, or any row of a replaced session. */
+function voids(stale: Invalidation | null, row: Session | undefined, epoch: number, sessionId: string | undefined, key: string) {
+  return Boolean(stale && row && stale.epoch === epoch && (stale.row === row ||
+    (stale.replaced && stale.row.sessionId === sessionId && getSessionKey(stale.row) === key)));
+}
+
 function denied(error: unknown) {
   const code = (error as { code?: string })?.code;
   return code === 'FORBIDDEN' || code === 'UNAUTHORIZED' || code === 'MISSING_SCOPE';
@@ -128,15 +136,16 @@ export function useIntervention(
   const allowed = Boolean(write && display.ready && !display.busy);
   // A fresh history response cannot re-authorize the roster evidence that
   // a permission or incarnation change just invalidated.
-  const invalidated = useRef<{ row: Session; replaced: boolean; epoch: typeof connectionEpoch } | null>(null);
+  const invalidated = useRef<Invalidation | null>(null);
+  // The same evidence for process Stop, which is drawn from it: only a newer roster row restores write access.
+  const [voided, setVoided] = useState<Invalidation | null>(null);
+  const rosterVoided = voids(voided, row, connectionEpoch, sessionId, key);
   const [targetRun, setTargetRun] = useState<string>();
   // Re-read live refs both after frames and immediately before dispatch.
   const resolveStop = useCallback((state: Display) => {
     if (!enabled || !access?.stop || !generating || !methods?.has('chat.abort') ||
         !row || row.sessionId !== sessionId || getSessionKey(row) !== key) return;
-    const stale = invalidated.current;
-    if (stale && stale.epoch === connectionEpoch && (stale.row === row ||
-        (stale.replaced && stale.row.sessionId === sessionId && getSessionKey(stale.row) === key))) return;
+    if (voids(invalidated.current, row, connectionEpoch, sessionId, key)) return;
     const id = stopTarget(row, state, selectedRun());
     return id && !unavailable(id) ? id : undefined;
   }, [enabled, access?.stop, generating, methods, row, sessionId, key, selectedRun, unavailable, connectionEpoch]);
@@ -188,7 +197,9 @@ export function useIntervention(
     }
     function invalidateStop(replaced: boolean) {
       const roster = latest.current.row;
-      if (roster) invalidated.current = { row: roster, replaced, epoch: scope.connectionEpoch };
+      if (!roster) return;
+      invalidated.current = { row: roster, replaced, epoch: scope.connectionEpoch };
+      setVoided(invalidated.current);
     }
     function clear() {
       ++seq;
@@ -262,7 +273,8 @@ export function useIntervention(
         const read = await rpc('chat.pendingInputs.own', { sessionKey: key, ...(before ? { before } : {}) });
         if (current() && seq === request) apply(read as InterventionRead, true, request, before);
       } catch {
-        if (current() && seq === request) { clear(); set({ notice: 'Could not check pending inputs.' }); }
+        // A failed read of the own inputs says nothing about the session: only the rows go.
+        if (current() && seq === request) set({ rows: [], more: undefined, notice: 'Could not check pending inputs.' });
       }
     }
     const observe: Rpc = async (method, params, options) => {
@@ -425,8 +437,8 @@ export function useIntervention(
       },
       more: display.more ? () => current()?.refresh(display.more) : undefined,
       processes: processes && sessionId && display.listed !== false ? {
-        key, sessionId, rpc, canStop: Boolean(write && methods?.has('sessions.processes.stop')),
-        revision: JSON.stringify([connectionEpoch, key, sessionId, revision, display.revision, write,
+        key, sessionId, rpc, canStop: Boolean(write && !rosterVoided && methods?.has('sessions.processes.stop')),
+        revision: JSON.stringify([connectionEpoch, key, sessionId, revision, display.revision, write, rosterVoided,
           row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, access?.profileId]),
         current: () => Boolean(current()),
       } : undefined,
@@ -452,7 +464,7 @@ export function useIntervention(
       },
       clear: () => current()?.clear(),
     };
-  }, [scope, enabled, legacyStop, display, canStop, actions, processes, sessionId, key, rpc, write, methods,
+  }, [scope, enabled, legacyStop, display, canStop, actions, processes, sessionId, key, rpc, write, rosterVoided, methods,
     connectionEpoch, revision, row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, access?.profileId,
     historyRpc, targetRun, stopToken, submissions, history, access?.read]);
 }

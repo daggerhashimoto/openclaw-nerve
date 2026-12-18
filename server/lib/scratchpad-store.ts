@@ -236,7 +236,7 @@ async function syncDirectory(directory: string): Promise<void> {
  * A waiter can remove a dead owner's unique marker without ever unlinking a new
  * owner's lock. Age alone is not enough: a slow or suspended writer still owns it.
  */
-async function acquireWriterLock(file: string): Promise<() => Promise<void>> {
+async function acquireWriterLock(file: string, unsyncedParents: Set<string>): Promise<() => Promise<void>> {
   const lock = `${file}.lock`;
   const owner = `${process.pid}.${await startedAt('self')}.${randomUUID()}`;
   const candidate = `${lock}.${owner}`;
@@ -247,10 +247,15 @@ async function acquireWriterLock(file: string): Promise<() => Promise<void>> {
     let child = directory;
     while (child !== path.dirname(child)) {
       const parent = path.dirname(child);
-      await syncDirectory(parent);
+      unsyncedParents.add(parent);
       if (child === firstCreated) break;
       child = parent;
     }
+  }
+  // mkdir won't report the same directories again after a failed sync.
+  for (const parent of unsyncedParents) {
+    await syncDirectory(parent);
+    unsyncedParents.delete(parent);
   }
   await fs.promises.mkdir(candidate, { mode: 0o700 });
   try {
@@ -321,15 +326,20 @@ export class ScratchpadStore {
   private readonly filePath: string;
   private readonly now: () => number;
   private readonly withLock = createMutex();
+  private readonly unsyncedParents = new Set<string>();
 
   constructor(filePath: string = defaultScratchpadPath(), now: () => number = Date.now) {
     this.filePath = filePath;
     this.now = now;
+    // A previous writer may have made the scratchpad and data directories but failed to sync them.
+    const dataDir = path.dirname(path.dirname(path.resolve(filePath)));
+    this.unsyncedParents.add(dataDir);
+    this.unsyncedParents.add(path.dirname(dataDir));
   }
 
   private withWriteLock<T>(write: () => Promise<T>): Promise<T> {
     return this.withLock(async () => {
-      const release = await acquireWriterLock(this.filePath);
+      const release = await acquireWriterLock(this.filePath, this.unsyncedParents);
       try {
         await removeAbandonedSnapshots(this.filePath);
         const result = await write();

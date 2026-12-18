@@ -156,6 +156,24 @@ describe('ScratchpadStore', () => {
     expect(synced).toEqual([data, dir]);
   });
 
+  it('retries a failed parent sync even when the directories already exist', async () => {
+    const nested = new ScratchpadStore(path.join(dir, 'data', 'scratchpad', 'notes.json'));
+    const input = { id: randomUUID(), text: 'First' };
+    const { open } = fs;
+    const error = Object.assign(new Error('I/O failure'), { code: 'EIO' });
+    const sync = vi.fn().mockRejectedValueOnce(error).mockRejectedValueOnce(error).mockResolvedValue(undefined);
+    vi.spyOn(fs, 'open').mockImplementation(async (name, flags, mode) => {
+      if (name !== dir) return open(name, flags, mode);
+      return { sync, close: async () => {} } as unknown as fs.FileHandle;
+    });
+    await expect(nested.create(input)).rejects.toBe(error);
+    await expect(nested.create(input)).rejects.toBe(error);
+    expect(await nested.list()).toEqual({ notes: [], revision: 0 });
+    await expect(nested.create(input)).resolves.toMatchObject({ revision: 1, changed: true });
+    await expect(nested.create(input)).resolves.toMatchObject({ revision: 1, changed: false });
+    expect(sync).toHaveBeenCalledTimes(3);
+  });
+
   it('reads a comparable start time where /proc is missing, as on macOS', async () => {
     const first = await processStartTime(process.pid, 'ps');
     expect(first).toBeGreaterThan(1_600_000_000);

@@ -362,8 +362,8 @@ describe('the skills Nerve bundles', () => {
   const bundled = fileURLToPath(new URL('../../skills', import.meta.url));
   const names = readdirSync(bundled).filter((entry) => existsSync(path.join(bundled, entry, 'SKILL.md')));
 
-  it('ships nerve-kanban, nerve-rich-output and nerve-questions', () => {
-    expect(names).toEqual(expect.arrayContaining(['nerve-kanban', 'nerve-rich-output', 'nerve-questions']));
+  it('ships nerve-kanban, nerve-notes, nerve-rich-output and nerve-questions', () => {
+    expect(names).toEqual(expect.arrayContaining(['nerve-kanban', 'nerve-notes', 'nerve-rich-output', 'nerve-questions']));
   });
 
   it.each(names)('%s has frontmatter whose name is its folder and a description', (name) => {

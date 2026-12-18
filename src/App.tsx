@@ -53,7 +53,8 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { BACK_PRIORITY_RETURN, BACK_PRIORITY_VIEW } from '@/pwa/backNavigation';
 import { parseAppDeepLink, takeAppDeepLink, type AppDeepLink } from '@/pwa/deepLinks';
-import { fleetCounts, fleetPane, sessionPaneState } from '@/lib/paneState';
+import { fleetCounts, fleetPane, isSessionLive, sessionPaneState } from '@/lib/paneState';
+import { ChatProgress } from '@/features/progress/ChatProgress';
 import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
 import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
@@ -204,7 +205,7 @@ function LiveChatPanel(props: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyo
 export default function App({ onLogout }: AppProps) {
   // Gateway state
   const {
-    connectionState, connectError, reconnectAttempt, retryNow, model,
+    connectionState, connectionEpoch, connectError, reconnectAttempt, retryNow, model,
   } = useGateway();
 
   // Browser connectivity, so the installed app can say plainly when nothing can be sent.
@@ -1630,6 +1631,16 @@ export default function App({ onLogout }: AppProps) {
             onOpenCommandPalette={handleOpenPalette}
             backEnabled={viewMode === 'chat'}
             onCall={currentRootAgentId ? handleCallAgent : undefined}
+            progressCard={
+              <ChatProgress
+                key={connectionEpoch}
+                active={viewMode === 'chat' && activeTab === 'chat' && pendingQuestions.length === 0}
+                session={currentSessionData}
+                agentId={currentRootAgentId}
+                compact={isCompactLayout}
+                running={isGenerating || (!!currentSessionData && isSessionLive(currentSessionData, busyState, agentStatus))}
+              />
+            }
             questionDock={questions && pendingQuestions.length > 0 ? (
               <Suspense fallback={null}>
               <QuestionDock

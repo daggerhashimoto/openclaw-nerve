@@ -9,6 +9,7 @@ import { isSessionLive, paneStateFor, paneStateLabel } from '@/lib/paneState';
 import { getRootAgentId } from './sessionKeys';
 import { getSessionType } from './sessionTree';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
+import { ProgressPreview } from '@/features/progress/ProgressPreview';
 
 /* ─── Helpers ────────────────────────────────────────────────────── */
 
@@ -216,6 +217,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
                 {status}
               </span>
             </div>
+            {running && sessionType !== 'subagent' && <ProgressPreview session={session} />}
           </div>
         </div>
       )}

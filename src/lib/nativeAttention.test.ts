@@ -10,8 +10,16 @@ describe('native attention connection policy', () => {
     expect(readNativeAttention({}, gateway, true)).toBeNull();
     expect(readNativeAttention({ auth: { ...hello.auth, method: 'device-token' } }, gateway, true)).toBeNull();
     expect(readNativeAttention(hello, gateway, true)).toEqual({
-      progress: true, questions: false, requester: false, approvals: false, controlUi: hello.controlUiUrl,
+      progress: true, progressWrite: false, progressAgentScope: false,
+      questions: false, requester: false, approvals: false, controlUi: hello.controlUiUrl,
     });
+  });
+  it('separates progress reads, update requests and support for explicit session owners', () => {
+    expect(readNativeAttention(hello, gateway, false, true)).toMatchObject({ progress: true, progressWrite: false });
+    expect(readNativeAttention({
+      auth: { ...hello.auth, scopes: ['operator.write'] },
+      features: { capabilities: ['progress-card-agent-scope-v1'] },
+    }, gateway, false, true)).toMatchObject({ progress: true, progressWrite: true, progressAgentScope: true });
   });
   it.each(['https://elsewhere.test', 'https://gateway.test/?token=x', 'javascript:alert(1)',
     'https://token@gateway.test', 'http://gateway.test', 'https://gateway.test/#x'])('rejects %s', controlUiUrl => {

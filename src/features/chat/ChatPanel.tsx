@@ -131,6 +131,7 @@ interface ChatPanelProps {
   backEnabled?: boolean;
   /** Open a realtime voice call with this session's agent. */
   onCall?: () => void;
+  progressCard?: ReactNode;
   /** The agent's pending ask_user questions, docked above the composer. */
   questionDock?: ReactNode;
   question?: ComposerQuestion;
@@ -139,6 +140,16 @@ interface ChatPanelProps {
 export interface ChatPanelHandle {
   focusInput: () => void;
   addWorkspacePath: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void>;
+}
+
+// Size the card against the room left after the header, queue and composer have taken their share.
+function ChatViewport({ children, progressCard }: { children: ReactNode; progressCard?: ReactNode }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col">{children}</div>
+      {progressCard}
+    </div>
+  );
 }
 
 /** Thinking, tool calls, system lines and notification strips start folded; replies start open. */
@@ -197,6 +208,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   onOpenCommandPalette,
   backEnabled = true,
   onCall,
+  progressCard,
   questionDock,
   question,
 }, ref) {
@@ -928,7 +940,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       )}
 
       {/* Messages */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <ChatViewport progressCard={progressCard}>
         <div
           ref={scrollRef}
           onScroll={handleScroll}
@@ -1007,7 +1019,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         {!autoScroll && (
           <ScrollToBottomButton onClick={handleScrollToBottom} unreadCount={unreadCount} />
         )}
-      </div>
+      </ChatViewport>
 
       {/* An agent's question waits above the composer it would otherwise be typed into */}
       {intervention && <InputQueue value={intervention} />}

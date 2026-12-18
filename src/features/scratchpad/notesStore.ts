@@ -17,6 +17,7 @@ const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
 /** Device storage that has not answered by now is treated as unavailable. */
 const DEVICE_STORAGE_TIMEOUT_MS = 2_000;
+const DEVICE_TIMEOUT = new Error('Device storage timed out');
 const NOTICE_MS = 2_500;
 
 type OutboxRow = OutboxNote & { delivery: 'pending' | 'refused'; waiting: boolean };
@@ -82,7 +83,7 @@ function upsert(notes: Note[], note: Note): Note[] {
 function within<T>(promise: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error('Timed out')), DEVICE_STORAGE_TIMEOUT_MS);
+    timer = setTimeout(() => reject(DEVICE_TIMEOUT), DEVICE_STORAGE_TIMEOUT_MS);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
@@ -111,6 +112,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   let sendFailures = 0;
   let retryAt = 0;
   const captures = new Map<string, { text: string; result: Promise<boolean> }>();
+  const outboxProblems = new Set<string>();
   const unsavedRefusals = new Set<string>();
   let sendTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -129,7 +131,9 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     for (const listener of listeners) listener();
   }
 
-  function setProblem(id: string, message: string | null) {
+  function setProblem(id: string, message: string | null, owner: 'note' | 'outbox' = 'note') {
+    if (owner === 'outbox' && message) outboxProblems.add(id);
+    else outboxProblems.delete(id);
     set({ problems: message ? { ...state.problems, [id]: message } : without(state.problems, id) });
   }
 
@@ -207,7 +211,9 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
 
   function clearOutboxRow(id: string) {
     unsavedRefusals.delete(id);
-    set({ outbox: state.outbox.filter((entry) => entry.id !== id), problems: without(state.problems, id) });
+    // The confirmed note may already have a failed edit of its own.
+    const problems = outboxProblems.delete(id) ? without(state.problems, id) : state.problems;
+    set({ outbox: state.outbox.filter((entry) => entry.id !== id), problems });
   }
 
   function respectRetryAfter(afterMs: number) {
@@ -247,14 +253,19 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
         if (active !== session) return null;
         clearOutboxRow(entry.id);
       } else if (result.kind === 'refused') {
+        try {
+          const marked = await within(outbox.markRefused(entry.id));
+          if (active !== session) return null;
+          if (!marked) {
+            clearOutboxRow(entry.id);
+            continue;
+          }
+        } catch {
+          if (active !== session) return null;
+          unsavedRefusals.add(entry.id);
+        }
         const refused = { ...entry, refused: true };
         set({ outbox: state.outbox.map((other) => other.id === entry.id ? outboxRow(refused, false) : other) });
-        try {
-          await within(outbox.put(refused));
-        } catch {
-          if (active === session) unsavedRefusals.add(entry.id);
-        }
-        if (active !== session) return null;
       } else {
         return retrySend(result);
       }
@@ -327,7 +338,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     const entry: OutboxNote = pending?.text === text ? pending : { id: newId(), text, createdAt: Date.now() };
     try {
       await within(outbox.put(entry));
-    } catch {
+    } catch (error) {
       if (active !== session) return false;
       // A timed-out write may still commit. Retry under this ID even when a rate limit delays the POST.
       unconfirmed.set(source, entry);
@@ -336,7 +347,9 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
       const result = await createNote(entry);
       if (active !== session) return false;
       if (result.kind === 'retry' && result.afterMs) respectRetryAfter(result.afterMs);
-      if (result.kind === 'ok' || result.kind === 'refused' || result.kind === 'deleted') {
+      // A refusal does not cancel this write or an earlier attempt under the same ID.
+      const mayStillCommit = error === DEVICE_TIMEOUT || entry === pending;
+      if (result.kind === 'ok' || result.kind === 'deleted' || (result.kind === 'refused' && !mayStillCommit)) {
         forgetPending(source, entry.id);
       }
       if (result.kind !== 'ok') return false;
@@ -360,7 +373,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     try {
       await within(outbox.put({ id, text: entry.text, createdAt: entry.createdAt }));
     } catch {
-      if (active === session) setProblem(id, 'Could not send this note. Try again in a moment.');
+      if (active === session) setProblem(id, 'Could not send this note. Try again in a moment.', 'outbox');
       return;
     }
     if (active !== session) return;
@@ -477,7 +490,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
       try {
         await within(outbox.remove(id));
       } catch {
-        if (active === session) setProblem(id, 'Could not delete this note. Try again in a moment.');
+        if (active === session) setProblem(id, 'Could not delete this note. Try again in a moment.', 'outbox');
         return;
       }
       if (active !== session) return;
@@ -546,6 +559,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
       retryAt = 0;
       captures.clear();
       unsavedRefusals.clear();
+      outboxProblems.clear();
       unsubscribe();
       document.removeEventListener('visibilitychange', onVisible);
       clearTimeout(sendTimer);

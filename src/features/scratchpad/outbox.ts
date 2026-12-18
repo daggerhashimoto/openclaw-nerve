@@ -12,6 +12,8 @@ const STORE = 'outbox';
 export interface Outbox {
   all: () => Promise<OutboxNote[]>;
   put: (note: OutboxNote) => Promise<void>;
+  /** False if another tab has already removed it. */
+  markRefused: (id: string) => Promise<boolean>;
   remove: (id: string) => Promise<void>;
 }
 
@@ -44,5 +46,15 @@ async function run<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => 
 export const deviceOutbox: Outbox = {
   all: async () => (await run<OutboxNote[]>('readonly', (store) => store.getAll())).sort((a, b) => a.createdAt - b.createdAt),
   put: async (note) => { await run('readwrite', (store) => store.put(note)); },
+  markRefused: async (id) => {
+    const entry = await run<OutboxNote | undefined>('readwrite', (store) => {
+      const request = store.get(id);
+      request.onsuccess = () => {
+        if (request.result) store.put({ ...request.result, refused: true });
+      };
+      return request;
+    });
+    return entry !== undefined;
+  },
   remove: async (id) => { await run('readwrite', (store) => store.delete(id)); },
 };

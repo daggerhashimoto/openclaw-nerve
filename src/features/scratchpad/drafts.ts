@@ -95,4 +95,10 @@ export function readEdits(): Record<string, NoteEdit> {
 
 export function writeEdit(id: string, edit: NoteEdit | null): void {
   write(EDIT_PREFIX + id, edit ? JSON.stringify(edit) : '');
+  if (edit) return;
+  // An interrupted migration can leave a second copy in the old map.
+  const legacy = parse(LEGACY_EDITS_KEY);
+  if (!legacy || typeof legacy !== 'object' || !Object.hasOwn(legacy, id)) return;
+  const remaining = Object.entries(legacy).filter(([key]) => key !== id);
+  write(LEGACY_EDITS_KEY, remaining.length ? JSON.stringify(Object.fromEntries(remaining)) : '');
 }

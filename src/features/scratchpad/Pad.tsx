@@ -17,8 +17,14 @@ interface PadProps {
 }
 
 /** Note what has focus as the pad opens, unless it came through the note box and focus is nowhere. */
-function rememberFocus(returnFocusRef: RefObject<HTMLElement | null>, active: EventTarget | null = document.activeElement) {
-  if (!(active instanceof HTMLElement) || active === document.body || active.closest('[role="dialog"][aria-label="Command palette"]')) return;
+function rememberFocus(
+  returnFocusRef: RefObject<HTMLElement | null>,
+  panel: HTMLElement | null,
+  active: EventTarget | null = document.activeElement,
+) {
+  // A restored editor can take focus before the pad's opening effect runs.
+  if (!(active instanceof HTMLElement) || active === document.body || panel?.contains(active)) return;
+  if (active.closest('[role="dialog"][aria-label="Command palette"]')) return;
   returnFocusRef.current = active;
 }
 
@@ -54,7 +60,7 @@ function PadScreen({ onClose, onNewNote, returnFocusRef, filters }: PadViewProps
         showCloseButton={false}
         className="scratchpad-screen"
         onOpenAutoFocus={(event) => {
-          rememberFocus(returnFocusRef);
+          rememberFocus(returnFocusRef, panelRef.current);
           // Not the search field: that would open the keyboard over the notes.
           event.preventDefault();
           panelRef.current?.focus();
@@ -76,7 +82,7 @@ function PadDock({ placement, onClose, onNewNote, returnFocusRef, filters }: Pad
   useBackHandler(true, onClose);
 
   useEffect(() => {
-    rememberFocus(returnFocusRef);
+    rememberFocus(returnFocusRef, panelRef.current);
     searchRef.current?.focus();
     return () => restoreFocus(returnFocusRef);
   }, [returnFocusRef]);
@@ -103,8 +109,7 @@ function PadDock({ placement, onClose, onNewNote, returnFocusRef, filters }: Pad
         className={`scratchpad-panel ${placement === 'over' ? 'nerve-drawer' : ''}`}
         onFocus={(event) => {
           // Coming from the room again: that is the place to return to now.
-          const from = event.relatedTarget;
-          if (from instanceof HTMLElement && !event.currentTarget.contains(from)) rememberFocus(returnFocusRef, from);
+          rememberFocus(returnFocusRef, event.currentTarget, event.relatedTarget);
         }}
       >
         <PadContents filters={filters} onClose={onClose} onNewNote={onNewNote} searchRef={searchRef} title={<h2 className="panel-label">Notes</h2>} />

@@ -8,7 +8,7 @@ import { createTestServer, makeNote } from '@/test/scratchpad-server';
 import { notesStore, ScratchpadButton, ScratchpadCapture, ScratchpadPad, useScratchpad } from '.';
 import type { OutboxNote } from './types';
 
-const device = vi.hoisted(() => ({ stored: new Map<string, unknown>(), broken: false }));
+const device = vi.hoisted(() => ({ stored: new Map<string, OutboxNote>(), broken: false }));
 vi.mock('./outbox', () => ({
   deviceOutbox: {
     all: async () => {
@@ -18,6 +18,13 @@ vi.mock('./outbox', () => ({
     put: async (note: OutboxNote) => {
       if (device.broken) throw new Error('blocked');
       device.stored.set(note.id, note);
+    },
+    markRefused: async (id: string) => {
+      if (device.broken) throw new Error('blocked');
+      const entry = device.stored.get(id);
+      if (!entry) return false;
+      device.stored.set(id, { ...entry, refused: true });
+      return true;
     },
     remove: async (id: string) => { device.stored.delete(id); },
   },
@@ -420,6 +427,22 @@ describe('scratchpad', () => {
         const view = await screen.findByRole(phone ? 'dialog' : 'complementary', { name: 'Notes' });
         expect(within(view).getByRole('searchbox', { name: 'Search archived notes' })).toHaveValue('invoice');
       }
+    });
+
+    it('returns focus to the opener after reopening Notes with an unchanged edit', async () => {
+      server.reset([makeNote({ text: 'Draft' })]);
+      render(<Shell />);
+      const pad = await openPad();
+      fireEvent.click(await within(pad).findByRole('button', { name: 'Edit' }));
+      expect(within(pad).getByRole('textbox', { name: 'Edit note' })).toHaveFocus();
+      fireEvent.click(within(pad).getByRole('button', { name: 'Close notes' }));
+      expect(composer()).toHaveFocus();
+
+      const reopened = await openPad();
+      expect(within(reopened).getByRole('textbox', { name: 'Edit note' })).toHaveValue('Draft');
+      expect(within(reopened).getByRole('searchbox')).toHaveFocus();
+      fireEvent.click(within(reopened).getByRole('button', { name: 'Close notes' }));
+      expect(composer()).toHaveFocus();
     });
 
     it('keeps the return target when Open notes runs again in the palette', async () => {

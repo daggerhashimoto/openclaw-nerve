@@ -22,6 +22,13 @@ function createDevice() {
         if (device.broken) throw new Error('blocked');
         stored.set(note.id, note);
       },
+      markRefused: async (id) => {
+        if (device.broken) throw new Error('blocked');
+        const entry = stored.get(id);
+        if (!entry) return false;
+        stored.set(id, { ...entry, refused: true });
+        return true;
+      },
       remove: async (id) => { stored.delete(id); },
     } satisfies Outbox,
   };
@@ -247,6 +254,26 @@ describe('notes store', () => {
     expect(texts(second)).toEqual(['Shared outbox']);
   });
 
+  it('does not restore a refused note deleted in another tab before a late refusal', async () => {
+    const first = await openPage();
+    server.replyWith = () => new Response(null, { status: 413 });
+    const release = holdPosts();
+    await first.capture('Shared');
+    await settle();
+    const id = first.getState().outbox[0].id;
+    vi.stubGlobal('fetch', server.fetch);
+    const second = await openPage(false);
+    expect(server.sent('POST')).toHaveLength(2);
+    expect(device.stored.get(id)?.refused).toBe(true);
+    await second.remove(id);
+    expect(device.stored.has(id)).toBe(false);
+    release();
+    await settle();
+    expect(device.stored.has(id)).toBe(false);
+    expect(first.getState().outbox).toEqual([]);
+    expect((await openPage(false)).getState().outbox).toEqual([]);
+  });
+
   it('does not take a strange 200 for a saved note', async () => {
     const store = await openPage();
     server.replyWith = () => new Response('<h1>Hotel Wi-Fi</h1>', { status: 200, headers: { 'Content-Type': 'text/html' } });
@@ -300,6 +327,27 @@ describe('notes store', () => {
     expect(texts(store)).toEqual(['First', 'Second']);
   });
 
+  it('reuses the draft ID after a timed-out device write and a refused direct send', async () => {
+    const store = await openPage();
+    const release = holdWrites();
+    server.replyWith = () => new Response(null, { status: 413 });
+    writeDraft('Once');
+    const saving = store.capture(readDraft());
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await saving).toBe(false);
+    const id = server.sent('POST')[0].body.id;
+    release();
+    await settle();
+    stops.pop()!();
+    server.replyWith = null;
+    const reloaded = await openPage();
+    expect(server.notes.map((note) => note.id)).toEqual([id]);
+    expect(await reloaded.capture(readDraft())).toBe(true);
+    await settle();
+    expect(server.notes.map((note) => note.id)).toEqual([id]);
+    expect(readPending('draft')).toBeNull();
+  });
+
   it('drains notes queued during a successful send without waiting for backoff', async () => {
     const store = await openPage();
     const release = holdPosts();
@@ -333,6 +381,29 @@ describe('notes store', () => {
     expect(texts(store)).toEqual(['First', 'Second']);
   });
 
+  it('keeps a failed edit warning when cleanup of the confirmed note finishes', async () => {
+    const store = await openPage();
+    const cleanup = gate();
+    const remove = device.outbox.remove;
+    vi.spyOn(device.outbox, 'remove').mockImplementationOnce(async (id) => {
+      await cleanup.wait;
+      await remove(id);
+    });
+    await store.capture('First');
+    await settle();
+    const id = store.getState().notes[0].id;
+    store.startEdit(id);
+    store.changeEdit(id, 'Second');
+    server.online = false;
+    await store.saveEdit(id);
+    expect(store.getState().problems[id]).toMatch(/Could not save/);
+    cleanup.release();
+    await settle();
+    expect(store.getState().outbox).toEqual([]);
+    expect(store.getState().edits[id].text).toBe('Second');
+    expect(store.getState().problems[id]).toMatch(/Could not save/);
+  });
+
   it('bounds the refusal and manual retry writes without claiming a failed retry succeeded', async () => {
     const store = await openPage();
     const release = holdPosts();
@@ -340,7 +411,7 @@ describe('notes store', () => {
     await store.capture('Refused');
     await settle();
     const id = store.getState().outbox[0].id;
-    vi.spyOn(device.outbox, 'put').mockImplementationOnce(() => new Promise(() => {}));
+    vi.spyOn(device.outbox, 'markRefused').mockImplementationOnce(() => new Promise(() => {}));
     release();
     server.replyWith = null;
     await settle();
@@ -796,6 +867,28 @@ describe('notes store', () => {
       expect(readEdits()).toEqual({ a: { ...edit, text: 'New' }, b: edit });
       expect(localStorage.getItem(old)).toBeNull();
       expect(readEdits().b).toEqual(edit);
+    });
+
+    it('keeps only the undiscarded edit after a partial migration and reload', async () => {
+      const old = SCRATCHPAD_STORAGE_PREFIX + 'edits';
+      const edit = { text: 'Old', baseText: 'Draft', version: 1 };
+      localStorage.setItem(old, JSON.stringify({ a: edit, b: edit }));
+      const set = Storage.prototype.setItem;
+      const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+        if (key === SCRATCHPAD_STORAGE_PREFIX + 'edit:b') throw new DOMException('Full', 'QuotaExceededError');
+        set.call(this, key, value);
+      });
+      try {
+        const store = await openPage();
+        expect(localStorage.getItem(SCRATCHPAD_STORAGE_PREFIX + 'edit:a')).not.toBeNull();
+        expect(localStorage.getItem(SCRATCHPAD_STORAGE_PREFIX + 'edit:b')).toBeNull();
+        expect(store.getState().edits).toEqual({ a: edit, b: edit });
+        store.dropEdit('a');
+        stops.pop()!();
+      } finally {
+        full.mockRestore();
+      }
+      expect((await openPage()).getState().edits).toEqual({ b: edit });
     });
 
     it('deletes against the reviewed version even after an event updates the row', async () => {

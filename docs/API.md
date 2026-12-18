@@ -3873,7 +3873,7 @@ The operator's notes — the same notes as the [Scratchpad](#scratchpad), in one
 
 **Callers.** These routes serve the signed-in operator and an agent holding `Authorization: Bearer $NERVE_NOTES_TOKEN` (see [Agent notes](CONFIGURATION.md#agent-notes)). The token opens only `/api/notes`: it cannot open the Scratchpad UI routes, `/api/calls` or anything else, and the calls token cannot open these routes. A request with a bearer token is judged on the token alone: a wrong token is `401 { "error": "Invalid notes token", "code": "unauthorized" }` even with auth off, and never falls back to the session cookie. With `NERVE_AUTH=false`, a caller without a bearer is the operator. Deleting is operator-only; an agent gets `403 { "error": "operator_only" }` and should archive the note instead.
 
-**Privacy.** Turning `NERVE_NOTES_TOKEN` on lets an agent read and search every note, so note text enters the agent's context and can be sent to the model provider that serves it. On the server, note text and search words are never logged and never quoted in an error, and search is a `POST` so the words never appear in a URL or the request log. Every response carries `Cache-Control: no-store`.
+**Privacy.** Turning `NERVE_NOTES_TOKEN` on lets an agent read and search every note, so note text enters the agent's context and can be sent to the model provider that serves it. On the server, note text and search words are never logged and never quoted in a validation or server error, and search is a `POST` so the words never appear in a URL or the request log. A `409 version_conflict` returns the current note on purpose, so the caller can merge. Every answer from the auth check onward carries `Cache-Control: no-store`, refusals included; a body over the size limit is refused earlier with a plain `413` that holds no note.
 
 **Note object:** the same as in [Scratchpad](#scratchpad): `id`, `text`, `pinned`, `archivedAt`, `createdAt`, `updatedAt`, `version`. `revision` is the whole-file counter described there.
 
@@ -3908,7 +3908,7 @@ Bad parameters answer `400 { "error": "validation_error", "details": "..." }` wi
 | `archived` | `string` | No | `exclude` (default), `include` or `only` |
 | `limit` | `number` | No | 1 to 100, default 20 |
 
-Matching ignores case and accents (NFKD, combining marks removed, lower-cased) and every term must appear somewhere in the note. Results are ranked by total term occurrences, then pinned, then `updatedAt` newest first (then `id`). `total` counts every match before `limit`.
+Matching ignores case and accents (NFKD, combining marks removed, lower-cased, final `ς` read as `σ` and `ß` as `ss`) and every term must appear somewhere in the note. Results are ranked by total term occurrences, then pinned, then `updatedAt` newest first (then `id`). `total` counts every match before `limit`.
 
 ```json
 { "results": [{ "note": { ... }, "snippet": "…the text around the first match…" }], "total": 1, "revision": 35 }
@@ -3927,7 +3927,7 @@ Matching ignores case and accents (NFKD, combining marks removed, lower-cased) a
 | `text` | `string` | Yes | 1 to 20,000 characters, not only spaces |
 | `id` | `string` | No | A UUID; the server picks one when it is missing |
 
-`201 { "note": { ... }, "revision": 36 }` when the note is new. The same `id` again answers `200` with the note as it stands, so a create whose answer was lost can be sent again; the text of a retry is ignored. An `id` that was deleted answers `410`.
+`201 { "note": { ... }, "revision": 36 }` when the note is new. The same `id` again answers `200` with the note as it stands, so a create whose answer was lost can be sent again; the text of a retry is ignored. Only a caller that sends its own `id` gets this: without one, every request makes a new note, so a retry makes a duplicate. An `id` that was deleted answers `410`.
 
 ### `PATCH /api/notes/:id`
 

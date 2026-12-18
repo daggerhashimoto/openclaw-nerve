@@ -110,7 +110,11 @@ const createSchema = z.object({
 // ── Search ───────────────────────────────────────────────────────────
 
 function normalizeChar(char: string): string {
-  return char.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+  // Lower-casing one character at a time cannot see the end of a word, so a final sigma stays
+  // apart from σ; and ß has no one-letter partner in upper case (STRASSE). Fold both.
+  return char.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/ς/gu, 'σ')
+    .replace(/ß/gu, 'ss');
 }
 
 function normalizeTerm(value: string): string {

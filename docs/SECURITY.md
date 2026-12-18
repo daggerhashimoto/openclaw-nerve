@@ -195,7 +195,7 @@ An in-memory sliding-window limiter, attached per route.
 | TTS | 10 requests | 60 seconds | `POST /api/tts` |
 | Transcribe | 30 requests | 60 seconds | `POST /api/transcribe` |
 | General | 60 requests | 60 seconds | Most other API routes |
-| Polling | 150 requests | 60 seconds | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals`, `GET /api/scratchpad/notes` |
+| Polling | 150 requests | 60 seconds | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals`, `GET /api/scratchpad/notes`, `GET /api/notes`, `GET /api/notes/:id` |
 
 Routes without a limiter: `/health`, `GET /api/files`, the file browser routes (`/api/files/tree`, `read`, `write`, `rename`, `move`, `trash`, `restore`, `raw`, `resolve`), the `/api/events` stream, `/api/auth/logout`, `/api/auth/status`, `/api/transcribe/config`, `/api/voice-phrases/*`, `/api/codex-limits` and `/api/claude-code-limits`.
 
@@ -244,6 +244,7 @@ Most mutating endpoints validate bodies with [Zod](https://zod.dev/) schemas; a 
 | `POST /api/crons`, `PATCH /api/crons/:id` | Zod schemas; the old flat fields (`prompt`, `model`, `thinkingLevel`, `channel`, `notify`) are rejected |
 | `/api/kanban/*` | Zod schemas; status keys must be lowercase kebab case |
 | `/api/scratchpad/notes` | Zod schemas: `id` a UUID, `text` 1 to 20,000 chars. Errors never quote the note |
+| `/api/notes` | The same note schemas (`id` optional on create); list `archived`, `pinned`, `limit` 1 to 500 and `offset`; search `query` 1 to 500 chars, `limit` 1 to 100. Errors never quote a note or a search word |
 
 Validation errors return **HTTP 400**, as plain text or JSON depending on the route.
 

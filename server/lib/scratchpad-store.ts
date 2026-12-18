@@ -1,5 +1,5 @@
 /**
- * Scratchpad note store: one JSON file behind a mutex.
+ * Scratchpad note store: one JSON file shared by local Nerve processes.
  *
  * Notes live in `${NERVE_DATA_DIR:-~/.nerve}/scratchpad/notes.json` (owner only). Every change
  * takes the lock, reads the file, and writes it back through a temporary file and a rename.
@@ -13,9 +13,11 @@
  * @module
  */
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createMutex } from './mutex.js';
 
 export const SCRATCHPAD_SCHEMA_VERSION = 1;
@@ -134,6 +136,62 @@ export function defaultScratchpadPath(): string {
   return path.join(root, 'scratchpad', 'notes.json');
 }
 
+/**
+ * Publish a non-empty directory in one rename: it cannot replace another non-empty
+ * directory, and there is no window where the lock has no identifiable owner.
+ * A waiter can remove a dead owner's unique marker without ever unlinking a new
+ * owner's lock. Age alone is not enough: a slow or suspended writer still owns it.
+ */
+async function acquireWriterLock(file: string): Promise<() => Promise<void>> {
+  const lock = `${file}.lock`;
+  const owner = `${process.pid}.${randomUUID()}`;
+  const candidate = `${lock}.${owner}`;
+  await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await fs.promises.mkdir(candidate, { mode: 0o700 });
+  try {
+    await fs.promises.writeFile(path.join(candidate, owner), '', { mode: 0o600 });
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      try {
+        await fs.promises.rename(candidate, lock);
+        return () => releaseWriterLock(lock, owner);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'EPERM') throw err;
+      }
+      if (Date.now() >= deadline) throw new Error('Timed out waiting for scratchpad writer');
+      const entries = await fs.promises.readdir(lock).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== 'ENOENT') throw err;
+        return [];
+      });
+      if (entries.length === 0) {
+        // Empty after release; some platforms cannot rename over an empty directory.
+        await fs.promises.rmdir(lock).catch(() => {});
+      } else if (entries.length === 1 && /^\d+\.[a-f0-9-]+$/.test(entries[0])) {
+        const pid = Number(entries[0].split('.')[0]);
+        try {
+          process.kill(pid, 0);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ESRCH') {
+            await releaseWriterLock(lock, entries[0]);
+            continue;
+          }
+        }
+      }
+      await delay(20);
+    }
+  } catch (err) {
+    await fs.promises.rm(candidate, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+async function releaseWriterLock(lock: string, owner: string): Promise<void> {
+  await fs.promises.rm(path.join(lock, owner), { force: true });
+  // A new owner may already have replaced the empty directory. Never remove it recursively.
+  await fs.promises.rmdir(lock).catch(() => {});
+}
+
 export class ScratchpadStore {
   private readonly filePath: string;
   private readonly now: () => number;
@@ -144,6 +202,17 @@ export class ScratchpadStore {
     this.now = now;
   }
 
+  private withWriteLock<T>(write: () => Promise<T>): Promise<T> {
+    return this.withLock(async () => {
+      const release = await acquireWriterLock(this.filePath);
+      try {
+        return await write();
+      } finally {
+        await release();
+      }
+    });
+  }
+
   async list(): Promise<{ notes: ScratchpadNote[]; revision: number }> {
     return this.withLock(async () => {
       const { notes, revision } = await this.read();
@@ -152,7 +221,7 @@ export class ScratchpadStore {
   }
 
   async create(input: { id: string; text: string; createdAt?: number }): Promise<NoteChange> {
-    return this.withLock(async () => {
+    return this.withWriteLock(async () => {
       const data = await this.read();
       const existing = data.notes.find((note) => note.id === input.id);
       if (existing) return { note: existing, revision: data.revision, changed: false };
@@ -174,7 +243,7 @@ export class ScratchpadStore {
   }
 
   async update(id: string, patch: NotePatch): Promise<NoteChange> {
-    return this.withLock(async () => {
+    return this.withWriteLock(async () => {
       const data = await this.read();
       const note = this.find(data, id);
       const newText = patch.text !== undefined && patch.text !== note.text;
@@ -200,7 +269,7 @@ export class ScratchpadStore {
 
   /** Deletes the note if its text is still the version the operator saw. Null when it was already gone. */
   async remove(id: string, version: number): Promise<{ revision: number } | null> {
-    return this.withLock(async () => {
+    return this.withWriteLock(async () => {
       const data = await this.read();
       if (data.deletedIds.includes(id)) return null;
       const note = this.find(data, id);
@@ -230,10 +299,9 @@ export class ScratchpadStore {
 
   private async commit(data: ScratchpadData): Promise<number> {
     data.revision += 1;
-    await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-    const tmp = `${this.filePath}.tmp`;
+    const tmp = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
+    const file = await fs.promises.open(tmp, 'wx', 0o600);
     try {
-      const file = await fs.promises.open(tmp, 'w', 0o600);
       try {
         await file.writeFile(JSON.stringify(data, null, 2));
         // The device drops its own copy once the server confirms, so the note has to be on disk by then.
@@ -245,6 +313,17 @@ export class ScratchpadStore {
     } catch (err) {
       await fs.promises.unlink(tmp).catch(() => {});
       throw err;
+    }
+    // Persist the rename too, where the filesystem supports syncing directories.
+    try {
+      const dir = await fs.promises.open(path.dirname(this.filePath), 'r');
+      try {
+        await dir.sync();
+      } finally {
+        await dir.close();
+      }
+    } catch {
+      // Best effort: some platforms do not allow opening or syncing directories.
     }
     return data.revision;
   }

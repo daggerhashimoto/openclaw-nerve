@@ -1,5 +1,5 @@
 /** Tests for the scratchpad note store: what could lose a note, copy one, or bring one back. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -26,6 +26,7 @@ describe('ScratchpadStore', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await fs.rm(dir, { recursive: true, force: true });
   });
 
@@ -68,6 +69,52 @@ describe('ScratchpadStore', () => {
     const { notes, revision } = await store.list();
     expect(new Set(notes.map((note) => note.id))).toEqual(new Set(ids));
     expect(revision).toBe(25);
+  });
+
+  it('keeps every complete note and revision when two instances write the same file', async () => {
+    const second = new ScratchpadStore(file);
+    const entries = Array.from({ length: 20 }, (_, i) => ({ id: randomUUID(), text: String(i).repeat(1_000) }));
+    const rename = vi.spyOn(fs, 'rename');
+    const results = await Promise.allSettled(entries.map((entry, i) => (i % 2 ? store : second).create(entry)));
+    expect(results.filter((result) => result.status === 'rejected')).toEqual([]);
+    const { revision, notes } = await new ScratchpadStore(file).list();
+    expect(revision).toBe(entries.length);
+    expect(new Map(notes.map(({ id, text }) => [id, text]))).toEqual(new Map(entries.map(({ id, text }) => [id, text])));
+    const temps = rename.mock.calls.filter(([, to]) => to === file).map(([from]) => from);
+    expect(new Set(temps).size).toBe(entries.length);
+    expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
+  });
+
+  it('recovers a lock left by a dead writer even when two instances race to reclaim it', async () => {
+    const lock = `${file}.lock`;
+    await fs.mkdir(lock, { recursive: true });
+    await fs.writeFile(path.join(lock, `2147483647.${randomUUID()}`), '');
+    const second = new ScratchpadStore(file);
+    await Promise.allSettled([
+      store.create({ id: randomUUID(), text: 'One' }),
+      second.create({ id: randomUUID(), text: 'Two' }),
+    ]);
+    expect((await store.list()).revision).toBe(2);
+    expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
+  });
+
+  it('syncs and closes the parent directory after rename before acknowledging a save', async () => {
+    const events: string[] = [];
+    const { open, rename } = fs;
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      await rename(from, to);
+      if (to === file) events.push('rename');
+    });
+    vi.spyOn(fs, 'open').mockImplementation(async (name, flags, mode) => {
+      if (name !== path.dirname(file)) return open(name, flags, mode);
+      events.push('open ' + flags);
+      return {
+        sync: async () => { events.push('sync'); throw new Error('unsupported'); },
+        close: async () => { events.push('close'); },
+      } as unknown as fs.FileHandle;
+    });
+    await store.create({ id: randomUUID(), text: 'Durable' });
+    expect(events).toEqual(['rename', 'open r', 'sync', 'close']);
   });
 
   it('does not bring a deleted note back when its create is sent again', async () => {
@@ -150,11 +197,15 @@ describe('ScratchpadStore', () => {
 
   it('keeps the old file and the next write when one write fails', async () => {
     const { note } = await store.create({ id: randomUUID(), text: 'Kept' });
-    // A folder in the temporary file's place makes the write fail for any user, root included.
-    await fs.mkdir(`${file}.tmp`);
+    const { rename } = fs;
+    const failingRename = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (to === file) throw new Error('disk failure');
+      await rename(from, to);
+    });
     await expect(store.create({ id: randomUUID(), text: 'Lost?' })).rejects.toThrow();
     expect((await store.list()).notes).toEqual([note]);
-    await fs.rmdir(`${file}.tmp`);
+    failingRename.mockRestore();
+    expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
     await store.create({ id: randomUUID(), text: 'Second try' });
     expect((await store.list()).notes.map((entry) => entry.text)).toEqual(['Kept', 'Second try']);
   });

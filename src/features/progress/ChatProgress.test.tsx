@@ -195,6 +195,47 @@ describe('native chat progress', () => {
     expect(region()).toBeNull();
   });
 
+  it('uses the session start for a save that predates the local observation of the new run', async () => {
+    rpc.mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: 110 } })
+      .mockResolvedValueOnce({ card: { ...snapshot(2).card, updatedAt: 210 } });
+    const { rerender } = render(widget({ ...session, startedAt: 100 }, { runStartedAt: 120 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
+    rerender(widget({ ...session, startedAt: 200 }, { runStartedAt: 300 }));
+    expect(region()).toBeNull();
+    await changed(2);
+    expect(screen.getByText('Check 2')).toBeInTheDocument();
+  });
+
+  it('retains dismissal across reconnects while replacing reads and isolating session resets', async () => {
+    let finish!: (value: unknown) => void;
+    rpc.mockResolvedValueOnce(snapshot(1)).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(snapshot(2)).mockResolvedValueOnce(snapshot(1));
+    const { rerender } = render(widget());
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
+    await changed(2);
+    gateway.connectionState = 'reconnecting';
+    rerender(widget());
+    expect(listeners.size).toBe(0);
+    gateway.connectionEpoch++;
+    gateway.connectionState = 'connected';
+    await act(async () => rerender(widget()));
+    expect(region()).toBeNull();
+    await act(async () => finish({ card: null }));
+    expect(region()).toBeNull();
+    await act(async () => rerender(widget({ ...session, sessionId: 'new' })));
+    expect(screen.getByText('Check 1')).toBeInTheDocument();
+  });
+
+  it('drops a dismissal when the reconnect read confirms the card is gone', async () => {
+    rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce({ card: null }).mockResolvedValueOnce(snapshot(1));
+    const { rerender } = render(widget());
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
+    gateway.connectionEpoch++;
+    await act(async () => rerender(widget()));
+    await changed(1);
+    expect(screen.getByText('Check 1')).toBeInTheDocument();
+  });
+
   it('shows the next card collapsed on a phone when the session only reports idle and running', async () => {
     rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce(snapshot(2)).mockResolvedValueOnce(snapshot(3));
     const { rerender } = render(widget(session, { compact: true }));
@@ -418,17 +459,53 @@ describe('progress updates', () => {
     expect(rpc).toHaveBeenCalledTimes(1);
   });
 
-  it('only sends an owner for a raw target when the gateway supports it', async () => {
+  it('reads raw keys on legacy gateways but only sends an owner or refresh when supported', async () => {
     gateway.nativeAttention.progressAgentScope = false;
     const raw = { key: 'global' };
+    rpc.mockResolvedValueOnce(snapshot(3, raw.key));
     const { rerender } = render(widget(raw));
-    expect(rpc).not.toHaveBeenCalled();
+    await screen.findByText('Check 3');
+    expect(rpc.mock.calls[0][1]).toEqual({ sessionKey: 'global' });
+    expect(screen.queryByRole('button', { name: /Ask agent/ })).toBeNull();
+    await changed(4, 'agent:other:global');
+    expect(rpc).toHaveBeenCalledTimes(1);
     gateway.nativeAttention.progressAgentScope = true;
     rpc.mockResolvedValueOnce(snapshot(1, 'agent:main:global')).mockResolvedValueOnce({ status: 'accepted', revision: 1 });
     await act(async () => rerender(widget(raw)));
+    expect(screen.queryByText('Check 3')).toBeNull();
     await act(async () => { fireEvent.click(ask()); });
-    expect(rpc.mock.calls[0][1]).toEqual({ sessionKey: 'global', agentId: 'main' });
-    expect(rpc.mock.calls[1][1]).toEqual({ sessionKey: 'global', agentId: 'main', idempotencyKey: expect.any(String) });
+    expect(rpc.mock.calls[1][1]).toEqual({ sessionKey: 'global', agentId: 'main' });
+    expect(rpc.mock.calls[2][1]).toEqual({ sessionKey: 'global', agentId: 'main', idempotencyKey: expect.any(String) });
+  });
+
+  it('keeps ordinary qualified requests writable on gateways without agent scoping', async () => {
+    gateway.nativeAttention.progressAgentScope = false;
+    rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce({ status: 'accepted', revision: 1 });
+    render(widget());
+    await screen.findByText('Check 1');
+    await act(async () => { fireEvent.click(ask()); });
+    expect(rpc.mock.calls[1][1]).toEqual({ sessionKey: key, idempotencyKey: expect.any(String) });
+  });
+
+  it('resets disclosure for a new task without retiring its pending request at the accepted baseline', async () => {
+    vi.useFakeTimers();
+    const saved = (revision: number, updatedAt: number) => ({ card: { ...snapshot(revision).card, updatedAt } });
+    rpc.mockResolvedValueOnce(saved(1, 110)).mockResolvedValueOnce({ status: 'accepted', revision: 2 })
+      .mockResolvedValueOnce(saved(2, 210)).mockResolvedValueOnce(saved(2, 210))
+      .mockResolvedValueOnce({ status: 'accepted', revision: 2 }).mockResolvedValueOnce(saved(3, 230));
+    const { rerender } = render(widget({ ...session, startedAt: 100 }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse task progress' }));
+    rerender(widget({ ...session, startedAt: 200 }));
+    await act(async () => { fireEvent.click(ask()); });
+    await changed(2);
+    expect(screen.getByRole('button', { name: 'Collapse task progress' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Waiting for a progress update/ })).toBeDisabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_001); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry progress update' })); });
+    expect(rpc.mock.calls[4]).toEqual(rpc.mock.calls[1]);
+    await changed(3);
+    expect(ask()).toBeEnabled();
   });
 
   it('waits past the accepted baseline and never sends a chat message', async () => {

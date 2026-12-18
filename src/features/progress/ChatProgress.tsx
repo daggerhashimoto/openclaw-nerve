@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, RefreshCw, X } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { useGateway } from '@/contexts/GatewayContext';
 import { writable as sessionWritable } from '@/features/chat/intervention';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { getSessionKey, type Session } from '@/types';
 import { summarizeProgress, type ProgressCard } from './cardModel';
 import { ProgressDetails, ProgressReadError } from './ProgressDetails';
@@ -24,14 +25,14 @@ interface Choice {
   idle?: { revision: number; earlySave: boolean };
 }
 
-function startsNewTask(choice: Choice, card: ProgressCard, latestStart: number, running: boolean, startedAt?: number) {
+function startsNewTask(choice: Choice, card: ProgressCard, taskStart: number, running: boolean, startedAt?: number) {
   if (card.revision <= choice.revision) return false;
   const { idle } = choice;
   // A local clock can begin after the first save. An explicit session start takes precedence.
   if (running && !startedAt && idle?.earlySave && card.revision === idle.revision) return true;
-  if (card.updatedAt !== undefined && card.updatedAt < latestStart) return false;
+  if (card.updatedAt !== undefined && card.updatedAt < taskStart) return false;
   if (card.updatedAt === undefined && idle && card.revision <= idle.revision) return false;
-  return latestStart > choice.observedThrough || (running && !!idle && card.revision > idle.revision);
+  return taskStart > choice.observedThrough || (running && !!idle && card.revision > idle.revision);
 }
 
 type Update = { baseline: number; idempotencyKey: string } & (
@@ -40,7 +41,7 @@ type Update = { baseline: number; idempotencyKey: string } & (
 );
 
 interface Room {
-  choice?: Choice & { epoch: number };
+  choice?: Choice;
   update?: Update;
 }
 
@@ -50,7 +51,8 @@ export function ChatProgress({ active, session, agentId, runStartedAt, compact, 
   const { nativeAttention, methods, connectionState, connectionEpoch } = useGateway();
   const [rooms, setRooms] = useState<Record<string, Room>>({});
   const sessionKey = session && getSessionKey(session);
-  const id = JSON.stringify([sessionKey, session?.sessionId, agentId]);
+  const legacyRead = Boolean(sessionKey && agentId && !getSessionAgentId(sessionKey) && !nativeAttention?.progressAgentScope);
+  const id = JSON.stringify([sessionKey, session?.sessionId, agentId, legacyRead]);
   const room = rooms[id];
 
   // Acknowledgements can arrive after a clear or after another room is opened.
@@ -66,9 +68,9 @@ export function ChatProgress({ active, session, agentId, runStartedAt, compact, 
       return next;
     });
   }, [id]);
-  const choose = useCallback((choice: Choice) => {
-    edit(current => ({ ...current, choice: { ...choice, epoch: connectionEpoch } }));
-  }, [edit, connectionEpoch]);
+  const choose = useCallback((choice?: Choice) => {
+    edit(current => ({ ...current, choice }));
+  }, [edit]);
   const replaceUpdate = useCallback<ReplaceUpdate>((previous, next) => {
     edit(current => current.update === previous ? { ...current, update: next } : current);
   }, [edit]);
@@ -77,12 +79,11 @@ export function ChatProgress({ active, session, agentId, runStartedAt, compact, 
   if (!active || !session || !sessionKey || connectionState !== 'connected' ||
       !nativeAttention?.progress || !methods?.has('progressCard.get')) return null;
 
-  const writable = nativeAttention.progressWrite && methods.has('progressCard.refresh') && sessionWritable(session);
+  const writable = !legacyRead && nativeAttention.progressWrite && methods.has('progressCard.refresh') && sessionWritable(session);
   return (
-    <SessionProgress key={connectionEpoch + ':' + id} sessionKey={sessionKey} agentId={agentId} running={running}
+    <SessionProgress key={connectionEpoch + ':' + id} sessionKey={sessionKey} agentId={legacyRead ? undefined : agentId} running={running}
       startedAt={session.startedAt} endedAt={session.endedAt} runStartedAt={runStartedAt} compact={compact} writable={writable}
-      choice={room?.choice?.epoch === connectionEpoch ? room?.choice : undefined}
-      update={room?.update} replaceUpdate={replaceUpdate}
+      choice={room?.choice} update={room?.update} replaceUpdate={replaceUpdate}
       onChoose={choose} onClear={forget} />
   );
 }
@@ -99,7 +100,7 @@ interface SessionProgressProps {
   choice?: Choice;
   update?: Update;
   replaceUpdate: ReplaceUpdate;
-  onChoose: (choice: Choice) => void;
+  onChoose: (choice?: Choice) => void;
   onClear: () => void;
 }
 
@@ -110,17 +111,17 @@ function SessionProgress({
   const { card, stale, reload, target } = useProgressCard(sessionKey, { agentId, onClear });
   const detailsId = useId();
 
-  const latestStart = Math.max(startedAt ?? 0, runStartedAt ?? 0);
-  const newTask = choice && card && startsNewTask(choice, card, latestStart, running, startedAt);
+  const taskStart = startedAt || runStartedAt || 0;
+  const newTask = choice && card && startsNewTask(choice, card, taskStart, running, startedAt);
   useEffect(() => {
     if (!choice || !card) return;
-    if (newTask) onClear();
+    if (newTask) onChoose(undefined);
     else if (!running && choice.idle?.revision !== card.revision) {
       const afterEnd = !endedAt || (card.updatedAt !== undefined && card.updatedAt > endedAt);
-      const earlySave = !latestStart && afterEnd && !!choice.idle && card.revision > choice.idle.revision;
+      const earlySave = !taskStart && afterEnd && !!choice.idle && card.revision > choice.idle.revision;
       onChoose({ ...choice, idle: { revision: card.revision, earlySave } });
     }
-  }, [choice, card, newTask, running, latestStart, endedAt, onClear, onChoose]);
+  }, [choice, card, newTask, running, taskStart, endedAt, onChoose]);
 
   // Acceptance only queues a request. A newer saved revision confirms the response.
   const answered = update && update.status !== 'sending' && card && card.revision > update.baseline;
@@ -132,7 +133,7 @@ function SessionProgress({
   if (mode === 'dismissed') return null;
   if (!card) return stale ? <ProgressReadError reload={reload} /> : null;
   const choose = (mode: Choice['mode']) => onChoose({
-    mode, revision: card.revision, observedThrough: Math.max(card.updatedAt ?? 0, latestStart),
+    mode, revision: card.revision, observedThrough: Math.max(card.updatedAt ?? 0, taskStart),
   });
   const { done, complete, current, headline } = summarizeProgress(card);
   const fromOlderRun = !!startedAt && !!card.updatedAt && card.updatedAt < startedAt;

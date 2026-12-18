@@ -8,7 +8,7 @@ import { playPing } from '@/features/voice/audio-feedback';
 import { describeToolUse, extractText } from '@/utils/helpers';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { extractLifecycleStartedAt } from '@/features/chat/operations/runClock';
-import { completeReplyTurn, type ReplyMarker, type ReplySource, type ReplyTurn } from '@/features/sessions/replyMarkers';
+import { ReplyTurns, type ReplyMarker, type ReplySource, type ReplyTiming } from '@/features/sessions/replyMarkers';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
@@ -325,8 +325,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [unreadSessionKeys, setUnreadSessionKeys] = useState<Map<string, ReplyMarker | undefined>>(new Map());
   const unreadSessionKeysRef = useRef(unreadSessionKeys);
   // A gateway can name the same turn differently in agent and chat events.
-  // Keep only the latest turn per root, independent of the visible unread badge.
-  const replyTurns = useRef(new Map<string, ReplyTurn>());
+  const replyTurns = useRef(new Map<string, ReplyTurns>());
+  const turnsFor = useCallback((key: string) => {
+    let turns = replyTurns.current.get(key);
+    if (!turns) {
+      turns = new ReplyTurns();
+      replyTurns.current.set(key, turns);
+    }
+    return turns;
+  }, []);
   const resetRunsRef = useRef(new Map<string, string>());
   const soundEnabledRef = useRef(soundEnabled);
   const terminalPingSeenRef = useRef<Map<string, number>>(new Map());
@@ -436,8 +443,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const marker = unreadSessionKeysRef.current.get(key);
     if (expected && marker !== expected) return;
     // A replay can carry the full final as well as the completion notice. Retain no chat text.
-    const turn = replyTurns.current.get(key);
-    if (marker?.runId && turn?.runIds.includes(marker.runId)) turn.read = true;
+    if (marker?.runId) replyTurns.current.get(key)?.read(marker.runId);
     const next = new Map(unreadSessionKeysRef.current);
     next.delete(key);
     unreadSessionKeysRef.current = next;
@@ -719,49 +725,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const startReplyTurn = useCallback((key: string, runId: string | undefined, source: ReplySource, startedAt?: number | null) => {
     if (!night || !runId || !isTopLevelAgentSessionKey(key)) return;
-    const prior = replyTurns.current.get(key);
-    if (prior?.runIds.includes(runId)) {
-      if (startedAt && !prior.finished) prior.earliestReplyAt = startedAt;
-      return;
-    }
-    // Status and lifecycle start can describe the same active turn.
-    if (prior && !prior.finished && prior.startedBy !== source && prior.runIds.length === 1) {
-      prior.runIds = [...prior.runIds, runId];
-      if (startedAt) prior.earliestReplyAt = startedAt;
-      return;
-    }
-    // Start events may themselves be delayed. Without a gateway clock, only
-    // consider answers newer than the last known activity in this session.
-    let earliestReplyAt = startedAt ?? undefined;
-    if (!earliestReplyAt) {
-      const session = sessionsRef.current.find(row => getSessionKey(row) === key);
-      const last = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0,
-        session?.endedAt ?? 0, prior?.finished?.at ?? 0);
-      if (last > 0 && last <= Date.now()) earliestReplyAt = last + 1;
-    }
-    replyTurns.current.set(key, { runIds: [runId], startedBy: source, earliestReplyAt });
-  }, [night]);
+    const session = sessionsRef.current.find(row => getSessionKey(row) === key);
+    const activity = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0, session?.endedAt ?? 0);
+    turnsFor(key).start(runId, source, activity, startedAt ?? undefined);
+  }, [night, turnsFor]);
 
   const markSessionUnread = useCallback((
-    sessionKey: string, runId?: string, preview?: string, replyAt?: number, source: ReplySource = 'chat',
+    sessionKey: string, runId?: string, preview?: string, replyAt?: number,
+    frame: ReplyTiming & { source: ReplySource } = { source: 'chat', replyAt },
   ) => {
     if (!sessionKey) return;
     const marks = unreadSessionKeysRef.current;
     const existing = marks.get(sessionKey);
     if (marks.has(sessionKey) && !night) return;
     const now = Date.now();
-    let turn: ReplyTurn | undefined;
+    let runIds: readonly string[] | undefined;
+    let earliestReplyAt: number | undefined;
     let marker: ReplyMarker | undefined;
     if (night && runId && isTopLevelAgentSessionKey(sessionKey)) {
-      const completion = completeReplyTurn(replyTurns.current.get(sessionKey), runId, source, now);
-      turn = completion.turn;
-      replyTurns.current.set(sessionKey, turn);
-      if (turn.read) return;
+      const completion = turnsFor(sessionKey).complete(runId, frame.source, frame, existing);
+      if (!completion) return;
+      runIds = completion.turn.runIds;
+      earliestReplyAt = completion.turn.earliestReplyAt;
       // A second notice may add a transcript id, even while the room is open.
       // Preserve the original answer and never recreate a dismissed marker.
       if (completion.repeated && preview === undefined) {
-        if (!existing?.runId || !turn.runIds.includes(existing.runId) || existing.runIds === turn.runIds) return;
-        marker = { ...existing, runIds: turn.runIds };
+        if (!existing?.runId || !runIds.includes(existing.runId) || existing.runIds === runIds) return;
+        marker = { ...existing, runIds };
       }
     }
     if (!marker) {
@@ -770,8 +760,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Errors are unread notices too, but have no answer to wait for.
       if (night && (runId || preview !== undefined)) {
         marker = {
-          runId, runIds: turn?.runIds, received: now, preview: preview ?? '', replyAt,
-          earliestReplyAt: turn?.earliestReplyAt,
+          runId, runIds, received: now, preview: preview ?? '', replyAt, earliestReplyAt,
         };
       }
     }
@@ -779,7 +768,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     next.set(sessionKey, marker);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
-  }, [night]);
+  }, [night, turnsFor]);
 
   const pingSession = useCallback((sessionKey: string, runId?: string) => {
     if (!sessionKey || currentSessionRef.current === sessionKey || !soundEnabledRef.current) return;
@@ -1273,11 +1262,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             } else if (phase === 'end') {
               setGranularStatus(sk, { status: 'DONE', since: Date.now() });
               if (isTopLevelAgentSessionKey(sk)) {
-                markSessionUnread(sk, runId, undefined, undefined, 'lifecycle');
+                const endedAt = (ap.data as Record<string, unknown> | undefined)?.endedAt;
+                markSessionUnread(sk, runId, undefined, undefined, {
+                  source: 'lifecycle',
+                  startedAt: extractLifecycleStartedAt(ap.data) ?? undefined,
+                  endedAt: typeof endedAt === 'number' && Number.isFinite(endedAt) ? endedAt : undefined,
+                });
                 pingSession(sk, eventRunId(ap));
               }
               scheduleTurnEndRefresh();
             } else if (phase === 'error') {
+              replyTurns.current.get(sk)?.cancel(runId, 'lifecycle');
               setGranularStatus(sk, { status: 'ERROR', since: Date.now() });
               if (isTopLevelAgentSessionKey(sk)) {
                 markSessionUnread(sk);
@@ -1308,6 +1303,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const state = cp.state || '';
 
           if (state === 'started' || state === 'status') startReplyTurn(sk, runId, 'chat');
+          if (state === 'aborted' || state === 'error') replyTurns.current.get(sk)?.cancel(runId, 'chat');
           if (state === 'started') {
             setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
             if (!night && isTopLevelAgentSessionKey(sk)) {
@@ -1319,7 +1315,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           } else if (state === 'final') {
             setGranularStatus(sk, { status: 'DONE', since: Date.now() });
             if (isTopLevelAgentSessionKey(sk)) {
-              markSessionUnread(sk, runId);
+              const message = typeof cp.message === 'object' ? cp.message : cp.messages?.at(-1);
+              const timestamp = message?.timestamp ?? message?.createdAt ?? message?.ts;
+              markSessionUnread(sk, runId, undefined, undefined, {
+                source: 'chat',
+                replyAt: timestamp ? new Date(timestamp).getTime() : undefined,
+              });
               pingSession(sk, eventRunId(cp));
             }
             scheduleTurnEndRefresh();

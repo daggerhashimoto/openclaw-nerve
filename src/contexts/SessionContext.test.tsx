@@ -2975,8 +2975,10 @@ describe('SessionContext', () => {
     const chat = (state: string, runId = 'chat-id') => act(() => {
       subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey, runId, state, phase: 'preparing_workspace' } });
     });
-    const lifecycle = (phase: string, runId = 'internal') => act(() => {
-      subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey, runId, stream: 'lifecycle', data: { phase, startedAt: 40000 } } });
+    const lifecycle = (phase: string, runId = 'internal', startedAt: number | null = 40000, endedAt?: number) => act(() => {
+      subscribedHandler?.({ type: 'event', event: 'agent', payload: {
+        sessionKey, runId, stream: 'lifecycle', data: { phase, ...(startedAt && { startedAt }), endedAt },
+      } });
     });
     const final = (at = 43000) => act(() => result.current.noteReply?.(sessionKey, 'chat-id', 'Report ready', at));
     const read = () => {
@@ -3060,6 +3062,142 @@ describe('SessionContext', () => {
       act(() => result.current.setCurrentSession('agent:main:main'));
       chat('final', 'next');
       expect(marker()?.runId).toBe('next');
+    });
+
+    it('keeps the first reply visible when its late lifecycle end crosses the next chat status', () => {
+      chat('final');
+      final();
+      chat('status', 'b-chat');
+      lifecycle('end', 'a-life');
+      expect(marker()).toMatchObject({ runId: 'chat-id', preview: 'Report ready', replyAt: 43000 });
+      expect(matches('a-life')).toBe(0);
+      expect(matches('b-chat')).toBe(-1);
+      read();
+      chat('final', 'b-chat');
+      expect(marker()?.runIds).toEqual(['b-chat']);
+    });
+
+    it('remembers which marker was read after a newer start and ignores both old ids', () => {
+      lifecycle('start', 'a-life');
+      chat('final');
+      final();
+      chat('status', 'b-chat');
+      read();
+      lifecycle('end', 'a-life');
+      expect(marker()).toBeUndefined();
+      final();
+      expect(marker()).toBeUndefined();
+      chat('final', 'b-chat');
+      expect(marker()?.runIds).toEqual(['b-chat']);
+    });
+
+    it('never lets an older replay replace the newer answer', () => {
+      chat('final');
+      final();
+      chat('status', 'b-chat');
+      chat('final', 'b-chat');
+      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
+      const second = marker();
+      final();
+      expect(marker()).toBe(second);
+    });
+
+    it('routes a late lifecycle interval to the older read answer after both replies finish', () => {
+      chat('final');
+      final();
+      read();
+      chat('status', 'b-chat');
+      chat('final', 'b-chat');
+      act(() => result.current.noteReply?.(sessionKey, 'b-chat', 'Second answer', 48000));
+      const second = marker();
+      lifecycle('end', 'a-life', 40000, 44000);
+      expect(marker()).toBe(second);
+      read();
+      lifecycle('end', 'a-life', 40000, 44000);
+      expect(marker()).toBeUndefined();
+    });
+
+    it('does not inherit a read chat turn when the next lifecycle start was missed', () => {
+      chat('started');
+      chat('final');
+      final();
+      read();
+      lifecycle('end', 'b-life', 45000);
+      expect(marker()?.runIds).toEqual(['b-life']);
+    });
+
+    it('does not inherit a read lifecycle turn for a final after its gateway end', () => {
+      lifecycle('start');
+      lifecycle('end', 'internal', 40000, 42000);
+      read();
+      final();
+      expect(marker()?.runIds).toEqual(['chat-id']);
+    });
+
+    it('does not let a lone lifecycle start timestamp claim a later full chat reply', () => {
+      lifecycle('end', 'a-life');
+      read();
+      final();
+      expect(marker()?.runIds).toEqual(['chat-id']);
+    });
+
+    it('treats an unknown opposite completion without timing evidence as unread', () => {
+      chat('final');
+      final();
+      read();
+      lifecycle('end', 'b-life', null);
+      expect(marker()?.runIds).toEqual(['b-life']);
+    });
+
+    it('separates a same-stream completion with a missed start from an unfinished chat', () => {
+      chat('started', 'abandoned');
+      chat('final');
+      expect(marker()?.runIds).toEqual(['chat-id']);
+    });
+
+    it.each(['aborted', 'error'])('retires the old chat on %s before the next lifecycle start', (state) => {
+      chat('started', 'abandoned');
+      chat(state, 'abandoned');
+      lifecycle('start');
+      lifecycle('end');
+      expect(marker()?.runIds).toEqual(['internal']);
+    });
+
+    it('uses the prior gateway reply for a bare chat completion even when its status was missed', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(60000);
+      chat('final');
+      final(55000);
+      read();
+      chat('final', 'next');
+      const row = { role: 'assistant' as const, rawText: 'Next answer', html: '', timestamp: new Date(56000) };
+      expect(replyIndex([row], marker())).toBe(0);
+      expect(replyIndex([{ ...row, timestamp: new Date(55000) }], marker())).toBe(-1);
+    });
+
+    it('keeps a gateway interval distinct from a later chat final frame without a start', () => {
+      lifecycle('start');
+      lifecycle('end', 'internal', 40000, 42000);
+      read();
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'chat', payload: {
+          sessionKey, runId: 'next', state: 'final', message: { role: 'assistant', content: 'Next answer', timestamp: 48000 },
+        } });
+      });
+      expect(marker()?.runIds).toEqual(['next']);
+    });
+
+    it('uses gateway reply time instead of local receipt time for the next status bound', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(60000);
+      chat('final');
+      final(59000);
+      vi.setSystemTime(60010);
+      chat('status', 'next');
+      chat('final', 'next');
+      const row = { role: 'assistant' as const, rawText: 'Next answer', html: '', timestamp: new Date(59999) };
+      expect(replyIndex([row], marker())).toBe(0);
+      expect(replyIndex([{ ...row, timestamp: new Date(59000) }], marker())).toBe(-1);
     });
 
     it('keeps the lifecycle start bound when the bare chat final uses another id', () => {

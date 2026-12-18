@@ -119,6 +119,15 @@ it('matches an unnumbered reply from the run that ended, never a cached answer b
   expect(replyIndex([{ ...recorded, intermediate: true }], notice)).toBe(-1);
 });
 
+it('waits past a delivered tool post for the unnumbered final of a bare notice', () => {
+  const notice = { runId: 'r1', preview: '', received: 60000, earliestReplyAt: 40000 };
+  const answer = { ...reply, terminalRunId: undefined };
+  const post = { ...answer, delivered: true, rawText: 'Progress update', timestamp: new Date(42000) };
+  expect(replyIndex([user, post], notice)).toBe(-1);
+  expect(replyIndex([user, post, answer], notice)).toBe(2);
+  expect(replyIndex([user, { ...post, terminalRunId: 'r1' }], notice)).toBe(1);
+});
+
 it('does not treat a user-role system notification as a prompt after an unnumbered reply', () => {
   const notice = { runId: 'r1', preview: '', received: 60000, earliestReplyAt: 40000 };
   const recorded = { ...reply, terminalRunId: undefined };

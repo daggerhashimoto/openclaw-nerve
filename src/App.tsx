@@ -54,7 +54,7 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { BACK_PRIORITY_RETURN, BACK_PRIORITY_VIEW } from '@/pwa/backNavigation';
 import { parseAppDeepLink, takeAppDeepLink, type AppDeepLink } from '@/pwa/deepLinks';
 import { fleetCounts, fleetPane, isSessionLive, sessionPaneState } from '@/lib/paneState';
-import { ChatProgress } from '@/features/progress/ChatProgress';
+import { ChatProgress, ChatProgressProvider } from '@/features/progress/ChatProgress';
 import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
 import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
@@ -2115,32 +2115,34 @@ export default function App({ onLogout }: AppProps) {
             </PanelErrorBoundary>
           </div>
         )}
-        {chatMounted && (isCompactLayout ? (
-          <div className={`nerve-col-center flex-1 min-w-0 min-h-0 overflow-hidden bg-background boot-panel${fullAreaView ? ' hidden' : ''}`}>
-            <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
-            {preview}
-          </div>
-        ) : (
-          <div style={{ display: fullAreaView ? 'none' : 'contents' }}>
-            <ResizablePanels
-              leftPercent={preview ? canvas.ratio : panelRatio}
-              onResize={preview ? canvas.setRatio : setPanelRatio}
-              minLeftPercent={30}
-              maxLeftPercent={85}
-              rightWidthPx={!preview && fileBrowserCollapsed ? desktopRightPanelWidth : null}
-              onRightWidthChange={preview || fileBrowserCollapsed ? undefined : setDesktopRightPanelWidth}
-              leftClassName="nerve-col-center boot-panel overflow-hidden bg-background"
-              rightClassName="nerve-col-right boot-panel flex flex-col bg-background"
-              left={<Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>}
-              right={(
-                <>
-                  {preview}
-                  <div className={preview ? 'hidden' : 'contents'}>{renderRightPanels(handleSessionChange)}</div>
-                </>
-              )}
-            />
-          </div>
-        ))}
+        <ChatProgressProvider>
+          {chatMounted && (isCompactLayout ? (
+            <div className={`nerve-col-center flex-1 min-w-0 min-h-0 overflow-hidden bg-background boot-panel${fullAreaView ? ' hidden' : ''}`}>
+              <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
+              {preview}
+            </div>
+          ) : (
+            <div style={{ display: fullAreaView ? 'none' : 'contents' }}>
+              <ResizablePanels
+                leftPercent={preview ? canvas.ratio : panelRatio}
+                onResize={preview ? canvas.setRatio : setPanelRatio}
+                minLeftPercent={30}
+                maxLeftPercent={85}
+                rightWidthPx={!preview && fileBrowserCollapsed ? desktopRightPanelWidth : null}
+                onRightWidthChange={preview || fileBrowserCollapsed ? undefined : setDesktopRightPanelWidth}
+                leftClassName="nerve-col-center boot-panel overflow-hidden bg-background"
+                rightClassName="nerve-col-right boot-panel flex flex-col bg-background"
+                left={<Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>}
+                right={(
+                  <>
+                    {preview}
+                    <div className={preview ? 'hidden' : 'contents'}>{renderRightPanels(handleSessionChange)}</div>
+                  </>
+                )}
+              />
+            </div>
+          ))}
+        </ChatProgressProvider>
         <ScratchpadPad scratchpad={scratchpad} inChat={viewMode === 'chat'} />
       </main>
 

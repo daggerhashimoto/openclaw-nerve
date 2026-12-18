@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
+import type { Dispatch, PropsWithChildren, SetStateAction } from 'react';
 import { ChevronDown, ChevronUp, RefreshCw, X } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { useGateway } from '@/contexts/GatewayContext';
@@ -47,9 +48,20 @@ interface Room {
 
 type ReplaceUpdate = (previous: Update | undefined, next?: Update) => void;
 
+type Rooms = Record<string, Room>;
+const RoomsContext = createContext<[Rooms, Dispatch<SetStateAction<Rooms>>] | null>(null);
+
+// A resize replaces the chat panel, but the gateway may still be processing a request.
+export function ChatProgressProvider({ children }: PropsWithChildren) {
+  const rooms = useState<Rooms>({});
+  return <RoomsContext.Provider value={rooms}>{children}</RoomsContext.Provider>;
+}
+
 export function ChatProgress({ active, session, agentId, runStartedAt, compact, running }: Props) {
   const { nativeAttention, methods, connectionState, connectionEpoch } = useGateway();
-  const [rooms, setRooms] = useState<Record<string, Room>>({});
+  const state = useContext(RoomsContext);
+  if (!state) throw new Error('ChatProgress must be used within ChatProgressProvider');
+  const [rooms, setRooms] = state;
   const sessionKey = session && getSessionKey(session);
   const legacyRead = Boolean(sessionKey && agentId && !getSessionAgentId(sessionKey) && !nativeAttention?.progressAgentScope);
   const id = JSON.stringify([sessionKey, session?.sessionId, agentId, legacyRead]);
@@ -67,7 +79,7 @@ export function ChatProgress({ active, session, agentId, runStartedAt, compact, 
       delete next[id];
       return next;
     });
-  }, [id]);
+  }, [id, setRooms]);
   const choose = useCallback((choice?: Choice) => {
     edit(current => ({ ...current, choice }));
   }, [edit]);
@@ -111,7 +123,10 @@ function SessionProgress({
   const { card, stale, reload, target } = useProgressCard(sessionKey, { agentId, onClear });
   const detailsId = useId();
 
-  const taskStart = startedAt || runStartedAt || 0;
+  // A fresh session start outranks a later local observation. After idle, the
+  // session list can still describe the previous run when a new one starts.
+  const oldSessionStart = choice?.idle && startedAt && startedAt <= choice.observedThrough;
+  const taskStart = oldSessionStart ? Math.max(startedAt, runStartedAt ?? 0) : startedAt || runStartedAt || 0;
   const newTask = choice && card && startsNewTask(choice, card, taskStart, running, startedAt);
   useEffect(() => {
     if (!choice || !card) return;

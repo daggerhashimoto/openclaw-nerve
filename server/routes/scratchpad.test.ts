@@ -56,6 +56,14 @@ describe('scratchpad routes', () => {
     expect(await (await app.request('/api/scratchpad/notes')).json()).toEqual({ notes: [body.note], revision: 1 });
   });
 
+  it('acknowledges and broadcasts a committed create even when marker removal needs a retry', async () => {
+    const cleanup = vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('busy'));
+    const note = await create();
+    expect(events).toEqual([{ event: 'scratchpad.changed', data: { revision: 1, note } }]);
+    expect(cleanup).toHaveBeenCalledTimes(2);
+    expect(await fs.readdir(path.join(dir, 'scratchpad'))).toEqual(['notes.json']);
+  });
+
   it('refuses a body it cannot store', async () => {
     const id = randomUUID();
     const bad = [

@@ -85,6 +85,22 @@ describe('ScratchpadStore', () => {
     expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
   });
 
+  it('lets another store reclaim a finished writer marker after repeated cleanup failures', async () => {
+    const lock = `${file}.lock`;
+    const { rm } = fs;
+    const failed = vi.spyOn(fs, 'rm').mockImplementation(async (name, options) => {
+      if (String(name).startsWith(lock + path.sep)) throw new Error('busy');
+      return rm(name, options);
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(store.create({ id: randomUUID(), text: 'First' })).resolves.toMatchObject({ revision: 1 });
+    expect(await fs.readdir(lock)).toHaveLength(1);
+    failed.mockRestore();
+    const second = new ScratchpadStore(file);
+    await expect(second.create({ id: randomUUID(), text: 'Second' })).resolves.toMatchObject({ revision: 2 });
+    expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
+  });
+
   it('recovers a lock left by a dead writer even when two instances race to reclaim it', async () => {
     const lock = `${file}.lock`;
     await fs.mkdir(lock, { recursive: true });

@@ -159,11 +159,16 @@ async function startedAt(pid: number | 'self'): Promise<number> {
   }
 }
 
+// A PID alone cannot distinguish two stores in this process. Only the exact marker
+// whose writer finished is safe to reclaim, never an unrecognized live marker.
+const finishedOwners = new Set<string>();
+
 /**
- * Whether the writer named by a lock marker has ended. A dead PID has; so has a live one that
+ * Whether the writer finished or its process ended. A dead PID has; so has a live one that
  * started at another time than the marker says, since the system gave that PID to a new process.
  */
 async function ownerEnded(marker: string): Promise<boolean> {
+  if (finishedOwners.has(marker)) return true;
   const [pid, started] = marker.split('.').map(Number);
   try {
     process.kill(pid, 0);
@@ -217,7 +222,7 @@ async function acquireWriterLock(file: string): Promise<() => Promise<void>> {
     for (;;) {
       try {
         await fs.promises.rename(candidate, lock);
-        return () => releaseWriterLock(lock, owner);
+        return () => finishWriterLock(lock, owner);
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
         if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'EPERM') throw err;
@@ -242,8 +247,23 @@ async function acquireWriterLock(file: string): Promise<() => Promise<void>> {
   }
 }
 
+async function finishWriterLock(lock: string, owner: string): Promise<void> {
+  // Cleanup must not hide the write result (or the original write error). A waiter
+  // can also finish this cleanup if the marker outlives both attempts.
+  finishedOwners.add(owner);
+  try {
+    await releaseWriterLock(lock, owner);
+  } catch {
+    await delay(20);
+    await releaseWriterLock(lock, owner).catch(() => {
+      console.warn('[scratchpad] Could not remove the writer marker; the next writer will retry');
+    });
+  }
+}
+
 async function releaseWriterLock(lock: string, owner: string): Promise<void> {
   await fs.promises.rm(path.join(lock, owner), { force: true });
+  finishedOwners.delete(owner);
   // A new owner may already have replaced the empty directory. Never remove it recursively.
   await fs.promises.rmdir(lock).catch(() => {});
 }

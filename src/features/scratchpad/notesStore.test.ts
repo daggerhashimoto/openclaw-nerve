@@ -550,6 +550,31 @@ describe('notes store', () => {
       expect(texts(store)).toEqual(['Older', 'New']);
     });
 
+    it.each(['edited', 'deleted'])('keeps a note %s by a newer event when an older answer arrives before the list', async (kind) => {
+      server.reset([]);
+      server.online = false;
+      const store = await openPage();
+      server.online = true;
+      expect(await store.capture('First')).toBe(true);
+      await settle();
+      const [note] = store.getState().notes;
+      const confirmedAt = server.revision;
+      store.handleServerEvent(server.change(kind === 'edited' ? { ...note, text: 'Newest', version: 2 } : { deletedId: note.id }));
+      const expected = kind === 'edited' ? ['Newest'] : [];
+      expect(texts(store)).toEqual(expected);
+      // Another tab replays the create; its answer reports the note as it was before that event.
+      await device.outbox.put({ id: note.id, text: note.text, createdAt: note.createdAt });
+      server.replyWith = () => {
+        server.replyWith = null;
+        return Response.json({ note, revision: confirmedAt, changed: false });
+      };
+      document.dispatchEvent(new Event('visibilitychange'));
+      await settle();
+      expect(server.sent('POST')).toHaveLength(2);
+      expect(texts(store)).toEqual(expected);
+      expect(store.getState().status).toBe('failed');
+    });
+
     it.each(['POST', 'PATCH'])('does not consume another note’s event on an unchanged %s', async (method) => {
       const note = makeNote({ text: 'Existing' });
       server.reset([note]);

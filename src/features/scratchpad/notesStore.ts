@@ -172,15 +172,22 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
           continue;
         }
         revision = result.value.revision;
+        partialRevisions.clear();
         set({ status: 'ready', notes: result.value.notes });
       } while (refreshAgain);
     })().finally(() => { if (active === session) refreshing = null; });
     return refreshing;
   }
 
-  function receive(newRevision: number, change: (notes: Note[]) => Note[], changed: boolean) {
+  // Before there is a complete list: the newest revision applied to each note, deletions included,
+  // so an older answer cannot undo a newer event. It does not move the list's revision.
+  const partialRevisions = new Map<string, number>();
+
+  function receive(newRevision: number, id: string, change: (notes: Note[]) => Note[], changed: boolean) {
     if (state.status === 'loading') refreshAgain = true;
     if (state.status !== 'ready') {
+      if (newRevision < (partialRevisions.get(id) ?? 0)) return;
+      partialRevisions.set(id, newRevision);
       // A confirmed note can leave the outbox even before we have a complete list.
       set({ notes: change(state.notes) });
       return;
@@ -193,7 +200,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
   }
 
   function receiveNote({ note, revision, changed }: NoteSnapshot) {
-    receive(revision, (notes) => upsert(notes, note), changed);
+    receive(revision, note.id, (notes) => upsert(notes, note), changed);
   }
 
   // ── Notes on their way ─────────────────────────────────────────────
@@ -511,7 +518,9 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     if (state.status === 'idle' && !state.notes.length) return;
     const data = event.data as { revision: number; note?: Note; deletedId?: string };
     const { note, deletedId } = data;
-    receive(data.revision, (notes) => (note ? upsert(notes, note) : notes.filter((other) => other.id !== deletedId)), true);
+    const id = note?.id ?? deletedId;
+    if (!id) return;
+    receive(data.revision, id, (notes) => (note ? upsert(notes, note) : notes.filter((other) => other.id !== deletedId)), true);
   }
 
   /** Back in touch with the server: send what waited and read what changed meanwhile. */
@@ -545,6 +554,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
       clearTimeout(noticeTimer);
       // Signed out: no note text stays in memory.
       revision = 0;
+      partialRevisions.clear();
       unconfirmed.clear();
       pendingFlags.clear();
       set(EMPTY);

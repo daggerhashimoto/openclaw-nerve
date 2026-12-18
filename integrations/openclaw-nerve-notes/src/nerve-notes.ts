@@ -622,6 +622,11 @@ export async function runNerveNotes(
         if (attempt < maxAttempts) continue;
         writeLostError(writeAction, `Nerve answered ${response.status}`, options.createdId);
       }
+      // A retry exists only because an earlier attempt may have been applied. A refusal of the
+      // retry (a 429 at the rate limit, say) does not undo that, so the warning stands.
+      if (writeAction && attempt > 1 && !response.ok) {
+        writeLostError(writeAction, `the retry was answered ${response.status}`, options.createdId);
+      }
       if (!response.ok && !(options.acceptStatuses ?? []).includes(response.status)) {
         throwNotesHttpError(response, body, { noteId: options.noteId, origin }, token);
       }

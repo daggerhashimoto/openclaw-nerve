@@ -447,6 +447,29 @@ describe('nerve_notes create', () => {
     expect(error.message).toContain('Call nerve_notes get with that id (or search) before creating it again.');
   });
 
+  it('keeps the may-have-been-applied warning when the create retry is refused', async () => {
+    let attempts = 0;
+    const nerve = mockNerve(() => {
+      attempts += 1;
+      return attempts === 1
+        ? json(504, { error: 'gateway timeout' })
+        : new Response('Too many requests. Please try again later.', { status: 429, headers: { 'Retry-After': '30' } });
+    });
+    const error = await errorOf(runNerveNotes({ action: 'create', text: 'hello' }, CONFIG, { fetch: nerve.fetch }));
+    expect(nerve.calls).toHaveLength(2);
+    const sentId = (nerve.calls[0].body as { id: string }).id;
+    expect(error.message).toContain('the retry was answered 429');
+    expect(error.message).toContain(`The change may have been applied with id ${sentId}.`);
+  });
+
+  it('reports a first-attempt 429 on a create as a plain rate limit', async () => {
+    const nerve = mockNerve(() => new Response('Too many requests.', { status: 429, headers: { 'Retry-After': '30' } }));
+    const error = await errorOf(runNerveNotes({ action: 'create', text: 'hello' }, CONFIG, { fetch: nerve.fetch }));
+    expect(nerve.calls).toHaveLength(1);
+    expect(error.message).toMatch(/rate limited.*30 seconds/);
+    expect(error.message).not.toContain('may have been applied');
+  });
+
   it('never retries an update or append after a 500, 502 or 504 and says it may have been applied', async () => {
     for (const status of [500, 502, 504]) {
       const update = mockNerve(() => json(status, { error: 'x' }));

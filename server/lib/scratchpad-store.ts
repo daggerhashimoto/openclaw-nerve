@@ -97,16 +97,27 @@ function emptyData(): ScratchpadData {
   return { schemaVersion: SCRATCHPAD_SCHEMA_VERSION, revision: 0, notes: [], deletedIds: [] };
 }
 
+function isNonnegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function increment(counter: number): number {
+  if (counter === Number.MAX_SAFE_INTEGER) {
+    throw new ScratchpadUnreadableError('has a counter that cannot be incremented safely');
+  }
+  return counter + 1;
+}
+
 function isNote(value: unknown): value is ScratchpadNote {
   const note = value as Partial<ScratchpadNote> | null;
   return typeof note === 'object' && note !== null
     && typeof note.id === 'string'
     && typeof note.text === 'string'
     && typeof note.pinned === 'boolean'
-    && (note.archivedAt === null || typeof note.archivedAt === 'number')
-    && typeof note.createdAt === 'number'
-    && typeof note.updatedAt === 'number'
-    && typeof note.version === 'number';
+    && (note.archivedAt === null || isNonnegativeInteger(note.archivedAt))
+    && isNonnegativeInteger(note.createdAt)
+    && isNonnegativeInteger(note.updatedAt)
+    && isNonnegativeInteger(note.version) && note.version > 0;
 }
 
 function parseData(raw: string): ScratchpadData {
@@ -122,7 +133,7 @@ function parseData(raw: string): ScratchpadData {
   }
   if (
     data?.schemaVersion !== SCRATCHPAD_SCHEMA_VERSION
-    || typeof data.revision !== 'number'
+    || !isNonnegativeInteger(data.revision)
     || !Array.isArray(data.notes) || !data.notes.every(isNote)
     || !Array.isArray(data.deletedIds) || !data.deletedIds.every((id) => typeof id === 'string')
   ) {
@@ -303,7 +314,7 @@ export class ScratchpadStore {
       const now = this.now();
       if (newText) {
         note.text = patch.text!;
-        note.version += 1;
+        note.version = increment(note.version);
       }
       note.pinned = pinned;
       note.archivedAt = archived ? note.archivedAt ?? now : null;
@@ -343,7 +354,7 @@ export class ScratchpadStore {
   }
 
   private async commit(data: ScratchpadData): Promise<number> {
-    data.revision += 1;
+    data.revision = increment(data.revision);
     const tmp = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
     const file = await fs.promises.open(tmp, 'wx', 0o600);
     try {

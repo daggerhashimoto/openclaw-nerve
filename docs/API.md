@@ -3861,7 +3861,7 @@ Deletes the note for good if its text is still at `version`. Answers `{ "ok": tr
 | 404 | `{ "error": "not_found" }` | No such note |
 | 409 | `{ "error": "version_conflict", "latest": { ... }, "revision": 14 }` | The text changed since `version`. `latest` is the note as it stands |
 | 410 | `{ "error": "deleted" }` | The note was deleted |
-| 503 | `{ "error": "store_unreadable" }` | `notes.json` is damaged or was written by a newer Nerve |
+| 503 | `{ "error": "store_unreadable" }` | `notes.json` is damaged, was written by a newer Nerve, or a write would overflow a counter |
 
 ---
 

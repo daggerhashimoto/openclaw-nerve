@@ -236,6 +236,29 @@ describe('ScratchpadStore', () => {
     expect(await fs.readFile(file, 'utf-8')).toBe(content);
   });
 
+  it.each([
+    ['revision', '1e400'], ['revision', '-1'], ['revision', '0.5'], ['revision', '9007199254740992'],
+    ['version', '1e400'], ['version', '0'], ['version', '1.5'], ['version', '9007199254740992'],
+    ['createdAt', '1e400'], ['updatedAt', '-1'], ['archivedAt', '1e400'],
+  ])('does not read or overwrite a file with %s set to %s', async (field, value) => {
+    await store.create({ id: randomUUID(), text: 'Kept' });
+    // JSON.parse accepts 1e400 as Infinity; JSON.stringify would turn it into null.
+    const raw = (await fs.readFile(file, 'utf8')).replace(new RegExp(`"${field}": (null|[0-9]+)`), `"${field}": ${value}`);
+    await fs.writeFile(file, raw);
+    await expect(store.list()).rejects.toBeInstanceOf(ScratchpadUnreadableError);
+    await expect(store.create({ id: randomUUID(), text: 'New' })).rejects.toBeInstanceOf(ScratchpadUnreadableError);
+    expect(await fs.readFile(file, 'utf8')).toBe(raw);
+  });
+
+  it.each(['revision', 'version'])('does not overflow the %s on edit', async (field) => {
+    const { note } = await store.create({ id: randomUUID(), text: 'Kept' });
+    const raw = (await fs.readFile(file, 'utf8')).replace(`"${field}": 1`, `"${field}": ${Number.MAX_SAFE_INTEGER}`);
+    await fs.writeFile(file, raw);
+    const { notes } = await store.list();
+    await expect(store.update(note.id, { text: 'New', version: notes[0].version })).rejects.toBeInstanceOf(ScratchpadUnreadableError);
+    expect(await fs.readFile(file, 'utf8')).toBe(raw);
+  });
+
   it('keeps the old file and the next write when one write fails', async () => {
     const { note } = await store.create({ id: randomUUID(), text: 'Kept' });
     const { rename } = fs;

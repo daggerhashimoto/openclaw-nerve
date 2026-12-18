@@ -710,12 +710,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     setCollapsed(prev => ({ ...prev, [key]: !(prev[key] ?? true) }));
   }, [handOver]);
 
-  // Keep the boundary in this visit after the first visible frame acknowledges the reply.
-  const [visit, setVisit] = useState({ roomKey, marker: replyMarker });
-  if (visit.roomKey !== roomKey || (replyMarker && visit.marker !== replyMarker)) {
-    setVisit({ roomKey, marker: replyMarker });
-  }
-  const boundary = night ? replyIndex(messages, visit.marker) : -1;
+  const boundary = night ? replyIndex(messages, replyMarker) : -1;
   const isFolded = (row: ChatMsg, key: string | number) =>
     !revealed.has(key) && (collapsed[key] ?? isCollapsedByDefault(row));
   const answer = messages[boundary];

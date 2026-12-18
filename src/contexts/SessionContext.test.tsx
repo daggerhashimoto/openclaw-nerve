@@ -1,9 +1,11 @@
 import { StrictMode, useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
+import { render, renderHook, screen, waitFor, act, cleanup } from '@testing-library/react';
 import { SessionProvider, useSessionContext, type RosterEvidence } from './SessionContext';
 import { getSessionKey, type GatewayEvent } from '@/types';
 import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
+import { replyIndex } from '@/features/sessions/replyMarkers';
+import type { ChatMsg } from '@/features/chat/types';
 import { sessionPaneState } from '@/lib/paneState';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from '@/features/sessions/pinnedSessions';
 
@@ -73,12 +75,18 @@ function SessionRefreshProbe() {
 }
 
 function SessionUnreadProbe() {
-  const { currentSession, unreadSessions, setCurrentSession, resetRunsRef } = useSessionContext();
+  const { currentSession, unreadSessions, setCurrentSession, resetRunsRef, replyMarkers, noteReply, markSessionRead } = useSessionContext();
+  const key = 'agent:reviewer:main';
+  const marker = replyMarkers?.get(key);
 
   return (
     <div>
       <div data-testid="current-session">{currentSession}</div>
       <div data-testid="reviewer-unread">{String(Boolean(unreadSessions['agent:reviewer:main']))}</div>
+      <div data-testid="reviewer-marker" data-run={marker?.runId} data-start={marker?.earliestReplyAt}>{marker?.preview}</div>
+      <button data-testid="reviewer-final" onClick={() => noteReply?.(key, 'chat-id', 'Report ready', 43000)}>Final</button>
+      <button data-testid="reviewer-read" onClick={() => markSessionRead(key, marker)}>Read</button>
+      <button data-testid="select-main" onClick={() => setCurrentSession('agent:main:main')}>Main</button>
       <button data-testid="reset-reviewer" onClick={() => resetRunsRef?.current.set('reset', 'agent:reviewer:main')}>Reset</button>
       <button data-testid="select-reviewer" onClick={() => setCurrentSession('agent:reviewer:main')}>
         Select reviewer
@@ -2921,6 +2929,333 @@ describe('SessionContext', () => {
     frame('final');
     act(() => screen.getByTestId('select-reviewer').click());
     expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
+  });
+
+  it.each(['before', 'after'])('keeps a read reply read when its other id is linked %s its notice arrives', async (when) => {
+    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    const sessionKey = 'agent:reviewer:main';
+    rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
+      sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey }],
+    } : {});
+    render(<SessionProvider><SessionUnreadProbe /></SessionProvider>);
+    await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
+    const send = (event: string, payload: Record<string, unknown>) => act(async () => {
+      subscribedHandler?.({ type: 'event', event, payload: { sessionKey, ...payload } });
+    });
+    const link = () => send('sessions.changed', { phase: 'end', runId: 'internal', clientRunId: 'chat-id' });
+    await send('agent', { runId: 'internal', stream: 'lifecycle', data: { phase: 'start', startedAt: 40000 } });
+    if (when === 'before') await link();
+    await send('chat', { runId: 'chat-id', state: 'final' });
+    act(() => screen.getByTestId('reviewer-final').click());
+    expect(screen.getByTestId('reviewer-marker')).toHaveTextContent('Report ready');
+    act(() => screen.getByTestId('select-reviewer').click());
+    act(() => screen.getByTestId('reviewer-read').click());
+    act(() => screen.getByTestId('select-main').click());
+    await send('agent', { runId: 'internal', stream: 'lifecycle', data: { phase: 'end', endedAt: 44000 } });
+    if (when === 'after') {
+      // Until the gateway links the ids, the notice may be a new reply: shown, never hidden.
+      expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
+      await link();
+    }
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('false');
+    await send('chat', { runId: 'chat-id', state: 'final' });
+    act(() => screen.getByTestId('reviewer-final').click());
+    await send('agent', { runId: 'internal', stream: 'lifecycle', data: { phase: 'end', endedAt: 44000 } });
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('false');
+    await send('agent', { runId: 'next', stream: 'lifecycle', data: { phase: 'start', startedAt: 50000 } });
+    await send('agent', { runId: 'next', stream: 'lifecycle', data: { phase: 'end', endedAt: 52000 } });
+    expect(screen.getByTestId('reviewer-unread')).toHaveTextContent('true');
+    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-run', 'next');
+    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-start', '50000');
+  });
+
+  describe('Workbench Night reply identity', () => {
+    const sessionKey = 'agent:reviewer:main';
+    let result: { current: ReturnType<typeof useSessionContext> };
+    let rerender: (props?: unknown) => void;
+    const marker = () => result.current.replyMarkers?.get(sessionKey);
+    const unread = () => Boolean(result.current.unreadSessions[sessionKey]);
+    const send = (event: string, payload: Record<string, unknown>) => act(() => {
+      subscribedHandler?.({ type: 'event', event, payload: { sessionKey, ...payload } });
+    });
+    const chat = (state: string, runId: string, extra: Record<string, unknown> = {}) => send('chat', { runId, state, ...extra });
+    const start = (runId: string, startedAt?: number) =>
+      send('agent', { runId, stream: 'lifecycle', data: { phase: 'start', ...(startedAt && { startedAt }) } });
+    // A real lifecycle end carries only its end time, or nothing.
+    const end = (runId: string, endedAt?: number) =>
+      send('agent', { runId, stream: 'lifecycle', data: { phase: 'end', ...(endedAt && { endedAt }) } });
+    const link = (runId: string, clientRunId: string) => send('sessions.changed', { phase: 'end', runId, clientRunId });
+    const reply = (runId: string, text: string, at: number) => act(() => result.current.noteReply?.(sessionKey, runId, text, at));
+    const read = (cleared = true) => {
+      act(() => result.current.setCurrentSession(sessionKey));
+      act(() => result.current.markSessionRead(sessionKey, marker()));
+      act(() => result.current.setCurrentSession('agent:main:main'));
+      if (cleared) expect(unread()).toBe(false);
+    };
+    const row = (id: string | undefined, at = 43000, text = 'Report ready'): ChatMsg =>
+      ({ role: 'assistant', rawText: text, html: '', timestamp: new Date(at), terminalRunId: id });
+
+    beforeEach(async () => {
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
+        sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey, updatedAt: 39000 }],
+      } : {});
+      const hook = renderHook(() => useSessionContext(), { wrapper: SessionProvider });
+      result = hook.result;
+      rerender = hook.rerender;
+      await waitFor(() => expect(result.current.currentSession).toBe('agent:main:main'));
+    });
+
+    it.each(['end-first', 'final-first'])('keeps a reply read across replays under the same id (%s)', (order) => {
+      if (order === 'end-first') end('run', 44000);
+      else { chat('final', 'run', { message: { role: 'assistant', content: 'Report ready', timestamp: 43000 } }); reply('run', 'Report ready', 43000); }
+      read();
+      chat('final', 'run', { message: { role: 'assistant', content: 'Report ready', timestamp: 43000 } });
+      reply('run', 'Report ready', 43000);
+      end('run', 44000);
+      expect(unread()).toBe(false);
+      chat('final', 'run');
+      reply('run', 'Report ready', 45000);
+      expect(unread()).toBe(false);
+    });
+
+    it.each(['no link', 'linked'])('surfaces an empty-notice reply once the reply that kept the marker is read (%s)', (variant) => {
+      chat('final', 'a-chat', { message: { role: 'assistant', content: 'First', timestamp: 43000 } });
+      reply('a-chat', 'First', 43000);
+      // A lifecycle-only run: no chat final carries its words.
+      start('b-life', 50000);
+      end('b-life', 51000);
+      if (variant === 'linked') link('b-life', 'b-chat');
+      expect(marker()).toMatchObject({ runId: 'a-chat', preview: 'First' });
+      act(() => result.current.markSessionRead(sessionKey, marker()));
+      expect(unread()).toBe(true);
+      expect(marker()?.runIds).toContain('b-life');
+      expect(marker()?.earliestReplyAt).toBe(50000);
+      read();
+      end('b-life', 51000);
+      expect(unread()).toBe(false);
+    });
+
+    it('shows a reply under an unknown id as unread, even right after reading another (no timing guesses)', () => {
+      start('a-life', 40000);
+      chat('final', 'a-chat');
+      reply('a-chat', 'First', 43000);
+      read();
+      // The next run's start was missed; its end and final use one id.
+      end('b', 49000);
+      expect(unread()).toBe(true);
+      chat('final', 'b');
+      reply('b', 'Second', 48000);
+      expect(marker()).toMatchObject({ runId: 'b', preview: 'Second' });
+    });
+
+    it('lets a link only clear the reply it names, never another one', () => {
+      chat('final', 'a-chat');
+      reply('a-chat', 'First', 43000);
+      read();
+      chat('final', 'b-chat');
+      reply('b-chat', 'Second', 48000);
+      link('b-life', 'b-chat');
+      link('a-life', 'a-chat');
+      expect(unread()).toBe(true);
+      expect(marker()).toMatchObject({ runId: 'b-chat', preview: 'Second' });
+      expect([...marker()!.runIds!].sort()).toEqual(['b-chat', 'b-life']);
+    });
+
+    it('keeps the words of an unread reply when an unproven empty notice arrives', () => {
+      chat('final', 'b-chat');
+      reply('b-chat', 'Second', 48000);
+      end('b-life', 49000);
+      expect(marker()).toMatchObject({ runId: 'b-chat', preview: 'Second' });
+      link('b-life', 'b-chat');
+      expect(marker()).toMatchObject({ runId: 'b-chat', preview: 'Second' });
+      expect(replyIndex([row('b-life', 48000, 'Second')], marker())).toBe(0);
+    });
+
+    it('leaves a newer reply marked when a late notice of an older run arrives', () => {
+      end('b', 48000);
+      chat('final', 'b', { message: { role: 'assistant', content: 'Second', timestamp: 47000 } });
+      expect(marker()?.runId).toBe('b');
+      // Without the link, the older run's late notices are told apart by the gateway clock, like with like.
+      end('a-life', 44000);
+      expect(marker()?.runId).toBe('b');
+      reply('a-chat', 'First', 43000);
+      expect(marker()?.runId).toBe('b');
+      // The gateway links the older run's two ids: one reply, owed once, back after the newer is read.
+      link('a-life', 'a-chat');
+      read(false);
+      expect([...marker()!.runIds!].sort()).toEqual(['a-chat', 'a-life']);
+      read();
+    });
+
+    it('never loses a reply whose marker gives way when the clocks prove nothing', () => {
+      // A bare end, then words of another run timed before it: a reply time says nothing against an end time.
+      end('b', 48000);
+      reply('a-chat', 'First', 43000);
+      expect(marker()).toMatchObject({ runId: 'a-chat', preview: 'First' });
+      act(() => result.current.markSessionRead(sessionKey, marker()));
+      expect(unread()).toBe(true);
+      expect(marker()?.runId).toBe('b');
+    });
+
+    it('matches numbered history under any linked id, never another run', () => {
+      start('internal', 40000);
+      link('internal', 'chat-id');
+      chat('final', 'chat-id');
+      expect(marker()?.earliestReplyAt).toBe(40000);
+      expect(replyIndex([row('internal')], marker())).toBe(0);
+      expect(replyIndex([row('chat-id')], marker())).toBe(0);
+      expect(replyIndex([row('other')], marker())).toBe(-1);
+    });
+
+    it('forgets a reset conversation, so none of its replies comes back', () => {
+      reply('a-chat', 'First', 43000);
+      reply('b-chat', 'Second', 48000);
+      expect(marker()?.runId).toBe('b-chat');
+      act(() => result.current.markSessionRead(sessionKey, marker(), { discarded: true }));
+      expect(unread()).toBe(false);
+      reply('c-chat', 'Third', 60000);
+      read();
+      expect(unread()).toBe(false);
+    });
+
+    it('publishes a link that arrives during another theme to the marker it kept', () => {
+      start('internal', 40000);
+      chat('final', 'chat-id');
+      reply('chat-id', 'Report ready', 60000);
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
+      rerender();
+      link('internal', 'chat-id');
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      rerender();
+      expect([...marker()!.runIds!].sort()).toEqual(['chat-id', 'internal']);
+      expect(replyIndex([row('internal', 43000)], marker())).toBe(0);
+    });
+
+    it('surfaces a lifecycle-only reply that is found only inside its own run', () => {
+      start('a-life', 40000);
+      end('a-life', 44000);
+      chat('final', 'b-chat', { message: { role: 'assistant', content: 'Second', timestamp: 48000 } });
+      reply('b-chat', 'Second', 48000);
+      act(() => result.current.markSessionRead(sessionKey, marker()));
+      expect(marker()).toMatchObject({ runId: 'a-life', surfaced: true, earliestReplyAt: 40000, endedAt: 44000 });
+      const user = (text: string, at: number): ChatMsg => ({ role: 'user', rawText: text, html: '', timestamp: new Date(at) });
+      expect(replyIndex([user('Go', 39000), row(undefined, 43000, 'First'), user('Next', 45000), row(undefined, 48000, 'Second')], marker())).toBe(1);
+    });
+
+    it('records a gateway link that arrives during another theme', () => {
+      chat('final', 'chat-id', { message: { role: 'assistant', content: 'Report ready', timestamp: 43000 } });
+      reply('chat-id', 'Report ready', 43000);
+      read();
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
+      rerender();
+      link('internal', 'chat-id');
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      rerender();
+      end('internal', 44000);
+      expect(unread()).toBe(false);
+    });
+
+    it('publishes the run start on the marker when a late link proves it', () => {
+      start('internal', 40000);
+      end('earlier', 44000);
+      read();
+      chat('final', 'chat-id');
+      expect(marker()?.earliestReplyAt).toBe(44001);
+      link('internal', 'chat-id');
+      expect(marker()?.earliestReplyAt).toBe(40000);
+      expect(replyIndex([row(undefined, 43000)], marker())).toBe(0);
+    });
+
+    it('keeps reply tracking across a theme change, so a read reply stays read', () => {
+      chat('final', 'chat-id');
+      reply('chat-id', 'Report ready', 43000);
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
+      rerender();
+      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      rerender();
+      expect(marker()?.runId).toBe('chat-id');
+      read();
+      chat('final', 'chat-id');
+      reply('chat-id', 'Report ready', 43000);
+      expect(unread()).toBe(false);
+    });
+
+    // Every order the gateway can produce for one reply following another. The next reply must show as
+    // unread and stay so until read; the previous one, once read, must never come back.
+    const ids = { same: ['b', 'b'], linked: ['b-life', 'b-chat'] } as const;
+    const cases = [];
+    for (const mode of ['same', 'linked-before', 'linked-after'] as const) {
+      for (const previous of ['none', 'read', 'unread'] as const) {
+        for (const started of [true, false]) {
+          for (const order of ['end-first', 'final-first'] as const) {
+            for (const endShape of ['endedAt', 'untimed'] as const) cases.push({ mode, previous, started, order, endShape });
+          }
+        }
+      }
+    }
+    it.each(cases)('next reply unread, previous stays read: %o', ({ mode, previous, started, order, endShape }) => {
+      const [life, client] = mode === 'same' ? ids.same : ids.linked;
+      const [aLife, aClient] = mode === 'same' ? ['a', 'a'] : ['a-life', 'a-chat'];
+      const linked = mode !== 'same';
+      if (previous !== 'none') {
+        start(aLife, 40000);
+        if (linked) link(aLife, aClient);
+        chat('final', aClient, { message: { role: 'assistant', content: 'First', timestamp: 43000 } });
+        reply(aClient, 'First', 43000);
+        end(aLife, endShape === 'endedAt' ? 44000 : undefined);
+        if (previous === 'read') read();
+      }
+      if (started) {
+        chat('started', client);
+        start(life, 45000);
+      }
+      if (mode === 'linked-before') link(life, client);
+      const finish = () => {
+        chat('final', client, { message: { role: 'assistant', content: 'Second', timestamp: 48000 } });
+        reply(client, 'Second', 48000);
+      };
+      const stop = () => end(life, endShape === 'endedAt' ? 49000 : undefined);
+      if (order === 'end-first') { stop(); finish(); } else { finish(); stop(); }
+      if (mode === 'linked-after') link(life, client);
+      expect(unread()).toBe(true);
+      expect(marker()).toMatchObject({ runId: client, preview: 'Second' });
+      expect(replyIndex([row(life, 48000, 'Second')], marker())).toBe(0);
+      read(previous !== 'unread');
+      // An unread previous reply whose marker gave way comes back until it is read too.
+      if (previous === 'unread') {
+        expect(unread()).toBe(true);
+        expect(marker()?.runIds).toContain(aClient);
+        read();
+      }
+      // Every replay of either reply, under any of its ids, changes nothing.
+      for (const [id, text, at] of [[aClient, 'First', 43000], [client, 'Second', 48000]] as const) {
+        // An unread previous reply was never read here: only the read one must stay quiet.
+        if (previous !== 'read' && text === 'First') continue;
+        chat('final', id);
+        reply(id, text, at);
+      }
+      if (previous === 'read') end(aLife, 44000);
+      end(life, 49000);
+      expect(unread()).toBe(false);
+    });
+  });
+
+  it('uses the last known session activity when a delayed start has no gateway timestamp', async () => {
+    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    const sessionKey = 'agent:reviewer:main';
+    const updatedAt = Date.now() - 60000;
+    rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
+      sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey, updatedAt }],
+    } : {});
+    render(<SessionProvider><SessionUnreadProbe /></SessionProvider>);
+    await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
+    await act(async () => {
+      for (const phase of ['start', 'end']) {
+        subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey, runId: 'delayed', stream: 'lifecycle', data: { phase } } });
+      }
+    });
+    expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-start', String(updatedAt + 1));
   });
 
   it('ignores late reset frames and clears a plain error notice on entry', async () => {

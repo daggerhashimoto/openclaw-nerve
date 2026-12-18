@@ -1348,7 +1348,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
       });
       await t.settle();
 
-      expect(t.markSessionRead).toHaveBeenCalledWith(MAIN, marker);
+      expect(t.markSessionRead).toHaveBeenCalledWith(MAIN, marker, { discarded: true });
       expect(t.replyMarkers.get(MAIN)).toBe(newer);
       expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Hello Linus']);
     });

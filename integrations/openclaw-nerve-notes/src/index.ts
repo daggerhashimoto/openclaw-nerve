@@ -14,6 +14,8 @@
 import { Type } from "typebox";
 import { buildJsonPluginConfigSchema, definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import {
+  MAX_NOTE_TEXT_LENGTH,
+  MAX_QUERY_LENGTH,
   NERVE_NOTES_CONFIG_SCHEMA,
   NERVE_NOTES_DESCRIPTION,
   PLUGIN_DESCRIPTION,
@@ -46,7 +48,8 @@ const parameters = Type.Object(
     query: Type.Optional(
       Type.String({
         minLength: 1,
-        description: "Words to search for (action search). Every term must match.",
+        maxLength: MAX_QUERY_LENGTH,
+        description: "Words to search for (action search), at most 500 characters after trimming. Every term must match.",
       }),
     ),
     id: Type.Optional(
@@ -57,13 +60,14 @@ const parameters = Type.Object(
     ),
     text: Type.Optional(
       Type.String({
+        maxLength: MAX_NOTE_TEXT_LENGTH,
         description:
-          "Note text (actions create, update and append). Maximum 20000 characters and not blank. For append, the text is added after a newline.",
+          "Note text (actions create, update and append). Maximum 20000 characters and not blank. For update, this replaces the whole note text. For append, the text is added after a newline.",
       }),
     ),
     version: Type.Optional(
       Type.Integer({
-        minimum: 0,
+        minimum: 1,
         description:
           "The note's current version (action update with text). Get it from get or list (v3 means version 3); required with text.",
       }),
@@ -89,7 +93,7 @@ const parameters = Type.Object(
       Type.Integer({
         minimum: 1,
         maximum: 500,
-        description: "Maximum notes to return: 1-500 for list (default 100), 1-100 for search.",
+        description: "Maximum notes to return: list 1-500 (default 100), search 1-100 (default 20).",
       }),
     ),
     offset: Type.Optional(

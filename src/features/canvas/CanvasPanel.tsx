@@ -16,6 +16,8 @@ function failure(response: Response) {
 type Target = { path?: string; agentId?: string };
 
 async function verify(signal: AbortSignal, { path, agentId }: Target) {
+  // Without its agent the server would read the path in the main workspace.
+  if (path && !agentId) return { error: 'Waiting for the agent list. Retry in a moment.' };
   const query = new URLSearchParams({ path: path ?? '' });
   if (agentId) query.set('agentId', agentId);
   const url = path ? '/api/files/read?' + query : demoUrl;
@@ -43,6 +45,7 @@ function DocumentView({ retry, path, agentId }: Target & { retry: () => void }) 
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const loads = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,6 +77,12 @@ function DocumentView({ retry, path, agentId }: Target & { retry: () => void }) 
   // Browsers fire iframe load even on an HTTP error. Recheck the service
   // without reaching into the opaque document.
   async function checkFrame() {
+    // A second load is the page moving the frame elsewhere, such as a link: that is no longer this file.
+    if (loads.current++ > 0) {
+      request.current?.abort();
+      setError(path ? 'The page left this file. Retry to load the file again.' : 'The page left the reviewed version. Retry to load it again.');
+      return;
+    }
     const signal = request.current?.signal;
     if (!signal || signal.aborted) return;
     try {

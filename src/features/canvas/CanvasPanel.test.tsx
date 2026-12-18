@@ -110,10 +110,35 @@ it('previews an empty workspace HTML file as an empty page', async () => {
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'HEAD'
     ? new Response(null, { headers: { 'Content-Type': 'text/html' } })
     : new Response(JSON.stringify({ ok: true, content: '' }), { headers: { 'Content-Type': 'application/json' } })));
-  const { container } = render(<CanvasPanel compact={false} close={vi.fn()} path="docs/empty.html" />);
+  const { container } = render(<CanvasPanel compact={false} close={vi.fn()} path="docs/empty.html" agentId="main" />);
   await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
-  expect(container.querySelector('iframe')!.getAttribute('src')).toBe('/api/files/read?path=docs%2Fempty.html&preview=' +
+  expect(container.querySelector('iframe')!.getAttribute('src')).toBe('/api/files/read?path=docs%2Fempty.html&agentId=main&preview=' +
     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('button', { name: 'Source' })).toBeEnabled();
+});
+
+it('refuses a workspace file without its agent, so the main workspace never stands in', async () => {
+  const request = vi.fn();
+  vi.stubGlobal('fetch', request);
+  const { container } = render(<CanvasPanel compact={false} close={vi.fn()} path="reports/r.html" agentId="" />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Waiting for the agent list');
+  expect(request).not.toHaveBeenCalled();
+  expect(container.querySelector('iframe')).toBeNull();
+});
+
+it('drops the frame when the page navigates away from the file', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'HEAD'
+    ? new Response(null, { headers: { 'Content-Type': 'text/html' } })
+    : new Response(JSON.stringify({ ok: true, content: '<a href="https://example.com">out</a>' }),
+      { headers: { 'Content-Type': 'application/json' } })));
+  const { container } = render(<CanvasPanel compact={false} close={vi.fn()} path="reports/r.html" agentId="research" />);
+  await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+  const frame = container.querySelector('iframe')!;
+  expect(frame.getAttribute('src')).toContain('agentId=research');
+  fireEvent.load(frame);
+  await waitFor(() => expect(frame.hidden).toBe(false));
+  fireEvent.load(frame);
+  expect(await screen.findByRole('alert')).toHaveTextContent('The page left this file');
+  expect(container.querySelector('iframe')).toBeNull();
 });

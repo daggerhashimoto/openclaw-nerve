@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { Loader2, Mic, Square, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Pane } from '@/components/ui/Pane';
@@ -15,6 +15,7 @@ import { NOTE_TEXT_MAX } from './types';
 interface CaptureDialogProps {
   agentName: string;
   onClose: () => void;
+  discardDictationRef: RefObject<(() => void) | null>;
   /**
    * Closes the box and opens the pad, which then has the focus and gives it back to `returnTo`.
    * Left out while the pad is open.
@@ -26,7 +27,7 @@ interface CaptureDialogProps {
  * The box a thought goes into, over any view. What is typed is kept as a draft from the first
  * key, so closing the box or reloading the page loses nothing.
  */
-export function CaptureDialog({ agentName, onClose, onShowNotes }: CaptureDialogProps) {
+export function CaptureDialog({ agentName, onClose, onShowNotes, discardDictationRef }: CaptureDialogProps) {
   const [text, setText] = useState(readDraft);
   const textRef = useRef(text);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -56,6 +57,24 @@ export function CaptureDialog({ agentName, onClose, onShowNotes }: CaptureDialog
   const recording = voice.voiceState === 'recording';
   const transcribing = voice.voiceState === 'transcribing';
   const dictating = recording || transcribing || voice.isStarting;
+
+  // The shortcut lives outside the dialog. Give it the same guard as its own controls and Back.
+  useLayoutEffect(() => {
+    discardDictationRef.current = dictating ? voice.discardRecording : null;
+    return () => { discardDictationRef.current = null; };
+  }, [dictating, discardDictationRef, voice.discardRecording]);
+
+  useEffect(() => {
+    // A menu or confirmation underneath may already own Escape at document capture.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.isComposing) onClose();
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [onClose]);
 
   const length = text.trim().length;
   const canSave = length > 0 && length <= NOTE_TEXT_MAX && !dictating && !saving;
@@ -107,14 +126,6 @@ export function CaptureDialog({ agentName, onClose, onShowNotes }: CaptureDialog
           // A stray tap must not throw away what is being said.
           if (dictating) event.preventDefault();
         }}
-        onEscapeKeyDown={(event) => {
-          if (event.isComposing) {
-            event.preventDefault();
-          } else if (dictating) {
-            event.preventDefault();
-            voice.discardRecording();
-          }
-        }}
       >
         <NoteField
           ref={fieldRef}
@@ -134,7 +145,7 @@ export function CaptureDialog({ agentName, onClose, onShowNotes }: CaptureDialog
                   type="button"
                   onClick={() => {
                     onShowNotes(returnTo.current);
-                    returnTo.current = null;
+                    if (!dictating) returnTo.current = null;
                   }}
                   className="scratchpad-text-action ml-auto"
                 >

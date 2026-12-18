@@ -55,6 +55,7 @@ export function ScratchpadCapture({ scratchpad, agentName }: { scratchpad: Scrat
         <CaptureDialog
           agentName={agentName}
           onClose={scratchpad.closeCapture}
+          discardDictationRef={scratchpad.discardDictationRef}
           onShowNotes={scratchpad.padOpen ? undefined : scratchpad.openPad}
         />
       )}

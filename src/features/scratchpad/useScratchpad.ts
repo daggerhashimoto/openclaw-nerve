@@ -7,6 +7,8 @@ export interface Scratchpad {
   /** A phone sized screen, where the top bar takes two rows and the pad the whole screen. */
   phone: boolean;
   captureOpen: boolean;
+  /** The first attempt to leave cancels dictation instead. */
+  discardDictationRef: RefObject<(() => void) | null>;
   padOpen: boolean;
   openCapture: () => void;
   closeCapture: () => void;
@@ -28,15 +30,23 @@ export function useScratchpad(): Scratchpad {
 
   useEffect(() => notesStore.start(), []);
 
+  const discardDictationRef = useRef<(() => void) | null>(null);
   const openCapture = useCallback(() => setCaptureOpen(true), []);
-  const closeCapture = useCallback(() => setCaptureOpen(false), []);
-  const toggleCapture = useCallback(() => setCaptureOpen((open) => !open), []);
+  const closeCapture = useCallback(() => {
+    if (discardDictationRef.current) {
+      discardDictationRef.current();
+      return false;
+    }
+    setCaptureOpen(false);
+    return true;
+  }, []);
+  const toggleCapture = captureOpen ? closeCapture : openCapture;
 
   const openPad = useCallback((returnTo: HTMLElement | null = null) => {
+    if (!closeCapture()) return;
     returnFocusRef.current = returnTo;
-    setCaptureOpen(false);
     setPadOpen(true);
-  }, []);
+  }, [closeCapture]);
   const closePad = useCallback(() => setPadOpen(false), []);
   const togglePad = useCallback(() => {
     if (padOpen) closePad();
@@ -62,6 +72,6 @@ export function useScratchpad(): Scratchpad {
   ], [openCapture, openPad]);
 
   return {
-    phone, captureOpen, padOpen, openCapture, closeCapture, toggleCapture, openPad, closePad, togglePad, returnFocusRef, commands,
+    phone, captureOpen, discardDictationRef, padOpen, openCapture, closeCapture, toggleCapture, openPad, closePad, togglePad, returnFocusRef, commands,
   };
 }

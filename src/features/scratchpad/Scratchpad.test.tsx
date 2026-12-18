@@ -1,6 +1,9 @@
 /** Tests for what the operator does with the scratchpad: capture, find, change, and never lose the place. */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { BackNavigationContext } from '@/pwa/backNavigationContext';
+import { createBackNavigator } from '@/pwa/backNavigation';
 import { createTestServer, makeNote } from '@/test/scratchpad-server';
 import { notesStore, ScratchpadButton, ScratchpadCapture, ScratchpadPad, useScratchpad } from '.';
 import type { OutboxNote } from './types';
@@ -196,6 +199,60 @@ describe('scratchpad', () => {
       expect(voice.discardRecording).toHaveBeenCalledTimes(1);
       expect(field()).toHaveValue('Call');
       expect(device.stored.size).toBe(0);
+    });
+
+    it('owns Escape above a confirmation during composition, dictation and dismissal', async () => {
+      const cancel = vi.fn();
+      render(<ConfirmDialog open title="Delete?" message="Really?" onCancel={cancel} onConfirm={vi.fn()} />);
+      voice.state = 'recording';
+      const page = render(<Shell />);
+      openCapture();
+      await act(async () => {});
+      fireEvent.keyDown(field(), { key: 'Escape', isComposing: true });
+      expect(cancel).not.toHaveBeenCalled();
+      expect(voice.discardRecording).not.toHaveBeenCalled();
+      fireEvent.keyDown(field(), { key: 'Escape' });
+      expect(voice.discardRecording).toHaveBeenCalledOnce();
+      expect(cancel).not.toHaveBeenCalled();
+      voice.state = 'idle';
+      page.rerender(<Shell />);
+      fireEvent.keyDown(field(), { key: 'Escape' });
+      expect(screen.queryByLabelText('Note')).toBeNull();
+      expect(cancel).not.toHaveBeenCalled();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(cancel).toHaveBeenCalledOnce();
+    });
+
+    it.each(['All notes', 'Close', 'Shortcut', 'Android back'])('keeps the box open during dictation on %s', async (action) => {
+      const back = createBackNavigator(window);
+      if (action === 'Android back') back.attach();
+      try {
+        const shell = () => <BackNavigationContext.Provider value={back}><Shell /></BackNavigationContext.Provider>;
+        voice.state = 'recording';
+        const page = render(shell());
+        openCapture();
+        type('Call');
+        await act(async () => {});
+        const leave = () => {
+          if (action === 'Android back') fireEvent.popState(window);
+          else if (action === 'Shortcut') fireEvent.click(screen.getByText('Shortcut'));
+          else fireEvent.click(screen.getByRole('button', { name: action }));
+        };
+        leave();
+        expect(voice.discardRecording).toHaveBeenCalledTimes(1);
+        expect(field()).toHaveValue('Call');
+        voice.state = 'transcribing';
+        page.rerender(shell());
+        leave();
+        expect(voice.discardRecording).toHaveBeenCalledTimes(2);
+        expect(field()).toHaveValue('Call');
+        voice.state = 'idle';
+        page.rerender(shell());
+        await act(async () => leave());
+        expect(screen.queryByLabelText('Note')).toBeNull();
+      } finally {
+        back.detach();
+      }
     });
 
     it('leads to all notes', async () => {

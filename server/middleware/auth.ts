@@ -4,6 +4,10 @@
  * When `NERVE_AUTH` is enabled, requires a valid signed session cookie on all
  * `/api/*` routes except public ones (auth endpoints, health check). Static
  * files and SPA routes pass through — the frontend login gate handles those.
+ *
+ * On `/api/calls` and `/api/notes`, a bearer token scoped to that API
+ * (`NERVE_CALLS_TOKEN`, `NERVE_NOTES_TOKEN`) stands in for the cookie. A
+ * bearer is judged on its token alone, and each token opens only its own API.
  * @module
  */
 
@@ -13,6 +17,7 @@ import { config, SESSION_COOKIE_NAME } from '../lib/config.js';
 import { verifySession } from '../lib/session.js';
 import { setSessionCookie } from '../lib/session-cookie.js';
 import { isCallsApiPath, readBearerToken, verifyCallsToken } from '../lib/calls-auth.js';
+import { isNotesApiPath, verifyNotesToken } from '../lib/notes-auth.js';
 
 /** Routes that don't require authentication */
 const PUBLIC_ROUTES = [
@@ -29,6 +34,27 @@ const PUBLIC_ROUTES = [
  * on all /api/* routes except public ones. Static files pass through.
  */
 export const authMiddleware = createMiddleware(async (c, next) => {
+  // Every answer on the notes API is uncacheable, including the ones this
+  // middleware refuses before the notes routes are reached.
+  if (isNotesApiPath(c.req.path)) c.header('Cache-Control', 'no-store');
+
+  // A request that presents a bearer token on a token-aware path is judged on
+  // that token alone, whether or not sessions are enabled. The calls token
+  // never opens notes, and the notes token never opens calls.
+  const bearer = readBearerToken(c.req.header('authorization'));
+  if (bearer !== null) {
+    if (isCallsApiPath(c.req.path)) {
+      return verifyCallsToken(bearer)
+        ? next()
+        : c.json({ error: 'Invalid calls token', code: 'unauthorized' }, 401);
+    }
+    if (isNotesApiPath(c.req.path)) {
+      return verifyNotesToken(bearer)
+        ? next()
+        : c.json({ error: 'Invalid notes token', code: 'unauthorized' }, 401);
+    }
+  }
+
   // Auth disabled — pass through everything
   if (!config.auth) return next();
 
@@ -38,17 +64,6 @@ export const authMiddleware = createMiddleware(async (c, next) => {
 
   // Public API routes — always accessible
   if (PUBLIC_ROUTES.some(route => c.req.path === route)) return next();
-
-  // Agent/plugin callers of /api/calls present NERVE_CALLS_TOKEN instead of a
-  // session cookie. The route still decides which endpoints a token may use.
-  if (isCallsApiPath(c.req.path)) {
-    const bearer = readBearerToken(c.req.header('authorization'));
-    if (bearer !== null) {
-      return verifyCallsToken(bearer)
-        ? next()
-        : c.json({ error: 'Invalid calls token', code: 'unauthorized' }, 401);
-    }
-  }
 
   // Check session cookie
   const token = getCookie(c, SESSION_COOKIE_NAME);

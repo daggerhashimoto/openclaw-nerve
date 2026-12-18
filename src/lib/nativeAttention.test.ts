@@ -21,6 +21,17 @@ describe('native attention connection policy', () => {
       features: { capabilities: ['progress-card-agent-scope-v1'] },
     }, gateway, false, true)).toMatchObject({ progress: true, progressWrite: true, progressAgentScope: true });
   });
+
+  it('requires a trusted connection and a granted operator scope for progress requests', () => {
+    const writer = { auth: { ...hello.auth, scopes: ['operator.write'] } };
+    expect(readNativeAttention(writer, gateway, false, false)).toBeNull();
+    expect(readNativeAttention({ auth: { ...writer.auth, role: 'node' } }, gateway, false, true)).toBeNull();
+    expect(readNativeAttention(hello, gateway, false, true)?.progressWrite).toBe(false);
+    expect(readNativeAttention(writer, gateway, true, false)?.progressWrite).toBe(true);
+    expect(readNativeAttention(writer, gateway, false, true)).toMatchObject({
+      progressWrite: true, approvals: false, requester: false,
+    });
+  });
   it.each(['https://elsewhere.test', 'https://gateway.test/?token=x', 'javascript:alert(1)',
     'https://token@gateway.test', 'http://gateway.test', 'https://gateway.test/#x'])('rejects %s', controlUiUrl => {
     expect(readNativeAttention({ ...hello, controlUiUrl }, gateway, true)?.controlUi).toBeUndefined();

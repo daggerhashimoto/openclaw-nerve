@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { isGatewayRefusal } from '@/lib/gatewayRequestError';
 import { parseProgressCard, progressTarget, type ProgressCard } from './cardModel';
@@ -24,20 +24,28 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
   const [stale, setStale] = useState(false);
   const [retry, reload] = useReducer((n: number) => n + 1, 0);
   const minimumRevision = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const recheck = useCallback(() => {
+    if (retryTimer.current === undefined) reload();
+  }, [reload]);
 
   useEffect(() => {
     if (!enabled) return;
     let closed = false;
     let sequence = 0;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    function cancelRetry() {
+      clearTimeout(retryTimer.current);
+      retryTimer.current = undefined;
+    }
 
     function retryRead(allowRetry: boolean, delay = 2000) {
       setStale(true);
-      if (allowRetry) retryTimer = setTimeout(() => void read(false), Math.max(2000, delay));
+      if (allowRetry) retryTimer.current = setTimeout(() => void read(false), Math.max(2000, delay));
     }
 
     async function read(allowRetry = true) {
-      clearTimeout(retryTimer);
+      cancelRetry();
       const request = ++sequence;
       if (document.visibilityState === 'hidden') return;
 
@@ -84,7 +92,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
     void read();
     return () => {
       closed = true;
-      clearTimeout(retryTimer);
+      cancelRetry();
       off();
       document.removeEventListener('visibilitychange', resume);
     };
@@ -109,5 +117,5 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
     return () => clearTimeout(timer);
   }, [expiresAt, onClear]);
 
-  return { card: enabled ? card : null, stale: Boolean(enabled && stale), reload, target };
+  return { card: enabled ? card : null, stale: Boolean(enabled && stale), reload, recheck, target };
 }

@@ -482,6 +482,22 @@ describe('native chat progress', () => {
     expect(container.querySelector('.pane')).toHaveAttribute('data-state', 'live');
   });
 
+  it.each([
+    { startedAt: 200, endedAt: undefined, runStartedAt: 200 },
+    { startedAt: undefined, endedAt: 180, runStartedAt: 300 },
+  ])('dismisses only the paused card when the next run is already active at $runStartedAt', async ({ startedAt, endedAt, runStartedAt }) => {
+    const saved = (revision: number, updatedAt: number) => ({ card: { ...snapshot(revision).card, updatedAt } });
+    rpc.mockResolvedValueOnce(saved(1, 110)).mockResolvedValueOnce(saved(2, 170)).mockResolvedValueOnce(saved(3, 210));
+    render(widget({ ...session, startedAt, endedAt }, { runStartedAt }));
+    await screen.findByText('Paused');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss task progress' }));
+    await changed(2);
+    expect(region()).toBeNull();
+    await changed(3);
+    expect(screen.getByText('Check 3')).toBeInTheDocument();
+    expect(screen.queryByText('Paused')).toBeNull();
+  });
+
   it('replaces the whole plan with a measured note, without mounting author HTML or remote images', async () => {
     rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce({ card: {
       sessionKey: key, revision: 2,
@@ -715,6 +731,27 @@ describe('progress updates', () => {
     expect(ask()).toBeEnabled();
     expect(rpc.mock.calls.map(([method]) => method)).toEqual([
       'progressCard.get', 'progressCard.refresh', 'progressCard.get', 'progressCard.get', 'progressCard.get',
+    ]);
+  });
+
+  it('leaves a gateway retry scheduled past the refresh deadline in charge of the next read', async () => {
+    vi.useFakeTimers();
+    rpc.mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce({ status: 'accepted', revision: 1 })
+      .mockRejectedValueOnce(new GatewayRequestError('Busy', 'UNAVAILABLE', undefined, { retryAfterMs: 12_000 }))
+      .mockResolvedValueOnce(snapshot(2));
+    await act(async () => { render(widget()); });
+    await act(async () => { fireEvent.click(ask()); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
+    await changed(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_999); });
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByText('Check 2')).toBeInTheDocument();
+    expect(ask()).toBeEnabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual([
+      'progressCard.get', 'progressCard.refresh', 'progressCard.get', 'progressCard.get',
     ]);
   });
 

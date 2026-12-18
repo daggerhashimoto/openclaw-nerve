@@ -135,7 +135,7 @@ function SessionProgress(props: SessionProgressProps) {
     sessionKey, agentId, startedAt, endedAt, runStartedAt, running, compact, writable, choice,
     update, replaceUpdate, onChoose, onClear,
   } = props;
-  const { card, stale, reload, target } = useProgressCard(sessionKey, { agentId, onClear });
+  const { card, stale, reload, recheck, target } = useProgressCard(sessionKey, { agentId, onClear });
   const detailsId = useId();
 
   const newTask = choice && card && startsNewTask(choice, card, props);
@@ -153,22 +153,24 @@ function SessionProgress(props: SessionProgressProps) {
     if (answered) return replaceUpdate(update);
     if (update?.status !== 'waiting') return;
     const timer = setTimeout(() => {
-      reload();
+      recheck();
       replaceUpdate(update, { ...update, status: 'late' });
     }, Math.max(0, update.deadline - Date.now()));
     return () => clearTimeout(timer);
-  }, [answered, update, reload, replaceUpdate]);
+  }, [answered, update, recheck, replaceUpdate]);
 
   const mode = newTask ? undefined : choice?.mode;
   if (!card || mode === 'dismissed') return stale ? <ProgressReadError reload={reload} /> : null;
+  const { updatedAt } = card;
+  const fromOlderRun = updatedAt !== undefined && (updatedAt < (startedAt ?? 0) || (running && updatedAt <= endedAt));
   const choose = (mode: Choice['mode']) => onChoose({
-    mode, revision: card.revision, observedThrough: Math.max(card.updatedAt ?? 0, startedAt || runStartedAt || 0),
+    mode, revision: card.revision,
+    observedThrough: fromOlderRun ? updatedAt : Math.max(updatedAt ?? 0, startedAt || runStartedAt || 0),
   });
   const { done, complete, current, headline } = summarizeProgress(card);
-  const fromOlderRun = card.updatedAt !== undefined && (card.updatedAt < (startedAt ?? 0) || (running && card.updatedAt <= endedAt));
   const paused = !!current && (!running || fromOlderRun);
   const open = mode ? mode === 'open' : !(compact || complete || paused || fromOlderRun);
-  const updated = card.updatedAt ? new Date(card.updatedAt) : null;
+  const updated = updatedAt ? new Date(updatedAt) : null;
   const count = card.steps.length ? done + '/' + card.steps.length : '';
   const Chevron = open ? ChevronDown : ChevronUp;
 

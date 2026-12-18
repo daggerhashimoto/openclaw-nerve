@@ -54,6 +54,8 @@ export interface NoteChange {
   changed: boolean;
 }
 
+type PendingChange = { revision: number } & ({ note: ScratchpadNote } | { deletedId: string });
+
 export interface NotePatch {
   text?: string;
   /** The version the text was based on. Needed with `text`. */
@@ -328,6 +330,7 @@ export class ScratchpadStore {
   private readonly now: () => number;
   private readonly withLock = createMutex();
   private readonly unsyncedParents = new Set<string>();
+  private pendingChange?: PendingChange;
 
   constructor(filePath: string = defaultScratchpadPath(), now: () => number = Date.now) {
     this.filePath = filePath;
@@ -351,6 +354,13 @@ export class ScratchpadStore {
         await release();
       }
     });
+  }
+
+  /** After a successful request, publish the latest rename, even if this request changed nothing. */
+  announcePending(announce: (change: PendingChange) => void): void {
+    if (!this.pendingChange) return;
+    announce(this.pendingChange);
+    this.pendingChange = undefined;
   }
 
   async list(): Promise<{ notes: ScratchpadNote[]; revision: number }> {
@@ -378,7 +388,7 @@ export class ScratchpadStore {
         version: 1,
       };
       data.notes.push(note);
-      return { note, revision: await this.commit(data), changed: true };
+      return { note, revision: await this.commit(data, { note }), changed: true };
     });
   }
 
@@ -403,7 +413,7 @@ export class ScratchpadStore {
       note.pinned = pinned;
       note.archivedAt = archived ? note.archivedAt ?? now : null;
       note.updatedAt = now;
-      return { note, revision: await this.commit(data), changed: true };
+      return { note, revision: await this.commit(data, { note }), changed: true };
     });
   }
 
@@ -416,7 +426,7 @@ export class ScratchpadStore {
       if (note.version !== version) throw new NoteConflictError(note, data.revision);
       data.notes = data.notes.filter((other) => other !== note);
       data.deletedIds = [...data.deletedIds, id].slice(-DELETED_IDS_MAX);
-      return { revision: await this.commit(data) };
+      return { revision: await this.commit(data, { deletedId: id }) };
     });
   }
 
@@ -437,7 +447,7 @@ export class ScratchpadStore {
     return parseData(raw);
   }
 
-  private async commit(data: ScratchpadData): Promise<number> {
+  private async commit(data: ScratchpadData, change: { note: ScratchpadNote } | { deletedId: string }): Promise<number> {
     data.revision = increment(data.revision);
     const tmp = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
     const file = await fs.promises.open(tmp, 'wx', 0o600);
@@ -450,6 +460,9 @@ export class ScratchpadStore {
         await file.close();
       }
       await fs.promises.rename(tmp, this.filePath);
+      // A failed directory sync can still leave this revision visible. If another
+      // change overtakes it, clients see a revision gap and reload the full list.
+      this.pendingChange = { revision: data.revision, ...change };
     } catch (err) {
       await fs.promises.unlink(tmp).catch(() => {});
       throw err;

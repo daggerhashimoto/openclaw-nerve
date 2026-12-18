@@ -45,6 +45,17 @@ describe('scratchpad routes', () => {
     return ((await res.json()) as { note: ScratchpadNote }).note;
   }
 
+  function failDirectorySyncOnce() {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { open } = fs;
+    const sync = vi.fn().mockRejectedValueOnce(Object.assign(new Error('I/O failure'), { code: 'EIO' }))
+      .mockResolvedValue(undefined);
+    vi.spyOn(fs, 'open').mockImplementation(async (name, flags, mode) => {
+      if (name !== path.join(dir, 'scratchpad')) return open(name, flags, mode);
+      return { sync, close: async () => {} } as unknown as fs.FileHandle;
+    });
+  }
+
   it('creates once, broadcasts once, and answers a retry with the same note', async () => {
     const input = { id: randomUUID(), text: 'Buy milk', createdAt: 1_000 };
     const first = await send('POST', '/api/scratchpad/notes', input);
@@ -62,6 +73,45 @@ describe('scratchpad routes', () => {
     expect(events).toEqual([{ event: 'scratchpad.changed', data: { revision: 1, note } }]);
     expect(cleanup).toHaveBeenCalledTimes(2);
     expect(await fs.readdir(path.join(dir, 'scratchpad'))).toEqual(['notes.json']);
+  });
+
+  it.each(['POST', 'PATCH', 'DELETE'])('broadcasts a %s once on retry after a failed directory sync', async (method) => {
+    const id = method === 'POST' ? randomUUID() : (await create()).id;
+    const notes = '/api/scratchpad/notes';
+    const url = method === 'POST' ? notes : `${notes}/${id}${method === 'DELETE' ? '?version=1' : ''}`;
+    const body = method === 'POST' ? { id, text: 'First' } : method === 'PATCH' ? { text: 'Edit', version: 1 } : undefined;
+    events.length = 0;
+    failDirectorySyncOnce();
+    expect((await send(method, url, body)).status).toBe(500);
+    expect(events).toEqual([]);
+    const retry = await send(method, url, body);
+    expect(retry.status).toBe(200);
+    const result = await retry.json() as { note?: ScratchpadNote; changed?: boolean };
+    if (method === 'PATCH') expect(result.changed).toBe(false);
+    const data = method === 'DELETE' ? { revision: 2, deletedId: id } : { revision: method === 'POST' ? 1 : 2, note: result.note };
+    expect(events).toEqual([{ event: 'scratchpad.changed', data }]);
+    expect((await send(method, url, body)).status).toBe(200);
+    expect(events).toHaveLength(1);
+  });
+
+  it('broadcasts the pending note, not the unrelated note in the next no-op request', async () => {
+    const existing = await create();
+    const pending = { id: randomUUID(), text: 'Pending' };
+    failDirectorySyncOnce();
+    expect((await send('POST', '/api/scratchpad/notes', pending)).status).toBe(500);
+    expect((await send('PATCH', `/api/scratchpad/notes/${existing.id}`, { pinned: false })).status).toBe(200);
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ event: 'scratchpad.changed', data: { revision: 2, note: pending } });
+  });
+
+  it('broadcasts a missed change on the next successful read without repeating it on retry', async () => {
+    const pending = { id: randomUUID(), text: 'Pending' };
+    failDirectorySyncOnce();
+    expect((await send('POST', '/api/scratchpad/notes', pending)).status).toBe(500);
+    expect((await app.request('/api/scratchpad/notes')).status).toBe(200);
+    expect(events[0]).toMatchObject({ event: 'scratchpad.changed', data: { revision: 1, note: pending } });
+    expect((await send('POST', '/api/scratchpad/notes', pending)).status).toBe(200);
+    expect(events).toHaveLength(1);
   });
 
   it('refuses a body it cannot store', async () => {

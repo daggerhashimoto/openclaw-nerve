@@ -70,9 +70,15 @@ function storeError(c: Context, err: unknown) {
   throw err;
 }
 
+function broadcastPending() {
+  getScratchpadStore().announcePending((change) => broadcast('scratchpad.changed', change));
+}
+
 app.get('/api/scratchpad/notes', rateLimitPolling, async (c) => {
   try {
-    return c.json(await getScratchpadStore().list());
+    const result = await getScratchpadStore().list();
+    broadcastPending();
+    return c.json(result);
   } catch (err) {
     return storeError(c, err);
   }
@@ -83,7 +89,7 @@ app.post('/api/scratchpad/notes', rateLimitGeneral, async (c) => {
   if (!input) return invalid(c, `A note needs a UUID and 1 to ${NOTE_TEXT_MAX} characters of text.`);
   try {
     const { note, revision, changed } = await getScratchpadStore().create(input);
-    if (changed) broadcast('scratchpad.changed', { revision, note });
+    broadcastPending();
     return c.json({ note, revision }, changed ? 201 : 200);
   } catch (err) {
     return storeError(c, err);
@@ -97,7 +103,7 @@ app.patch('/api/scratchpad/notes/:id', rateLimitGeneral, async (c) => {
   }
   try {
     const { note, revision, changed } = await getScratchpadStore().update(c.req.param('id'), patch);
-    if (changed) broadcast('scratchpad.changed', { revision, note });
+    broadcastPending();
     return c.json({ note, revision, changed });
   } catch (err) {
     return storeError(c, err);
@@ -109,8 +115,8 @@ app.delete('/api/scratchpad/notes/:id', rateLimitGeneral, async (c) => {
   if (!version.success) return invalid(c, 'Send the version of the note as ?version=.');
   const id = c.req.param('id');
   try {
-    const removed = await getScratchpadStore().remove(id, version.data);
-    if (removed) broadcast('scratchpad.changed', { revision: removed.revision, deletedId: id });
+    await getScratchpadStore().remove(id, version.data);
+    broadcastPending();
     return c.json({ ok: true });
   } catch (err) {
     return storeError(c, err);

@@ -1,19 +1,25 @@
 import { createContext, useCallback, useState } from 'react';
 import { useBackHandler } from '@/hooks/useBackHandler';
 
-export const OpenCanvas = createContext<((button: HTMLButtonElement) => void) | null>(null);
+export const OpenCanvas = createContext<((button: HTMLButtonElement, path?: string) => void) | null>(null);
 
-/** `interrupted`: something that the preview would cover needs the operator, so it closes. */
-export function useCanvas(room: string, sessionId: string | undefined, inChat: boolean, interrupted = false) {
+/**
+ * `interrupted`: something that the preview would cover needs the operator, so it closes.
+ * `agentId`: the workspace a file path belongs to. A preview keeps the one it was opened for, so a
+ * roster that drops cannot point the same path at another agent's workspace.
+ */
+export function useCanvas(room: string, sessionId: string | undefined, inChat: boolean, interrupted = false, agentId = '') {
   const [selection, setSelection] = useState<{
     room: string;
     sessionId?: string;
     button: HTMLButtonElement;
+    path?: string;
+    agentId: string;
   } | null>(null);
   const [ratio, setRatio] = useState(47);
-  const open = useCallback((button: HTMLButtonElement) => {
-    setSelection({ room, sessionId, button });
-  }, [room, sessionId]);
+  const open = useCallback((button: HTMLButtonElement, path?: string) => {
+    setSelection({ room, sessionId, button, path, agentId });
+  }, [room, sessionId, agentId]);
   const close = useCallback(() => {
     setSelection(null);
     requestAnimationFrame(() => selection?.button.focus({ preventScroll: true }));
@@ -25,7 +31,10 @@ export function useCanvas(room: string, sessionId: string | undefined, inChat: b
   } else if (selection && sessionId && !selection.sessionId) {
     // Opened while the roster was reconnecting: the first session it names is the one to keep.
     setSelection({ ...selection, sessionId });
+  } else if (selection && agentId && !selection.agentId) {
+    // The same for the workspace: the first agent named for this room is the one to keep.
+    setSelection({ ...selection, agentId });
   }
   useBackHandler(!!selection, close);
-  return { open, close, visible: !!selection, ratio, setRatio };
+  return { open, close, path: selection?.path, agentId: selection?.agentId ?? '', visible: !!selection, ratio, setRatio };
 }

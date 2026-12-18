@@ -17,6 +17,7 @@
  */
 
 import { Hono, type Context } from 'hono';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import type { Dirent } from 'node:fs';
@@ -646,7 +647,40 @@ app.get('/api/files/resolve', async (c) => {
 
 // ── GET /api/files/read ──────────────────────────────────────────────
 
+// Only a same-origin iframe may render the exact snapshot fetched by Canvas.
+// Ordinary file reads remain JSON, including for HTML.
+// Browsers send fetch metadata only to trustworthy origins (HTTPS, localhost), so a tailnet IP over
+// plain HTTP gets none. Where it is sent it must name a same-origin frame, or the panel's HEAD check.
+// Either way the CSP sandbox below gives the page an opaque origin without the app's cookies or API.
+function previewFetchAllowed(c: Context) {
+  const dest = c.req.header('Sec-Fetch-Dest');
+  const site = c.req.header('Sec-Fetch-Site');
+  if (site !== undefined && site !== 'same-origin') return false;
+  return dest === undefined || dest === 'iframe' || (dest === 'empty' && c.req.method === 'HEAD');
+}
+
+function previewResponse(c: Context, content: string, digest: string) {
+  if (Buffer.byteLength(content) > MAX_FILE_SIZE) return c.body(null, 413);
+  if (createHash('sha256').update(content).digest('hex') !== digest) return c.body(null, 409);
+  return new Response(content, { headers: {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), payment=(), usb=(), display-capture=(), fullscreen=()',
+    'Content-Security-Policy': [
+      'sandbox allow-scripts', "default-src 'none'", "script-src 'unsafe-inline'",
+      "style-src 'unsafe-inline'", 'img-src data:', 'font-src data:', 'media-src data:',
+      "connect-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'",
+    ].join('; '),
+  } });
+}
+
 app.get('/api/files/read', async (c) => {
+  const preview = c.req.query('preview');
+  if (preview !== undefined && (!/^[a-f0-9]{64}$/.test(preview) ||
+      !/\.html?$/i.test(c.req.query('path') ?? '') || !previewFetchAllowed(c))) {
+    return c.body(null, 403);
+  }
   const filePath = c.req.query('path');
   if (!filePath) {
     return c.json({ ok: false, error: 'Missing path parameter' }, 400);
@@ -695,6 +729,7 @@ app.get('/api/files/read', async (c) => {
 
     try {
       const content = await fs.readFile(resolved, 'utf-8');
+      if (preview) return previewResponse(c, content, preview);
       return c.json({
         ok: true,
         content,
@@ -726,6 +761,7 @@ app.get('/api/files/read', async (c) => {
     return c.json({ ok: false, error: 'Could not read the gateway file. Try again.' }, 502);
   }
   if (file) {
+    if (preview) return previewResponse(c, file.content, preview);
     return c.json({
       ok: true,
       content: file.content,

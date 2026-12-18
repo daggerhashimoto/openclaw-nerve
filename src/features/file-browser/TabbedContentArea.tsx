@@ -6,8 +6,9 @@
  * to preserve scroll position, streaming state, and input draft.
  */
 
+import { CanvasPanel } from '../canvas/CanvasPanel';
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
-import { type ReactNode, lazy, Suspense, useState } from 'react';
+import { type ReactNode, lazy, Suspense, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { fileTabId } from './fileTabId';
 import { NightTabs, NightFileBar } from './NightTabs';
@@ -80,6 +81,14 @@ export function TabbedContentArea({
 }: TabbedContentAreaProps) {
   const Tabs = night ? NightTabs : EditorTabBar;
   const selected = night ? openFiles.find(file => fileTabId(file.path) === activeTab) : undefined;
+  const [previewTab, setPreviewTab] = useState<string | null>(null);
+  const currentTab = JSON.stringify([workspaceAgentId, activeTab]);
+  if (previewTab && (previewTab !== currentTab || !visible)) setPreviewTab(null);
+  // A file that is loading or failed shows its editor, with the reason, instead of a preview.
+  const previewable = (file: OpenFile) => /\.html?$/i.test(file.name) && activeTab === fileTabId(file.path) && visible &&
+    !file.loading && !file.error;
+  // Closing the preview puts focus back on its Preview button.
+  const refocusPreview = useRef(false);
   const [comparison, setComparison] = useState<{ path: string; agentId: string } | null>(null);
   const comparing = Boolean(selected?.dirty && !selected.locked && comparison?.path === selected.path
     && comparison.agentId === workspaceAgentId);
@@ -171,6 +180,18 @@ export function TabbedContentArea({
                   workspaceAgentId={workspaceAgentId}
                 />
               ) : (
+                <div className="flex h-full min-h-0 flex-col">
+                  {previewable(file) && (
+                    previewTab === currentTab
+                      ? <CanvasPanel compact={false} path={file.path} agentId={workspaceAgentId}
+                          close={() => { refocusPreview.current = true; setPreviewTab(null); }} />
+                      : <button type="button" className="self-start rounded-sm border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+                          ref={element => { if (element && refocusPreview.current) { refocusPreview.current = false; element.focus(); } }}
+                          disabled={file.dirty} onClick={() => setPreviewTab(currentTab)}>
+                          {file.dirty ? 'Save to preview' : 'Preview'}
+                        </button>
+                  )}
+                  <div className={previewable(file) && previewTab === currentTab ? 'hidden' : 'min-h-0 flex-1'}>
                 <Suspense fallback={<LoadingStatus label="Loading editor" fill />}>
                   <FileEditor
                     file={file}
@@ -179,6 +200,8 @@ export function TabbedContentArea({
                     onRetry={onRetryFile}
                   />
                 </Suspense>
+                  </div>
+                </div>
               )}
             </div>
           </div>

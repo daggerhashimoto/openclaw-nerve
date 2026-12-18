@@ -75,6 +75,8 @@ Every `/api/*` route needs a valid session cookie except `/api/auth/login`, `/ap
 
 Agent/plugin callers of `/api/calls` may present `Authorization: Bearer <NERVE_CALLS_TOKEN>` instead of a session cookie. The token is checked in constant time and grants access only to the agent side of `/api/calls` (placing, reading, long-polling and cancelling calls); operator actions (answering, declining, dismissing, marking seen) and every other `/api/*` route still require the operator session cookie.
 
+Agent/plugin callers of `/api/notes` may present `Authorization: Bearer <NERVE_NOTES_TOKEN>` instead of a session cookie. It is checked in constant time and opens only `/api/notes` (list, search, read, create and edit notes), never `/api/calls`, the Scratchpad UI routes or anything else; the calls token never opens `/api/notes`. Deleting a note stays operator-only, so an agent archives instead. A request that presents a bearer token is judged on that token alone, even with auth off. **Turning `NERVE_NOTES_TOKEN` on sends note text into agent context and so to the model providers that serve those agents.** Note text and search words are not logged and never appear in a URL (search is a `POST`); see [Notes (agent API)](./API.md#notes-agent-api).
+
 **How it works:**
 
 1. The user submits a password to `POST /api/auth/login` (5 requests per minute per client).
@@ -459,6 +461,7 @@ certs/key.pem     # Private key
 | `OPENAI_API_KEY`, `REPLICATE_API_TOKEN`, `MIMO_API_KEY` | `.env` | Server side only. `GET /api/keys` reports only whether each is set. `PUT /api/keys` (Settings, Audio) writes them to `.env`. |
 | `NERVE_PASSWORD_HASH`, `NERVE_SESSION_SECRET` | `.env` | Server side only |
 | `NERVE_CALLS_TOKEN` | `.env` | Server side only (compared in constant time on `/api/calls` bearer auth) |
+| `NERVE_NOTES_TOKEN` | `.env` | Server side only (compared in constant time on `/api/notes` bearer auth). Setting it lets agents read all notes; note text then enters agent context and model providers |
 | Device identity private key | `${NERVE_DATA_DIR:-~/.nerve}/device-identity.json` (mode `600`) | Server side only |
 | VAPID private key (web push) | `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (mode `600`) or `NERVE_VAPID_PRIVATE_KEY` | Server side only. Only the public key is served. |
 | Gateway URL and optional manual token | Browser `localStorage` (`oc-config`) | Used for reconnects. With server-side injection the token is empty; a manually entered token stays until cleared. |

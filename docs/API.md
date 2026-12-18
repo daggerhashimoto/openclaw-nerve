@@ -2,7 +2,7 @@
 
 Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the configured `PORT` (default **3080**). All API routes are prefixed with `/api/` except the health endpoint. Responses are JSON unless otherwise noted. Browsers reach the OpenClaw gateway through a WebSocket proxy at `/ws` (see [WebSocket proxy](#websocket-proxy)).
 
-> **Authentication:** When `NERVE_AUTH=true`, all API endpoints require a valid session cookie except `/api/auth/login`, `/api/auth/logout`, `/api/auth/status`, `/api/version` and `/health`. Obtain a cookie via `POST /api/auth/login`. When `NERVE_AUTH=false` (the default), no authentication is required. See [SECURITY.md](./SECURITY.md) for details.
+> **Authentication:** When `NERVE_AUTH=true`, all API endpoints require a valid session cookie except `/api/auth/login`, `/api/auth/logout`, `/api/auth/status`, `/api/version` and `/health`. Obtain a cookie via `POST /api/auth/login`. When `NERVE_AUTH=false` (the default), no authentication is required. Agent/plugin callers may present a scoped bearer token instead of the cookie on `/api/calls` (`NERVE_CALLS_TOKEN`) and `/api/notes` (`NERVE_NOTES_TOKEN`); each token opens only its own API. See [SECURITY.md](./SECURITY.md) for details.
 
 ---
 
@@ -36,6 +36,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Claude Code limits](#claude-code-limits)
 - [Kanban](#kanban)
 - [Scratchpad](#scratchpad)
+- [Notes (agent API)](#notes-agent-api)
 - [Web push](#web-push)
 - [Voice calls](#voice-calls)
 - [Agent calls](#agent-calls)
@@ -181,7 +182,7 @@ Returns server time, gateway process start time, timezone, agent name and the de
 
 ### `GET /api/system/resources`
 
-The host Nerve runs on: CPU, memory, disks, network, processes and temperatures, plus about 15 minutes of history for the Host tab's lines. It serves the signed-in operator's browser (Settings > Host, and the optional status bar readout) and nothing else: it needs the session cookie when `NERVE_AUTH=true`, and a calls token for `/api/calls` does not open it. No agent tool reads it. Like every other route, it is open to any local caller when `NERVE_AUTH=false`.
+The host Nerve runs on: CPU, memory, disks, network, processes and temperatures, plus about 15 minutes of history for the Host tab's lines. It serves the signed-in operator's browser (Settings > Host, and the optional status bar readout) and nothing else: it needs the session cookie when `NERVE_AUTH=true`, and the calls or notes tokens do not open it. No agent tool reads it. Like every other route, it is open to any local caller when `NERVE_AUTH=false`.
 
 One sampler serves every caller. It starts on the first request, samples every 2 seconds while somebody keeps asking, and stops 30 seconds after the last request, so Nerve does nothing for this while nobody looks. CPU and the rates come from the change between two samples over the time that really passed. The first request after a start waits up to about a second for the first change, so it already carries percentages.
 
@@ -379,7 +380,7 @@ Each client has a bounded send queue (64 messages or 256 KiB) and a 5-second wri
 | `file.changed` | Workspace file changed (file watcher) | `path`, `agentId` |
 | `call.incoming` | An agent call request started ringing | `request` (see [Agent calls](#agent-calls)) |
 | `call.updated` | A call request changed: answered, declined, missed, cancelled, expired, seen or dismissed | `request` |
-| `scratchpad.changed` | A scratchpad note was written, changed or deleted | `revision`, and `note` or `deletedId` (see [Scratchpad](#scratchpad)) |
+| `scratchpad.changed` | A scratchpad note was written, changed or deleted, through the Scratchpad UI or the Notes API | `revision`, and `note` or `deletedId` (see [Scratchpad](#scratchpad)) |
 
 The client listens for the events in the table above.
 
@@ -3802,7 +3803,7 @@ Each column:
 
 The operator's notes. They are stored in `${NERVE_DATA_DIR:-~/.nerve}/scratchpad/notes.json` (mode `600`). A note is its text and its times; Nerve does not record which chat, task or file was open when it was written. Note text is never logged, pushed or shown on the Desk.
 
-Reads use the Polling limiter (150/min) and writes the General one (60/min). Every change is broadcast as a [`scratchpad.changed`](#event-types) event.
+Reads use the Polling limiter (150/min) and writes the General one (60/min). Every change is broadcast as a [`scratchpad.changed`](#event-types) event. Agents read and edit these notes through the [Notes (agent API)](#notes-agent-api).
 
 **Note object:**
 
@@ -3863,6 +3864,78 @@ Deletes the note for good if its text is still at `version`. Answers `{ "ok": tr
 | 410 | `{ "error": "deleted" }` | The note was deleted |
 | 500 | `{ "error": "Internal server error" }` | A write could not be confirmed, including a disk sync failure. Retry with the same note ID. |
 | 503 | `{ "error": "store_unreadable" }` | `notes.json` is damaged, was written by a newer Nerve, or a write would overflow a counter |
+
+---
+
+## Notes (agent API)
+
+The operator's notes — the same notes as the [Scratchpad](#scratchpad), in one store — for agents to read and work with. The OpenClaw plugin that wraps this API lives at `integrations/openclaw-nerve-notes` and is built separately.
+
+**Callers.** These routes serve the signed-in operator and an agent holding `Authorization: Bearer $NERVE_NOTES_TOKEN` (see [Agent notes](CONFIGURATION.md#agent-notes)). The token opens only `/api/notes`: it cannot open the Scratchpad UI routes, `/api/calls` or anything else, and the calls token cannot open these routes. A request with a bearer token is judged on the token alone: a wrong token is `401 { "error": "Invalid notes token", "code": "unauthorized" }` even with auth off, and never falls back to the session cookie. With `NERVE_AUTH=false`, a caller without a bearer is the operator. Deleting is operator-only; an agent gets `403 { "error": "operator_only" }` and should archive the note instead.
+
+**Privacy.** Turning `NERVE_NOTES_TOKEN` on lets an agent read and search every note, so note text enters the agent's context and can be sent to the model provider that serves it. On the server, note text and search words are never logged and never quoted in an error, and search is a `POST` so the words never appear in a URL or the request log. Every response carries `Cache-Control: no-store`.
+
+**Note object:** the same as in [Scratchpad](#scratchpad): `id`, `text`, `pinned`, `archivedAt`, `createdAt`, `updatedAt`, `version`. `revision` is the whole-file counter described there.
+
+`GET /api/notes` and `GET /api/notes/:id` use the Polling limiter (150/min); search and the writes use the General limiter (60/min). Every write, and any read that notices an announced change, broadcasts [`scratchpad.changed`](#event-types), so open Nerve tabs update live.
+
+### `GET /api/notes`
+
+| Parameter | Values | Default | Description |
+|-----------|--------|---------|-------------|
+| `archived` | `exclude`, `include`, `only` | `exclude` | Archived notes left out, included, or shown alone |
+| `pinned` | `true`, `false` | — | Only pinned, or only unpinned notes |
+| `limit` | `1` to `500` | `100` | Page size |
+| `offset` | `0` or more | `0` | Notes to skip after filtering |
+
+Notes are ordered pinned first, then `updatedAt` newest first, then `id` ascending. `total` is the number of notes after filtering and before paging.
+
+```json
+{ "notes": [ ... ], "total": 12, "revision": 34, "limit": 100, "offset": 0 }
+```
+
+Bad parameters answer `400 { "error": "validation_error", "details": "..." }` without touching the store.
+
+### `POST /api/notes/search`
+
+```json
+{ "query": "renew domain", "archived": "exclude", "limit": 20 }
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `query` | `string` | Yes | 1 to 500 characters after trimming; split on whitespace into terms |
+| `archived` | `string` | No | `exclude` (default), `include` or `only` |
+| `limit` | `number` | No | 1 to 100, default 20 |
+
+Matching ignores case and accents (NFKD, combining marks removed, lower-cased) and every term must appear somewhere in the note. Results are ranked by total term occurrences, then pinned, then `updatedAt` newest first (then `id`). `total` counts every match before `limit`.
+
+```json
+{ "results": [{ "note": { ... }, "snippet": "…the text around the first match…" }], "total": 1, "revision": 35 }
+```
+
+`snippet` is up to 160 characters of the original note text around the first match, newlines turned into spaces, with `…` where it was cut.
+
+### `GET /api/notes/:id`
+
+`{ "note": { ... }, "revision": 35 }`. `404 { "error": "not_found" }` for an unknown id; `410 { "error": "deleted" }` for a deleted note.
+
+### `POST /api/notes`
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `text` | `string` | Yes | 1 to 20,000 characters, not only spaces |
+| `id` | `string` | No | A UUID; the server picks one when it is missing |
+
+`201 { "note": { ... }, "revision": 36 }` when the note is new. The same `id` again answers `200` with the note as it stands, so a create whose answer was lost can be sent again; the text of a retry is ignored. An `id` that was deleted answers `410`.
+
+### `PATCH /api/notes/:id`
+
+Same body and answers as [`PATCH /api/scratchpad/notes/:id`](#scratchpad): `text` with its `version`, and/or `pinned`, and/or `archived`. `200 { "note": { ... }, "revision": 37, "changed": true }`; `changed` is `false` when the note already matched. A stale `version` answers `409 { "error": "version_conflict", "latest": { ... }, "revision": 37 }`.
+
+### `DELETE /api/notes/:id?version=<version>`
+
+Operator only. Deletes the note for good if its text is still at `version` and answers `{ "ok": true }`, also when it was already deleted. An agent bearer gets `403 { "error": "operator_only" }` before the store is touched. Other errors match the Scratchpad delete and PATCH (`400`, `404`, `409`, `410`, `503`).
 
 ---
 
@@ -4234,8 +4307,8 @@ Rate limiting is applied per route, not globally: each endpoint above states its
 | **Auth** | `POST /api/auth/login` | 5 requests / 60 seconds |
 | **TTS** | `POST /api/tts` | 10 requests / 60 seconds |
 | **Transcribe** | `POST /api/transcribe` | 30 requests / 60 seconds |
-| **General** | Most other `/api/*` routes | 60 requests / 60 seconds |
-| **Polling** | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals`, `GET /api/scratchpad/notes` | 150 requests / 60 seconds |
+| **General** | Most other `/api/*` routes, including `POST /api/notes/search` and the notes writes | 60 requests / 60 seconds |
+| **Polling** | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals`, `GET /api/scratchpad/notes`, `GET /api/notes`, `GET /api/notes/:id` | 150 requests / 60 seconds |
 | **Restart** | `POST /api/gateway/restart` | 3 requests / 60 seconds |
 
 **Rate limit headers** are included on every response from a limited route:
@@ -4270,7 +4343,7 @@ Applied to all requests in order:
 3. **CORS**: an origin is allowed when it is a loopback host or listed in `ALLOWED_ORIGINS`; credentials are allowed (see [CONFIGURATION.md](./CONFIGURATION.md))
 4. **Security headers**: CSP, HSTS (production only), X-Frame-Options and others (see [SECURITY.md](./SECURITY.md))
 5. **Body limit**: about 13 MB (12 MiB plus 1 MiB) maximum body on `/api/*` routes, enforced before authentication
-6. **Authentication**: with `NERVE_AUTH=true`, requires a valid session cookie on `/api/*` except the public routes (`/api/auth/login`, `/api/auth/logout`, `/api/auth/status`, `/api/version`) and `/health`
+6. **Authentication**: with `NERVE_AUTH=true`, requires a valid session cookie on `/api/*` except the public routes (`/api/auth/login`, `/api/auth/logout`, `/api/auth/status`, `/api/version`) and `/health`. On `/api/calls` and `/api/notes`, a bearer token scoped to that API (`NERVE_CALLS_TOKEN`, `NERVE_NOTES_TOKEN`) is accepted instead and judged on the token alone; each token opens only its own API
 7. **Compression**: gzip/deflate on all routes except `/api/events` (SSE), `/api/files/raw` and `/api/chat-attachment`
 8. **Cache headers**: `no-cache` for API routes and `/health`, immutable for hashed assets
 

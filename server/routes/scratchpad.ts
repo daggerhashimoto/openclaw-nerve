@@ -12,67 +12,27 @@
  * @module
  */
 
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import { z } from 'zod';
 import { rateLimitGeneral, rateLimitPolling } from '../middleware/rate-limit.js';
+import { getScratchpadStore, NOTE_TEXT_MAX } from '../lib/scratchpad-store.js';
 import {
-  getScratchpadStore,
-  NOTE_TEXT_MAX,
-  NoteConflictError,
-  NoteDeletedError,
-  NoteNotFoundError,
-  ScratchpadUnreadableError,
-} from '../lib/scratchpad-store.js';
-import { broadcast } from './events.js';
+  broadcastPending,
+  invalid,
+  patchSchema,
+  readBody,
+  storeError,
+  textSchema,
+  versionSchema,
+} from '../lib/note-api.js';
 
 const app = new Hono();
-
-const textSchema = z.string().max(NOTE_TEXT_MAX).refine((text) => text.trim().length > 0);
 
 const createSchema = z.object({
   id: z.uuid(),
   text: textSchema,
   createdAt: z.number().int().positive().optional(),
 });
-
-const patchSchema = z.object({
-  text: textSchema.optional(),
-  version: z.number().int().positive().optional(),
-  pinned: z.boolean().optional(),
-  archived: z.boolean().optional(),
-})
-  .refine((patch) => patch.text !== undefined || patch.pinned !== undefined || patch.archived !== undefined)
-  .refine((patch) => patch.text === undefined || patch.version !== undefined);
-
-const versionSchema = z.coerce.number().int().positive();
-
-async function readBody<T>(c: Context, schema: z.ZodType<T>): Promise<T | null> {
-  // Neither the JSON error nor the schema error is passed on: both can quote the note.
-  const body: unknown = await c.req.json().catch(() => undefined);
-  const parsed = schema.safeParse(body);
-  return parsed.success ? parsed.data : null;
-}
-
-function invalid(c: Context, details: string) {
-  return c.json({ error: 'validation_error', details }, 400);
-}
-
-function storeError(c: Context, err: unknown) {
-  if (err instanceof NoteConflictError) {
-    return c.json({ error: 'version_conflict', latest: err.latest, revision: err.revision }, 409);
-  }
-  if (err instanceof NoteDeletedError) return c.json({ error: 'deleted' }, 410);
-  if (err instanceof NoteNotFoundError) return c.json({ error: 'not_found' }, 404);
-  if (err instanceof ScratchpadUnreadableError) {
-    console.error('[scratchpad]', err.message);
-    return c.json({ error: 'store_unreadable' }, 503);
-  }
-  throw err;
-}
-
-function broadcastPending() {
-  getScratchpadStore().announcePending((change) => broadcast('scratchpad.changed', change));
-}
 
 app.get('/api/scratchpad/notes', rateLimitPolling, async (c) => {
   try {

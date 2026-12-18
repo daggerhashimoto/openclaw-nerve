@@ -1,4 +1,5 @@
 import { isTrustedRelayTarget } from '@/features/auth/connectDefaults';
+import { readInterventionAccess, type InterventionAccess } from '@/lib/interventionAccess';
 import { readNativeAttention, type NativeAttention } from '@/lib/nativeAttention';
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
@@ -13,7 +14,7 @@ type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecti
 
 // An opaque request ID lets the Nerve relay recognize list replies without changing
 // gateway parameters. An older relay will return the full rows as usual.
-const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v2:';
+const SESSION_LIST_PREFIX: SessionListPrefix = 'nerve.sessions.v3:';
 
 interface PendingReq {
   resolve: (value: unknown) => void;
@@ -26,6 +27,7 @@ interface UseWebSocketReturn {
   /** Unique per successful socket, even if React batches away the connecting state. */
   connectionEpoch: number;
   nativeAttention: NativeAttention | null;
+  interventionAccess: InterventionAccess | null;
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
   /** Reconnect now instead of when the backoff ends. Does nothing unless the socket is reconnecting. */
@@ -108,6 +110,7 @@ export function useWebSocket(): UseWebSocketReturn {
   const [connectError, setConnectError] = useState('');
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [attachmentPolicy, setAttachmentPolicy] = useState<GatewayAttachmentPolicy | null>(null);
+  const [interventionAccess, setInterventionAccess] = useState<InterventionAccess | null>(null);
   const [nativeAttention, setNativeAttention] = useState<NativeAttention | null>(null);
   const [methods, setMethods] = useState<ReadonlySet<string> | null>(null);
   // The same list for `rpc`, which must see it the moment the connect reply lands
@@ -410,6 +413,7 @@ export function useWebSocket(): UseWebSocketReturn {
               publishGatewayAnnouncesCapabilities(readGatewayAnnouncesCapabilities(response.payload));
               publishGatewayMethods(methodsRef.current);
               setMethods(methodsRef.current);
+              setInterventionAccess(readInterventionAccess(response.payload, Boolean(token.trim()), !token && isTrustedRelayTarget(url)));
               setNativeAttention(readNativeAttention(response.payload, url, Boolean(token.trim()), !token && isTrustedRelayTarget(url)));
               setConnectionEpoch(gen);
               setConnectionState('connected');
@@ -563,5 +567,5 @@ export function useWebSocket(): UseWebSocketReturn {
     };
   }, [clearReconnectTimeout, retryNow]);
 
-  return { connectionState, connectionEpoch, nativeAttention: connectionState === 'connected' ? nativeAttention : null, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
+  return { connectionState, connectionEpoch, interventionAccess: connectionState === 'connected' ? interventionAccess : null, nativeAttention: connectionState === 'connected' ? nativeAttention : null, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
 }

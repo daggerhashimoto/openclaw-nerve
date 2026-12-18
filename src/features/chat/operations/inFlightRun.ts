@@ -44,6 +44,10 @@ export interface RunReport {
 
 export function readRunReport(res: ChatHistoryResponse | null | undefined): RunReport {
   const run = parseInFlightRun(res?.inFlightRun);
+  const exact = res?.sessionInfo?.activeRunIds;
+  if (Array.isArray(exact)) {
+    return { active: exact.length > 0, run: run && exact.includes(run.runId) ? run : null };
+  }
   const reported = res?.sessionInfo?.hasActiveRun;
   return { active: run ? true : typeof reported === 'boolean' ? reported : null, run };
 }

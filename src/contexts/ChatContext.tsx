@@ -14,7 +14,8 @@
  * - Gateway event subscription (delegating to hook methods)
  * - Wiring hook outputs into the context value
  */
-import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useCallback, useRef, useEffect, useLayoutEffect, useState, useMemo, type ReactNode } from 'react';
+import { useIntervention, type Intervention } from '@/features/chat/useIntervention';
 import { useGateway } from './GatewayContext';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { replyExcerpt } from '@/features/sessions/replyMarkers';
@@ -108,6 +109,7 @@ interface ChatContextValue {
   currentToolDescription: string | null;
   handleSend: (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => Promise<SendResult | void>;
   handleAbort: () => Promise<void>;
+  intervention?: Intervention;
   handleReset: () => void;
   loadHistory: (session?: string) => Promise<void>;
   /** Start reading a room's history before it opens (the pointer is on its row) */
@@ -163,7 +165,8 @@ const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected
 const MAX_RESET_RUNS = 128;
 
 export function ChatProvider({ children }: { children: ReactNode }) {
-  const { connectionState, rpc, subscribe } = useGateway();
+  const gateway = useGateway();
+  const { connectionState, rpc, subscribe, connectionEpoch, interventionAccess } = gateway;
   const { currentSession, sessions, finishOpeningHistory, noteReply, replyMarkers, markSessionRead, resetRunsRef: sessionResets } = useSessionContext();
   const { soundEnabled, speak } = useSettings();
 
@@ -182,7 +185,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const speakRef = useRef(speak);
   const connectionStateRef = useRef(connectionState);
 
-  useEffect(() => {
+  // Before paint: a Reset answer that lands right after a new list must not meet the old one.
+  useLayoutEffect(() => {
     currentSessionRef.current = currentSession;
     sessionsRef.current = sessions;
     isGeneratingRef.current = isGenerating;
@@ -298,8 +302,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [recordHeartbeat]);
 
   // ─── Compose hooks ────────────────────────────────────────────────────────
+  const selectedRun = useCallback(() => activeRunIdRef.current ?? restoredRunIdRef.current, []);
+  const unavailableRun = useCallback((id: string) =>
+    endedRunsRef.current.has(id) || endedRunIdRef.current === id ||
+    Boolean(runsRef.current.get(id)?.finalized) || heartbeatRuns.isHeartbeat(id), [heartbeatRuns]);
+  const session = sessions.find(row => getSessionKey(row) === currentSession);
+  const { historyRpc, intervention, track, stop: handleAbort, clear: clearIntervention } =
+    useIntervention(gateway, currentSession, session, selectedRun, isGenerating, unavailableRun);
   const msgHook = useChatMessages({
-    rpc,
+    rpc: historyRpc,
     currentSessionRef,
     onLatestHeartbeat: recordHistoryHeartbeat,
     getRunReadToken,
@@ -1429,6 +1440,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         idempotencyKey,
       });
 
+      if (runOnScreen) track(ack.runId ?? idempotencyKey);
       // A read the gateway took before it accepted this send cannot speak for its run.
       runEpochRef.current += 1;
       if (ack.runId) {
@@ -1467,6 +1479,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e);
 
+      if (runOnScreen && UNCONFIRMED_SEND_ERRORS.has(errMsg)) track(idempotencyKey);
       // The Gateway may have taken the prompt while the answer was lost with the connection.
       // Read the session's history for the row the send key records before calling it a
       // failure: the reply can already be on its way, and sending it again would run it twice.
@@ -1555,25 +1568,22 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
       return unconfirmed ? { ok: false, error: errMsg, unconfirmed: true, sendKey: idempotencyKey } : { ok: false, error: errMsg };
     }
-  }, [rpc, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking, runClocks, readTail, stageRead, restoreRun, recordHistoryHeartbeat, getGeneration, scheduleHistoryRefresh, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
+  }, [rpc, track, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking, runClocks, readTail, stageRead, restoreRun, recordHistoryHeartbeat, getGeneration, scheduleHistoryRefresh, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
 
   // ─── Abort / Reset ────────────────────────────────────────────────────────
-  const handleAbort = useCallback(async () => {
-    try {
-      await rpc('chat.abort', { sessionKey: currentSessionRef.current });
-    } catch (err) {
-      console.debug('[ChatContext] Abort request failed:', err);
-    }
-  }, [rpc]);
-
+  const resetTarget = useRef<{ key: string; id?: string; epoch: number } | null>(null);
+  const guarded = (interventionAccess?.guarded ?? Boolean(session?.sessionId)) || Array.isArray(session?.activeRunIds);
   const handleReset = useCallback(() => {
+    resetTarget.current = { key: currentSession, id: session?.sessionId, epoch: connectionEpoch };
     setShowResetConfirm(true);
-  }, []);
+  }, [currentSession, session?.sessionId, connectionEpoch]);
 
   const confirmReset = useCallback(async () => {
     setShowResetConfirm(false);
+    const target = resetTarget.current;
+    resetTarget.current = null;
     const resetSession = currentSessionRef.current;
-    if (!resetSession) return;
+    if (!resetSession || (target && (target.key !== resetSession || target.epoch !== connectionEpoch))) return;
     const discardedReply = replyMarkers?.get(resetSession);
     // Take the ids before awaiting the reset, in case the user leaves this room meanwhile.
     const resetRuns = resetRunsRef.current;
@@ -1587,18 +1597,51 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const running = runClocks.get(resetSession)?.runId;
     if (running) ids.add(running);
     try {
-      await rpc('sessions.reset', { key: resetSession });
+      if ((guarded && !target?.id?.trim()) || (target && target.id !== session?.sessionId)) {
+        throw new Error('Conversation changed. Refresh and confirm again.');
+      }
+      await rpc('sessions.reset', { key: resetSession, ...(guarded ? { expectedSessionId: target?.id } : {}) });
+      // The roster and the history can both show the new conversation before this answer comes. The old
+      // one is over either way. What the screen shows decides what goes: a transcript read from the new
+      // conversation stays, one of the old conversation (or of none known) is cleared.
+      const rosterMoved = Boolean(target && sessionsRef.current.find(row => getSessionKey(row) === resetSession)?.sessionId !== target.id);
+      const shown = currentSessionRef.current === resetSession ? msgHook.heldSessionId(resetSession) : null;
+      const replaced = Boolean(target && shown && shown !== target.id);
+      if (!rosterMoved && !replaced) clearIntervention();
       if (resetRuns !== resetRunsRef.current) return;
-      if (currentSessionRef.current === resetSession) {
+      if (!rosterMoved && !replaced && currentSessionRef.current === resetSession) {
         for (const id of runsRef.current.keys()) ids.add(id);
       }
       for (const id of ids) resetRuns.set(id, resetSession);
       while (resetRuns.size > MAX_RESET_RUNS) resetRuns.delete(resetRuns.keys().next().value as string);
-      runClocks.clear(resetSession);
+      if (!replaced || ids.has(runClocks.get(resetSession)?.runId ?? '')) runClocks.clear(resetSession);
       // Evict cached room and oversized-row state for the reset session even if the user switched rooms.
       msgHook.discardHistory(resetSession);
       if (discardedReply) markSessionRead(resetSession, discardedReply);
       if (currentSessionRef.current !== resetSession) return;
+      if (replaced) {
+        for (const [id, run] of runsRef.current) if (ids.has(id)) {
+          run.finalized = true;
+          run.status = undefined;
+          run.bufferRaw = '';
+          run.bufferText = '';
+          run.unbased = undefined;
+        }
+        // The new conversation's own reply can be on screen already, from a frame or from its history.
+        const shown = activeRunIdRef.current ?? restoredRunIdRef.current;
+        if (!shown || ids.has(shown)) {
+          setIsGenerating(false);
+          setRunStartedAt(null);
+          activeRunIdRef.current = null;
+          resetStreamState();
+        }
+        // No read still out for the old conversation may bring it back.
+        resetsRef.current += 1;
+        historyRefreshSeqRef.current += 1;
+        recoveryHook.resetRecoveryState();
+        historyLoadRef.current = loadHistory(resetSession, { restart: true });
+        return;
+      }
       resetsRef.current += 1;
       const msg = systemNotice('Session reset. Starting fresh.');
       // What was loaded belongs to the conversation that is gone, and so does every read still out for it
@@ -1609,23 +1652,31 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
       historyRefreshSeqRef.current += 1;
       recoveryHook.resetRecoveryState();
-      setIsGenerating(false);
-      setRunStartedAt(null);
-      activeRunIdRef.current = null;
-      endedRunIdRef.current = null;
+      // When the roster has moved, a reply on screen that was not captured above is the new conversation's
+      const shownRun = activeRunIdRef.current ?? restoredRunIdRef.current;
+      const keepShown = rosterMoved && Boolean(shownRun) && !ids.has(shownRun!);
+      if (!keepShown) {
+        setIsGenerating(false);
+        setRunStartedAt(null);
+        activeRunIdRef.current = null;
+        endedRunIdRef.current = null;
+      }
       // Preserve finalized-run tombstones so delayed pre-reset chat_final frames cannot append
       // stale replies onto the fresh transcript, while clearing active buffers and unbased state.
-      for (const run of runsRef.current.values()) {
+      for (const [id, run] of runsRef.current) {
+        if (rosterMoved && !ids.has(id)) continue;
         run.finalized = true;
         run.status = undefined;
         run.bufferRaw = '';
         run.bufferText = '';
         run.unbased = undefined;
       }
-      pruneRunRegistry(runsRef.current, null);
-      resetStreamState();
+      pruneRunRegistry(runsRef.current, keepShown ? shownRun! : null);
+      if (!keepShown) resetStreamState();
       msgHook.setAllMessages([msg]);
       msgHook.applyMessageWindow([msg], true);
+      // The new conversation may already have rows of its own
+      if (rosterMoved) historyLoadRef.current = loadHistory(resetSession, { restart: true });
     } catch (e) {
       if (currentSessionRef.current !== resetSession) return;
       const errMsg = e instanceof Error ? e.message : String(e);
@@ -1633,9 +1684,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => [...prev, msg]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
-  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks, resetRunsRef, replyMarkers, markSessionRead]);
+  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks, resetRunsRef, replyMarkers, markSessionRead,
+    guarded, connectionEpoch, session?.sessionId, clearIntervention, loadHistory]);
 
   const cancelReset = useCallback(() => {
+    resetTarget.current = null;
     setShowResetConfirm(false);
   }, []);
 
@@ -1656,6 +1709,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     handleSend,
     handleAbort,
     handleReset,
+    intervention,
     loadHistory: loadHistory,
     prefetchHistory: msgHook.prefetchHistory,
     loadMore: msgHook.loadMore,
@@ -1679,6 +1733,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     handleSend,
     handleAbort,
     handleReset,
+    intervention,
     loadHistory,
     msgHook.prefetchHistory,
     msgHook.loadMore,

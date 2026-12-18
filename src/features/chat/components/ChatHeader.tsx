@@ -12,6 +12,7 @@ import { useGatewayLacks } from '@/lib/gatewayMethods';
 interface ChatHeaderProps {
   onReset?: () => void;
   onAbort: () => void;
+  canStop?: boolean;
   isGenerating: boolean;
   /** The open session's agent, set as the nameplate at the head of the row. */
   agentName?: string;
@@ -57,6 +58,7 @@ const selectTriggerClass =
 export function ChatHeader({
   onReset,
   onAbort,
+  canStop = true,
   isGenerating,
   agentName = 'Agent',
   sessionName,
@@ -253,16 +255,16 @@ export function ChatHeader({
                 </span>
               )}
               <span className="ml-auto shrink-0 font-mono tabular text-live-text"><RunTime fallback={elapsedMs} /></span>
-              <button
+              {canStop && <button
                 type="button"
                 onClick={onAbort}
                 aria-label="Stop generating"
-                title="Stop generating"
+                title="Stop this reply. Background processes are separate."
                 className={headerButtonClass}
               >
                 <Square size={12} aria-hidden="true" />
                 <span>Stop</span>
-              </button>
+              </button>}
             </>
           ) : (
             <span className="text-muted-foreground @max-[40rem]:sr-only">Idle</span>

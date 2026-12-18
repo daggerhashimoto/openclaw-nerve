@@ -390,6 +390,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     return room !== null && held && held.room === room && bufferRoomRef.current === room ? held.history : null;
   }, []);
 
+  /** The conversation the transcript held for this room was read from, when the gateway said so. */
+  const heldSessionId = useCallback((room: string) => heldFor(room)?.sessionId ?? null, [heldFor]);
+
   /** Whether an older page can be read for the room on screen. */
   const hasCursor = useCallback(() => Boolean(heldFor(bufferRoomRef.current)?.cursor), [heldFor]);
 
@@ -987,6 +990,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     getAllMessages,
     setAllMessages,
     discardHistory,
+    heldSessionId,
     resetMessageState,
     prefetchHistory,
     rememberBackgroundReply,
@@ -1012,6 +1016,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     getAllMessages,
     setAllMessages,
     discardHistory,
+    heldSessionId,
     resetMessageState,
     prefetchHistory,
     rememberBackgroundReply,

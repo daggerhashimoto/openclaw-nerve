@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- hook intentionally co-located with provider */
-import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useCallback, useRef, useEffect, useLayoutEffect, useState, useMemo, type ReactNode } from 'react';
 import { hasSeqGap, updateHighestSeq } from '@/features/chat/operations/realtimeState';
 import { useGateway } from './GatewayContext';
 import { useSettings } from './SettingsContext';
@@ -12,6 +12,7 @@ import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
 import { setAgentRoster } from '@/lib/agentColors';
+import { changesAccess } from '@/lib/interventionAccess';
 import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS } from '@/features/chat/operations/inFlightRun';
@@ -105,7 +106,7 @@ const IDENTITY_FILE_RETRY_MS = 60_000;
 // A refresh keeps a row's old object unless one of these differs, so every field the agents
 // column, the fleet pane and the session info panel read has to be here (run state included).
 const DIFFED_SESSION_FIELDS = [
-  'sessionId', 'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'startedAt', 'updatedAt',
+  'sessionId', 'sharingRole', 'invitedAccess', 'sendDisabledReason', 'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'startedAt', 'updatedAt',
   'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'modelProvider', 'modelInherited', 'thinking', 'thinkingLevel', 'thinkingDefault',
   'label', 'displayName', 'channel', 'parentSessionKey', 'parentId', 'endedAt',
 ] as const satisfies readonly (keyof Session)[];
@@ -250,7 +251,6 @@ interface SessionContextValue {
   /** Both event subscribers must reject frames of a successfully reset run. */
   resetRunsRef?: { current: Map<string, string> };
   noteReply?: (key: string, runId?: string, preview?: string, replyAt?: number) => void;
-  abortSession: (sessionKey: string) => Promise<void>;
   refreshSessions: () => Promise<void>;
   deleteSession: (sessionKey: string) => Promise<void>;
   /** Removes a top-level agent through agents.delete; rejects with the gateway's refusal and changes nothing then. */
@@ -277,7 +277,7 @@ function newRosterConnection(subscribePending = false) {
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connectionEpoch, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
+  const { connectionState, connectionEpoch, interventionAccess, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
   const { soundEnabled, theme } = useSettings();
   const night = theme === 'workbench-night';
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -321,6 +321,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // starts; one that answers after a later refresh has landed is an older snapshot and is dropped, and
   // one that started before a delete landed leaves the deleted rows out (key -> refreshes started by then).
   const deletedBeforeRefreshRef = useRef(new Map<string, number>());
+  // Sessions whose access changed, by the last refresh begun before the change ('*' when unkeyed).
+  const accessChangedBeforeRefreshRef = useRef(new Map<string, number>());
   // Removed agents, by id: a refresh that started before a removal drops every session of that agent.
   const removedAgentsBeforeRefreshRef = useRef(new Map<string, number>());
   const refreshStartedRef = useRef(0);
@@ -331,6 +333,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const supportsRoster = Boolean(methods?.has('sessions.subscribe') && methods.has('sessions.list'));
   // The connection, not a gateway URL or a session key, owns this bootstrap.
   const roster = useRef(newRosterConnection());
+  const currentEpoch = useRef(connectionEpoch);
+  useEffect(() => { currentEpoch.current = connectionEpoch; }, [connectionEpoch]);
   // A failed read needs discovery at the next opportunity, but must never
   // trigger the immediate follow-up reserved for an event during a refresh.
   const retryDiscovery = useRef(false);
@@ -677,7 +681,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return { ...session, identityName };
   }), [agentName, resolvedIdentityNames, sessions]);
 
-  useEffect(() => {
+  // Before paint, so a click on a row the screen shows never meets an older list.
+  useLayoutEffect(() => {
     sessionsRef.current = displaySessions;
   }, [displaySessions]);
   
@@ -965,6 +970,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSessionsReady(true);
       const deletedBefore = deletedBeforeRefreshRef.current;
       const removedAgentsBefore = removedAgentsBeforeRefreshRef.current;
+      // Rows read after an access change are new evidence, even when no listed field moved: hand them
+      // out as new objects, so guards voided by the change (useIntervention) see a newer row.
+      const accessChanged = accessChangedBeforeRefreshRef.current;
+      const renewed = new Set([...accessChanged].filter(([, startedBy]) => startedBy < refreshId).map(([key]) => key));
+      for (const key of renewed) accessChanged.delete(key);
       const newSessions = answer.rows.filter((session) => {
         const key = getSessionKey(session);
         const agentId = getSessionAgentId(key);
@@ -1025,7 +1035,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             || !sameThinkingLevels(existing.thinkingLevels, newSession.thinkingLevels)
             || !sameStrings(existing.thinkingOptions, newSession.thinkingOptions);
           
-          if (changed) {
+          if (changed || renewed.has(key) || renewed.has('*')) {
             hasChanges = true;
             return newSession;
           }
@@ -1142,6 +1152,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const unsub = subscribe((msg: GatewayEvent) => {
       const evt = msg.event;
       const p = (msg.payload || {}) as EventPayload;
+
+      if (evt === 'sessions.changed' && changesAccess(msg.payload)) {
+        const changed = (msg.payload as { sessionKey?: unknown } | undefined)?.sessionKey;
+        accessChangedBeforeRefreshRef.current.set(typeof changed === 'string' && changed ? changed : '*', refreshStartedRef.current);
+      }
 
       // A heartbeat is not work to show: it leaves the session dark.
       const beat = heartbeatRuns.observe(msg);
@@ -1535,24 +1550,47 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [defaultSessionKey, setCurrentSession]);
 
   const deleteSession = useCallback(async (sessionKey: string) => {
-    const authoritativeSessions = await listAuthoritativeSessions();
+    const connection = roster.current;
+    if (currentEpoch.current !== connectionEpoch) throw new Error('Connection changed. Confirm deletion again.');
+    const guarded = (interventionAccess?.guarded ?? sessions.some(row => Boolean(row.sessionId))) ||
+      sessions.some(row => Array.isArray(row.activeRunIds));
+    const snapshot = guarded ? await fetchAuthoritativeSessions() : null;
+    const stale = () => new Error('Conversation changed. Refresh and confirm deletion again.');
+    if (guarded && (!snapshot || snapshot.discoveryFailed || connection !== roster.current)) throw stale();
+    const authoritativeSessions = snapshot?.rows ?? await listAuthoritativeSessions();
     const descendants = findDescendantSessionKeys(sessionKey, authoritativeSessions);
     const keysToDelete = [...descendants, sessionKey];
     // The target is deleted last, so a gateway refusal would only arrive after every child is gone.
     const refusal = getSessionDeleteRefusal(keysToDelete);
     if (refusal) throw new Error(refusal);
 
+    // Validate the entire confirmation before removing the first child.
+    const observed = new Map(sessions.map(row => [getSessionKey(row), row.sessionId]));
+    if (guarded) {
+      const expected = [...findDescendantSessionKeys(sessionKey, sessions), sessionKey];
+      if (expected.length !== keysToDelete.length || keysToDelete.some(key =>
+        !expected.includes(key) || !observed.get(key)?.trim() ||
+        authoritativeSessions.find(row => getSessionKey(row) === key)?.sessionId !== observed.get(key))) throw stale();
+    }
     const deletedKeys: string[] = [];
     try {
       for (const key of keysToDelete) {
-        await rpc('sessions.delete', { key, deleteTranscript: true });
+        if (connection !== roster.current || (guarded && sessionsRef.current.find(row =>
+          getSessionKey(row) === key)?.sessionId !== observed.get(key))) throw stale();
+        await rpc('sessions.delete', { key, deleteTranscript: true,
+          ...(guarded ? { expectedSessionId: observed.get(key) } : {}) });
         deletedKeys.push(key);
       }
     } finally {
       // Mirror what the gateway actually deleted, also when a later delete in the tree failed.
-      forgetDeletedSessions(deletedKeys);
+      // A row with another ID is a replacement and stays; a row a refresh already removed is cleaned up too.
+      if (connection === roster.current) forgetDeletedSessions(deletedKeys.filter(key => {
+        const row = sessionsRef.current.find(item => getSessionKey(item) === key);
+        return !guarded || !row || row.sessionId === observed.get(key);
+      }));
     }
-  }, [findDescendantSessionKeys, forgetDeletedSessions, listAuthoritativeSessions, rpc]);
+  }, [findDescendantSessionKeys, forgetDeletedSessions, listAuthoritativeSessions, fetchAuthoritativeSessions,
+    interventionAccess?.guarded, sessions, rpc, connectionEpoch]);
 
   const removeAgent = useCallback(async (agentId: string, opts: RemoveAgentOpts) => {
     // agents.delete takes the agent's sessions, crons and (with deleteFiles) its files with it.
@@ -1685,14 +1723,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     updateSessionFromEvent(sessionKey, { label });
   }, [rpc, updateSessionFromEvent]);
 
-  const abortSession = useCallback(async (sessionKey: string) => {
-    try {
-      await rpc('chat.abort', { sessionKey });
-    } catch (err) {
-      console.error('[SessionContext] Failed to abort session:', err);
-    }
-  }, [rpc]);
-
   const value = useMemo<SessionContextValue>(() => ({
     sessions: displaySessions,
     sessionsLoading,
@@ -1710,7 +1740,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     resetRunsRef,
     noteReply: night ? markSessionUnread : undefined,
     markSessionRead,
-    abortSession,
     refreshSessions,
     deleteSession,
     removeAgent,
@@ -1723,7 +1752,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }), [
     displaySessions, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead, night, unreadSessionKeys, markSessionUnread,
-    abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
+    refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     updateSessionFromEvent, agentName, defaultSessionKey,
   ]);
 

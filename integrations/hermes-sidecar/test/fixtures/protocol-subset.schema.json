@@ -196,6 +196,10 @@
    "since": "2026.8",
    "scope": "operator.read"
   },
+  "sessions.abort": {
+   "since": "<=2026.7",
+   "scope": "operator.write"
+  },
   "sessions.describe": {
    "since": "<=2026.7",
    "scope": "operator.read"

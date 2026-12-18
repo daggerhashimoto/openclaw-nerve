@@ -112,6 +112,7 @@ export const METHODS: readonly MethodEntry[] = [
   m('plugin.approval.list', 'operator.approvals', 'unsupported', 'v1-out', 'Hermes has no OpenClaw plugin approval queue'),
   m('plugin.approval.resolve', 'operator.approvals', 'unsupported', 'v1-out', 'Hermes exec decisions cannot resolve OpenClaw plugin approvals'),
   m('progressCard.get', 'operator.read', 'unsupported', 'v1-out', 'Hermes does not store native progress cards'),
+  m('sessions.abort', 'operator.write', 'unsupported', 'v1-out', 'Hermes supports chat.abort, not the session abort alias'),
   m('sessions.describe', 'operator.read', 'unsupported', 'v1-out', 'Hermes has no native session description with exact run identities'),
   m('sessions.processes.list', 'operator.read', 'unsupported', 'v1-out', 'Hermes does not expose a background process registry'),
   m('sessions.processes.stop', 'operator.write', 'unsupported', 'v1-out', 'Hermes cannot stop individual background process instances'),

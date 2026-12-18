@@ -40,6 +40,8 @@ function OlderHistoryError({ error, onRetry }: { error: string | null; onRetry?:
     </div>
   );
 }
+import type { Intervention } from './useIntervention';
+import { InputQueue } from './InterventionControls';
 import { LiveHorizon } from './LiveHorizon';
 import { RunClock } from './components/RunClock';
 import { InputBar, type InputBarHandle } from './InputBar';
@@ -57,6 +59,7 @@ interface ChatPanelProps {
   messages: ChatMsg[];
   onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
   onAbort: () => void;
+  intervention?: Intervention;
   isGenerating: boolean;
   stream: ChatStreamState;
   processingStage?: ProcessingStage;
@@ -180,7 +183,7 @@ function memoriesHold(msg: ChatMsg, query: string): boolean {
 /** Main chat panel with message list, infinite scroll, search, and input bar. */
 export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function ChatPanel({
   messages, night = false, replyMarker, onReadReply,
-  onSend, onAbort, isGenerating, stream,
+  onSend, onAbort, intervention, isGenerating, stream,
   processingStage,
   lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, searchTarget, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
@@ -898,6 +901,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       <ChatHeader
         onReset={onReset}
         onAbort={onAbort}
+        canStop={intervention?.canStop === true}
         isGenerating={isGenerating}
         agentName={agentName}
         sessionName={sessionName}
@@ -1010,6 +1014,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       </div>
 
       {/* An agent's question waits above the composer it would otherwise be typed into */}
+      {intervention && <InputQueue value={intervention} />}
       {questionDock}
 
       {/* Input area */}

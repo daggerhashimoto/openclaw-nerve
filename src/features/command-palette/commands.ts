@@ -14,7 +14,7 @@ export interface CommandActions {
   onToggleSound: () => void;
   onSettings: () => void;
   onSearch: () => void;
-  onAbort: () => void;
+  onAbort?: () => void;
   onSetTheme: (theme: ThemeName) => void;
   onSetFont: (font: FontName) => void;
   onTtsProviderChange: (provider: TTSProvider) => void;
@@ -64,14 +64,14 @@ export function createCommands(actions: CommandActions): Command[] {
       category: 'navigation',
       keywords: ['find', 'filter'],
     },
-    {
+    ...(actions.onAbort ? [{
       id: 'abort',
       label: 'Stop generation',
       shortcut: 'Esc',
       action: actions.onAbort,
-      category: 'actions',
+      category: 'actions' as const,
       keywords: ['cancel', 'stop', 'abort'],
-    },
+    }] : []),
     {
       id: 'new-session',
       label: 'Create session',

@@ -52,7 +52,7 @@ const IN_FLIGHT = {
 
 interface Room {
   history: unknown[];
-  sessionInfo?: { hasActiveRun: boolean };
+  sessionInfo?: { hasActiveRun: boolean; activeRunIds?: string[] };
   inFlightRun?: Omit<typeof IN_FLIGHT, 'events'> & { events: Array<ReturnType<typeof runEvent>> };
   /** The gateway fits the snapshot into what a long read leaves of its byte budget. */
   trimLongReads?: boolean;
@@ -72,9 +72,13 @@ describe('ChatContext when coming back to a room mid-run', () => {
     vi.useRealTimers();
   });
 
-  async function setup(open: string) {
+  async function setup(open: string, exactStop = false) {
+    const stopAccess = exactStop ? {
+      methods: new Set(['chat.history', 'chat.abort']),
+      interventionAccess: { guarded: true, stop: true, read: false, write: false, custody: true },
+    } : {};
     let handler: ((msg: GatewayEvent) => void) | null = null;
-    const gateway = { connectionState: 'connected' as ConnectionState, currentSession: open };
+    const gateway = { connectionState: 'connected' as ConnectionState, currentSession: open, sessionId: '' };
     const rooms: Record<string, Room> = {
       [MAIN]: { history: [prompt] },
       [LINUS]: { history: [linusRow] },
@@ -135,6 +139,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
 
     vi.doMock('./GatewayContext', () => ({
       useGateway: () => ({
+        ...stopAccess,
         connectionState: gateway.connectionState,
         rpc: rpcMock,
         subscribe: (h: (msg: GatewayEvent) => void) => {
@@ -149,7 +154,9 @@ describe('ChatContext when coming back to a room mid-run', () => {
       if (replyMarkers.get(key) === expected) replyMarkers.delete(key);
     });
     vi.doMock('./SessionContext', () => ({
-      useSessionContext: () => ({ currentSession: gateway.currentSession, sessions: [], replyMarkers, markSessionRead, noteReply }),
+      useSessionContext: () => ({ currentSession: gateway.currentSession,
+        sessions: gateway.sessionId ? [{ key: gateway.currentSession, sessionId: gateway.sessionId,
+          ...(exactStop ? { hasActiveRun: true, activeRunIds: [RUN] } : {}) }] : [], replyMarkers, markSessionRead, noteReply }),
     }));
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
@@ -221,6 +228,144 @@ describe('ChatContext when coming back to a room mid-run', () => {
   }
 
   const activity = (chat: ChatApi) => chat.activityLog.map((e) => [e.id, e.phase, e.startedAt]);
+
+  it('offers exact Stop when returning to a Thinking room with no snapshot or stream', async () => {
+    const t = await setup(LINUS, true);
+    t.rooms[MAIN] = { history: [prompt], sessionId: 'physical', sessionInfo: { hasActiveRun: true, activeRunIds: [RUN] } };
+    t.rerenderWith({ currentSession: MAIN, sessionId: 'physical' });
+    await waitFor(() => expect(t.getChat().intervention?.canStop).toBe(true));
+    expect(t.getChat().isGenerating).toBe(true);
+    const stop = t.getChat().handleAbort;
+    await act(async () => stop());
+    expect(t.calls('chat.abort')).toEqual([['chat.abort', { sessionKey: MAIN, sessionId: 'physical', runId: RUN }]]);
+  });
+
+  it('resets only the confirmed incarnation and never retries a stale refusal', async () => {
+    const t = await setup(MAIN);
+    t.rerenderWith({ sessionId: 'physical' });
+    act(() => t.getChat().handleReset());
+    t.rerenderWith({ sessionId: 'replacement' });
+    await act(async () => t.getChat().confirmReset());
+    expect(t.calls('sessions.reset')).toHaveLength(0);
+    act(() => t.getChat().handleReset());
+    t.failReset();
+    await act(async () => t.getChat().confirmReset());
+    expect(t.calls('sessions.reset')).toEqual([['sessions.reset', { key: MAIN, expectedSessionId: 'replacement' }]]);
+  });
+
+  it('retires the old conversation when the roster shows the new one before the reset answers', async () => {
+    const t = await setup(MAIN);
+    t.rerenderWith({ sessionId: 'physical' });
+    t.emit('chat', t.chatFrame({ state: 'delta', seq: 1, deltaText: 'Old half' }));
+    act(() => t.getChat().handleReset());
+    t.deferred.reset = null as unknown as () => void;
+    let pending!: Promise<void>;
+    act(() => { pending = t.getChat().confirmReset(); });
+    t.rooms[MAIN] = { history: [{ ...prompt, content: 'New question' }], sessionId: 'replacement' };
+    t.rerenderWith({ sessionId: 'replacement' });
+    await act(async () => { t.deferred.reset!(); await pending; });
+    await t.settle();
+    const texts = () => t.getChat().messages.map(m => m.rawText);
+    expect(texts()).toEqual(['New question']);
+    expect(t.getChat().isGenerating).toBe(false);
+    const message = (content: string) => ({ role: 'assistant', content: [{ type: 'text', text: content }], timestamp: NOW + 5_000 });
+    t.emit('chat', t.chatFrame({ state: 'final', message: message('Old answer') }));
+    expect(texts()).toEqual(['New question']);
+    t.emit('chat', t.chatFrame({ state: 'final', runId: 'fresh', message: message('New answer') }));
+    expect(texts()).toEqual(['New question', 'New answer']);
+  });
+
+  it('keeps the reply of the new conversation that history showed before the reset answered and the roster moved', async () => {
+    const t = await setup(MAIN);
+    t.rooms[MAIN] = { history: [prompt], sessionId: 'physical' };
+    t.rerenderWith({ sessionId: 'physical' });
+    await act(async () => { await t.getChat().loadHistory(); });
+    act(() => t.getChat().handleReset());
+    t.deferred.reset = null as unknown as () => void;
+    let pending!: Promise<void>;
+    act(() => { pending = t.getChat().confirmReset(); });
+    t.rooms[MAIN] = { history: [{ ...prompt, content: 'New question' }], sessionId: 'replacement',
+      sessionInfo: { hasActiveRun: true }, inFlightRun: { ...IN_FLIGHT, runId: 'fresh' } };
+    await act(async () => { await t.getChat().loadHistory(); });
+    expect(t.getChat().isGenerating).toBe(true);
+    await act(async () => { t.deferred.reset!(); await pending; });
+    t.rerenderWith({ sessionId: 'replacement' });
+    await t.settle();
+    const texts = () => t.getChat().messages.map(m => m.rawText);
+    expect(texts()).toEqual(['New question']);
+    expect(t.getChat().isGenerating).toBe(true);
+    t.emit('chat', t.chatFrame({ state: 'final', runId: 'fresh',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'New answer' }], timestamp: NOW + 5_000 } }));
+    expect(texts()).toEqual(['New question', 'New answer']);
+  });
+
+  it('keeps a reply of the new conversation that an empty read restored before the reset answered', async () => {
+    const t = await setup(MAIN);
+    t.rerenderWith({ sessionId: 'physical' });
+    act(() => t.getChat().handleReset());
+    t.deferred.reset = null as unknown as () => void;
+    let pending!: Promise<void>;
+    act(() => { pending = t.getChat().confirmReset(); });
+    t.rooms[MAIN] = { history: [], sessionId: 'replacement', sessionInfo: { hasActiveRun: true }, inFlightRun: { ...IN_FLIGHT, runId: 'fresh' } };
+    t.rerenderWith({ sessionId: 'replacement' });
+    await act(async () => { await t.getChat().loadHistory(); });
+    expect(t.getChat().isGenerating).toBe(true);
+    await act(async () => { t.deferred.reset!(); await pending; });
+    await t.settle();
+    expect(t.getChat().isGenerating).toBe(true);
+    t.emit('chat', t.chatFrame({ state: 'final', runId: 'fresh',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'New answer' }], timestamp: NOW + 5_000 } }));
+    expect(t.getChat().messages.map(m => m.rawText)).toContain('New answer');
+  });
+
+  it('clears the old transcript when the new conversation is empty and the roster moved first', async () => {
+    const t = await setup(MAIN);
+    t.rooms[MAIN] = { history: [prompt], sessionId: 'physical' };
+    t.rerenderWith({ sessionId: 'physical' });
+    await act(async () => { await t.getChat().loadHistory(); });
+    act(() => t.getChat().handleReset());
+    t.deferred.reset = null as unknown as () => void;
+    let pending!: Promise<void>;
+    act(() => { pending = t.getChat().confirmReset(); });
+    t.rooms[MAIN] = { history: [], sessionId: 'replacement' };
+    t.rerenderWith({ sessionId: 'replacement' });
+    await act(async () => { t.deferred.reset!(); await pending; });
+    await t.settle();
+    expect(t.getChat().messages.map(m => m.rawText)).not.toContain(prompt.content);
+  });
+
+  it('keeps the new reply and ignores an old read when the new conversation is open before the reset answers', async () => {
+    const t = await setup(MAIN);
+    t.rooms[MAIN] = { history: [prompt], sessionId: 'physical' };
+    t.rerenderWith({ sessionId: 'physical' });
+    act(() => t.getChat().handleReset());
+    t.deferred.reset = null as unknown as () => void;
+    let pending!: Promise<void>;
+    act(() => { pending = t.getChat().confirmReset(); });
+
+    const texts = () => t.getChat().messages.map(m => m.rawText);
+    t.hold.reads = true;
+    t.emit('session.message', { sessionKey: MAIN, message: { role: 'user', content: 'ping' } });
+    await t.settle();
+    const old = t.held.splice(0);
+    expect(old.length).toBeGreaterThan(0);
+
+    t.hold.reads = false;
+    t.rooms[MAIN] = { history: [{ ...prompt, content: 'New question' }], sessionId: 'replacement',
+      sessionInfo: { hasActiveRun: true }, inFlightRun: { ...IN_FLIGHT, runId: 'fresh' } };
+    t.rerenderWith({ sessionId: 'replacement' });
+    await act(async () => { await t.getChat().loadHistory(); });
+    expect(t.getChat().isGenerating).toBe(true);
+
+    t.hold.reads = true;
+    await act(async () => { t.deferred.reset!(); await pending; });
+    expect(t.getChat().isGenerating).toBe(true);
+    await t.releaseReads();
+    expect(texts()).toEqual(['New question']);
+    await act(async () => { for (const answer of old) answer(); });
+    await t.settle();
+    expect(texts()).toEqual(['New question']);
+  });
 
   describe('a reply that finishes in another room', () => {
     const text = 'Found it: the disk is full.';

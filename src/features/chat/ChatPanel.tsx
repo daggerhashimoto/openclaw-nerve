@@ -41,7 +41,7 @@ function OlderHistoryError({ error, onRetry }: { error: string | null; onRetry?:
   );
 }
 import type { Intervention } from './useIntervention';
-import { InputQueue } from './InterventionControls';
+import { InputQueue, ProcessList } from './InterventionControls';
 import { LiveHorizon } from './LiveHorizon';
 import { RunClock } from './components/RunClock';
 import { InputBar, type InputBarHandle } from './InputBar';
@@ -902,6 +902,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         onReset={onReset}
         onAbort={onAbort}
         canStop={intervention?.canStop === true}
+        processes={intervention?.processes && <ProcessList key={intervention.processes.revision} target={intervention.processes} />}
         isGenerating={isGenerating}
         agentName={agentName}
         sessionName={sessionName}

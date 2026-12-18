@@ -1,10 +1,10 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { useGateway } from '@/contexts/GatewayContext';
 import type { GatewayEvent, InterventionRead, Session } from '@/types';
 import { readInterventionAccess } from '@/lib/interventionAccess';
 import { actionsFor, reconcileInputs } from './intervention';
-import { InputQueue } from './InterventionControls';
+import { InputQueue, ProcessList } from './InterventionControls';
 import { useIntervention } from './useIntervention';
 
 const key = 'agent:main:main';
@@ -37,14 +37,22 @@ function setup({ viewer = true, relay = false, listed = methods, modern = true }
   let run: string | null = 'visible';
   const selected = () => run;
   const ended = new Set<string>();
+  // Session list reads as SessionContext reports them: every chat counts as read by each one.
+  let reads = 1;
+  const listeners = new Set<() => void>();
+  const evidence = {
+    started: () => reads, readAt: () => reads,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+  const rosterRead = () => act(() => { reads += 1; listeners.forEach(listener => listener()); });
   const hook = renderHook(({ row, epoch }: { row: Session; epoch: number }) =>
-    useIntervention({ ...gateway, connectionEpoch: epoch }, row.key!, row, selected, true, id => ended.has(id)),
+    useIntervention({ ...gateway, connectionEpoch: epoch }, row.key!, row, selected, true, id => ended.has(id), evidence),
   { initialProps: { row: session as Session, epoch: 1 } });
   const read = async (result: unknown = history()) => {
     rpc.mockResolvedValueOnce(result);
     await act(async () => { await hook.result.current.historyRpc('chat.history', { sessionKey: key }); });
   };
-  return { ...hook, rpc, read, ended, emit: (msg: GatewayEvent) => event(msg), select: (id: string | null) => { run = id; } };
+  return { ...hook, rpc, read, ended, rosterRead, emit: (msg: GatewayEvent) => event(msg), select: (id: string | null) => { run = id; } };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -53,7 +61,7 @@ describe('native intervention', () => {
   it('restricts the shared relay to its existing stop right, without queue/process access', async () => {
     const h = setup({ viewer: false, relay: true });
     await h.read();
-    expect(h.result.current.intervention).toMatchObject({ rows: [], canStop: true });
+    expect(h.result.current.intervention).toMatchObject({ rows: [], canStop: true, processes: undefined });
     await act(async () => { await h.result.current.stop(); await h.result.current.stop(); });
     expect(h.rpc.mock.calls.filter(([m]) => m === 'chat.abort')).toEqual([
       ['chat.abort', { sessionKey: key, sessionId, runId: 'visible' }],
@@ -299,6 +307,7 @@ describe('native intervention', () => {
     await h.read();
     const q = h.result.current.intervention!;
     expect(q.actions(q.rows[0])).toEqual([]);
+    expect(q.processes?.canStop).toBe(false);
     expect(q.canStop).toBe(false);
   });
 
@@ -684,5 +693,142 @@ describe('native intervention', () => {
     await h.read(nextRead);
     expect(h.result.current.intervention?.canStop).toBe(false);
     expect(h.result.current.intervention?.notice).toBe('Stop requested for this reply.');
+  });
+
+  it('does not keep a process confirmation when a refresh replaces the instance or session', async () => {
+    const h = setup({ listed: ['sessions.processes.list', 'sessions.processes.stop'] });
+    const item = { name: 'Build', status: 'running', processId: 'process', instanceId: 'old', canStop: true };
+    h.rpc.mockResolvedValueOnce({ sessionId, processes: [item], truncated: false })
+      .mockResolvedValueOnce({ sessionId, processes: [{ ...item, instanceId: 'new', canStop: false }], truncated: false })
+      .mockResolvedValueOnce({ sessionId: 'other', processes: [item], truncated: false });
+    render(<ProcessList target={h.result.current.intervention!.processes!} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    fireEvent.click(await screen.findByText('Stop process'));
+    expect(screen.getByText('Confirm stop')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Refresh'));
+    expect(await screen.findByText('Build')).toBeInTheDocument();
+    expect(screen.queryByText('Confirm stop')).not.toBeInTheDocument();
+    expect(screen.queryByText('Stop process')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Refresh'));
+    expect(await screen.findByText(/Process list changed/)).toBeInTheDocument();
+    expect(screen.queryByText('Build')).not.toBeInTheDocument();
+    expect(h.rpc.mock.calls.every(([method]) => method === 'sessions.processes.list')).toBe(true);
+  });
+
+  it('lists on demand, requires explicit confirmation and targets exactly one process instance', async () => {
+    const h = setup({ listed: ['sessions.processes.list', 'sessions.processes.stop'] });
+    const item = { name: 'Build', status: 'running', processId: 'process', instanceId: 'instance', canStop: true };
+    h.rpc.mockResolvedValueOnce({ sessionId, processes: [item], truncated: true })
+      .mockResolvedValueOnce({ requested: true }).mockResolvedValueOnce({ sessionId, processes: [], truncated: false });
+    render(<ProcessList target={h.result.current.intervention!.processes!} />);
+    expect(h.rpc).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    fireEvent.click(await screen.findByText('Stop process'));
+    expect(h.rpc).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('Confirm stop'));
+    await waitFor(() => expect(h.rpc).toHaveBeenCalledTimes(3));
+    expect(h.rpc.mock.calls[1]).toEqual(['sessions.processes.stop', {
+      key, sessionId, processId: 'process', instanceId: 'instance',
+    }]);
+    expect(await screen.findByText(/Stop requested/)).toBeInTheDocument();
+  });
+
+  it.each([new Error('timeout'), {}])('lets a process stop that was not confirmed be tried again from a fresh list (%j)', async (outcome) => {
+    const h = setup({ listed: ['sessions.processes.list', 'sessions.processes.stop'] });
+    const list = { sessionId, truncated: false,
+      processes: [{ name: 'Build', status: 'running', processId: 'process', instanceId: 'instance', canStop: true }] };
+    let stops = 0;
+    h.rpc.mockImplementation(async method => {
+      if (method === 'sessions.processes.list') return list;
+      stops += 1;
+      if (stops > 1) return { requested: true };
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    });
+    render(<ProcessList target={h.result.current.intervention!.processes!} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    fireEvent.click(await screen.findByText('Stop process'));
+    fireEvent.click(screen.getByText('Confirm stop'));
+    expect(await screen.findByText(/Stop not confirmed/)).toBeInTheDocument();
+    if (outcome instanceof Error) fireEvent.click(screen.getByText('Refresh'));
+    fireEvent.click(await screen.findByText('Stop process'));
+    expect(stops).toBe(1);
+    fireEvent.click(screen.getByText('Confirm stop'));
+    expect(await screen.findByText(/Stop requested/)).toBeInTheDocument();
+    expect(stops).toBe(2);
+    expect(screen.queryByText('Stop process')).not.toBeInTheDocument();
+  });
+
+  it('keeps the process list for a viewer whose gateway offers own inputs but no history', async () => {
+    vi.useFakeTimers();
+    const h = setup({ listed: ['sessions.processes.list', 'chat.pendingInputs.own'] });
+    h.rpc.mockResolvedValue({ ...history([]), pendingInputs: { items: [] } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(h.rpc).toHaveBeenCalledWith('chat.pendingInputs.own', { sessionKey: key });
+    const before = h.result.current.intervention?.processes?.revision;
+    expect(before).toBeDefined();
+    // An access change starts the list over under a new revision, which closes an open dialog.
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, accessChanged: true } }));
+    expect(h.result.current.intervention?.processes?.revision).not.toBe(before);
+  });
+
+  it('keeps the process list when an own-input read fails', async () => {
+    vi.useFakeTimers();
+    const h = setup({ listed: ['sessions.processes.list', 'chat.pendingInputs.own'] });
+    h.rpc.mockRejectedValue(new Error('timeout'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(h.rpc).toHaveBeenCalledWith('chat.pendingInputs.own', { sessionKey: key });
+    expect(h.result.current.intervention?.processes).toBeDefined();
+  });
+
+  it('offers no process stop after an access change until a session list read begun after it lands', async () => {
+    const h = setup();
+    await h.read();
+    expect(h.result.current.intervention?.processes?.canStop).toBe(true);
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, accessChanged: true } }));
+    expect(h.result.current.intervention?.processes?.canStop).toBe(false);
+    await h.read();
+    h.rerender({ row: session, epoch: 1 });
+    expect(h.result.current.intervention?.processes?.canStop).toBe(false);
+    // A chat event patches the row into a new object; that is no list read.
+    h.rerender({ row: { ...session }, epoch: 1 });
+    expect(h.result.current.intervention?.processes?.canStop).toBe(false);
+    h.rosterRead();
+    expect(h.result.current.intervention?.processes?.canStop).toBe(true);
+  });
+
+  it('names each process stop and moves focus into the confirmation and back', async () => {
+    const h = setup({ listed: ['sessions.processes.list', 'sessions.processes.stop'] });
+    const build = { name: 'Build', status: 'running', processId: 'p-build', instanceId: 'build', canStop: true };
+    const watch = { name: 'Watch', status: 'running', processId: 'p-watch', instanceId: 'watch', canStop: true };
+    h.rpc.mockResolvedValueOnce({ sessionId, processes: [build, watch], truncated: false });
+    render(<ProcessList target={h.result.current.intervention!.processes!} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    const stopWatch = await screen.findByRole('button', { name: 'Stop process Watch (p-watch)' });
+    expect(screen.getByRole('button', { name: 'Stop process Build (p-build)' })).toBeInTheDocument();
+    fireEvent.click(stopWatch);
+    const prompt = screen.getByRole('group', { name: 'Stop Watch (p-watch)?' });
+    expect(prompt).toContainElement(screen.getByRole('button', { name: 'Confirm stop of Watch (p-watch)' }));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Stop process Watch (p-watch)' })).toHaveFocus();
+  });
+
+  it("keeps each chat's voided Stop until a list read lifts it, also across room switches", async () => {
+    const h = setup();
+    h.select(null);
+    h.rerender({ row: roster, epoch: 1 });
+    await h.read(exact);
+    expect(h.result.current.intervention?.canStop).toBe(true);
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: key, accessChanged: true } }));
+    const other = { key: 'agent:main:other', sessionId: 'other-1', hasActiveRun: true, activeRunIds: ['other-run'] };
+    h.rerender({ row: other, epoch: 1 });
+    act(() => h.emit({ type: 'event', event: 'sessions.changed', payload: { sessionKey: other.key, accessChanged: true } }));
+    h.rerender({ row: { ...roster }, epoch: 1 });
+    await h.read(exact);
+    expect(h.result.current.intervention?.canStop).toBe(false);
+    h.rosterRead();
+    await h.read(exact);
+    expect(h.result.current.intervention?.canStop).toBe(true);
   });
 });

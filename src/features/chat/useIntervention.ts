@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { changesAccess } from '@/lib/interventionAccess';
 import type { useGateway } from '@/contexts/GatewayContext';
+import type { RosterEvidence } from '@/contexts/SessionContext';
 import { getSessionKey, type InterventionRead, type Session } from '@/types';
 import {
   actionsFor, inputOutcome, inputRequest, reconcileInputs, validId, writable,
@@ -20,6 +21,9 @@ type Display = {
   snapshotFree?: boolean;
   ready?: boolean;
   more?: number;
+  revision: number;
+  /** A read of this session has answered since the last invalidation; process access needs no more. */
+  listed?: boolean;
 };
 
 export interface Intervention {
@@ -32,6 +36,10 @@ export interface Intervention {
   refresh: () => void;
   hideNotice: () => void;
   more?: () => void;
+  processes?: {
+    key: string; sessionId: string; canStop: boolean; rpc: Rpc; revision: string;
+    current: () => boolean;
+  };
 }
 
 type Controller = {
@@ -44,7 +52,22 @@ type Controller = {
   hideNotice: () => void;
 };
 
-const empty: Display = { rows: [] };
+const empty: Display = { rows: [], revision: 0 };
+
+/** What an access or incarnation change voided, with the latest list read begun before it. */
+type Invalidation = { row: Session; replaced: boolean; epoch: number; before: number };
+
+/**
+ * Whether the roster still offers only evidence that the change voided. A replaced incarnation never
+ * comes back. Otherwise a list read begun after the change is needed; chat events that patch the row
+ * are not one. Without list read evidence (older callers), only a new row object counts.
+ */
+function voids(stale: Invalidation | undefined, row: Session | undefined, epoch: number, sessionId: string | undefined,
+  key: string, roster?: RosterEvidence) {
+  if (!stale || !row || stale.epoch !== epoch || getSessionKey(stale.row) !== key) return false;
+  if (stale.replaced && stale.row.sessionId === sessionId) return true;
+  return roster ? roster.readAt(key) <= stale.before : stale.row === row;
+}
 
 function denied(error: unknown) {
   const code = (error as { code?: string })?.code;
@@ -82,6 +105,7 @@ function stopTarget(row: Session | undefined, display: Display, selected: string
 export function useIntervention(
   gateway: Gateway, key: string, row: Session | undefined,
   selectedRun: () => string | null, generating: boolean, unavailable: (id: string) => boolean,
+  evidence?: RosterEvidence,
 ) {
   const { rpc, methods, interventionAccess: access, connectionState, connectionEpoch, subscribe } = gateway;
   const sessionId = row?.sessionId;
@@ -91,12 +115,13 @@ export function useIntervention(
   const enabled = connectionState === 'connected' && Boolean(key && validId(sessionId) && (access?.read || access?.stop) && methods);
   const history = enabled && methods?.has('chat.history') && modern;
   const write = enabled && access?.write && row && writable(row);
+  const processes = enabled && access?.read && methods?.has('sessions.processes.list');
   const own = enabled && access?.profileId && methods?.has('chat.pendingInputs.own');
   const [revision, setRevision] = useState(0);
-  const scope = useMemo(() => ({ key, sessionId, enabled, history, write, own, modern, connectionState, connectionEpoch,
+  const scope = useMemo(() => ({ key, sessionId, enabled, history, write, processes, own, modern, connectionState, connectionEpoch,
     profile: access?.profileId, custody: access?.custody, read: access?.read, stop: access?.stop, methods,
     role: row?.sharingRole, invite: row?.invitedAccess, denied: row?.sendDisabledReason, revision }),
-  [key, sessionId, enabled, history, write, own, modern, connectionState, connectionEpoch,
+  [key, sessionId, enabled, history, write, processes, own, modern, connectionState, connectionEpoch,
     access?.profileId, access?.custody, access?.read, access?.stop, methods, row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, revision]);
   const [value, publish] = useState<{ scope: object; display: Display }>();
   const display = value?.scope === scope ? value.display : empty;
@@ -119,19 +144,28 @@ export function useIntervention(
     display.exact?.length !== 0;
   const allowed = Boolean(write && display.ready && !display.busy);
   // A fresh history response cannot re-authorize the roster evidence that
-  // a permission or incarnation change just invalidated.
-  const invalidated = useRef<{ row: Session; replaced: boolean; epoch: typeof connectionEpoch } | null>(null);
+  // a permission or incarnation change just invalidated. Kept per session, so a change in one chat
+  // does not lift another's.
+  const invalidated = useRef(new Map<string, Invalidation>());
+  // The same evidence for process Stop, which is drawn from it, as state for rendering.
+  const [voided, setVoided] = useState<ReadonlyMap<string, Invalidation>>(() => new Map());
+  const rosterVoided = voids(voided.get(key), row, connectionEpoch, sessionId, key, evidence);
+  // A list read that lifts an invalidation shows Stop again, also when it changed no row.
+  useEffect(() => evidence?.subscribe(() => {
+    const lifted = [...invalidated.current].filter(([room, stale]) => !stale.replaced && evidence.readAt(room) > stale.before);
+    if (!lifted.length) return;
+    for (const [room] of lifted) invalidated.current.delete(room);
+    setVoided(new Map(invalidated.current));
+  }), [evidence]);
   const [targetRun, setTargetRun] = useState<string>();
   // Re-read live refs both after frames and immediately before dispatch.
   const resolveStop = useCallback((state: Display) => {
     if (!enabled || !access?.stop || !generating || !methods?.has('chat.abort') ||
         !row || row.sessionId !== sessionId || getSessionKey(row) !== key) return;
-    const stale = invalidated.current;
-    if (stale && stale.epoch === connectionEpoch && (stale.row === row ||
-        (stale.replaced && stale.row.sessionId === sessionId && getSessionKey(stale.row) === key))) return;
+    if (voids(invalidated.current.get(key), row, connectionEpoch, sessionId, key, evidence)) return;
     const id = stopTarget(row, state, selectedRun());
     return id && !unavailable(id) ? id : undefined;
-  }, [enabled, access?.stop, generating, methods, row, sessionId, key, selectedRun, unavailable, connectionEpoch]);
+  }, [enabled, access?.stop, generating, methods, row, sessionId, key, selectedRun, unavailable, connectionEpoch, evidence]);
   const syncTarget = useCallback(() => {
     const next = resolveStop(display);
     if (targetRun !== next) setTargetRun(next);
@@ -141,11 +175,11 @@ export function useIntervention(
   const stopToken = useMemo(() => ({ scope, targetRun, canStop }), [scope, targetRun, canStop]);
   const actions = useCallback((input: PendingInput) => allowed && methods
     ? actionsFor(input, methods, active) : [], [allowed, methods, active]);
-  const latest = useRef({ scope, actions, canStop, subscribe, resolveStop, stopToken, row });
-  useLayoutEffect(() => { latest.current = { scope, actions, canStop, subscribe, resolveStop, stopToken, row }; });
+  const latest = useRef({ scope, actions, canStop, subscribe, resolveStop, stopToken, row, evidence });
+  useLayoutEffect(() => { latest.current = { scope, actions, canStop, subscribe, resolveStop, stopToken, row, evidence }; });
 
   useLayoutEffect(() => {
-    if (!enabled || !sessionId || !methods || (!history && !own && !access?.stop)) return;
+    if (!enabled || !sessionId || !methods || (!history && !processes && !own && !access?.stop)) return;
     const id = JSON.stringify([key, sessionId]);
     const local = submissions.get(id) ?? new Set<string>();
     submissions.set(id, local);
@@ -180,15 +214,17 @@ export function useIntervention(
     }
     function invalidateStop(replaced: boolean) {
       const roster = latest.current.row;
-      if (roster) invalidated.current = { row: roster, replaced, epoch: scope.connectionEpoch };
+      if (!roster) return;
+      invalidated.current.set(key, { row: roster, replaced, epoch: scope.connectionEpoch, before: latest.current.evidence?.started() ?? 0 });
+      setVoided(new Map(invalidated.current));
     }
     function clear() {
       ++seq;
       ++operation;
       clearTimeout(timer);
       clearTimeout(poll);
-      set({ ...empty, ready: false, busy: false, exact: undefined, snapshotFree: false, runId: undefined, active: false, more: undefined,
-        notice: undefined });
+      set({ ...empty, ready: false, listed: false, busy: false, exact: undefined, snapshotFree: false, runId: undefined, active: false, more: undefined,
+        notice: undefined, revision: state.revision + 1 });
     }
     function schedule() {
       clearTimeout(timer);
@@ -237,7 +273,7 @@ export function useIntervention(
         : row.locked && row.note === UNRESOLVED ? { ...row, locked: false, note: undefined } : row);
       const ready = !ownOnly && (!info || writable(info));
       const active = Array.isArray(exact) ? exact.length > 0 : runId ? true : info?.hasActiveRun;
-      set({ rows: held, more: access?.read ? more : undefined, ready,
+      set({ rows: held, more: access?.read ? more : undefined, ready, listed: true,
         snapshotFree: read.inFlightRun == null && info?.hasActiveRun !== false,
         exact: Array.isArray(exact) ? exact : undefined, runId: lastStop === runId ? undefined : runId, active,
         ...(retryStop ? { stopping: undefined } : {}),
@@ -254,7 +290,8 @@ export function useIntervention(
         const read = await rpc('chat.pendingInputs.own', { sessionKey: key, ...(before ? { before } : {}) });
         if (current() && seq === request) apply(read as InterventionRead, true, request, before);
       } catch {
-        if (current() && seq === request) { clear(); set({ notice: 'Could not check pending inputs.' }); }
+        // A failed read of the own inputs says nothing about the session: only the rows go.
+        if (current() && seq === request) set({ rows: [], more: undefined, notice: 'Could not check pending inputs.' });
       }
     }
     const observe: Rpc = async (method, params, options) => {
@@ -402,7 +439,7 @@ export function useIntervention(
       off();
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [scope, enabled, key, sessionId, methods, access?.custody, access?.read, access?.stop, access?.profileId, history, own, rpc, submissions, attempts, selectedRun]);
+  }, [scope, enabled, key, sessionId, methods, access?.custody, access?.read, access?.stop, access?.profileId, history, processes, own, rpc, submissions, attempts, selectedRun]);
 
   // Keep the ChatState context stable while only stream text changes.
   return useMemo(() => {
@@ -416,6 +453,12 @@ export function useIntervention(
         else current()?.hideNotice();
       },
       more: display.more ? () => current()?.refresh(display.more) : undefined,
+      processes: processes && sessionId && display.listed !== false ? {
+        key, sessionId, rpc, canStop: Boolean(write && !rosterVoided && methods?.has('sessions.processes.stop')),
+        revision: JSON.stringify([connectionEpoch, key, sessionId, revision, display.revision, write, rosterVoided,
+          row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, access?.profileId]),
+        current: () => Boolean(current()),
+      } : undefined,
     } : undefined;
     return {
       historyRpc, intervention,
@@ -438,6 +481,7 @@ export function useIntervention(
       },
       clear: () => current()?.clear(),
     };
-  }, [scope, enabled, legacyStop, display, canStop, actions, key, rpc,
-    historyRpc, targetRun, stopToken, sessionId, submissions, history, access?.read]);
+  }, [scope, enabled, legacyStop, display, canStop, actions, processes, sessionId, key, rpc, write, rosterVoided, methods,
+    connectionEpoch, revision, row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, access?.profileId,
+    historyRpc, targetRun, stopToken, submissions, history, access?.read]);
 }

@@ -41,3 +41,18 @@ it('blocks the mic and double Shift while saving and restores both after a failu
   await act(async () => doubleShift());
   expect(getUserMedia).toHaveBeenCalledTimes(1);
 });
+
+it('places the box over the keyboard on a touch screen and keeps the text below the visible height', () => {
+  vi.stubGlobal('innerHeight', 568);
+  vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), { height: 308, offsetTop: 0, scale: 1 }));
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  render(<CaptureDialog agentName="Kim" onClose={vi.fn()} discardDictationRef={{ current: null }} />);
+  const box = screen.getByRole('dialog', { name: 'New note' });
+  expect(box.style.getPropertyValue('--note-center')).toContain('154px');
+  expect(box.style.getPropertyValue('--note-room')).toBe('308px');
+  // The shared dialog's own top and height give way to these.
+  expect(box.className).toContain('top-[var(--note-center');
+  expect(box.className).not.toContain('top-[calc(50%');
+  expect(box.className).toContain('max-h-[calc(var(--note-room');
+  expect(screen.getByRole('textbox', { name: 'Note' }).className).toContain('calc(var(--note-room,100dvh)-11rem)');
+});

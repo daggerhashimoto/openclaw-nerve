@@ -6,13 +6,6 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  CALL_ACTION_ANSWER as WIRE_CALL_ACTION_ANSWER,
-  CALL_ACTION_DECLINE as WIRE_CALL_ACTION_DECLINE,
-  CALL_ACTIONS as WIRE_CALL_ACTIONS,
-  PUSH_KINDS as WIRE_KINDS,
-  PUSH_PAYLOAD_VERSION as WIRE_VERSION,
-} from '../../server/lib/push/wire';
-import {
   CALL_ACTION_ANSWER as SERVER_CALL_ACTION_ANSWER,
   CALL_ACTION_DECLINE as SERVER_CALL_ACTION_DECLINE,
   CALL_ACTIONS as SERVER_CALL_ACTIONS,
@@ -35,21 +28,22 @@ describe('server / worker contract', () => {
   it('agrees on kinds, version and call actions', () => {
     expect([...PUSH_KINDS]).toEqual([...SERVER_KINDS]);
     expect(PUSH_PAYLOAD_VERSION).toBe(SERVER_VERSION);
-    expect([...CALL_ACTIONS]).toEqual([CALL_ACTION_ANSWER, CALL_ACTION_DECLINE]);
+    expect([...CALL_ACTIONS]).toEqual([...SERVER_CALL_ACTIONS]);
+    expect(CALL_ACTION_ANSWER).toBe(SERVER_CALL_ACTION_ANSWER);
+    expect(CALL_ACTION_DECLINE).toBe(SERVER_CALL_ACTION_DECLINE);
   });
 
-  it('shares the exact wire constants from wire.ts on both sides', () => {
-    expect(PUSH_KINDS).toBe(WIRE_KINDS);
-    expect(CALL_ACTIONS).toBe(WIRE_CALL_ACTIONS);
-    expect(PUSH_PAYLOAD_VERSION).toBe(WIRE_VERSION);
-    expect(CALL_ACTION_ANSWER).toBe(WIRE_CALL_ACTION_ANSWER);
-    expect(CALL_ACTION_DECLINE).toBe(WIRE_CALL_ACTION_DECLINE);
-
-    expect(SERVER_KINDS).toBe(WIRE_KINDS);
-    expect(SERVER_CALL_ACTIONS).toBe(WIRE_CALL_ACTIONS);
-    expect(SERVER_VERSION).toBe(WIRE_VERSION);
-    expect(SERVER_CALL_ACTION_ANSWER).toBe(WIRE_CALL_ACTION_ANSWER);
-    expect(SERVER_CALL_ACTION_DECLINE).toBe(WIRE_CALL_ACTION_DECLINE);
+  it('keeps the wire values on both sides', () => {
+    for (const side of [
+      { version: PUSH_PAYLOAD_VERSION, kinds: PUSH_KINDS, actions: CALL_ACTIONS, answer: CALL_ACTION_ANSWER, decline: CALL_ACTION_DECLINE },
+      { version: SERVER_VERSION, kinds: SERVER_KINDS, actions: SERVER_CALL_ACTIONS, answer: SERVER_CALL_ACTION_ANSWER, decline: SERVER_CALL_ACTION_DECLINE },
+    ]) {
+      expect(side.version).toBe(1);
+      expect([...side.kinds]).toEqual(['call', 'notice', 'call-cancel']);
+      expect([...side.actions]).toEqual(['answer', 'decline']);
+      expect(side.answer).toBe('answer');
+      expect(side.decline).toBe('decline');
+    }
   });
 
   it('renders what the server builds: a call round-trips into a ringing notification and a click URL', () => {

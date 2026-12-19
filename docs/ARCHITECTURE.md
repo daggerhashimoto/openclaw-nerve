@@ -483,6 +483,8 @@ npm run prod           # npm run build, then start
 
 `config/tsconfig.bin.json` compiles `bin/` and `server/lib/updater/` (tests excluded) to `bin-dist/` separately.
 
+`server/lib/push/wire.ts` is the one server file that client code imports (`src/push/contract.ts`), so the app and worker projects compile it too. Keep it free of imports and of Node and DOM globals.
+
 ## Testing
 
 Vitest with jsdom and global test APIs. Tests sit next to the code they cover in `src/`, `server/` and `scripts/`.

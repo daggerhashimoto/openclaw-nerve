@@ -13,13 +13,6 @@ import {
   buildPushMessage,
   topicFromTag,
 } from './payload.js';
-import {
-  CALL_ACTION_ANSWER as WIRE_CALL_ACTION_ANSWER,
-  CALL_ACTION_DECLINE as WIRE_CALL_ACTION_DECLINE,
-  CALL_ACTIONS as WIRE_CALL_ACTIONS,
-  PUSH_KINDS as WIRE_KINDS,
-  PUSH_PAYLOAD_VERSION as WIRE_PUSH_PAYLOAD_VERSION,
-} from './wire.js';
 
 const NOW = 1_700_000_000_000;
 
@@ -198,12 +191,12 @@ describe('topicFromTag', () => {
 });
 
 describe('shared wire contract', () => {
-  it('re-exports the exact wire constants from wire.ts', () => {
-    expect(PUSH_PAYLOAD_VERSION).toBe(WIRE_PUSH_PAYLOAD_VERSION);
-    expect(PUSH_KINDS).toBe(WIRE_KINDS);
-    expect(CALL_ACTIONS).toBe(WIRE_CALL_ACTIONS);
-    expect(CALL_ACTION_ANSWER).toBe(WIRE_CALL_ACTION_ANSWER);
-    expect(CALL_ACTION_DECLINE).toBe(WIRE_CALL_ACTION_DECLINE);
+  it('keeps the wire values the worker understands', () => {
+    expect(PUSH_PAYLOAD_VERSION).toBe(1);
+    expect([...PUSH_KINDS]).toEqual(['call', 'notice', 'call-cancel']);
+    expect(CALL_ACTION_ANSWER).toBe('answer');
+    expect(CALL_ACTION_DECLINE).toBe('decline');
+    expect([...CALL_ACTIONS]).toEqual(['answer', 'decline']);
   });
 
   it('emits the wire version and a numeric sentAt matching now', () => {
@@ -219,9 +212,12 @@ describe('shared wire contract', () => {
   });
 
   it('defaults sentAt to a numeric timestamp when now is omitted', () => {
+    const before = Date.now();
     const resolved = buildPushMessage({ kind: 'notice', title: 'T', body: 'B', tag: 'tag' });
+    const after = Date.now();
 
     expect(resolved.message.v).toBe(PUSH_PAYLOAD_VERSION);
-    expect(typeof resolved.message.sentAt).toBe('number');
+    expect(resolved.message.sentAt).toBeGreaterThanOrEqual(before);
+    expect(resolved.message.sentAt).toBeLessThanOrEqual(after);
   });
 });

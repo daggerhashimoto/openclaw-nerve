@@ -280,6 +280,7 @@ the worker is built with `injectManifest`.
 | `server/lib/push/subscriptions.ts` | Durable subscription list (`push/subscriptions.json`), deduped by endpoint, capped at 50, pruned on 404/410 |
 | `server/lib/push/send.ts` | `sendPush(payload, options)`: the one call other server code makes |
 | `server/lib/push/payload.ts` | Payload validation and per-kind delivery defaults |
+| `server/lib/push/wire.ts` | Wire constants and message types shared by the server, the app and the worker. It imports nothing and uses no Node or DOM globals, so all three tsconfigs compile it |
 | `server/lib/push/call-notifier.ts` | Rings subscribed PWAs for agent calls and closes the notification when the call ends |
 | `server/routes/push.ts` | `/api/push/*` routes, behind the normal `/api` auth |
 | `src/sw/push.ts` | Worker: show, click, re-subscribe |

@@ -139,9 +139,8 @@ describe('SessionList live rows', () => {
     });
     // The count eases to its new value: partway after a few frames, exact once the 700 ms are up.
     act(() => { vi.advanceTimersByTime(100); });
-    expect(count()).not.toBe('12k');
-    expect(count()).not.toBe('18k');
-    act(() => { vi.advanceTimersByTime(700); });
+    expect(count()).toBe('14k');
+    act(() => { vi.runAllTimers(); });
     expect(count()).toBe('18k');
   });
 

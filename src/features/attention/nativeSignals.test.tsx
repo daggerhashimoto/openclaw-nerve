@@ -12,7 +12,7 @@ const rpc = vi.fn<(method: string, params?: unknown) => Promise<unknown>>();
 const gateway = {
   connectionEpoch: 1, connectionState: 'connected', rpc,
   methods: new Set(['approval.get', 'plugin.approval.resolve', 'plugin.approval.list', 'openclaw.approval.list', 'progressCard.get']),
-  nativeAttention: { approvals: true, progress: true, controlUi: 'https://gw.test/control' },
+  nativeAttention: { approvals: true, progress: true, progressAgentScope: false, controlUi: 'https://gw.test/control' },
   subscribe: (fn: (event: GatewayEvent) => void) => { listeners.add(fn); return () => listeners.delete(fn); },
 };
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => gateway }));
@@ -33,7 +33,7 @@ const row = parseNativeApproval('plugin', plugin, now)!;
 beforeEach(() => {
   rpc.mockReset();
   gateway.connectionEpoch = 1;
-  gateway.nativeAttention = { approvals: true, progress: true, controlUi: 'https://gw.test/control' };
+  gateway.nativeAttention = { approvals: true, progress: true, progressAgentScope: false, controlUi: 'https://gw.test/control' };
 });
 afterEach(() => { vi.useRealTimers(); listeners.clear(); });
 
@@ -198,6 +198,29 @@ describe('slot progress', () => {
   const card = (revision: number) => ({ card: { sessionKey: key, revision, steps: [
     { step: 'Prepare', status: 'completed' }, { step: 'Phase ' + revision, status: 'in_progress' },
   ] } });
+  it('keeps exact-key Desk reads on older gateways and scopes them when supported', async () => {
+    const raw = { ...slot, sessionKey: 'global', agentId: 'research' };
+    rpc.mockResolvedValueOnce({ card: { ...card(1).card, sessionKey: 'global' } })
+      .mockResolvedValueOnce({ card: { ...card(2).card, sessionKey: 'agent:research:global' } });
+    const { rerender } = render(<SlotProgress slot={raw} />);
+    await screen.findByText(/Agent plan · 1\/2 · Phase 1/);
+    expect(rpc.mock.calls[0][1]).toEqual({ sessionKey: 'global' });
+    gateway.nativeAttention.progressAgentScope = true;
+    rerender(<SlotProgress slot={raw} />);
+    expect(screen.queryByText(/Agent plan · 1\/2 · Phase 1/)).toBeNull();
+    await screen.findByText(/Agent plan · 1\/2 · Phase 2/);
+    expect(rpc.mock.calls[1][1]).toEqual({ sessionKey: 'global', agentId: 'research' });
+  });
+
+  it('allows a Desk read to be retried without a previous snapshot', async () => {
+    rpc.mockRejectedValueOnce(new Error('Timeout')).mockResolvedValueOnce(card(1));
+    render(<SlotProgress slot={slot} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await screen.findByText(/Agent plan · 1\/2 · Phase 1/);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual(['progressCard.get', 'progressCard.get']);
+  });
+
   it('subscribes before recovery, ignores stale and foreign events, clears on null and access loss', async () => {
     let finish!: (value: unknown) => void;
     rpc.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(card(2));

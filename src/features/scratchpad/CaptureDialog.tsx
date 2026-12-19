@@ -130,8 +130,9 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        // On a phone, upright or on its side, the box sits in the middle of what the keyboard leaves
-        // visible. With a mouse and room for it, it opens at the command palette's height.
+        // On a touch screen, upright or on its side, the box sits in the middle of what the keyboard
+        // leaves visible. With a mouse and room for it, it opens at the command palette's height
+        // (keep the media query in step with useKeyboardCenter).
         style={keyboardCenter}
         className="scratchpad-scroll gap-0 rounded-[4px] p-0 top-[var(--note-center,calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2))] max-h-[calc(var(--note-room,100dvh)-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-w-[36rem] [@media(min-width:640px)_and_(pointer:fine)]:top-[max(4rem,15vh)] [@media(min-width:640px)_and_(pointer:fine)]:translate-y-0"
         onOpenAutoFocus={(event) => {
@@ -162,7 +163,9 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
           readOnly={saving}
           label="Note"
           placeholder="Write a note"
-          textClassName="max-h-[40dvh] min-h-[4.8rem] text-[1rem] leading-normal"
+          // The header, the length note and the controls take about 9rem, plus the box's 2rem margin:
+          // the text gets what is left of the visible height, so Save stays in view over a keyboard.
+          textClassName="max-h-[min(40dvh,calc(var(--note-room,100dvh)-11rem))] min-h-[4.8rem] text-[1rem] leading-normal"
           header={(
             <div className="flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1 pt-1 max-sm:min-h-[44px]">
               <Pane state="off" size="sm" className="nerve-window-pane" />

@@ -8,6 +8,7 @@ import { useVoiceInput } from '@/features/voice/useVoiceInput';
 import { useVoiceLanguage } from '@/features/voice/useVoiceLanguage';
 import { readDraft, writeDraft } from './drafts';
 import { LengthNote } from './LengthNote';
+import { useKeyboardCenter } from './useKeyboardCenter';
 import { NoteField } from './NoteField';
 import { notesStore } from './notesStore';
 import { NOTE_TEXT_MAX } from './types';
@@ -34,6 +35,7 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const keyboardCenter = useKeyboardCenter();
   const returnTo = useRef<HTMLElement | null>(null);
 
   const change = (next: string) => {
@@ -128,7 +130,10 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        className="scratchpad-scroll top-[max(4rem,15vh)] translate-y-0 gap-0 rounded-[4px] p-0 max-sm:top-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:pt-[env(safe-area-inset-top,0px)] sm:max-w-[36rem]"
+        // On a phone, upright or on its side, the box sits in the middle of what the keyboard leaves
+        // visible. With a mouse and room for it, it opens at the command palette's height.
+        style={keyboardCenter}
+        className="scratchpad-scroll gap-0 rounded-[4px] p-0 top-[var(--note-center,calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2))] max-h-[calc(var(--note-room,100dvh)-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-w-[36rem] [@media(min-width:640px)_and_(pointer:fine)]:top-[max(4rem,15vh)] [@media(min-width:640px)_and_(pointer:fine)]:translate-y-0"
         onOpenAutoFocus={(event) => {
           // Earlier than this, focus can still be in the command palette that opened the box.
           const active = document.activeElement;

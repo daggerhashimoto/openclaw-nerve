@@ -134,7 +134,7 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
         // leaves visible. With a mouse and room for it, it opens at the command palette's height
         // (keep the media query in step with useKeyboardCenter).
         style={keyboardCenter}
-        className="scratchpad-scroll gap-0 rounded-[4px] p-0 top-[var(--note-center,calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2))] max-h-[calc(var(--note-room,100dvh)-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-w-[36rem] [@media(min-width:640px)_and_(pointer:fine)]:top-[max(4rem,15vh)] [@media(min-width:640px)_and_(pointer:fine)]:translate-y-0"
+        className="scratchpad-scroll gap-0 rounded-[4px] p-0 top-[var(--note-center,calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2))] max-h-[calc(var(--note-room,100dvh)-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-w-[36rem] [@media(min-width:640px)_and_(pointer:fine)]:top-[max(4rem,15vh)] [@media(min-width:640px)_and_(pointer:fine)]:max-h-[calc(100dvh-max(4rem,15vh)-1rem-env(safe-area-inset-bottom,0px))] [@media(min-width:640px)_and_(pointer:fine)]:translate-y-0"
         onOpenAutoFocus={(event) => {
           // Earlier than this, focus can still be in the command palette that opened the box.
           const active = document.activeElement;

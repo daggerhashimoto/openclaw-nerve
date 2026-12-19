@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import type { GranularAgentState, Session } from '@/types';
 import { SessionList } from './SessionList';
@@ -32,6 +32,8 @@ const slot = (container: HTMLElement) => container.querySelector<HTMLElement>('.
 const metaLines = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>('.meta-swap-line'));
 
 describe('SessionList live rows', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it('shows a thinking row as a turning square named Thinking', () => {
     const { container } = renderList({
       busyState: { [MAIN.sessionKey!]: true },
@@ -141,7 +143,6 @@ describe('SessionList live rows', () => {
     expect(count()).not.toBe('18k');
     act(() => { vi.advanceTimersByTime(700); });
     expect(count()).toBe('18k');
-    vi.useRealTimers();
   });
 
   it('keeps waiting on you, failed and idle rows as the plain pane, with their words and labels', () => {

@@ -1,8 +1,13 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 
+/** Where the note box opens at the command palette's height instead of the middle. Keep in step with CaptureDialog. */
+const DESKTOP = '(min-width: 640px) and (pointer: fine)';
+/** How much of the layout viewport must be covered before it counts as a keyboard. */
+const KEYBOARD_MIN = 80;
+
 /**
- * Where a phone's note box should sit while the on-screen keyboard is up: the middle of what is
- * still visible. Android shrinks the layout viewport for the keyboard (`interactive-widget`), so
+ * Where a touch screen's note box should sit while the on-screen keyboard is up: the middle of what
+ * is still visible. Android shrinks the layout viewport for the keyboard (`interactive-widget`), so
  * the dialog's own 50% is already right there and this returns nothing. iOS leaves the layout
  * viewport alone and only shrinks the visual viewport, so the box would sit behind the keyboard.
  */
@@ -12,20 +17,25 @@ export function useKeyboardCenter(): CSSProperties | undefined {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
+    const desktop = typeof window.matchMedia === 'function' ? window.matchMedia(DESKTOP) : null;
     const update = () => {
-      // A visual viewport this much shorter than the layout one means a keyboard, not a zoom.
       const covered = window.innerHeight - viewport.height;
-      setStyle(covered > 80 ? {
-        '--note-center': `${viewport.offsetTop + viewport.height / 2}px`,
+      // A pinch zoom shrinks the visual viewport too, but scales it; a keyboard does not.
+      const keyboard = covered > KEYBOARD_MIN && (viewport.scale ?? 1) <= 1.01 && !desktop?.matches;
+      setStyle(keyboard ? {
+        // The same shift for unequal safe-area insets as the dialog's own centering.
+        '--note-center': `calc(${viewport.offsetTop + viewport.height / 2}px + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2)`,
         '--note-room': `${viewport.height}px`,
       } as CSSProperties : undefined);
     };
     update();
     viewport.addEventListener('resize', update);
     viewport.addEventListener('scroll', update);
+    desktop?.addEventListener?.('change', update);
     return () => {
       viewport.removeEventListener('resize', update);
       viewport.removeEventListener('scroll', update);
+      desktop?.removeEventListener?.('change', update);
     };
   }, []);
 

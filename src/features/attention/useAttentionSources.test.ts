@@ -533,8 +533,66 @@ describe('useAttentionSources', () => {
       missingJobs = true;
       await flush(60_000);
 
-      expect(result.current.sources.crons.state).toBe('error');
+      expect(result.current.sources.crons).toEqual({ state: 'error', error: 'Unexpected response' });
       expect(result.current.crons).toHaveLength(1);
+    });
+
+    it('rejects /api/crons non-record job entries like [null], preserving last good crons and surfacing error', async () => {
+      let badEntry = false;
+      installFetch({
+        crons: () => badEntry
+          ? jsonResponse({ ok: true, result: { jobs: [null] } })
+          : jsonResponse({ ok: true, result: { jobs: [RAW_CRON] } }),
+      });
+
+      const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+      await flush();
+      expect(result.current.crons).toHaveLength(1);
+
+      badEntry = true;
+      await flush(60_000);
+
+      expect(result.current.sources.crons).toEqual({ state: 'error', error: 'Unexpected response' });
+      expect(result.current.crons).toHaveLength(1);
+    });
+
+    it.each([
+      ['top-level array', [RAW_CRON], undefined],
+      ['result.jobs', { jobs: [RAW_CRON] }, undefined],
+      ['result.details.jobs', { details: { jobs: [RAW_CRON] } }, undefined],
+      ['top-level partial', { jobs: [RAW_CRON], partial: true }, true],
+      ['top-level hasMore', { jobs: [RAW_CRON], hasMore: true }, true],
+      ['details hasMore', { details: { jobs: [RAW_CRON], hasMore: true } }, true],
+    ])('decodes /api/crons %s shape and preserves listPartial metadata', async (_label, cronResult, expectedPartial) => {
+      installFetch({
+        crons: () => jsonResponse({ ok: true, result: cronResult }),
+      });
+
+      const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+      await flush();
+
+      expect(result.current.sources.crons.state).toBe('live');
+      expect(result.current.crons).toHaveLength(1);
+      expect(result.current.crons[0]).toMatchObject({ id: 'c1', name: 'Nightly backup' });
+      expect(result.current.crons[0].listPartial).toBe(expectedPartial);
+    });
+
+    it('clears prior crons and stays live on a genuine empty /api/crons response', async () => {
+      let empty = false;
+      installFetch({
+        crons: () => jsonResponse({ ok: true, result: { jobs: empty ? [] : [RAW_CRON] } }),
+      });
+
+      const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+      await flush();
+      expect(result.current.crons).toHaveLength(1);
+      expect(result.current.sources.crons.state).toBe('live');
+
+      empty = true;
+      await flush(60_000);
+
+      expect(result.current.crons).toEqual([]);
+      expect(result.current.sources.crons.state).toBe('live');
     });
 
     it('deduplicates tasks that shift across page boundaries during >200 task pagination', async () => {

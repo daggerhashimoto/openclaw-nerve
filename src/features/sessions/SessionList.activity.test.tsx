@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
 import type { GranularAgentState, Session } from '@/types';
 import { SessionList } from './SessionList';
 
@@ -32,6 +32,8 @@ const slot = (container: HTMLElement) => container.querySelector<HTMLElement>('.
 const metaLines = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>('.meta-swap-line'));
 
 describe('SessionList live rows', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it('shows a thinking row as a turning square named Thinking', () => {
     const { container } = renderList({
       busyState: { [MAIN.sessionKey!]: true },
@@ -117,7 +119,10 @@ describe('SessionList live rows', () => {
     expect(count()).toHaveTextContent('0');
   });
 
-  it('adds what a writing agent has streamed this run to the count on the right of its row', async () => {
+  it('adds what a writing agent has streamed this run to the count on the right of its row', () => {
+    // The count eases over 700 ms of animation frames. Drive the frames ourselves: on real time a
+    // loaded test run can paint too few frames before a wait gives up (it failed at 13k of 18k).
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
     const { container, update } = renderList({
       sessions: [{ ...MAIN, totalTokens: 12_000 }],
       busyState: { [MAIN.sessionKey!]: true },
@@ -132,8 +137,11 @@ describe('SessionList live rows', () => {
       agentStatus: { [MAIN.sessionKey!]: at({ status: 'STREAMING' }) },
       streamedTokens: { [MAIN.sessionKey!]: 6_000 },
     });
-    // The count eases to its new value
-    await waitFor(() => expect(count()).toBe('18k'));
+    // The count eases to its new value: partway after a few frames, exact once the 700 ms are up.
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(count()).toBe('14k');
+    act(() => { vi.runAllTimers(); });
+    expect(count()).toBe('18k');
   });
 
   it('keeps waiting on you, failed and idle rows as the plain pane, with their words and labels', () => {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { normalizeCronJob, useCrons } from './useCrons';
+import { decodeCronJobs, normalizeCronJob, useCrons } from './useCrons';
 
 describe('normalizeCronJob', () => {
   it('does not give a manual spawn the scheduler’s last status or time', () => {
@@ -67,6 +67,63 @@ describe('normalizeCronJob', () => {
 
     expect(job.agentId).toBe('linus');
     expect(job.enabled).toBe(false);
+  });
+});
+
+describe('decodeCronJobs', () => {
+  const rawJob = {
+    id: 'cron-1',
+    name: 'Nightly sync',
+    enabled: true,
+    schedule: { kind: 'cron', expr: '0 2 * * *' },
+    payload: { kind: 'agentTurn', message: 'Sync' },
+  };
+
+  it('decodes top-level array, result.jobs, and result.details.jobs shapes', () => {
+    const fromArray = decodeCronJobs([rawJob]);
+    const fromJobs = decodeCronJobs({ jobs: [rawJob] });
+    const fromDetails = decodeCronJobs({ details: { jobs: [rawJob] } });
+
+    expect(fromArray).toHaveLength(1);
+    expect(fromArray[0]).toMatchObject({ id: 'cron-1', name: 'Nightly sync', enabled: true });
+    expect(fromArray[0].listPartial).toBeUndefined();
+    expect(fromJobs).toEqual(fromArray);
+    expect(fromDetails).toEqual(fromArray);
+  });
+
+  it('propagates partial and hasMore metadata as listPartial on top-level and details shapes', () => {
+    expect(decodeCronJobs({ jobs: [rawJob], partial: true })[0].listPartial).toBe(true);
+    expect(decodeCronJobs({ jobs: [rawJob], hasMore: true })[0].listPartial).toBe(true);
+    expect(decodeCronJobs({ details: { jobs: [rawJob] }, partial: true })[0].listPartial).toBe(true);
+    expect(decodeCronJobs({ details: { jobs: [rawJob], partial: true } })[0].listPartial).toBe(true);
+    expect(decodeCronJobs({ details: { jobs: [rawJob], hasMore: true } })[0].listPartial).toBe(true);
+
+    const complete = decodeCronJobs({ jobs: [rawJob], partial: false, hasMore: false });
+    expect(complete[0].listPartial).toBeUndefined();
+    expect('listPartial' in complete[0]).toBe(false);
+
+    const topLevelJobsIgnoreDetailsFlag = decodeCronJobs({ jobs: [rawJob], details: { partial: true } });
+    expect(topLevelJobsIgnoreDetailsFlag[0].listPartial).toBeUndefined();
+  });
+
+  it('decodes genuine empty lists to an empty array', () => {
+    expect(decodeCronJobs([])).toEqual([]);
+    expect(decodeCronJobs({ jobs: [] })).toEqual([]);
+    expect(decodeCronJobs({ details: { jobs: [] } })).toEqual([]);
+  });
+
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['empty object', {}],
+    ['non-array jobs', { jobs: 'nope' }],
+    ['null job entry', { jobs: [null] }],
+    ['primitive job entry', { jobs: ['bad'] }],
+    ['array job entry', { jobs: [[]] }],
+    ['details without jobs', { details: {} }],
+    ['details with non-record job entry', { details: { jobs: [123] } }],
+  ])('throws Unexpected response for %s', (_label, payload) => {
+    expect(() => decodeCronJobs(payload)).toThrow('Unexpected response');
   });
 });
 
@@ -352,5 +409,85 @@ describe('useCrons refreshing', () => {
     expect(result.current.error).toBe('This job is already running.');
     await advance(POLL_MS);
     expect(result.current.error).toBe('This job is already running.');
+  });
+
+  it('retains previous jobs and surfaces Unexpected response on a malformed background poll, then recovers on a valid poll', async () => {
+    const { result } = renderHook(() => useCrons({ active: true }));
+    await advance(0);
+    expect(result.current.jobs).toHaveLength(1);
+    expect(result.current.error).toBeNull();
+
+    fetchMock.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, result: {} }) }));
+    await advance(POLL_MS);
+
+    expect(result.current.jobs).toHaveLength(1);
+    expect(result.current.jobs[0].id).toBe('cron-1');
+    expect(result.current.error).toBe('Unexpected response');
+
+    jobState = { lastStatus: 'ok' };
+    await advance(POLL_MS);
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.jobs).toHaveLength(1);
+    expect(result.current.jobs[0].lastStatus).toBe('ok');
+  });
+
+  it('retains previous jobs and surfaces Unexpected response on a malformed explicit fetchJobs refresh', async () => {
+    const { result } = renderHook(() => useCrons());
+    await advance(0);
+    expect(result.current.jobs).toHaveLength(1);
+
+    fetchMock.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, result: { jobs: [null] } }) }));
+    await act(async () => {
+      await result.current.fetchJobs();
+    });
+
+    expect(result.current.jobs).toHaveLength(1);
+    expect(result.current.jobs[0].id).toBe('cron-1');
+    expect(result.current.error).toBe('Unexpected response');
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('leaves jobs empty and sets Unexpected response on an initial malformed load, then recovers on a valid load', async () => {
+    fetchMock.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, result: { jobs: 'nope' } }) }));
+
+    const { result } = renderHook(() => useCrons());
+    await advance(0);
+
+    expect(result.current.jobs).toEqual([]);
+    expect(result.current.error).toBe('Unexpected response');
+
+    await act(async () => {
+      await result.current.fetchJobs();
+    });
+
+    expect(result.current.jobs).toHaveLength(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('clears jobs cleanly with no error on a genuine empty list', async () => {
+    const { result } = renderHook(() => useCrons({ active: true }));
+    await advance(0);
+    expect(result.current.jobs).toHaveLength(1);
+
+    fetchMock.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, result: { jobs: [] } }) }));
+    await advance(POLL_MS);
+
+    expect(result.current.jobs).toEqual([]);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('propagates listPartial when the gateway reports partial or hasMore', async () => {
+    fetchMock.mockImplementationOnce(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, result: { details: { jobs: [rawJob()], hasMore: true } } }),
+    }));
+
+    const { result } = renderHook(() => useCrons());
+    await advance(0);
+
+    expect(result.current.jobs).toHaveLength(1);
+    expect(result.current.jobs[0].listPartial).toBe(true);
   });
 });

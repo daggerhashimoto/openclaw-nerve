@@ -3052,6 +3052,659 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
       expect(completed.run?.childSessionKey).toBe(CHILD);
     });
   });
+
+  describe('a legacy run missing childSessionKey', () => {
+    it('matches by correlation label and discovers childSessionKey from the subagent list', async () => {
+      let runKey = '';
+      const invokeGatewayToolMock = vi.fn(async (tool: string, args?: Record<string, unknown>) => {
+        if (tool === 'subagents') {
+          return { recent: [{ label: runKey, childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+        }
+        if (tool === 'sessions_history') {
+          expect(args).toEqual({ sessionKey: PRIMARY_CHILD, limit: 3 });
+          return { messages: reply('Legacy label result') };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const stranded = await strandRun(app, { ranForMs: 5 * MINUTE });
+      runKey = stranded.run!.sessionKey;
+      expect(stranded.assignee).toBeUndefined();
+      expect(stranded.run?.parentSessionKey).toBeUndefined();
+      expect(stranded.run?.childSessionKey).toBeUndefined();
+      expect(stranded.run?.runId).toBeUndefined();
+      expect(stranded.run?.sessionKey.startsWith('kanban-root:')).toBe(false);
+
+      const mod = await import('./kanban.js');
+      await expect(mod.resumeKanbanRuns()).resolves.toBe(1);
+      await pollOnce(3_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+
+      const completed = await storedTask(stranded.id);
+      expect(completed.run?.status).toBe('done');
+      expect(completed.run?.childSessionKey).toBe(PRIMARY_CHILD);
+      expect(completed.result).toBe('Legacy label result');
+      expect(invokeGatewayToolMock).toHaveBeenCalledWith('sessions_history', {
+        sessionKey: PRIMARY_CHILD,
+        limit: 3,
+      });
+      expect(callsTo(invokeGatewayToolMock, 'sessions_history')).toBe(1);
+    });
+
+    it('matches by runId when childSessionKey is missing and uses sessionKey from the list entry', async () => {
+      const invokeGatewayToolMock = vi.fn(async (tool: string, args?: Record<string, unknown>) => {
+        if (tool === 'subagents') {
+          return {
+            active: [],
+            recent: [{ runId: 'legacy-run-no-child', sessionKey: PRIMARY_CHILD, status: 'done' }],
+          };
+        }
+        if (tool === 'sessions_history') {
+          expect(args?.sessionKey).toBe(PRIMARY_CHILD);
+          return { messages: reply('Matched by runId') };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const stranded = await strandRun(app, { runId: 'legacy-run-no-child', ranForMs: 5 * MINUTE });
+      expect(stranded.run?.childSessionKey).toBeUndefined();
+      expect(stranded.run?.runId).toBe('legacy-run-no-child');
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+
+      const completed = await storedTask(stranded.id);
+      expect(completed.run?.status).toBe('done');
+      expect(completed.run?.childSessionKey).toBe(PRIMARY_CHILD);
+      expect(completed.result).toBe('Matched by runId');
+      expect(callsTo(invokeGatewayToolMock, 'sessions_history')).toBe(1);
+    });
+
+    it('marks a done subagent without a child key unavailable, and retry-result stays 503', async () => {
+      let runKey = '';
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') return { recent: [{ label: runKey, status: 'done' }] };
+        if (tool === 'sessions_history') return { messages: reply('Should not be read') };
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { ranForMs: 5 * MINUTE });
+      runKey = stranded.run!.sessionKey;
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, () => expect(warn).toHaveBeenCalledTimes(2));
+      await pollOnce(10_000, async () => {
+        expect((await storedTask(stranded.id)).run?.resultUnavailable).toBe(true);
+      });
+      expect(warn).toHaveBeenCalledTimes(3);
+
+      const failed = await storedTask(stranded.id);
+      expect(failed.status).toBe('todo');
+      expect(failed.run?.status).toBe('error');
+      expect(failed.run?.error).toBe('Result unavailable');
+      expect(failed.run?.resultUnavailable).toBe(true);
+      expect(failed.result).toBeUndefined();
+      expect(failed.run?.childSessionKey).toBeUndefined();
+      expect(callsTo(invokeGatewayToolMock, 'sessions_history')).toBe(0);
+
+      const res = await app.request(`/api/kanban/tasks/${stranded.id}/retry-result`, json({
+        version: failed.version,
+        sessionKey: failed.run!.sessionKey,
+      }));
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ error: 'result_unavailable' });
+
+      const after = await storedTask(stranded.id);
+      expect(after.status).toBe('todo');
+      expect(after.version).toBe(failed.version);
+      expect(after.run?.resultUnavailable).toBe(true);
+      expect(after.run?.status).toBe('error');
+      expect(after.result).toBeUndefined();
+      expect(callsTo(invokeGatewayToolMock, 'sessions_history')).toBe(0);
+    });
+
+    it('keeps polling a recent run whose child is not listed yet, then completes when it appears', async () => {
+      let runKey = '';
+      let listed: Array<Record<string, unknown>> = [];
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') return { active: [], recent: listed };
+        if (tool === 'sessions_history') return { messages: reply('Found on a later poll') };
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const stranded = await strandRun(app, { ranForMs: 5 * MINUTE });
+      runKey = stranded.run!.sessionKey;
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(callsTo(invokeGatewayToolMock, 'subagents')).toBe(1));
+
+      const waiting = await storedTask(stranded.id);
+      expect(waiting.status).toBe('in-progress');
+      expect(waiting.run?.status).toBe('running');
+      expect(callsTo(invokeGatewayToolMock, 'sessions_history')).toBe(0);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+      listed = [{ label: runKey, childSessionKey: PRIMARY_CHILD, status: 'done' }];
+      await pollOnce(5_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+
+      const completed = await storedTask(stranded.id);
+      expect(completed.result).toBe('Found on a later poll');
+      expect(completed.run?.status).toBe('done');
+      expect(completed.run?.childSessionKey).toBe(PRIMARY_CHILD);
+      expect(callsTo(invokeGatewayToolMock, 'sessions_history')).toBe(1);
+    });
+
+    it('counts the age of an expired legacy run on the first poll and times it out on the next', async () => {
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') return { active: [], recent: [] };
+        if (tool === 'sessions_history') return { messages: reply('Should not be read') };
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { ranForMs: 2 * HOUR });
+
+      const mod = await import('./kanban.js');
+      await expect(mod.resumeKanbanRuns()).resolves.toBe(1);
+      await pollOnce(3_000, () => expect(callsTo(invokeGatewayToolMock, 'subagents')).toBe(1));
+
+      const waiting = await storedTask(stranded.id);
+      expect(waiting.status).toBe('in-progress');
+      expect(waiting.run?.status).toBe('running');
+      expect(callsTo(invokeGatewayToolMock, 'sessions_history')).toBe(0);
+      expect(callsTo(invokeGatewayToolMock, 'subagents')).toBe(1);
+
+      await pollOnce(5_000, async () => {
+        expect((await storedTask(stranded.id)).run?.status).toBe('error');
+      });
+
+      const failed = await storedTask(stranded.id);
+      expect(failed.status).toBe('todo');
+      expect(failed.run?.error).toBe('Run timed out (polling limit reached)');
+      expect(failed.result).toBeUndefined();
+      expect(callsTo(invokeGatewayToolMock, 'subagents')).toBe(1);
+      expect(callsTo(invokeGatewayToolMock, 'sessions_history')).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe('a reused child session with two completed turns and no runId', () => {
+    const finalReplyAt = (text: string, timestamp: number) => ({
+      role: 'assistant',
+      content: [{ type: 'text', text }],
+      stopReason: 'stop',
+      timestamp,
+    });
+
+    const userAt = (content: string, timestamp: number) => ({
+      role: 'user',
+      content,
+      timestamp,
+    });
+
+    async function expectResultUnavailable(taskId: string): Promise<KanbanTask> {
+      const { getKanbanStore } = await import('../lib/kanban-store.js');
+      const store = getKanbanStore();
+      const failed = await store.getTask(taskId);
+      expect(failed.status).toBe('todo');
+      expect(failed.run?.status).toBe('error');
+      expect(failed.run?.error).toBe('Result unavailable');
+      expect(failed.run?.resultUnavailable).toBe(true);
+      expect(failed.result).toBeUndefined();
+      expect(await store.listProposals()).toHaveLength(0);
+      return failed;
+    }
+
+    async function retryResult(app: Hono, task: KanbanTask): Promise<Response> {
+      return app.request(`/api/kanban/tasks/${task.id}/retry-result`, json({
+        version: task.version,
+        sessionKey: task.run!.sessionKey,
+      }));
+    }
+
+    it('rejects two completed turns inside the run window as ambiguous on retry and retry-result', async () => {
+      let history: Array<Record<string, unknown>> = [];
+      let reads = 0;
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') {
+          return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+        }
+        if (tool === 'sessions_history') {
+          reads += 1;
+          if (reads === 1) throw new Error('History unavailable');
+          return { messages: history };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { childSessionKey: PRIMARY_CHILD, ranForMs: 5 * MINUTE });
+      const startedAt = stranded.run!.startedAt;
+      history = [
+        userAt('Turn 1 request', startedAt + 60_000),
+        finalReplyAt('Turn 1 result\n[kanban:create]{"title":"Turn 1 would leak"}[/kanban:create]', startedAt + 61_000),
+        userAt('Turn 2 request', startedAt + 120_000),
+        finalReplyAt('Turn 2 result\n[kanban:create]{"title":"Turn 2 would leak"}[/kanban:create]', startedAt + 121_000),
+      ];
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, () => expect(warn).toHaveBeenCalledTimes(2));
+      await pollOnce(10_000, async () => {
+        expect((await storedTask(stranded.id)).run?.resultUnavailable).toBe(true);
+      });
+      expect(warn).toHaveBeenCalledTimes(3);
+      expect(reads).toBe(3);
+
+      const failed = await expectResultUnavailable(stranded.id);
+      const res = await retryResult(app, failed);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ error: 'result_unavailable' });
+      const after = await storedTask(stranded.id);
+      expect(after.status).toBe('todo');
+      expect(after.version).toBe(failed.version);
+      expect(after.run?.resultUnavailable).toBe(true);
+      expect(after.result).toBeUndefined();
+      expect(reads).toBe(4);
+      const { getKanbanStore } = await import('../lib/kanban-store.js');
+      expect(await getKanbanStore().listProposals()).toHaveLength(0);
+    });
+
+    it('rejects two final assistant replies inside the run window without user messages as ambiguous', async () => {
+      let history: Array<Record<string, unknown>> = [];
+      let reads = 0;
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') {
+          return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+        }
+        if (tool === 'sessions_history') {
+          reads += 1;
+          if (reads === 1) throw new Error('History unavailable');
+          return { messages: history };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { childSessionKey: PRIMARY_CHILD, ranForMs: 5 * MINUTE });
+      const startedAt = stranded.run!.startedAt;
+      history = [
+        finalReplyAt('Bare reply one\n[kanban:create]{"title":"Bare one would leak"}[/kanban:create]', startedAt + 60_000),
+        finalReplyAt('Bare reply two\n[kanban:create]{"title":"Bare two would leak"}[/kanban:create]', startedAt + 120_000),
+      ];
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, () => expect(warn).toHaveBeenCalledTimes(2));
+      await pollOnce(10_000, async () => {
+        expect((await storedTask(stranded.id)).run?.resultUnavailable).toBe(true);
+      });
+      expect(warn).toHaveBeenCalledTimes(3);
+      expect(reads).toBe(3);
+
+      const failed = await expectResultUnavailable(stranded.id);
+      const res = await retryResult(app, failed);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ error: 'result_unavailable' });
+      const after = await storedTask(stranded.id);
+      expect(after.status).toBe('todo');
+      expect(after.run?.resultUnavailable).toBe(true);
+      expect(after.result).toBeUndefined();
+      expect(reads).toBe(4);
+      const { getKanbanStore } = await import('../lib/kanban-store.js');
+      expect(await getKanbanStore().listProposals()).toHaveLength(0);
+    });
+
+    it('attributes only the in-window turn when the child was reused after the run ended', async () => {
+      let history: Array<Record<string, unknown>> = [];
+      let reads = 0;
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') {
+          return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+        }
+        if (tool === 'sessions_history') {
+          reads += 1;
+          if (reads === 1) throw new Error('History unavailable');
+          return { messages: history };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { childSessionKey: PRIMARY_CHILD, ranForMs: 5 * MINUTE });
+      const startedAt = stranded.run!.startedAt;
+      history = [
+        userAt('Current request', startedAt + 60_000),
+        finalReplyAt('Turn 1 result\n[kanban:create]{"title":"Turn one proposal"}[/kanban:create]', startedAt + 61_000),
+        userAt('Later request', startedAt + 360_000),
+        finalReplyAt('Turn 2 unrelated\n[kanban:create]{"title":"Must not leak"}[/kanban:create]', startedAt + 361_000),
+      ];
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+
+      const completed = await storedTask(stranded.id);
+      expect(completed.result).toBe('Turn 1 result');
+      expect(completed.run?.status).toBe('done');
+      expect(reads).toBe(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const { getKanbanStore } = await import('../lib/kanban-store.js');
+      const proposals = await getKanbanStore().listProposals();
+      expect(proposals).toHaveLength(1);
+      expect(proposals[0].payload.title).toBe('Turn one proposal');
+      expect(proposals.some((proposal) => proposal.payload.title === 'Must not leak')).toBe(false);
+    });
+
+    it('attributes only the in-window turn on retry-result after later turns happened after the run ended', async () => {
+      let history: Array<Record<string, unknown>> = [];
+      let failReads = true;
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') {
+          return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+        }
+        if (tool === 'sessions_history') {
+          if (failReads) throw new Error('History unavailable');
+          return { messages: history };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { childSessionKey: PRIMARY_CHILD, ranForMs: 5 * MINUTE });
+      const startedAt = stranded.run!.startedAt;
+      history = [
+        userAt('Current request', startedAt + 60_000),
+        finalReplyAt('Turn 1 result\n[kanban:create]{"title":"Turn one retry proposal"}[/kanban:create]', startedAt + 61_000),
+        userAt('Later request', startedAt + 360_000),
+        finalReplyAt('Turn 2 unrelated\n[kanban:create]{"title":"Must not leak on retry"}[/kanban:create]', startedAt + 361_000),
+      ];
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, () => expect(warn).toHaveBeenCalledTimes(2));
+      await pollOnce(10_000, async () => {
+        expect((await storedTask(stranded.id)).run?.resultUnavailable).toBe(true);
+      });
+      expect(warn).toHaveBeenCalledTimes(3);
+
+      const failed = await expectResultUnavailable(stranded.id);
+      failReads = false;
+      const res = await retryResult(app, failed);
+      expect(res.status).toBe(200);
+      const completed = await res.json() as KanbanTask;
+      expect(completed.status).toBe('review');
+      expect(completed.result).toBe('Turn 1 result');
+      expect(completed.run?.status).toBe('done');
+      expect(completed.run?.resultUnavailable).toBeUndefined();
+      const { getKanbanStore } = await import('../lib/kanban-store.js');
+      const proposals = await getKanbanStore().listProposals();
+      expect(proposals).toHaveLength(1);
+      expect(proposals[0].payload.title).toBe('Turn one retry proposal');
+      expect(proposals.some((proposal) => proposal.payload.title === 'Must not leak on retry')).toBe(false);
+    });
+
+    it('attributes only the in-window turn when an older completed turn happened before the run started', async () => {
+      let history: Array<Record<string, unknown>> = [];
+      let reads = 0;
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') {
+          return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+        }
+        if (tool === 'sessions_history') {
+          reads += 1;
+          if (reads === 1) throw new Error('History unavailable');
+          return { messages: history };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { childSessionKey: PRIMARY_CHILD, ranForMs: 5 * MINUTE });
+      const startedAt = stranded.run!.startedAt;
+      history = [
+        userAt('Older request', startedAt - 120_000),
+        finalReplyAt('Older result\n[kanban:create]{"title":"Older must not leak"}[/kanban:create]', startedAt - 119_000),
+        userAt('Current request', startedAt + 60_000),
+        finalReplyAt('In-window result\n[kanban:create]{"title":"In-window proposal"}[/kanban:create]', startedAt + 61_000),
+      ];
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+
+      const completed = await storedTask(stranded.id);
+      expect(completed.result).toBe('In-window result');
+      expect(completed.run?.status).toBe('done');
+      expect(reads).toBe(2);
+      const { getKanbanStore } = await import('../lib/kanban-store.js');
+      const proposals = await getKanbanStore().listProposals();
+      expect(proposals).toHaveLength(1);
+      expect(proposals[0].payload.title).toBe('In-window proposal');
+      expect(proposals.some((proposal) => proposal.payload.title === 'Older must not leak')).toBe(false);
+    });
+
+    it('does not fabricate an empty result on manual retry-result for a legacy run without a runId', async () => {
+      let readable = false;
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') {
+          return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+        }
+        if (tool === 'sessions_history') {
+          if (!readable) throw new Error('History unavailable');
+          return { messages: [] };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { childSessionKey: PRIMARY_CHILD, ranForMs: 5 * MINUTE });
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, () => expect(warn).toHaveBeenCalledTimes(2));
+      await pollOnce(10_000, async () => {
+        expect((await storedTask(stranded.id)).run?.resultUnavailable).toBe(true);
+      });
+      const failed = await expectResultUnavailable(stranded.id);
+
+      readable = true;
+      const res = await retryResult(app, failed);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ error: 'result_unavailable' });
+      const after = await storedTask(stranded.id);
+      expect(after.status).toBe('todo');
+      expect(after.run?.resultUnavailable).toBe(true);
+      expect(after.result).toBeUndefined();
+      expect(after.result).not.toBe('Completed (no result text)');
+      const { getKanbanStore } = await import('../lib/kanban-store.js');
+      expect(await getKanbanStore().listProposals()).toHaveLength(0);
+    });
+
+    it('does not treat an empty retry history as confirmed when the legacy run has a runId', async () => {
+      let reads = 0;
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') {
+          return {
+            active: [],
+            recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done', runId: 'legacy-run-with-id' }],
+          };
+        }
+        if (tool === 'sessions_history') {
+          reads += 1;
+          if (reads === 1) throw new Error('History unavailable');
+          return { messages: [] };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, {
+        childSessionKey: PRIMARY_CHILD,
+        runId: 'legacy-run-with-id',
+        ranForMs: 5 * MINUTE,
+      });
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, () => expect(warn).toHaveBeenCalledTimes(2));
+      await pollOnce(10_000, async () => {
+        expect((await storedTask(stranded.id)).run?.resultUnavailable).toBe(true);
+      });
+      expect(warn).toHaveBeenCalledTimes(3);
+      expect(reads).toBe(3);
+      const failed = await expectResultUnavailable(stranded.id);
+      expect(failed.run?.runId).toBe('legacy-run-with-id');
+      expect(failed.result).not.toBe('Completed (no result text)');
+    });
+
+    it('does not treat an empty retry history as confirmed on an assigned-root run', async () => {
+      let reads = 0;
+      const gatewayRpcMock = vi.fn(async (method: string) => {
+        if (method === 'sessions.list') {
+          return { sessions: [{ sessionKey: 'agent:reviewer:main' }, { sessionKey: CHILD, status: 'done' }] };
+        }
+        if (method === 'sessions.get') {
+          reads += 1;
+          if (reads === 1) throw new Error('History unavailable');
+          return { messages: [] };
+        }
+        return {};
+      });
+      const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, {
+        assignee: 'agent:reviewer',
+        childSessionKey: CHILD,
+        ranForMs: 5 * MINUTE,
+      });
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, () => expect(warn).toHaveBeenCalledTimes(2));
+      await pollOnce(10_000, async () => {
+        expect((await storedTask(stranded.id)).run?.resultUnavailable).toBe(true);
+      });
+      expect(warn).toHaveBeenCalledTimes(3);
+      expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(3);
+
+      const failed = await storedTask(stranded.id);
+      expect(failed.status).toBe('todo');
+      expect(failed.run?.status).toBe('error');
+      expect(failed.run?.error).toBe('Result unavailable');
+      expect(failed.run?.resultUnavailable).toBe(true);
+      expect(failed.run?.parentSessionKey).toBe('agent:reviewer:main');
+      expect(failed.result).toBeUndefined();
+      expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(0);
+      expect(gatewayRpcMock).toHaveBeenCalledWith('sessions.get', { key: CHILD, limit: 3, includeTools: true });
+      expect(gatewayRpcMock).toHaveBeenCalledWith('sessions.get', { key: CHILD, limit: 100, includeTools: true });
+    });
+
+    it('treats a whitespace-only in-window final reply as ambiguous during finish retries', async () => {
+      let history: Array<Record<string, unknown>> = [];
+      let reads = 0;
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') {
+          return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+        }
+        if (tool === 'sessions_history') {
+          reads += 1;
+          if (reads === 1) throw new Error('History unavailable');
+          return { messages: history };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { childSessionKey: PRIMARY_CHILD, ranForMs: 5 * MINUTE });
+      const startedAt = stranded.run!.startedAt;
+      history = [
+        userAt('Older request', startedAt - 60_000),
+        finalReplyAt('Earlier unrelated result', startedAt - 59_000),
+        userAt('Current request', startedAt + 60_000),
+        { role: 'assistant', content: '   ', stopReason: 'stop', timestamp: startedAt + 61_000 },
+      ];
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, () => expect(warn).toHaveBeenCalledTimes(2));
+      await pollOnce(10_000, async () => {
+        expect((await storedTask(stranded.id)).run?.resultUnavailable).toBe(true);
+      });
+      expect(reads).toBe(3);
+      const failed = await expectResultUnavailable(stranded.id);
+      expect(failed.result).not.toBe('Earlier unrelated result');
+      expect(failed.result).not.toBe('Completed (no result text)');
+    });
+
+    it('rejects a whitespace-only in-window final reply on manual retry-result', async () => {
+      let history: Array<Record<string, unknown>> = [];
+      let readable = false;
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') {
+          return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, status: 'done' }] };
+        }
+        if (tool === 'sessions_history') {
+          if (!readable) throw new Error('History unavailable');
+          return { messages: history };
+        }
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const stranded = await strandRun(app, { childSessionKey: PRIMARY_CHILD, ranForMs: 5 * MINUTE });
+      const startedAt = stranded.run!.startedAt;
+      history = [
+        userAt('Older request', startedAt - 60_000),
+        finalReplyAt('Earlier unrelated result', startedAt - 59_000),
+        userAt('Current request', startedAt + 60_000),
+        { role: 'assistant', content: '   ', stopReason: 'stop', timestamp: startedAt + 61_000 },
+      ];
+
+      const mod = await import('./kanban.js');
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(warn).toHaveBeenCalledTimes(1));
+      await pollOnce(5_000, () => expect(warn).toHaveBeenCalledTimes(2));
+      await pollOnce(10_000, async () => {
+        expect((await storedTask(stranded.id)).run?.resultUnavailable).toBe(true);
+      });
+      const failed = await expectResultUnavailable(stranded.id);
+
+      readable = true;
+      const res = await retryResult(app, failed);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ error: 'result_unavailable' });
+      const after = await storedTask(stranded.id);
+      expect(after.status).toBe('todo');
+      expect(after.run?.resultUnavailable).toBe(true);
+      expect(after.result).toBeUndefined();
+      expect(after.result).not.toBe('Earlier unrelated result');
+      expect(after.result).not.toBe('Completed (no result text)');
+    });
+  });
 });
 
 // ── POST /api/kanban/tasks/:id/approve ───────────────────────────────

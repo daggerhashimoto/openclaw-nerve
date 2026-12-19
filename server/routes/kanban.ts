@@ -30,6 +30,7 @@ import {
 import { InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { listPollSessions } from '../lib/list-poll-sessions.js';
 import { pollDelayMs } from '../lib/gateway-poll.js';
 import { gatewayLacks, gatewayUnsupportedAction } from '../lib/gateway-support.js';
 import { withMutex } from '../lib/mutex.js';
@@ -50,12 +51,8 @@ import type {
 
 const app = new Hono();
 
-const POLL_SESSIONS_ACTIVE_MINUTES = 24 * 60;
 const PARENT_ROOT_LOOKUP_ACTIVE_MINUTES = 7 * 24 * 60;
 const PARENT_ROOT_LOOKUP_SESSIONS_LIMIT = 1000;
-const POLL_SESSIONS_LIMIT = 200;
-/** Pages of `sessions.list` a poller reads while it looks for a child: 10 pages of 200 sessions. */
-const POLL_SESSIONS_MAX_PAGES = 10;
 /**
  * The root an unassigned or operator task runs under: the main agent's own session. A task used to
  * run as a `sessions_spawn` child of Nerve's HTTP caller, which inherits the `/tools/invoke` deny
@@ -433,29 +430,6 @@ function unfinishedRunError(row: { status?: unknown; error?: unknown }, failedTe
   return failedText;
 }
 
-/**
- * Read `sessions.list` for a poller: the sessions active in the last day, 200 to a page. A poller
- * that must not take a session missing from the first page for a gone one passes `found`: the
- * pages after the first are read while `found` says no and the gateway reports more.
- */
-async function listPollSessions(
-  found?: (sessions: GatewaySessionSummary[]) => boolean,
-): Promise<GatewaySessionSummary[]> {
-  const sessions: GatewaySessionSummary[] = [];
-  let offset = 0;
-  for (let page = 1; page <= POLL_SESSIONS_MAX_PAGES; page += 1) {
-    const response = await gatewayRpcCall('sessions.list', {
-      activeMinutes: POLL_SESSIONS_ACTIVE_MINUTES,
-      limit: POLL_SESSIONS_LIMIT,
-      ...(offset > 0 ? { offset } : {}),
-    }) as { sessions?: GatewaySessionSummary[]; hasMore?: unknown; nextOffset?: unknown };
-    if (Array.isArray(response.sessions)) sessions.push(...response.sessions);
-    if (!found || found(sessions) || response.hasMore !== true || typeof response.nextOffset !== 'number') break;
-    offset = response.nextOffset;
-  }
-  return sessions;
-}
-
 /** Last messages of a child session on the primary path, read with the `sessions_history` tool. */
 async function readPrimaryChildMessages(childSessionKey: string, limit = 3): Promise<Array<Record<string, unknown>>> {
   const histRaw = await invokeGatewayTool('sessions_history', {
@@ -727,7 +701,7 @@ function pollFallbackSessionCompletion(
       const storedChildKey = task.run?.childSessionKey ?? task.run?.sessionId ?? identity.childSessionKey;
       // For a resumed run the child may sit on a later page of the list: read pages until it is
       // there (by its key, or by the run's own label when no key was stored) before it counts as gone
-      const sessions = await listPollSessions(resumed ? (listed) => (
+      const sessions = await listPollSessions<GatewaySessionSummary>(resumed ? (listed) => (
         storedChildKey
           ? listed.some((candidate) => getSessionKey(candidate) === storedChildKey)
           : pickSpawnedChildSession(listed, identity, true) !== null

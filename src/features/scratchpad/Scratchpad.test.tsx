@@ -330,23 +330,62 @@ describe('scratchpad', () => {
       expect(rows(pad)[0]).toContainElement(document.activeElement as HTMLElement);
     });
 
-    it.each(['archived', 'editing'])('deletes only the version shown when confirmation opened (%s)', async (path) => {
-      const note = makeNote({ text: 'First', archivedAt: path === 'archived' ? 1 : null });
+    it('resets delete confirmation after a 409 conflict on an archived note so deleting v2 succeeds', async () => {
+      const note = makeNote({ text: 'First', archivedAt: 1 });
       server.reset([note]);
       render(<Shell />);
       const pad = await openPad();
       const action = (name: string) => within(pad).findByRole('button', { name });
-      fireEvent.click(await action(path === 'archived' ? 'Archived' : 'Edit'));
+      fireEvent.click(await action('Archived'));
       fireEvent.click(await action('Delete'));
       act(() => notesStore.handleServerEvent(server.change({ ...note, text: 'Newer', version: 2 })));
       expect(within(pad).getByText('Newer')).toBeInTheDocument();
-      const remove = vi.spyOn(notesStore, 'remove').mockResolvedValue(undefined);
-      try {
-        fireEvent.click(await action('Delete'));
-        expect(remove).toHaveBeenCalledWith(note.id, note.version);
-      } finally {
-        remove.mockRestore();
-      }
+
+      fireEvent.click(await action('Delete'));
+      await waitFor(() => expect(within(pad).getByRole('alert')).toHaveTextContent('not deleted'));
+      expect(within(pad).queryByRole('button', { name: 'Keep' })).toBeNull();
+      expect(server.notes).toHaveLength(1);
+
+      fireEvent.click(await action('Delete'));
+      fireEvent.click(await action('Delete'));
+      await waitFor(() => expect(server.notes).toEqual([]));
+    });
+
+    it('exits edit delete confirmation after a 409 conflict or live change so conflict controls appear', async () => {
+      const note = makeNote({ text: 'First' });
+      server.reset([note]);
+      render(<Shell />);
+      const pad = await openPad();
+      const action = (name: string) => within(pad).findByRole('button', { name });
+      fireEvent.click(await action('Edit'));
+      fireEvent.click(await action('Delete'));
+      // Server changes unseen before the operator confirms delete of v1.
+      server.change({ ...note, text: 'Newer', version: 2 });
+      fireEvent.click(await action('Delete'));
+
+      await waitFor(() => expect(within(pad).getByText('Newer')).toBeInTheDocument());
+      expect(within(pad).queryByRole('button', { name: 'Keep' })).toBeNull();
+      expect(within(pad).getByRole('button', { name: 'Discard mine' })).toBeInTheDocument();
+      expect(within(pad).getByRole('button', { name: 'Replace it with mine' })).toBeInTheDocument();
+      expect(within(pad).getByRole('button', { name: 'Keep both' })).toBeInTheDocument();
+      expect(server.notes).toHaveLength(1);
+    });
+
+    it('exits edit delete confirmation immediately when a live change makes the edit conflict', async () => {
+      const note = makeNote({ text: 'First' });
+      server.reset([note]);
+      render(<Shell />);
+      const pad = await openPad();
+      const action = (name: string) => within(pad).findByRole('button', { name });
+      fireEvent.click(await action('Edit'));
+      fireEvent.click(await action('Delete'));
+      expect(within(pad).getByRole('button', { name: 'Keep' })).toBeInTheDocument();
+
+      act(() => notesStore.handleServerEvent(server.change({ ...note, text: 'Newer', version: 2 })));
+      expect(within(pad).queryByRole('button', { name: 'Keep' })).toBeNull();
+      expect(within(pad).getByRole('button', { name: 'Discard mine' })).toBeInTheDocument();
+      expect(within(pad).getByRole('button', { name: 'Replace it with mine' })).toBeInTheDocument();
+      expect(within(pad).getByRole('button', { name: 'Keep both' })).toBeInTheDocument();
     });
 
     it('asks before it deletes', async () => {
@@ -412,6 +451,33 @@ describe('scratchpad', () => {
       fireEvent.keyDown(document.body, { key: 'Escape' });
       expect(screen.queryByRole('complementary')).toBeNull();
       expect(composer()).toHaveFocus();
+    });
+
+    it('leaves Escape to a modal dialog above the dock even when focus is on document.body', async () => {
+      render(
+        <>
+          <Shell />
+          <div role="dialog" aria-modal="true" aria-label="Settings" />
+        </>,
+      );
+      const pad = await openPad();
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(pad).toBeInTheDocument();
+    });
+
+    it('does not auto-focus the dock search field on coarse-pointer landscape screens', async () => {
+      vi.stubGlobal('matchMedia', () => ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+      }));
+      render(<Shell />);
+      const pad = await openPad();
+      expect(within(pad).getByRole('searchbox')).not.toHaveFocus();
+      expect(pad).toHaveFocus();
     });
 
     it('keeps archived search through a placement change in both directions', async () => {

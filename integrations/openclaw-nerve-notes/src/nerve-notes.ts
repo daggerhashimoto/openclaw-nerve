@@ -170,10 +170,13 @@ export function isAgentAllowed(allowedAgents: readonly string[], agentId: string
  * session key's `agent:<id>:...` prefix. Subagent sessions count as their
  * agent (unlike call_operator, subagents DO get nerve_notes).
  */
-export function agentIdFromContext(context: { agentId?: string; sessionKey?: string }): string | undefined {
-  const direct = context.agentId?.trim();
+export function agentIdFromContext(
+  context: { agentId?: string; sessionKey?: string } | undefined,
+): string | undefined {
+  if (!isRecord(context)) return undefined;
+  const direct = typeof context.agentId === 'string' ? context.agentId.trim() : '';
   if (direct) return direct;
-  const sessionKey = context.sessionKey?.trim();
+  const sessionKey = typeof context.sessionKey === 'string' ? context.sessionKey.trim() : '';
   const match = sessionKey ? /^agent:([^:\s]{1,64}):\S{1,200}$/.exec(sessionKey) : null;
   return match ? match[1] : undefined;
 }
@@ -181,7 +184,7 @@ export function agentIdFromContext(context: { agentId?: string; sessionKey?: str
 /** The single decision the plugin entry makes about whether a run gets the tool. */
 export function shouldRegisterTool(
   allowedAgents: readonly string[],
-  context: { agentId?: string; sessionKey?: string },
+  context: { agentId?: string; sessionKey?: string } | undefined,
 ): boolean {
   return isAgentAllowed(allowedAgents, agentIdFromContext(context));
 }
@@ -358,7 +361,7 @@ function throwNotesHttpError(
     fail(token, `Nerve refused the notes request (403): ${detail}`);
   }
   if (status === 404) {
-    if (noteId || code === 'not_found') {
+    if (code === 'not_found') {
       fail(
         token,
         `Nerve has no note with id "${noteId ?? '(unknown)'}" (404, not found). It may have been deleted; use action list or search to find ids.`,
@@ -513,7 +516,7 @@ export async function runNerveNotes(
   const fetchImpl = deps.fetch ?? fetch;
   const runSignal = deps.signal;
   const requestTimeoutMs = deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
-  const token = (config.token ?? '').trim();
+  const token = isRecord(config) && typeof config.token === 'string' ? config.token.trim() : '';
 
   if (!token) {
     throw new Error(
@@ -521,7 +524,9 @@ export async function runNerveNotes(
     );
   }
 
-  const rawUrl = (config.nerveUrl ?? '').trim().replace(/\/+$/, '');
+  const rawUrl = isRecord(config) && typeof config.nerveUrl === 'string'
+    ? config.nerveUrl.trim().replace(/\/+$/, '')
+    : '';
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(rawUrl);
@@ -530,6 +535,12 @@ export async function runNerveNotes(
   }
   if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
     fail(token, 'nerve_notes config "nerveUrl" must be an http(s) URL, for example http://127.0.0.1:3080.');
+  }
+  if (parsedUrl.search || parsedUrl.hash || rawUrl.includes('?') || rawUrl.includes('#')) {
+    fail(
+      token,
+      'nerve_notes config "nerveUrl" must not include a query string or fragment, for example http://127.0.0.1:3080.',
+    );
   }
   const base = rawUrl;
   const origin = parsedUrl.origin;
@@ -835,7 +846,10 @@ export async function runNerveNotes(
     };
   }
 
-  const actionValue: unknown = (params as { action?: unknown }).action;
+  if (!isRecord(params)) {
+    fail(token, `nerve_notes: parameters must be an object with "action" set to one of ${NOTE_ACTIONS.join(', ')}.`);
+  }
+  const actionValue: unknown = params.action;
   if (typeof actionValue !== 'string' || !NOTE_ACTIONS.includes(actionValue as NerveNoteAction)) {
     fail(token, `nerve_notes: "action" must be one of ${NOTE_ACTIONS.join(', ')}.`);
   }

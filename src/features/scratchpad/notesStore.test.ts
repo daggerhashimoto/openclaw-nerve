@@ -794,6 +794,35 @@ describe('notes store', () => {
       expect(store.getState().edits).toEqual({});
     });
 
+    it('preserves conflict state and Keep both when saveEditOverNewer fails, even across a reload', async () => {
+      const store = await openEdit('Mine');
+      store.handleServerEvent(server.change({ ...note, text: 'Theirs', version: 2 }));
+      server.online = false;
+
+      await store.saveEditOverNewer(note.id);
+      expect(store.getState().problems[note.id]).toMatch(/Could not save/);
+      expect(store.getState().edits[note.id]).toEqual({ text: 'Mine', baseText: 'Draft', version: 1 });
+      expect(editConflicts(store.getState().edits[note.id], store.getState().notes[0])).toBe(true);
+      expect(readEdits()[note.id]).toEqual({ text: 'Mine', baseText: 'Draft', version: 1 });
+
+      stops.pop()!();
+      server.online = true;
+      const reloaded = await openPage();
+      expect(editConflicts(reloaded.getState().edits[note.id], reloaded.getState().notes[0])).toBe(true);
+
+      await reloaded.saveEditAsNew(note.id);
+      await settle();
+      expect(server.notes.map((other) => other.text)).toEqual(['Theirs', 'Mine']);
+    });
+
+    it('can still restore the original baseText over a newer remote version', async () => {
+      const store = await openEdit('Draft');
+      store.handleServerEvent(server.change({ ...note, text: 'Theirs', version: 2 }));
+      await store.saveEditOverNewer(note.id);
+      expect(server.notes[0]).toMatchObject({ text: 'Draft', version: 3 });
+      expect(store.getState().edits).toEqual({});
+    });
+
     it('learns of a conflict from the refused save when the event never came', async () => {
       const store = await openEdit('Mine');
       server.change({ ...note, text: 'Theirs', version: 2 });

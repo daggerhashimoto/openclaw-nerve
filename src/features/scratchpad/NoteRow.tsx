@@ -49,6 +49,11 @@ function NoteText({ text }: { text: string }) {
 function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
   const [deleteVersion, setDeleteVersion] = useState<number | null>(null);
   const archived = note.archivedAt !== null;
+  const confirmDelete = async () => {
+    if (deleteVersion === null) return;
+    await notesStore.remove(note.id, deleteVersion);
+    setDeleteVersion(null);
+  };
   return (
     <>
       <NoteText text={note.text} />
@@ -58,7 +63,7 @@ function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
           {note.pinned && ' · Pinned'}
         </span>
         {deleteVersion !== null ? (
-          <ConfirmDelete busy={busy} onDelete={() => void notesStore.remove(note.id, deleteVersion)} onKeep={() => setDeleteVersion(null)} />
+          <ConfirmDelete busy={busy} onDelete={() => void confirmDelete()} onKeep={() => setDeleteVersion(null)} />
         ) : (
           <div className="scratchpad-row-actions">
             {archived ? (
@@ -127,6 +132,13 @@ function EditNote({ id, note, edit, busy }: { id: string; note?: Note; edit: Not
   const newer = note && editConflicts(edit, note) ? note : null;
   const settled = note && !newer;
   const canSave = length > 0 && length <= NOTE_TEXT_MAX && !busy;
+  const activeDeleteVersion = settled && deleteVersion === note.version ? deleteVersion : null;
+
+  const confirmDelete = async () => {
+    if (activeDeleteVersion === null) return;
+    await notesStore.remove(id, activeDeleteVersion);
+    setDeleteVersion(null);
+  };
 
   return (
     <NoteField
@@ -148,8 +160,8 @@ function EditNote({ id, note, edit, busy }: { id: string; note?: Note; edit: Not
         </div>
       )}
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-2 pb-2">
-        {deleteVersion !== null ? (
-          <ConfirmDelete busy={busy} onDelete={() => void notesStore.remove(id, deleteVersion)} onKeep={() => setDeleteVersion(null)} />
+        {activeDeleteVersion !== null ? (
+          <ConfirmDelete busy={busy} onDelete={() => void confirmDelete()} onKeep={() => setDeleteVersion(null)} />
         ) : settled ? (
           <>
             <button type="button" className="scratchpad-text-action mr-auto" onClick={() => setDeleteVersion(note.version)}>Delete</button>

@@ -6,7 +6,7 @@ import { useSettings } from '@/contexts/SettingsContext';
 import { isVoiceCallActive, subscribeVoiceCallActive } from '@/features/voice-call/voiceCallActive';
 import { useVoiceInput } from '@/features/voice/useVoiceInput';
 import { useVoiceLanguage } from '@/features/voice/useVoiceLanguage';
-import { readDraft, writeDraft } from './drafts';
+import { clearSavedDraft, readDraft, subscribeDraftClear, writeDraft } from './drafts';
 import { LengthNote } from './LengthNote';
 import { useKeyboardCenter } from './useKeyboardCenter';
 import { NoteField } from './NoteField';
@@ -31,6 +31,7 @@ interface CaptureDialogProps {
  */
 export function CaptureDialog({ agentName, suspended = false, onClose, onShowNotes, discardDictationRef }: CaptureDialogProps) {
   const [text, setText] = useState(readDraft);
+  const seededDraft = useRef(text);
   const textRef = useRef(text);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const [saving, setSaving] = useState(false);
@@ -44,6 +45,17 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
     setFailed(false);
     writeDraft(next);
   };
+
+  useEffect(() => {
+    const clearIfSaved = (savedText: string) => {
+      if (textRef.current !== savedText) return;
+      textRef.current = '';
+      setText('');
+      setFailed(false);
+    };
+    if (seededDraft.current && readDraft() === '') clearIfSaved(seededDraft.current);
+    return subscribeDraftClear(clearIfSaved);
+  }, []);
 
   const { sttProvider, sttInputMode } = useSettings();
   const { language, phrasesVersion } = useVoiceLanguage();
@@ -112,7 +124,7 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
     if (!canSave) return;
     setSaving(true);
     const kept = await notesStore.capture(text);
-    if (kept && readDraft() === text) writeDraft('');
+    if (kept) clearSavedDraft(text);
     if (!mounted.current) return;
     setSaving(false);
     if (kept) onClose();
@@ -134,7 +146,7 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
         // leaves visible. With a mouse and room for it, it opens at the command palette's height
         // (keep the media query in step with useKeyboardCenter).
         style={keyboardCenter}
-        className="scratchpad-scroll gap-0 rounded-[4px] p-0 top-[var(--note-center,calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2))] max-h-[calc(var(--note-room,100dvh)-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-w-[36rem] [@media(min-width:640px)_and_(pointer:fine)]:top-[max(4rem,15vh)] [@media(min-width:640px)_and_(pointer:fine)]:max-h-[calc(100dvh-max(4rem,15vh)-1rem-env(safe-area-inset-bottom,0px))] [@media(min-width:640px)_and_(pointer:fine)]:translate-y-0"
+        className="flex flex-col scratchpad-scroll gap-0 rounded-[4px] p-0 top-[var(--note-center,calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2))] max-h-[calc(var(--note-room,100dvh)-2rem-env(safe-area-inset-top,0px)-var(--note-bottom-inset,env(safe-area-inset-bottom,0px)))] sm:max-w-[36rem] [@media(min-width:640px)_and_(pointer:fine)]:top-[max(4rem,15vh)] [@media(min-width:640px)_and_(pointer:fine)]:max-h-[calc(100dvh-max(4rem,15vh)-1rem-env(safe-area-inset-bottom,0px))] [@media(min-width:640px)_and_(pointer:fine)]:translate-y-0"
         onOpenAutoFocus={(event) => {
           // Earlier than this, focus can still be in the command palette that opened the box.
           const active = document.activeElement;
@@ -163,11 +175,11 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
           readOnly={saving}
           label="Note"
           placeholder="Write a note"
-          // The header, the length note and the controls take about 9rem, plus the box's 2rem margin:
-          // the text gets what is left of the visible height, so Save stays in view over a keyboard.
-          textClassName="max-h-[min(40dvh,calc(var(--note-room,100dvh)-11rem))] min-h-[4.8rem] text-[1rem] leading-normal"
+          className="flex min-h-0 flex-auto flex-col"
+          // Shrink cleanly inside the flex dialog on short keyboard viewports so Save never scrolls off.
+          textClassName="max-h-[40dvh] min-h-[clamp(0px,calc(var(--note-room,100dvh)-11rem),4.8rem)] text-[1rem] leading-normal"
           header={(
-            <div className="flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1 pt-1 max-sm:min-h-[44px]">
+            <div className="flex min-h-[var(--row-unit)] shrink-0 items-center gap-2 pl-3 pr-1 pt-1 max-sm:min-h-[44px]">
               <Pane state="off" size="sm" className="nerve-window-pane" />
               <DialogTitle className="text-[0.867rem] font-semibold leading-normal">New note</DialogTitle>
               {onShowNotes && (
@@ -191,9 +203,9 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
           {recording && voice.interimTranscript && (
             <p className="max-h-[6rem] overflow-y-auto scratchpad-scroll px-3 pb-2 text-[0.867rem] text-muted-foreground">{voice.interimTranscript}</p>
           )}
-          {error && <p role="alert" className="px-3 pb-2 text-[0.8rem] text-destructive">{error}</p>}
+          {error && <p role="alert" className="shrink-0 px-3 pb-2 text-[0.8rem] text-destructive">{error}</p>}
           <LengthNote length={length} />
-          <div className="flex items-center gap-2 px-1 pb-1">
+          <div className="flex shrink-0 items-center gap-2 px-1 pb-1">
             <button
               type="button"
               // The caret stays in the note, where Enter ends the recording.

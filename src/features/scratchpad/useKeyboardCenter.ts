@@ -23,9 +23,10 @@ export function useKeyboardCenter(): CSSProperties | undefined {
       // A pinch zoom shrinks the visual viewport too, but scales it; a keyboard does not.
       const keyboard = covered > KEYBOARD_MIN && (viewport.scale ?? 1) <= 1.01 && !desktop?.matches;
       setStyle(keyboard ? {
-        // The same shift for unequal safe-area insets as the dialog's own centering.
-        '--note-center': `calc(${viewport.offsetTop + viewport.height / 2}px + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2)`,
+        // The keyboard covers the bottom safe area, so only the top safe area shifts the midpoint.
+        '--note-center': `calc(${viewport.offsetTop + viewport.height / 2}px + env(safe-area-inset-top, 0px) / 2)`,
         '--note-room': `${viewport.height}px`,
+        '--note-bottom-inset': '0px',
       } as CSSProperties : undefined);
     };
     update();

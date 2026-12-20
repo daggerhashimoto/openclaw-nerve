@@ -13,7 +13,7 @@
  * @module
  */
 
-import { execFile } from 'node:child_process';
+import childProcess from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -155,7 +155,6 @@ export function defaultScratchpadPath(): string {
   return path.join(root, 'scratchpad', 'notes.json');
 }
 
-/** When a process started, in clock ticks since boot (Linux). 0 where /proc is not available. */
 /**
  * When a process started: clock ticks since boot from /proc on Linux, seconds since the epoch from
  * `ps` elsewhere (macOS). One source per platform, so a marker is only ever compared with its own
@@ -170,7 +169,7 @@ export async function processStartTime(pid: number, source: 'proc' | 'ps' = proc
       return Number.isSafeInteger(ticks) && ticks > 0 ? ticks : 0;
     }
     const out = await new Promise<string>((resolve, reject) => {
-      execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C' }, timeout: 2_000 },
+      childProcess.execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C' }, timeout: 2_000 },
         (err, stdout) => (err ? reject(err) : resolve(stdout)));
     });
     const seconds = Math.floor(Date.parse(out.trim()) / 1000);
@@ -180,8 +179,23 @@ export async function processStartTime(pid: number, source: 'proc' | 'ps' = proc
   }
 }
 
+let selfStartTime = 0;
+let selfStartTimePending: Promise<number> | null = null;
+
 async function startedAt(pid: number | 'self'): Promise<number> {
-  return processStartTime(pid === 'self' ? process.pid : pid);
+  if (pid !== 'self') return processStartTime(pid);
+  if (selfStartTime !== 0) return selfStartTime;
+  if (!selfStartTimePending) {
+    selfStartTimePending = processStartTime(process.pid)
+      .then((started) => {
+        if (started !== 0) selfStartTime = started;
+        return started;
+      })
+      .finally(() => {
+        selfStartTimePending = null;
+      });
+  }
+  return selfStartTimePending;
 }
 
 // A PID alone cannot distinguish two stores in this process. Only the exact marker
@@ -198,7 +212,10 @@ async function ownerEnded(marker: string): Promise<boolean> {
   try {
     process.kill(pid, 0);
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ESRCH';
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH') return true;
+    // EPERM means another user owns this PID now; fall through to verify its start time.
+    if (code !== 'EPERM') return false;
   }
   if (!started) return false;
   const now = await startedAt(pid);

@@ -411,18 +411,18 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
     setProblem(id, null);
   }
 
-  async function saveEdit(id: string): Promise<void> {
+  async function saveEdit(id: string, targetVersion?: number): Promise<void> {
     const edit = state.edits[id];
     const text = edit?.text.trim();
     if (!text || text.length > NOTE_TEXT_MAX || state.busy[id]) return;
-    if (text === edit.baseText) {
+    const note = find(id);
+    if (targetVersion === undefined ? text === edit.baseText : text === note?.text) {
       dropEdit(id);
       return;
     }
     setProblem(id, null);
     set({ busy: { ...state.busy, [id]: true } });
-    const note = find(id);
-    const version = note?.text === edit.baseText ? note.version : edit.version;
+    const version = targetVersion ?? (note?.text === edit.baseText ? note.version : edit.version);
     const active = session;
     const result = await updateNote(id, { text, version });
     if (active !== session) return;
@@ -443,12 +443,9 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
 
   /** Saves the edit over the text that came from the other device, which the row has just shown. */
   async function saveEditOverNewer(id: string): Promise<void> {
-    const edit = state.edits[id];
     const note = find(id);
-    const length = edit?.text.trim().length;
-    if (!note || !length || length > NOTE_TEXT_MAX || state.busy[id]) return;
-    setEdit(id, { ...edit, baseText: note.text, version: note.version });
-    await saveEdit(id);
+    if (!note) return;
+    await saveEdit(id, note.version);
   }
 
   async function saveEditAsNew(id: string): Promise<void> {
@@ -507,6 +504,7 @@ export function createNotesStore(outbox: Outbox = deviceOutbox) {
       clearOutboxRow(id);
       return;
     }
+    if (state.busy[id]) return;
     setProblem(id, null);
     set({ busy: { ...state.busy, [id]: true } });
     const result = await deleteNote(id, version);

@@ -886,11 +886,28 @@ describe('nerve_notes errors', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('rejects a nerveUrl that is not http(s)', async () => {
+  it('rejects a nerveUrl that is not http(s) or carries a query string or fragment', async () => {
     await expect(runNerveNotes({ action: 'list' }, { nerveUrl: 'ftp://nerve', token: CONFIG.token }))
       .rejects.toThrow(/http\(s\) URL/);
     await expect(runNerveNotes({ action: 'list' }, { nerveUrl: 'not a url', token: CONFIG.token }))
       .rejects.toThrow(/http\(s\) URL/);
+    for (const badUrl of [
+      'http://127.0.0.1:3196?q=1',
+      'http://127.0.0.1:3196/?q=1',
+      'http://127.0.0.1:3196#section',
+      'http://127.0.0.1:3196?',
+      'http://127.0.0.1:3196#',
+    ]) {
+      await expect(runNerveNotes({ action: 'list' }, { nerveUrl: badUrl, token: CONFIG.token }))
+        .rejects.toThrow(/query string or fragment/);
+    }
+  });
+
+  it('rejects nullish or non-object params with a clear error', async () => {
+    for (const badParams of [null, undefined, 'list', 42, []]) {
+      await expect(runNerveNotes(badParams as unknown as NerveNotesParams, CONFIG))
+        .rejects.toThrow(/parameters must be an object/);
+    }
   });
 
   it('throws a clear error when Nerve cannot be reached', async () => {
@@ -952,6 +969,19 @@ describe('nerve_notes errors', () => {
   it('reports a list request against a server without the notes API', async () => {
     const nerve = mockNerve(() => json(404, {}));
     await expect(runNerveNotes({ action: 'list' }, CONFIG, { fetch: nerve.fetch }))
+      .rejects.toThrow(/no notes API/);
+  });
+
+  it.each([
+    ['get', { action: 'get', id: 'note-1' }],
+    ['update', { action: 'update', id: 'note-1', pinned: true }],
+    ['append', { action: 'append', id: 'note-1', text: 'more' }],
+  ] as const)('reports a missing notes API rather than a missing note on a generic 404 for %s', async (_label, params) => {
+    const nerve = mockNerve(() => new Response('<html>404 Not Found</html>', {
+      status: 404,
+      headers: { 'Content-Type': 'text/html' },
+    }));
+    await expect(runNerveNotes(params as NerveNotesParams, CONFIG, { fetch: nerve.fetch }))
       .rejects.toThrow(/no notes API/);
   });
 
@@ -1103,6 +1133,11 @@ describe('nerve_notes config and agent gating', () => {
     expect(agentIdFromContext({ sessionKey: 'agent:linus:telegram:123' })).toBe('linus');
     expect(agentIdFromContext({ sessionKey: 'main' })).toBeUndefined();
     expect(agentIdFromContext({})).toBeUndefined();
+    expect(agentIdFromContext(undefined)).toBeUndefined();
+    expect(agentIdFromContext(null as unknown as undefined)).toBeUndefined();
+    expect(agentIdFromContext({ agentId: 123 as unknown as string, sessionKey: null as unknown as string })).toBeUndefined();
+    expect(shouldRegisterTool([], undefined)).toBe(true);
+    expect(shouldRegisterTool(['linus'], undefined)).toBe(false);
 
     // Unlike call_operator, a subagent session keeps the tool, so its agent id is what counts.
     expect(isAgentAllowed(['linus'], agentIdFromContext({ sessionKey: 'agent:linus:subagent:abc' }))).toBe(true);

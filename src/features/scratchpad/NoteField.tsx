@@ -1,4 +1,4 @@
-import { useImperativeHandle, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 
 interface NoteFieldProps {
@@ -26,12 +26,23 @@ export function NoteField({
   const textRef = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(ref, () => textRef.current!, []);
 
-  useLayoutEffect(() => {
+  const resize = useCallback(() => {
     const field = textRef.current;
     if (!field) return;
     field.style.height = 'auto';
     field.style.height = `${field.scrollHeight}px`;
-  }, [value]);
+  }, []);
+
+  useLayoutEffect(resize, [resize, value]);
+
+  useEffect(() => {
+    window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', resize);
+    return () => {
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('orientationchange', resize);
+    };
+  }, [resize]);
 
   useLayoutEffect(() => {
     const field = textRef.current;
@@ -42,7 +53,7 @@ export function NoteField({
 
   return (
     <div className={cn('nerve-window-frame', className)}>
-      <div className="nerve-window rounded-[3px]">
+      <div className="nerve-window flex min-h-0 flex-auto flex-col rounded-[3px]">
         {header}
         <textarea
           ref={textRef}
@@ -58,7 +69,7 @@ export function NoteField({
           placeholder={placeholder}
           readOnly={readOnly}
           className={cn(
-            'block w-full resize-none overflow-y-auto scratchpad-scroll border-0 bg-transparent px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground',
+            'block min-h-0 w-full shrink resize-none overflow-y-auto scratchpad-scroll border-0 bg-transparent px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground',
             textClassName,
           )}
         />

@@ -45,10 +45,24 @@ export function writePending(source: string, entry: OutboxNote | null): void {
   write(`${SCRATCHPAD_STORAGE_PREFIX}pending:${source}`, entry ? JSON.stringify(entry) : '');
 }
 
+const draftClearListeners = new Set<(savedText: string) => void>();
+
 export const readDraft = () => read(DRAFT_KEY);
 export function writeDraft(text: string): void {
   write(DRAFT_KEY, text);
   if (!text) writePending('draft', null);
+}
+
+/** Clears the stored draft if it still matches what was just saved, and tells any reopened box. */
+export function clearSavedDraft(savedText: string): void {
+  if (readDraft() !== savedText) return;
+  writeDraft('');
+  for (const listener of draftClearListeners) listener(savedText);
+}
+
+export function subscribeDraftClear(listener: (savedText: string) => void): () => void {
+  draftClearListeners.add(listener);
+  return () => { draftClearListeners.delete(listener); };
 }
 
 function isEdit(value: unknown): value is NoteEdit {

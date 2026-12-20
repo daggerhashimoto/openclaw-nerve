@@ -85,7 +85,11 @@ function PadDock({ placement, callActive = false, onClose, onNewNote, returnFocu
 
   useEffect(() => {
     rememberFocus(returnFocusRef, panelRef.current);
-    searchRef.current?.focus();
+    // Avoid popping the soft keyboard over notes on landscape phones and touch-only tablets.
+    const finePointer = typeof window.matchMedia === 'function'
+      ? (window.matchMedia('(pointer: fine)')?.matches ?? true)
+      : true;
+    (finePointer ? searchRef.current : panelRef.current)?.focus();
     return () => restoreFocus(returnFocusRef);
   }, [returnFocusRef]);
 
@@ -93,6 +97,7 @@ function PadDock({ placement, callActive = false, onClose, onNewNote, returnFocu
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (callActive || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const target = event.target as Node | null;
       if (target !== document.body && !panelRef.current?.contains(target)) return;
       event.preventDefault();

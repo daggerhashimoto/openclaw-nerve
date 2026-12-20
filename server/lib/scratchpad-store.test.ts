@@ -1,5 +1,6 @@
 /** Tests for the scratchpad note store: what could lose a note, copy one, or bring one back. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import childProcess from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -123,6 +124,51 @@ describe('ScratchpadStore', () => {
     await store.create({ id: randomUUID(), text: 'After a crash' });
     expect((await store.list()).revision).toBe(1);
     expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
+  });
+
+  it('recovers a lock when process.kill reports EPERM for a reused PID with a different start time', async () => {
+    const lock = `${file}.lock`;
+    await fs.mkdir(lock, { recursive: true });
+    await fs.writeFile(path.join(lock, `${process.pid}.1.${randomUUID()}`), '');
+    const kill = process.kill.bind(process);
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === process.pid && signal === 0) {
+        throw Object.assign(new Error('Operation not permitted'), { code: 'EPERM' });
+      }
+      return kill(pid, signal);
+    });
+    await store.create({ id: randomUUID(), text: 'Recovered across UID reuse' });
+    expect((await store.list()).revision).toBe(1);
+    expect(await fs.readdir(path.dirname(file))).toEqual(['notes.json']);
+  });
+
+  it('keeps waiting when process.kill reports EPERM and the PID still has the same start time', async () => {
+    const lock = `${file}.lock`;
+    await fs.mkdir(lock, { recursive: true });
+    const started = await processStartTime(process.pid);
+    await fs.writeFile(path.join(lock, `${process.pid}.${started}.${randomUUID()}`), '');
+    const kill = process.kill.bind(process);
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === process.pid && signal === 0) {
+        throw Object.assign(new Error('Operation not permitted'), { code: 'EPERM' });
+      }
+      return kill(pid, signal);
+    });
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 1_000));
+    await expect(store.create({ id: randomUUID(), text: 'Still owned' })).rejects.toThrow('Timed out waiting for scratchpad writer');
+    expect(await fs.readdir(lock)).toHaveLength(1);
+  });
+
+  it('memoizes the current process start time across subsequent writes', async () => {
+    await store.create({ id: randomUUID(), text: 'Warm' });
+    const execSpy = vi.spyOn(childProcess, 'execFile');
+    const readSpy = vi.spyOn(fs, 'readFile');
+    await store.create({ id: randomUUID(), text: 'Second' });
+    await store.create({ id: randomUUID(), text: 'Third' });
+    expect(execSpy).not.toHaveBeenCalled();
+    const procReads = readSpy.mock.calls.filter(([target]) => String(target) === `/proc/${process.pid}/stat`);
+    expect(procReads).toEqual([]);
   });
 
   it('keeps waiting for a live writer whose start time matches', async () => {

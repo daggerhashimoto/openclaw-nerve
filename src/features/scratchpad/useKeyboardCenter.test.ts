@@ -20,8 +20,9 @@ function stubDesktop(matches: boolean) {
 }
 
 const centered = (px: number, room: number) => ({
-  '--note-center': `calc(${px}px + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2)`,
+  '--note-center': `calc(${px}px + env(safe-area-inset-top, 0px) / 2)`,
   '--note-room': `${room}px`,
+  '--note-bottom-inset': '0px',
 });
 
 afterEach(() => { vi.unstubAllGlobals(); });

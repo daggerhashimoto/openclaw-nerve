@@ -70,4 +70,13 @@ describe('carryModelPin', () => {
 
     expect(result).toHaveProperty('error');
   });
+
+  it('keeps an unchanged bare model id pinned to an account, so unrelated edits can be saved', () => {
+    expect(carryModelPin('claude-opus-4@anthropic:default', 'claude-opus-4', 'job-1'))
+      .toEqual({ model: 'claude-opus-4@anthropic:default' });
+  });
+
+  it('still refuses switching a bare pinned id to a model of unknown provider', () => {
+    expect(carryModelPin('claude-opus-4@anthropic:default', 'gpt-6-luna', 'job-1')).toHaveProperty('error');
+  });
 });

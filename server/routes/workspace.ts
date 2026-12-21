@@ -12,9 +12,9 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeTextAtomically, writeTextAtomicallyAllowCreate } from '../lib/files.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { InvalidAgentIdError, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { invalidateWorkspaceDetectCache, isWorkspaceLocal } from '../lib/workspace-detect.js';
@@ -82,13 +82,7 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
         try {
           await fs.mkdir(path.dirname(filePath), { recursive: true });
           // Readers must see the whole template or the operator's winning file.
-          const temp = filePath + '.' + randomUUID() + '.tmp';
-          try {
-            await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-            await fs.link(temp, filePath);
-          } finally {
-            await fs.unlink(temp).catch(() => undefined);
-          }
+          await writeTextAtomically(filePath, content, true);
           invalidateWorkspaceDetectCache(workspace.workspaceRoot);
           console.warn(`[workspace] Missing ${filename}; regenerated local default template at ${filePath}`);
           return c.json({ ok: true, content });
@@ -165,7 +159,7 @@ app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {
   if (typeof body.content !== 'string') {
     return c.json({ ok: false, error: 'Missing content field' }, 400);
   }
-  if (body.content.length > 100_000) {
+  if (Buffer.byteLength(body.content, 'utf8') > 100_000) {
     return c.json({ ok: false, error: 'Content too large (max 100KB)' }, 400);
   }
 
@@ -175,7 +169,7 @@ app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {
   if (await isWorkspaceLocal(workspace.workspaceRoot)) {
     try {
       await fs.mkdir(path.dirname(filePath), { recursive: true });
-      await fs.writeFile(filePath, body.content, 'utf-8');
+      await writeTextAtomicallyAllowCreate(filePath, body.content);
       invalidateWorkspaceDetectCache(workspace.workspaceRoot);
       return c.json({ ok: true });
     } catch (err) {

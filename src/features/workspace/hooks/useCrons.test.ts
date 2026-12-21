@@ -68,6 +68,35 @@ describe('normalizeCronJob', () => {
     expect(job.agentId).toBe('linus');
     expect(job.enabled).toBe(false);
   });
+
+  it('keeps the fields an edit must send back: thinking, timeout, best-effort delivery and anchor', () => {
+    const job = normalizeCronJob({
+      id: 'cron-4',
+      schedule: { kind: 'every', everyMs: 60_000, anchorMs: 1_700_000_000_000 },
+      payload: { kind: 'agentTurn', message: 'go', thinking: 'high', timeoutSeconds: 900 },
+      delivery: { mode: 'announce', channel: 'slack', to: '#ops', bestEffort: true },
+    });
+
+    expect(job).toMatchObject({
+      anchorMs: 1_700_000_000_000,
+      thinking: 'high',
+      timeoutSeconds: 900,
+      delivery: { mode: 'announce', channel: 'slack', to: '#ops', bestEffort: true },
+    });
+  });
+
+  it('does not throw on a malformed timestamp, so one bad job cannot break the whole list', () => {
+    const decode = () => decodeCronJobs({ jobs: [
+      { id: 'bad', state: { nextRunAtMs: 'not-a-date', lastRunAtMs: Number.POSITIVE_INFINITY } },
+      { id: 'good', state: { nextRunAtMs: 1_000 } },
+    ] });
+
+    expect(decode).not.toThrow();
+    const [bad, good] = decode();
+    expect(bad.nextRun).toBeUndefined();
+    expect(bad.lastRun).toBeUndefined();
+    expect(good.nextRun).toBe(new Date(1_000).toISOString());
+  });
 });
 
 describe('decodeCronJobs', () => {

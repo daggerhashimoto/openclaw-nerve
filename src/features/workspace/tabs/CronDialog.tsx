@@ -303,6 +303,9 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
       if (cronTz.trim()) schedule.tz = cronTz.trim();
     } else if (scheduleKind === 'every') {
       schedule = { kind: 'every', everyMs: parseInt(everyMs) };
+      if (mode === 'edit' && prefill?.scheduleKind === 'every' && prefill.anchorMs !== undefined) {
+        schedule.anchorMs = prefill.anchorMs;
+      }
     } else {
       const { value, initial, original } = atTime;
       if (!value.trim()) { setError('Date/time required'); return; }
@@ -336,6 +339,10 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
 
       payload = { kind: 'agentTurn', message: finalMessage };
       if (carried.model) payload.model = carried.model;
+      if (mode === 'edit') {
+        if (prefill?.thinking !== undefined) payload.thinking = prefill.thinking;
+        if (prefill?.timeoutSeconds !== undefined) payload.timeoutSeconds = prefill.timeoutSeconds;
+      }
     } else {
       payload = { kind: 'systemEvent', text: message.trim() };
     }
@@ -347,6 +354,9 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
       if (deliveryChannel) delivery.channel = deliveryChannel;
       if (deliveryTo.trim()) delivery.to = deliveryTo.trim();
     }
+    if (mode === 'edit' && prefill?.delivery?.bestEffort !== undefined) {
+      delivery.bestEffort = prefill.delivery.bestEffort;
+    }
 
     const job: Record<string, unknown> = {
       schedule,
@@ -357,7 +367,12 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
     };
     if (targetSessionKey) job.sessionKey = targetSessionKey;
     if (targetAgentId) job.agentId = targetAgentId;
-    if (name.trim()) job.name = name.trim();
+    const trimmedName = name.trim();
+    if (trimmedName) {
+      job.name = trimmedName;
+    } else if (mode === 'edit' && prefill?.name) {
+      job.name = '';
+    }
 
     setSubmitting(true);
     const ok = await onSubmit(job).catch(() => false);
@@ -370,7 +385,7 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
     } else {
       setError(`Failed to ${mode === 'edit' ? 'update' : 'create'} cron job`);
     }
-  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, submitting, onSubmit, handleClose, mode, prefill?.delivery?.mode, prefillChannel]);
+  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, submitting, onSubmit, handleClose, mode, prefill, prefillChannel]);
 
   if (!open) return null;
 

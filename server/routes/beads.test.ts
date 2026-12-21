@@ -139,4 +139,18 @@ describe('beads routes', () => {
       details: 'bd failed',
     });
   });
+
+  it('returns 400 instead of 500 for an invalid workspace agent id', async () => {
+    const app = await buildApp();
+    const { InvalidAgentIdError } = await import('../lib/agent-workspace.js');
+    getBeadDetailMock.mockRejectedValue(new InvalidAgentIdError('../bad'));
+
+    const res = await app.request('/api/beads/nerve-fms2?workspaceAgentId=../bad');
+
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({
+      error: 'invalid_request',
+      details: 'Invalid agent id: ../bad',
+    });
+  });
 });

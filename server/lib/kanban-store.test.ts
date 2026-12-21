@@ -692,6 +692,41 @@ describe('config', () => {
       ],
     })).rejects.toBeInstanceOf(InvalidBoardConfigError);
   });
+
+  it('lets a column go once only resolved proposals name it, but not while one is pending', async () => {
+    const withBlocked = [
+      { key: 'backlog', title: 'Backlog', visible: true },
+      { key: 'todo', title: 'To Do', visible: true },
+      { key: 'in-progress', title: 'In Progress', visible: true },
+      { key: 'review', title: 'Review', visible: true },
+      { key: 'blocked', title: 'Blocked', visible: true },
+      { key: 'done', title: 'Done', visible: true },
+      { key: 'cancelled', title: 'Cancelled', visible: false },
+    ];
+    const withoutBlocked = withBlocked.filter((column) => column.key !== 'blocked');
+    await store.updateConfig({ columns: withBlocked });
+
+    const rejected = await store.createProposal({
+      type: 'create', payload: { title: 'Old idea', status: 'blocked' }, proposedBy: 'operator',
+    });
+    await store.rejectProposal(rejected.id, 'no');
+    await expect(store.updateConfig({ columns: withoutBlocked })).resolves.toBeDefined();
+
+    await store.updateConfig({ columns: withBlocked });
+    await store.createProposal({
+      type: 'create', payload: { title: 'Pending idea', status: 'blocked' }, proposedBy: 'operator',
+    });
+    await expect(store.updateConfig({ columns: withoutBlocked })).rejects.toBeInstanceOf(InvalidBoardConfigError);
+  });
+
+  it('clamps non-finite list limit and offset to the defaults', async () => {
+    await createSampleTask({ title: 'One' });
+    await createSampleTask({ title: 'Two' });
+    const result = await store.listTasks({ limit: Number.NaN, offset: Number.NaN });
+    expect(result.items).toHaveLength(2);
+    expect(result.limit).toBeGreaterThan(0);
+    expect(result.offset).toBe(0);
+  });
 });
 
 // ── Concurrency ──────────────────────────────────────────────────────
@@ -1054,6 +1089,21 @@ describe('rejectTask', () => {
   it('throws InvalidTransitionError for non-review task', async () => {
     const task = await createSampleTask({ status: 'todo' });
     await expect(store.rejectTask(task.id, 'nope')).rejects.toThrow(InvalidTransitionError);
+  });
+
+  it('leaves a task that changed since the review in review, with its unseen result', async () => {
+    const task = await createSampleTask({ status: 'todo' });
+    await store.updateTask(task.id, task.version, { status: 'review' });
+    const seen = await store.getTask(task.id);
+    await store.updateTask(seen.id, seen.version, { result: 'A newer result' });
+
+    await expect(store.rejectTask(seen.id, 'Redo', 'operator', seen.version)).rejects.toBeInstanceOf(VersionConflictError);
+    const after = await store.getTask(seen.id);
+    expect(after.status).toBe('review');
+    expect(after.result).toBe('A newer result');
+
+    const rejected = await store.rejectTask(after.id, 'Redo', 'operator', after.version);
+    expect(rejected.status).toBe('todo');
   });
 
   it('throws TaskNotFoundError for missing task', async () => {

@@ -710,8 +710,14 @@ export class KanbanStore {
       });
 
       const total = tasks.length;
-      const limit = Math.min(Math.max(filters.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
-      const offset = Math.max(filters.offset ?? 0, 0);
+      const rawLimit = typeof filters.limit === 'number' && Number.isFinite(filters.limit)
+        ? Math.trunc(filters.limit)
+        : DEFAULT_LIMIT;
+      const rawOffset = typeof filters.offset === 'number' && Number.isFinite(filters.offset)
+        ? Math.trunc(filters.offset)
+        : 0;
+      const limit = Math.min(Math.max(rawLimit, 1), MAX_LIMIT);
+      const offset = Math.max(rawOffset, 0);
       const items: (KanbanTask & { unresolvedPrerequisiteCount?: number })[] = tasks.slice(offset, offset + limit);
       // A filtered page can omit a prerequisite. Use the complete board at this revision.
       if (items.some(t => t.prerequisiteIds?.length)) {
@@ -1032,9 +1038,11 @@ export class KanbanStore {
 
       const referencedStatuses = new Set<string>([
         ...data.tasks.map((task) => task.status),
-        ...data.proposals.flatMap((proposal) => (
-          typeof proposal.payload?.status === 'string' ? [proposal.payload.status] : []
-        )),
+        ...data.proposals
+          .filter((proposal) => proposal.status === 'pending')
+          .flatMap((proposal) => (
+            typeof proposal.payload?.status === 'string' ? [proposal.payload.status] : []
+          )),
       ]);
       const removedReferencedStatuses = [...referencedStatuses].filter((status) => !configuredStatuses.has(status));
       if (removedReferencedStatuses.length > 0) {
@@ -1211,13 +1219,17 @@ export class KanbanStore {
 
   // ── Workflow: Reject ─────────────────────────────────────────────
 
-  async rejectTask(id: string, note: string, actor?: string): Promise<KanbanTask> {
+  async rejectTask(id: string, note: string, actor?: string, version?: number): Promise<KanbanTask> {
     return this.withStore(async () => {
       const data = await this.readRaw();
       const idx = data.tasks.findIndex((t) => t.id === id);
       if (idx === -1) throw new TaskNotFoundError(id);
 
       const task = data.tasks[idx];
+
+      if (version !== undefined && task.version !== version) {
+        throw new VersionConflictError(task.version, task);
+      }
 
       if (task.status !== 'review') {
         throw new InvalidTransitionError(

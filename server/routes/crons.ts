@@ -65,7 +65,7 @@ const cronJobSchema = z.object({
 
 const cronPatchSchema = z.object({
   patch: z.object({
-    name: z.string().min(1).max(200).optional(),
+    name: z.string().max(200).optional(),
     schedule: scheduleSchema.optional(),
     payload: payloadSchema.optional(),
     delivery: deliverySchema,
@@ -74,6 +74,10 @@ const cronPatchSchema = z.object({
     agentId: sessionAgentIdSchema,
     enabled: z.boolean().optional(),
   }),
+});
+
+const toggleCronSchema = z.object({
+  enabled: z.boolean(),
 });
 
 /**
@@ -269,10 +273,21 @@ async function listAllCronJobs(timeoutMs?: number): Promise<{ result: unknown; j
     return true;
   });
   if (page?.hasMore === true || unique.length !== jobs.length) incomplete = true;
-  const result = pages > 1 || incomplete ? {
-    ...(first as object), hasMore: page?.hasMore === true, nextOffset: page?.nextOffset ?? null,
-    ...(incomplete ? { partial: true } : {}),
-  } : first;
+  const result = pages > 1 || incomplete
+    ? Array.isArray(first)
+      ? {
+          jobs: unique,
+          hasMore: page?.hasMore === true,
+          nextOffset: page?.nextOffset ?? null,
+          ...(incomplete ? { partial: true } : {}),
+        }
+      : {
+          ...(first as object),
+          hasMore: page?.hasMore === true,
+          nextOffset: page?.nextOffset ?? null,
+          ...(incomplete ? { partial: true } : {}),
+        }
+    : first;
   return { result, jobs: unique };
 }
 
@@ -353,10 +368,18 @@ app.delete('/api/crons/:id', rateLimitGeneral, async (c) => {
 
 app.post('/api/crons/:id/toggle', rateLimitGeneral, async (c) => {
   const id = c.req.param('id');
-  // Get current state first, then flip
+  let raw: unknown;
   try {
-    const body = await c.req.json<{ enabled: boolean }>().catch(() => ({ enabled: true }));
-    const result = await gatewayRpcCall('cron.update', { id, patch: { enabled: body.enabled } });
+    raw = await c.req.json();
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON body' }, 400);
+  }
+  const parsed = toggleCronSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ ok: false, error: parsed.error.issues[0]?.message || 'Invalid body' }, 400);
+  }
+  try {
+    const result = await gatewayRpcCall('cron.update', { id, patch: { enabled: parsed.data.enabled } });
     return c.json({ ok: true, result });
   } catch (err) {
     return cronFailure(c, 'toggle', err);

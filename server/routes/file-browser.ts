@@ -30,6 +30,7 @@ import {
   isBinary,
   MAX_FILE_SIZE,
 } from '../lib/file-utils.js';
+import { writeTextAtomicallyAllowCreate } from '../lib/files.js';
 import { config } from '../lib/config.js';
 import {
   FileOpError,
@@ -792,7 +793,7 @@ app.put('/api/files/write', async (c) => {
   if (typeof content !== 'string') {
     return c.json({ ok: false, error: 'Missing or invalid content' }, 400);
   }
-  if (content.length > MAX_FILE_SIZE) {
+  if (Buffer.byteLength(content, 'utf8') > MAX_FILE_SIZE) {
     return c.json({ ok: false, error: 'Content too large (max 1MB)' }, 413);
   }
 
@@ -851,12 +852,10 @@ app.put('/api/files/write', async (c) => {
       }
     }
 
-    // Ensure parent directory exists
-    await fs.mkdir(path.dirname(resolved), { recursive: true });
-
-    // Write the file
+    // Ensure parent directory exists and write atomically
     try {
-      await fs.writeFile(resolved, content, 'utf-8');
+      await fs.mkdir(path.dirname(resolved), { recursive: true });
+      await writeTextAtomicallyAllowCreate(resolved, content);
       invalidateWorkspaceDetectCache(workspace.workspaceRoot);
       const stat = await fs.stat(resolved);
       return c.json({
@@ -1060,8 +1059,15 @@ app.post('/api/files/trash', async (c) => {
         return c.json({ ok: false, error: 'Invalid or excluded path' }, 403);
       }
 
-      const rootRealPath = await fs.realpath(workspace.workspaceRoot).catch(() => workspace.workspaceRoot);
-      if (resolved === rootRealPath) {
+      const workspaceRootAbs = getWorkspaceRoot(workspace.workspaceRoot);
+      const rootRealPath = await fs.realpath(workspaceRootAbs).catch(() => workspaceRootAbs);
+      const targetRealPath = await fs.realpath(resolved).catch(() => resolved);
+      if (
+        resolved === workspace.workspaceRoot
+        || resolved === workspaceRootAbs
+        || resolved === rootRealPath
+        || path.relative(rootRealPath, targetRealPath) === ''
+      ) {
         return c.json({ ok: false, error: 'Deleting workspace root is not allowed' }, 400);
       }
 

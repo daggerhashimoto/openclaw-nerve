@@ -195,9 +195,10 @@ export function useKanban({ active = true, initialFilters }: { active?: boolean;
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ version, sessionKey }),
     });
-    const body = await res.json();
+    const body = await res.json().catch(() => null);
     if (res.ok || res.status === 409) await fetchTasks({ silent: true });
-    if (!res.ok) throw new Error(body.details || body.error || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(body?.details || body?.error || `HTTP ${res.status}`);
+    if (!body) throw new Error('Unexpected response');
     return body;
   }, [fetchTasks]);
 
@@ -218,14 +219,15 @@ export function useKanban({ active = true, initialFilters }: { active?: boolean;
     return task;
   }, [fetchTasks]);
 
-  const rejectTask = useCallback(async (id: string, note: string): Promise<KanbanTask> => {
+  const rejectTask = useCallback(async (id: string, note: string, version?: number): Promise<KanbanTask> => {
     const res = await fetch(`/api/kanban/tasks/${encodeURIComponent(id)}/reject`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ note }),
+      body: JSON.stringify({ note, ...(version !== undefined ? { version } : {}) }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
+      if (res.status === 409) await fetchTasks({ silent: true });
       throw new Error(body.details || body.error || `HTTP ${res.status}`);
     }
     const task: KanbanTask = await res.json();

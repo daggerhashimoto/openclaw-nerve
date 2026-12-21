@@ -149,13 +149,13 @@ export function ConfigTab({
       return;
     }
 
-    if (editContent === (content ?? '')) {
+    if (!isLoading && content !== null && editContent === content) {
       clearDraft();
       return;
     }
 
     writePersistedDraft(draftKind, agentId, editContent);
-  }, [agentId, clearDraft, content, draftKind, editContent, editing]);
+  }, [agentId, clearDraft, content, draftKind, editContent, editing, isLoading]);
 
   const showFeedback = useCallback((type: 'success' | 'error' | 'unavailable', message: string) => {
     clearTimeout(feedbackTimer.current);
@@ -211,7 +211,7 @@ export function ConfigTab({
     } else if (e.key === 'Escape') {
       e.preventDefault();
       // Escape closes a clean editor; with unsaved edits it leaves them in place for Cancel or Save.
-      if (editContent === (content ?? '')) handleCancel();
+      if (!isLoading && content !== null && editContent === content) handleCancel();
     }
   }, [content, editContent, handleCancel, handleSave, isLoading, writeAbsent]);
 
@@ -223,12 +223,16 @@ export function ConfigTab({
     const result = await save(selectedKey, template);
     if (result === 'saved') {
       showFeedback('success', 'File created');
+    } else if (result === 'error') {
+      showFeedback('error', 'Failed to create file');
+    } else if (result === 'unavailable') {
+      showFeedback('unavailable', 'Not available on this gateway. The file was not created.');
     }
   }, [agentId, selectedKey, save, showFeedback]);
 
   const selectedLabel = FILE_OPTIONS.find(file => file.key === selectedKey)?.label || selectedKey;
-  // An open editor whose text equals the file holds nothing to lose
-  const dirty = editing && editContent !== (content ?? '');
+  // An open editor whose text equals the loaded file holds nothing to lose
+  const dirty = editing && (isLoading || content === null || editContent !== content);
 
   // Warn before unload only while the editor holds changes (issue #9)
   useEffect(() => {

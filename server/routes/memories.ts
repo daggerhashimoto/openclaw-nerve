@@ -65,6 +65,7 @@ const SAFE_FILENAME = /^[a-zA-Z0-9._-]+$/;
 const deleteMemorySchema = z.object({
   query: z.string().min(1, 'Query is required').max(1000, 'Query too long'),
   type: z.enum(['section', 'item', 'daily']).optional(),
+  section: z.string().max(200).optional(),
   date: z.string().max(100).optional(),
   agentId: z.string().max(200).optional(),
 });
@@ -114,13 +115,22 @@ function deleteSectionFromLines(lines: string[], sectionTitle: string): string[]
 }
 
 /**
- * Delete a single line (bullet point) from file content
+ * Delete a single line (bullet point) from file content.
+ * When `section` is provided, only matches within that `## section`; always removes at most one bullet.
  */
-function deleteItemFromLines(lines: string[], itemText: string): string[] | null {
-  const originalLength = lines.length;
+function deleteItemFromLines(lines: string[], itemText: string, section?: string): string[] | null {
+  let currentSection: string | null = null;
+  let removed = false;
 
   const filtered = lines.filter((line) => {
     const trimmed = line.trim();
+    if (trimmed.startsWith('## ')) {
+      currentSection = trimmed.slice(3).trim();
+      return true;
+    }
+    if (removed) return true;
+    if (section !== undefined && currentSection !== section) return true;
+
     // Match bullet points or numbered lists
     if (/^[-*]\s+/.test(trimmed) || /^\d+\.\s/.test(trimmed)) {
       const clean = trimmed
@@ -128,13 +138,14 @@ function deleteItemFromLines(lines: string[], itemText: string): string[] | null
         .replace(/\*\*/g, '')
         .replace(/`/g, '');
       if (clean.trim() === itemText) {
+        removed = true;
         return false;
       }
     }
     return true;
   });
 
-  if (filtered.length === originalLength) {
+  if (!removed) {
     return null;
   }
 
@@ -161,6 +172,7 @@ function wholeDayEntry(lines: string[], name: string): { title: string; head: st
 interface DeleteOptions {
   text: string;
   type?: 'section' | 'item' | 'daily';
+  section?: string;
   date?: string;
 }
 
@@ -193,7 +205,7 @@ async function deleteMemory(
   opts: DeleteOptions,
   workspace: Pick<AgentWorkspace, 'memoryPath' | 'memoryDir'>,
 ): Promise<{ deleted: boolean; file?: string }> {
-  const { text, type, date } = opts;
+  const { text, type, section, date } = opts;
 
   // Validate filename to prevent path traversal
   if (date && (!SAFE_FILENAME.test(date) || date.includes('..'))) {
@@ -215,7 +227,8 @@ async function deleteMemory(
       return { deleted: false };
     }
 
-    const lines = content.split('\n');
+    const newline = content.includes('\r\n') ? '\r\n' : '\n';
+    const lines = content.replace(/\r\n/g, '\n').split('\n');
     let result: string[] | null = null;
 
     const wholeDay = type === 'daily' && date ? wholeDayEntry(lines, date) : null;
@@ -230,7 +243,7 @@ async function deleteMemory(
       result = deleteSectionFromLines(lines, text);
     } else {
       // Delete single item (bullet point)
-      result = deleteItemFromLines(lines, text);
+      result = deleteItemFromLines(lines, text, section);
     }
 
     if (!result) {
@@ -239,7 +252,7 @@ async function deleteMemory(
 
     // Clean up and save
     const cleaned = cleanBlankLines(result);
-    await writeTextAtomically(filePath, cleaned.join('\n'));
+    await writeTextAtomically(filePath, cleaned.join(newline));
 
     return { deleted: true, file: path.basename(filePath) };
   } catch (err) {
@@ -280,8 +293,19 @@ function appendMemory(content: string | null, text: string, section: string): st
 
 async function appendToMemoryFile(text: string, section: string, filePath: string): Promise<void> {
   const existing = await readMemoryFile(filePath);
-  if (existing === null) await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await writeTextAtomically(filePath, appendMemory(existing, text, section), existing === null);
+  if (existing === null) {
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    try {
+      await writeTextAtomically(filePath, appendMemory(null, text, section), true);
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      const raced = await readMemoryFile(filePath);
+      await writeTextAtomically(filePath, appendMemory(raced, text, section), false);
+      return;
+    }
+  }
+  await writeTextAtomically(filePath, appendMemory(existing, text, section), false);
 }
 
 /** Parse MEMORY.md content into MemoryItem array. */
@@ -339,38 +363,40 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
   }
 
   // Parse recent daily files (local only; gateway does not support subdirectories)
-  try {
-    const files = (await fs.readdir(workspace.memoryDir))
-      .filter((f) => f.endsWith('.md'))
-      .sort()
-      .reverse();
-    let days = 0;
+  if (isLocal) {
+    try {
+      const files = (await fs.readdir(workspace.memoryDir))
+        .filter((f) => f.endsWith('.md'))
+        .sort()
+        .reverse();
+      let days = 0;
 
-    for (const f of files) {
-      const date = f.replace('.md', '');
-      let fileContent = '';
-      try {
-        fileContent = await fs.readFile(path.join(workspace.memoryDir, f), 'utf8');
-      } catch (readErr) {
-        if (!isLocal || (readErr as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        console.warn(`[memories] Failed to read daily file ${f}:`, (readErr as Error).message);
+      for (const f of files) {
+        const date = f.replace('.md', '');
+        let fileContent = '';
+        try {
+          fileContent = await fs.readFile(path.join(workspace.memoryDir, f), 'utf8');
+        } catch (readErr) {
+          if ((readErr as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          console.warn(`[memories] Failed to read daily file ${f}:`, (readErr as Error).message);
+          return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
+        }
+        const lines = fileContent.replace(/\r\n/g, '\n').split('\n');
+        const wholeDay = wholeDayEntry(lines, date);
+        const titles = wholeDay
+          ? [wholeDay.title]
+          : lines.map((line) => line.trim()).filter((line) => line.startsWith('## ')).map((line) => line.slice(3).trim());
+        for (const text of titles) {
+          memories.push({ type: 'daily', date, text });
+        }
+        // The seven days are the newest seven files that show a row
+        if (titles.length > 0 && ++days === 7) break;
+      }
+    } catch (dirErr) {
+      if ((dirErr as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(`[memories] Failed to read ${workspace.memoryDir}:`, (dirErr as Error).message);
         return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
       }
-      const lines = fileContent.split('\n');
-      const wholeDay = wholeDayEntry(lines, date);
-      const titles = wholeDay
-        ? [wholeDay.title]
-        : lines.map((line) => line.trim()).filter((line) => line.startsWith('## ')).map((line) => line.slice(3).trim());
-      for (const text of titles) {
-        memories.push({ type: 'daily', date, text });
-      }
-      // The seven days are the newest seven files that show a row
-      if (titles.length > 0 && ++days === 7) break;
-    }
-  } catch (dirErr) {
-    if (isLocal && (dirErr as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`[memories] Failed to read ${workspace.memoryDir}:`, (dirErr as Error).message);
-      return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
     }
   }
 
@@ -405,8 +431,11 @@ app.get('/api/memories/section', rateLimitGeneral, async (c) => {
   try {
     const filePath = getMemoryFilePath(workspace, date);
     const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
+    if (date && !isLocal) {
+      return c.json({ ok: false, error: 'Daily memory files are not available for remote workspaces', remoteWorkspace: true }, 404);
+    }
     let content: string | null;
-    if (isLocal || date) {
+    if (isLocal) {
       content = await readMemoryFile(filePath);
     } else {
       try {
@@ -421,7 +450,7 @@ app.get('/api/memories/section', rateLimitGeneral, async (c) => {
       return c.json({ ok: false, error: 'File not found' }, 404);
     }
 
-    const lines = content.split('\n');
+    const lines = content.replace(/\r\n/g, '\n').split('\n');
     let sectionStart = -1;
     let sectionEnd = lines.length;
 
@@ -572,17 +601,21 @@ app.put(
 
       /** Replace a section's content in a markdown string. */
       function replaceSectionContent(fileContent: string): { ok: true; newContent: string } | { ok: false; error: string; status: 404 | 409 } {
-        const lines = fileContent.split('\n');
+        const newline = fileContent.includes('\r\n') ? '\r\n' : '\n';
+        const lines = fileContent.replace(/\r\n/g, '\n').split('\n');
+        const normalizedBase = baseContent?.replace(/\r\n/g, '\n');
+        const normalizedContent = content.replace(/\r\n/g, '\n');
         let sectionStart = -1;
         let sectionEnd = lines.length;
 
         // A day with no ## sections is one entry: its body is the section, under the heading that opens the file
         const wholeDay = date ? wholeDayEntry(lines, date) : null;
         if (wholeDay && wholeDay.title === title) {
-          if (baseContent !== undefined && baseContent !== wholeDay.body.join('\n').trim()) {
+          if (normalizedBase !== undefined && normalizedBase !== wholeDay.body.join('\n').trim()) {
             return { ok: false, error: 'Section changed since you opened it', status: 409 };
           }
-          return { ok: true, newContent: cleanBlankLines([...wholeDay.head, content, '']).join('\n') };
+          const joined = cleanBlankLines([...wholeDay.head, normalizedContent, '']).join('\n');
+          return { ok: true, newContent: newline === '\r\n' ? joined.replace(/\n/g, '\r\n') : joined };
         }
 
         for (let i = 0; i < lines.length; i++) {
@@ -606,26 +639,29 @@ app.put(
         // The section may have changed since the editor loaded it (an agent appended bullets, or a
         // draft saved days ago came back). Compare as GET reads it, and leave the file alone on a mismatch.
         const currentContent = lines.slice(sectionStart + 1, sectionEnd).join('\n').trim();
-        if (baseContent !== undefined && baseContent !== currentContent) {
+        if (normalizedBase !== undefined && normalizedBase !== currentContent) {
           return { ok: false, error: 'Section changed since you opened it', status: 409 };
         }
 
         const newLines = [
           ...lines.slice(0, sectionStart + 1),
-          content,
+          normalizedContent,
           '',
           ...lines.slice(sectionEnd),
         ];
         const cleaned = cleanBlankLines(newLines);
-        return { ok: true, newContent: cleaned.join('\n') };
+        const joined = cleaned.join('\n');
+        return { ok: true, newContent: newline === '\r\n' ? joined.replace(/\n/g, '\r\n') : joined };
       }
 
       // Try local first
       const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
+      if (date && !isLocal) {
+        return c.json({ ok: false, error: 'Daily memory files are not supported for remote workspaces', code: 'REMOTE_WORKSPACE' }, 501);
+      }
       let result: { ok: true } | { ok: false; error: string; status: 404 | 409 };
 
-      if (isLocal || date) {
-        // Daily files are always local-only; MEMORY.md tries local first
+      if (isLocal) {
         result = await withMutex(getMutexKey(workspace.agentId), async () => {
           const fileContent = await readMemoryFile(filePath);
           if (!fileContent) {
@@ -705,14 +741,17 @@ app.delete(
 
       const isDailyType = body.type === 'daily';
       const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
+      if ((isDailyType || Boolean(body.date)) && !isLocal) {
+        return c.json({ ok: false, error: 'Daily memory files are not supported for remote workspaces', code: 'REMOTE_WORKSPACE' }, 501);
+      }
 
       let result: { deleted: boolean; file?: string };
 
-      if (isLocal || isDailyType) {
-        // Local delete (daily files are always local-only)
+      if (isLocal) {
         result = await withMutex(getMutexKey(workspace.agentId), () => deleteMemory({
           text: body.query,
           type: body.type,
+          section: body.section,
           date: body.date,
         }, workspace));
       } else {
@@ -723,18 +762,19 @@ app.delete(
             if (!file) {
               return { deleted: false };
             }
-            const lines = file.content.split('\n');
+            const newline = file.content.includes('\r\n') ? '\r\n' : '\n';
+            const lines = file.content.replace(/\r\n/g, '\n').split('\n');
             let modified: string[] | null = null;
 
             if (body.type === 'section') {
               modified = deleteSectionFromLines(lines, body.query);
             } else {
-              modified = deleteItemFromLines(lines, body.query);
+              modified = deleteItemFromLines(lines, body.query, body.section);
             }
 
             if (modified) {
               const cleaned = cleanBlankLines(modified);
-              await gatewayFilesSet(workspace.agentId, 'MEMORY.md', cleaned.join('\n'));
+              await gatewayFilesSet(workspace.agentId, 'MEMORY.md', cleaned.join(newline));
               return { deleted: true, file: 'MEMORY.md' };
             }
             return { deleted: false };

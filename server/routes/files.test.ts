@@ -96,4 +96,24 @@ describe('GET /api/files', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
   });
+
+  it('refuses a directory with an image name instead of reading it', async () => {
+    const dirPath = path.join(tmpDir, 'folder.png');
+    await fs.mkdir(dirPath);
+    const app = await buildApp();
+    const res = await app.request(`/api/files?path=${encodeURIComponent(dirPath)}`);
+    expect(res.status).toBe(400);
+  });
+
+  it('refuses an image over 10MB without reading it into memory', async () => {
+    const filePath = path.join(tmpDir, 'huge.png');
+    const handle = await fs.open(filePath, 'w');
+    await handle.truncate(10 * 1024 * 1024 + 1);
+    await handle.close();
+    const app = await buildApp();
+    const readSpy = vi.spyOn(fs, 'readFile');
+    const res = await app.request(`/api/files?path=${encodeURIComponent(filePath)}`);
+    expect(res.status).toBe(413);
+    expect(readSpy).not.toHaveBeenCalled();
+  });
 });

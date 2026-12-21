@@ -124,6 +124,11 @@ interface GatewaySessionSummary {
   agentState?: string;
   busy?: boolean;
   processing?: boolean;
+  hasActiveRun?: boolean;
+  endedAt?: number;
+  runId?: string;
+  currentRunId?: string;
+  latestRunId?: string;
 }
 
 interface KanbanRunIdentity {
@@ -203,9 +208,8 @@ function resolveKanbanLaunchOptions(options: {
 }): { model?: string; thinking: string } {
   const model = options.requestedModel ?? options.taskModel ?? options.defaultModel;
   const rawThinking = options.requestedThinking ?? options.taskThinking ?? options.defaultThinking;
-  const thinking = typeof rawThinking === 'string' && rawThinking.trim() !== '' && rawThinking.toLowerCase() !== 'off'
-    ? rawThinking
-    : 'low';
+  const trimmedThinking = typeof rawThinking === 'string' ? rawThinking.trim() : '';
+  const thinking = trimmedThinking !== '' ? trimmedThinking : 'low';
 
   return { model, thinking };
 }
@@ -281,8 +285,11 @@ function getLastAssistantText(
   const content = lastAssistant.content;
   if (typeof content === 'string' && content.trim()) return content;
   if (Array.isArray(content)) {
-    const textPart = (content as Array<Record<string, unknown>>).find((p) => p.type === 'text');
-    if (textPart && typeof textPart.text === 'string' && textPart.text.trim()) return textPart.text;
+    const joined = (content as Array<Record<string, unknown>>)
+      .filter((part) => part && typeof part === 'object' && part.type === 'text' && typeof part.text === 'string')
+      .map((part) => part.text as string)
+      .join('');
+    if (joined.trim()) return joined;
   }
   return fallback;
 }
@@ -409,6 +416,35 @@ function endsWithFinalReply(messages: Array<Record<string, unknown>>): boolean {
   return meta?.runTerminal === true || last.stopReason === 'stop';
 }
 
+function isBusySession(session: GatewaySessionSummary): boolean {
+  if (session.busy || session.processing || session.hasActiveRun) return true;
+  const status = runStatusWord(session);
+  const agentState = String(session.agentState ?? '').toLowerCase();
+  return ['running', 'thinking', 'tool_use', 'streaming', 'started', 'busy', 'working'].includes(status)
+    || ['running', 'thinking', 'tool_use', 'streaming', 'busy', 'working'].includes(agentState);
+}
+
+function isTerminalSuccessSession(session: GatewaySessionSummary): boolean {
+  if (isBusySession(session)) return false;
+  const status = runStatusWord(session);
+  const agentState = String(session.agentState ?? '').toLowerCase();
+  if (status === 'done' || agentState === 'idle') return true;
+  return typeof session.endedAt === 'number';
+}
+
+function sessionMentionsRunId(session: GatewaySessionSummary, runId?: string): boolean {
+  if (!runId) return false;
+  return [session.runId, session.currentRunId, session.latestRunId].some((value) => value === runId);
+}
+
+function hasCompletedReply(messages: Array<Record<string, unknown>>): boolean {
+  if (endsWithFinalReply(messages)) return true;
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== 'assistant') return false;
+  const meta = last.__openclaw as { runTerminal?: unknown } | undefined;
+  return !last.stopReason && meta?.runTerminal === undefined && getLastAssistantText([last], '') !== '';
+}
+
 /** A child's run status in lower case, as its session row or the subagent list gives it. */
 function runStatusWord(row: { status?: unknown }): string {
   return String(row.status ?? '').toLowerCase();
@@ -511,7 +547,7 @@ async function saveRunEnd(
     const payload = validateMarkerPayload(marker.type, marker.payload);
     if (payload) proposals.push({
       type: marker.type, payload,
-      sourceSessionKey: parentSessionKey ? childSessionKey : sessionKey,
+      sourceSessionKey: parentSessionKey ? (childSessionKey ?? sessionKey) : sessionKey,
       proposedBy: parentSessionKey ? task.assignee ?? 'operator' : `agent:${sessionKey}`,
     });
   }
@@ -677,6 +713,7 @@ function pollFallbackSessionCompletion(
 ): void {
   let attempts = 0;
   const resumed = resumedRunStartedAt !== undefined;
+  let observedRunStart = resumed;
   const countRunAge = createRunAgeCounter(resumedRunStartedAt, intervalMs);
 
   const poll = async () => {
@@ -699,13 +736,23 @@ function pollFallbackSessionCompletion(
       }
 
       const storedChildKey = task.run?.childSessionKey ?? task.run?.sessionId ?? identity.childSessionKey;
-      // For a resumed run the child may sit on a later page of the list: read pages until it is
-      // there (by its key, or by the run's own label when no key was stored) before it counts as gone
-      const sessions = await listPollSessions<GatewaySessionSummary>(resumed ? (listed) => (
+      // Read pages until the target child is found so gateways with >200 active sessions do not
+      // truncate after page 1.
+      const sessions = await listPollSessions<GatewaySessionSummary>((listed) => (
         storedChildKey
           ? listed.some((candidate) => getSessionKey(candidate) === storedChildKey)
-          : pickSpawnedChildSession(listed, identity, true) !== null
-      ) : undefined);
+          : resumed
+            ? pickSpawnedChildSession(listed, identity, true) !== null
+            : listed.some((candidate) => {
+              const key = getSessionKey(candidate);
+              return Boolean(
+                key
+                && isFallbackChildSession(key, identity.parentSessionKey)
+                && !identity.knownSessionKeysBefore.includes(key)
+                && candidate.label === identity.expectedChildLabel,
+              );
+            })
+      ));
 
       let activeSessionKey = storedChildKey;
       if (!activeSessionKey) {
@@ -758,10 +805,13 @@ function pollFallbackSessionCompletion(
         return;
       }
 
-      const status = session.status;
+      const busy = isBusySession(session);
+      if (busy || sessionMentionsRunId(session, identity.runId)) {
+        observedRunStart = true;
+      }
+
       const error = unfinishedRunError(session, 'Session failed');
-      const done = status === 'done' || (session.agentState === 'idle' && !session.busy && !session.processing);
-      if (error || done) {
+      if (error) {
         await finishPolledRun(store, taskId, {
           sessionKey: identity.correlationKey,
           runId: identity.runId,
@@ -769,7 +819,40 @@ function pollFallbackSessionCompletion(
           // Stop is already known to the operator. Do not wake the parent agent.
           parentSessionKey: runStatusWord(session) === 'killed' ? undefined : identity.parentSessionKey,
           messages: finalMessages,
-          error: error ?? undefined,
+          error,
+        }, intervalMs);
+        return;
+      }
+
+      const explicitDone = runStatusWord(session) === 'done' || typeof session.endedAt === 'number';
+      if (explicitDone && !busy) {
+        observedRunStart = true;
+      }
+
+      const done = isTerminalSuccessSession(session);
+      if (done && !observedRunStart) {
+        // A freshly created child session can look idle before sessions.send flips it busy.
+        // Confirm via child history that the run actually produced a final reply before completing.
+        try {
+          const messages = await readFallbackChildMessages(activeSessionKey);
+          if (hasCompletedReply(messages)) {
+            observedRunStart = true;
+            finalMessages = messages;
+          }
+        } catch (err) {
+          console.warn(`[kanban] Could not check history for idle child ${activeSessionKey}:`, err);
+          trackTimeout(poll, pollDelayMs(intervalMs, err));
+          return;
+        }
+      }
+
+      if (done && observedRunStart) {
+        await finishPolledRun(store, taskId, {
+          sessionKey: identity.correlationKey,
+          runId: identity.runId,
+          childSessionKey: activeSessionKey,
+          parentSessionKey: identity.parentSessionKey,
+          messages: finalMessages,
         }, intervalMs);
         return;
       }
@@ -1031,6 +1114,7 @@ const approveSchema = z.object({
 
 const rejectSchema = z.object({
   note: z.string().min(1).max(5000),
+  version: z.number().int().positive().optional(),
 });
 
 const abortSchema = z.object({
@@ -1090,8 +1174,24 @@ app.get('/api/kanban/tasks', rateLimitPolling, async (c) => {
   const assignee = url.searchParams.get('assignee') || undefined;
   const labels = url.searchParams.getAll('label').filter(Boolean);
   const q = url.searchParams.get('q') || undefined;
-  const limit = url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined;
-  const offset = url.searchParams.get('offset') ? Number(url.searchParams.get('offset')) : undefined;
+  const limitParam = url.searchParams.get('limit');
+  const offsetParam = url.searchParams.get('offset');
+  let limit: number | undefined;
+  let offset: number | undefined;
+  if (limitParam !== null && limitParam !== '') {
+    const parsedLimit = Number(limitParam);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
+      return c.json({ error: 'validation_error', details: 'limit must be a positive integer' }, 400);
+    }
+    limit = parsedLimit;
+  }
+  if (offsetParam !== null && offsetParam !== '') {
+    const parsedOffset = Number(offsetParam);
+    if (!Number.isInteger(parsedOffset) || parsedOffset < 0) {
+      return c.json({ error: 'validation_error', details: 'offset must be a non-negative integer' }, 400);
+    }
+    offset = parsedOffset;
+  }
 
   const validator = boardValidator(c, url);
   const { revision, result, config } = await store.readTaskPage(
@@ -1853,9 +1953,17 @@ app.post('/api/kanban/tasks/:id/reject', rateLimitGeneral, async (c) => {
   }
 
   try {
-    const task = await store.rejectTask(id, parsed.data.note, 'operator');
+    const task = await store.rejectTask(id, parsed.data.note, 'operator', parsed.data.version);
     return c.json(task);
   } catch (err) {
+    if (err instanceof VersionConflictError) {
+      return c.json({
+        error: 'version_conflict',
+        details: 'The task changed since you reviewed it. Review it again before rejecting.',
+        serverVersion: err.serverVersion,
+        latest: err.latest,
+      }, 409);
+    }
     return handleWorkflowError(c, err);
   }
 });
@@ -1922,7 +2030,17 @@ app.post('/api/kanban/tasks/:id/complete', rateLimitGeneral, async (c) => {
   try {
     const { sessionKey, error } = parsed.data;
     const current = await store.getTask(id);
-    const task = await saveRunEnd(store, current, { sessionKey, error }, parsed.data.result);
+    const task = await saveRunEnd(
+      store,
+      current,
+      {
+        sessionKey,
+        error,
+        parentSessionKey: storedRoot(current) ?? undefined,
+        childSessionKey: current.run?.childSessionKey,
+      },
+      parsed.data.result,
+    );
     return c.json(task);
   } catch (err) {
     return handleWorkflowError(c, err);

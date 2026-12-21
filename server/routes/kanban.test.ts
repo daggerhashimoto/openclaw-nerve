@@ -5069,6 +5069,153 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
     expect(String((parentReportCall?.[1] as Record<string, unknown>).message ?? '')).toContain('Exact child done');
   });
 
+  function mockExactChildLaunch(childSessionKey: string, runId: string) {
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+      buildKanbanFallbackRunKey: buildMockRootSessionKey,
+      resolveKanbanFallbackParentSessionKey: vi.fn(() => 'agent:reviewer:main'),
+      launchKanbanFallbackSubagentViaRpc: vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
+        sessionKey: buildMockRootSessionKey(label),
+        parentSessionKey,
+        childSessionKey,
+        knownSessionKeysBefore: [parentSessionKey],
+        runId,
+      })),
+    }));
+  }
+
+  async function storedTaskById(app: Hono, id: string): Promise<KanbanTask> {
+    return (await (await app.request(`/api/kanban/tasks/${id}`)).json()) as KanbanTask;
+  }
+
+  it('does not complete a freshly created child that looks idle before its run starts', async () => {
+    vi.useFakeTimers();
+    const childSessionKey = 'agent:reviewer:subagent:fresh-child';
+    mockExactChildLaunch(childSessionKey, 'run-fresh');
+    let phase: 'fresh' | 'busy' | 'done' = 'fresh';
+
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') {
+        const child = phase === 'fresh'
+          ? { sessionKey: childSessionKey, agentState: 'idle', busy: false, processing: false }
+          : phase === 'busy'
+            ? { sessionKey: childSessionKey, agentState: 'busy', busy: true, processing: true }
+            : { sessionKey: childSessionKey, agentState: 'idle', busy: false, processing: false };
+        return { sessions: [{ sessionKey: 'agent:reviewer:main' }, child] };
+      }
+      if (method === 'sessions.get') {
+        return phase === 'done'
+          ? { messages: [{ role: 'user', content: 'go' }, { role: 'assistant', content: 'Real result', stopReason: 'stop' }] }
+          : { messages: [{ role: 'user', content: 'go' }] };
+      }
+      return {};
+    });
+
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const task = await createTask(app, { status: 'todo', title: 'Fresh child task', assignee: 'agent:reviewer' });
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+
+    await runFirstPoll(() => {
+      expect(gatewayRpcMock).toHaveBeenCalledWith('sessions.get', expect.objectContaining({ key: childSessionKey }));
+    });
+    let current = await storedTaskById(app, task.id);
+    expect(current.status).toBe('in-progress');
+    expect(current.result).toBeUndefined();
+
+    phase = 'busy';
+    await vi.advanceTimersByTimeAsync(5_000);
+    current = await storedTaskById(app, task.id);
+    expect(current.status).toBe('in-progress');
+
+    phase = 'done';
+    await vi.advanceTimersByTimeAsync(5_000);
+    await waitInRealTime(async () => {
+      const done = await storedTaskById(app, task.id);
+      expect(done.status).toBe('review');
+      expect(done.result).toBe('Real result');
+    });
+  });
+
+  it('keeps every text block of the final reply, including markers after the first block', async () => {
+    vi.useFakeTimers();
+    const childSessionKey = 'agent:reviewer:subagent:multi-block';
+    mockExactChildLaunch(childSessionKey, 'run-multi');
+
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') {
+        return { sessions: [{ sessionKey: 'agent:reviewer:main' }, { sessionKey: childSessionKey, status: 'done' }] };
+      }
+      if (method === 'sessions.get') {
+        return {
+          messages: [{
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'Part one. ' },
+              { type: 'tool_use', name: 'noop' },
+              { type: 'text', text: 'Part two.\n[kanban:create]{"title":"From block two"}[/kanban:create]' },
+            ],
+          }],
+        };
+      }
+      return {};
+    });
+
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const task = await createTask(app, { status: 'todo', title: 'Multi block task', assignee: 'agent:reviewer' });
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+
+    await runFirstPoll(async () => {
+      const done = await storedTaskById(app, task.id);
+      expect(done.status).toBe('review');
+    });
+    const done = await storedTaskById(app, task.id);
+    expect(done.result).toContain('Part one.');
+    expect(done.result).toContain('Part two.');
+    const proposals = await (await app.request('/api/kanban/proposals')).json() as { proposals: Array<{ payload: Record<string, unknown> }> };
+    expect(proposals.proposals.some((proposal) => proposal.payload.title === 'From block two')).toBe(true);
+  });
+
+  it('reports a /complete-finished assigned run to its parent and attributes markers to the assignee', async () => {
+    vi.useFakeTimers();
+    const childSessionKey = 'agent:reviewer:subagent:webhook-child';
+    mockExactChildLaunch(childSessionKey, 'run-webhook');
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') {
+        return { sessions: [{ sessionKey: 'agent:reviewer:main' }, { sessionKey: childSessionKey, agentState: 'busy', busy: true }] };
+      }
+      return {};
+    });
+
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const task = await createTask(app, { status: 'todo', title: 'Webhook task', assignee: 'agent:reviewer' });
+    const running = await (await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).json() as KanbanTask;
+    await waitInRealTime(async () => {
+      expect((await storedTaskById(app, task.id)).run?.childSessionKey).toBe(childSessionKey);
+    });
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/complete`, json({
+      sessionKey: running.run!.sessionKey,
+      result: 'Finished via webhook\n[kanban:create]{"title":"Webhook follow-up"}[/kanban:create]',
+    }));
+    expect(res.status).toBe(200);
+
+    const report = gatewayRpcMock.mock.calls.find(
+      ([method, params]) => method === 'sessions.send' && (params as Record<string, unknown> | undefined)?.key === 'agent:reviewer:main',
+    );
+    expect(report).toBeDefined();
+    expect(String((report?.[1] as Record<string, unknown>).message)).toContain('Finished via webhook');
+
+    const proposals = await (await app.request('/api/kanban/proposals')).json() as { proposals: Array<{ proposedBy: string; payload: Record<string, unknown> }> };
+    const followUp = proposals.proposals.find((proposal) => proposal.payload.title === 'Webhook follow-up');
+    expect(followUp?.proposedBy).toBe('agent:reviewer');
+  });
+
+  it.each(['limit=abc', 'offset=abc', 'limit=0', 'offset=-1', 'limit=1.5'])('answers 400 for an invalid %s instead of an empty page', async (query) => {
+    const app = await buildApp();
+    await createTask(app, { title: 'Listed' });
+    const res = await app.request(`/api/kanban/tasks?${query}`);
+    expect(res.status).toBe(400);
+  });
+
   it('polls the spawned child session via gateway RPC and completes when session reports done status', async () => {
     vi.useFakeTimers();
     let runKey = '';

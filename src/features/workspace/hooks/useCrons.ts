@@ -20,6 +20,7 @@ export interface CronDelivery {
   mode: string;
   channel?: string;
   to?: string;
+  bestEffort?: boolean;
 }
 
 export interface CronJob {
@@ -32,11 +33,14 @@ export interface CronJob {
   schedule?: string;
   scheduleTz?: string;
   everyMs?: number;
+  anchorMs?: number;
   at?: string;
   // Payload
   payloadKind: 'agentTurn' | 'systemEvent';
   message?: string;
   model?: string;
+  thinking?: string;
+  timeoutSeconds?: number;
   sessionTarget?: 'main' | 'isolated';
   sessionKey?: string;
   /** The agent the gateway runs the job under, when the job names one. An edit keeps it. */
@@ -61,12 +65,41 @@ export interface CronRun extends CronReceipt {
   duration?: number;
 }
 
+function toMs(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const numeric = Number(value);
+    if (Number.isFinite(numeric)) return numeric;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function toIsoDate(value: unknown): string | undefined {
+  const ms = toMs(value);
+  if (ms === undefined) return undefined;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 export function normalizeCronJob(j: Record<string, unknown>): CronJob {
   const sched = (j.schedule || {}) as Record<string, unknown>;
   const payload = (j.payload || {}) as Record<string, unknown>;
   const state = (j.state || {}) as Record<string, unknown>;
   const lastRun = state.schedulerLastRunAtMs ?? state.lastRunAtMs ?? j.lastRunAtMs;
-  const delivery = (j.delivery || undefined) as CronDelivery | undefined;
+  const rawDelivery = isRecord(j.delivery) ? j.delivery : undefined;
+  const delivery: CronDelivery | undefined =
+    rawDelivery && typeof rawDelivery.mode === 'string' && rawDelivery.mode
+      ? {
+          mode: rawDelivery.mode,
+          ...(typeof rawDelivery.channel === 'string' ? { channel: rawDelivery.channel } : {}),
+          ...(typeof rawDelivery.to === 'string' ? { to: rawDelivery.to } : {}),
+          ...(typeof rawDelivery.bestEffort === 'boolean' ? { bestEffort: rawDelivery.bestEffort } : {}),
+        }
+      : undefined;
 
   const scheduleKind = (sched.kind as string) || (sched.everyMs ? 'every' : sched.expr ? 'cron' : sched.at ? 'at' : 'every');
 
@@ -80,11 +113,16 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     schedule: sched.expr as string | undefined,
     scheduleTz: sched.tz as string | undefined,
     everyMs: sched.everyMs as number | undefined,
+    anchorMs: typeof sched.anchorMs === 'number' && Number.isFinite(sched.anchorMs) ? sched.anchorMs : undefined,
     at: sched.at as string | undefined,
     // Payload
     payloadKind: (payload.kind as string) === 'systemEvent' ? 'systemEvent' : 'agentTurn',
     message: (payload.message || payload.text || '') as string,
     model: payload.model as string | undefined,
+    thinking: typeof payload.thinking === 'string' && payload.thinking.trim().length > 0 ? payload.thinking : undefined,
+    timeoutSeconds: typeof payload.timeoutSeconds === 'number' && Number.isFinite(payload.timeoutSeconds)
+      ? payload.timeoutSeconds
+      : undefined,
     sessionTarget:
       (j.sessionTarget as string) === 'main' || (j.sessionTarget as string) === 'isolated'
         ? (j.sessionTarget as 'main' | 'isolated')
@@ -99,16 +137,12 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
         : undefined,
     effectiveAgentId: [j.effectiveAgentId, j.agentId].find((id): id is string => typeof id === 'string' && id.trim().length > 0),
     // Delivery
-    delivery: delivery?.mode ? delivery : undefined,
+    delivery,
     // State
     running: typeof state.runningAtMs === 'number' && state.runningAtMs > 0,
-    nextRun: state.nextRunAtMs
-      ? new Date(state.nextRunAtMs as number).toISOString()
-      : undefined,
+    nextRun: toIsoDate(state.nextRunAtMs),
     lastManualAtMs: typeof state.lastManualAtMs === 'number' ? state.lastManualAtMs : undefined,
-    lastRun: lastRun
-      ? new Date(lastRun as number).toISOString()
-      : undefined,
+    lastRun: toIsoDate(lastRun),
     lastStatus: (state.lastRunStatus ?? state.lastStatus ?? j.lastRunStatus) as string | undefined,
     lastError: state.lastError as string | undefined,
     lastDeliveryStatus: state.lastDeliveryStatus as string | undefined,

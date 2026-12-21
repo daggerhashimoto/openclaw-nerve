@@ -84,6 +84,35 @@ describe('memory writes on a gateway-kept workspace', () => {
     expect(await (await app.request('/api/memories/section?title=Notes')).json()).toEqual({ ok: true, content: '- Kept' });
   });
 
+  it('never lists, reads, edits or deletes this host\'s daily files for a remote workspace', async () => {
+    await fs.mkdir(memoryDir, { recursive: true });
+    const daily = path.join(memoryDir, '2026-01-01.md');
+    await fs.writeFile(daily, '## Host only\n- Private\n');
+    const app = await mount();
+
+    const list = await (await app.request('/api/memories')).json() as Array<{ type: string }>;
+    expect(list.filter((row) => row.type === 'daily')).toEqual([]);
+
+    const read = await app.request('/api/memories/section?title=Host%20only&date=2026-01-01');
+    expect(read.status).toBe(404);
+
+    const edit = await app.request('/api/memories/section', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Host only', content: 'changed', date: '2026-01-01' }),
+    });
+    expect(edit.status).toBe(501);
+
+    const remove = await app.request('/api/memories', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'Host only', type: 'daily', date: '2026-01-01' }),
+    });
+    expect(remove.status).toBe(501);
+
+    await expect(fs.readFile(daily, 'utf-8')).resolves.toBe('## Host only\n- Private\n');
+  });
+
   it('creates after a confirmed missing read and otherwise keeps the gateway file', async () => {
     const app = await mount();
     const rpc = await import('../lib/gateway-rpc.js');

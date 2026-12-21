@@ -92,7 +92,7 @@ interface TaskDetailDrawerProps {
   onRetryResult?: (id: string, version: number, sessionKey: string) => Promise<KanbanTask>;
   /** `version` is the version of the task the drawer shows, so a newer result is not approved unseen. */
   onApprove?: (id: string, note?: string, version?: number) => Promise<KanbanTask>;
-  onReject?: (id: string, note: string) => Promise<KanbanTask>;
+  onReject?: (id: string, note: string, version?: number) => Promise<KanbanTask>;
   onAbort?: (id: string, note?: string, expectedRunKey?: string) => Promise<KanbanTask>;
 }
 
@@ -323,7 +323,7 @@ function TaskForm({ task, night, boardRows, onRelatedTask, onOpenRun, columns, r
       return;
     }
     if (!rejectNote.trim()) return;
-    return runWorkflow('reject', () => onReject(task.id, rejectNote.trim()), 'Reject failed');
+    return runWorkflow('reject', () => onReject(task.id, rejectNote.trim(), task.version), 'Reject failed');
   };
 
   const handleAbort = () => {

@@ -255,6 +255,28 @@ describe('TaskDetailDrawer', () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
+    it('passes the reviewed task version when rejecting a task', async () => {
+      const user = userEvent.setup();
+      const onReject = vi.fn(async () => makeTask({ status: 'todo', version: 5 }));
+      render(
+        <TaskDetailDrawer
+          task={makeTask({ status: 'review', version: 4 })}
+          onClose={vi.fn()}
+          onUpdate={vi.fn(async () => makeTask())}
+          onDelete={vi.fn(async () => {})}
+          onReject={onReject}
+        />,
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Reject' }));
+      await user.type(screen.getByPlaceholderText('Why it is rejected (required)'), 'Needs tests');
+      await user.click(screen.getByRole('button', { name: 'Reject' }));
+
+      await waitFor(() => {
+        expect(onReject).toHaveBeenCalledWith('task-1', 'Needs tests', 4);
+      });
+    });
+
     it('marks the Escape that closes it used, so the app does not also stop a reply', () => {
       const { onClose } = renderDrawer(makeTask());
       const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });

@@ -449,13 +449,17 @@ class MainActivity : ComponentActivity() {
         PushRegistrar.refresh(this) { status ->
             // The outcome may have turned this phone's own ringing on or off.
             reportNativeRing()
-            if (status != PushRegistrar.STATUS_NOT_SIGNED_IN) return@refresh
-            if (signIn.notSignedIn(sentCookie, System.currentTimeMillis())) {
-                refreshRegistration()
-            } else {
-                handler.removeCallbacks(signInPoll)
-                handler.postDelayed(signInPoll, SignInWatch.POLL_MS)
-            }
+            if (status == PushRegistrar.STATUS_NOT_SIGNED_IN) awaitSignIn(sentCookie)
+        }
+    }
+
+    /** Not signed in with [sentCookie]: register again once the cookie changes. */
+    private fun awaitSignIn(sentCookie: String?) {
+        if (signIn.notSignedIn(sentCookie, System.currentTimeMillis())) {
+            refreshRegistration()
+        } else {
+            handler.removeCallbacks(signInPoll)
+            handler.postDelayed(signInPoll, SignInWatch.POLL_MS)
         }
     }
 
@@ -495,8 +499,11 @@ class MainActivity : ComponentActivity() {
             "ring-silence" -> IncomingCallService.silence(this, message.optString("id").ifEmpty { null })
             "sign-out" -> {
                 handler.removeCallbacks(signInPoll)
+                val signedOutCookie = signIn.beforeRequest()
                 PushRegistrar.signOut(this) {
                     reportNativeRing()
+                    // Signing back in loads no page, so nothing else would register this phone again.
+                    awaitSignIn(signedOutCookie)
                     if (::webView.isInitialized && !webViewGone && !isDestroyed && !isFinishing) {
                         webView.evaluateJavascript(
                             "window.dispatchEvent(new CustomEvent('nerve-android:sign-out-done'))",

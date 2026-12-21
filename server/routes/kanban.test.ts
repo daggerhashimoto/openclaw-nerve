@@ -1293,6 +1293,27 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
     expect(launchArgs?.thinking).toBe('low');
   });
 
+  it.each(['off', 'OFF', ' '])('launches with low thinking when the board says %j, which some models refuse', async (defaultThinking) => {
+    const launch = vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string; thinking?: string }) => ({
+      sessionKey: buildMockRootSessionKey(label),
+      parentSessionKey,
+      knownSessionKeysBefore: [parentSessionKey],
+      runId: 'run-123',
+    }));
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+      buildKanbanFallbackRunKey: buildMockRootSessionKey,
+      resolveKanbanFallbackParentSessionKey: vi.fn(() => 'agent:reviewer:main'),
+      launchKanbanFallbackSubagentViaRpc: launch,
+    }));
+
+    const app = await buildApp({ executionMode: 'fallback' });
+    await app.request('/api/kanban/config', jsonPut({ defaultThinking }));
+    const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+
+    expect(launch.mock.calls[0]![0].thinking).toBe('low');
+  });
+
   it('preserves configured board thinking for assigned launches', async () => {
     let launchArgs: { model?: string; thinking?: string } | undefined;
 
@@ -5207,6 +5228,48 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
     const proposals = await (await app.request('/api/kanban/proposals')).json() as { proposals: Array<{ proposedBy: string; payload: Record<string, unknown> }> };
     const followUp = proposals.proposals.find((proposal) => proposal.payload.title === 'Webhook follow-up');
     expect(followUp?.proposedBy).toBe('agent:reviewer');
+  });
+
+  it.each([
+    ['its child session key', 'agent:reviewer:subagent:named-child'],
+    ['its gateway run id', 'run-named'],
+  ])('accepts /complete from an agent that names its run by %s', async (_label, identifier) => {
+    vi.useFakeTimers();
+    const childSessionKey = 'agent:reviewer:subagent:named-child';
+    mockExactChildLaunch(childSessionKey, 'run-named');
+    const gatewayRpcMock = vi.fn(async (method: string) => (method === 'sessions.list'
+      ? { sessions: [{ sessionKey: 'agent:reviewer:main' }, { sessionKey: childSessionKey, agentState: 'busy', busy: true }] }
+      : {}));
+
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const task = await createTask(app, { status: 'todo', title: 'Named run', assignee: 'agent:reviewer' });
+    await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+    await waitInRealTime(async () => {
+      expect((await storedTaskById(app, task.id)).run?.childSessionKey).toBe(childSessionKey);
+    });
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/complete`, json({ sessionKey: identifier, result: 'Done.' }));
+    expect(res.status).toBe(200);
+    expect((await storedTaskById(app, task.id)).status).toBe('review');
+  });
+
+  it('refuses /complete from a run that is not the current one', async () => {
+    vi.useFakeTimers();
+    const childSessionKey = 'agent:reviewer:subagent:current-child';
+    mockExactChildLaunch(childSessionKey, 'run-current');
+    const gatewayRpcMock = vi.fn(async (method: string) => (method === 'sessions.list'
+      ? { sessions: [{ sessionKey: 'agent:reviewer:main' }, { sessionKey: childSessionKey, agentState: 'busy', busy: true }] }
+      : {}));
+
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const task = await createTask(app, { status: 'todo', title: 'Current run', assignee: 'agent:reviewer' });
+    await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+    await waitInRealTime(async () => {
+      expect((await storedTaskById(app, task.id)).run?.childSessionKey).toBe(childSessionKey);
+    });
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/complete`, json({ sessionKey: 'agent:reviewer:subagent:older-child', result: 'Late.' }));
+    expect(res.status).toBe(409);
   });
 
   it.each(['limit=abc', 'offset=abc', 'limit=0', 'offset=-1', 'limit=1.5'])('answers 400 for an invalid %s instead of an empty page', async (query) => {

@@ -80,7 +80,8 @@ function uniqueRunSessionKey(id: string, now: number): string {
   return nextSequence === 1 ? base : `${base}-${nextSequence.toString(36)}`;
 }
 
-function matchesRunIdentifier(run: TaskRunLink, value: string): boolean {
+/** Whether `value` names this run: its own key, its child session's, or the gateway's run id. */
+export function matchesRunIdentifier(run: TaskRunLink, value: string): boolean {
   return value === run.sessionKey
     || value === run.childSessionKey
     || value === run.sessionId

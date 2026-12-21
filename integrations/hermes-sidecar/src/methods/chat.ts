@@ -50,9 +50,9 @@ interface HistoryQuery {
  * The run going in a session as the answer reports it. Sampled when the answer is built, after
  * the transcript was read, as OpenClaw does: a run that ended during the read is reported over.
  */
-function runInfo(ctx: SidecarContext, sessionKey: string, maxChars?: number): Record<string, unknown> {
+function runInfo(ctx: SidecarContext, sessionKey: string): Record<string, unknown> {
   const running = ctx.runs.isBusy(sessionKey);
-  const snapshot = ctx.runs.snapshot(sessionKey, maxChars);
+  const snapshot = ctx.runs.snapshot(sessionKey);
   return {
     sessionInfo: { hasActiveRun: running, ...(running ? { status: 'running' } : {}) },
     ...(snapshot ? { inFlightRun: snapshot } : {}),
@@ -71,7 +71,7 @@ function emptyHistory(ctx: SidecarContext, query: HistoryQuery, goneSessionId: s
     ...(goneSessionId ? { sessionId: deletedSessionId(goneSessionId) } : {}),
     messages: [],
     ...(query.cursor ? (goneSessionId ? { windowReset: true } : {}) : { hasMore: false }),
-    ...runInfo(ctx, query.sessionKey, query.maxChars),
+    ...runInfo(ctx, query.sessionKey),
   };
 }
 
@@ -152,7 +152,7 @@ async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = fal
     // Only a tail read says whether there is more; a cursor page says it by its cursor
     ...(tail ? { hasMore: page.olderCursor !== null } : {}),
     ...(page.windowReset ? { windowReset: true } : {}),
-    ...runInfo(ctx, sessionKey, query.maxChars),
+    ...runInfo(ctx, sessionKey),
   };
 }
 

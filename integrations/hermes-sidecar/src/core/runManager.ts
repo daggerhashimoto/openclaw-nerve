@@ -289,12 +289,12 @@ export class RunManager {
   }
 
   /** The run going in a session, as chat.history reports it; null when none has been posted. */
-  snapshot(sessionKey: string, maxChars?: number): InFlightSnapshot | null {
+  snapshot(sessionKey: string): InFlightSnapshot | null {
     const live = this.active.get(sessionKey);
     // A run whose replay Hermes truncated after a restart cannot be rebuilt: what it streamed before
     // is gone, so no snapshot is served (the run is still reported as going; its last frame carries
     // the reply Hermes stored)
-    return live && live.hermesRunId && !live.replayGap ? live.translator.snapshot(maxChars) : null;
+    return live && live.hermesRunId && !live.replayGap ? live.translator.snapshot() : null;
   }
 
   /**

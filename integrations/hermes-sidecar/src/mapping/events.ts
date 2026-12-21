@@ -286,9 +286,8 @@ export class RunTranslator {
     return this.ended;
   }
 
-  snapshot(maxChars?: number): InFlightSnapshot {
-    const limit = typeof maxChars === 'number' && maxChars > 0 ? Math.min(maxChars, MAX_SEGMENT_CHARS) : MAX_SEGMENT_CHARS;
-    const text = this.segment.length > limit ? `${this.segment.slice(0, limit)}…` : this.segment;
-    return { runId: this.runId, text, startedAt: this.startedAt, events: [...this.toolLog] };
+  /** Whole, not cut like a stored row: the client joins the deltas that follow onto the end of it. */
+  snapshot(): InFlightSnapshot {
+    return { runId: this.runId, text: this.segment, startedAt: this.startedAt, events: [...this.toolLog] };
   }
 }

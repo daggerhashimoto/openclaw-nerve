@@ -20,7 +20,8 @@ export const HAS_PYTHON = spawnSync('python3', ['-I', '-S', '-c', 'import fcntl'
 /** A Hermes home with the fixture's files (or `files`), and its real path. */
 export async function makeHermesHome(files: Record<string, string> = HOME_FILES): Promise<string> {
   const home = await fs.realpath(await makeTempDir('hermes-home'));
-  for (const [relative, content] of Object.entries(files)) {
+  const entries: Record<string, string> = Object.hasOwn(files, 'config.yaml') ? files : { 'config.yaml': '', ...files };
+  for (const [relative, content] of Object.entries(entries)) {
     const target = path.join(home, relative);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, content, { mode: 0o600 });

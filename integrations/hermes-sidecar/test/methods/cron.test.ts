@@ -694,3 +694,50 @@ describe('a Hermes without crons', () => {
     await expect(c.request('cron.list', {})).resolves.toMatchObject({ jobs: [] });
   });
 });
+
+describe('cron.runs pagination with pins and missing last_active', () => {
+  it('deduplicates pinned sessions and does not stop early on null last_active', async () => {
+    const t0 = Date.parse('2026-12-09T22:00:00Z') / 1000;
+    h = await startHarness({
+      seed: (fake) => {
+        const job = fakeJobs(fake).seed({
+          ...capturedJob('cron-jobs-get.json'),
+          id: 'aabbccddeeff',
+          name: 'Pinned Cron',
+        });
+        const pinned = fake.store.createSession({
+          id: 'cron_pinned',
+          source: 'cron',
+          title: `${job.name} · Dec 09 21:00`,
+          lastActive: t0 - 10_000,
+        });
+        pinned.startedAt = t0 - 10_010;
+        Object.assign(pinned.extra, { pinned: true, ended_at: t0 - 10_000, end_reason: 'cron_complete', user_id: 'cron-owner' });
+        const missingActive = fake.store.createSession({
+          id: 'cron_null_active',
+          source: 'cron',
+          title: `${job.name} · Dec 09 21:55`,
+          lastActive: t0 - 200,
+        });
+        missingActive.startedAt = t0 - 210;
+        Object.assign(missingActive.extra, { last_active: null, ended_at: t0 - 200, end_reason: 'cron_complete', user_id: 'cron-owner' });
+        const recent = fake.store.createSession({
+          id: 'cron_recent',
+          source: 'cron',
+          title: `${job.name} · Dec 09 22:00`,
+          lastActive: t0 - 10,
+        });
+        recent.startedAt = t0 - 20;
+        Object.assign(recent.extra, { ended_at: t0 - 10, end_reason: 'cron_complete', user_id: 'cron-owner' });
+      },
+    });
+    sawSince('2026-12-09T18:00:00Z');
+    const c = await h.client();
+    const res = await c.request('cron.runs', { id: 'aabbccddeeff', limit: 10 }) as {
+      entries: Array<{ sessionId?: string }>;
+    };
+    const ids = res.entries.map((e) => e.sessionId);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(expect.arrayContaining(['cron_pinned', 'cron_null_active', 'cron_recent']));
+  });
+});

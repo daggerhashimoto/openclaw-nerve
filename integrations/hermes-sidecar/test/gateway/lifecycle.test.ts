@@ -386,6 +386,44 @@ describe('a run restored with no saved event checkpoint', () => {
     fake.store.openGate('nockpt-2');
     await c.waitForRunEnd('no-checkpoint');
   });
+
+  it('releases chat.history without wedging when a resumed run falls back to pollStatus on SSE 404', async () => {
+    const { fake, stateDir } = await world();
+    await leaveRunGoing(fake, stateDir);
+    fake.failNext('GET', '/v1/runs/:runId/events', 404);
+    const sidecar = await start(fake, stateDir, { timing: { ...FAST_TIMING, resumeReplayMs: 3_000, statusPollMs: 50 } });
+    cleanup.push(() => sidecar.close());
+    const c = await connect(sidecar);
+    const started = Date.now();
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as {
+      inFlightRun?: unknown;
+      sessionInfo: { hasActiveRun: boolean };
+    };
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(read.sessionInfo.hasActiveRun).toBe(true);
+    expect(read.inFlightRun).toBeUndefined();
+    fake.store.openGate('left-going');
+  });
+
+  it('short-circuits runs.start when chat.abort arrives before the run is posted', async () => {
+    const { fake, stateDir } = await world();
+    const sidecar = await start(fake, stateDir);
+    cleanup.push(() => sidecar.close());
+    const c = await connect(sidecar);
+    const held = fake.holdNext('POST', '/api/sessions');
+    const sending = c.request('chat.send', { sessionKey: MAIN, message: 'cancel me', idempotencyKey: 'abort-pre-post' });
+    await held.reached;
+    const aborted = await c.request('chat.abort', { sessionKey: MAIN, runId: 'abort-pre-post' }) as {
+      ok: boolean;
+      aborted: boolean;
+      runIds: string[];
+    };
+    expect(aborted).toEqual({ ok: true, aborted: true, runIds: ['abort-pre-post'] });
+    held.release();
+    await expect(sending).resolves.toEqual({ runId: 'abort-pre-post', status: 'started' });
+    await c.waitForRunEnd('abort-pre-post');
+    expect(fake.requests.filter((r) => r.method === 'POST' && r.path === '/v1/runs')).toEqual([]);
+  });
 });
 
 describe('close', () => {

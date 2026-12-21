@@ -4,7 +4,7 @@
  */
 
 import { writeFileSync, readFileSync, unlinkSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { EXIT_CODES, UpdateError } from './types.js';
 
@@ -16,12 +16,12 @@ const LOCK_FILE = join(STATE_DIR, 'update.lock');
  * Stale locks (dead PID) are automatically cleaned up.
  * Uses `wx` flag for atomic creation to prevent TOCTOU races.
  */
-export function acquireLock(): void {
-  mkdirSync(STATE_DIR, { recursive: true });
+export function acquireLock(lockFile = LOCK_FILE): void {
+  mkdirSync(dirname(lockFile), { recursive: true });
 
   // Attempt atomic exclusive create
   try {
-    writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' });
+    writeFileSync(lockFile, String(process.pid), { flag: 'wx' });
     return;
   } catch (err: unknown) {
     if (!(err && typeof err === 'object' && 'code' in err && err.code === 'EEXIST')) {
@@ -32,19 +32,19 @@ export function acquireLock(): void {
   // Lock file exists — check if holder is still alive
   let raw: string;
   try {
-    raw = readFileSync(LOCK_FILE, 'utf-8').trim();
+    raw = readFileSync(lockFile, 'utf-8').trim();
   } catch {
     // File disappeared between our failed create and read — retry once
     try {
-      writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' });
+      writeFileSync(lockFile, String(process.pid), { flag: 'wx' });
       return;
     } catch {
       throw new UpdateError('Failed to acquire lock', 'lock', EXIT_CODES.LOCK);
     }
   }
 
-  const pid = parseInt(raw, 10);
-  if (!isNaN(pid) && isPidAlive(pid)) {
+  const pid = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (Number.isInteger(pid) && pid > 0 && isPidAlive(pid)) {
     throw new UpdateError(
       `Another update is already running (PID ${pid})`,
       'lock',
@@ -52,12 +52,14 @@ export function acquireLock(): void {
     );
   }
 
-  // Stale lock — previous process died. Remove and re-acquire atomically.
-  try { unlinkSync(LOCK_FILE); } catch {
-    /* already gone */
+  // Stale lock — previous process died or lock held an invalid PID. Remove and re-acquire atomically.
+  try {
+    unlinkSync(lockFile);
+  } catch {
+    // Already gone.
   }
   try {
-    writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' });
+    writeFileSync(lockFile, String(process.pid), { flag: 'wx' });
   } catch {
     throw new UpdateError('Failed to acquire lock after stale cleanup', 'lock', EXIT_CODES.LOCK);
   }
@@ -65,20 +67,28 @@ export function acquireLock(): void {
 
 /**
  * Release the lock. Safe to call even if no lock exists.
+ * Verifies ownership so a late release cannot remove another process's lock.
  */
-export function releaseLock(): void {
+export function releaseLock(lockFile = LOCK_FILE): void {
   try {
-    unlinkSync(LOCK_FILE);
+    const raw = readFileSync(lockFile, 'utf-8').trim();
+    if (raw !== String(process.pid)) return;
+    unlinkSync(lockFile);
   } catch {
     // Already gone — fine.
   }
 }
 
 function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
+  } catch (err: unknown) {
+    // EPERM means the process exists but belongs to another user.
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'EPERM') {
+      return true;
+    }
     return false;
   }
 }

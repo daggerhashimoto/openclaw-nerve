@@ -141,9 +141,15 @@ function toolFailed(text: string): boolean {
   }
 }
 
+/** Whether a tool row could be a clarify tool result (a generic row can belong to a clarify call on another page). */
+export function mayBeClarifyTool(toolName: string | null | undefined): boolean {
+  const name = toolName?.trim();
+  return !name || name === 'tool' || name === 'unknown' || name === 'clarify' || name === 'mcp__openclaw__clarify';
+}
+
 /** Scrub decoded answers before display limits or page budgeting. A credential can
  * contain JSON escapes, and replacing bytes in serialized JSON can corrupt it. */
-function scrubAnswers(raw: string, scrub: (text: string) => string): string {
+export function scrubAnswers(raw: string, scrub: (text: string) => string): string {
   try {
     let changed = false;
     const clean = (value: unknown) => {
@@ -216,7 +222,9 @@ export function mapRow(row: HermesMessageRow, options: MapOptions): TranscriptEn
     }
     if (content.length === 0) return null;
     if (binding?.terminal) meta.runTerminal = true;
-    const stopReason = typeof row.finish_reason === 'string' ? STOP_REASONS[row.finish_reason] ?? row.finish_reason : undefined;
+    const stopReason = typeof row.finish_reason === 'string'
+      ? (Object.hasOwn(STOP_REASONS, row.finish_reason) ? STOP_REASONS[row.finish_reason] : row.finish_reason)
+      : undefined;
     return {
       role: 'assistant',
       content,
@@ -229,9 +237,7 @@ export function mapRow(row: HermesMessageRow, options: MapOptions): TranscriptEn
   if (row.role === 'tool') {
     const content = textOf(row.content);
     // A generic result can belong to a clarify call on a different page.
-    const name = row.tool_name?.trim();
-    const mayBeClarify = !name || name === 'tool' || name === 'unknown' || name === 'clarify' || name === 'mcp__openclaw__clarify';
-    const raw = mayBeClarify && options.scrub ? scrubAnswers(content, options.scrub) : content;
+    const raw = mayBeClarifyTool(row.tool_name) && options.scrub ? scrubAnswers(content, options.scrub) : content;
     const text = cut(raw, options.maxChars);
     if (text.cut) {
       markCut();

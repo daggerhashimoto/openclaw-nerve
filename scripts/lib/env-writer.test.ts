@@ -545,4 +545,36 @@ describe('MANAGED_ENV_KEYS', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('quotes special values containing #, spaces, or quotes so dotenv parses them verbatim', () => {
+    const out = generateEnvContent({
+      GATEWAY_TOKEN: 'tok#with#hashes and spaces',
+      AGENT_NAME: 'My "Agent" #1',
+      MEMORY_PATH: "/tmp/it's here/memory.md",
+      PORT: '3080',
+    });
+    const parsed = parseDotenv(out);
+    expect(parsed.GATEWAY_TOKEN).toBe('tok#with#hashes and spaces');
+    expect(parsed.AGENT_NAME).toBe('My "Agent" #1');
+    expect(parsed.MEMORY_PATH).toBe("/tmp/it's here/memory.md");
+  });
+
+  it('rejects values containing carriage returns or newlines', () => {
+    expect(() => generateEnvContent({ GATEWAY_TOKEN: 'tok\nHOST=0.0.0.0', PORT: '3080' })).toThrow(/newlines/i);
+    expect(() => generateEnvContent({ GATEWAY_TOKEN: 'tok\rHOST=0.0.0.0', PORT: '3080' })).toThrow(/newlines/i);
+  });
+
+  it('loadExistingEnv strips inline # comments like dotenv', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'nerve-env-comments-'));
+    const envPath = path.join(dir, '.env');
+    try {
+      writeFileSync(envPath, 'PORT=3080 # default port\nHOST=127.0.0.1 # local only\nGATEWAY_TOKEN=\'abc#def\' # inline\n', 'utf-8');
+      const loaded = loadExistingEnv(envPath);
+      expect(loaded.PORT).toBe('3080');
+      expect(loaded.HOST).toBe('127.0.0.1');
+      expect(loaded.GATEWAY_TOKEN).toBe('abc#def');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

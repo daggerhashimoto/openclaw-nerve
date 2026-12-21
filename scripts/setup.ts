@@ -12,7 +12,7 @@
 // Show token in prompts so users can verify what they entered
 
 import { existsSync } from 'node:fs';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
@@ -22,6 +22,7 @@ import { printBanner, section, success, warn, fail, info, dim, promptTheme } fro
 import { checkPrerequisites, type PrereqResult } from './lib/prereq-check.js';
 import {
   isValidUrl,
+  normalizeGatewayUrl,
   isValidPort,
   isPortAvailable,
   chooseFreePort,
@@ -331,7 +332,7 @@ async function collectOpenClawConnection(config: EnvConfig, existing: EnvConfig,
     success('Found OPENCLAW_GATEWAY_TOKEN in environment');
   }
 
-  config.GATEWAY_URL = await input({
+  config.GATEWAY_URL = normalizeGatewayUrl(await input({
     theme: promptTheme,
     message: 'Gateway URL',
     default: defaultUrl,
@@ -339,7 +340,7 @@ async function collectOpenClawConnection(config: EnvConfig, existing: EnvConfig,
       if (!isValidUrl(val)) return 'Please enter a valid HTTP(S) URL';
       return true;
     },
-  });
+  }));
 
   // A gateway on another machine is configured there, not through this machine's ~/.openclaw
   const gatewayLocation = locateGateway(config.GATEWAY_URL, {
@@ -424,6 +425,7 @@ async function collectInteractive(
   });
   const openClaw = hermes ? null : await collectOpenClawConnection(config, existing, prereqs);
   if (hermes) Object.assign(config, await collectHermesConnection());
+  if (config.GATEWAY_URL) config.GATEWAY_URL = normalizeGatewayUrl(config.GATEWAY_URL);
 
   // Test connection
   const rail = `  \x1b[2m│\x1b[0m`;
@@ -433,11 +435,11 @@ async function collectInteractive(
   if (gwTest.ok) {
     console.log(`\x1b[32m✓\x1b[0m ${gwTest.message}`);
   } else {
+    console.log(`\x1b[31m✗\x1b[0m ${gwTest.message}`);
     if (!openClaw) {
       fail('Check the sidecar URL and HERMES_SIDECAR_TOKEN. See docs/HERMES.md.');
       process.exit(1);
     }
-    console.log(`\x1b[31m✗\x1b[0m ${gwTest.message}`);
     dim(openClaw.locality === 'remote'
       ? `  Start it on ${gatewayHostLabel(openClaw)} with: openclaw gateway start`
       : '  Start it with: openclaw gateway start');
@@ -483,19 +485,22 @@ async function collectInteractive(
     choices: accessChoices,
   });
 
-  let port = existing.PORT || DEFAULTS.PORT;
+  const validExistingPort = existing.PORT && isValidPort(Number(existing.PORT.trim()))
+    ? String(Number(existing.PORT.trim()))
+    : undefined;
+  let port = validExistingPort || DEFAULTS.PORT;
   if (accessMode !== 'custom') {
     // Custom setup asks for the port itself; the other modes write the default without asking.
     port = await chooseFreePort({
       port,
-      existingPort: existing.PORT,
+      existingPort: validExistingPort,
       ask: async (takenPort) => {
         warn(`Port ${takenPort} is already in use`);
         return input({
           theme: promptTheme,
           message: 'HTTP port',
           // The whole answer must be a number: chooseFreePort reads it with Number(), and "3090abc" would become NaN.
-          validate: (val) => (isValidPort(Number(val)) ? true : 'Please enter a valid port (1–65535)'),
+          validate: (val) => (isValidPort(Number(val.trim())) ? true : 'Please enter a valid port (1–65535)'),
         });
       },
     });
@@ -549,17 +554,17 @@ async function collectInteractive(
       return undefined;
     }
 
-    const selectedSslPort = await input({
+    const selectedSslPort = String(Number((await input({
       theme: promptTheme,
       message: 'SSL port',
       default: existing.SSL_PORT || DEFAULTS.SSL_PORT,
       validate: (val) => {
-        const n = parseInt(val, 10);
+        const n = Number(val.trim());
         if (!isValidPort(n)) return 'Please enter a valid port (1–65535)';
-        if (n === parseInt(port, 10)) return 'SSL port must differ from HTTP port';
+        if (n === Number(port)) return 'SSL port must differ from HTTP port';
         return true;
       },
-    });
+    })).trim()));
 
     success(`HTTPS will be available at https://${remoteHost}:${selectedSslPort}`);
     dim('Note: Self-signed certs will show a browser warning on first visit, click "Advanced" then "Proceed"');
@@ -650,7 +655,7 @@ async function collectInteractive(
 
     if (configureServe) {
       try {
-        execSync(`tailscale serve --bg http://127.0.0.1:${port}`, { stdio: 'pipe', timeout: 15000, encoding: 'utf8' });
+        execFileSync('tailscale', ['serve', '--bg', `http://127.0.0.1:${port}`], { stdio: 'pipe', timeout: 15000, encoding: 'utf8' });
         success(`Tailscale Serve configured for http://127.0.0.1:${port}`);
       } catch (err) {
         const execErr = err as {
@@ -752,16 +757,16 @@ async function collectInteractive(
     dim('Need access from multiple devices? Add more origins to ALLOWED_ORIGINS in .env');
 
   } else {
-    port = await input({
+    port = String(Number((await input({
       theme: promptTheme,
       message: 'HTTP port',
-      default: existing.PORT || DEFAULTS.PORT,
+      default: validExistingPort || DEFAULTS.PORT,
       validate: (val) => {
-        const n = parseInt(val, 10);
+        const n = Number(val.trim());
         if (!isValidPort(n)) return 'Please enter a valid port (1–65535)';
         return true;
       },
-    });
+    })).trim()));
     config.PORT = port;
 
     const customHost = (await input({
@@ -1065,7 +1070,7 @@ async function runCheck(config: EnvConfig, prereqs: PrereqResult): Promise<void>
   }
 
   // Gateway URL
-  const gwUrl = config.GATEWAY_URL || DEFAULTS.GATEWAY_URL;
+  const gwUrl = normalizeGatewayUrl(config.GATEWAY_URL || DEFAULTS.GATEWAY_URL);
   if (isValidUrl(gwUrl)) {
     success(`GATEWAY_URL is valid: ${gwUrl}`);
 
@@ -1084,8 +1089,9 @@ async function runCheck(config: EnvConfig, prereqs: PrereqResult): Promise<void>
   }
 
   // Port
-  const port = parseInt(config.PORT || DEFAULTS.PORT, 10);
-  if (isValidPort(port)) {
+  const rawPort = (config.PORT || DEFAULTS.PORT).trim();
+  const port = Number(rawPort);
+  if (rawPort && isValidPort(port)) {
     success(`PORT is valid: ${port}`);
   } else {
     fail(`PORT is invalid: ${config.PORT}`);
@@ -1184,11 +1190,11 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
   }
 
   const detected = detectGatewayConfig();
-  config.GATEWAY_URL = chooseSetupGatewayUrl({
+  config.GATEWAY_URL = normalizeGatewayUrl(chooseSetupGatewayUrl({
     installerUrl: getInstallerGatewayUrl(),
     existingUrl: config.GATEWAY_URL,
     detectedUrl: detected.url,
-  }) || DEFAULTS.GATEWAY_URL;
+  }) || DEFAULTS.GATEWAY_URL);
 
   // A gateway on another machine is configured there, not through this machine's ~/.openclaw
   const gatewayLocation = locateGateway(config.GATEWAY_URL, {
@@ -1224,7 +1230,16 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
   }
 
   if (!config.AGENT_NAME) config.AGENT_NAME = detectAgentDisplayNameDefault(undefined, DEFAULTS.AGENT_NAME);
-  if (!config.PORT) config.PORT = DEFAULTS.PORT;
+  if (!config.PORT) {
+    config.PORT = DEFAULTS.PORT;
+  } else {
+    const normalizedPort = Number(config.PORT.trim());
+    if (!isValidPort(normalizedPort)) {
+      fail(`PORT in .env is invalid: ${config.PORT}`);
+      process.exit(1);
+    }
+    config.PORT = String(normalizedPort);
+  }
   if (!config.HOST) config.HOST = DEFAULTS.HOST;
 
   let accessPlan: AccessPlan | undefined;

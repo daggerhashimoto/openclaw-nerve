@@ -361,7 +361,7 @@ const SCHEDULE_KEYS: Record<string, readonly string[]> = {
  */
 export function checkScheduleShape(method: string, value: unknown): asserts value is Record<string, unknown> {
   if (!isRecord(value)) throw refuse(method, 'schedule', 'must be an object');
-  const keys = typeof value.kind === 'string' ? SCHEDULE_KEYS[value.kind] : undefined;
+  const keys = typeof value.kind === 'string' && Object.hasOwn(SCHEDULE_KEYS, value.kind) ? SCHEDULE_KEYS[value.kind] : undefined;
   if (!keys) {
     throw refuse(method, 'schedule.kind', `${typeof value.kind === 'string' ? `"${cut(value.kind, 40)}" ` : ''}has no Hermes equivalent: Hermes schedules at, every and cron only`);
   }

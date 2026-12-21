@@ -111,8 +111,28 @@ describe('diffSnapshots', () => {
     const after = snap([session('a', { last_active: 300 }), session('c', { last_active: 200 }), session('p', { last_active: 10, pinned: true })]);
     expect(diffSnapshots(before, after, { complete: false })).toEqual([{ kind: 'created', key: 'agent:hermes:direct:p', rootId: 'p' }]);
     expect(diffSnapshots(before, after, { complete: false, oldestActive: 200 })).toEqual([{ kind: 'created', key: 'agent:hermes:direct:p', rootId: 'p' }]);
-    // A list holding a pin is not complete, whatever it says: Hermes' has_more counts only unpinned rows
-    expect(diffSnapshots(before, after, { complete: true, oldestActive: 200 })).toEqual([{ kind: 'created', key: 'agent:hermes:direct:p', rootId: 'p' }]);
+    // When the directory already verified the list is complete (< LISTED_SESSIONS), trust complete: true even with pins
+    expect(diffSnapshots(before, after, { complete: true, oldestActive: 200 })).toEqual([
+      { kind: 'deleted', key: 'agent:hermes:direct:b', rootId: 'b' },
+      { kind: 'created', key: 'agent:hermes:direct:p', rootId: 'p' },
+    ]);
+  });
+
+  it('on an incomplete list, marks missing pinned sessions and sessions when only pins remain as missing', () => {
+    const before = snap([
+      session('pin-old', { last_active: 10, pinned: true }),
+      session('u1', { last_active: 300 }),
+      session('pin-keep', { last_active: 20, pinned: true }),
+    ]);
+    // pin-old disappeared even though its lastActive <= edge (300)
+    expect(diffSnapshots(before, snap([session('u1', { last_active: 300 }), session('pin-keep', { last_active: 20, pinned: true })]), { complete: false })).toEqual([
+      { kind: 'missing', key: 'agent:hermes:direct:pin-old', rootId: 'pin-old' },
+    ]);
+    // Only pin-keep remains so edge is Infinity: both pin-old and u1 must be emitted as missing
+    expect(diffSnapshots(before, snap([session('pin-keep', { last_active: 20, pinned: true })]), { complete: false })).toEqual([
+      { kind: 'missing', key: 'agent:hermes:direct:pin-old', rootId: 'pin-old' },
+      { kind: 'missing', key: 'agent:hermes:direct:u1', rootId: 'u1' },
+    ]);
   });
 
   it('takes an empty list for everything gone only when it is complete', () => {

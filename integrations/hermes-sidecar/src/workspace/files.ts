@@ -145,7 +145,7 @@ export interface FileRead {
 export async function readFile(resolved: ResolvedFile, name: string): Promise<FileRead | null> {
   let handle;
   try {
-    handle = await fs.open(resolved.real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    handle = await fs.open(resolved.real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | (fs.constants.O_NONBLOCK ?? 0));
   } catch (err) {
     if (code(err) === 'ENOENT') return null;
     if (code(err) === 'ELOOP') throw new UnsafeFileError(`${name} changed into a link`);

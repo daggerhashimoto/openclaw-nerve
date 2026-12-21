@@ -58,17 +58,18 @@ describe('updater health checks', () => {
     }
   });
 
-  function createProjectEnv(lines: string[]) {
+  function createProjectEnv(lines: string[], pkgName = 'openclaw-nerve') {
     const dir = mkdtempSync(join(tmpdir(), 'updater-health-'));
     tempDirs.push(dir);
     writeFileSync(join(dir, '.env'), `${lines.join('\n')}\n`, 'utf-8');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: pkgName, version: '1.2.3' }), 'utf-8');
     return dir;
   }
 
-  function mockHealthyVersion(version: string) {
+  function mockHealthyVersion(version: string, name = 'openclaw-nerve') {
     const responses: MockResponse[] = [
-      { status: 200, body: 'ok' },
-      { status: 200, body: JSON.stringify({ version }) },
+      { status: 200, body: JSON.stringify({ status: 'ok', uptime: 1 }) },
+      { status: 200, body: JSON.stringify({ name, version }) },
     ];
 
     httpGetMock.mockImplementation((url: string, _options: unknown, callback: (res: EventEmitter) => void) => {
@@ -189,5 +190,66 @@ describe('updater health checks', () => {
       expect.objectContaining({ timeout: 5000 }),
       expect.any(Function),
     );
+  });
+
+  it('ignores shell HOST and PORT overrides in favor of .env values', async () => {
+    process.env.HOST = '192.0.2.99';
+    process.env.PORT = '9999';
+    const cwd = createProjectEnv(['HOST=127.0.0.1', 'PORT=4315']);
+    mockHealthyVersion('1.2.3');
+
+    const { checkHealth, resolveHealthCheckBaseUrl } = await import('./health.js');
+    expect(resolveHealthCheckBaseUrl(cwd)).toBe('http://127.0.0.1:4315');
+
+    const result = await checkHealth(cwd, '1.2.3');
+    expect(result).toMatchObject({ healthy: true, versionMatch: true, reportedVersion: '1.2.3' });
+    expect(httpGetMock).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:4315/health',
+      expect.objectContaining({ timeout: 5000 }),
+      expect.any(Function),
+    );
+  });
+
+  it('ignores empty shell HOST and PORT and falls back to defaults for out-of-range ports', async () => {
+    process.env.HOST = '';
+    process.env.PORT = '';
+    const cwdZero = createProjectEnv(['HOST=127.0.0.1', 'PORT=0']);
+    const cwdHigh = createProjectEnv(['HOST=127.0.0.1', 'PORT=70000']);
+    const cwdTrailing = createProjectEnv(['HOST=127.0.0.1', 'PORT=4315abc']);
+
+    const { resolveHealthCheckBaseUrl } = await import('./health.js');
+    expect(resolveHealthCheckBaseUrl(cwdZero)).toBe('http://127.0.0.1:3080');
+    expect(resolveHealthCheckBaseUrl(cwdHigh)).toBe('http://127.0.0.1:3080');
+    expect(resolveHealthCheckBaseUrl(cwdTrailing)).toBe('http://127.0.0.1:3080');
+  });
+
+  it('rejects non-ok health status and mismatched package name until valid responses arrive', async () => {
+    const cwd = createProjectEnv(['HOST=127.0.0.1', 'PORT=4316']);
+    const responses: MockResponse[] = [
+      { status: 200, body: JSON.stringify({ status: 'degraded' }) },
+      { status: 200, body: JSON.stringify({ status: 'ok' }) },
+      { status: 200, body: JSON.stringify({ name: 'some-other-service', version: '1.2.3' }) },
+      { status: 200, body: JSON.stringify({ status: 'ok' }) },
+      { status: 200, body: JSON.stringify({ name: 'openclaw-nerve', version: '1.2.3' }) },
+    ];
+    httpGetMock.mockImplementation((url: string, _options: unknown, callback: (res: EventEmitter) => void) => {
+      const next = responses.shift();
+      if (!next) throw new Error(`Unexpected request: ${url}`);
+      queueMicrotask(() => callback(createMockResponse(next)));
+      return createMockRequest();
+    });
+
+    vi.useFakeTimers();
+    try {
+      const { checkHealth } = await import('./health.js');
+      const promise = checkHealth(cwd, '1.2.3');
+      await vi.advanceTimersByTimeAsync(10_000);
+      const result = await promise;
+      expect(result).toMatchObject({ healthy: true, versionMatch: true, reportedVersion: '1.2.3' });
+      expect(httpGetMock).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

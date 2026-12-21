@@ -66,6 +66,7 @@ export interface TranslatorInit {
 const MAX_SNAPSHOT_EVENTS = 50;
 const MAX_OPEN_TOOLS = 256;
 const MAX_ERROR_CHARS = 2_000;
+export const MAX_SEGMENT_CHARS = 500_000;
 
 /** Tool args from Hermes' one-line `preview`, keyed the way Nerve's tool descriptions read them. */
 export function toolArgs(tool: string, preview: unknown): Record<string, unknown> {
@@ -184,7 +185,7 @@ export class RunTranslator {
     if (!delta) return [];
     if (!this.segmentOpen || this.toolSinceText) {
       const replace = this.segmentOpen;
-      this.segment = delta;
+      this.segment = delta.length > MAX_SEGMENT_CHARS ? delta.slice(0, MAX_SEGMENT_CHARS) : delta;
       this.segmentOpen = true;
       this.toolSinceText = false;
       return [this.chat({
@@ -194,7 +195,10 @@ export class RunTranslator {
         message: { role: 'assistant', content: [{ type: 'text', text: delta }], timestamp: this.now() },
       })];
     }
-    this.segment += delta;
+    if (this.segment.length < MAX_SEGMENT_CHARS) {
+      const remaining = MAX_SEGMENT_CHARS - this.segment.length;
+      this.segment += delta.length > remaining ? delta.slice(0, remaining) : delta;
+    }
     return [this.chat({ state: 'delta', deltaText: delta })];
   }
 
@@ -282,7 +286,9 @@ export class RunTranslator {
     return this.ended;
   }
 
-  snapshot(): InFlightSnapshot {
-    return { runId: this.runId, text: this.segment, startedAt: this.startedAt, events: [...this.toolLog] };
+  snapshot(maxChars?: number): InFlightSnapshot {
+    const limit = typeof maxChars === 'number' && maxChars > 0 ? Math.min(maxChars, MAX_SEGMENT_CHARS) : MAX_SEGMENT_CHARS;
+    const text = this.segment.length > limit ? `${this.segment.slice(0, limit)}…` : this.segment;
+    return { runId: this.runId, text, startedAt: this.startedAt, events: [...this.toolLog] };
   }
 }

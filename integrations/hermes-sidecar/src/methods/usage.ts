@@ -319,7 +319,7 @@ const sessionsUsageLogs: Handler = async (params, ctx) => {
     }
     scanned += rows.length;
     for (let i = rows.length - 1; i >= 0 && newest.length < limit; i -= 1) {
-      const logEntry = logEntryOf(rows[i]);
+      const logEntry = logEntryOf(rows[i], ctx.scrub);
       if (logEntry) newest.push(logEntry);
     }
     if (newest.length >= limit || !hasMore || !cursor || rows.length === 0) break;

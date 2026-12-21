@@ -71,6 +71,22 @@ describe('testGatewayConnection', () => {
     expect(result.message.toLowerCase()).toContain('auth');
     expect(result.message.toLowerCase()).toContain('confirm');
   });
+
+  it('strips trailing slashes from gateway URL before fetching /health and /tools/invoke', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ status: 'ok' }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true, result: { session: 'main' } }));
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { testGatewayConnection, normalizeGatewayUrl } = await import('./validators.js');
+    expect(normalizeGatewayUrl('https://gw.example.com///')).toBe('https://gw.example.com');
+    const result = await testGatewayConnection('http://127.0.0.1:18789///', 'real-token');
+
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, 'http://127.0.0.1:18789/health', expect.any(Object));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, 'http://127.0.0.1:18789/tools/invoke', expect.any(Object));
+  });
 });
 
 describe('chooseFreePort', () => {
@@ -108,6 +124,16 @@ describe('chooseFreePort', () => {
 
     await expect(chooseFreePort({ port: '3080', existingPort: '3080', ask, isAvailable })).resolves.toBe('3080');
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('does not trust an invalid existingPort from .env and asks for a valid port instead', async () => {
+    const ask = vi.fn().mockResolvedValueOnce('3092');
+    const { chooseFreePort } = await import('./validators.js');
+
+    await expect(
+      chooseFreePort({ port: '3080; id', existingPort: '3080; id', ask, isAvailable }),
+    ).resolves.toBe('3092');
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 
   it('sees a port something listens on as taken, by default', async () => {

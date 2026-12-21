@@ -15,7 +15,7 @@
  * OpenClaw's own handler answers them (unsupported file, unsafe file, `expectedHash` conflicts).
  * Scopes come from the manifest: read for list and get, admin for set.
  */
-import { checkHermesHome, hermesHomeSettings } from '../hermes/home.js';
+import { checkHermesHome, hermesHomeSettings, notAHermesHome } from '../hermes/home.js';
 import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import { optionalBoolean, optionalString, requiredString } from '../protocol/params.js';
 import { defineSettings } from '../settings.js';
@@ -122,15 +122,16 @@ export const group = defineGroup({
   },
   async enabled(ctx) {
     const home = await checkHermesHome(ctx.settings.get(hermesHomeSettings).home);
-    if (!home.ok) {
-      ctx.log.info('workspace files are off', { reason: `${home.reason}; set it to Hermes' home on this machine to show Hermes' SOUL.md and memory in Nerve` });
+    const why = home.ok ? await notAHermesHome(home.root) : home.reason;
+    if (why) {
+      ctx.log.info('workspace files are off', { reason: `${why}; set it to Hermes' home on this machine to show Hermes' SOUL.md and memory in Nerve` });
       return false;
     }
     const own = ctx.settings.get(settings);
     if (!(await probePython(own.python))) {
       ctx.log.warn('workspace files are on, but memory writes will be refused: the Python that holds Hermes\' memory lock does not run (HERMES_SIDECAR_WORKSPACE_PYTHON)');
     }
-    running.set(ctx, { root: home.root, workspace: null });
+    running.set(ctx, { root: (home as { ok: true; root: string }).root, workspace: null });
     return true;
   },
   attach(ctx) {

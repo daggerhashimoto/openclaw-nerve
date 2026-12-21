@@ -14,7 +14,7 @@ vi.mock('../../../../server/lib/config.js', () => ({
 }));
 
 import { findProviderWindows, parseUsageStatus, planProviderIds } from '../../../../server/lib/gateway-usage.js';
-import type { FakeHermes } from '../fake-hermes/index.js';
+import { FAKE_API_KEY, type FakeHermes } from '../fake-hermes/index.js';
 import { capturedSessions, seedCapturedSession, setUsage } from '../fake-hermes/usage.js';
 import { startHarness, type Harness } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
@@ -440,6 +440,30 @@ describe('sessions.usage.logs', () => {
     expect(await c.request('sessions.usage.logs', { key: 'agent:hermes:direct:to_delete' })).toEqual({ logs: [] });
     await expect(c.request('sessions.usage.logs', {})).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'key is required' });
     await expect(c.request('sessions.usage.logs', { key: 'agent:hermes:main', limit: 'all' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+  });
+
+  it('drops hidden rows and scrubs secrets from clarify tool results in sessions.usage.logs', async () => {
+    const secret = FAKE_API_KEY;
+    h = await startHarness({
+      seed: (fake) => {
+        const s = fake.store.createSession({ id: 'log_scrub' });
+        fake.store.appendRow(s.id, { role: 'user', content: 'hi', timestamp: 1_700_000_000 });
+        fake.store.appendRow(s.id, { role: 'assistant', content: 'hidden internal', display_kind: 'hidden', timestamp: 1_700_000_001 });
+        fake.store.appendRow(s.id, {
+          role: 'tool',
+          tool_name: 'clarify',
+          content: JSON.stringify({ status: 'answered', user_response: `my key is ${secret}` }),
+          timestamp: 1_700_000_002,
+        });
+      },
+    });
+    const c = await h.client();
+    const res = await c.request('sessions.usage.logs', { key: 'agent:hermes:direct:log_scrub' }) as {
+      logs: Array<{ role: string; content: string }>;
+    };
+    expect(res.logs.map((entry) => entry.role)).toEqual(['user', 'tool']);
+    expect(JSON.stringify(res.logs)).not.toContain('hidden internal');
+    expect(JSON.stringify(res.logs)).not.toContain(secret);
   });
 });
 

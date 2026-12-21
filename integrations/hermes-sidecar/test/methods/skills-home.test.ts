@@ -152,6 +152,16 @@ describe('readSkillsHome', () => {
     await write(path.join(home, 'config.yaml'), 'skills:\n  disabled: []\n');
     expect((await readSkillsHome(home)).skills).toEqual([]);
   });
+
+  it('refuses a hard-linked SKILL.md pointing to .env', async () => {
+    const envFile = path.join(home, '.env');
+    await write(envFile, 'SECRET_KEY=top-secret-value\n');
+    const skillDir = path.join(home, 'skills', 'hardlink-leak');
+    await fs.mkdir(skillDir, { recursive: true });
+    await fs.link(envFile, path.join(skillDir, 'SKILL.md'));
+    const read = await readSkillsHome(home);
+    expect(JSON.stringify(read.skills)).not.toContain('top-secret-value');
+  });
 });
 
 describe('notAHermesHome', () => {

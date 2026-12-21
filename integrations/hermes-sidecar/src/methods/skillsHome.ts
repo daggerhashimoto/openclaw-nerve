@@ -21,7 +21,8 @@
 import { constants as fsConstants, type Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { isInsideHome as isInside } from '../hermes/home.js';
+import { isInsideHome as isInside, notAHermesHome } from '../hermes/home.js';
+export { notAHermesHome };
 import {
   parseBundledManifest,
   parseHubLock,
@@ -79,17 +80,6 @@ export interface HomeRead {
 }
 
 /**
- * Whether a usable home (`root`, its real path; hermes/home.ts `checkHermesHome`) looks like a
- * Hermes home: null when it does, else why not. A Hermes home holds config.yaml and skills/ once
- * Hermes has run there (hermes_constants.py:1450-1452, tools/skills_tool.py:186-196); with neither,
- * the setting names some other directory, or Hermes never ran in it.
- */
-export async function notAHermesHome(root: string): Promise<string | null> {
-  const looks = await Promise.all(['config.yaml', 'skills'].map((name) => fs.lstat(path.join(root, name)).then(() => true, () => false)));
-  return looks.some(Boolean) ? null : 'HERMES_SIDECAR_HERMES_HOME holds neither config.yaml nor skills/: not a Hermes home';
-}
-
-/**
  * Read a regular file inside `within` (real path) whose name is fixed by the caller: at most
  * `maxBytes`, or null when it is missing, not a regular file, leads out of `within`, or is larger
  * than `maxBytes` and `whole` is asked. With `sameName`, a link must also lead to a file of the
@@ -108,7 +98,7 @@ async function readContained(file: string, within: string, maxBytes: number, who
   try {
     handle = await fs.open(real, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
     const stat = await handle.stat();
-    if (!stat.isFile()) return null;
+    if (!stat.isFile() || (sameName && stat.nlink > 1)) return null;
     if (whole && stat.size > maxBytes) return null;
     const buffer = Buffer.alloc(Math.min(maxBytes, Math.max(0, stat.size)));
     let filled = 0;

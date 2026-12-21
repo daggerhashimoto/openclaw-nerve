@@ -940,8 +940,9 @@ export class ApprovalRegistry {
         if (!this.announced.has(id) && !this.inFlight.get(id)?.stopped) this.announce(existing);
         continue;
       }
-      // It left after this read was sent (a tool's end): this read cannot tell it is back
-      if ((this.gone.get(id)?.tick ?? 0) > startedAt) continue;
+      // It left after this read was sent (a tool's end), or left for a final reason (expired/evicted/settled): do not resurrect it
+      const prev = this.gone.get(id);
+      if (prev && (prev.tick > startedAt || FINAL_REASONS.has(prev.reason))) continue;
       // When Hermes asked is not known: from now, so its deadline is never earlier than Hermes'
       const createdAtMs = this.now();
       const added = this.add({

@@ -153,6 +153,14 @@ describe('transcript rows', () => {
     expect(rowIdOf('h42')).toBe(42);
     for (const bad of ['42', 'h0', 'h-1', 'h1.5', 'h99999999999999999', 'x', 7, null]) expect(rowIdOf(bad)).toBeNull();
   });
+
+  it('does not resolve Object.prototype keys in finish_reason', () => {
+    const mapped = mapRow(
+      { id: 7, role: 'assistant', content: 'hi', finish_reason: 'toString', timestamp: 1_700_000_000 },
+      { maxChars: 1000 },
+    );
+    expect(mapped?.stopReason).toBe('toString');
+  });
 });
 
 describe('paging', () => {

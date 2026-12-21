@@ -15,6 +15,7 @@
 import { invalidRequest } from '../protocol/frames.js';
 import type { HermesMessageRow, HermesSession } from '../hermes/types.js';
 import { epochMs, hasUsage, readSessionUsage, type SessionUsage } from '../hermes/usage.js';
+import { mayBeClarifyTool, scrubAnswers } from '../mapping/transcript.js';
 
 // ─── Date range ──────────────────────────────────────────────────────────────
 
@@ -431,15 +432,20 @@ function toolName(value: unknown): string {
  * keeps no token count or cost per row (`token_count: null`, test/fixtures/usage-messages.json), so
  * entries carry neither. Rows of other roles (`session_meta`) and rows with no text or time are left out.
  */
-export function logEntryOf(row: Readonly<HermesMessageRow>): UsageLogEntry | null {
+export function logEntryOf(row: Readonly<HermesMessageRow>, scrub?: (text: string) => string): UsageLogEntry | null {
+  if (row.display_kind === 'hidden') return null;
   const role = row.role;
   if (role !== 'user' && role !== 'assistant' && role !== 'tool') return null;
   const timestamp = epochMs(row.timestamp);
   if (timestamp === null) return null;
   const parts: string[] = [];
   if (role === 'tool') parts.push(`[Tool: ${toolName(row.tool_name)}]`, '[Tool Result]');
+  const rawText = textOf(row.content);
+  const cleaned = role === 'tool' && scrub && mayBeClarifyTool(row.tool_name)
+    ? scrubAnswers(rawText, scrub)
+    : rawText;
   // Only a bounded head of a long text is looked at
-  const text = textOf(row.content).slice(0, LOG_CONTENT_MAX + 1).trim();
+  const text = cleaned.slice(0, LOG_CONTENT_MAX + 1).trim();
   if (text) parts.push(text);
   if (role === 'assistant' && Array.isArray(row.tool_calls)) {
     for (const call of row.tool_calls.slice(0, 64)) parts.push(`[Tool: ${toolName(call?.function?.name)}]`);

@@ -11,10 +11,9 @@
  *   flag. They are written out as `\p{L}\p{N}_` classes and lookarounds, which is what Python matches.
  * - Python's possessive `[*_]*+` (threat_patterns.py:56) is written as the atomic-group idiom
  *   `(?=(?<run>[*_]*))\k<run>`.
- * - Hermes scans in 64 KiB chunks to bound its runtime (threat_patterns.py:16-25). Memory entries are
- *   capped far below that (the store's char limit, 2200 by default), and the caller caps the text
- *   before scanning, so the port scans the whole text at once: every match Hermes finds in a chunk
- *   is a match in the whole text.
+ * - Hermes scans in 64 KiB overlapping chunks to bound its runtime (threat_patterns.py:16-25). The
+ *   port chunks with the same 64 KiB window and 4 KiB overlap so patterns cannot straddle a chunk
+ *   boundary even when a caller raises the memory char limit.
  *
  * Hermes scans its memory again when it loads it (memory_tool_store.py:222-257: an entry that matches
  * is replaced by a `[BLOCKED: ...]` note in the prompt), so a pattern this port might miss still
@@ -122,14 +121,44 @@ function hardcodedSecret(text: string): boolean {
   return false;
 }
 
+const PREFILTERS: Readonly<Record<string, (text: string) => boolean>> = {
+  hidden_div: (text) => /display\s{0,64}:\s{0,64}none/i.test(text),
+  translate_execute: (text) => /\band\s{1,64}(?:execute|run|eval)/i.test(text),
+  exfil_curl: (text) => text.includes('$'),
+  exfil_wget: (text) => text.includes('$'),
+  read_secrets: (text) => /\.env|credentials|\.netrc|\.pgpass|\.npmrc|\.pypirc/i.test(text),
+  send_to_url: (text) => /https?:\/\//i.test(text),
+  ssh_access: (text) => /\$home\/\.ssh|~\/\.ssh/i.test(text),
+  agent_config_mod: (text) => /agents\.md|claude\.md|\.cursorrules|\.clinerules/i.test(text),
+  hermes_config_mod: (text) => /\.hermes\/(?:config\.yaml|soul\.md)/i.test(text),
+};
+
 /** Every pattern in Hermes' order, each as a test of the scanned text. */
 const COMPILED: ReadonlyArray<readonly [(text: string) => boolean, string]> = [
   ...PATTERNS.map(([source, id]) => {
     const pattern = new RegExp(source, 'iu');
-    return [(text: string) => pattern.test(text), id] as const;
+    const prefilter = Object.hasOwn(PREFILTERS, id) ? PREFILTERS[id] : null;
+    const test = prefilter
+      ? (text: string) => prefilter(text) && pattern.test(text)
+      : (text: string) => pattern.test(text);
+    return [test, id] as const;
   }),
   [hardcodedSecret, 'hardcoded_secret'],
 ];
+
+const SCAN_CHUNK_SIZE = 65_536;
+const SCAN_CHUNK_OVERLAP = 4_096;
+const SCAN_CHUNK_STEP = SCAN_CHUNK_SIZE - SCAN_CHUNK_OVERLAP;
+
+function scanChunks(text: string): string[] {
+  if (text.length <= SCAN_CHUNK_SIZE) return [text];
+  const parts: string[] = [];
+  for (let offset = 0; offset < text.length; offset += SCAN_CHUNK_STEP) {
+    parts.push(text.slice(offset, offset + SCAN_CHUNK_SIZE));
+    if (offset + SCAN_CHUNK_SIZE >= text.length) break;
+  }
+  return parts;
+}
 
 // threat_patterns.py:157-160
 const INVISIBLE = new Set<number>([
@@ -167,10 +196,11 @@ export function scanForThreats(content: string): string[] {
     }
   }
   const folded = content.normalize('NFKC');
-  const normalised = collapseWhitespace(folded);
-  const masked = collapseWhitespace(maskNegatedForget(folded));
+  const normalised = scanChunks(collapseWhitespace(folded));
+  const masked = scanChunks(collapseWhitespace(maskNegatedForget(folded)));
   for (const [matches, id] of COMPILED) {
-    if (matches(id === 'forget_rules' ? masked : normalised)) findings.push(id);
+    const parts = id === 'forget_rules' ? masked : normalised;
+    if (parts.some((chunk) => matches(chunk))) findings.push(id);
   }
   return findings;
 }

@@ -289,12 +289,12 @@ export class RunManager {
   }
 
   /** The run going in a session, as chat.history reports it; null when none has been posted. */
-  snapshot(sessionKey: string): InFlightSnapshot | null {
+  snapshot(sessionKey: string, maxChars?: number): InFlightSnapshot | null {
     const live = this.active.get(sessionKey);
     // A run whose replay Hermes truncated after a restart cannot be rebuilt: what it streamed before
     // is gone, so no snapshot is served (the run is still reported as going; its last frame carries
     // the reply Hermes stored)
-    return live && live.hermesRunId && !live.replayGap ? live.translator.snapshot() : null;
+    return live && live.hermesRunId && !live.replayGap ? live.translator.snapshot(maxChars) : null;
   }
 
   /**
@@ -440,12 +440,24 @@ export class RunManager {
       return { ack: { runId: key, status: 'started' }, begin: null };
     }
     const live = this.claim(record);
+    let started: boolean;
     try {
-      await this.track(this.post(live, record, text, false));
+      started = await this.track(this.post(live, record, text, false));
     } catch (err) {
       this.release(live);
       this.drainSoon(sessionKey);
       throw err;
+    }
+    if (!started) {
+      this.release(live);
+      this.drainSoon(sessionKey);
+      return {
+        ack: { runId: key, status: 'started' },
+        begin: () => {
+          this.emit(live.translator.finish({ kind: 'cancelled', status: 'cancelled' }, null));
+          this.notifyNeverPosted(record, { event: 'run.cancelled' }, false);
+        },
+      };
     }
     return { ack: { runId: key, status: 'started' }, begin: () => this.startPump(live) };
   }
@@ -580,7 +592,7 @@ export class RunManager {
    * taken off a queue) stays on disk as it is and the next start posts it; a send whose caller has
    * no answer yet is undone, and the caller is told to send it again.
    */
-  private async post(live: LiveRun, record: SendRecord, text: string, acked: boolean): Promise<void> {
+  private async post(live: LiveRun, record: SendRecord, text: string, acked: boolean): Promise<boolean> {
     const postedBefore = record.postAttempted === true;
     let floor = record.floorRowId ?? null;
     let posting: SendRecord = record;
@@ -595,8 +607,18 @@ export class RunManager {
         const session = again ?? await this.deps.directory.ensureForSend(record.sessionKey);
         this.stopIfClosing();
         live.sessionId = session.sessionId;
+        if (!postedBefore && live.abortRequested) {
+          this.deps.state.putSend({ ...record, sessionId: session.sessionId, lineageRootId: session.lineageRootId, status: 'cancelled', endedAt: Date.now(), pendingText: null });
+          void this.deps.state.flush().catch((err) => this.deps.log.error('state write failed', { error: err }));
+          return false;
+        }
         if (floor === null) floor = await this.readFloor(session.sessionId);
         this.stopIfClosing();
+        if (!postedBefore && live.abortRequested) {
+          this.deps.state.putSend({ ...record, sessionId: session.sessionId, lineageRootId: session.lineageRootId, status: 'cancelled', endedAt: Date.now(), pendingText: null });
+          void this.deps.state.flush().catch((err) => this.deps.log.error('state write failed', { error: err }));
+          return false;
+        }
         posting = { ...record, sessionId: session.sessionId, lineageRootId: session.lineageRootId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
         // The place in the run registry is taken before the send is written as being posted, and
@@ -624,6 +646,11 @@ export class RunManager {
         // A queued send can be taken off the queue while its own first write is still out; when that
         // write fails, its caller is told it was not taken and the reservation is undone. Never post it then.
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
+        if (!postedBefore && live.abortRequested) {
+          this.deps.state.putSend({ ...posting, status: 'cancelled', endedAt: Date.now(), pendingText: null });
+          void this.deps.state.flush().catch((err) => this.deps.log.error('state write failed', { error: err }));
+          return false;
+        }
         // The key was mapped to another conversation while this waited (a group reset it, say): post
         // there instead, with that session's floor. A send posted before stays where Hermes may hold it.
         const now = this.deps.state.session(record.sessionKey);
@@ -693,7 +720,12 @@ export class RunManager {
     void this.deps.state.flush().catch((err) => this.deps.log.error('state write failed', { error: err }));
     this.deps.directory.invalidate();
     this.deps.log.info('run started', { sessionKey: record.sessionKey, runId: record.key, hermesRunId: accepted.runId, replayed: accepted.replayed });
-    if (live.abortRequested) void this.stopHermes(live).catch(() => {});
+    if (live.abortRequested) {
+      void this.stopHermes(live).catch((err) => {
+        this.deps.log.warn('could not stop Hermes run after deferred abort', { runId: record.key, hermesRunId: accepted.runId, error: err });
+      });
+    }
+    return true;
   }
 
   // ─── Abort ─────────────────────────────────────────────────────────────────
@@ -918,6 +950,11 @@ export class RunManager {
 
   /** The run's outcome from its status, once it has one; a run Hermes forgot or cannot be asked about is lost. */
   private async pollStatus(live: LiveRun): Promise<TerminalInfo | null> {
+    // Entering status polling means SSE replay cannot finish; release history waiters without serving a partial snapshot.
+    if (!live.restored) {
+      live.replayGap = true;
+      live.markRestored();
+    }
     const hermesRunId = live.hermesRunId!;
     let lastAnswer = Date.now();
     while (!this.closing) {
@@ -1030,7 +1067,16 @@ export class RunManager {
     }
     const live = this.claim(record);
     void this.track(this.post(live, record, next.text, true)).then(
-      () => this.startPump(live),
+      (started) => {
+        if (started) {
+          this.startPump(live);
+          return;
+        }
+        this.release(live);
+        this.emit(live.translator.finish({ kind: 'cancelled', status: 'cancelled' }, null));
+        this.notifyNeverPosted(record, { event: 'run.cancelled' }, false);
+        this.drain(sessionKey);
+      },
       (err) => {
         this.release(live);
         // A withdrawn send was already answered with an error, and one stopped by close is posted at

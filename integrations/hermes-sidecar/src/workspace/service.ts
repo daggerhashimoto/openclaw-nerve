@@ -19,7 +19,7 @@ import {
 } from './files.js';
 import { LockError, type FileLocker, type HeldLock } from './lock.js';
 import {
-  charCount, codePoints, mergeEntries, parseEntries, parseMemoryMarkdown, pyStrip, renderMemoryFile,
+  charCount, codePoints, ENTRY_DELIMITER, mergeEntries, parseEntries, parseMemoryMarkdown, pyStrip, renderMemoryFile,
   serializeEntries, type MemoryFileName,
 } from './memoryFormat.js';
 import { firstThreatMessage } from './threatScan.js';
@@ -141,11 +141,17 @@ export class HermesWorkspace {
     const file = WORKSPACE_FILES.find((f) => f.name === (target === 'user' ? 'USER.md' : 'MEMORY.md'))!;
     const content = pyStrip(text);
     if (!content) throw invalidRequest('Content cannot be empty.');
+    if (content.includes(ENTRY_DELIMITER) || content.endsWith('\n§')) {
+      throw invalidRequest('text cannot contain a line holding only §: it separates Hermes\' memory entries');
+    }
+    const limit = this.limit(file);
+    if (codePoints(content) > limit) {
+      throw invalidRequest(`An entry of ${n(codePoints(content))} chars is longer than ${file.name}'s whole limit of ${n(limit)} chars.`);
+    }
     const scan = firstThreatMessage(content);
     if (scan) throw invalidRequest(scan);
     return this.serial(file.name, () => this.underLock(file, async (resolved, lock) => {
       const { current } = await this.readCurrent(file, resolved);
-      const limit = this.limit(file);
       if (current.includes(content)) return { action: 'duplicate', usage: usage(charCount(current), limit) };
       const next = [...current, content];
       const total = charCount(next);
@@ -294,9 +300,14 @@ export class HermesWorkspace {
     const before = new Set(current);
     const added = result.filter((entry) => !before.has(entry));
     for (const entry of added) {
+      if (entry.includes(ENTRY_DELIMITER) || entry.endsWith('\n§')) {
+        throw invalidRequest('text cannot contain a line holding only §: it separates Hermes\' memory entries');
+      }
+      if (codePoints(entry) > limit) {
+        throw invalidRequest(`An entry of ${n(codePoints(entry))} chars is longer than ${file.name}'s whole limit of ${n(limit)} chars.`);
+      }
       const scan = firstThreatMessage(entry);
       if (scan) throw invalidRequest(scan);
-      if (codePoints(entry) > limit) throw invalidRequest(`An entry of ${n(codePoints(entry))} chars is longer than ${file.name}'s whole limit of ${n(limit)} chars.`);
     }
     const kept = new Set(result);
     const droppedOversized = current.some((entry) => !kept.has(entry) && codePoints(entry) > limit);

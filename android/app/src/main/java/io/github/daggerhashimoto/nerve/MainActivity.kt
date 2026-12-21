@@ -603,6 +603,9 @@ class MainActivity : ComponentActivity() {
         if (signIn.isWatching(System.currentTimeMillis())) {
             handler.removeCallbacks(signInPoll)
             handler.post(signInPoll)
+        } else if (Prefs(this).pushStatus == PushRegistrar.STATUS_NOT_SIGNED_IN) {
+            // The watch ran out before the login did: register now, or watch for it again.
+            refreshRegistration()
         }
     }
 

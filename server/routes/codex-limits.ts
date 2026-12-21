@@ -339,12 +339,13 @@ async function getLocalCodexLimits(): Promise<CodexLimitsResponse> {
     const apiLimits = await fetchFromAPI(token);
     if (apiLimits) codexApiAnswered = true;
     if (apiLimits) return { available: true, source: 'api', windows: toWindows(apiLimits), plan: apiLimits.plan_type, ...apiLimits };
+    // The session files below may be months old: they must not replace what ChatGPT said a minute ago.
+    if (codexApiAnswered) return { available: false, reason: 'error', error: 'ChatGPT did not return plan limits' };
   }
 
   const localLimits = await parseLocalSessions();
   if (localLimits) return { available: true, source: 'local', windows: toWindows(localLimits), plan: localLimits.plan_type, ...localLimits };
 
-  if (token && codexApiAnswered) return { available: false, reason: 'error', error: 'ChatGPT did not return plan limits' };
   return { available: false, reason: 'no-source', error: 'No Codex data found' };
 }
 
@@ -369,13 +370,14 @@ async function getCodexLimits(): Promise<CodexLimitsResponse> {
   }
 
   const local = await getLocalCodexLimitsCached();
-  if (local.available) return local;
+  const late = planLimitsLate(status.providers, OPENAI_PROVIDER_IDS);
+  if (local.available && !(late && local.source === 'local')) return local;
 
   // Nothing local either. A Gateway that failed (as opposed to one that simply has no OpenAI plan) is a reason worth showing.
   if (status.error && !status.unsupported) {
     return { available: false, reason: 'error', error: `The Gateway could not report plan limits: ${status.error}` };
   }
-  if (planLimitsLate(status.providers, OPENAI_PROVIDER_IDS)) {
+  if (late) {
     return { available: false, reason: 'error', error: 'The Gateway could not read the OpenAI plan limits' };
   }
   return local;

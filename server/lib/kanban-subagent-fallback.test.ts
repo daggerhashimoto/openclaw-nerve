@@ -165,7 +165,11 @@ describe('launchKanbanFallbackSubagentViaRpc', () => {
       parentSessionKey: 'agent:reviewer:main',
     })).rejects.toBe(sendError);
 
-    expect(calls.some((call) => call.method === 'sessions.delete')).toBe(true);
+    const childKey = calls.find((call) => call.method === 'sessions.create')!.params.key;
+    expect(calls.slice(-2)).toMatchObject([
+      { method: 'chat.abort', params: { sessionKey: childKey } },
+      { method: 'sessions.delete', params: { key: childKey } },
+    ]);
   });
 
   it('returns the deterministic run correlation key, child session key, and runId', async () => {

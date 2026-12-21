@@ -1,6 +1,13 @@
 #!/usr/bin/env node
-// Resolve tsx from the checkout, not the caller's PATH. Keep signals in this process.
-import { register } from 'tsx/esm/api';
+// Run the compiled sidecar directly in Node when built; fall back to tsx from the checkout in dev.
+import { existsSync } from 'node:fs';
 
-register();
-await import('../integrations/hermes-sidecar/src/index.ts');
+const distEntry = new URL('../integrations/hermes-sidecar/dist/index.js', import.meta.url);
+
+if (existsSync(distEntry)) {
+  await import(distEntry.href);
+} else {
+  const { register } = await import('tsx/esm/api');
+  register();
+  await import('../integrations/hermes-sidecar/src/index.ts');
+}

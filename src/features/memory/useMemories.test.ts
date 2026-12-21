@@ -217,6 +217,26 @@ describe('useMemories', () => {
     expect(result.current.memories).toEqual([]);
   });
 
+  it('marks the copy in the named section as going, not the first one with that text', async () => {
+    vi.mocked(fetch).mockImplementation(async () => createJsonResponse({ ok: true }));
+    const initialMemories: Memory[] = [
+      { type: 'section', text: 'Work' },
+      { type: 'item', text: 'Same text' },
+      { type: 'section', text: 'Home' },
+      { type: 'item', text: 'Same text' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    await act(async () => {
+      await result.current.deleteMemory('Same text', 'item', undefined, 'Home');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+
+    expect(result.current.memories).toEqual(initialMemories.slice(0, 3));
+  });
+
   it('shows the server answer when the memory to delete is not there', async () => {
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = getRequestUrl(input);

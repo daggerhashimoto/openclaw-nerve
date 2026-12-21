@@ -4487,6 +4487,54 @@ describe('SessionContext', () => {
       }
     });
 
+    it('keeps the default agent and names through a reconnect, so an open file stays open', async () => {
+      let epoch = 1;
+      let connectionState = 'connected';
+      const answers: Array<() => void> = [];
+      mockUseGateway.mockImplementation(() => ({
+        connectionState,
+        connectionEpoch: epoch,
+        rpc: rpcMock,
+        subscribe: subscribeMock,
+      }));
+      rpcMock.mockImplementation(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:ops:main' }] };
+        if (method === 'agents.list') {
+          if (epoch > 1) await new Promise<void>((resolve) => { answers.push(resolve); });
+          return {
+            defaultId: 'hermes',
+            mainKey: 'main',
+            agents: [{ id: 'ops', identity: { name: 'Gateway Ops' } }],
+          };
+        }
+        return {};
+      });
+
+      const seen: string[] = [];
+      function Probe() {
+        const { defaultSessionKey, sessions } = useSessionContext();
+        const ops = sessions.find((s) => getSessionKey(s) === 'agent:ops:main');
+        const line = `${String(defaultSessionKey)} ${ops?.identityName ?? 'none'}`;
+        useEffect(() => { seen.push(line); }, [line]);
+        return <div data-testid="line">{line}</div>;
+      }
+
+      const { rerender } = render(<SessionProvider><Probe /></SessionProvider>);
+      await waitFor(() => expect(screen.getByTestId('line')).toHaveTextContent('agent:hermes:main Gateway Ops'));
+      seen.length = 0;
+
+      connectionState = 'reconnecting';
+      rerender(<SessionProvider><Probe /></SessionProvider>);
+      connectionState = 'connected';
+      epoch = 2;
+      rerender(<SessionProvider><Probe /></SessionProvider>);
+      await waitFor(() => expect(answers.length).toBeGreaterThan(0));
+      await act(async () => { for (const answer of answers) answer(); });
+
+      expect(seen).toEqual([]);
+      expect(screen.getByTestId('line')).toHaveTextContent('agent:hermes:main Gateway Ops');
+    });
+
     it('resets defaultSessionKey and gateway identities when switching to a gateway without agents.list', async () => {
       let epoch = 1;
       let allowAgentsList = true;

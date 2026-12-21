@@ -416,7 +416,7 @@ export const SessionNode = memo(function SessionNode({
         >
           {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
-      ) : (
+      ) : isRenaming && (
         <span
           aria-hidden="true"
           className="w-3.5 shrink-0"
@@ -475,6 +475,8 @@ export const SessionNode = memo(function SessionNode({
             'flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch border-0 bg-transparent pl-1.5 text-left',
             compact ? 'pr-1' : 'pr-2.5'
           )}
+          /* With no chevron beside it, the row's own button covers the indent and the empty gutter */
+          style={hasChildren ? undefined : { paddingLeft: `${indent + 24}px` }}
         >
           <MorphPane
             state={paneState}

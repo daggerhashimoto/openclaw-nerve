@@ -29,23 +29,25 @@ interface MemoryListProps {
   compact?: boolean;
 }
 
+/** The section that holds a row: the nearest one above it in the list. */
+function parentSectionOf(list: Memory[], index: number): string | undefined {
+  for (let j = index - 1; j >= 0; j--) {
+    if (list[j].type === 'section') return list[j].text;
+  }
+  return undefined;
+}
+
 /**
- * An item has no editor of its own: editing it opens the section that holds it,
- * which is the nearest section above it in the list. Items with no section
- * get no edit action.
+ * An item has no editor of its own: editing it opens the section that holds it.
+ * Items with no section get no edit action.
  */
 function editParentSectionOf(
   list: Memory[],
   index: number,
   openEditor: (text: string, type: Memory['type'], date?: string) => void,
 ): (() => void) | undefined {
-  for (let j = index - 1; j >= 0; j--) {
-    if (list[j].type === 'section') {
-      const title = list[j].text;
-      return () => openEditor(title, 'section');
-    }
-  }
-  return undefined;
+  const title = parentSectionOf(list, index);
+  return title === undefined ? undefined : () => openEditor(title, 'section');
 }
 
 interface EditingMemoryState {
@@ -91,7 +93,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
   // Dialog states
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [memoryToDelete, setMemoryToDelete] = useState<{ text: string; type: Memory['type']; date?: string } | null>(null);
+  const [memoryToDelete, setMemoryToDelete] = useState<{ text: string; type: Memory['type']; date?: string; section?: string } | null>(null);
   
   // Editor state
   const [editingMemory, setEditingMemory] = useState<EditingMemoryState | null>(() => (
@@ -235,15 +237,15 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
   };
 
   // Handle delete memory click - opens confirmation dialog
-  const handleDeleteClick = useCallback((text: string, type: Memory['type'], date?: string) => {
-    setMemoryToDelete({ text, type, date });
+  const handleDeleteClick = useCallback((text: string, type: Memory['type'], date?: string, section?: string) => {
+    setMemoryToDelete({ text, type, date, section });
     setDeleteDialogOpen(true);
   }, []);
 
   // Handle confirmed delete
   const handleConfirmDelete = useCallback(async () => {
     if (!memoryToDelete) return;
-    const success = await deleteMemory(memoryToDelete.text, memoryToDelete.type, memoryToDelete.date);
+    const success = await deleteMemory(memoryToDelete.text, memoryToDelete.type, memoryToDelete.date, memoryToDelete.section);
     if (success) {
       const msg = memoryToDelete.type === 'section' 
         ? 'Section deleted' 
@@ -270,6 +272,16 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
   const itemEditHandlers = useMemo(
     () => listMemories.map((m, i) => (m.type === 'item' ? editParentSectionOf(listMemories, i, handleEditClick) : undefined)),
     [listMemories, handleEditClick],
+  );
+  // The same text can stand in two sections, so an item's delete names the one it sits in.
+  const itemDeleteHandlers = useMemo(
+    () => listMemories.map((m, i) => {
+      const section = m.type === 'item' ? parentSectionOf(listMemories, i) : undefined;
+      return section === undefined
+        ? handleDeleteClick
+        : (text: string, type: Memory['type'], date?: string) => handleDeleteClick(text, type, date, section);
+    }),
+    [listMemories, handleDeleteClick],
   );
 
   // Handle editor save - close editor and refresh
@@ -421,7 +433,7 @@ export function MemoryList({ agentId, memories: initialMemories, onRefresh, isLo
               key={m.tempId || `${m.type}-${m.text}-${i}`}
               memory={m}
               query={query}
-              onDelete={handleDeleteClick}
+              onDelete={itemDeleteHandlers[i]}
               onEdit={m.type === 'item' ? itemEditHandlers[i] : handleEditClick}
               {...(m.type === 'section' ? {
                 isExpanded: isOpen('section:' + m.text, expandedSections.has(m.text)),

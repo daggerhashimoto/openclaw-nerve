@@ -365,7 +365,7 @@ describe('cron routes', () => {
     expect(data.result.partial).toBe(true);
   });
 
-  it('lets an edit clear the job name', async () => {
+  it('refuses an empty job name, which the gateway would reject', async () => {
     const { app, gatewayRpcCall } = await buildApp();
 
     const res = await app.request('/api/crons/job-123', {
@@ -374,8 +374,8 @@ describe('cron routes', () => {
       body: JSON.stringify({ patch: { name: '' } }),
     });
 
-    expect(res.status).toBe(200);
-    expect(gatewayRpcCall).toHaveBeenCalledWith('cron.update', { id: 'job-123', patch: { name: '' } });
+    expect(res.status).toBe(400);
+    expect(gatewayRpcCall).not.toHaveBeenCalled();
   });
 
   it('deletes a cron through cron.remove', async () => {

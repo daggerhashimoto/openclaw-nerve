@@ -220,6 +220,24 @@ describe('GET /api/codex-limits', () => {
     expect((await get(app)).body).toMatchObject({ available: false, reason: 'error' });
   });
 
+  it('does not swap plan limits the Gateway stopped reading for old session files', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T12:00:00Z'));
+    const sessions = path.join(tempHome, '.codex', 'sessions');
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(path.join(sessions, 'old.jsonl'), JSON.stringify({
+      type: 'event_msg',
+      payload: { type: 'token_count', rate_limits: { primary: { used_percent: 91, resets_at: 1780000000 }, plan_type: 'plus' } },
+    }) + '\n');
+    rpc.call.mockResolvedValue(OPENAI_STATUS);
+    const app = await buildApp();
+    expect((await get(app)).body).toMatchObject({ available: true, source: 'gateway' });
+
+    rpc.call.mockResolvedValue({ providers: [{ provider: 'openai', displayName: 'OpenAI', windows: [], error: 'HTTP 500' }] });
+    vi.setSystemTime(new Date('2026-12-20T12:01:01Z'));
+    expect((await get(app)).body).toMatchObject({ available: false, reason: 'error' });
+  });
+
   it('stays hidden for a provider that errors and never had plan limits, such as an API key', async () => {
     rpc.call.mockResolvedValue({ providers: [{ provider: 'openai', displayName: 'OpenAI', windows: [], error: 'Admin API key required' }] });
     expect((await get()).body).toMatchObject({ available: false, reason: 'no-source' });

@@ -95,7 +95,13 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
     }) as { runId?: string };
   } catch (error) {
     // Also after a timeout, when the gateway may have taken the task: the card goes back to To Do
-    // and nothing tracks this child, so a second run would work on the same task beside it.
+    // and nothing tracks this child, so a second run would work on the same task beside it. The run
+    // is stopped first, because Hermes refuses to delete a session that is working.
+    try {
+      await gatewayRpcCall('chat.abort', { sessionKey: resolvedChildSessionKey }, 5_000);
+    } catch {
+      // There may be no run to stop; the delete below is still tried.
+    }
     try {
       await gatewayRpcCall('sessions.delete', {
         key: resolvedChildSessionKey,

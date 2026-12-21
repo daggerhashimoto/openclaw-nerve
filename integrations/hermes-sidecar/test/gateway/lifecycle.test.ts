@@ -280,6 +280,20 @@ describe('start', () => {
     expect((await read).inFlightRun).toMatchObject({ text: 'Hello ' });
     fake.store.openGate('left-going');
   });
+
+  it('reports a long reply still streaming whole, however short the rows are cut', async () => {
+    const { fake, stateDir } = await world();
+    const sidecar = await start(fake, stateDir);
+    cleanup.push(() => sidecar.close());
+    const c = await connect(sidecar);
+    const streamed = 'word '.repeat(2_500);
+    fake.store.scripts.push([{ delta: streamed }, { gate: 'long-reply' }, { complete: streamed }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'write', idempotencyKey: 'long-reply' });
+    await c.waitFor(() => c.runKinds('long-reply').includes('chat:delta'));
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as { inFlightRun?: { text: string } };
+    expect(read.inFlightRun?.text).toBe(streamed);
+    fake.store.openGate('long-reply');
+  });
 });
 
 describe('a run restored after a restart', () => {

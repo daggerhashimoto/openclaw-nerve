@@ -160,15 +160,19 @@ describe('RunTranslator', () => {
     expect((toolArgs('terminal', 'x'.repeat(600)).command as string).length).toBe(501);
   });
 
-  it('caps accumulated segment length and respects snapshot maxChars', () => {
+  it('caps accumulated segment length', () => {
     const t = make();
     const chunk = 'a'.repeat(100_000);
     for (let i = 0; i < 8; i++) {
       t.translate({ event: 'message.delta', delta: chunk });
     }
     expect(t.snapshot().text.length).toBe(MAX_SEGMENT_CHARS);
-    const bounded = t.snapshot(500);
-    expect(bounded.text.length).toBe(501);
-    expect(bounded.text.endsWith('…')).toBe(true);
+  });
+
+  it('reports a long reply whole, so the deltas that follow join onto its end', () => {
+    const t = make();
+    const streamed = 'word '.repeat(2_500);
+    t.translate({ event: 'message.delta', delta: streamed });
+    expect(t.snapshot().text).toBe(streamed);
   });
 });

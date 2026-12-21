@@ -37,15 +37,15 @@ import { useSeen } from './useSeen';
 export const BACKGROUND_KANBAN_POLL_MS = 15_000;
 /** The clock that lets a Later time, an approval or a question run out without a new answer. */
 const CLOCK_MS = 30_000;
-/** How long the Desk's counts outlast a source that fails: longer than the slowest poll, so each is asked twice. */
+/** How long a failing source cannot lower the Desk's counts: longer than the slowest poll, so each is asked twice. */
 const ERROR_GRACE_MS = 90_000;
 const SESSIONS_LIVE: SourceStatus = { state: 'live' };
 
-/** The source is off, answered since `since`, or fails and is no longer waited for. */
-function answeredSince(status: SourceStatus | undefined, since: number, passErrors: boolean): boolean {
+/** The source is off, answered since `since`, or errored after attempting. */
+function answeredSince(status: SourceStatus | undefined, since: number): boolean {
   if (!status) return false;
   if (status.state === 'off') return true;
-  if (status.state === 'error') return passErrors;
+  if (status.state === 'error') return status.checkedAt === undefined || status.checkedAt >= since;
   return status.state === 'live' && (status.checkedAt ?? 0) >= since;
 }
 
@@ -124,21 +124,23 @@ function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReader
   }, []);
 
   // A source that fails its first read here has an empty list, which must not wipe what the Desk
-  // had just counted. With no counts to keep, or once it keeps failing, the others are shown.
-  const standing = useBoardFleet() !== null;
-  const [hadCounts] = useState(standing);
-  const passErrors = !hadCounts || clock - since >= ERROR_GRACE_MS;
+  // had just counted. For a while its failure can only add to those counts, not lower them.
+  const standing = useBoardFleet();
+  const [deskCounts] = useState(standing);
+  const failing = [polled.tasks, polled.proposals, polled.crons, approvals.status, later.status, seenStatus]
+    .some((status) => status?.state === 'error');
+  const floor = failing && clock - since < ERROR_GRACE_MS ? deskCounts : null;
 
   const ready =
     connected &&
     !sessionsLoading &&
     native.ready &&
-    answeredSince(polled.tasks, since, passErrors) &&
-    answeredSince(polled.proposals, since, passErrors) &&
-    answeredSince(polled.crons, since, passErrors) &&
-    answeredSince(approvals.status, since, passErrors) &&
-    answeredSince(later.status, since, passErrors) &&
-    answeredSince(seenStatus, since, passErrors);
+    answeredSince(polled.tasks, since) &&
+    answeredSince(polled.proposals, since) &&
+    answeredSince(polled.crons, since) &&
+    answeredSince(approvals.status, since) &&
+    answeredSince(later.status, since) &&
+    answeredSince(seenStatus, since);
 
   const prompts = questions?.state.prompts;
   const counts = useMemo(() => {
@@ -193,7 +195,14 @@ function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReader
     carried,
   ]);
 
-  const id = counts ? `${counts.total}:${counts.running}:${counts.waiting + native.count}:${counts.failed}` : '';
+  const id = counts
+    ? [
+        Math.max(counts.total, floor?.total ?? 0),
+        Math.max(counts.running, floor?.running ?? 0),
+        Math.max(counts.waiting + native.count, floor?.waiting ?? 0),
+        Math.max(counts.failed, floor?.failed ?? 0),
+      ].join(':')
+    : '';
   useEffect(() => {
     if (!id) return;
     const [total, running, waiting, failed] = id.split(':').map(Number);

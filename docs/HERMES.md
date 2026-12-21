@@ -12,7 +12,7 @@ If you used a relative path, stop the old sidecar and locate its `state.json` **
 
 ## Install from a checkout
 
-1. Use Node.js 22 or later. From the Nerve repository root, run `npm ci --include=dev`. Keep the dev dependencies: the bin uses the checkout's `tsx` to load TypeScript, without a separate build or global install.
+1. Use Node.js 22 or later. From the Nerve repository root, run `npm ci --include=dev`. Keep the dev dependencies: `npm run build` needs them, and so does a checkout that has not been built, where the bin loads the TypeScript source with `tsx`. Once the checkout is built, the bin runs the compiled sidecar.
 2. [Enable the Hermes API server](../integrations/hermes-sidecar/README.md#1-turn-on-hermes-api-server-with-manual-approvals) on loopback with a random `API_SERVER_KEY`. Start Hermes and check `curl -fsS http://127.0.0.1:8642/health`. This public check does **not** verify a key.
 3. Generate a **different** token with `openssl rand -hex 32` and save it in a password manager. In a dedicated Bash terminal, enter the two secrets at the prompts. Keep this process running, or use the [user service](#systemd-user-service) instead.
 
@@ -54,7 +54,7 @@ systemctl --user enable --now nerve-hermes-sidecar.service
 systemctl --user status nerve-hermes-sidecar.service
 ```
 
-This starts the sidecar at user login; run Hermes separately. After editing its environment or updating the checkout, restart with `systemctl --user restart nerve-hermes-sidecar.service`. To stop and disable it, use `systemctl --user disable --now nerve-hermes-sidecar.service`. To return to OpenClaw, restore your previous Nerve settings and restart Nerve.
+This starts the sidecar at user login; run Hermes separately. After editing its environment, restart with `systemctl --user restart nerve-hermes-sidecar.service`. After updating the checkout, run `npm ci --include=dev && npm run build` first: a built checkout keeps running the compiled sidecar until it is built again. To stop and disable it, use `systemctl --user disable --now nerve-hermes-sidecar.service`. To return to OpenClaw, restore your previous Nerve settings and restart Nerve.
 
 ## Compatibility
 

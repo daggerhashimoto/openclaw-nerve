@@ -128,9 +128,8 @@ Checks for `make` and `g++` (needed for native modules such as `node-pty`). If m
 
 - Verifies `openclaw` is on `PATH`.
 - If not, searches common locations (nvm, Homebrew, `/usr/local/bin`, `/usr/bin`, Volta, fnm) and prepends the directory it finds to `PATH`.
-- If still missing, exits 1 with `npm install -g openclaw`.
-
-This check is unconditional. A machine that has no OpenClaw CLI, such as a Nerve host that only talks to a remote gateway, cannot get past it and needs the manual path: clone the repo, install dependencies, build, and run `npm run setup`.
+- If still missing and `--gateway-url` is given, warns and goes on: a Nerve host that only talks to a remote gateway needs no OpenClaw CLI.
+- Otherwise exits 1 with `npm install -g openclaw`.
 
 ### 1.6 `check_gateway`
 

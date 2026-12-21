@@ -57,7 +57,11 @@ function loadConfig() {
   try { return JSON.parse(localStorage.getItem('oc-config') || '{}'); } catch { return {}; }
 }
 function saveConfig(url: string, token: string) {
-  localStorage.setItem('oc-config', JSON.stringify({ url, token }));
+  try {
+    localStorage.setItem('oc-config', JSON.stringify({ url, token }));
+  } catch {
+    // Storage can be full or blocked (e.g. Safari private browsing).
+  }
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {

@@ -284,11 +284,12 @@ describe('buildAgentSidebarTree', () => {
     ]);
   });
 
-  it('nests direct and channel delivery sessions under their agent root', () => {
+  it('nests direct, channel, and group delivery sessions under their agent root', () => {
     const sessions = [
       session('agent:reviewer:main', { label: 'Reviewer' }),
       session('agent:reviewer:telegram:direct:123', { displayName: 'Telegram DM' }),
       session('agent:reviewer:discord:channel:456', { displayName: 'Discord #general' }),
+      session('agent:reviewer:telegram:group:789', { displayName: 'Telegram Ops Group' }),
       session('agent:reviewer:subagent:abc123', { label: 'Worker' }),
     ];
 
@@ -300,6 +301,25 @@ describe('buildAgentSidebarTree', () => {
     expect(childKeys).toContain('agent:reviewer:subagent:abc123');
     expect(childKeys).toContain('agent:reviewer:telegram:direct:123');
     expect(childKeys).toContain('agent:reviewer:discord:channel:456');
+    expect(childKeys).toContain('agent:reviewer:telegram:group:789');
+  });
+
+  it('sorts cron runs newest-first using updatedAt with fallback to lastActivity', () => {
+    const sessions = [
+      session('agent:main:main', { label: 'Main' }),
+      session('agent:main:cron:daily', { label: 'Daily' }),
+      session('agent:main:cron:daily:run:older', { updatedAt: 1_000 }),
+      session('agent:main:cron:daily:run:newest', { updatedAt: 3_000 }),
+      session('agent:main:cron:daily:run:middle', { lastActivity: 2_000 }),
+    ];
+
+    const tree = buildAgentSidebarTree(sessions);
+    const cronNode = tree[0].children.find((node) => node.key === 'agent:main:cron:daily');
+    expect(cronNode?.children.map((node) => node.key)).toEqual([
+      'agent:main:cron:daily:run:newest',
+      'agent:main:cron:daily:run:middle',
+      'agent:main:cron:daily:run:older',
+    ]);
   });
 
   it('preserves multiple valid top-level agent roots', () => {

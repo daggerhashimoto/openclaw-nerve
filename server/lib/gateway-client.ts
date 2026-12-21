@@ -10,8 +10,6 @@
 import { config } from './config.js';
 import { gatewayConnection, gatewayKnownToLack } from './gateway-support.js';
 
-const { gatewayUrl: GATEWAY_URL, gatewayToken: GATEWAY_TOKEN } = config;
-
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 /**
@@ -45,11 +43,13 @@ interface ToolsInvokeResponse {
  * @param tool - Tool name (e.g. 'cron', 'memory_store', 'sessions_list')
  * @param args - Tool arguments
  * @param timeoutMs - Request timeout in milliseconds (default: 15s)
+ * @param sessionKey - Session key to invoke the tool under (default: 'main')
  */
 export async function invokeGatewayTool(
   tool: string,
   args: Record<string, unknown>,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  sessionKey = 'main',
 ): Promise<unknown> {
   // A gateway that lists its methods and answered 404 for this tool on this connection is not
   // asked again until it reconnects: the same refusal comes back at once.
@@ -64,12 +64,12 @@ export async function invokeGatewayTool(
   }
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (GATEWAY_TOKEN) headers['Authorization'] = `Bearer ${GATEWAY_TOKEN}`;
+  if (config.gatewayToken) headers['Authorization'] = `Bearer ${config.gatewayToken}`;
 
-  const response = await fetch(`${GATEWAY_URL}/tools/invoke`, {
+  const response = await fetch(`${config.gatewayUrl}/tools/invoke`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ tool, args, sessionKey: 'main' }),
+    body: JSON.stringify({ tool, args, sessionKey }),
     signal: AbortSignal.timeout(timeoutMs),
   });
 

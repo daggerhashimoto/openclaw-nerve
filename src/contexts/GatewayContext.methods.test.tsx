@@ -1,12 +1,13 @@
 /** A component can ask whether this connection's Gateway listed one optional method. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, renderHook, screen } from '@testing-library/react';
-import { GatewayProvider, useGateway, useGatewayMethod } from './GatewayContext';
+import { GatewayProvider, saveConfig, useGateway, useGatewayMethod } from './GatewayContext';
 
 const { wsMock } = vi.hoisted(() => ({
   wsMock: {
     methods: null as ReadonlySet<string> | null,
     state: 'connected',
+    connect: vi.fn(async () => {}),
     rpc: vi.fn(async () => ({})),
   },
 }));
@@ -14,7 +15,7 @@ const { wsMock } = vi.hoisted(() => ({
 vi.mock('@/hooks/useWebSocket', () => ({
   useWebSocket: () => ({
     connectionState: wsMock.state,
-    connect: vi.fn(),
+    connect: wsMock.connect,
     disconnect: vi.fn(),
     retryNow: vi.fn(),
     rpc: wsMock.rpc,
@@ -34,6 +35,7 @@ describe('useGatewayMethod', () => {
   beforeEach(() => {
     wsMock.methods = null;
     wsMock.state = 'connected';
+    wsMock.connect.mockReset().mockResolvedValue(undefined);
     wsMock.rpc.mockReset().mockResolvedValue({});
   });
 
@@ -90,5 +92,23 @@ describe('useGatewayMethod', () => {
 
     render(<Probe name="better-prompt.session.v1" />);
     expect(screen.getByText('not listed')).toBeInTheDocument();
+  });
+
+  it('saveConfig and GatewayProvider.connect survive localStorage quota or privacy errors', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError');
+    });
+    try {
+      expect(() => saveConfig('ws://127.0.0.1:18789/ws', 'tok')).not.toThrow();
+
+      const { result } = renderHook(() => useGateway(), { wrapper: GatewayProvider });
+      await act(async () => {
+        await result.current.connect('ws://127.0.0.1:18789/ws', 'tok');
+      });
+
+      expect(wsMock.connect).toHaveBeenCalledWith('ws://127.0.0.1:18789/ws', 'tok');
+    } finally {
+      setItemSpy.mockRestore();
+    }
   });
 });

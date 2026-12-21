@@ -93,7 +93,7 @@ import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { questionTranscript } from '@/features/questions/questionSummaryRows';
 import { pendingForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
 import type { ComposerQuestion } from '@/features/chat/types';
-import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks, useSubagentSpawnAbsent, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 // Lazy-loaded features (not needed in initial bundle)
 const SettingsDrawer = lazy(() => import('@/features/settings/SettingsDrawer').then(m => ({ default: m.SettingsDrawer })));
@@ -930,7 +930,7 @@ export default function App({ onLogout }: AppProps) {
       params.set('relativeTo', basePath);
     }
     const notice = { agentId: workspaceAgentId, path: targetPath };
-    const stale = () => epoch !== workspaceEpoch.current || (night && request !== pendingLink.current);
+    const stale = () => epoch !== workspaceEpoch.current || request !== pendingLink.current;
     if (night) setLinkNotice(null);
     const timer = night ? setTimeout(() => {
       if (!stale()) setLinkNotice(notice);
@@ -990,7 +990,14 @@ export default function App({ onLogout }: AppProps) {
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
 
-  const openSpawnDialog = useCallback(() => setSpawnDialogOpen(true), []);
+  const createAgentAbsent = useGatewayLacks('agents.create');
+  const subagentAbsent = useSubagentSpawnAbsent();
+  const spawnAbsent = createAgentAbsent && subagentAbsent;
+  const resetAbsent = useGatewayLacks('sessions.reset');
+
+  const openSpawnDialog = useCallback(() => {
+    if (!spawnAbsent) setSpawnDialogOpen(true);
+  }, [spawnAbsent]);
 
   const openToday = useCallback(() => {
     jumpAttention('today');
@@ -1002,27 +1009,35 @@ export default function App({ onLogout }: AppProps) {
     setPendingCreateTask(nextOpenRequestNonce());
   }, [chooseViewMode]);
 
-  const staticCommands = useMemo(() => createCommands({
-    onNewSession: openSpawnDialog,
-    onResetSession: handleReset,
-    onToggleSound: toggleSound,
-    onSettings: openConnectionSettings,
-    onSearch: openSearch,
-    onAbort: intervention?.canStop ? handleAbort : undefined,
-    onSetTheme: setTheme,
-    onSetFont: setFont,
-    onTtsProviderChange: setTtsProvider,
-    onToggleWakeWord: handleToggleWakeWord,
-    onOpenSettings: openSettings,
-    onRefreshSessions: refreshSessions,
-    onRefreshMemory: refreshMemories,
-    onSetViewMode: chooseViewMode,
-    onOpenToday: openToday,
-    onCreateTask: openCreateTask,
-    canShowKanban: kanbanVisible,
-  }), [openSpawnDialog, handleReset, toggleSound, handleAbort, intervention?.canStop, openConnectionSettings, openSettings, openSearch,
+  const staticCommands = useMemo(() => {
+    const all = createCommands({
+      onNewSession: openSpawnDialog,
+      onResetSession: handleReset,
+      onToggleSound: toggleSound,
+      onSettings: openConnectionSettings,
+      onSearch: openSearch,
+      onAbort: intervention?.canStop ? handleAbort : undefined,
+      onSetTheme: setTheme,
+      onSetFont: setFont,
+      onTtsProviderChange: setTtsProvider,
+      onToggleWakeWord: handleToggleWakeWord,
+      onOpenSettings: openSettings,
+      onRefreshSessions: refreshSessions,
+      onRefreshMemory: refreshMemories,
+      onSetViewMode: chooseViewMode,
+      onOpenToday: openToday,
+      onCreateTask: openCreateTask,
+      canShowKanban: kanbanVisible,
+    });
+    if (!spawnAbsent && !resetAbsent) return all;
+    return all.filter((cmd) => {
+      if (spawnAbsent && cmd.id === 'new-session') return false;
+      if (resetAbsent && cmd.id === 'reset') return false;
+      return true;
+    });
+  }, [openSpawnDialog, handleReset, toggleSound, handleAbort, intervention?.canStop, openConnectionSettings, openSettings, openSearch,
     setTheme, setFont, setTtsProvider, handleToggleWakeWord,
-    refreshSessions, refreshMemories, chooseViewMode, openToday, openCreateTask, kanbanVisible]);
+    refreshSessions, refreshMemories, chooseViewMode, openToday, openCreateTask, kanbanVisible, spawnAbsent, resetAbsent]);
 
   // Keyboard shortcut handlers with useCallback
   const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
@@ -1030,10 +1045,10 @@ export default function App({ onLogout }: AppProps) {
     // Ctrl+C stops a reply only on Apple keyboards, where copy is Cmd+C. On Windows and Linux
     // Ctrl+C is copy, so it never stops a run there; Escape and the stop button do.
     const copyIsCmdC = /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent || '');
-    if (isGenerating && copyIsCmdC) {
+    if (viewMode === 'chat' && !isModalDialogOpen() && isGenerating && intervention?.canStop && copyIsCmdC) {
       handleAbort();
     }
-  }, [isGenerating, handleAbort]);
+  }, [viewMode, isGenerating, intervention?.canStop, handleAbort]);
   const toggleSearch = useCallback(() => setSearchOpen(prev => !prev), []);
   const handleEscape = useCallback(() => {
     if (paletteOpen) {
@@ -1042,10 +1057,10 @@ export default function App({ onLogout }: AppProps) {
       // Attention and Tasks hide the chat: Escape there leaves its search and its run alone.
     } else if (searchOpen) {
       setSearchOpen(false);
-    } else if (isGenerating) {
+    } else if (isGenerating && intervention?.canStop) {
       handleAbort();
     }
-  }, [paletteOpen, viewMode, searchOpen, isGenerating, handleAbort]);
+  }, [paletteOpen, viewMode, searchOpen, isGenerating, intervention?.canStop, handleAbort]);
 
   const handleToggleCapture = useCallback(() => {
     setPaletteOpen(false);
@@ -1394,7 +1409,7 @@ export default function App({ onLogout }: AppProps) {
       handler: () => handleSessionChange(nextUnread),
     }] : []),
     { key: 'k', meta: true, when: () => !isModalDialogOpen(), handler: handleOpenPalette },
-    { key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: handleToggleFileBrowser },
+    ...(viewMode === 'chat' ? [{ key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: handleToggleFileBrowser }] : []),
     // A thought can come anywhere, so Cmd+J also works over an open drawer or dialog.
     { key: 'j', meta: true, when: (event) => !event.repeat, handler: handleToggleCapture },
     // Cmd+F opens chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
@@ -2255,7 +2270,7 @@ export default function App({ onLogout }: AppProps) {
       )}
 
       {/* Spawn Agent Dialog (from command palette) */}
-      {spawnDialogOpen && (
+      {spawnDialogOpen && !spawnAbsent && (
         <Suspense fallback={null}>
           <SpawnAgentDialog
             open={spawnDialogOpen}

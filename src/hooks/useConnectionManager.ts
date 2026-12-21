@@ -79,9 +79,8 @@ export function useConnectionManager(): ConnectionManagerState {
     };
   }, []);
 
-  /** Connect to the gateway, save config, and close the dialog. */
+  /** Connect to the gateway and close the dialog (GatewayContext.connect persists config). */
   const connectAndClose = useCallback(async (url: string, token: string) => {
-    saveConfig(url, token);
     await connect(url, token);
     setDialogOpen(false);
   }, [connect]);

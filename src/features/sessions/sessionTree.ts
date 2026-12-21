@@ -119,8 +119,12 @@ function buildTreeNodes(
       }
 
       if (ta === 3) {
-        const timeA = a.lastActivity ? new Date(a.lastActivity).getTime() : 0;
-        const timeB = b.lastActivity ? new Date(b.lastActivity).getTime() : 0;
+        const rawA = a.updatedAt ?? a.lastActivity;
+        const rawB = b.updatedAt ?? b.lastActivity;
+        const parsedA = rawA != null ? new Date(rawA).getTime() : 0;
+        const parsedB = rawB != null ? new Date(rawB).getTime() : 0;
+        const timeA = Number.isFinite(parsedA) ? parsedA : 0;
+        const timeB = Number.isFinite(parsedB) ? parsedB : 0;
         return timeB - timeA;
       }
 

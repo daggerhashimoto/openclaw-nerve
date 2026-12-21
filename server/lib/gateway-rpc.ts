@@ -38,6 +38,9 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const CONNECT_TIMEOUT_MS = 10_000;
 const RECONNECT_DELAY_MS = 3_000;
 
+/** @internal — exported for test overrides */
+export const _internals = { pingIntervalMs: 30_000 };
+
 /** Derive the WebSocket URL from the HTTP gateway URL. */
 function getGatewayWsUrl(): string {
   const httpUrl = config.gatewayUrl;
@@ -204,6 +207,7 @@ const pending = new Map<string, PendingCall>();
 const drainWaiters = new Set<() => void>();
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let connectTimer: ReturnType<typeof setTimeout> | null = null;
+let pingTimer: ReturnType<typeof setInterval> | null = null;
 let connectPromise: Promise<void> | null = null;
 let connectResolve: (() => void) | null = null;
 let connectReject: ((err: Error) => void) | null = null;
@@ -312,6 +316,13 @@ function clearConnectTimer(): void {
   }
 }
 
+function clearPingTimer(): void {
+  if (pingTimer) {
+    clearInterval(pingTimer);
+    pingTimer = null;
+  }
+}
+
 /** Reject and clear the in-flight connect promise. */
 function rejectConnect(reason: string, ErrorCtor: new (msg: string) => Error = Error): void {
   clearConnectTimer();
@@ -374,6 +385,11 @@ function ensureConnection(): void {
   }, CONNECT_TIMEOUT_MS);
   connectTimer.unref();
 
+  let alive = true;
+  socket.on('pong', () => {
+    alive = true;
+  });
+
   socket.on('open', () => {
     // Wait for connect.challenge
   });
@@ -408,6 +424,30 @@ function ensureConnection(): void {
           sessionFences = hasSessionFences(msg.payload);
           refusedUnlisted.clear();
           noteGatewayConnect(advertisedMethods !== null);
+          clearPingTimer();
+          alive = true;
+          pingTimer = setInterval(() => {
+            if (ws !== socket) {
+              clearPingTimer();
+              return;
+            }
+            if (!alive) {
+              console.warn('[gateway-rpc] Gateway pong timeout — terminating socket');
+              clearPingTimer();
+              socket.terminate();
+              return;
+            }
+            alive = false;
+            if (socket.readyState === WebSocket.OPEN) {
+              try {
+                socket.ping();
+              } catch {
+                clearPingTimer();
+                socket.terminate();
+              }
+            }
+          }, _internals.pingIntervalMs);
+          pingTimer.unref();
           if (connectResolve) {
             connectResolve();
           }
@@ -459,9 +499,11 @@ function ensureConnection(): void {
     connected = false;
     connecting = false;
     advertisedMethods = null;
+    sessionFences = false;
     refusedUnlisted.clear();
     noteGatewayDisconnect();
     clearConnectTimer();
+    clearPingTimer();
 
     if (!wasConnected && wasConnecting) {
       rejectConnect('Gateway connection closed before connect completed', GatewayRpcTransportError);
@@ -495,12 +537,14 @@ export function closeGatewayRpc(options: { permanent?: boolean } = {}): void {
     reconnectTimer = null;
   }
   clearConnectTimer();
+  clearPingTimer();
   const socketToClose = activeSocket ?? ws;
   activeSocket = null;
   ws = null;
   connected = false;
   connecting = false;
   advertisedMethods = null;
+  sessionFences = false;
   refusedUnlisted.clear();
   noteGatewayDisconnect();
   rejectConnect('Gateway RPC closed', GatewayRpcClosedError);

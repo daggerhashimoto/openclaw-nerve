@@ -117,4 +117,42 @@ describe('invokeGatewayTool', () => {
     expect(body.sessionKey).toBe('main');
     expect(body.args).toEqual({ myArg: 1 });
   });
+
+  it('accepts an explicit sessionKey argument', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, result: {} }),
+    });
+
+    const invoke = await importClient();
+    await invoke('memory_store', { text: 'hello' }, 5_000, 'agent:ops:main');
+
+    const body = JSON.parse((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][1].body);
+    expect(body.sessionKey).toBe('agent:ops:main');
+  });
+
+  it('reads config.gatewayUrl and config.gatewayToken dynamically on each call', async () => {
+    const mutableConfig = {
+      gatewayUrl: 'http://first-gw:18789',
+      gatewayToken: 'token-one',
+    };
+    vi.doMock('./config.js', () => ({ config: mutableConfig }));
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, result: {} }),
+    });
+
+    const { invokeGatewayTool } = await import('./gateway-client.js');
+    await invokeGatewayTool('test_tool', {});
+
+    mutableConfig.gatewayUrl = 'https://second-gw:9443';
+    mutableConfig.gatewayToken = 'token-two';
+    await invokeGatewayTool('test_tool', {});
+
+    const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls[0][0]).toBe('http://first-gw:18789/tools/invoke');
+    expect((calls[0][1].headers as Record<string, string>)['Authorization']).toBe('Bearer token-one');
+    expect(calls[1][0]).toBe('https://second-gw:9443/tools/invoke');
+    expect((calls[1][1].headers as Record<string, string>)['Authorization']).toBe('Bearer token-two');
+  });
 });

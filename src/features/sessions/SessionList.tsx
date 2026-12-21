@@ -174,9 +174,16 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   const [expandedState, setExpandedState] = useState<Record<string, boolean>>({});
   const { pinnedKeys, togglePin } = usePinnedSessions();
 
-  // A failed delete may mean the list changed under the dialog; confirming again then uses the current one.
+  // Keep latest handlers and tree in refs so memoized SessionNode rows never invoke stale closures.
   const onDeleteRef = useRef(onDelete);
-  useLayoutEffect(() => { onDeleteRef.current = onDelete; });
+  const onAbortRef = useRef(onAbort);
+  const getAgentRemovalInfoRef = useRef(getAgentRemovalInfo);
+  const treeRef = useRef<TreeNode[]>([]);
+  useLayoutEffect(() => {
+    onDeleteRef.current = onDelete;
+    onAbortRef.current = onAbort;
+    getAgentRemovalInfoRef.current = getAgentRemovalInfo;
+  });
 
   const handleDelete = useCallback(async () => {
     if (!deleteTarget || !onDelete) return;
@@ -302,6 +309,9 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
 
   // Build tree and flatten for rendering; pinned rows lead their siblings
   const tree = useMemo(() => buildAgentSidebarTree(sessions, { pinnedKeys }), [sessions, pinnedKeys]);
+  useLayoutEffect(() => {
+    treeRef.current = tree;
+  }, [tree]);
   // The column shows the tree without the rows the operator hid; the full tree still answers
   // what a delete takes and which crons the hide dialog lists.
   const { visible: visibleTree, hiddenCount } = useMemo(
@@ -383,29 +393,35 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   );
 
   const handleSetDeleteTarget = useCallback((key: string, label: string) => {
-    if (!onDelete) return;
-    const targetNode = findNodeByKey(tree, key);
+    const currentDelete = onDeleteRef.current;
+    if (!currentDelete) return;
+    const targetNode = findNodeByKey(treeRef.current, key);
     setDeleteTarget({
-      remove: onDelete,
+      remove: currentDelete,
       key,
       label,
       descendantCount: targetNode ? countDescendants(targetNode) : 0,
       isRootAgent: isTopLevelAgentSessionKey(key),
     });
-  }, [tree, onDelete]);
+  }, []);
 
   const handleSetRemoveTarget = useCallback((key: string, label: string) => {
     const agentId = getRootAgentId(key);
     if (!agentId) return;
     setRemoveMode('keep');
     setRemoveTarget({ agentId, label });
-    if (!getAgentRemovalInfo) return;
-    void getAgentRemovalInfo(agentId).then((info) => {
+    const lookupRemovalInfo = getAgentRemovalInfoRef.current;
+    if (!lookupRemovalInfo) return;
+    void lookupRemovalInfo(agentId).then((info) => {
       if (!info) return;
       // The dialog may have closed, or opened for another agent, while the lookup ran.
       setRemoveTarget((target) => (target && target.agentId === agentId ? { ...target, info } : target));
     });
-  }, [getAgentRemovalInfo]);
+  }, []);
+
+  const handleAbortSession = useCallback((key: string) => {
+    void onAbortRef.current?.(key);
+  }, []);
 
   return (
     <div data-night-agents={night ? (compact ? 'compact' : 'desktop') : undefined} className={compact ? 'flex flex-col max-h-[65vh]' : 'h-full flex flex-col min-h-0'}>
@@ -534,7 +550,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               deleteLabel={isRemovableAgent ? 'Remove agent' : undefined}
               onStartRename={onRename ? startRename : undefined}
               onTogglePin={togglePin}
-              onAbort={isActive ? onAbort : undefined}
+              onAbort={isActive && onAbort ? handleAbortSession : undefined}
               onRenameChange={handleRenameChange}
               onRenameCommit={commitRename}
               onRenameBlur={blurRename}

@@ -27,7 +27,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
-import { gatewayKnownToLack, gatewayLacks, gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
+import { gatewayLacks, gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 import { rateLimitGeneral, rateLimitRestart } from '../middleware/rate-limit.js';
 import { resolveOpenclawBin } from '../lib/openclaw-bin.js';
 import { config } from '../lib/config.js';
@@ -804,10 +804,24 @@ app.post('/api/gateway/session-patch', rateLimitGeneral, async (c) => {
 
 const GATEWAY_RESTART_TIMEOUT_MS = 15_000;
 
+/** Resolve the TCP host and port to probe for a configured gateway URL. */
+export function resolveGatewayProbeTarget(gatewayUrl: string): { host: string; port: number } {
+  const gwUrl = new URL(gatewayUrl);
+  const explicitPort = gwUrl.port ? Number.parseInt(gwUrl.port, 10) : Number.NaN;
+  const defaultPort = gwUrl.protocol === 'https:' || gwUrl.protocol === 'wss:'
+    ? 443
+    : gwUrl.protocol === 'http:' || gwUrl.protocol === 'ws:'
+      ? 80
+      : 18789;
+  const port = Number.isFinite(explicitPort) && explicitPort > 0 ? explicitPort : defaultPort;
+  const host = gwUrl.hostname.replace(/^\[(.*)\]$/, '$1');
+  return { host, port };
+}
+
 app.post('/api/gateway/restart', rateLimitRestart, async (c) => {
   // `openclaw gateway restart` restarts this host's OpenClaw gateway. When Nerve is connected to a
   // gateway that lists its methods without gateway.restart.request, that is not the one to restart.
-  if (gatewayKnownToLack('gateway.restart.request')) return gatewayUnsupportedAction(c, 'gateway.restart.request');
+  if (await gatewayLacks('gateway.restart.request')) return gatewayUnsupportedAction(c, 'gateway.restart.request');
   // DBus session vars are required for `systemctl --user` commands.
   // When Nerve runs as a system service these may be absent; provide fallbacks.
   const uid = process.getuid?.() ?? 1000;
@@ -879,12 +893,17 @@ app.post('/api/gateway/restart', rateLimitRestart, async (c) => {
     
     // If systemd reports running, verify the port is actually listening
     const portTest = await new Promise<boolean>((resolve) => {
+      let target: { host: string; port: number };
+      try {
+        target = resolveGatewayProbeTarget(config.gatewayUrl);
+      } catch {
+        resolve(false);
+        return;
+      }
+
       const socket = new Socket();
-      
-      const gwUrl = new URL(config.gatewayUrl);
-      const gwPort = parseInt(gwUrl.port, 10) || 18789;
       socket.setTimeout(2000);
-      socket.connect(gwPort, gwUrl.hostname, () => {
+      socket.connect(target.port, target.host, () => {
         socket.end();
         resolve(true);
       });

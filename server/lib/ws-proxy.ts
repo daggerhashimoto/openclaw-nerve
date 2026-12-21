@@ -202,25 +202,35 @@ export function setupWebSocketProxy(server: HttpServer | HttpsServer): void {
   getDeviceIdentity();
 
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    if (req.url?.startsWith('/ws')) {
-      const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
-      if (!isAllowedOrigin(originHeader)) {
-        socket.write('HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nOrigin not allowed');
-        socket.destroy();
-        return;
-      }
-
-      // Auth check for WebSocket connections
-      if (config.auth) {
-        const token = parseSessionCookie(req.headers.cookie, SESSION_COOKIE_NAME);
-        if (!token || !verifySession(token, config.sessionSecret)) {
-          socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nAuthentication required');
+    try {
+      if (req.url?.startsWith('/ws')) {
+        const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
+        if (!isAllowedOrigin(originHeader)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nOrigin not allowed');
           socket.destroy();
           return;
         }
+
+        // Auth check for WebSocket connections
+        if (config.auth) {
+          const token = parseSessionCookie(req.headers.cookie, SESSION_COOKIE_NAME);
+          if (!token || !verifySession(token, config.sessionSecret)) {
+            socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nAuthentication required');
+            socket.destroy();
+            return;
+          }
+        }
+        wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+      } else {
+        socket.destroy();
       }
-      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
-    } else {
+    } catch (err) {
+      console.warn('[ws-proxy] Upgrade error:', err instanceof Error ? err.message : String(err));
+      try {
+        socket.write('HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\n\r\nBad Request');
+      } catch {
+        // Ignore write errors on an already closed socket.
+      }
       socket.destroy();
     }
   });

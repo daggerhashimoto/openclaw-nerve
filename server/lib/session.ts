@@ -60,11 +60,15 @@ export function verifySession(token: string, secret: string): SessionPayload | n
  * Hash format: salt:derivedKey (both hex-encoded)
  */
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
-  const [saltHex, keyHex] = hash.split(':');
+  const parts = hash.split(':');
+  if (parts.length !== 2) return false;
+  const [saltHex, keyHex] = parts;
   if (!saltHex || !keyHex) return false;
+  if (keyHex.length !== 128 || !/^[0-9a-f]+$/i.test(keyHex)) return false;
 
   const salt = Buffer.from(saltHex, 'hex');
   const storedKey = Buffer.from(keyHex, 'hex');
+  if (storedKey.length !== 64) return false;
 
   return new Promise((resolve, reject) => {
     crypto.scrypt(password, salt, 64, (err, derivedKey) => {
@@ -94,7 +98,13 @@ export async function hashPassword(password: string): Promise<string> {
  */
 export function parseSessionCookie(cookieHeader: string | undefined, cookieName: string): string | null {
   if (!cookieHeader) return null;
-  const regex = new RegExp(`(?:^|;\\s*)${cookieName}=([^;]+)`);
+  const escapedName = cookieName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(?:^|;\\s*)${escapedName}=([^;]+)`);
   const match = cookieHeader.match(regex);
-  return match ? decodeURIComponent(match[1]) : null;
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
 }

@@ -412,4 +412,25 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     expect(screen.getByTestId('attention-receipt')).toBeInTheDocument();
     expect(screen.getByTestId('attention-headline')).toHaveAttribute('aria-label', 'Nothing needs you');
   });
+
+  it('includes cronRuns.status.checkedAt in now so fresh receipts are not delayed behind TICK_MS', () => {
+    const freshAt = NOW + 120_000;
+    sourcesMock.mockReturnValue({
+      tasks: [],
+      proposals: [],
+      crons: [{ id: 'c-fresh', name: 'Health ping', enabled: true, scheduleKind: 'every', payloadKind: 'agentTurn', lastRun: new Date(freshAt).toISOString(), lastStatus: 'ok' }],
+      sources: { tasks: LIVE, proposals: LIVE, crons: LIVE },
+      refresh: vi.fn(),
+    });
+    cronRunsMock.mockReturnValue({
+      runs: { 'c-fresh': [{ at: freshAt, status: 'ok' }] },
+      status: { state: 'live', checkedAt: freshAt },
+      dayStatus: { state: 'live', checkedAt: freshAt },
+      partialJobs: new Set(),
+      missingJobs: false,
+    });
+
+    render(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.getByTestId('today-crons-ok')).toHaveTextContent(/1/i);
+  });
 });

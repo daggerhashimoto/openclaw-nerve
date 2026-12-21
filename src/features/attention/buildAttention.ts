@@ -232,12 +232,13 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
     }
 
     if (run.status === 'running') {
+      if (CLOSED_TASK_STATUSES.has(task.status)) continue;
       // When the linked session has already failed, never count the crashed run as a live working
       // slot. If the session is listed, sessionItems emits the single session-failed item; if an
       // error event arrived before the session appeared in the list, surface it here as task-failed
       // so the failure stays visible without leaving the Desk all-clear.
       if (linkedKey && isLinkedSessionFailed(linkedKey, sessionsByKey, input)) {
-        if (!sessionsByKey.has(linkedKey) && !CLOSED_TASK_STATUSES.has(task.status)) {
+        if (!sessionsByKey.has(linkedKey)) {
           const failedAt = input.agentStatus[linkedKey]?.since ?? run.endedAt ?? task.updatedAt;
           if (now - failedAt <= FAILURE_WINDOW_MS) {
             items.push({
@@ -554,7 +555,7 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
   const linkedKeys = new Set<string>();
   if (tasksOn) {
     for (const task of input.tasks) {
-      if (task.run?.status !== 'running') continue;
+      if (task.run?.status !== 'running' || CLOSED_TASK_STATUSES.has(task.status)) continue;
       // A failed session stays out so it still shows as a session failure: a live error, or a
       // listed run that ended failed while the task's snapshot still says running.
       for (const key of [task.run.sessionKey, task.run.childSessionKey]) {

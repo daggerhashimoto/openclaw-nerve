@@ -17,14 +17,15 @@ import type { SourceStatus } from './types';
 
 export const LATER_POLL_MS = 2 * 60_000;
 export const LATER_TIMEOUT_MS = 15_000;
+const RESUME_COALESCE_MS = 250;
 
 export interface LaterList {
   entries: ReadonlyMap<string, LaterEntry>;
   status: SourceStatus;
   /** Adds an entry the server has just accepted. */
   put: (entry: LaterEntry) => void;
-  /** Brings an item back now; returns when its entry woke, for the board's clock. */
-  bringBack: (key: string) => number;
+  /** Brings an item back now; returns when its entry woke, or null when offline. */
+  bringBack: (key: string) => number | null;
   reload: () => void;
 }
 
@@ -32,10 +33,19 @@ const EMPTY: ReadonlyMap<string, LaterEntry> = new Map();
 /** The last list this browser saw, a stand-in until the server answers. */
 const SEED_KEY = 'nerve:attention:later';
 
+function isValidSeedEntry(value: unknown): value is LaterEntry {
+  const entry = value as Partial<LaterEntry> | null;
+  return Boolean(entry)
+    && typeof entry!.key === 'string'
+    && (entry!.wake === 'time' || entry!.wake === 'change')
+    && typeof entry!.parkedAt === 'number'
+    && (entry!.wake !== 'time' || typeof entry!.until === 'number');
+}
+
 function readSeed(): ReadonlyMap<string, LaterEntry> {
   try {
-    const raw = JSON.parse(localStorage.getItem(SEED_KEY) ?? '[]') as LaterEntry[];
-    return Array.isArray(raw) ? new Map(raw.filter((entry) => typeof entry?.key === 'string').map((entry) => [entry.key, entry])) : EMPTY;
+    const raw = JSON.parse(localStorage.getItem(SEED_KEY) ?? '[]') as unknown;
+    return Array.isArray(raw) ? new Map(raw.filter(isValidSeedEntry).map((entry) => [entry.key, entry])) : EMPTY;
   } catch {
     return EMPTY;
   }
@@ -86,6 +96,9 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
   });
   const [nonce, setNonce] = useState(0);
   const askRef = useRef<((force?: boolean) => void) | null>(null);
+  const abortInFlightRef = useRef<(() => void) | null>(null);
+  const mutationEpochRef = useRef(0);
+  const lastVisibilityResumeAt = useRef<number | null>(null);
   const prevSignalRef = useRef(signal);
   const prevNonceRef = useRef(nonce);
 
@@ -100,6 +113,7 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
   useEffect(() => {
     if (!active) {
       askRef.current = null;
+      abortInFlightRef.current = null;
       return;
     }
     let cancelled = false;
@@ -123,10 +137,13 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
       inFlight = false;
     };
 
+    abortInFlightRef.current = abortRequest;
+
     const ask = async (force = false) => {
       if (cancelled || !canPoll()) return;
       if (!force && inFlight) return;
       abortRequest();
+      const startEpoch = mutationEpochRef.current;
       const nextController = new AbortController();
       controller = nextController;
       inFlight = true;
@@ -140,7 +157,7 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
       });
       try {
         const list = await Promise.race([fetchLater(nextController.signal), timeoutPromise]);
-        if (cancelled || nextController.signal.aborted) return;
+        if (cancelled || nextController.signal.aborted || mutationEpochRef.current !== startEpoch) return;
         const isInitial = statusRef.current.state === 'loading';
         const same = sameLaterEntries(entriesRef.current, list);
         const stamp = statusRef.current.state !== 'live' || !same || force;
@@ -157,7 +174,7 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
           else commit();
         }
       } catch (err) {
-        if (cancelled || (nextController.signal.aborted && !timedOut)) return;
+        if (cancelled || (nextController.signal.aborted && !timedOut) || mutationEpochRef.current !== startEpoch) return;
         const error = timedOut ? 'Timed out' : (err instanceof Error ? err.message : String(err));
         if (statusRef.current.state !== 'error' || statusRef.current.error !== error) {
           const nextStatus: SourceStatus = { state: 'error', error };
@@ -184,37 +201,51 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
       paused = true;
     };
 
-    const startPolling = () => {
+    const startPolling = (fromVisibility: boolean) => {
       if (timer !== null) return;
       paused = false;
+      if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
       void ask(false);
       timer = setInterval(() => { void ask(false); }, LATER_POLL_MS);
     };
 
-    if (canPoll()) startPolling();
+    if (canPoll()) startPolling(false);
     else paused = true;
 
     const onVisible = () => {
       if (!isPageVisible()) {
         stopPolling();
       } else if (paused && canPoll()) {
-        startPolling();
+        startPolling(true);
       }
+    };
+    const onFocus = () => {
+      if (!canPoll()) return;
+      if (
+        lastVisibilityResumeAt.current !== null &&
+        Date.now() - lastVisibilityResumeAt.current < RESUME_COALESCE_MS
+      ) {
+        return;
+      }
+      void ask(false);
     };
     const unsubscribeOnline = subscribeToOnlineStatus((online) => {
       if (!online) {
         stopPolling();
       } else if (paused && canPoll()) {
-        startPolling();
+        startPolling(false);
       }
     });
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
       askRef.current = null;
+      abortInFlightRef.current = null;
       if (timer !== null) clearInterval(timer);
       abortRequest();
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
       unsubscribeOnline();
     };
   }, [active]);
@@ -229,6 +260,8 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
   }, [active, signal, nonce]);
 
   const put = useCallback((entry: LaterEntry) => {
+    mutationEpochRef.current += 1;
+    abortInFlightRef.current?.();
     setEntries((prev) => {
       const next = new Map(prev).set(entry.key, entry);
       entriesRef.current = next;
@@ -238,17 +271,48 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
 
-  const bringBack = useCallback((key: string) => {
+  const bringBack = useCallback((key: string): number | null => {
+    if (!readOnlineStatus()) {
+      const nextStatus: SourceStatus = { state: 'error', error: 'Offline' };
+      if (statusRef.current.state !== 'error' || statusRef.current.error !== nextStatus.error) {
+        statusRef.current = nextStatus;
+        setStatus(nextStatus);
+      }
+      return null;
+    }
+    mutationEpochRef.current += 1;
+    abortInFlightRef.current?.();
     const woke = Date.now();
-    setEntries((prev) => {
-      const entry = prev.get(key);
-      if (!entry) return prev;
-      // It wakes now, as the server keeps it: a woken entry still lets an old question come back.
-      const next = new Map(prev).set(key, { key, wake: 'time', until: woke, parkedAt: entry.parkedAt });
-      entriesRef.current = next;
-      return next;
+    const prevEntry = entriesRef.current.get(key);
+    const optimistic: LaterEntry | undefined = prevEntry
+      ? { key, wake: 'time', until: woke, parkedAt: prevEntry.parkedAt }
+      : undefined;
+    if (optimistic) {
+      setEntries((prev) => {
+        if (!prev.has(key)) return prev;
+        // It wakes now, as the server keeps it: a woken entry still lets an old question come back.
+        const next = new Map(prev).set(key, optimistic);
+        entriesRef.current = next;
+        return next;
+      });
+    }
+    deleteLater(key).catch((err) => {
+      if (prevEntry && optimistic) {
+        setEntries((prev) => {
+          if (prev.get(key) !== optimistic) return prev;
+          const next = new Map(prev).set(key, prevEntry);
+          entriesRef.current = next;
+          return next;
+        });
+      }
+      const error = err instanceof Error ? err.message : String(err);
+      if (statusRef.current.state !== 'error' || statusRef.current.error !== error) {
+        const nextStatus: SourceStatus = { state: 'error', error };
+        statusRef.current = nextStatus;
+        setStatus(nextStatus);
+      }
+      if (canPoll()) reload();
     });
-    deleteLater(key).catch(() => reload());
     return woke;
   }, [reload]);
 

@@ -255,4 +255,75 @@ describe('useSeen fault tolerance', () => {
     }
     expect(result.current.seen.has(local500[0])).toBe(false);
   });
+
+  it('preserves and uploads offline or failed marks at the newest tail even when the server already holds 500 keys', async () => {
+    const server500 = Array.from({ length: 500 }, (_, i) => `tasks:srv-${i}:task-failed:${2000 + i}`);
+    const offlineKey = 'tasks:offline-mark:task-failed:9999';
+    let postFails = true;
+    const posted: string[][] = [];
+
+    global.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { keys?: string[] };
+        if (body.keys) posted.push(body.keys);
+        if (postFails) return makeResponse('{"error":"down"}', 500);
+        return makeResponse(JSON.stringify({ ok: true }), 200);
+      }
+      return makeResponse(JSON.stringify({ seen: server500 }), 200);
+    }) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useSeen({ active: true }));
+    await flush();
+    expect(result.current.seen.size).toBe(500);
+
+    // Mark a failure while POST fails; the key must survive the next full 500-key server sync and retry upload.
+    act(() => { result.current.mark([offlineKey]); });
+    await flush();
+    expect(result.current.seen.has(offlineKey)).toBe(true);
+
+    postFails = false;
+    await flush(POLL_MS);
+
+    expect(result.current.seen.size).toBe(500);
+    expect(result.current.seen.has(offlineKey)).toBe(true);
+    expect(posted.at(-1)).toEqual([offlineKey]);
+    expect(JSON.parse(localStorage.getItem('nerve:attention:seen') ?? '[]').at(-1)).toBe(offlineKey);
+    expect(localStorage.getItem('nerve:attention:seenPending')).toBeNull();
+  });
+
+  it('does not lose a mark whose POST succeeded while a 500-key GET was in flight', async () => {
+    const server500 = Array.from({ length: 500 }, (_, i) => `tasks:srv-${i}:task-failed:${2000 + i}`);
+    const racedKey = 'tasks:raced-mark:task-failed:8888';
+    let resolveGet!: (res: Response) => void;
+    const posted: string[][] = [];
+
+    global.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { keys?: string[] };
+        if (body.keys) posted.push(body.keys);
+        return Promise.resolve(makeResponse(JSON.stringify({ ok: true }), 200));
+      }
+      return new Promise<Response>((resolve) => {
+        resolveGet = resolve;
+      });
+    }) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useSeen({ active: true }));
+    await flush();
+
+    // Mark and confirm POST while the earlier GET (without racedKey) is still in flight.
+    act(() => { result.current.mark([racedKey]); });
+    await flush();
+    expect(posted).toEqual([[racedKey]]);
+
+    await act(async () => {
+      resolveGet(makeResponse(JSON.stringify({ seen: server500 }), 200));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.seen.has(racedKey)).toBe(true);
+    expect(result.current.seen.size).toBe(500);
+    expect(posted).toHaveLength(1);
+  });
 });

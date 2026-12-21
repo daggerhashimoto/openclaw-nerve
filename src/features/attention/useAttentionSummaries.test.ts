@@ -896,4 +896,141 @@ describe('desk hardening regressions — AttentionView integration', () => {
       else Reflect.deleteProperty(navigator, 'onLine');
     }
   });
+
+  it('does not abort in-flight batches or reset backoff for unrelated keys when another key stamp changes', async () => {
+    let abortedA = false;
+    let resolveA!: (value: Response) => void;
+    let aCalls = 0;
+
+    fetchMock.mockImplementation((_url, init) => {
+      const batch = (JSON.parse(String(init?.body ?? '{}')) as { sessionKeys: string[] }).sessionKeys;
+      if (batch.includes('a') && aCalls === 0) {
+        aCalls += 1;
+        return new Promise<Response>((resolve, reject) => {
+          resolveA = resolve;
+          init?.signal?.addEventListener('abort', () => {
+            abortedA = true;
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        });
+      }
+      const out = Object.fromEntries(
+        batch.map((k) => [
+          k,
+          k === 'a'
+            ? { status: 'pending' }
+            : { status: 'ready', text: `Done ${k}`, lastSpeaker: 'operator', judged: true },
+        ]),
+      );
+      return Promise.resolve(respond(200, { summaries: out }));
+    });
+
+    const opts = (keys: string[], keySignals: Record<string, string>) => ({
+      active: true,
+      sessionKeys: keys,
+      signal: 'force',
+      forceSignal: 'force',
+      keySignals,
+    });
+
+    const { result, rerender } = renderHook(
+      ({ keys, keySignals }) => useAttentionSummaries(opts(keys, keySignals)),
+      { initialProps: { keys: ['a'], keySignals: { a: '100:0::' } } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(aCalls).toBe(1);
+
+    // Changing an unrelated key while `a` is in-flight must not abort `a` and must only fetch `b`.
+    rerender({ keys: ['a', 'b'], keySignals: { a: '100:0::', b: '200:0::' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(abortedA).toBe(false);
+    expect(bodies().at(-1)).toEqual({ sessionKeys: ['b'] });
+    expect(result.current.b).toMatchObject({ status: 'ready', text: 'Done b' });
+
+    // Resolving `a` as pending schedules poll #1 at +2s; updating `b` again must not reset `a`'s timer or re-fetch `a` early.
+    await act(async () => {
+      resolveA(respond(200, { summaries: { a: { status: 'pending' } } }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const callsBeforeBChange = fetchMock.mock.calls.length;
+    rerender({ keys: ['a', 'b'], keySignals: { a: '100:0::', b: '201:0::' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeBChange + 1);
+    expect(bodies().at(-1)).toEqual({ sessionKeys: ['b'] });
+  });
+
+  it('omits rolling activity updates while a session is live so active turns do not storm summaries', async () => {
+    const liveKey = 'agent:forge:main';
+    const idleKey = 'agent:linus:main';
+    sessionState = {
+      ...sessionState,
+      sessions: [
+        {
+          sessionKey: liveKey,
+          key: liveKey,
+          identityName: 'Forge',
+          state: 'running',
+          busy: true,
+          hasActiveRun: true,
+          updatedAt: BASE_NOW - 2 * MINUTE,
+          lastActivityAt: BASE_NOW - 2 * MINUTE,
+        },
+        {
+          sessionKey: idleKey,
+          key: idleKey,
+          identityName: 'Linus',
+          state: 'idle',
+          updatedAt: BASE_NOW - 6 * MINUTE,
+          lastActivityAt: BASE_NOW - 6 * MINUTE,
+        },
+      ],
+      busyState: { [liveKey]: true },
+    };
+    setupViewFetch();
+    summaryPayloads[liveKey] = { status: 'ready', text: 'Forge working.', lastSpeaker: 'operator', judged: true };
+
+    const { rerender } = render(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+    const initialCalls = summaryCalls.length;
+
+    // Rolling updatedAt while Forge stays live must not trigger new summary fetches.
+    for (let step = 1; step <= 4; step += 1) {
+      sessionState = {
+        ...sessionState,
+        sessions: [
+          {
+            ...sessionState.sessions[0],
+            updatedAt: BASE_NOW - 2 * MINUTE + step * 5_000,
+            lastActivityAt: BASE_NOW - 2 * MINUTE + step * 5_000,
+          },
+          sessionState.sessions[1],
+        ],
+      };
+      rerender(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+      await flushMs(50);
+    }
+    expect(summaryCalls.length).toBe(initialCalls);
+
+    // Once Forge transitions from live to idle, its finished turn is summarized once.
+    sessionState = {
+      ...sessionState,
+      sessions: [
+        {
+          ...sessionState.sessions[0],
+          state: 'idle',
+          busy: false,
+          hasActiveRun: false,
+          updatedAt: BASE_NOW,
+          lastActivityAt: BASE_NOW,
+        },
+        sessionState.sessions[1],
+      ],
+      busyState: {},
+    };
+    rerender(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+    expect(summaryCalls.length).toBe(initialCalls + 1);
+    expect(summaryCalls.at(-1)?.keys).toEqual([liveKey]);
+  });
 });

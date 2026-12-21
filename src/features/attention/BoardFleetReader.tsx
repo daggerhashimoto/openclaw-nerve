@@ -22,6 +22,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { readLastLook } from './attentionStorage';
 import { backgroundFleet } from './backgroundFleet';
 import { publishBackgroundFleet } from './boardFleet';
@@ -38,10 +39,11 @@ export const BACKGROUND_KANBAN_POLL_MS = 15_000;
 const CLOCK_MS = 30_000;
 const SESSIONS_LIVE: SourceStatus = { state: 'live' };
 
-/** The source is off, or has answered since `since`. */
+/** The source is off, answered since `since`, or errored after attempting. */
 function answeredSince(status: SourceStatus | undefined, since: number): boolean {
   if (!status) return false;
   if (status.state === 'off') return true;
+  if (status.state === 'error') return status.checkedAt === undefined || status.checkedAt >= since;
   return status.state === 'live' && (status.checkedAt ?? 0) >= since;
 }
 
@@ -88,8 +90,35 @@ function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReader
 
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
-    const id = setInterval(() => setClock(Date.now()), CLOCK_MS);
-    return () => clearInterval(id);
+    let id: ReturnType<typeof setInterval> | null = null;
+    const canTick = () =>
+      (typeof document === 'undefined' || document.visibilityState !== 'hidden') && readOnlineStatus();
+    const stop = () => {
+      if (id !== null) {
+        clearInterval(id);
+        id = null;
+      }
+    };
+    const start = () => {
+      if (id !== null) return;
+      id = setInterval(() => setClock(Date.now()), CLOCK_MS);
+    };
+    const sync = () => {
+      if (canTick()) {
+        setClock(Date.now());
+        start();
+      } else {
+        stop();
+      }
+    };
+    if (canTick()) start();
+    document.addEventListener('visibilitychange', sync);
+    const unsubscribeOnline = subscribeToOnlineStatus(sync);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', sync);
+      unsubscribeOnline();
+    };
   }, []);
 
   const ready =

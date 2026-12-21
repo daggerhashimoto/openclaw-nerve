@@ -37,14 +37,46 @@ describe('foldRows', () => {
     expect(shape(foldRows([review('a'), review('b'), proposal, review('c', 'kim')]))).toEqual(['a', 'b', 'p', 'c']);
   });
 
-  it('folds approvals only within one command family', () => {
+  it('folds approvals only within one safe command family', () => {
     const rows = foldRows([
       approval('1', 'git push origin main'),
       approval('2', 'FOO=1 /usr/bin/git fetch'),
       approval('3', 'npm test'),
-      approval('4', 'sudo git status'),
+      approval('4', 'env git status'),
     ]);
     expect(shape(rows)).toEqual(['fold:linus:approval:git(3)', '3']);
+  });
+
+  it('never folds approvals with sudo, shell metacharacters, shell interpreters, warnings, or disallowed allow-once', () => {
+    const base = [approval('g1', 'git status'), approval('g2', 'git fetch')];
+    expect(shape(foldRows([...base, approval('s1', 'sudo git status')]))).toEqual(['g1', 'g2', 's1']);
+    expect(shape(foldRows([...base, approval('s2', '/usr/bin/sudo git status')]))).toEqual(['g1', 'g2', 's2']);
+    expect(shape(foldRows([...base, approval('c1', 'git status && rm -rf ~')]))).toEqual(['g1', 'g2', 'c1']);
+    expect(shape(foldRows([...base, approval('c2', 'git status || echo hi')]))).toEqual(['g1', 'g2', 'c2']);
+    expect(shape(foldRows([...base, approval('c3', 'git status; rm -rf ~')]))).toEqual(['g1', 'g2', 'c3']);
+    expect(shape(foldRows([...base, approval('c4', 'git log | cat')]))).toEqual(['g1', 'g2', 'c4']);
+    expect(shape(foldRows([...base, approval('c5', 'git commit -m `whoami`')]))).toEqual(['g1', 'g2', 'c5']);
+    expect(shape(foldRows([...base, approval('c6', 'git commit -m $(whoami)')]))).toEqual(['g1', 'g2', 'c6']);
+
+    expect(
+      shape(foldRows([
+        approval('sh1', 'sh -c "ls"'),
+        approval('sh2', 'bash -c "ls"'),
+        approval('sh3', '/bin/zsh -c "ls"'),
+      ])),
+    ).toEqual(['sh1', 'sh2', 'sh3']);
+
+    const warned: AttentionItem = {
+      ...approval('w1', 'git push --force'),
+      detail: { command: 'git push --force', warning: 'Rewrites remote history' },
+    };
+    expect(shape(foldRows([...base, warned]))).toEqual(['g1', 'g2', 'w1']);
+
+    const denyOnly: AttentionItem = {
+      ...approval('d1', 'git status'),
+      detail: { command: 'git status', decisions: ['deny'] },
+    };
+    expect(shape(foldRows([...base, denyOnly]))).toEqual(['g1', 'g2', 'd1']);
   });
 
   it('keeps an item it is told not to fold as its own row', () => {
@@ -70,9 +102,12 @@ describe('fold words', () => {
     expect(foldTitles({ items: [review('a', 'linus', 1), review('b', 'linus', 3), review('c', 'linus', 2)] })).toBe('Review b, Review c, Review a');
   });
 
-  it('reads a command family past env, sudo and paths', () => {
-    expect(commandFamily('FOO=1 BAR=2 sudo /usr/local/bin/npm run build')).toBe('npm');
+  it('reads a command family past env and paths, and rejects sudo and shell wrappers', () => {
+    expect(commandFamily('FOO=1 BAR=2 /usr/local/bin/npm run build')).toBe('npm');
     expect(commandFamily('env git log')).toBe('git');
+    expect(commandFamily('FOO=1 BAR=2 sudo /usr/local/bin/npm run build')).toBe('');
+    expect(commandFamily('bash -c "git status"')).toBe('');
+    expect(commandFamily('git status && rm -rf /tmp/x')).toBe('');
   });
 
   it('keeps newly arriving unbatched items separate when pending batched items are excluded via canFold', () => {

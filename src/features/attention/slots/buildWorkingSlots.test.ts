@@ -214,4 +214,32 @@ describe('buildWorkingSlots', () => {
     expect(board.idle.map((agent) => agent.name)).toEqual(['Jen']);
     expect(board.waiting).toBe(2);
   });
+
+  it('does not emit a duplicate Main chat slot when a task already runs in the agent main session', () => {
+    const rootKey = 'agent:linus:main';
+    const taskItem = {
+      key: 'tasks:t1:task-running:1',
+      source: 'tasks' as const,
+      sourceId: 't1',
+      kind: 'task-running' as const,
+      section: 'progress' as const,
+      title: 'Run release suite',
+      ownerId: 'linus',
+      updatedAt: NOW - 60_000,
+      priority: 'normal' as const,
+      freshness: 'live' as const,
+      open: { type: 'task' as const, id: 't1' },
+      detail: { sessionKey: rootKey },
+    };
+    const board = buildWorkingSlots({
+      brief: { progress: [taskItem], blocked: [], seen: { blocked: [], finished: [] } },
+      sessions: [{ key: rootKey, identityName: 'Linus', hasActiveRun: true }],
+      agentStatus: { [rootKey]: { status: 'THINKING' as const, since: NOW - 60_000 } },
+      busyState: { [rootKey]: true },
+      agentNames: new Map([['linus', 'Linus']]),
+    });
+
+    expect(board.slotCount).toBe(1);
+    expect(board.groups[0]?.slots.map((s) => s.key)).toEqual(['tasks:t1:task-running:1']);
+  });
 });

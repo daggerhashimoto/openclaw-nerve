@@ -113,7 +113,7 @@ export function WhatHappened({ summary, awaiting = false }: { summary?: ThreadSu
   if (summary?.text) {
     return <p className="m-0 max-w-[72ch] animate-fade-in text-[1rem] leading-relaxed text-foreground">{summary.text}</p>;
   }
-  if (!(summary ? summary.status === 'pending' : awaiting)) return null;
+  if (!awaiting || (summary && summary.status !== 'pending')) return null;
   return (
     <div data-testid="what-happened-shimmer" className="max-w-[72ch] text-[1rem] leading-relaxed" aria-busy="true">
       <span className="sr-only">Summarizing...</span>
@@ -259,7 +259,7 @@ function hasLeadDetail(item: AttentionItem, summary: ThreadSummary | undefined, 
       || (detail.links?.length ?? 0) > 0
       || runLine(item)
       || summary?.text
-      || (summary ? summary.status === 'pending' : awaiting),
+      || (awaiting && (!summary || summary.status === 'pending')),
   );
 }
 

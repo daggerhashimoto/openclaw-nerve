@@ -427,8 +427,8 @@ export const TodayView = memo(function TodayView({
   const threadSummaries = useMemo(() => ({ ...openRowSummaries, ...boardSummaries }), [openRowSummaries, boardSummaries]);
   // A summary that was asked for (by the board, or here for an open row) and has no text yet.
   const awaitingSummary = useCallback((key: string | undefined) => (
-    key ? summaryAwaited(threadSummaries[key], Boolean(askedSummaries?.has(key)) || summaryKeys.includes(key)) : false
-  ), [threadSummaries, askedSummaries, summaryKeys]);
+    !offline && key ? summaryAwaited(threadSummaries[key], Boolean(askedSummaries?.has(key)) || summaryKeys.includes(key)) : false
+  ), [offline, threadSummaries, askedSummaries, summaryKeys]);
 
   // Run now and Pause go through Now's actions; alone, Today refreshes once one lands.
   const kanbanEnabled = sources.tasks.state !== 'off';

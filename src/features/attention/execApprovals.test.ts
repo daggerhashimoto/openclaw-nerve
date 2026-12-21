@@ -3,10 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APPROVALS_POLL_MS, isUnsupportedError, normalizeApproval, normalizeApprovalList, resolveApproval, useExecApprovals } from './execApprovals';
 
 const gatewayRpcMock = vi.fn(async () => ({ approvals: [] }));
+const gatewayListeners = new Set<(event: { type?: string; event: string; payload?: unknown }) => void>();
+const gatewaySubscribeMock = vi.fn((cb: (event: { type?: string; event: string; payload?: unknown }) => void) => {
+  gatewayListeners.add(cb);
+  return () => {
+    gatewayListeners.delete(cb);
+  };
+});
+let gatewayHasRpc = true;
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => ({
-    rpc: gatewayRpcMock,
-    subscribe: () => () => {},
+    rpc: gatewayHasRpc ? gatewayRpcMock : undefined,
+    subscribe: gatewaySubscribeMock,
   }),
 }));
 
@@ -178,5 +186,80 @@ describe('useExecApprovals forced reload generation guard (CR #564)', () => {
       await Promise.resolve();
     });
     expect(result.current.approvals).toHaveLength(0);
+  });
+
+  it('fences per-ID forget and WS requested/resolved events across an in-flight read', async () => {
+    gatewayHasRpc = true;
+    gatewayListeners.clear();
+    const resolvers: Array<(value: unknown) => void> = [];
+    gatewayRpcMock.mockReset();
+    gatewayRpcMock.mockImplementation(() => new Promise((resolve) => { resolvers.push(resolve); }));
+
+    const { result } = renderHook(() => useExecApprovals({ active: true, connected: true }));
+    expect(resolvers).toHaveLength(1);
+
+    // Seed initial approval via first read.
+    await act(async () => {
+      resolvers[0]({
+        approvals: [
+          { id: 'ap_keep', createdAtMs: NOW, request: { command: 'git status' } },
+          { id: 'ap_drop', createdAtMs: NOW, request: { command: 'rm -rf tmp' } },
+        ],
+      });
+      await Promise.resolve();
+    });
+    expect(result.current.approvals.map((a) => a.id)).toEqual(['ap_keep', 'ap_drop']);
+
+    // Start a second read, then while it is in flight forget ap_drop and receive WS event for ap_new.
+    act(() => { result.current.reload(); });
+    expect(resolvers).toHaveLength(2);
+
+    act(() => {
+      result.current.forget('ap_drop');
+      for (const listener of gatewayListeners) {
+        listener({
+          event: 'exec.approval.requested',
+          payload: { id: 'ap_new', createdAtMs: NOW + 1_000, request: { command: 'npm test' } },
+        });
+      }
+    });
+
+    // Resolve the stale in-flight read containing ap_drop and missing ap_new.
+    await act(async () => {
+      resolvers[1]({
+        approvals: [
+          { id: 'ap_keep', createdAtMs: NOW, request: { command: 'git status' } },
+          { id: 'ap_drop', createdAtMs: NOW, request: { command: 'rm -rf tmp' } },
+        ],
+      });
+      await Promise.resolve();
+    });
+
+    expect(result.current.approvals.map((a) => a.id)).toEqual(['ap_keep', 'ap_new']);
+  });
+
+  it('gates WS approval subscription on active && hasRpc', () => {
+    gatewayListeners.clear();
+    gatewaySubscribeMock.mockClear();
+    gatewayHasRpc = true;
+
+    const { rerender, unmount } = renderHook(
+      ({ active }) => useExecApprovals({ active, connected: true }),
+      { initialProps: { active: false } },
+    );
+    expect(gatewayListeners.size).toBe(0);
+
+    rerender({ active: true });
+    expect(gatewayListeners.size).toBe(1);
+
+    rerender({ active: false });
+    expect(gatewayListeners.size).toBe(0);
+    unmount();
+
+    gatewayHasRpc = false;
+    const noRpc = renderHook(() => useExecApprovals({ active: true, connected: true }));
+    expect(gatewayListeners.size).toBe(0);
+    noRpc.unmount();
+    gatewayHasRpc = true;
   });
 });

@@ -450,7 +450,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
   if (compact) {
     // Phones: the lead question. Who asks and when, the question in the serif, its story folded
     // behind Details while more waits, the options, and Submit at full thumb height.
-    const hasSummary = Boolean(summary?.text || (summary ? summary.status === 'pending' : summaryAwaited));
+    const hasSummary = Boolean(summary?.text || (summaryAwaited && (!summary || summary.status === 'pending')));
     const showSummary = step === 0 && hasSummary && (!folded || detailsOpen);
     const detailId = `${idBase}-details`;
     return (

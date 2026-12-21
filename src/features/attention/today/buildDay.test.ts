@@ -839,4 +839,40 @@ describe('PR attribution and timezone facts regressions (D-08, D-16)', () => {
     expect(typeof facts.tz).toBe('string');
     expect(String(facts.tz).length).toBeGreaterThan(0);
   });
+
+  it('guards ancestor cycles in session parent metadata without stack overflow or dropping chats', () => {
+    const twoCycleA: Session = {
+      key: 'agent:kim:subagent:a',
+      parentSessionKey: 'agent:kim:subagent:b',
+      updatedAt: at(14, 10),
+    };
+    const twoCycleB: Session = {
+      key: 'agent:kim:subagent:b',
+      parentSessionKey: 'agent:kim:subagent:a',
+      updatedAt: at(14, 15),
+    };
+    const tail: Session = {
+      key: 'agent:kim:subagent:c',
+      parentSessionKey: 'agent:kim:subagent:a',
+      updatedAt: at(14, 20),
+    };
+    const day = buildDay(input({ sessions: [twoCycleA, twoCycleB, tail] }));
+    const flat = flattenChats(day.chats);
+    expect(flat).toHaveLength(3);
+    expect(day.stats.sessions).toBe(3);
+    expect(new Set(flat.map((row) => row.key))).toEqual(new Set([twoCycleA.key, twoCycleB.key, tail.key]));
+    expect(() => splitDeskChats(day.chats)).not.toThrow();
+  });
+
+  it('tolerates up to 60 seconds of server clock skew on today cron receipts', () => {
+    const skewedOk = run(NOW + 30_000, 'ok');
+    const tooFarFuture = run(NOW + 90_000, 'ok');
+    const day = buildDay(input({
+      crons: [cron({ id: 'c1', name: 'Heartbeat' })],
+      cronRuns: { c1: [skewedOk, tooFarFuture] },
+    }));
+    expect(day.stats.cronOk).toBe(1);
+    expect(day.cronsOk).toHaveLength(1);
+    expect(day.cronsOk[0]?.at).toBe(NOW + 30_000);
+  });
 });

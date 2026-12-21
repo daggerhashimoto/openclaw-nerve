@@ -140,7 +140,7 @@ export function buildAgents(input: AgentsInput): AgentLine[] {
       }
     }
     const granular = agentStatus[sessionKey];
-    if (isSessionWorking(root, busyState, agentStatus)) {
+    if (isSessionWorking(root, busyState, agentStatus) && !activities.some((activity) => activity.sessionKey === sessionKey)) {
       const channel = channelOf(root);
       activities.push({
         rank: 2,

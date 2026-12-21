@@ -1944,6 +1944,21 @@ describe('What happened summaries', () => {
     renderView();
     expect(lastKeys()).toEqual([]);
   });
+
+  it('does not shimmer pending summaries while offline', () => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+    try {
+      summariesMock.mockImplementation(() => ({
+        [THEN]: { status: 'pending' },
+      }));
+      setSources({ tasks: board() });
+      renderView();
+      fireEvent.click(toggleOf('Tidy the changelog'));
+      expect(within(itemOf('Tidy the changelog')).queryByTestId('what-happened-shimmer')).toBeNull();
+    } finally {
+      Reflect.deleteProperty(navigator, 'onLine');
+    }
+  });
 });
 
 describe('agent questions and evidence', () => {

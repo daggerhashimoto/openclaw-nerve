@@ -31,7 +31,7 @@ import { getSessionAgentId, isPlaceholderIdentityName, isTopLevelAgentSessionKey
 import { isSessionLive } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
 import { buildAttention, sourcesAllLive } from './buildAttention';
-import { changeStamp, dismissKeyOf, isParked, laterKeyOf, type LaterEntry } from './later';
+import { changeStamp, dismissKeyOf, isDismissal, isParked, laterKeyOf, type LaterEntry } from './later';
 import { buildAgents, type AgentLine } from './buildAgents';
 import { failingItems } from './briefCopy';
 import { KIND_WORD } from './itemPresentation';
@@ -206,6 +206,7 @@ export function askChatKeys(sessions: readonly Session[], now: number, later?: R
   // An ask's key is `asks:<session key>:ask:<when it was asked>`, and session keys hold colons.
   const parked = new Set<string>();
   for (const entry of later?.values() ?? []) {
+    if (isDismissal(entry)) continue;
     const cut = entry.key.lastIndexOf(':ask:');
     if (!entry.key.startsWith('asks:') || cut < 0) continue;
     if (entry.wake === 'change' || (entry.until ?? 0) >= since) parked.add(entry.key.slice('asks:'.length, cut));

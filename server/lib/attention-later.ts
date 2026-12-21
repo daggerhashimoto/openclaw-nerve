@@ -66,13 +66,20 @@ export const LATER_WOKEN_TTL_MS = 3 * 24 * 3_600_000;
 export const LATER_MAX_AHEAD_MS = 7 * 24 * 3_600_000;
 /** Most entries kept; the oldest go first. */
 export const LATER_MAX_ENTRIES = 500;
+/** A dismissal's stamp: exempt from the 7-day change TTL so dismissed reviews and proposals stay out. */
+export const DISMISS_STAMP = Number.MAX_SAFE_INTEGER;
 
 export function defaultLaterPath(): string {
   const root = process.env.NERVE_DATA_DIR || path.join(os.homedir() || process.cwd(), '.nerve');
   return path.join(root, 'attention', 'later.json');
 }
 
+function isDismissal(entry: Pick<LaterEntry, 'wake' | 'stamp'>): boolean {
+  return entry.wake === 'change' && entry.stamp === DISMISS_STAMP;
+}
+
 function expiresAt(entry: LaterEntry): number {
+  if (isDismissal(entry)) return Number.POSITIVE_INFINITY;
   return entry.wake === 'time' ? (entry.until ?? entry.parkedAt) + LATER_WOKEN_TTL_MS : entry.parkedAt + LATER_CHANGE_TTL_MS;
 }
 

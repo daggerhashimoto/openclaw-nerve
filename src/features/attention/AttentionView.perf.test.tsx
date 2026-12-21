@@ -868,4 +868,42 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     // server/lib/attention-summaries.ts:627 uses unbounded Promise.all(sessionKeys.map(one)), firing 50 parallel RPCs
     expect(maxInFlight).toBeLessThanOrEqual(8);
   });
+
+  it('freezes hidden AttentionView derivations and TodayView subtree during 500ms Chat streaming updates', async () => {
+    const buildDayMod = await import('./today/buildDay');
+    const buildSlotsMod = await import('./slots/buildWorkingSlots');
+    const buildDaySpy = vi.spyOn(buildDayMod, 'buildDay');
+    const buildSlotsSpy = vi.spyOn(buildSlotsMod, 'buildWorkingSlots');
+
+    const { rerender } = render(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    await flushAsync();
+
+    // Hide Desk (user switched to Chat).
+    rerender(<AttentionView active={false} compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    await flushAsync();
+
+    buildDaySpy.mockClear();
+    buildSlotsSpy.mockClear();
+
+    // Simulate 10 streaming token updates at 500ms cadence while Desk stays hidden.
+    for (let tick = 1; tick <= 10; tick += 1) {
+      sessionMock.mockReturnValue({
+        sessions: fixture.sessions,
+        sessionsLoading: false,
+        agentStatus: { 'agent:main:main': { status: 'STREAMING', since: BASE_NOW } },
+        streamedTokens: { 'agent:main:main': tick * 40 },
+        busyState: { 'agent:main:main': true },
+      });
+      rerender(<AttentionView active={false} compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    }
+
+    expect(buildDaySpy).not.toHaveBeenCalled();
+    expect(buildSlotsSpy).not.toHaveBeenCalled();
+
+    // Returning to Desk immediately resumes derivations with the latest context.
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    await flushAsync();
+    expect(buildDaySpy).toHaveBeenCalled();
+    expect(buildSlotsSpy).toHaveBeenCalled();
+  });
 });

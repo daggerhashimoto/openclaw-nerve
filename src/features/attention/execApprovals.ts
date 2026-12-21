@@ -167,11 +167,13 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
   const rpcRef = useRef(rpc);
   useEffect(() => { rpcRef.current = rpc; }, [rpc]);
   const readRef = useRef<((force?: boolean) => void) | null>(null);
+  const inFlightChangesRef = useRef<Set<string> | null>(null);
   const prevReloadsRef = useRef(reloads);
   const prevSignalRef = useRef(signal);
 
   const reload = useCallback(() => setReloads((n) => n + 1), []);
   const forget = useCallback((id: string) => {
+    inFlightChangesRef.current?.add(id);
     setApprovals((prev) => {
       const next = prev.filter((approval) => approval.id !== id);
       if (next.length === prev.length) return prev;
@@ -200,12 +202,38 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
       if (cancelled || !call || !canPoll()) return;
       if (!force && inFlight) return;
       const gen = ++requestGen;
+      const changed = new Set<string>();
+      inFlightChangesRef.current = changed;
       inFlight = true;
       try {
         const answer = await call('exec.approval.list', {});
         if (cancelled || gen !== requestGen) return;
         const now = Date.now();
-        const next = normalizeApprovalList(answer, now).filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now);
+        const fetched = normalizeApprovalList(answer, now).filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now);
+        // Preserve per-ID event/mutation changes that arrived while this read was in flight.
+        const currentById = new Map(approvalsRef.current.map((entry) => [entry.id, entry] as const));
+        const next: ExecApproval[] = [];
+        const seenIds = new Set<string>();
+        for (const entry of fetched) {
+          if (changed.has(entry.id)) {
+            const current = currentById.get(entry.id);
+            if (current && (current.expiresAt === undefined || current.expiresAt > now)) {
+              next.push(current);
+              seenIds.add(current.id);
+            }
+          } else {
+            next.push(entry);
+            seenIds.add(entry.id);
+          }
+        }
+        for (const changedId of changed) {
+          if (seenIds.has(changedId)) continue;
+          const current = currentById.get(changedId);
+          if (current && (current.expiresAt === undefined || current.expiresAt > now)) {
+            next.push(current);
+            seenIds.add(current.id);
+          }
+        }
         const isInitial = statusRef.current.state === 'loading';
         const dataChanged = !sameApprovals(approvalsRef.current, next);
         const stamp = statusRef.current.state !== 'live' || dataChanged || force;
@@ -245,6 +273,7 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
       } finally {
         if (gen === requestGen) {
           inFlight = false;
+          if (inFlightChangesRef.current === changed) inFlightChangesRef.current = null;
         }
       }
     };
@@ -287,6 +316,7 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
     return () => {
       cancelled = true;
       readRef.current = null;
+      inFlightChangesRef.current = null;
       if (id !== null) clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibility);
       unsubscribeOnline();
@@ -304,11 +334,12 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
 
   // A request lands at once; a resolve (from here, a channel or another client) reads the list again.
   useEffect(() => {
-    if (!subscribe) return;
+    if (!subscribe || !active || !hasRpc) return;
     return subscribe((event: GatewayEvent) => {
       if (event.event === 'exec.approval.requested') {
         const entry = normalizeApproval(event.payload);
         if (!entry) return;
+        inFlightChangesRef.current?.add(entry.id);
         setApprovals((prev) => {
           const next = [...prev.filter((approval) => approval.id !== entry.id), entry];
           approvalsRef.current = next;
@@ -317,6 +348,7 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
       } else if (event.event === 'exec.approval.resolved') {
         const id = text((event.payload as { id?: unknown } | undefined)?.id);
         if (id) {
+          inFlightChangesRef.current?.add(id);
           setApprovals((prev) => {
             const next = prev.filter((approval) => approval.id !== id);
             if (next.length === prev.length) return prev;
@@ -327,7 +359,7 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
         setReloads((n) => n + 1);
       }
     });
-  }, [subscribe]);
+  }, [subscribe, active, hasRpc]);
 
   return { approvals, status: hasRpc ? status : OFF_STATUS, reload, forget };
 }

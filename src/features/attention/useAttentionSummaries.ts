@@ -107,8 +107,8 @@ function degradeSummary(entry: ThreadSummary | undefined): ThreadSummary {
   };
 }
 
-function chunkKeys(keys: readonly string[], size: number): string[][] {
-  const chunks: string[][] = [];
+function chunkKeys<T>(keys: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
   for (let i = 0; i < keys.length; i += size) {
     chunks.push(keys.slice(i, i + size));
   }
@@ -188,10 +188,44 @@ interface Options {
   keySignals?: Readonly<Record<string, string>>;
 }
 
+interface KeyScheduleEntry {
+  stamp: string;
+  status: 'queued' | 'in-flight' | 'backoff' | 'reask' | 'settled';
+  polls: number;
+  nextAt: number;
+  held: boolean;
+}
+
+interface ActiveBatch {
+  items: Array<{ key: string; stamp: string }>;
+  controller: AbortController;
+}
+
+interface SchedulerState {
+  disposed: boolean;
+  entries: Map<string, KeyScheduleEntry>;
+  activeBatches: Set<ActiveBatch>;
+  wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  forceRefPending: boolean;
+  useKeySignals: boolean;
+  lastForce: string | undefined;
+  pumpDue: () => void;
+  scheduleNextWake: () => void;
+  abortObsoleteBatches: () => void;
+  dispose: () => void;
+}
+
+function isSummariesPaused(): boolean {
+  return (
+    (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    || !readOnlineStatus()
+  );
+}
+
 export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal, keySignals }: Options): Record<string, ThreadSummary> {
   const [summaries, setSummaries] = useState<Record<string, ThreadSummary>>({});
   const settledRef = useRef<Map<string, string>>(new Map());
-  const lastForceRef = useRef<string | undefined>(undefined);
+  const schedulerRef = useRef<SchedulerState | null>(null);
   const uniqueKeys = [...new Set(sessionKeys.filter(Boolean))];
   const keysId = uniqueKeys.join('\n');
   const keySignalsId = keySignals
@@ -206,50 +240,48 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
     [agentAbsent, keysId],
   );
 
+  // Lifecycle effect: owns the per-key/per-batch scheduler and pause/resume listeners while active.
   useEffect(() => {
     if (!active || agentAbsent) {
       settledRef.current.clear();
+      schedulerRef.current?.dispose();
+      schedulerRef.current = null;
       return;
     }
-    if (!keysId) return;
-    const keys = keysId.split('\n');
-    const stamps = new Map<string, string>();
-    let targetKeys = keys;
-    let forceNewRefOnFirst = true;
 
-    if (keySignalsId !== null) {
-      const effectiveForce = forceSignal ?? '';
-      const forceChanged = lastForceRef.current !== undefined && lastForceRef.current !== effectiveForce;
-      if (forceChanged) {
-        settledRef.current.clear();
+    const state: SchedulerState = {
+      disposed: false,
+      entries: new Map(),
+      activeBatches: new Set(),
+      wakeTimer: undefined,
+      forceRefPending: true,
+      useKeySignals: false,
+      lastForce: undefined,
+      pumpDue: () => {},
+      scheduleNextWake: () => {},
+      abortObsoleteBatches: () => {},
+      dispose: () => {},
+    };
+
+    const clearWakeTimer = () => {
+      if (state.wakeTimer !== undefined) {
+        clearTimeout(state.wakeTimer);
+        state.wakeTimer = undefined;
       }
-      lastForceRef.current = effectiveForce;
-      for (const entry of keySignalsId.split('\u0001')) {
-        const cut = entry.indexOf('\u0000');
-        if (cut > 0) stamps.set(entry.slice(0, cut), `${effectiveForce}\u0000${entry.slice(cut + 1)}`);
-      }
-      targetKeys = keys.filter((key) => settledRef.current.get(key) !== stamps.get(key));
-      if (targetKeys.length === 0) return;
-      forceNewRefOnFirst = forceChanged || settledRef.current.size === 0;
-    }
+    };
 
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let polls = 0;
-    // An ask that fell due while the page was hidden, to make once it shows.
-    let held = false;
-    let firstAnswer = true;
+    const isItemCurrent = (key: string, stamp: string): boolean => {
+      const entry = state.entries.get(key);
+      return Boolean(entry && entry.stamp === stamp);
+    };
 
-    const recordSettled = (answered: Record<string, ThreadSummary>, askedKeys: string[], failed: boolean) => {
-      if (keySignalsId === null) return;
-      for (const key of askedKeys) {
+    const recordSettled = (answered: Record<string, ThreadSummary>, items: Array<{ key: string; stamp: string }>, failed: boolean) => {
+      if (!state.useKeySignals) return;
+      for (const { key, stamp } of items) {
         const entry = answered[key];
         if (!failed && isSettledSummary(entry)) {
-          const stamp = stamps.get(key);
-          if (stamp !== undefined) {
-            settledRef.current.delete(key);
-            settledRef.current.set(key, stamp);
-          }
+          settledRef.current.delete(key);
+          settledRef.current.set(key, stamp);
         } else {
           settledRef.current.delete(key);
         }
@@ -263,128 +295,214 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
 
     const mergeState = (
       answered: Record<string, ThreadSummary>,
-      askedKeys: string[],
-      { finalize = false, failed = false }: { finalize?: boolean; failed?: boolean } = {},
+      degradeKeys: string[],
     ) => {
-      const shouldForceRef = firstAnswer && forceNewRefOnFirst;
-      firstAnswer = false;
+      const shouldForceRef = state.forceRefPending;
+      state.forceRefPending = false;
       startTransition(() => {
-      setSummaries((prev) => {
-        let changed = false;
-        const next: Record<string, ThreadSummary> = { ...prev };
-        for (const [key, value] of Object.entries(answered)) {
-          const merged = mergeAnsweredEntry(prev[key], value);
-          if (!summaryEqual(next[key], merged)) {
-            next[key] = merged;
-            changed = true;
-          }
-        }
-        if (finalize) {
-          for (const key of askedKeys) {
-            const entry = next[key];
-            if (failed || !(key in answered) || !entry || entry.status === 'pending') {
-              const degraded = degradeSummary(entry);
-              if (!summaryEqual(next[key], degraded)) {
-                next[key] = degraded;
-                changed = true;
-              }
+        setSummaries((prev) => {
+          let changed = false;
+          const next: Record<string, ThreadSummary> = { ...prev };
+          for (const [key, value] of Object.entries(answered)) {
+            const merged = mergeAnsweredEntry(prev[key], value);
+            if (!summaryEqual(next[key], merged)) {
+              next[key] = merged;
+              changed = true;
             }
           }
-        }
-        return changed || shouldForceRef ? next : prev;
-      });
-      });
-    };
-
-    // Nothing else on a quiet board asks again, so a key left unread would stay so until Refresh.
-    const reask = () => {
-      if (isPaused()) {
-        held = true;
-        return;
-      }
-      timer = setTimeout(() => {
-        timer = undefined;
-        polls = 0;
-        void run();
-      }, SUMMARY_REASK_MS);
-    };
-
-    const isPaused = () => (
-      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
-      || !readOnlineStatus()
-    );
-
-    const run = async () => {
-      if (isPaused()) {
-        held = true;
-        return;
-      }
-      const requestKeys = keySignalsId !== null
-        ? targetKeys.filter((key) => settledRef.current.get(key) !== stamps.get(key))
-        : targetKeys;
-      if (requestKeys.length === 0) return;
-
-      const chunks = chunkKeys(requestKeys, SUMMARY_CLIENT_BATCH_SIZE);
-      const finalizeNow = polls >= SUMMARY_MAX_POLLS;
-      let anyPending = false;
-      let anyNeedsReask = false;
-
-      for (const chunk of chunks) {
-        if (controller.signal.aborted) return;
-        try {
-          const next = await fetchChunkWithTimeout(chunk, controller.signal);
-          if (controller.signal.aborted) return;
-          recordSettled(next, chunk, false);
-          const chunkPending = chunk.some((key) => next[key]?.status === 'pending');
-          if (chunkPending) anyPending = true;
-          const chunkFinalize = !chunkPending || finalizeNow;
-          mergeState(next, chunk, { finalize: chunkFinalize });
-          if (
-            chunkFinalize
-            && chunk.some((key) => !next[key] || next[key].status === 'pending' || next[key].status === 'error' || (next[key].status === 'ready' && !next[key].judged))
-          ) {
-            anyNeedsReask = true;
+          for (const key of degradeKeys) {
+            const degraded = degradeSummary(next[key]);
+            if (!summaryEqual(next[key], degraded)) {
+              next[key] = degraded;
+              changed = true;
+            }
           }
+          return changed || shouldForceRef ? next : prev;
+        });
+      });
+    };
+
+    const scheduleNextWake = () => {
+      clearWakeTimer();
+      if (state.disposed) return;
+      let earliest = Number.POSITIVE_INFINITY;
+      for (const entry of state.entries.values()) {
+        if (entry.held) continue;
+        if ((entry.status === 'backoff' || entry.status === 'reask') && entry.nextAt < earliest) {
+          earliest = entry.nextAt;
+        }
+      }
+      if (!Number.isFinite(earliest)) return;
+      const delay = Math.max(0, earliest - Date.now());
+      state.wakeTimer = setTimeout(() => {
+        state.wakeTimer = undefined;
+        state.pumpDue();
+      }, delay);
+    };
+
+    const runWave = async (waveItems: Array<{ key: string; stamp: string }>) => {
+      const chunks = chunkKeys(waveItems, SUMMARY_CLIENT_BATCH_SIZE);
+      for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
+        if (state.disposed) return;
+        const activeItems = chunks[chunkIndex].filter(({ key, stamp }) => {
+          const entry = state.entries.get(key);
+          return Boolean(entry && entry.stamp === stamp && entry.status === 'in-flight');
+        });
+        if (activeItems.length === 0) continue;
+
+        const batchController = new AbortController();
+        const batch: ActiveBatch = { items: activeItems, controller: batchController };
+        state.activeBatches.add(batch);
+
+        try {
+          const next = await fetchChunkWithTimeout(
+            activeItems.map((item) => item.key),
+            batchController.signal,
+          );
+          state.activeBatches.delete(batch);
+          if (state.disposed || batchController.signal.aborted) return;
+
+          const liveItems = activeItems.filter(({ key, stamp }) => isItemCurrent(key, stamp));
+          if (liveItems.length === 0) continue;
+
+          recordSettled(next, liveItems, false);
+          const toMerge: Record<string, ThreadSummary> = {};
+          const toDegrade: string[] = [];
+          const now = Date.now();
+          for (const { key } of liveItems) {
+            const entry = state.entries.get(key)!;
+            const summary = next[key];
+            if (!summary) {
+              toDegrade.push(key);
+              entry.status = 'reask';
+              entry.nextAt = now + SUMMARY_REASK_MS;
+              continue;
+            }
+            if (isSettledSummary(summary)) {
+              toMerge[key] = summary;
+              entry.status = 'settled';
+              entry.nextAt = 0;
+              continue;
+            }
+            if (summary.status === 'pending') {
+              if (entry.polls >= SUMMARY_MAX_POLLS) {
+                toDegrade.push(key);
+                entry.status = 'reask';
+                entry.nextAt = now + SUMMARY_REASK_MS;
+              } else {
+                toMerge[key] = summary;
+                const delay = SUMMARY_POLL_DELAYS_MS[Math.min(entry.polls, SUMMARY_POLL_DELAYS_MS.length - 1)];
+                entry.polls += 1;
+                if (isSummariesPaused()) {
+                  entry.status = 'backoff';
+                  entry.held = true;
+                  entry.nextAt = now + delay;
+                } else {
+                  entry.status = 'backoff';
+                  entry.nextAt = now + delay;
+                }
+              }
+              continue;
+            }
+            toMerge[key] = summary;
+            entry.status = 'reask';
+            entry.nextAt = now + SUMMARY_REASK_MS;
+          }
+          mergeState(toMerge, toDegrade);
+          scheduleNextWake();
         } catch {
-          // Preserve confirmed ask fallbacks and drop stale all-clear flags so the board warns.
-          if (controller.signal.aborted) return;
+          state.activeBatches.delete(batch);
+          if (state.disposed || batchController.signal.aborted) return;
+
+          const liveItems = activeItems.filter(({ key, stamp }) => isItemCurrent(key, stamp));
           if (!readOnlineStatus()) {
-            held = true;
+            for (let rem = chunkIndex; rem < chunks.length; rem += 1) {
+              for (const { key, stamp } of chunks[rem]) {
+                if (!isItemCurrent(key, stamp)) continue;
+                const entry = state.entries.get(key)!;
+                entry.status = 'queued';
+                entry.held = true;
+                entry.nextAt = 0;
+              }
+            }
             return;
           }
-          recordSettled({}, chunk, true);
-          mergeState({}, chunk, { finalize: true, failed: true });
-          anyNeedsReask = true;
+          if (liveItems.length === 0) continue;
+
+          recordSettled({}, liveItems, true);
+          const now = Date.now();
+          for (const { key } of liveItems) {
+            const entry = state.entries.get(key)!;
+            entry.status = 'reask';
+            entry.nextAt = now + SUMMARY_REASK_MS;
+          }
+          mergeState({}, liveItems.map((item) => item.key));
+          scheduleNextWake();
         }
       }
+      scheduleNextWake();
+    };
 
-      if (controller.signal.aborted) return;
-      if (anyPending && !finalizeNow) {
-        if (isPaused()) {
-          held = true;
-          return;
+    const pumpDue = () => {
+      if (state.disposed) return;
+      const now = Date.now();
+      if (isSummariesPaused()) {
+        for (const entry of state.entries.values()) {
+          if (entry.status === 'queued' || ((entry.status === 'backoff' || entry.status === 'reask') && entry.nextAt <= now)) {
+            entry.held = true;
+          }
         }
-        const delay = SUMMARY_POLL_DELAYS_MS[Math.min(polls, SUMMARY_POLL_DELAYS_MS.length - 1)];
-        polls += 1;
-        timer = setTimeout(() => {
-          timer = undefined;
-          void run();
-        }, delay);
         return;
       }
-      if (anyNeedsReask) reask();
-    };
-    void run();
-    const resumeIfHeld = () => {
-      if (!held || isPaused()) return;
-      held = false;
-      if (timer) {
-        clearTimeout(timer);
-        timer = undefined;
+      const due: Array<{ key: string; stamp: string }> = [];
+      for (const [key, entry] of state.entries) {
+        if (entry.status === 'queued') {
+          entry.status = 'in-flight';
+          entry.held = false;
+          entry.nextAt = 0;
+          due.push({ key, stamp: entry.stamp });
+        } else if ((entry.status === 'backoff' || entry.status === 'reask') && entry.nextAt <= now) {
+          if (entry.status === 'reask') entry.polls = 0;
+          entry.status = 'in-flight';
+          entry.held = false;
+          entry.nextAt = 0;
+          due.push({ key, stamp: entry.stamp });
+        }
       }
-      polls = 0;
-      void run();
+      if (due.length > 0) void runWave(due);
+      scheduleNextWake();
     };
+
+    const abortObsoleteBatches = () => {
+      for (const batch of [...state.activeBatches]) {
+        const hasLiveKey = batch.items.some(({ key, stamp }) => isItemCurrent(key, stamp));
+        if (!hasLiveKey) {
+          state.activeBatches.delete(batch);
+          batch.controller.abort();
+        }
+      }
+    };
+
+    const resumeIfHeld = () => {
+      if (state.disposed || isSummariesPaused()) return;
+      const now = Date.now();
+      let anyResumed = false;
+      for (const entry of state.entries.values()) {
+        const dueWhileAway =
+          entry.held
+          || entry.status === 'queued'
+          || ((entry.status === 'backoff' || entry.status === 'reask') && entry.nextAt <= now);
+        if (!dueWhileAway) continue;
+        entry.held = false;
+        entry.polls = 0;
+        entry.status = 'queued';
+        entry.nextAt = 0;
+        anyResumed = true;
+      }
+      if (anyResumed) pumpDue();
+      else scheduleNextWake();
+    };
+
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
       resumeIfHeld();
@@ -395,13 +513,88 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
     });
     document.addEventListener('visibilitychange', onVisible);
 
-    return () => {
-      controller.abort();
-      if (timer) clearTimeout(timer);
+    state.pumpDue = pumpDue;
+    state.scheduleNextWake = scheduleNextWake;
+    state.abortObsoleteBatches = abortObsoleteBatches;
+    state.dispose = () => {
+      state.disposed = true;
+      clearWakeTimer();
+      for (const batch of state.activeBatches) batch.controller.abort();
+      state.activeBatches.clear();
+      state.entries.clear();
       document.removeEventListener('visibilitychange', onVisible);
       unsubscribeOnline();
     };
-  }, [active, agentAbsent, keysId, keySignalsId, effectSignal, forceSignal]);
+
+    schedulerRef.current = state;
+    return () => {
+      state.dispose();
+      if (schedulerRef.current === state) schedulerRef.current = null;
+    };
+  }, [active, agentAbsent]);
+
+  // Reconciliation effect: updates only added, removed, or re-stamped keys without aborting unrelated batches.
+  useEffect(() => {
+    const state = schedulerRef.current;
+    if (!active || agentAbsent || !state || state.disposed) return;
+
+    const keys = keysId ? keysId.split('\n') : [];
+    const useKeySignals = keySignalsId !== null;
+    state.useKeySignals = useKeySignals;
+
+    const desiredStamps = new Map<string, string>();
+    if (useKeySignals) {
+      const effectiveForce = forceSignal ?? '';
+      const forceChanged = state.lastForce !== undefined && state.lastForce !== effectiveForce;
+      if (forceChanged) {
+        settledRef.current.clear();
+        state.forceRefPending = true;
+      }
+      state.lastForce = effectiveForce;
+      if (keySignalsId) {
+        for (const entry of keySignalsId.split('\u0001')) {
+          const cut = entry.indexOf('\u0000');
+          if (cut > 0) desiredStamps.set(entry.slice(0, cut), `${effectiveForce}\u0000${entry.slice(cut + 1)}`);
+        }
+      }
+    } else {
+      const signalChanged = state.lastForce !== undefined && state.lastForce !== signal;
+      if (signalChanged) state.forceRefPending = true;
+      state.lastForce = signal;
+      for (const key of keys) desiredStamps.set(key, signal);
+    }
+
+    const desiredKeySet = new Set(keys);
+    for (const key of [...state.entries.keys()]) {
+      if (!desiredKeySet.has(key)) state.entries.delete(key);
+    }
+
+    for (const key of keys) {
+      const stamp = desiredStamps.get(key) ?? '';
+      const existing = state.entries.get(key);
+      if (existing && existing.stamp === stamp) continue;
+      if (useKeySignals && settledRef.current.get(key) === stamp) {
+        state.entries.set(key, {
+          stamp,
+          status: 'settled',
+          polls: 0,
+          nextAt: 0,
+          held: false,
+        });
+      } else {
+        state.entries.set(key, {
+          stamp,
+          status: 'queued',
+          polls: 0,
+          nextAt: 0,
+          held: false,
+        });
+      }
+    }
+
+    state.abortObsoleteBatches();
+    state.pumpDue();
+  }, [active, agentAbsent, keysId, keySignalsId, effectSignal, forceSignal, signal]);
 
   return none ?? summaries;
 }

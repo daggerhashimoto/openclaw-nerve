@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SseParser } from '../../src/hermes/sse.js';
 import { asRunEvent, type HermesRunEvent } from '../../src/hermes/types.js';
-import { RunTranslator, toolArgs } from '../../src/mapping/events.js';
+import { MAX_SEGMENT_CHARS, RunTranslator, toolArgs } from '../../src/mapping/events.js';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 
@@ -158,5 +158,17 @@ describe('RunTranslator', () => {
     expect(toolArgs('delegate', 'plan')).toEqual({ summary: 'plan' });
     expect(toolArgs('terminal', '')).toEqual({});
     expect((toolArgs('terminal', 'x'.repeat(600)).command as string).length).toBe(501);
+  });
+
+  it('caps accumulated segment length and respects snapshot maxChars', () => {
+    const t = make();
+    const chunk = 'a'.repeat(100_000);
+    for (let i = 0; i < 8; i++) {
+      t.translate({ event: 'message.delta', delta: chunk });
+    }
+    expect(t.snapshot().text.length).toBe(MAX_SEGMENT_CHARS);
+    const bounded = t.snapshot(500);
+    expect(bounded.text.length).toBe(501);
+    expect(bounded.text.endsWith('…')).toBe(true);
   });
 });

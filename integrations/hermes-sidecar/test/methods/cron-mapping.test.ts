@@ -9,7 +9,7 @@ import { SessionKeys } from '../../src/mapping/sessionKeys.js';
 import type { HermesJob } from '../../src/hermes/jobs.js';
 import type { HermesSession } from '../../src/hermes/types.js';
 import type { ExtensionTable } from '../../src/state/store.js';
-import { addToHermes, isoMs, planIsEmpty, planUpdate, runStatusOf, scheduleToHermes, toCronJob, type CronJobView } from '../../src/methods/cronJobs.js';
+import { addToHermes, checkScheduleShape, isoMs, planIsEmpty, planUpdate, runStatusOf, scheduleToHermes, toCronJob, type CronJobView } from '../../src/methods/cronJobs.js';
 import {
   cronRunKeyRule,
   JobIndex,
@@ -639,5 +639,11 @@ describe('cron run sessions', () => {
     const delivering = { ...blocked, deliver: 'telegram:12345', last_run_at: '2026-12-09T21:42:30+00:00', last_status: 'ok', last_error: null };
     expect(withLastRun([entry], delivering)).toEqual([entry]);
     expect(withLastRun([entry], { ...delivering, last_run_at: '2026-12-09T21:45:00+00:00' })).toHaveLength(2);
+  });
+
+  it('rejects Object.prototype property names in schedule.kind as INVALID_REQUEST', () => {
+    for (const kind of ['toString', 'constructor', '__proto__', 'valueOf']) {
+      expect(() => checkScheduleShape('cron.add', { kind })).toThrow(/has no Hermes equivalent/);
+    }
   });
 });

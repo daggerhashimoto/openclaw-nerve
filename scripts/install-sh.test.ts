@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -71,7 +72,13 @@ interface Scenario {
   /** `npm run skills:install`, which puts the bundled agent skills in OpenClaw's shared directory. */
   skills?: 'ok' | 'fail' | 'absent';
   serviceStart?: 'ok' | 'fail';
-  launchd?: 'ok' | 'fail';
+  launchd?: 'ok' | 'fail' | 'legacy';
+  /** false: omit the openclaw stub from PATH so local OpenClaw is absent. */
+  openclaw?: boolean;
+  /** Pass --dir ./<basename> relative to root instead of an absolute path. */
+  relativeDir?: boolean;
+  /** Omit USER from the installer environment (tests set -u fallback to id -un). */
+  omitUser?: boolean;
   nerveHealth?: 'up' | 'down' | 'redirect' | 'unrelated' | 'old-version' | 'old-process' | 'inactive';
   portBusy?: boolean;
   setupHost?: string;
@@ -119,6 +126,8 @@ const STUBS: Record<string, string> = {
   ss: 'if [ "$STUB_BUSY" = true ]; then echo LISTEN; fi',
   make: 'exit 0',
   'g++': 'exit 0',
+  // The Command Line Tools are installed: the installer trusts make, g++ and git.
+  'xcode-select': 'exit 0',
   // The installer polls once a second; real waits would only slow the suite down.
   sleep: 'exec "$STUB_REAL_SLEEP" 0.05',
   git: `echo "git $*" >> "$STUB_CALLS"
@@ -196,8 +205,11 @@ if [ "$1" = is-active ] && [ "$STUB_NERVE_HEALTH" = inactive ]; then exit 3; fi
 if [ "$1" = restart ] && [ "$STUB_SERVICE_START" = fail ]; then echo "Job for nerve.service failed." >&2; exit 1; fi`,
   launchctl: `echo "launchctl $*" >> "$STUB_CALLS"
 case "$1" in
-  print) echo "state = running" ;;
-  bootstrap|load) if [ "$STUB_LAUNCHD" = fail ]; then echo "Load failed: 5: Input/output error" >&2; exit 5; fi ;;
+  print) if [ "$STUB_LAUNCHD" = legacy ] || [ -f "$STUB_CALLS.booted-out" ]; then exit 113; fi; echo "state = running" ;;
+  list) if [ "$STUB_LAUNCHD" = legacy ]; then printf '{\\n\\t"PID" = 4242;\\n}\\n'; else exit 1; fi ;;
+  bootout) : > "$STUB_CALLS.booted-out" ;;
+  bootstrap) rm -f "$STUB_CALLS.booted-out"; if [ "$STUB_LAUNCHD" = fail ] || [ "$STUB_LAUNCHD" = legacy ]; then echo "Load failed: 5: Input/output error" >&2; exit 5; fi ;;
+  load) rm -f "$STUB_CALLS.booted-out"; if [ "$STUB_LAUNCHD" = fail ]; then echo "Load failed: 5: Input/output error" >&2; exit 5; fi ;;
 esac`,
   'apt-get': `echo "apt-get $*" >> "$STUB_CALLS"
 if [ "$STUB_APT" = fail ]; then echo "E: Unable to locate package" >&2; exit 100; fi`,
@@ -210,7 +222,7 @@ exec "$STUB_REAL_ID" "$@"`,
 };
 
 /** Stubs a scenario can leave off PATH; each lives in its own directory. */
-const OPTIONAL_STUBS = ['systemctl', 'launchctl', 'apt-get', 'dnf', 'yum', 'ffmpeg'] as const;
+const OPTIONAL_STUBS = ['systemctl', 'launchctl', 'apt-get', 'dnf', 'yum', 'ffmpeg', 'openclaw'] as const;
 type OptionalStub = (typeof OPTIONAL_STUBS)[number];
 
 interface Toolbox {
@@ -322,6 +334,9 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     skills: 'ok',
     serviceStart: 'ok',
     launchd: 'ok',
+    openclaw: true,
+    relativeDir: false,
+    omitUser: false,
     nerveHealth: 'up',
     portBusy: false,
     setupHost: '',
@@ -377,6 +392,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     if (s.systemd !== 'absent') present.add('systemctl');
   }
   if (s.ffmpeg) present.add('ffmpeg');
+  if (s.openclaw) present.add('openclaw');
   const pathDirs = [tools.common, ...OPTIONAL_STUBS.filter((name) => present.has(name)).map((name) => tools.optional[name]), tools.sysbin];
   let nodeBin = path.join(tools.common, 'node');
   if (s.nodeDir !== undefined) {
@@ -389,8 +405,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
 
   const env: NodeJS.ProcessEnv = {
     HOME: home,
-    USER: USERNAME,
-    LOGNAME: USERNAME,
+    ...(s.omitUser ? {} : { USER: USERNAME, LOGNAME: USERNAME }),
     PATH: pathDirs.join(':'),
     STUB_CALLS: callsFile,
     STUB_REAL_SLEEP: findTool('sleep'),
@@ -412,6 +427,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     STUB_SETUP_EXIT: s.setupExit === undefined ? '' : String(s.setupExit),
   };
 
+  const dirArg = s.relativeDir ? `./${path.basename(installDir)}` : installDir;
   const script = installerScript(unitFile, systemdRunDir, s.setupExit !== undefined);
   const { code, output } = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     // detached: true starts a new session, so the installer has no controlling
@@ -420,8 +436,8 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     // its background jobs too.
     const child = spawn(
       path.join(tools.sysbin, 'bash'),
-      ['-c', 'exec bash -s -- "$@" 2>&1', 'install.sh', '--branch', 'master', '--dir', installDir, ...s.args],
-      { env, detached: true, stdio: ['pipe', 'pipe', 'ignore'] },
+      ['-c', 'exec bash -s -- "$@" 2>&1', 'install.sh', '--branch', 'master', '--dir', dirArg, ...s.args],
+      { cwd: root, env, detached: true, stdio: ['pipe', 'pipe', 'ignore'] },
     );
     const timer = setTimeout(() => {
       try {
@@ -1127,7 +1143,8 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(existsSync(startScript)).toBe(true);
       const syntaxCheck = spawnSync('bash', ['-n', startScript], { encoding: 'utf8' });
       expect(syntaxCheck.status).toBe(0);
-      const printed = spawnSync('bash', ['-c', `source <(sed '$d' "$1"); printf '%s' "$NODE_DIR"`, '_', startScript], {
+      // eval, not source <(...): macOS /bin/bash 3.2 silently assigns nothing from a process substitution.
+      const printed = spawnSync('bash', ['-c', `eval "$(sed '$d' "$1")"; printf '%s' "$NODE_DIR"`, '_', startScript], {
         encoding: 'utf8',
       });
       expect(printed.status).toBe(0);
@@ -1281,7 +1298,7 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.code).toBe(0);
       expect(run.installDir).toContain('&<>');
       expect(run.calls.filter((call) => call.startsWith('launchctl ')).map((call) => call.split(' ')[1]))
-        .toEqual(['bootout', 'bootstrap', 'print']);
+        .toEqual(['bootout', 'print', 'bootstrap', 'print']);
       expect(parsePlist(readFileSync(plist, 'utf8'))).toEqual({
         Label: 'com.nerve.server',
         ProgramArguments: [path.join(run.installDir, 'start.sh')],
@@ -1657,6 +1674,64 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.output).toMatch(/Build failed/);
       expect(run.output).toContain("error TS2304: Cannot find name 'x'.");
       expect(systemctlCalls(run)).toEqual([]);
+    }, TEST_TIMEOUT_MS);
+
+    it('passes --include=dev to npm ci so NODE_ENV=production does not drop build tools', async ({ expect }) => {
+      const run = await install({});
+
+      expect(run.code).toBe(0);
+      expect(run.calls).toContainEqual(expect.stringMatching(/^npm ci --include=dev\b/));
+    }, TEST_TIMEOUT_MS);
+
+    it('rejects Node CLI flag injection in --gateway-url', async ({ expect }) => {
+      for (const bad of ['-v', '--eval=console.log("http://injected.example")']) {
+        const run = await install({ args: ['--gateway-url', bad, '--dry-run'] });
+        expect(run.code).toBe(1);
+        expect(run.output).toContain(`Invalid --gateway-url: ${bad}`);
+      }
+    }, TEST_TIMEOUT_MS);
+
+    it('canonicalizes a relative --dir before cd so systemd gets an absolute WorkingDirectory', async ({ expect }) => {
+      const run = await install({ relativeDir: true, args: ['--skip-setup'] });
+
+      expect(run.code).toBe(0);
+      expect(run.installedUnit).toContain(`WorkingDirectory=${realpathSync(run.installDir)}\n`);
+      expect(existsSync(path.join(run.installDir, '.env'))).toBe(true);
+    }, TEST_TIMEOUT_MS);
+
+    it('writes fallback .env with 0600 permissions and quotes tokens containing #', async ({ expect }) => {
+      const run = await install({ args: ['--gateway-token', 'tok#with#hash', '--skip-setup'] });
+
+      expect(run.code).toBe(0);
+      const envPath = path.join(run.installDir, '.env');
+      expect(statSync(envPath).mode & 0o777).toBe(0o600);
+      const envContent = readFileSync(envPath, 'utf8');
+      expect(envContent).toContain("GATEWAY_TOKEN='tok#with#hash'");
+    }, TEST_TIMEOUT_MS);
+
+    it('warns instead of failing when local openclaw is missing and --gateway-url is given', async ({ expect }) => {
+      const run = await install({
+        openclaw: false,
+        args: ['--gateway-url', 'https://gw.example.com', '--gateway-token', 'remote-tok', '--skip-setup'],
+      });
+
+      expect(run.code).toBe(0);
+      expect(run.output).toContain('OpenClaw not found on this machine; using the gateway at https://gw.example.com');
+    }, TEST_TIMEOUT_MS);
+
+    it('succeeds in systemd setup when USER is unset under set -u', async ({ expect }) => {
+      const run = await install({ omitUser: true, args: ['--skip-setup'] });
+
+      expect(run.code).toBe(0);
+      expect(run.installedUnit).toContain(`User=${USERNAME}\n`);
+    }, TEST_TIMEOUT_MS);
+
+    it('accepts launchctl list match on macOS when legacy launchctl load is used', async ({ expect }) => {
+      const run = await install({ platform: 'Darwin', launchd: 'legacy', args: ['--skip-setup'] });
+
+      expect(run.code).toBe(0);
+      expect(run.calls).toContainEqual(expect.stringMatching(/^launchctl load /));
+      expect(run.calls).toContain('launchctl list com.nerve.server');
     }, TEST_TIMEOUT_MS);
   });
 });

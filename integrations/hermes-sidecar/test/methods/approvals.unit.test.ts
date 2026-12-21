@@ -594,4 +594,21 @@ describe('answers on their way', () => {
     expect(named(stand, 'exec.approval.requested')).toEqual([]);
     expect(named(stand, 'exec.approval.resolved').map((b) => b.payload)).toEqual([{ id, decision: 'allow-once', ts: expect.any(Number) }]);
   });
+
+  it('does not resurrect an approval dropped for a final reason when watch was absent', async () => {
+    let now = 1_700_000_000_000;
+    const run = runRef(1);
+    const stand = await standIn([run], { now: () => now, timeoutS: 10 });
+    const id = approvalId(run.hermesRunId, 'p-exp');
+    // Seed directly into persisted state (simulating restart before any event creates a watch).
+    stand.controls.set(run.hermesRunId, [promptOf('p-exp')]);
+    await stand.registry.reconcileRun(run.hermesRunId);
+    expect(stand.registry.get(id)).not.toBeNull();
+    // Expire the entry locally while Hermes still lists it in pending_controls.
+    now += 60_000;
+    expect(stand.registry.list()).toEqual([]);
+    // A subsequent reconcile must not resurrect the expired approval.
+    await stand.registry.reconcileRun(run.hermesRunId);
+    expect(stand.registry.get(id)).toBeNull();
+  });
 });

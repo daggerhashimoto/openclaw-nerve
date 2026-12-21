@@ -75,6 +75,8 @@ export const settings = defineSettings('questions', (read) => ({
   mode: read.oneOf('HERMES_SIDECAR_QUESTIONS', ['auto', 'on', 'off'] as const, 'auto'),
   /** Hermes' `agent.clarify_timeout` (90 s by default, hermes_cli/config_defaults.py:219); 0: no limit. */
   timeoutS: read.integer('HERMES_SIDECAR_QUESTIONS_TIMEOUT_S', { default: 90, min: 0, max: 86_400 }),
+  /** How often active runs are checked against Hermes' `pending_controls`. */
+  reconcileMs: read.integer('HERMES_SIDECAR_QUESTIONS_RECONCILE_MS', { default: 15_000, min: 1_000, max: 600_000 }),
 }));
 
 /** The scope OpenClaw gives question methods and events (the manifest's, from the published schema). */
@@ -196,13 +198,16 @@ class QuestionDesk {
   /** Runs whose check waits for a free slot, oldest first, with the attempt it will be. */
   private readonly waitingReconciles = new Map<string, { run: RunRef; attempt: number }>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+  private reconcileTimer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
   private readonly ctx: SidecarContext;
   private readonly timeoutS: number;
+  private readonly reconcileMs: number;
 
-  constructor(ctx: SidecarContext, timeoutS: number) {
+  constructor(ctx: SidecarContext, timeoutS: number, reconcileMs: number) {
     this.ctx = ctx;
     this.timeoutS = timeoutS;
+    this.reconcileMs = reconcileMs;
   }
 
   start(): () => void {
@@ -212,10 +217,20 @@ class QuestionDesk {
     for (const run of this.ctx.state.allRuns()) {
       this.scheduleReconcile({ runId: run.runId, sessionKey: run.sessionKey, hermesRunId: run.hermesRunId }, 0);
     }
+    this.reconcileTimer = setInterval(() => this.reconcileActiveRuns(), this.reconcileMs);
+    this.reconcileTimer.unref();
     return () => {
       off();
       this.close();
     };
+  }
+
+  private reconcileActiveRuns(): void {
+    if (this.closed) return;
+    if (this.ctx.hub.readyCount === 0 && this.entries.size === 0) return;
+    for (const run of this.ctx.runs.activeRuns()) {
+      this.scheduleReconcile(run, 0);
+    }
   }
 
   // ─── Methods ───────────────────────────────────────────────────────────────
@@ -349,6 +364,10 @@ class QuestionDesk {
     }
     if (event.event === 'clarify.settled') {
       this.onSettled(run, event);
+      return;
+    }
+    if (event.event === 'replay.truncated') {
+      this.scheduleReconcile(run, 0);
       return;
     }
     if (TERMINAL_RUN_EVENTS.has(event.event)) {
@@ -800,13 +819,22 @@ class QuestionDesk {
     }
     entry.renewTimer = this.later(Math.max(0, entry.expiresAtMs + RENEW_AFTER_MS - Date.now()), () => {
       entry.renewTimer = null;
-      // Still listed (a settled one too, until its outcome is sent), so still renewed
-      if (this.entries.get(entry.id) !== entry) return;
-      const now = Date.now();
-      if (entry.expiresAtMs <= now + RENEW_AFTER_MS) entry.expiresAtMs = now + entry.waitMs;
-      this.broadcast('question.requested', this.record(entry, now));
-      this.scheduleRenewal(entry);
+      void this.renewEntry(entry).catch((err) => {
+        this.ctx.log.error('renewing a pending question failed', { runId: entry.run.runId, error: err });
+      });
     });
+  }
+
+  private async renewEntry(entry: Entry): Promise<void> {
+    if (this.closed || this.entries.get(entry.id) !== entry) return;
+    if (entry.phase === 'pending') {
+      await this.reconcileOnce(entry.run);
+      if (this.closed || this.entries.get(entry.id) !== entry) return;
+    }
+    const now = Date.now();
+    if (entry.expiresAtMs <= now + RENEW_AFTER_MS) entry.expiresAtMs = now + entry.waitMs;
+    this.broadcast('question.requested', this.record(entry, now));
+    this.scheduleRenewal(entry);
   }
 
   /** End a question: forget it and, when a client may have seen it, say how it ended. */
@@ -874,6 +902,8 @@ class QuestionDesk {
 
   private close(): void {
     this.closed = true;
+    if (this.reconcileTimer) clearInterval(this.reconcileTimer);
+    this.reconcileTimer = null;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
     // A read of what Hermes took stops at its next step
@@ -949,7 +979,8 @@ export const group = defineGroup({
   events: ['question.requested', 'question.resolved'],
   enabled,
   attach: (ctx) => {
-    const desk = new QuestionDesk(ctx, ctx.settings.get(settings).timeoutS);
+    const { timeoutS, reconcileMs } = ctx.settings.get(settings);
+    const desk = new QuestionDesk(ctx, timeoutS, reconcileMs);
     desks.set(ctx, desk);
     const stop = desk.start();
     return () => {

@@ -1139,9 +1139,9 @@ describe('round 5', () => {
     expect(phases(a)).toEqual([]);
   });
 
-  it('a list that says it is complete but holds a pin is not trusted: has_more counts only unpinned rows', async () => {
+  it('emits delete on a complete list (< LISTED_SESSIONS) even when a pinned session is present', async () => {
     const a = connect(s.hub);
-    await service.subscribe(a, OTHER);
+    await service.subscribe(a, MAIN);
     s.listTruncated.on = false;
     s.sessions.push(
       { id: 'pin', message_count: 1, last_active: 300, pinned: true },
@@ -1149,7 +1149,24 @@ describe('round 5', () => {
       { id: 's-other', message_count: 1, last_active: 200 },
     );
     await vi.advanceTimersByTimeAsync(1_000);
-    // s-other falls out of the window; Hermes says has_more: false because the pin is not counted
+    // Delete the oldest unpinned unwatched session while a pin exists
+    s.deleted.add('s-other');
+    s.sessions.splice(2, 1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(deletes(a)).toEqual([OTHER]);
+  });
+
+  it('confirms a missing session via GET on a truncated list with a pin instead of assuming deletion', async () => {
+    const a = connect(s.hub);
+    await service.subscribe(a, OTHER);
+    s.listTruncated.on = true;
+    s.sessions.push(
+      { id: 'pin', message_count: 1, last_active: 300, pinned: true },
+      { id: 'n1', message_count: 1, last_active: 250 },
+      { id: 's-other', message_count: 1, last_active: 200 },
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    // s-other falls out of a truncated window; GET confirms it still exists
     s.sessions.splice(2, 1);
     s.sessions.unshift({ id: 'n0', message_count: 0, last_active: 400 });
     await vi.advanceTimersByTimeAsync(5_000);
@@ -1369,6 +1386,7 @@ describe('round 8', () => {
   it('a watched session gone from a list with no usable edge (only a pin left) is asked about', async () => {
     const a = connect(s.hub);
     await service.subscribe(a, OTHER);
+    s.listTruncated.on = true;
     s.sessions.push({ id: 'pin', message_count: 1, last_active: 300, pinned: true }, { id: 's-other', message_count: 1, last_active: 200 });
     await vi.advanceTimersByTimeAsync(1_000);
     // Archived: only the pin is listed now

@@ -927,4 +927,17 @@ describe('a restart while a question waits', () => {
     expect(questionEvents(c, 'question.requested')).toEqual([]);
     harness.fake.store.openGate('after-answer');
   });
+
+  it('reconciles pending_controls on renewal and drops a settled ghost instead of renewing forever', async () => {
+    const harness = await start({ env: { HERMES_SIDECAR_QUESTIONS_TIMEOUT_S: '1' } });
+    const c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { gate: 'ghost-done' }, { complete: 'ok' }], 'Ghost settle.');
+    // Drop the pending control on Hermes without emitting clarify.settled on the stream.
+    run.pending.splice(0);
+    const ended = await resolved(c, record.id, 3_000);
+    expect(ended).toMatchObject({ id: record.id, status: 'expired' });
+    expect(questionEvents(c, 'question.requested')).toHaveLength(1);
+    expect(await list(c)).toEqual([]);
+    harness.fake.store.openGate('ghost-done');
+  });
 });

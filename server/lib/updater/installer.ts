@@ -87,7 +87,8 @@ function buildScriptRunsServerBuild(cwd: string): boolean {
 export function buildProject(cwd: string): void {
   const steps: [string, string][] = [
     // Never turn a clean checkout into a dirty one before a possible rollback.
-    [existsSync(join(cwd, 'package-lock.json')) ? 'npm ci' : 'npm install --no-package-lock', 'Dependency installation failed'],
+    // Pass --include=dev so NODE_ENV=production does not omit build tools (typescript, vite, tsx).
+    [existsSync(join(cwd, 'package-lock.json')) ? 'npm ci --include=dev' : 'npm install --include=dev --no-package-lock', 'Dependency installation failed'],
     ['npm run build', 'Project build failed'],
   ];
   if (!buildScriptRunsServerBuild(cwd)) {

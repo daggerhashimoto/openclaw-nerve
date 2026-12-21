@@ -53,6 +53,7 @@ SYSTEMD_RUN_DIR="/run/systemd/system"
 SERVICE_STARTED=false
 NERVE_RUNNING=false
 SERVICE_INCOMPLETE=false
+LAUNCHD_LEGACY=false
 START_STEPS=()
 LOGS_HINT=""
 RESTART_CMD=""
@@ -346,6 +347,45 @@ xml_escape() {
   printf '%s' "$out"
 }
 
+# A value for .env that dotenv reads back unchanged: as it is when it holds no
+# space, #, quote or backslash, else in the first quote kind it does not hold.
+# dotenv expands \n only inside double quotes, so those are used last and only
+# without a backslash. Fails on a line break, which would start a new key.
+dotenv_quote() {
+  local v="$1"
+  case "$v" in
+    *$'\n'* | *$'\r'*) return 1 ;;
+  esac
+  if [[ ! "$v" =~ [[:space:]\#\"\'\`\\] ]]; then
+    printf '%s' "$v"
+  elif [[ "$v" != *"'"* ]]; then
+    printf "'%s'" "$v"
+  elif [[ "$v" != *'`'* ]]; then
+    printf '`%s`' "$v"
+  elif [[ "$v" != *'"'* && "$v" != *\\* ]]; then
+    printf '"%s"' "$v"
+  else
+    return 1
+  fi
+}
+
+# Whether `user` can enter `dir`, run `node` and read the .env in `dir`, which
+# a service running as that user needs. Asked as root, so as that user.
+user_can_run_from() {
+  local user="$1" dir="$2" node="$3"
+  local check=(test -x "$dir" -a -x "$node")
+  if [[ -f "${dir}/.env" ]]; then
+    check=(test -x "$dir" -a -x "$node" -a -r "${dir}/.env")
+  fi
+  if command -v runuser &>/dev/null; then
+    runuser -u "$user" -- "${check[@]}" 2>/dev/null
+  elif command -v sudo &>/dev/null; then
+    sudo -n -u "$user" -- "${check[@]}" 2>/dev/null
+  else
+    return 1
+  fi
+}
+
 # A different service can also answer /health. Check both public endpoints,
 # require a fresh process, and reject redirects even when curl considers one successful.
 nerve_service_ready() {
@@ -362,9 +402,13 @@ nerve_service_ready() {
           health.uptime > Number(process.argv[1]) || !expected.name || !expected.version ||
           version.name !== expected.name || version.version !== expected.version) process.exit(1);
     } catch { process.exit(1); }
-  ' "$((SECONDS - SERVICE_START_SECONDS + 2))" || return 1
+  ' -- "$((SECONDS - SERVICE_START_SECONDS + 2))" || return 1
   if $IS_MAC; then
-    launchctl print "gui/$(id -u)/com.nerve.server" 2>/dev/null | grep -E '^[[:space:]]*state = running$' >/dev/null
+    if launchctl print "gui/$(id -u)/com.nerve.server" 2>/dev/null | grep -E '^[[:space:]]*state = running$' >/dev/null; then
+      return 0
+    fi
+    # The legacy loader (launchctl load) registers the agent where launchctl print may not see it.
+    [[ "$LAUNCHD_LEGACY" == "true" ]] && launchctl list com.nerve.server 2>/dev/null | grep -E '"PID" = [0-9]+;' >/dev/null
   else
     systemctl is-active --quiet nerve.service
   fi
@@ -551,6 +595,19 @@ if [[ -n "$VERSION" && "$BRANCH_EXPLICIT" == "true" ]]; then
   exit 1
 fi
 
+# A relative --dir or NERVE_INSTALL_DIR would be read again from inside the
+# install directory after the cd below, so make it absolute now.
+if [[ -z "$INSTALL_DIR" ]]; then
+  echo "The install directory cannot be empty"
+  exit 1
+fi
+case "$INSTALL_DIR" in
+  /*) ;;
+  *) INSTALL_DIR="$(pwd)/${INSTALL_DIR#./}" ;;
+esac
+INSTALL_DIR="${INSTALL_DIR%/}"
+INSTALL_DIR="${INSTALL_DIR:-/}"
+
 normalize_access_mode() {
   case "$1" in
     "") echo "" ;;
@@ -568,7 +625,7 @@ normalize_gateway_url() {
   local url="$1"
 
   if command -v node &>/dev/null; then
-    node -e 'const input=process.argv[1];try{const u=new URL(input);if(!["http:","https:"].includes(u.protocol))throw new Error("protocol");if(u.search||u.hash)throw new Error("query-or-fragment");process.stdout.write(u.toString().replace(/\/+$/,""));}catch{process.exit(1)}' "$url" 2>/dev/null || return 1
+    node -e 'const input=process.argv[1];try{const u=new URL(input);if(!["http:","https:"].includes(u.protocol))throw new Error("protocol");if(u.search||u.hash)throw new Error("query-or-fragment");process.stdout.write(u.toString().replace(/\/+$/,""));}catch{process.exit(1)}' -- "$url" 2>/dev/null || return 1
   else
     [[ "$url" =~ ^https?://[^[:space:]?#]+$ ]] || return 1
     printf '%s' "${url%/}"
@@ -648,6 +705,12 @@ check_openclaw() {
     fi
   done
 
+  # A remote gateway (or the Hermes sidecar) needs no OpenClaw on this machine.
+  if [[ -n "$GATEWAY_URL_OVERRIDE" ]]; then
+    warn "OpenClaw not found on this machine; using the gateway at ${GATEWAY_URL_OVERRIDE}"
+    return 0
+  fi
+
   fail "OpenClaw not found"
   echo ""
   hint "Install OpenClaw:"
@@ -689,7 +752,7 @@ check_node() {
     echo ""
     # Detect how Node was installed and suggest the right upgrade
     local node_path
-    node_path=$(which node 2>/dev/null || echo "")
+    node_path=$(command -v node 2>/dev/null || echo "")
     if [[ "$node_path" == *".nvm/"* ]]; then
       hint "Upgrade via nvm:"
       cmd "nvm install ${NODE_MIN}"
@@ -725,8 +788,18 @@ check_npm() {
   fi
 }
 
+# On macOS, /usr/bin/make, g++ and git are xcrun stubs that exist even without
+# the Xcode Command Line Tools; they only work once xcode-select -p succeeds.
+mac_clt_missing_for() {
+  $IS_MAC || return 1
+  [[ "$1" == /usr/bin/* ]] || return 1
+  ! xcode-select -p &>/dev/null
+}
+
 check_git() {
-  if command -v git &>/dev/null; then
+  local git_bin
+  git_bin=$(command -v git 2>/dev/null || true)
+  if [[ -n "$git_bin" ]] && ! mac_clt_missing_for "$git_bin"; then
     ok "git $(git --version 2>/dev/null | awk '{print $3}')"
   else
     fail "git not found — required to clone the repo"
@@ -753,7 +826,10 @@ check_git() {
 
 # ── Check: Build tools (needed for node-pty native compilation) ───────
 check_build_tools() {
-  if command -v make &>/dev/null && command -v g++ &>/dev/null; then
+  local make_bin gxx_bin
+  make_bin=$(command -v make 2>/dev/null || true)
+  gxx_bin=$(command -v g++ 2>/dev/null || true)
+  if [[ -n "$make_bin" && -n "$gxx_bin" ]] && ! mac_clt_missing_for "$make_bin" && ! mac_clt_missing_for "$gxx_bin"; then
     ok "Build tools available (make, g++)"
     return 0
   fi
@@ -935,8 +1011,9 @@ else
     cd "$INSTALL_DIR"
 
     if [[ "$TARGET_REF_KIND" == "branch" || "$TARGET_REF_KIND" == "branch-fallback" ]]; then
-      run_with_dots "Fetching ${TARGET_REF}" git fetch origin "$TARGET_REF" -q
-      run_with_dots "Checking out ${TARGET_REF}" git checkout --force "$TARGET_REF" -q
+      # An explicit refspec: a shallow clone's single-branch fetch would only fill FETCH_HEAD.
+      run_with_dots "Fetching ${TARGET_REF}" git fetch origin "+refs/heads/${TARGET_REF}:refs/remotes/origin/${TARGET_REF}" -q
+      run_with_dots "Checking out ${TARGET_REF}" git checkout -B "$TARGET_REF" "origin/${TARGET_REF}" --force -q
       run_with_dots "Resetting to origin/${TARGET_REF}" git reset --hard "origin/${TARGET_REF}" -q
     else
       run_with_dots "Fetching tags" git fetch --tags origin -q
@@ -957,6 +1034,7 @@ else
   fi
 
   cd "$INSTALL_DIR"
+  INSTALL_DIR="$(pwd)"
 fi
 
 # ── [3/5] Install & Build ────────────────────────────────────────────
@@ -969,7 +1047,8 @@ if [[ "$DRY_RUN" == "true" ]]; then
 else
   npm_log=$(mktemp /tmp/nerve-npm-install-XXXXXX)
 
-  if run_with_dots "Installing dependencies" bash -c 'npm ci --loglevel=error > "$1" 2>&1' _ "$npm_log"; then
+  # --include=dev: a NODE_ENV=production in the caller's shell would leave out the build tools.
+  if run_with_dots "Installing dependencies" bash -c 'npm ci --include=dev --loglevel=error > "$1" 2>&1' _ "$npm_log"; then
     ok "Dependencies installed"
 
     # Back up existing build outputs for rollback on failure
@@ -1186,7 +1265,7 @@ generate_env_from_gateway() {
             fail "Cannot read from terminal"
             exit 1
           fi
-          if [[ ! "$nerve_port" =~ ^[0-9]+$ ]] || (( nerve_port < 1 || nerve_port > 65535 )); then
+          if [[ ! "$nerve_port" =~ ^[1-9][0-9]*$ ]] || (( 10#$nerve_port < 1 || 10#$nerve_port > 65535 )); then
             warn "Invalid port number"
             continue
           fi
@@ -1197,11 +1276,17 @@ generate_env_from_gateway() {
         done
       fi
     fi
-    cat > .env <<ENVEOF
-GATEWAY_URL=${gw_url}
-GATEWAY_TOKEN=${gw_token}
-PORT=${nerve_port}
-ENVEOF
+    local env_url env_token env_tmp
+    if ! env_url=$(dotenv_quote "$gw_url") || ! env_token=$(dotenv_quote "$gw_token"); then
+      fail "The gateway URL or token contains a line break or every kind of quote, which .env cannot hold"
+      exit 1
+    fi
+    # mktemp creates the file 0600, so the token is never world-readable, even briefly.
+    env_tmp=$(mktemp .env.tmp.XXXXXX)
+    TEMP_FILES+=("$env_tmp")
+    printf 'GATEWAY_URL=%s\nGATEWAY_TOKEN=%s\nPORT=%s\n' "$env_url" "$env_token" "$nerve_port" > "$env_tmp"
+    chmod 600 "$env_tmp"
+    mv -f "$env_tmp" .env
     ok "Generated .env from OpenClaw gateway config"
   else
     warn "Cannot auto-generate .env — no gateway token found"
@@ -1319,14 +1404,14 @@ stage "Service"
 setup_systemd() {
   local service_file="$SYSTEMD_UNIT_FILE"
   local node_bin
-  node_bin=$(which node)
+  node_bin=$(command -v node)
   local working_dir="$INSTALL_DIR"
 
   local node_dir
   node_dir=$(dirname "${node_bin}")
 
   # Run as the installing user (who has openclaw config)
-  local install_user="${SUDO_USER:-${USER}}"
+  local install_user="${SUDO_USER:-${USER:-$(id -un)}}"
   local install_home="${HOME}"
   
   # If running via sudo, get the real user's home (no eval — safe from injection)
@@ -1363,9 +1448,14 @@ setup_systemd() {
       # Extract user from path like /home/username/.nvm/...
       if [[ "$openclaw_bin" =~ ^/home/([^/]+)/ ]]; then
         local detected_user="${BASH_REMATCH[1]}"
-        install_user="$detected_user"
-        install_home="/home/$detected_user"
-        info "Detected openclaw owner: ${detected_user}"
+        # A root-owned install (/root/nerve, a 0600 .env) cannot run as another user.
+        if user_can_run_from "$detected_user" "$working_dir" "$node_bin"; then
+          install_user="$detected_user"
+          install_home="/home/$detected_user"
+          info "Detected openclaw owner: ${detected_user}"
+        else
+          warn "Detected openclaw owner ${detected_user} cannot read ${working_dir}; the service runs as root"
+        fi
       fi
     fi
   fi
@@ -1483,7 +1573,7 @@ setup_systemd() {
 
 setup_launchd() {
   local node_bin
-  node_bin=$(which node)
+  node_bin=$(command -v node)
   local working_dir="$INSTALL_DIR"
   local plist_dir="${HOME}/Library/LaunchAgents"
   local plist_file="${plist_dir}/com.nerve.server.plist"
@@ -1508,7 +1598,17 @@ setup_launchd() {
   local uid
   uid=$(id -u)
   if [[ -f "$plist_file" ]]; then
-    launchctl bootout "gui/${uid}/com.nerve.server" 2>/dev/null || launchctl stop com.nerve.server 2>/dev/null || true
+    if launchctl bootout "gui/${uid}/com.nerve.server" 2>/dev/null; then
+      # bootout returns before launchd has removed the job; bootstrap fails with EIO until it has.
+      local tries
+      for tries in 1 2 3 4 5 6 7 8 9 10; do
+        launchctl print "gui/${uid}/com.nerve.server" &>/dev/null || break
+        sleep 0.5
+      done
+    else
+      # stop alone would let KeepAlive start it again at once.
+      launchctl unload "$plist_file" 2>/dev/null || launchctl stop com.nerve.server 2>/dev/null || true
+    fi
   fi
 
   mkdir -p "$plist_dir"
@@ -1570,6 +1670,7 @@ EOF
       info "Nerve will start automatically on login"
       SERVICE_STARTED=true
     elif launchctl load "$plist_file" 2>/dev/null; then
+      LAUNCHD_LEGACY=true
       info "launchd accepted the start request (legacy loader). Checking Nerve..."
       info "Nerve will start automatically on login"
       SERVICE_STARTED=true

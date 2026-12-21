@@ -372,12 +372,17 @@ const runs: Handler = async (params, ctx) => {
 
   let entries: CronRunEntry[] = [];
   const sessionOf = new Map<CronRunEntry, HermesSession>();
+  const seen = new Set<string>();
   let quietest = Infinity;
   for (let scanned = 0; scanned < scanMax;) {
-    const page = await ctx.hermes.sessions.list({ source: 'cron', limit: Math.min(SESSION_PAGE, scanMax - scanned), offset: scanned });
+    const pageLimit = Math.min(SESSION_PAGE, scanMax - scanned);
+    const page = await ctx.hermes.sessions.list({ source: 'cron', limit: pageLimit, offset: scanned });
     for (const session of page.sessions) {
-      const active = typeof session.last_active === 'number' && Number.isFinite(session.last_active) ? session.last_active * 1000 : -Infinity;
-      quietest = Math.min(quietest, active);
+      if (seen.has(session.id)) continue;
+      seen.add(session.id);
+      if (session.pinned !== true && typeof session.last_active === 'number' && Number.isFinite(session.last_active)) {
+        quietest = Math.min(quietest, session.last_active * 1000);
+      }
       const owner = index.jobOf(session);
       if (!owner || (jobId && owner !== jobId)) continue;
       const entry = sessionEntry(session, index.byId.get(owner), owner);
@@ -385,9 +390,9 @@ const runs: Handler = async (params, ctx) => {
       entries.push(entry);
       sessionOf.set(entry, session);
     }
-    scanned += page.sessions.length;
-    if (!page.hasMore || page.sessions.length === 0) break;
-    if (entries.length >= need) {
+    scanned += pageLimit;
+    if ((!page.hasMore && page.sessions.length < pageLimit) || page.sessions.length === 0) break;
+    if (entries.length >= need && Number.isFinite(quietest)) {
       const kept = entries.map((entry) => entry.ts).sort((a, b) => b - a)[need - 1];
       if (kept >= quietest + END_AFTER_ACTIVITY_MS) break;
     }

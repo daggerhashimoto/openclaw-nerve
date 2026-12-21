@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { parse as parseDotenv } from 'dotenv';
 
 /** All supported env config keys. */
 export interface EnvConfig {
@@ -133,6 +134,22 @@ export function extractUnmanagedEntries(content: string): string[] {
   return [...kept.values()];
 }
 
+function formatEnvValue(key: string, value: string): string {
+  if (/[\r\n]/.test(value)) {
+    throw new Error(`Invalid .env value for ${key}: newlines are not allowed`);
+  }
+  if (value === '') return '';
+  if (!/[\s#"'`\\]/.test(value)) return value;
+  if (!value.includes("'")) return `'${value}'`;
+  if (!value.includes('`')) return `\`${value}\``;
+  if (!value.includes('"') && !value.includes('\\n') && !value.includes('\\r')) return `"${value}"`;
+  throw new Error(`Invalid .env value for ${key}: cannot safely quote value containing all quote characters`);
+}
+
+function formatEnvLine(key: string, value: string): string {
+  return `${key}=${formatEnvValue(key, value)}`;
+}
+
 /**
  * Generate a clean .env file.
  * Only writes values that differ from defaults (keeps .env minimal).
@@ -152,26 +169,26 @@ export function generateEnvContent(config: EnvConfig, existingContent = ''): str
   // Gateway (always written — most important)
   lines.push('# OpenClaw Gateway');
   if (config.GATEWAY_URL && config.GATEWAY_URL !== DEFAULTS.GATEWAY_URL) {
-    lines.push(`GATEWAY_URL=${config.GATEWAY_URL}`);
+    lines.push(formatEnvLine('GATEWAY_URL', config.GATEWAY_URL));
   }
-  lines.push(`GATEWAY_TOKEN=${config.GATEWAY_TOKEN || ''}`);
+  lines.push(formatEnvLine('GATEWAY_TOKEN', config.GATEWAY_TOKEN || ''));
   lines.push('');
 
   // Agent
   if (config.AGENT_NAME && config.AGENT_NAME !== DEFAULTS.AGENT_NAME) {
     lines.push('# Agent');
-    lines.push(`AGENT_NAME=${config.AGENT_NAME}`);
+    lines.push(formatEnvLine('AGENT_NAME', config.AGENT_NAME));
     lines.push('');
   }
 
   // Server — always write PORT for clarity (even if default)
   const serverLines: string[] = [];
-  serverLines.push(`PORT=${config.PORT || DEFAULTS.PORT}`);
+  serverLines.push(formatEnvLine('PORT', config.PORT || DEFAULTS.PORT));
   if (config.HOST && config.HOST !== DEFAULTS.HOST) {
-    serverLines.push(`HOST=${config.HOST}`);
+    serverLines.push(formatEnvLine('HOST', config.HOST));
   }
   if (config.SSL_PORT !== undefined) {
-    serverLines.push(`SSL_PORT=${config.SSL_PORT}`);
+    serverLines.push(formatEnvLine('SSL_PORT', config.SSL_PORT));
   }
   lines.push('# Server');
   lines.push(...serverLines);
@@ -179,8 +196,8 @@ export function generateEnvContent(config: EnvConfig, existingContent = ''): str
 
   // API Keys
   const keyLines: string[] = [];
-  if (config.OPENAI_API_KEY) keyLines.push(`OPENAI_API_KEY=${config.OPENAI_API_KEY}`);
-  if (config.REPLICATE_API_TOKEN) keyLines.push(`REPLICATE_API_TOKEN=${config.REPLICATE_API_TOKEN}`);
+  if (config.OPENAI_API_KEY) keyLines.push(formatEnvLine('OPENAI_API_KEY', config.OPENAI_API_KEY));
+  if (config.REPLICATE_API_TOKEN) keyLines.push(formatEnvLine('REPLICATE_API_TOKEN', config.REPLICATE_API_TOKEN));
   if (keyLines.length > 0) {
     lines.push('# API Keys');
     lines.push(...keyLines);
@@ -190,10 +207,10 @@ export function generateEnvContent(config: EnvConfig, existingContent = ''): str
   // Authentication
   if (config.NERVE_AUTH === 'true' || config.NERVE_PASSWORD_HASH || config.NERVE_SESSION_SECRET) {
     const authLines: string[] = [];
-    authLines.push(`NERVE_AUTH=${config.NERVE_AUTH || 'false'}`);
-    if (config.NERVE_PASSWORD_HASH) authLines.push(`NERVE_PASSWORD_HASH=${config.NERVE_PASSWORD_HASH}`);
-    if (config.NERVE_SESSION_SECRET) authLines.push(`NERVE_SESSION_SECRET=${config.NERVE_SESSION_SECRET}`);
-    if (config.NERVE_SESSION_TTL) authLines.push(`NERVE_SESSION_TTL=${config.NERVE_SESSION_TTL}`);
+    authLines.push(formatEnvLine('NERVE_AUTH', config.NERVE_AUTH || 'false'));
+    if (config.NERVE_PASSWORD_HASH) authLines.push(formatEnvLine('NERVE_PASSWORD_HASH', config.NERVE_PASSWORD_HASH));
+    if (config.NERVE_SESSION_SECRET) authLines.push(formatEnvLine('NERVE_SESSION_SECRET', config.NERVE_SESSION_SECRET));
+    if (config.NERVE_SESSION_TTL) authLines.push(formatEnvLine('NERVE_SESSION_TTL', config.NERVE_SESSION_TTL));
     lines.push('# Authentication');
     lines.push(...authLines);
     lines.push('');
@@ -201,13 +218,13 @@ export function generateEnvContent(config: EnvConfig, existingContent = ''): str
 
   // Advanced
   const advLines: string[] = [];
-  if (config.ALLOWED_ORIGINS) advLines.push(`ALLOWED_ORIGINS=${config.ALLOWED_ORIGINS}`);
-  if (config.CSP_CONNECT_EXTRA) advLines.push(`CSP_CONNECT_EXTRA=${config.CSP_CONNECT_EXTRA}`);
-  if (config.WS_ALLOWED_HOSTS) advLines.push(`WS_ALLOWED_HOSTS=${config.WS_ALLOWED_HOSTS}`);
-  if (config.MEMORY_PATH) advLines.push(`MEMORY_PATH=${config.MEMORY_PATH}`);
-  if (config.MEMORY_DIR) advLines.push(`MEMORY_DIR=${config.MEMORY_DIR}`);
-  if (config.SESSIONS_DIR) advLines.push(`SESSIONS_DIR=${config.SESSIONS_DIR}`);
-  if (config.FILE_BROWSER_ROOT) advLines.push(`FILE_BROWSER_ROOT=${config.FILE_BROWSER_ROOT}`);
+  if (config.ALLOWED_ORIGINS) advLines.push(formatEnvLine('ALLOWED_ORIGINS', config.ALLOWED_ORIGINS));
+  if (config.CSP_CONNECT_EXTRA) advLines.push(formatEnvLine('CSP_CONNECT_EXTRA', config.CSP_CONNECT_EXTRA));
+  if (config.WS_ALLOWED_HOSTS) advLines.push(formatEnvLine('WS_ALLOWED_HOSTS', config.WS_ALLOWED_HOSTS));
+  if (config.MEMORY_PATH) advLines.push(formatEnvLine('MEMORY_PATH', config.MEMORY_PATH));
+  if (config.MEMORY_DIR) advLines.push(formatEnvLine('MEMORY_DIR', config.MEMORY_DIR));
+  if (config.SESSIONS_DIR) advLines.push(formatEnvLine('SESSIONS_DIR', config.SESSIONS_DIR));
+  if (config.FILE_BROWSER_ROOT) advLines.push(formatEnvLine('FILE_BROWSER_ROOT', config.FILE_BROWSER_ROOT));
   if (advLines.length > 0) {
     lines.push('# Advanced');
     lines.push(...advLines);
@@ -278,26 +295,18 @@ export function writeEnvFile(
 }
 
 /**
- * Parse an existing .env file into key-value pairs.
+ * Parse an existing .env file into key-value pairs using dotenv.
  */
 export function loadExistingEnv(envPath: string): EnvConfig {
   const content = readFileSync(envPath, 'utf-8');
+  const parsed = parseDotenv(content);
   const config: Record<string, string> = {};
-  for (const line of content.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eqIdx = trimmed.indexOf('=');
-    if (eqIdx > 0) {
-      const key = trimmed.slice(0, eqIdx).trim().replace(/^export\s+/, '').trim();
-      let value = trimmed.slice(eqIdx + 1).trim();
-      // Strip matching surrounding quotes ("value" or 'value')
-      if (value.length >= 2 && ((value[0] === '"' && value[value.length - 1] === '"') || (value[0] === "'" && value[value.length - 1] === "'"))) {
-        value = value.slice(1, -1);
-      }
-      // An empty SSL_PORT is meaningful: setup writes it to record HTTPS as
-      // explicitly off. Keep it distinct from a missing key, which still means
-      // "use the legacy default when certificates exist".
-      if (value || key === 'SSL_PORT') config[key] = value;
+  for (const [key, value] of Object.entries(parsed)) {
+    // An empty SSL_PORT is meaningful: setup writes it to record HTTPS as
+    // explicitly off. Keep it distinct from a missing key, which still means
+    // "use the legacy default when certificates exist".
+    if (value || key === 'SSL_PORT') {
+      config[key] = value;
     }
   }
   return config as EnvConfig;

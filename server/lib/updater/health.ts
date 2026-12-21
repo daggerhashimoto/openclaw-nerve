@@ -21,6 +21,7 @@ const DEFAULT_HOST = '127.0.0.1';
  */
 export async function checkHealth(cwd: string, targetVersion: string): Promise<HealthResult> {
   const baseUrl = resolveHealthCheckBaseUrl(cwd);
+  const expectedName = readExpectedPackageName(cwd);
   const deadline = Date.now() + TOTAL_TIMEOUT;
 
   let lastHealthy = false;
@@ -36,10 +37,17 @@ export async function checkHealth(cwd: string, targetVersion: string): Promise<H
       const healthRes = await httpGet(`${baseUrl}/health`, REQUEST_TIMEOUT);
       if (healthRes.status < 200 || healthRes.status >= 300) continue;
 
+      const healthData = JSON.parse(healthRes.body) as { status?: unknown };
+      if (healthData.status !== 'ok') continue;
+
       const versionRes = await httpGet(`${baseUrl}/api/version`, REQUEST_TIMEOUT);
       if (versionRes.status < 200 || versionRes.status >= 300) continue;
 
-      const data = JSON.parse(versionRes.body) as { version: string };
+      const data = JSON.parse(versionRes.body) as { name?: unknown; version?: unknown };
+      if (typeof data.name !== 'string' || !data.name) continue;
+      if (expectedName && data.name !== expectedName) continue;
+      if (typeof data.version !== 'string' || !data.version) continue;
+
       lastHealthy = true;
       lastReportedVersion = data.version;
 
@@ -80,15 +88,27 @@ export function resolveHealthCheckBaseUrl(cwd: string): string {
 // ── Helpers ──────────────────────────────────────────────────────────
 
 function readPort(cwd: string): number {
-  const rawPort = process.env.PORT ?? readEnvValue(cwd, 'PORT');
-  if (!rawPort) return DEFAULT_PORT;
+  const rawPort = readEnvValue(cwd, 'PORT')?.trim();
+  if (!rawPort || !/^\d+$/.test(rawPort)) return DEFAULT_PORT;
 
-  const port = Number.parseInt(rawPort, 10);
-  return Number.isFinite(port) ? port : DEFAULT_PORT;
+  const port = Number(rawPort);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_PORT;
 }
 
 function readHost(cwd: string): string {
-  return process.env.HOST ?? readEnvValue(cwd, 'HOST') ?? DEFAULT_HOST;
+  const rawHost = readEnvValue(cwd, 'HOST')?.trim();
+  return rawHost || DEFAULT_HOST;
+}
+
+function readExpectedPackageName(cwd: string): string | undefined {
+  const pkgPath = join(cwd, 'package.json');
+  if (!existsSync(pkgPath)) return undefined;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { name?: unknown };
+    return typeof pkg.name === 'string' && pkg.name ? pkg.name : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function readEnvValue(cwd: string, key: string): string | undefined {

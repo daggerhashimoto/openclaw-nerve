@@ -67,3 +67,14 @@ export function isInsideHome(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
+
+/**
+ * Whether a usable home (`root`, its real path; `checkHermesHome`) looks like a Hermes home: null
+ * when it does, else why not. A Hermes home holds config.yaml and skills/ once Hermes has run there
+ * (hermes_constants.py:1450-1452, tools/skills_tool.py:186-196); with neither, the setting names
+ * some other directory, or Hermes never ran in it.
+ */
+export async function notAHermesHome(root: string): Promise<string | null> {
+  const looks = await Promise.all(['config.yaml', 'skills'].map((name) => fs.lstat(path.join(root, name)).then(() => true, () => false)));
+  return looks.some(Boolean) ? null : `${HERMES_HOME_SETTING} holds neither config.yaml nor skills/: not a Hermes home`;
+}

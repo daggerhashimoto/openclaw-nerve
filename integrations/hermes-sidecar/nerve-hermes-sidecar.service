@@ -1,5 +1,9 @@
 [Unit]
 Description=Nerve gateway for Hermes Agent
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 # Adjust both paths for your Nerve checkout and Node 22+ installation.

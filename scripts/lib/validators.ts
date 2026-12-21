@@ -14,6 +14,11 @@ export function isValidUrl(url: string): boolean {
   }
 }
 
+/** Strip trailing slashes so health and tool paths never double-slash. */
+export function normalizeGatewayUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
 /** Check if a port number is valid (1–65535). */
 export function isValidPort(port: number): boolean {
   return Number.isInteger(port) && port >= 1 && port <= 65535;
@@ -44,19 +49,23 @@ export async function chooseFreePort(opts: {
   isAvailable?: (port: number) => Promise<boolean>;
 }): Promise<string> {
   const isAvailable = opts.isAvailable ?? isPortAvailable;
-  let port = opts.port;
-  if (port === opts.existingPort) return port;
-  while (!(await isAvailable(Number(port)))) {
-    // An answer such as " 3090 " is written as "3090": the port ends up in a URL.
-    port = String(Number(await opts.ask(port)));
+  let port = opts.port.trim();
+  const existingPort = opts.existingPort?.trim();
+  if (existingPort && port === existingPort && isValidPort(Number(existingPort))) {
+    return String(Number(existingPort));
   }
-  return port;
+  while (!isValidPort(Number(port)) || !(await isAvailable(Number(port)))) {
+    // An answer such as " 3090 " is written as "3090": the port ends up in a URL.
+    port = String(Number((await opts.ask(port)).trim()));
+  }
+  return String(Number(port));
 }
 
 /** Test if the OpenClaw gateway is reachable and, when provided, the token is actually accepted. */
 export async function testGatewayConnection(url: string, token?: string): Promise<{ ok: boolean; message: string }> {
+  const baseUrl = normalizeGatewayUrl(url);
   try {
-    const healthResp = await fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) });
+    const healthResp = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(5000) });
     if (!healthResp.ok) {
       return { ok: false, message: `Gateway returned HTTP ${healthResp.status}` };
     }
@@ -65,7 +74,7 @@ export async function testGatewayConnection(url: string, token?: string): Promis
       return { ok: true, message: 'Gateway reachable' };
     }
 
-    const authResp = await fetch(`${url}/tools/invoke`, {
+    const authResp = await fetch(`${baseUrl}/tools/invoke`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

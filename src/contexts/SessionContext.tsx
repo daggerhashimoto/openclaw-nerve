@@ -620,8 +620,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           setDefaultSessionKey(readDefaultSessionKey(answer));
           setGatewayIdentityNames((prev) => (sameIdentityNames(prev, names) ? prev : names));
         }
-      } catch {
-        if (!cancelled && identityEpochRef.current !== connectionEpoch) {
+      } catch (err) {
+        // Only the gateway's own refusal says these names are not its own. A line that dropped again
+        // or a timeout says nothing, and they stand until an answer comes.
+        if (!cancelled && identityEpochRef.current !== connectionEpoch && isGatewayRefusal(err)) {
           identityEpochRef.current = connectionEpoch;
           resetIdentities(null);
         } else if (!cancelled) {

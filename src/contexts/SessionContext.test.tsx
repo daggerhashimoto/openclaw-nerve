@@ -4490,6 +4490,7 @@ describe('SessionContext', () => {
     it('keeps the default agent and names through a reconnect, so an open file stays open', async () => {
       let epoch = 1;
       let connectionState = 'connected';
+      let dropped = false;
       const answers: Array<() => void> = [];
       mockUseGateway.mockImplementation(() => ({
         connectionState,
@@ -4500,6 +4501,7 @@ describe('SessionContext', () => {
       rpcMock.mockImplementation(async (method: string) => {
         if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:ops:main' }] };
         if (method === 'agents.list') {
+          if (dropped) throw new Error('WebSocket disconnected');
           if (epoch > 1) await new Promise<void>((resolve) => { answers.push(resolve); });
           return {
             defaultId: 'hermes',
@@ -4532,6 +4534,13 @@ describe('SessionContext', () => {
       await act(async () => { for (const answer of answers) answer(); });
 
       expect(seen).toEqual([]);
+
+      epoch = 3;
+      dropped = true;
+      rerender(<SessionProvider><Probe /></SessionProvider>);
+      await act(async () => { await Promise.resolve(); });
+
+      expect(seen).toEqual([]);
       expect(screen.getByTestId('line')).toHaveTextContent('agent:hermes:main Gateway Ops');
     });
 
@@ -4549,7 +4558,7 @@ describe('SessionContext', () => {
           return { sessions: [{ sessionKey: 'agent:ops:main' }] };
         }
         if (method === 'agents.list') {
-          if (!allowAgentsList) throw new Error('unknown method: agents.list');
+          if (!allowAgentsList) throw new GatewayRequestError('unknown method: agents.list', 'INVALID_REQUEST');
           return {
             defaultId: 'hermes',
             mainKey: 'main',

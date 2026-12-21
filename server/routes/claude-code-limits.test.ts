@@ -124,6 +124,19 @@ describe('GET /api/claude-code-limits', () => {
     expect(body).toMatchObject({ available: false, reason: 'no-source', failure: 'not-installed' });
   });
 
+  it('reports plan limits the Gateway stopped reading as late, not as gone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T12:00:00Z'));
+    rpc.call.mockResolvedValue(WITH_CLAUDE);
+    cli.getClaudeUsage.mockResolvedValue({ available: false, reason: 'not-installed', error: 'Claude Code is not installed.' });
+    const app = await buildApp();
+    expect((await get(app)).body.available).toBe(true);
+
+    rpc.call.mockResolvedValue({ providers: [{ provider: 'anthropic', displayName: 'Claude', windows: [], error: 'HTTP 500' }] });
+    vi.setSystemTime(new Date('2026-12-20T12:01:01Z'));
+    expect((await get(app)).body).toMatchObject({ available: false, reason: 'error' });
+  });
+
   it('names a failed Gateway when there is no CLI either, instead of reading as no Claude source', async () => {
     rpc.call.mockRejectedValue(new Error('gateway not connected'));
     cli.getClaudeUsage.mockResolvedValue({ available: false, reason: 'not-installed', error: 'Claude Code is not installed.' });

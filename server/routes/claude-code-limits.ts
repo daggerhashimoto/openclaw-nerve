@@ -14,7 +14,7 @@
 
 import { Hono } from 'hono';
 import { createCachedFetch } from '../lib/cached-fetch.js';
-import { fetchUsageStatus, findProviderWindows, pickWindows, type LimitWindow as GatewayWindow } from '../lib/gateway-usage.js';
+import { fetchUsageStatus, findProviderWindows, pickWindows, planLimitsLate, type LimitWindow as GatewayWindow } from '../lib/gateway-usage.js';
 import { getClaudeUsage, type ClaudeUsageFailure } from '../services/claude-usage.js';
 
 const app = new Hono();
@@ -278,6 +278,9 @@ async function getClaudeCodeLimits(): Promise<ClaudeCodeLimitsResponse> {
   // A Gateway that has no usage.status, or answered without Claude, is still no source.
   if (cli.reason === 'no-source' && status.error && !status.unsupported) {
     return { available: false, reason: 'error', error: `The Gateway could not report plan limits: ${status.error}` };
+  }
+  if (cli.reason === 'no-source' && planLimitsLate(status.providers, CLAUDE_PROVIDER_IDS)) {
+    return { available: false, reason: 'error', error: 'The Gateway could not read the Claude plan limits' };
   }
   return cli;
 }

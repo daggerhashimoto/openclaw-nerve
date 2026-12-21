@@ -16,7 +16,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { CODEX_DIR } from '../lib/constants.js';
 import { createCachedFetch } from '../lib/cached-fetch.js';
-import { fetchUsageStatus, findProviderWindows, pickWindows, type LimitWindow as GatewayWindow } from '../lib/gateway-usage.js';
+import { fetchUsageStatus, findProviderWindows, pickWindows, planLimitsLate, type LimitWindow as GatewayWindow } from '../lib/gateway-usage.js';
 
 const app = new Hono();
 
@@ -326,22 +326,30 @@ function legacyWindow(w: GatewayWindow | undefined, includeDate = false): LimitW
   return buildLimitWindow(w.used_percent, w.resets_at_epoch === null ? null : Math.floor(w.resets_at_epoch / 1000), includeDate);
 }
 
+/** Codex is signed in here, so a read that found nothing is worth another try soon. */
+let codexSignedIn = false;
+/** ChatGPT has answered since the server started, so a later miss is a failure and not a missing plan. */
+let codexApiAnswered = false;
+
 /** The Codex CLI on this host, for a Gateway that reports no OpenAI windows. */
 async function getLocalCodexLimits(): Promise<CodexLimitsResponse> {
   const token = await getAccessToken();
+  codexSignedIn = Boolean(token);
   if (token) {
     const apiLimits = await fetchFromAPI(token);
+    if (apiLimits) codexApiAnswered = true;
     if (apiLimits) return { available: true, source: 'api', windows: toWindows(apiLimits), plan: apiLimits.plan_type, ...apiLimits };
   }
 
   const localLimits = await parseLocalSessions();
   if (localLimits) return { available: true, source: 'local', windows: toWindows(localLimits), plan: localLimits.plan_type, ...localLimits };
 
+  if (token && codexApiAnswered) return { available: false, reason: 'error', error: 'ChatGPT did not return plan limits' };
   return { available: false, reason: 'no-source', error: 'No Codex data found' };
 }
 
 const getLocalCodexLimitsCached = createCachedFetch(getLocalCodexLimits, undefined, {
-  isValid: (r) => r.available || r.reason === 'no-source',
+  isValid: (r) => r.available || (r.reason === 'no-source' && !codexSignedIn),
 });
 
 async function getCodexLimits(): Promise<CodexLimitsResponse> {
@@ -366,6 +374,9 @@ async function getCodexLimits(): Promise<CodexLimitsResponse> {
   // Nothing local either. A Gateway that failed (as opposed to one that simply has no OpenAI plan) is a reason worth showing.
   if (status.error && !status.unsupported) {
     return { available: false, reason: 'error', error: `The Gateway could not report plan limits: ${status.error}` };
+  }
+  if (planLimitsLate(status.providers, OPENAI_PROVIDER_IDS)) {
+    return { available: false, reason: 'error', error: 'The Gateway could not read the OpenAI plan limits' };
   }
   return local;
 }

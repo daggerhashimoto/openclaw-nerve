@@ -15,8 +15,6 @@ import { config } from '../lib/config.js';
 
 const app = new Hono();
 
-const MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024;
-
 const MIME_MAP: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -83,9 +81,6 @@ app.get('/api/files', async (c) => {
   }
   if (!stat.isFile()) {
     return c.text('Not a file', 400);
-  }
-  if (stat.size > MAX_IMAGE_FILE_SIZE) {
-    return c.text('File too large (max 10MB)', 413);
   }
 
   try {

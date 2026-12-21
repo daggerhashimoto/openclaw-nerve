@@ -203,7 +203,11 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
       }
     }
 
-    if (isSessionLive(root, busyState, agentStatus) && !awaiting?.has(rootKey)) {
+    if (
+      isSessionLive(root, busyState, agentStatus)
+      && !awaiting?.has(rootKey)
+      && !slots.some((slot) => slot.sessionKey === rootKey)
+    ) {
       const granular = agentStatus[rootKey];
       const ch = channelOf(root);
       slots.push({

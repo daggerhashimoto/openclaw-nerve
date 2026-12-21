@@ -829,4 +829,58 @@ describe('buildAttention failed linked session absent from sessions list', () =>
     expect(brief.blocked.filter((i) => i.kind === 'session-failed')).toHaveLength(1);
     expect(brief.blocked[0]?.sourceId).toBe('t-absent-fail');
   });
+
+  it('skips done and cancelled tasks with stale run.status === running', () => {
+    const now = Date.UTC(2026, 11, 7, 14, 0, 0);
+    const closedDone = {
+      id: 't-done-stale',
+      title: 'Already done',
+      status: 'done' as const,
+      priority: 'normal' as const,
+      createdBy: 'operator' as const,
+      createdAt: now - 5 * 3_600_000,
+      updatedAt: now - 4 * 3_600_000,
+      version: 2,
+      labels: [],
+      columnOrder: 0,
+      feedback: [],
+      run: {
+        sessionKey: 'agent:linus:subagent:done-stale',
+        startedAt: now - 5 * 3_600_000,
+        status: 'running' as const,
+      },
+    };
+    const closedCancelled = {
+      ...closedDone,
+      id: 't-cancel-stale',
+      title: 'Cancelled task',
+      status: 'cancelled' as const,
+      run: {
+        sessionKey: 'agent:linus:subagent:cancel-stale',
+        startedAt: now - 30 * 60_000,
+        status: 'running' as const,
+      },
+    };
+    const brief = buildAttention({
+      tasks: [closedDone, closedCancelled],
+      proposals: [],
+      crons: [],
+      sessions: [],
+      agentStatus: {},
+      busyState: {},
+      approvals: [],
+      seen: new Set(),
+      now,
+      lastLook: now - 3_600_000,
+      sources: {
+        tasks: { state: 'live' },
+        proposals: { state: 'live' },
+        crons: { state: 'live' },
+        sessions: { state: 'live' },
+      },
+    });
+    expect(brief.progress).toHaveLength(0);
+    expect(brief.blocked).toHaveLength(0);
+    expect(brief.allClear).toBe(true);
+  });
 });

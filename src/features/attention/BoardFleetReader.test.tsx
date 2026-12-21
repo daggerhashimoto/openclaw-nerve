@@ -229,4 +229,52 @@ describe('BoardFleetReader', () => {
     answer(() => { world.connection = 'connected'; });
     expect(view.getByTestId('fleet').textContent).toBe('0:0:0');
   });
+
+  it('still publishes TopBar counts from healthy sources when a single source errors', () => {
+    world.tasks = [review];
+    const view = render(<><BoardFleetReader active kanbanEnabled /><Probe /></>);
+    expect(view.getByTestId('fleet').textContent).toBe('none');
+
+    answer(() => {
+      world.polled = { tasks: live(T0 + 200), proposals: live(T0 + 200), crons: { state: 'error' } };
+      world.approvals = live(T0 + 200);
+      world.later = live(T0 + 200);
+      world.seen = live(T0 + 200);
+    });
+    expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
+  });
+
+  it('pauses its 30s clock timer while hidden or offline and resumes on return', () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+    try {
+      render(<BoardFleetReader active kanbanEnabled />);
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+        window.dispatchEvent(new Event('offline'));
+      });
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+      Reflect.deleteProperty(navigator, 'onLine');
+      setIntervalSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+    }
+  });
 });

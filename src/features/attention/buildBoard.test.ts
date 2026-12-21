@@ -4,7 +4,7 @@ import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
 import { answeringAsks, ASK_WINDOW_MS, askChatKeys, asksRead, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
-import { dismissRequest, laterKeyOf, laterUntil } from './later';
+import { DISMISS_STAMP, dismissRequest, laterKeyOf, laterUntil } from './later';
 import { buildWorkingSlots } from './slots/buildWorkingSlots';
 import { buildDay, splitDeskChats, flattenChats } from './today/buildDay';
 import type { ThreadSummary } from './useAttentionSummaries';
@@ -411,6 +411,16 @@ describe('buildBoard: a question asked before the working day', () => {
     const other = 'asks:agent:main:main:ask:1';
     const later = new Map([[other, { key: other, wake: 'change' as const, stamp: 1, parkedAt: on(27, 9) }]]);
     expect(askChatKeys([chat], askedAt + ASK_WINDOW_MS + 1, later)).toEqual([]);
+  });
+
+  it('excludes dismissed chats past the 3-day ask window from askChatKeys', () => {
+    const askedAt = on(25, 14);
+    const chat: Session = { key: 'agent:linus:main', updatedAt: askedAt };
+    const dismissedKey = `asks:${chat.key}:ask:${askedAt}`;
+    const dismissed = new Map([
+      [dismissedKey, { key: dismissedKey, wake: 'change' as const, stamp: DISMISS_STAMP, parkedAt: on(26, 9) }],
+    ]);
+    expect(askChatKeys([chat], askedAt + ASK_WINDOW_MS + HOUR, dismissed)).toEqual([]);
   });
 });
 

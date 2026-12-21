@@ -129,4 +129,17 @@ describe('buildAgents', () => {
     const lines = build([item({ ownerId: 'linus' }), item({ key: 'k2', title: 'Second', ownerId: 'linus' })]);
     expect(lines[0]).toMatchObject({ name: 'Linus', more: 1 });
   });
+
+  it('does not count the main session twice when a task is already running in it', () => {
+    const lines = build(
+      [item({ ownerId: 'linus', title: 'Rebuild index', detail: { sessionKey: 'agent:linus:main' } })],
+      [],
+      { busyState: { 'agent:linus:main': true } },
+    );
+    expect(lines.find((line) => line.name === 'Linus')).toMatchObject({
+      state: 'working',
+      activity: 'Rebuild index',
+      more: 0,
+    });
+  });
 });

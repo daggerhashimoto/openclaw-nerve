@@ -31,4 +31,12 @@ describe('commandInSight', () => {
   it('is always true for an item that is not an approval', () => {
     expect(commandInSight({ ...approval('Review the docs', undefined), kind: 'task-review' } as AttentionItem)).toBe(true);
   });
+
+  it('is false when an approval carries a gateway warning so the warning is seen before Allow', () => {
+    const warned: AttentionItem = {
+      ...approval('rm -rf build', 'rm -rf build'),
+      detail: { command: 'rm -rf build', warning: 'Deletes files' },
+    };
+    expect(commandInSight(warned)).toBe(false);
+  });
 });

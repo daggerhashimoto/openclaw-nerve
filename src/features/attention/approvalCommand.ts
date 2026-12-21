@@ -11,6 +11,7 @@ export const WHOLE_COMMAND_MAX = 200;
  */
 export function commandInSight(item: AttentionItem): boolean {
   if (item.kind !== 'approval') return true;
+  if (item.detail.warning?.trim()) return false;
   const command = item.detail.command;
   return command !== undefined && command === item.title && command.length <= WHOLE_COMMAND_MAX;
 }

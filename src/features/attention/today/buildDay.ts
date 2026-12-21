@@ -625,7 +625,7 @@ export function buildDay(input: DayInput): Day {
     for (const job of input.crons) {
       const entries = input.cronRuns[job.id] ?? [];
       const latest = cronLatestState(job, entries);
-      const todays = entries.filter(entry => entry.at >= midnight && entry.at <= now).sort((a, b) => a.at - b.at);
+      const todays = entries.filter(entry => entry.at >= midnight && entry.at <= now + 60_000).sort((a, b) => a.at - b.at);
       const partial = input.partialJobs?.has(job.id) ?? false;
       const scheduled = todays.filter(entry => !entry.manual);
       const ok = scheduled.filter(entry => isOkCronStatus(entry.status));
@@ -757,20 +757,35 @@ export function buildDay(input: DayInput): Day {
     }
   }
   const roots: ChatRow[] = [];
+  const attachedParent = new Map<string, string>();
+  const wouldCycle = (childKey: string, parentKey: string): boolean => {
+    const seen = new Set<string>([childKey]);
+    let cur: string | undefined = parentKey;
+    while (cur) {
+      if (seen.has(cur)) return true;
+      seen.add(cur);
+      cur = attachedParent.get(cur);
+    }
+    return false;
+  };
   for (const row of chatRows.values()) {
     const parent = parents.get(row.key);
     const parentRow = parent ? chatRows.get(parent) : undefined;
-    if (parentRow && parentRow !== row) parentRow.children.push(row);
-    else roots.push(row);
+    if (parentRow && !wouldCycle(row.key, parentRow.key)) {
+      parentRow.children.push(row);
+      attachedParent.set(row.key, parentRow.key);
+    } else {
+      roots.push(row);
+    }
   }
   // By turn: a family takes the place of its most urgent member, then the newest activity.
   const TURN_RANK: Record<Exclude<TurnMarker, null>, number> = { failing: 0, waiting: 1, working: 2 };
-  const rankOf = (row: ChatRow): number => Math.min(
-    row.turn ? TURN_RANK[row.turn] : 3,
-    ...row.children.map(rankOf),
-  );
-  const newestOf = (row: ChatRow): number => Math.max(row.lastActivity, ...row.children.map(newestOf));
-  const byTurn = (a: ChatRow, b: ChatRow) => rankOf(a) - rankOf(b) || newestOf(b) - newestOf(a) || a.key.localeCompare(b.key);
+  const ranks = new Map<string, number>();
+  const newests = new Map<string, number>();
+  const byTurn = (a: ChatRow, b: ChatRow) =>
+    (ranks.get(a.key) ?? 3) - (ranks.get(b.key) ?? 3)
+    || (newests.get(b.key) ?? b.lastActivity) - (newests.get(a.key) ?? a.lastActivity)
+    || a.key.localeCompare(b.key);
   const sortTree = (rows: ChatRow[]) => {
     for (const row of rows) {
       // Runs that finished fine fold into one line; the rest stay rows.
@@ -778,6 +793,14 @@ export function buildDay(input: DayInput): Day {
       row.finished = done.sort((a, b) => (b.end?.at ?? 0) - (a.end?.at ?? 0) || a.key.localeCompare(b.key));
       row.children = row.children.filter((child) => !done.includes(child));
       sortTree(row.children);
+      let rank = row.turn ? TURN_RANK[row.turn] : 3;
+      let newest = row.lastActivity;
+      for (const child of row.children) {
+        rank = Math.min(rank, ranks.get(child.key) ?? 3);
+        newest = Math.max(newest, newests.get(child.key) ?? child.lastActivity);
+      }
+      ranks.set(row.key, rank);
+      newests.set(row.key, newest);
     }
     rows.sort(byTurn);
   };

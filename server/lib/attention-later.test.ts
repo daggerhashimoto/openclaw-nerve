@@ -4,7 +4,7 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createAttentionLater as createStore, LATER_CHANGE_TTL_MS, LATER_MAX_ENTRIES, LATER_WOKEN_TTL_MS, type AttentionLater, type AttentionLaterOptions } from './attention-later.js';
+import { createAttentionLater as createStore, DISMISS_STAMP, LATER_CHANGE_TTL_MS, LATER_MAX_ENTRIES, LATER_WOKEN_TTL_MS, type AttentionLater, type AttentionLaterOptions } from './attention-later.js';
 
 const HOUR = 3_600_000;
 
@@ -214,5 +214,19 @@ describe('createAttentionLater', () => {
     expect(afterSuccess).toHaveLength(LATER_MAX_ENTRIES);
     expect(afterSuccess).not.toContain('k0');
     expect(afterSuccess).toContain(`k${LATER_MAX_ENTRIES}`);
+  });
+
+  it('exempts dismissal entries from the 7-day change TTL while still letting remove() wake them', async () => {
+    const later = createAttentionLater({ filePath, now: () => clock });
+    await later.park({ key: 'tasks:t1:review:v1', wake: 'change', stamp: DISMISS_STAMP });
+    await later.park({ key: 'tasks:t2:review', wake: 'change', stamp: clock });
+
+    clock += LATER_CHANGE_TTL_MS * 4;
+    const afterMonth = await later.list();
+    expect(afterMonth.map((entry) => entry.key)).toEqual(['tasks:t1:review:v1']);
+
+    expect(await later.remove('tasks:t1:review:v1')).toBe(true);
+    clock += LATER_WOKEN_TTL_MS;
+    expect(await later.list()).toEqual([]);
   });
 });

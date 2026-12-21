@@ -33,16 +33,43 @@ const FOLD_ACTION: Record<FoldKind, ActionId> = {
   approval: 'allow-once',
 };
 
+const SHELL_METACHAR_RE = /&&|\|\||[;|`\r\n]|\$\(/;
+const UNSAFE_PROGRAMS = new Set(['sudo', 'sh', 'bash', 'zsh']);
+const SUDO_TOKEN_RE = /(?:^|\/)sudo$/i;
+
+function programName(word: string): string {
+  const unquoted = word.replace(/^["']|["']$/g, '');
+  return (unquoted.split('/').pop() ?? unquoted).toLowerCase();
+}
+
 /**
- * The program a command runs, as its family: env assignments, sudo and env are skipped and a
- * path is cut to its name ("FOO=1 sudo /usr/bin/git push" is "git").
+ * The program a command runs, as its family: env assignments and env are skipped and a path is
+ * cut to its name ("FOO=1 /usr/bin/git push" is "git"). Returns empty for privileged (`sudo`),
+ * chained/metacharacter, or shell-interpreter commands so they never batch-fold.
  */
 export function commandFamily(command: string): string {
-  const words = command.trim().split(/\s+/);
+  const trimmed = command.trim();
+  if (!trimmed || SHELL_METACHAR_RE.test(trimmed)) return '';
+  const words = trimmed.split(/\s+/);
   let index = 0;
-  while (index < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index]) || words[index] === 'sudo' || words[index] === 'env')) index += 1;
+  while (index < words.length) {
+    const word = words[index];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
+      index += 1;
+      continue;
+    }
+    if (programName(word) === 'env') {
+      index += 1;
+      while (index < words.length && words[index].startsWith('-')) index += 1;
+      continue;
+    }
+    break;
+  }
   const program = words[index] ?? '';
-  return (program.split('/').pop() ?? program).replace(/^["']|["']$/g, '').toLowerCase();
+  const name = programName(program);
+  if (!name || UNSAFE_PROGRAMS.has(name)) return '';
+  if (words.some((word) => SUDO_TOKEN_RE.test(word))) return '';
+  return name;
 }
 
 function foldIdOf(item: AttentionItem): { agentId: string; kind: FoldKind; family?: string } | null {
@@ -52,6 +79,9 @@ function foldIdOf(item: AttentionItem): { agentId: string; kind: FoldKind; famil
     case 'proposal':
       return { agentId: item.ownerId, kind: item.kind };
     case 'approval': {
+      if (item.detail.warning?.trim()) return null;
+      const decisions = item.detail.decisions ?? ['allow-once', 'deny'];
+      if (!decisions.includes('allow-once')) return null;
       const family = commandFamily(item.detail.command ?? item.title);
       return family ? { agentId: item.ownerId, kind: 'approval', family } : null;
     }

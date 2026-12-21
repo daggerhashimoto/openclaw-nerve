@@ -178,4 +178,105 @@ describe('useLater fault tolerance', () => {
     await flush(50);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('aborts an in-flight GET and ignores its stale payload when put or bringBack runs', async () => {
+    const parkedEntry = { key: 'tasks:r1:review', wake: 'time' as const, until: NOW + HOUR, parkedAt: NOW - MINUTE };
+    let getSignal: AbortSignal | undefined;
+    let resolveGet!: (res: Response) => void;
+
+    global.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        return Promise.resolve(makeResponse(JSON.stringify({ ok: true, removed: true }), 200));
+      }
+      getSignal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve) => {
+        resolveGet = resolve;
+      });
+    }) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useLater({ active: true }));
+    await flush();
+    expect(getSignal).toBeDefined();
+
+    // Local put aborts the earlier GET and keeps the new entry even if that GET resolves late.
+    act(() => { result.current.put(parkedEntry); });
+    expect(getSignal!.aborted).toBe(true);
+    await act(async () => {
+      resolveGet(makeResponse(JSON.stringify({ later: [] }), 200));
+      await Promise.resolve();
+    });
+    expect(result.current.entries.get(parkedEntry.key)).toEqual(parkedEntry);
+
+    // Start another poll, then bringBack while it is in flight; stale GET cannot re-park it.
+    await flush(LATER_POLL_MS);
+    const secondSignal = getSignal;
+    let woke: number | null = null;
+    act(() => { woke = result.current.bringBack(parkedEntry.key); });
+    expect(woke).not.toBeNull();
+    expect(secondSignal!.aborted).toBe(true);
+    await act(async () => {
+      resolveGet(makeResponse(JSON.stringify({ later: [parkedEntry] }), 200));
+      await Promise.resolve();
+    });
+    expect(result.current.entries.get(parkedEntry.key)?.until).toBe(woke);
+  });
+
+  it('refreshes on window.focus and coalesces focus right after visibilitychange', async () => {
+    const fetchMock = vi.fn(async () => makeResponse(JSON.stringify({ later: [] }), 200));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    renderHook(() => useLater({ active: true }));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    setVisibility('hidden');
+    fetchMock.mockClear();
+    setVisibility('visible');
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // A later desktop window focus triggers a fresh read.
+    await flush(500);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses bringBack offline without mutating localStorage and reverts optimistic wake when DELETE fails', async () => {
+    const parkedEntry = { key: 'tasks:r1:review', wake: 'time' as const, until: NOW + HOUR, parkedAt: NOW - MINUTE };
+    let deleteFails = false;
+    const deleteCalls: string[] = [];
+
+    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        deleteCalls.push(String(input));
+        if (deleteFails) return makeResponse('{"error":"server failed"}', 500);
+        return makeResponse(JSON.stringify({ ok: true, removed: true }), 200);
+      }
+      return makeResponse(JSON.stringify({ later: [parkedEntry] }), 200);
+    }) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useLater({ active: true }));
+    await flush();
+    expect(result.current.entries.get(parkedEntry.key)).toEqual(parkedEntry);
+
+    setOnline(false);
+    let offlineResult: number | null = 0;
+    act(() => { offlineResult = result.current.bringBack(parkedEntry.key); });
+    expect(offlineResult).toBeNull();
+    expect(deleteCalls).toHaveLength(0);
+    expect(result.current.entries.get(parkedEntry.key)).toEqual(parkedEntry);
+    expect(result.current.status.state).toBe('error');
+    expect(JSON.parse(localStorage.getItem('nerve:attention:later') ?? '[]')).toEqual([parkedEntry]);
+
+    // Back online, a failed DELETE restores the parked entry and surfaces an error.
+    setOnline(true);
+    await flush();
+    deleteFails = true;
+    act(() => { result.current.bringBack(parkedEntry.key); });
+    await flush();
+    expect(deleteCalls).toHaveLength(1);
+    expect(result.current.entries.get(parkedEntry.key)).toEqual(parkedEntry);
+  });
 });

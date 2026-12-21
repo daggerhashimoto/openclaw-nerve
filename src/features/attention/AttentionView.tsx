@@ -78,7 +78,7 @@ import {
   NOT_CONNECTED,
   reasonFor,
 } from './briefCopy';
-import { FIRST_RUN_WINDOW_MS, sourcesAllLive } from './buildAttention';
+import { FAILURE_WINDOW_MS, FIRST_RUN_WINDOW_MS, sourcesAllLive } from './buildAttention';
 import { answeringAsks, askChatKeys, asksRead, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
 import {
   batchReceiptText,
@@ -344,9 +344,46 @@ export interface AttentionViewProps {
   onOpen: (target: OpenTarget) => void;
 }
 
-export const AttentionView = memo(function AttentionView({ active, compact, kanbanEnabled, onOpen, night = false }: AttentionViewProps) {
+interface AttentionViewInnerProps extends AttentionViewProps {
+  sessionCtx: ReturnType<typeof useSessionContext>;
+}
+
+function areAttentionInnerPropsEqual(prev: AttentionViewInnerProps, next: AttentionViewInnerProps): boolean {
+  if (!prev.active && !next.active) return true;
+  return (
+    prev.active === next.active &&
+    prev.compact === next.compact &&
+    prev.kanbanEnabled === next.kanbanEnabled &&
+    prev.onOpen === next.onOpen &&
+    prev.night === next.night &&
+    prev.sessionCtx === next.sessionCtx
+  );
+}
+
+export const AttentionView = memo(
+  function AttentionView(props: AttentionViewProps) {
+    const sessionCtx = useSessionContext();
+    return <AttentionViewInner {...props} sessionCtx={sessionCtx} />;
+  },
+  (prev, next) =>
+    (!prev.active && !next.active) ||
+    (prev.active === next.active &&
+      prev.compact === next.compact &&
+      prev.kanbanEnabled === next.kanbanEnabled &&
+      prev.onOpen === next.onOpen &&
+      prev.night === next.night),
+);
+
+const AttentionViewInner = memo(function AttentionViewInner({
+  active,
+  compact,
+  kanbanEnabled,
+  onOpen,
+  night = false,
+  sessionCtx,
+}: AttentionViewInnerProps) {
   const { tasks, proposals, crons, sources: polled, refresh } = useAttentionSources({ active, kanbanEnabled });
-  const { sessions, sessionsLoading, sessionsReady, sessionsError, sessionsUpdatedAt, refreshSessions, agentStatus, streamedTokens, busyState, replyMarkers } = useSessionContext();
+  const { sessions, sessionsLoading, sessionsReady, sessionsError, sessionsUpdatedAt, refreshSessions, agentStatus, streamedTokens, busyState, replyMarkers } = sessionCtx;
   const questions = useQuestionsContext();
   const gateway = useGateway();
   const { connectionState } = gateway;
@@ -369,7 +406,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const [lastLook, setLastLook] = useState(() => readLastLook());
   const [lookStart, setLookStart] = useState(() => Date.now());
   const [sinceDone, setSinceDone] = useState(false);
-  const [runWindow] = useState(() => lastLook ?? Date.now() - FIRST_RUN_WINDOW_MS);
   const [tick, setTick] = useState(() => Date.now());
   const [link, setLink] = useState<Link>(() => ({ seen: connected ? 'connected' : 'none', lostAt: null, reconnects: 0 }));
   const [expandedStore] = useState(() => createExpandedStore());
@@ -459,13 +495,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     });
   }, [connectionState]);
 
-  const latestSessionAt = useMemo(
-    () => sessions.reduce((max, s) => Math.max(max, sessionActivityMs(s)), 0),
-    [sessions],
-  );
-  const now = Math.max(currentTick, latestSessionAt, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
-  const dayStart = startOfLocalDay(now);
-
   useEffect(() => {
     const wasConnected = prevConnectedRef.current;
     prevConnectedRef.current = connected;
@@ -478,7 +507,29 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const progressEnabled = active && connected && !sessionsError && sessionsReady !== false &&
     gateway.nativeAttention?.progress && gateway.methods?.has('progressCard.get');
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
+
+  const latestSessionAt = useMemo(
+    () => sessions.reduce((max, s) => Math.max(max, sessionActivityMs(s)), 0),
+    [sessions],
+  );
+  const baseNow = Math.max(
+    currentTick,
+    latestSessionAt,
+    approvals.status.checkedAt ?? 0,
+    ...POLLED.map((source) => polled[source].checkedAt ?? 0),
+  );
+  const dayStart = startOfLocalDay(baseNow);
+  // Derive the cron run window dynamically so overnight tabs advance across midnight and stay bounded.
+  const defaultRunWindow = Math.max(
+    currentLookStart - FIRST_RUN_WINDOW_MS,
+    dayStart - FIRST_RUN_WINDOW_MS,
+  );
+  const runWindow = Math.max(
+    dayStart - FAILURE_WINDOW_MS,
+    currentLastLook ?? defaultRunWindow,
+  );
   const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart, since: Math.min(runWindow, dayStart), signal: refreshSignal });
+  const now = Math.max(baseNow, cronRuns.status.checkedAt ?? 0, cronRuns.dayStatus.checkedAt ?? 0);
   const laterList = useLater({ active, signal: refreshSignal });
   const { seen, status: seenStatus, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
 
@@ -659,14 +710,16 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     });
     const chatParts = trackedChatKeys.map((key) => {
       const session = byKey.get(key);
-      const at = sessionActivityMs(session);
-      return `${key}:${at}:${session && isSessionLive(session, busyState, agentStatus) ? 1 : 0}`;
+      const live = session && isSessionLive(session, busyState, agentStatus) ? 1 : 0;
+      const at = live ? 'live' : sessionActivityMs(session);
+      return `${key}:${at}:${live}`;
     });
     const perKey: Record<string, string> = {};
     for (const key of summaryKeys) {
       const session = byKey.get(key);
-      const at = sessionActivityMs(session);
       const live = session && isSessionLive(session, busyState, agentStatus) ? 1 : 0;
+      // Omit rolling activity timestamps while a session is live so active runs do not re-trigger summaries.
+      const at = live ? 'live' : sessionActivityMs(session);
       const ended = endedByKey.get(key) ?? '';
       const itemAt = itemStamps.get(key) ?? '';
       perKey[key] = `${at}:${live}:${ended}:${itemAt}`;
@@ -916,7 +969,8 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     heldFailing = heldFailing.filter((key) => !next.has(key));
     heldDecide = heldDecide.filter((key) => !next.has(key));
   }
-  const held = new Set([...heldFailing, ...heldDecide]);
+  const heldKey = [...heldFailing, ...heldDecide].join('\n');
+  const held = useMemo(() => new Set(heldKey ? heldKey.split('\n') : []), [heldKey]);
   const heldCount = held.size;
 
   const visible = (items: AttentionItem[]) => items.filter((item) => !isHidden(item));
@@ -931,9 +985,15 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const finishedItems = visible(finished.items);
   const actionable = (items: AttentionItem[]) => items.filter((item) => !pendingOf(item));
 
-  const actionableQuestions = activeQuestions.filter(
-    (prompt) => !deferred.pendingOf(questionNavKey(prompt.id)),
-  );
+  const pendingQuestionIdsKey = activeQuestions
+    .filter((prompt) => Boolean(deferred.pendingOf(questionNavKey(prompt.id))))
+    .map((prompt) => prompt.id)
+    .join('\n');
+  const actionableQuestions = useMemo(() => {
+    if (!pendingQuestionIdsKey) return activeQuestions;
+    const pendingSet = new Set(pendingQuestionIdsKey.split('\n'));
+    return activeQuestions.filter((prompt) => !pendingSet.has(prompt.id));
+  }, [activeQuestions, pendingQuestionIdsKey]);
 
   const [preferPlate, setPreferPlate] = useState<string | null>(null);
   const decidePlateCandidates = actionable(decide)
@@ -1091,10 +1151,18 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   // and not on its way out. The label says so on both layouts ("Reply to" rather than "Ask").
   // The first such question per session is the one the label speaks for, and the text goes to it,
   // even when an older one of that session sits parked.
-  const replyTo = new Map<string, string>();
-  if (questions?.canResolve !== false) {
-    for (const p of actionableQuestions) for (const key of promptSessions(p)) if (!replyTo.has(key)) replyTo.set(key, p.id);
-  }
+  const canResolveQuestions = questions?.canResolve !== false;
+  const replyTo = useMemo(() => {
+    const map = new Map<string, string>();
+    if (canResolveQuestions) {
+      for (const p of actionableQuestions) {
+        for (const key of promptSessions(p)) {
+          if (!map.has(key)) map.set(key, p.id);
+        }
+      }
+    }
+    return map;
+  }, [canResolveQuestions, actionableQuestions]);
   const hasQuestions = Boolean(questions);
   const routeAsk = useMemo(
     () =>
@@ -1290,7 +1358,12 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const bringBackLater = laterList.bringBack;
   const bringBack = useCallback((key: string) => {
     const parked = allParkedRef.current.find((entry) => entry.item.key === key);
-    setTick(bringBackLater(parked?.entry.key ?? key));
+    const woke = bringBackLater(parked?.entry.key ?? key);
+    if (woke === null) {
+      if (parked) announce(`Could not bring back ‘${parked.item.title}’ while offline.`);
+      return;
+    }
+    if (typeof woke === 'number') setTick(woke);
     setRevealed((prev) => new Set([...prev, key]));
     focusRequest.current = { key, fallback: ['attention-needs-you', 'attention-headline'] };
     if (parked) announce(`‘${parked.item.title}’ is back.`);
@@ -1413,11 +1486,12 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     baseSummaryKeySet: new Set<string>(),
     summaries: {} as Record<string, ThreadSummary>,
     askedSummaries: new Set<string>() as ReadonlySet<string>,
+    isOnline: true,
   });
   const readSummary = useCallback((sessionKey: string) => {
     const cur = summaryLookupRef.current;
     const summary = cur.summaries[sessionKey];
-    return { summary, awaited: summaryAwaited(summary, cur.askedSummaries.has(sessionKey)) };
+    return { summary, awaited: cur.isOnline && summaryAwaited(summary, cur.askedSummaries.has(sessionKey)) };
   }, []);
   const toggle = useCallback((item: AttentionItem) => {
     const opened = expandedStore.toggle(item.key);
@@ -1516,7 +1590,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   }, [nextItemSummaryId]);
   const summaryOf = (item: AttentionItem) => (item.detail.sessionKey ? summaries[item.detail.sessionKey] : undefined);
   const summaryAwaitedOf = (item: AttentionItem) =>
-    item.detail.sessionKey
+    isOnline && item.detail.sessionKey
       ? summaryAwaited(summaries[item.detail.sessionKey], askedSummaries.has(item.detail.sessionKey))
       : false;
 
@@ -1540,7 +1614,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     laterOpsRef.current = { stampOf: board.stampOf };
     allParkedRef.current = allParkedItems;
     refreshStateRef.current = { polled, summaries, isOnline };
-    summaryLookupRef.current = { baseSummaryKeySet, summaries, askedSummaries };
+    summaryLookupRef.current = { baseSummaryKeySet, summaries, askedSummaries, isOnline };
     keyboardModeRef.current = keyboardMode;
     undoStateRef.current = { plateCommitted, slotsBoard };
   });
@@ -1860,10 +1934,10 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     </div>
   );
 
-  const agentName = (agentId: string) => {
+  const agentName = useCallback((agentId: string) => {
     const name = agentNames.get(agentId);
     return name && !isPlaceholderIdentityName(name) ? name : agentId;
-  };
+  }, [agentNames]);
 
   const renderDecideRows = (items: AttentionItem[], order: { newKeys: ReadonlySet<string> }) => {
     const rowOptions: RowOptions = { nav: true, later: true, swipe: true };
@@ -1887,7 +1961,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           const who = agentName(fold.agentId);
           const action = foldAction(fold);
           const able =
-            actionsFor(fold.items[0], kanbanEnabled).primary === action &&
+            fold.items.every((item) => actionsFor(item, kanbanEnabled).primary === action) &&
             !(fold.kind === 'approval' && !connected) &&
             !deferred.pendingOf(fold.key);
           return (
@@ -2178,7 +2252,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       swipe: true,
     });
 
-  const unreadReplies = night && replyMarkers?.size ? (
+  const unreadReplies = active && night && replyMarkers?.size ? (
     <NightReplies now={now} onOpen={onOpen} nameOf={nameOfSession} hueFor={hueFor}
       prompts={promptSessionKeys} decisions={otherDecisions} answered={board.answered} />
   ) : null;
@@ -2388,7 +2462,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   // behind the "N new · Show" pill so every clause jumps to a visible row, and includes active
   // ask_user prompts that arrived while away (without duplicating sessions already covered by a
   // newly yielded chat ask).
-  const sinceLine = (() => {
+  const sinceLine = useMemo(() => {
     if (compact || (!(!hideNew || sourcesReady)) || currentSinceDone) return null;
     const visibleSinceWaiting = board.lanes.waiting.filter(
       (item) =>
@@ -2427,7 +2501,25 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       tasks: kanbanEnabled ? tasks : [],
       nameOf: agentName,
     });
-  })();
+  }, [
+    compact,
+    hideNew,
+    sourcesReady,
+    currentSinceDone,
+    board,
+    held,
+    isHidden,
+    promptSessionKeys,
+    replyTo,
+    currentLastLook,
+    now,
+    currentLookStart,
+    actionableQuestions,
+    brief.finished,
+    kanbanEnabled,
+    tasks,
+    agentName,
+  ]);
 
   const jumpToClause = (clause: SinceClause) => {
     const find = () => {
@@ -2675,6 +2767,15 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     && boardSources.asks?.state !== 'loading'
     && laterList.status.state !== 'loading';
 
+  const todayCounts = useMemo(
+    () => ({ failing: counts.failing, waiting: counts.waiting }),
+    [counts.failing, counts.waiting],
+  );
+  const todayCronRuns = useMemo(
+    () => ({ ...cronRuns, status: cronRuns.dayStatus }),
+    [cronRuns],
+  );
+
   const todayProps = {
     compact,
     now,
@@ -2685,10 +2786,10 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     agentStatus,
     busyState,
     board,
-    counts: { failing: counts.failing, waiting: counts.waiting },
+    counts: todayCounts,
     summaries,
     askedSummaries,
-    cronRuns: { ...cronRuns, status: cronRuns.dayStatus },
+    cronRuns: todayCronRuns,
     agentNames,
     replies,
     disconnectedSince,
@@ -3036,7 +3137,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       </div>
     </div>
   );
-});
+}, areAttentionInnerPropsEqual);
 
 function SourceLine({
   sources,

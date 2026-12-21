@@ -13,7 +13,15 @@
 
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
-import { addSeen, readSeen, SEEN_CAP } from './attentionStorage';
+import {
+  addPendingSeen,
+  addSeen,
+  readPendingSeen,
+  readSeen,
+  removePendingSeen,
+  SEEN_CAP,
+  writeSeen,
+} from './attentionStorage';
 import type { SourceStatus } from './types';
 
 const SEEN_URL = '/api/attention/seen';
@@ -56,6 +64,9 @@ export interface SeenList {
 export function useSeen({ active, signal = 0 }: { active: boolean; signal?: number }): SeenList {
   const [seen, setSeen] = useState<ReadonlySet<string>>(readSeen);
   const seenRef = useRef<ReadonlySet<string>>(seen);
+  const pendingRef = useRef<Set<string>>(new Set(readPendingSeen()));
+  const markEpochRef = useRef(0);
+  const markedAtEpochRef = useRef<Map<string, number>>(new Map());
   const [status, setStatus] = useState<SourceStatus>({ state: 'loading' });
   const statusRef = useRef(status);
   useLayoutEffect(() => {
@@ -99,6 +110,7 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
       const nextController = new AbortController();
       controller = nextController;
       inFlight = true;
+      const askEpoch = markEpochRef.current;
       let timedOut = false;
       const timeoutPromise = new Promise<never>((_resolve, reject) => {
         timeoutId = setTimeout(() => {
@@ -124,19 +136,59 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
           localUnion.size > SEEN_CAP
             ? new Set([...localUnion].slice(-SEEN_CAP))
             : localUnion;
-        // A key the server lacks was marked here before it kept any, or while it was out of reach.
-        // Once its list is full, a missing key has aged out instead: sending it back would push
-        // newer marks out, and two devices would trade them on every read.
-        const unsent = keys.length < SEEN_CAP ? [...cappedLocal].filter((key) => !onServer.has(key)) : [];
+
+        // Track locally marked keys waiting for server upload separately from aged-out cache keys,
+        // so offline/failed/raced marks survive even when the server list is already at SEEN_CAP.
+        const persistedPending = readPendingSeen();
+        const pendingUnion = new Set<string>(pendingRef.current);
+        for (const key of persistedPending) {
+          pendingUnion.delete(key);
+          pendingUnion.add(key);
+        }
+        const confirmedOnServer: string[] = [];
+        const stillPending: string[] = [];
+        for (const key of pendingUnion) {
+          if (onServer.has(key)) confirmedOnServer.push(key);
+          else stillPending.push(key);
+        }
+        if (confirmedOnServer.length > 0) {
+          for (const key of confirmedOnServer) pendingRef.current.delete(key);
+          removePendingSeen(confirmedOnServer);
+        }
+        const cappedPending = stillPending.slice(-SEEN_CAP);
+        const pendingSet = new Set(cappedPending);
+
+        // Marks whose POST succeeded while this GET was in flight stay at the newest tail too.
+        const racedConfirmed: string[] = [];
+        for (const [key, markedEpoch] of markedAtEpochRef.current) {
+          if (markedEpoch > askEpoch && !onServer.has(key) && !pendingSet.has(key)) {
+            racedConfirmed.push(key);
+          }
+        }
+        const tailKeys = [...racedConfirmed, ...cappedPending].slice(-SEEN_CAP);
+        const tailSet = new Set(tailKeys);
+
+        // When the server is below cap, bootstrap any pre-existing local keys it lacks too.
+        const legacyUnsent =
+          keys.length < SEEN_CAP
+            ? [...cappedLocal].filter((key) => !onServer.has(key) && !tailSet.has(key))
+            : [];
+        const unsent = [...legacyUnsent, ...cappedPending].slice(-SEEN_CAP);
+
         const isInitial = statusRef.current.state === 'loading';
-        const hasServerAdditions = keys.some((key) => !persisted.has(key));
-        if (hasServerAdditions) addSeen(keys);
-        // Place server keys at the newest tail so a full 500-key server list is retained whole,
-        // while an empty server response preserves cappedLocal.
+        // Place server keys ahead of aged local keys and keep pending/raced marks at the newest tail.
         const mergedList = keys.length > 0
-          ? [...[...cappedLocal].filter((key) => !onServer.has(key)), ...keys]
-          : [...cappedLocal];
-        const cappedMerged = new Set(mergedList.slice(-SEEN_CAP));
+          ? [...[...cappedLocal].filter((key) => !onServer.has(key) && !tailSet.has(key)), ...keys, ...tailKeys]
+          : [...[...cappedLocal].filter((key) => !tailSet.has(key)), ...tailKeys];
+        const cappedMergedList = mergedList.slice(-SEEN_CAP);
+        const cappedMerged = new Set(cappedMergedList);
+
+        const hasServerAdditions = keys.some((key) => !persisted.has(key));
+        const hasTailAdditions = tailKeys.some((key) => !persisted.has(key));
+        if (hasServerAdditions || hasTailAdditions) {
+          writeSeen(cappedMergedList);
+        }
+
         const membershipChanged =
           cappedMerged.size !== seenRef.current.size ||
           [...cappedMerged].some((key) => !seenRef.current.has(key));
@@ -153,7 +205,15 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
           if (isInitial) startTransition(commit);
           else commit();
         }
-        if (unsent.length > 0) postSeen(unsent).catch(() => {});
+        if (unsent.length > 0) {
+          postSeen(unsent)
+            .then(() => {
+              const uploaded = new Set(unsent);
+              for (const key of uploaded) pendingRef.current.delete(key);
+              removePendingSeen(uploaded);
+            })
+            .catch(() => {});
+        }
       } catch (err) {
         if (cancelled || (nextController.signal.aborted && !timedOut)) return;
         const error = timedOut ? 'Timed out' : (err instanceof Error ? err.message : String(err));
@@ -240,13 +300,38 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
   }, [active, signal]);
 
   const mark = useCallback((keys: string[]) => {
-    if (keys.some((key) => !seenRef.current.has(key))) {
-      const next = addSeen(keys);
+    const clean = [...new Set(keys.filter(Boolean))];
+    if (clean.length === 0) return;
+    const epoch = ++markEpochRef.current;
+    for (const key of clean) {
+      pendingRef.current.delete(key);
+      pendingRef.current.add(key);
+      markedAtEpochRef.current.delete(key);
+      markedAtEpochRef.current.set(key, epoch);
+    }
+    while (pendingRef.current.size > SEEN_CAP) {
+      const oldest = pendingRef.current.keys().next().value;
+      if (oldest === undefined) break;
+      pendingRef.current.delete(oldest);
+    }
+    while (markedAtEpochRef.current.size > SEEN_CAP) {
+      const oldest = markedAtEpochRef.current.keys().next().value;
+      if (oldest === undefined) break;
+      markedAtEpochRef.current.delete(oldest);
+    }
+    addPendingSeen(clean);
+    if (clean.some((key) => !seenRef.current.has(key))) {
+      const next = addSeen(clean);
       seenRef.current = next;
       setSeen(next);
     }
-    // If this fails the keys stay marked here, and the next answer sends them up.
-    postSeen(keys).catch(() => {});
+    // If this fails the keys stay in the pending queue, and the next answer sends them up.
+    postSeen(clean)
+      .then(() => {
+        for (const key of clean) pendingRef.current.delete(key);
+        removePendingSeen(clean);
+      })
+      .catch(() => {});
   }, []);
 
   return { seen, status, mark };

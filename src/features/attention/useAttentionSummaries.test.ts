@@ -960,6 +960,31 @@ describe('desk hardening regressions — AttentionView integration', () => {
     expect(bodies().at(-1)).toEqual({ sessionKeys: ['b'] });
   });
 
+  it('still asks for the batches after one whose chats all moved on', async () => {
+    fetchMock.mockImplementation((_url, init) => new Promise<Response>((resolve, reject) => {
+      const batch = (JSON.parse(String(init?.body ?? '{}')) as { sessionKeys: string[] }).sessionKeys;
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+      setTimeout(() => resolve(respond(200, {
+        summaries: Object.fromEntries(batch.map((k) => [k, { status: 'ready', text: k, lastSpeaker: 'operator', judged: true }])),
+      })), 1_000);
+    }));
+    const keys = Array.from({ length: SUMMARY_CLIENT_BATCH_SIZE * 3 }, (_, i) => `k${i}`);
+    const inSecondBatch = (i: number) => i >= SUMMARY_CLIENT_BATCH_SIZE && i < SUMMARY_CLIENT_BATCH_SIZE * 2;
+    const signals = (moved: boolean) => Object.fromEntries(
+      keys.map((k, i) => [k, moved && inSecondBatch(i) ? '200:0::' : '100:0::']),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ keySignals }) => useAttentionSummaries({ active: true, sessionKeys: keys, signal: '', forceSignal: '', keySignals }),
+      { initialProps: { keySignals: signals(false) } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+    rerender({ keySignals: signals(true) });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+
+    expect(keys.filter((k) => result.current[k]?.status !== 'ready')).toEqual([]);
+  });
+
   it('omits rolling activity updates while a session is live so active turns do not storm summaries', async () => {
     const liveKey = 'agent:forge:main';
     const idleKey = 'agent:linus:main';

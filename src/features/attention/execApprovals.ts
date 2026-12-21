@@ -333,8 +333,9 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
   }, [active, connected, hasRpc, reloads, signal]);
 
   // A request lands at once; a resolve (from here, a channel or another client) reads the list again.
+  // Off screen too: a Desk that comes back with an old list would hold the approval behind "1 new".
   useEffect(() => {
-    if (!subscribe || !active || !hasRpc) return;
+    if (!subscribe || !hasRpc) return;
     return subscribe((event: GatewayEvent) => {
       if (event.event === 'exec.approval.requested') {
         const entry = normalizeApproval(event.payload);
@@ -359,7 +360,7 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
         setReloads((n) => n + 1);
       }
     });
-  }, [subscribe, active, hasRpc]);
+  }, [subscribe, hasRpc]);
 
   return { approvals, status: hasRpc ? status : OFF_STATUS, reload, forget };
 }

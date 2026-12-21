@@ -240,9 +240,9 @@ describe('NativePushDelivery', () => {
     expect(push.send).not.toHaveBeenCalled();
   });
 
-  it('suppresses a ring when the call ends while the agent name lookup is still in flight', async () => {
+  it('suppresses both ring and spurious call-ended when the call ends while the agent name lookup is still in flight', async () => {
     const store = new NativeDeviceStore();
-    const { key } = register(store, 'phone');
+    register(store, 'phone');
     const push = provider();
     const delivery = new NativePushDelivery({ store, provider: push, now: () => NOW });
 
@@ -279,10 +279,7 @@ describe('NativePushDelivery', () => {
     resolveName('Linus');
     await Promise.all([ringPromise, endPromise]);
 
-    expect(push.send).toHaveBeenCalledTimes(1);
-    const [, data] = (push.send as ReturnType<typeof vi.fn>).mock.calls[0];
-    const opened = JSON.parse(openPayload(key, data.d, { n: data.n, c: data.c })) as { type: string };
-    expect(opened.type).toBe('call-ended');
+    expect(push.send).not.toHaveBeenCalled();
   });
 
   it('serializes incoming ring and call-ended sends for the same call so ring never overwrites call-ended', async () => {

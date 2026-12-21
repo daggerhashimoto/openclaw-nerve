@@ -77,6 +77,10 @@
             android:exported="false"
             android:foregroundServiceType="phoneCall" />
 
+        <receiver
+            android:name=".call.CallDeclineReceiver"
+            android:exported="false" />
+
         <service
             android:name=".call.OngoingCallService"
             android:exported="false"

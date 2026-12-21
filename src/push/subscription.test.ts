@@ -402,6 +402,26 @@ describe('loadPushSnapshot', () => {
     expect(await loadPushSnapshot()).toEqual({ status: 'enabled', endpoint: ENDPOINT });
   });
 
+  it('reports disabled when server registration returns a non-ok status in loadPushSnapshot', async () => {
+    installBrowser({ permission: 'granted', existing: fakeSubscription() });
+    serverRoutes({
+      '/api/push/subscribe': () => ({ ok: false, status: 500, json: async () => ({}) }),
+    });
+
+    expect(await loadPushSnapshot()).toEqual({ status: 'disabled' });
+  });
+
+  it('does not churn a subscription whose applicationServerKey is null unless the server rejects it with 409', async () => {
+    const keyless = fakeSubscription(null, 'https://fcm.googleapis.com/fcm/send/keyless');
+    installBrowser({ permission: 'granted', existing: keyless });
+
+    const snapshot = await loadPushSnapshot();
+
+    expect(snapshot).toEqual({ status: 'enabled', endpoint: 'https://fcm.googleapis.com/fcm/send/keyless' });
+    expect(keyless.unsubscribe).not.toHaveBeenCalled();
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+  });
+
   it('keeps reporting enabled from local state when the server is unreachable', async () => {
     installBrowser({ permission: 'granted', existing: fakeSubscription() });
     fetchMock.mockRejectedValue(new Error('offline'));
@@ -497,5 +517,21 @@ describe('releasePushForSignOut', () => {
     await releasePushForSignOut(50);
 
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('posts sign-out over window.NerveAndroid and resolves when Android acknowledges', async () => {
+    vi.stubEnv('PROD', false);
+    const postMessage = vi.fn((raw: string) => {
+      if (JSON.parse(raw).type === 'sign-out') {
+        queueMicrotask(() => window.dispatchEvent(new CustomEvent('nerve-android:sign-out-done')));
+      }
+    });
+    (window as unknown as { NerveAndroid?: { postMessage: typeof postMessage } }).NerveAndroid = { postMessage };
+    try {
+      await releasePushForSignOut(1000);
+      expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ type: 'sign-out' }));
+    } finally {
+      delete (window as unknown as { NerveAndroid?: unknown }).NerveAndroid;
+    }
   });
 });

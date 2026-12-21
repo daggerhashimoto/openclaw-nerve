@@ -94,8 +94,8 @@ object CallNotifications {
         val answer = PendingIntent.getActivity(
             context, REQ_ANSWER, IncomingCallActivity.intent(context, message, deadline, answer = true), FLAGS,
         )
-        val decline = PendingIntent.getService(
-            context, REQ_DECLINE, IncomingCallService.declineIntent(context, message), FLAGS,
+        val decline = PendingIntent.getBroadcast(
+            context, REQ_DECLINE, CallDeclineReceiver.intent(context, message), FLAGS,
         )
         val person = caller(message)
         val builder = NotificationCompat.Builder(context, if (fallback) CHANNEL_INCOMING_FALLBACK else CHANNEL_INCOMING)

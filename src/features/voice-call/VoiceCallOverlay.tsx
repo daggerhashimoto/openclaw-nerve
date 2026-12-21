@@ -371,7 +371,7 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
                   onClick={() => { void end(); }}
                   disabled={state.phase === 'ending'}
                   aria-label="End call"
-                  className="flex size-16 items-center justify-center rounded-full bg-destructive text-white shadow-md disabled:opacity-50"
+                  className="flex size-16 items-center justify-center rounded-full bg-destructive text-destructive-foreground shadow-md disabled:opacity-50"
                   data-testid="voice-call-end"
                 >
                   {state.phase === 'ending' ? <Loader2 size={24} className="animate-spin" /> : <PhoneOff size={24} />}

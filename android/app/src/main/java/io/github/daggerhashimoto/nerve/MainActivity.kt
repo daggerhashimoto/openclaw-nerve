@@ -418,12 +418,12 @@ class MainActivity : ComponentActivity() {
     private fun startCall() {
         if (inCall) return
         inCall = true
-        signal.start(System.currentTimeMillis(), recording.supported)
+        signal.start(System.currentTimeMillis(), recording.supported, pageManaged = pageReportsCalls)
         OngoingCallService.start(this)
         callAudio.start()
-        // The signal ends the call only after it has shown the app recording; a
-        // phone that never reports it within the grace window falls back to the
-        // WebView's own state (see RecordingSignal).
+        // When the page does not report its own calls, the signal ends the call
+        // only after it has shown the app recording; a phone that never reports
+        // it within the grace window falls back to the WebView's own state.
         if (signal.watching) {
             recording.start()
             handler.removeCallbacks(recordingPoll)
@@ -481,6 +481,11 @@ class MainActivity : ComponentActivity() {
             // then `true` while a call holds the microphone and `false` when it ends.
             "call-active" -> {
                 pageReportsCalls = true
+                if (signal.watching) {
+                    signal.disable()
+                    handler.removeCallbacks(recordingPoll)
+                    recording.stop()
+                }
                 if (message.optBoolean("active")) startCall() else endCall()
             }
             "audio-route" -> if (inCall && message.has("speaker")) callAudio.setSpeaker(message.optBoolean("speaker"))
@@ -488,6 +493,18 @@ class MainActivity : ComponentActivity() {
             // The page's call sheet rings only when this phone doesn't ring itself.
             "native-ring-query" -> reportNativeRing()
             "ring-silence" -> IncomingCallService.silence(this, message.optString("id").ifEmpty { null })
+            "sign-out" -> {
+                handler.removeCallbacks(signInPoll)
+                PushRegistrar.signOut(this) {
+                    reportNativeRing()
+                    if (::webView.isInitialized && !webViewGone && !isDestroyed && !isFinishing) {
+                        webView.evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('nerve-android:sign-out-done'))",
+                            null,
+                        )
+                    }
+                }
+            }
         }
     }
 

@@ -124,4 +124,26 @@ describe('VoicePhrasesModal', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save phrases' })).toBeEnabled();
   });
+
+  it('extracts JSON error messages instead of showing raw JSON when save fails', async () => {
+    globalThis.fetch = vi.fn((_input: string | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return Promise.resolve({
+          ok: false,
+          status: 429,
+          text: () => Promise.resolve(JSON.stringify({ error: 'Too many requests' })),
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ source: 'custom', stopPhrases: ['envoie'], cancelPhrases: ['annule'] }),
+      } as Response);
+    }) as typeof fetch;
+
+    renderModal('fr');
+    await screen.findByPlaceholderText('Send phrase 1...');
+    fireEvent.click(screen.getByRole('button', { name: 'Save phrases' }));
+
+    expect(await screen.findByText('Too many requests')).toBeInTheDocument();
+  });
 });

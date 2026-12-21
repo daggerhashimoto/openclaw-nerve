@@ -149,16 +149,39 @@ export function createNativeCallNotifier(
   // Ends are recorded synchronously before queuing, so a ring still awaiting its
   // name lookup sees that the call is over and never rings the phone.
   const endedCalls = new Set<string>();
+  const ringStatus = new Map<string, 'sent' | 'skipped'>();
+
+  const recordRingStatus = (id: string, status: 'sent' | 'skipped') => {
+    ringStatus.set(id, status);
+    if (ringStatus.size > 500) {
+      const oldest = ringStatus.keys().next().value;
+      if (oldest !== undefined) ringStatus.delete(oldest);
+    }
+  };
 
   return {
     onIncomingCall(request) {
       // A request that has already stopped ringing must not ring a phone.
-      if (request.state !== 'ringing' || request.ringUntil <= now()) return Promise.resolve();
+      if (request.state !== 'ringing') return Promise.resolve();
+      if (request.ringUntil <= now()) {
+        recordRingStatus(request.id, 'skipped');
+        return Promise.resolve();
+      }
       return inOrder(request.id, async () => {
-        if (endedCalls.has(request.id)) return;
+        if (endedCalls.has(request.id)) {
+          recordRingStatus(request.id, 'skipped');
+          return;
+        }
         const agentName = await nameFor(request.agentId);
-        if (endedCalls.has(request.id)) return;
-        if (request.ringUntil <= now()) return;
+        if (endedCalls.has(request.id)) {
+          recordRingStatus(request.id, 'skipped');
+          return;
+        }
+        if (request.ringUntil <= now()) {
+          recordRingStatus(request.id, 'skipped');
+          return;
+        }
+        recordRingStatus(request.id, 'sent');
         await delivery.sendToAll(buildIncomingCallMessage(request, now(), agentName));
       });
     },
@@ -166,10 +189,12 @@ export function createNativeCallNotifier(
       endedCalls.add(request.id);
       return inOrder(request.id, async () => {
         try {
+          if (ringStatus.get(request.id) === 'skipped') return;
           const agentName = await nameFor(request.agentId);
           await delivery.sendToAll(buildCallEndedMessage(request, now(), agentName));
         } finally {
           endedCalls.delete(request.id);
+          ringStatus.delete(request.id);
         }
       });
     },

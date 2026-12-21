@@ -108,4 +108,29 @@ class RecordingSignalTest {
         signal.observe(true, t0 + 101_000)
         assertEquals(State.LIVE, signal.state)
     }
+
+    @Test
+    fun pageManagedCallsDisableTheRecordingWatchdog() {
+        val signal = RecordingSignal()
+        signal.start(t0, supported = true, pageManaged = true)
+        assertEquals(State.UNAVAILABLE, signal.state)
+        assertFalse(signal.watching)
+        signal.observe(true, t0 + 1_000)
+        signal.observe(false, t0 + 2_000)
+        assertEquals(Decision.STOP_WATCHING, signal.decide(t0 + 2_000 + silence + 5_000))
+    }
+
+    @Test
+    fun disableDropsAnActiveWatchdogSoSilenceNeverEndsTheCall() {
+        val signal = started(supported = true)
+        signal.observe(true, t0 + 1_000)
+        assertEquals(State.LIVE, signal.state)
+
+        signal.disable()
+        assertEquals(State.UNAVAILABLE, signal.state)
+        assertFalse(signal.watching)
+
+        signal.observe(false, t0 + 2_000)
+        assertEquals(Decision.STOP_WATCHING, signal.decide(t0 + 2_000 + silence + 5_000))
+    }
 }

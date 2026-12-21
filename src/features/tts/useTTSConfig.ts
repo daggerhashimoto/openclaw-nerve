@@ -44,6 +44,7 @@ export function useTTSConfig(): UseTTSConfigReturn {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const fieldRevisions = useRef<Record<string, number>>({});
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
@@ -56,7 +57,14 @@ export function useTTSConfig(): UseTTSConfigReturn {
       .catch((e) => { setError(e.message); setLoading(false); });
   }, []);
 
-  const saveConfig = useCallback((patch: Record<string, unknown>) => {
+  const saveConfig = useCallback((
+    provider: keyof TTSVoiceConfig,
+    field: string,
+    value: string,
+    sentRevision: number,
+  ) => {
+    const patch = { [provider]: { [field]: value } };
+    const key = `${provider}.${field}`;
     fetch('/api/tts/config', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -64,10 +72,26 @@ export function useTTSConfig(): UseTTSConfigReturn {
     })
       .then((r) => {
         if (!r.ok) throw new Error(`TTS config request failed: ${r.status}`);
-        return r.json();
+        return r.json() as Promise<TTSVoiceConfig>;
       })
       .then((updated) => {
-        setConfig(updated);
+        setConfig((prev) => {
+          if (!prev) return updated;
+          if (fieldRevisions.current[key] !== sentRevision) {
+            return prev;
+          }
+          const serverSection = updated[provider] as Record<string, string> | undefined;
+          if (!serverSection || !Object.hasOwn(serverSection, field)) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [provider]: {
+              ...prev[provider],
+              [field]: serverSection[field],
+            },
+          };
+        });
         setSaved(true);
         clearTimeout(savedTimer.current);
         savedTimer.current = setTimeout(() => setSaved(false), 1500);
@@ -77,21 +101,22 @@ export function useTTSConfig(): UseTTSConfigReturn {
 
   const updateField = useCallback(
     (provider: keyof TTSVoiceConfig, field: string, value: string) => {
-      // Optimistic update
+      const key = `${provider}.${field}`;
+      const revision = (fieldRevisions.current[key] ?? 0) + 1;
+      fieldRevisions.current[key] = revision;
+
       setConfig((prev) => {
         if (!prev) return prev;
         return { ...prev, [provider]: { ...prev[provider], [field]: value } };
       });
 
-      const patch = { [provider]: { [field]: value } };
-      const key = `${provider}.${field}`;
       const isTextField = field === 'instructions' || field === 'voiceDescription' || field === 'styleInstruction' || field === 'style';
 
       if (isTextField) {
         clearTimeout(debounceTimers.current[key]);
-        debounceTimers.current[key] = setTimeout(() => saveConfig(patch), 500);
+        debounceTimers.current[key] = setTimeout(() => saveConfig(provider, field, value, revision), 500);
       } else {
-        saveConfig(patch);
+        saveConfig(provider, field, value, revision);
       }
     },
     [saveConfig],

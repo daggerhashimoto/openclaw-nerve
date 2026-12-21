@@ -380,6 +380,8 @@ export function useVoiceInput(
   const modeRef = useRef<'wake' | 'stop'>('wake');
   // Track pending timeouts for cleanup
   const pendingTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const consecutiveErrorCountRef = useRef(0);
   // Abort controller for an in-flight /api/transcribe request
   const transcribeAbortRef = useRef<AbortController | null>(null);
   // Monotonic dictation generation: invalidated when a new recording starts, dictation is discarded,
@@ -402,9 +404,26 @@ export function useVoiceInput(
     return id;
   }, []);
 
+  const clearRestartTimer = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      clearTimeout(restartTimerRef.current);
+      pendingTimersRef.current.delete(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  }, []);
+
   const stopStream = useCallback(() => {
-    streamRef.current?.getTracks().forEach(t => t.stop());
+    const stream = streamRef.current;
+    if (stream) {
+      stream.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
+    }
     streamRef.current = null;
+    if (mediaRecorderRef.current) {
+      mediaRecorderRef.current.onerror = null;
+    }
     mediaRecorderRef.current = null;
     chunksRef.current = [];
     releaseMicrophone(micOwner);
@@ -423,6 +442,7 @@ export function useVoiceInput(
     if (mode === 'wake' && microphoneHeldByOther(micOwner)) return;
     modeRef.current = mode;
     const startToken = ++recognitionStartTokenRef.current;
+    clearRestartTimer();
 
     // If we already have a running instance, abort it first
     if (recognitionRef.current) {
@@ -460,12 +480,14 @@ export function useVoiceInput(
       recognition.lang = resolveRecognitionLang(languageRef.current);
       recognitionRef.current = recognition;
       intentionalStopRef.current = false;
+      let instanceErrored = false;
       if (mode === 'stop') {
         // A session restarted mid-recording continues after what earlier sessions heard.
         browserPrefixRef.current = browserTranscriptRef.current ? `${browserTranscriptRef.current} ` : '';
       }
 
       recognition.onresult = (event: SpeechRecognitionEvent) => {
+        consecutiveErrorCountRef.current = 0;
         const currentMode = modeRef.current;
         if (currentMode === 'stop') {
           let full = browserPrefixRef.current;
@@ -544,15 +566,16 @@ export function useVoiceInput(
           return;
         }
         if (event.error === 'aborted') return;
-        // Transient error: restart
-        scheduleRestart();
+        instanceErrored = true;
+        scheduleRestart(true);
       };
 
       recognition.onend = () => {
         console.debug('[VOICE] onend, mode:', modeRef.current, 'intentional:', intentionalStopRef.current, 'state:', stateRef.current);
         if (intentionalStopRef.current || voiceCallActiveRef.current || isVoiceCallActive()) return;
-        // Unexpected end: restart
-        scheduleRestart();
+        if (instanceErrored) return;
+        consecutiveErrorCountRef.current = 0;
+        scheduleRestart(false);
       };
 
       try {
@@ -560,30 +583,43 @@ export function useVoiceInput(
         console.debug('[VOICE] started in mode:', mode);
       } catch (e) {
         console.warn('[VOICE] failed to start:', e);
-        // Try again after a delay
-        trackedTimeout(() => {
-          if (disposedRef.current || voiceCallActiveRef.current || isVoiceCallActive()) return;
-          if (wakeWordEnabledRef.current || stateRef.current === 'recording') {
-            ensureRecognitionRef.current(modeRef.current);
-          }
-        }, 2000);
+        instanceErrored = true;
+        scheduleRestart(true);
       }
     }, 200);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- refs are stable, deps are intentionally minimal to avoid recreation
-  }, [trackedTimeout, micOwner]);
+  }, [trackedTimeout, clearRestartTimer, micOwner]);
 
   const ensureRecognitionRef = useRef(ensureRecognition);
   ensureRecognitionRef.current = ensureRecognition;
 
-  const scheduleRestart = useCallback(() => {
+  const MAX_CONSECUTIVE_SPEECH_ERRORS = 6;
+
+  const scheduleRestart = useCallback((fromError = false) => {
     if (disposedRef.current || voiceCallActiveRef.current || isVoiceCallActive()) return;
+    if (restartTimerRef.current !== null) return;
     const mode = modeRef.current;
-    const delay = 500;
     if (mode === 'stop' && stateRef.current === 'recording') {
       browserSessionEndedRef.current = true;
     }
+
+    let delay = 500;
+    if (fromError) {
+      consecutiveErrorCountRef.current += 1;
+      if (consecutiveErrorCountRef.current >= MAX_CONSECUTIVE_SPEECH_ERRORS) {
+        console.warn('[VOICE] stopping speech recognition restarts after repeated errors');
+        if (mode === 'wake' && stateRef.current === 'listening') {
+          setVoiceState('idle');
+          setError('Voice recognition paused after repeated errors. Check your connection or microphone and try again.');
+        }
+        return;
+      }
+      delay = Math.min(500 * Math.pow(2, consecutiveErrorCountRef.current - 1), 30_000);
+    }
+
     console.debug('[VOICE] scheduling restart in', delay, 'ms, mode:', mode, 'state:', stateRef.current);
-    trackedTimeout(() => {
+    restartTimerRef.current = trackedTimeout(() => {
+      restartTimerRef.current = null;
       if (disposedRef.current || voiceCallActiveRef.current || isVoiceCallActive()) return;
       if (mode === 'wake' && wakeWordEnabledRef.current && (stateRef.current === 'listening' || stateRef.current === 'idle')) {
         stateRef.current = 'listening';
@@ -594,27 +630,67 @@ export function useVoiceInput(
         ensureRecognitionRef.current('stop');
       }
     }, delay);
-  }, [trackedTimeout]);
+  }, [trackedTimeout, setVoiceState]);
+
+  const recoverUnexpectedRecordingEnd = useCallback((message: string) => {
+    dictationGenRef.current += 1;
+    setInterimTranscript('');
+    resetBrowserTranscript();
+    wakeTriggeredRef.current = false;
+    recognitionStartTokenRef.current += 1;
+    clearRestartTimer();
+    intentionalStopRef.current = true;
+    try { recognitionRef.current?.abort(); } catch {
+      // Already stopped.
+    }
+    recognitionRef.current = null;
+
+    if (mediaRecorderRef.current) {
+      mediaRecorderRef.current.onstop = null;
+      mediaRecorderRef.current.onerror = null;
+      if (mediaRecorderRef.current.state === 'recording') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Recorder already inactive.
+        }
+      }
+    }
+    stopStream();
+    setError(message);
+    if (wakeWordEnabledRef.current && !voiceCallActiveRef.current && !isVoiceCallActive()) {
+      setVoiceState('listening');
+      ensureRecognitionRef.current('wake');
+    } else {
+      setVoiceState('idle');
+    }
+  }, [clearRestartTimer, resetBrowserTranscript, setVoiceState, stopStream]);
 
   // Action functions that use refs to avoid stale closures
   const doStartRecording = useCallback(async () => {
-    if (voiceCallActiveRef.current || isVoiceCallActive()) return;
+    if (voiceCallActiveRef.current || isVoiceCallActive()) {
+      wakeTriggeredRef.current = false;
+      return;
+    }
     if (stateRef.current === 'recording' || stateRef.current === 'transcribing' || isStartingRef.current) return;
     setError(null);
 
     if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      wakeTriggeredRef.current = false;
       setError('Voice input needs a secure HTTPS connection. Open Nerve over HTTPS and try again.');
       return;
     }
 
     const mediaDevices = navigator.mediaDevices;
     if (!mediaDevices?.getUserMedia) {
+      wakeTriggeredRef.current = false;
       setError('Voice input is not available in this browser. Try Safari on iOS or Chrome on Android.');
       return;
     }
 
     const MediaRecorderCtor = typeof window === 'undefined' ? undefined : window.MediaRecorder;
     if (!MediaRecorderCtor) {
+      wakeTriggeredRef.current = false;
       setError('This browser cannot record audio. Update Safari (iOS 14.3+) or Chrome and try again.');
       return;
     }
@@ -629,6 +705,8 @@ export function useVoiceInput(
     ensureAudioContext({ warm: true });
     // Stop recognition intentionally — we'll restart in stop mode after recording starts
     recognitionStartTokenRef.current += 1;
+    clearRestartTimer();
+    consecutiveErrorCountRef.current = 0;
     intentionalStopRef.current = true;
     try { recognitionRef.current?.abort(); } catch {
       /* already stopped */
@@ -649,6 +727,7 @@ export function useVoiceInput(
     try {
       stream = await mediaDevices.getUserMedia({ audio: true });
       if (disposedRef.current || startGen !== dictationGenRef.current || voiceCallActiveRef.current || isVoiceCallActive()) {
+        wakeTriggeredRef.current = false;
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -676,9 +755,14 @@ export function useVoiceInput(
       }
 
       if (!mr) {
+        wakeTriggeredRef.current = false;
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
         setError('This browser cannot record audio. Update Safari (iOS 14.3+) or Chrome and try again.');
+        setVoiceState(wakeWordEnabledRef.current ? 'listening' : 'idle');
+        if (wakeWordEnabledRef.current && !voiceCallActiveRef.current && !isVoiceCallActive()) {
+          ensureRecognitionRef.current('wake');
+        }
         return;
       }
 
@@ -690,6 +774,16 @@ export function useVoiceInput(
 
       mediaRecorderRef.current = mr;
       mr.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
+      mr.onerror = () => {
+        if (disposedRef.current || startGen !== dictationGenRef.current || stateRef.current !== 'recording') return;
+        recoverUnexpectedRecordingEnd('Recording stopped unexpectedly. Tap the mic to try again.');
+      };
+      stream.getTracks().forEach((track) => {
+        track.onended = () => {
+          if (disposedRef.current || startGen !== dictationGenRef.current || stateRef.current !== 'recording') return;
+          recoverUnexpectedRecordingEnd('Microphone disconnected. Tap the mic to record again.');
+        };
+      });
       mr.start();
       setError(null);
       setVoiceState('recording');
@@ -702,6 +796,7 @@ export function useVoiceInput(
       }
     } catch (err) {
       console.error('Mic access denied:', err);
+      wakeTriggeredRef.current = false;
       if (stream) {
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
@@ -723,7 +818,7 @@ export function useVoiceInput(
       // No stream means the recording never started.
       if (!streamRef.current) releaseMicrophone(micOwner);
     }
-  }, [micOwner, resetBrowserTranscript, setVoiceState]);
+  }, [clearRestartTimer, micOwner, recoverUnexpectedRecordingEnd, resetBrowserTranscript, setVoiceState]);
 
   const doDiscard = useCallback(() => {
     dictationGenRef.current += 1;
@@ -731,6 +826,7 @@ export function useVoiceInput(
     resetBrowserTranscript();
     wakeTriggeredRef.current = false;
     recognitionStartTokenRef.current += 1;
+    clearRestartTimer();
     intentionalStopRef.current = true;
     try { recognitionRef.current?.abort(); } catch {
       /* already stopped */
@@ -744,6 +840,7 @@ export function useVoiceInput(
 
     if (mediaRecorderRef.current) {
       mediaRecorderRef.current.onstop = null;
+      mediaRecorderRef.current.onerror = null;
       if (mediaRecorderRef.current.state === 'recording') {
         mediaRecorderRef.current.stop();
       }
@@ -755,7 +852,7 @@ export function useVoiceInput(
     } else {
       setVoiceState('idle');
     }
-  }, [resetBrowserTranscript, stopStream, setVoiceState]);
+  }, [clearRestartTimer, resetBrowserTranscript, stopStream, setVoiceState]);
 
   const transcribeWithBackend = useCallback(async (blob: Blob, filename = 'audio.webm', signal?: AbortSignal) => {
     const fd = new FormData();
@@ -787,7 +884,12 @@ export function useVoiceInput(
 
   const doStopAndTranscribe = useCallback(() => {
     const mr = mediaRecorderRef.current;
-    if (!mr || mr.state !== 'recording') return;
+    if (!mr || mr.state !== 'recording') {
+      if (stateRef.current === 'recording') {
+        recoverUnexpectedRecordingEnd('Recording stopped unexpectedly. Tap the mic to try again.');
+      }
+      return;
+    }
     const dictationGen = dictationGenRef.current;
     const isStaleDictation = () =>
       disposedRef.current
@@ -798,6 +900,7 @@ export function useVoiceInput(
     setInterimTranscript('');
     wakeTriggeredRef.current = false;
     recognitionStartTokenRef.current += 1;
+    clearRestartTimer();
     intentionalStopRef.current = true;
     try {
       recognitionRef.current?.stop();
@@ -905,7 +1008,7 @@ export function useVoiceInput(
       }
     };
     mr.stop();
-  }, [resetBrowserTranscript, stopStream, setVoiceState, transcribeWithBackend, waitForBrowserTranscript]);
+  }, [clearRestartTimer, recoverUnexpectedRecordingEnd, resetBrowserTranscript, stopStream, setVoiceState, transcribeWithBackend, waitForBrowserTranscript]);
 
   const startWakeWordListener = useCallback(() => {
     if (!wakeWordSupported) {
@@ -1139,6 +1242,7 @@ export function useVoiceInput(
       // Clear all pending timers
       for (const id of timers) clearTimeout(id);
       timers.clear();
+      restartTimerRef.current = null;
       if (transcribeAbortRef.current) {
         transcribeAbortRef.current.abort();
         transcribeAbortRef.current = null;

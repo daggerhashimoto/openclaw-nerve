@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { extractTTSMarkers, migrateTTSProvider, splitTTSChunks, useTTS } from './useTTS';
 import { setUiSoundVolume } from '@/features/voice/audio-feedback';
+import { setVoiceCallActive } from '@/features/voice-call/voiceCallActive';
 
 describe('extractTTSMarkers', () => {
   it('should extract a single TTS marker', () => {
@@ -117,6 +118,7 @@ describe('migrateTTSProvider', () => {
 
 describe('useTTS and the UI sound volume', () => {
   afterEach(() => {
+    setVoiceCallActive(false);
     setUiSoundVolume(1);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -219,5 +221,87 @@ describe('useTTS and the UI sound volume', () => {
     await act(async () => { players[0].dispatchEvent(new Event('ended')); });
     expect(players).toHaveLength(count);
     expect(players[0].pause).toHaveBeenCalled();
+  });
+
+  it('stops active audio and aborts prefetched fetch when disabled', async () => {
+    const players: FakeAudio[] = [];
+    const signals: AbortSignal[] = [];
+    class FakeAudio extends EventTarget {
+      src: string;
+      constructor(src: string) {
+        super();
+        this.src = src;
+        players.push(this);
+      }
+      play = vi.fn(() => Promise.resolve());
+      pause = vi.fn();
+    }
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      if (signals.length === 1) {
+        return Promise.resolve({
+          ok: true,
+          arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+          headers: new Headers({ 'Content-Type': 'audio/mpeg' }),
+        });
+      }
+      return new Promise(() => {});
+    });
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:tts');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useTTS(enabled, 'openai'),
+      { initialProps: { enabled: true } },
+    );
+    await act(() => result.current.speak('First chunk sentence. '.repeat(60)));
+    expect(players).toHaveLength(1);
+    expect(signals.length).toBeGreaterThanOrEqual(2);
+    expect(signals[1].aborted).toBe(false);
+
+    rerender({ enabled: false });
+
+    expect(players[0].pause).toHaveBeenCalled();
+    expect(signals[1].aborted).toBe(true);
+  });
+
+  it('stops active audio and aborts fetches when a voice call becomes active', async () => {
+    const players: FakeAudio[] = [];
+    const signals: AbortSignal[] = [];
+    class FakeAudio extends EventTarget {
+      src: string;
+      constructor(src: string) {
+        super();
+        this.src = src;
+        players.push(this);
+      }
+      play = vi.fn(() => Promise.resolve());
+      pause = vi.fn();
+    }
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return Promise.resolve({
+        ok: true,
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+        headers: new Headers({ 'Content-Type': 'audio/mpeg' }),
+      });
+    });
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:tts');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const { result } = renderHook(() => useTTS(true, 'openai'));
+    await act(() => result.current.speak('Voice call interrupt test.'));
+    expect(players).toHaveLength(1);
+
+    act(() => {
+      setVoiceCallActive(true);
+    });
+
+    expect(players[0].pause).toHaveBeenCalled();
+    expect(signals[0].aborted).toBe(true);
   });
 });

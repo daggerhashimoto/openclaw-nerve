@@ -6,16 +6,79 @@
  * @module
  */
 
-import { execFileSync, execSync } from 'node:child_process';
-import { writeFileSync, unlinkSync, accessSync, mkdirSync, createWriteStream, readdirSync } from 'node:fs';
-import { join, delimiter as pathDelimiter } from 'node:path';
-import { tmpdir, cpus, availableParallelism } from 'node:os';
+import { execFile, execFileSync, execSync } from 'node:child_process';
+import {
+  accessSync,
+  createWriteStream,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+} from 'node:fs';
+import { unlink, writeFile } from 'node:fs/promises';
+import { basename, delimiter as pathDelimiter, join } from 'node:path';
+import { availableParallelism, cpus, tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { initWhisper } from '@fugood/whisper.node';
 import type { WhisperContext, TranscribeOptions } from '@fugood/whisper.node';
 import { config } from '../lib/config.js';
 import { WHISPER_MODEL_FILES, WHISPER_MODELS_BASE_URL } from '../lib/constants.js';
 import { resolveLanguage } from '../lib/language.js';
+
+const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
+
+const ALLOWED_AUDIO_EXTENSIONS = new Set([
+  'webm',
+  'mp3',
+  'mp4',
+  'm4a',
+  'wav',
+  'ogg',
+  'flac',
+  'aac',
+  'opus',
+]);
+
+const MIME_TO_AUDIO_EXT: Record<string, string> = {
+  'audio/webm': 'webm',
+  'audio/mp3': 'mp3',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'mp4',
+  'audio/m4a': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/flac': 'flac',
+  'audio/x-flac': 'flac',
+};
+
+function getModelFilename(model: string): string | undefined {
+  return Object.hasOwn(WHISPER_MODEL_FILES, model) ? WHISPER_MODEL_FILES[model] : undefined;
+}
+
+function resolveSafeAudioExtension(filename: string, mimeType?: string): string {
+  if (mimeType) {
+    const baseMime = mimeType.split(';', 1)[0].trim().toLowerCase();
+    if (Object.hasOwn(MIME_TO_AUDIO_EXT, baseMime)) {
+      return MIME_TO_AUDIO_EXT[baseMime];
+    }
+  }
+
+  const base = basename(filename);
+  const dotIdx = base.lastIndexOf('.');
+  if (dotIdx > 0 && dotIdx < base.length - 1) {
+    const ext = base.slice(dotIdx + 1).toLowerCase();
+    if (ALLOWED_AUDIO_EXTENSIONS.has(ext)) {
+      return ext;
+    }
+  }
+
+  return 'bin';
+}
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -33,13 +96,18 @@ export interface TranscribeLocalError {
 // ── Singleton context ────────────────────────────────────────────────────────
 
 let whisperContext: WhisperContext | null = null;
-let contextInitializing: Promise<WhisperContext> | null = null;
+let contextInitializing: Promise<WhisperContext | null> | null = null;
+let releaseInProgress: Promise<void> | null = null;
+let contextGeneration = 0;
+let activeTranscriptions = 0;
+let drainResolvers: Array<() => void> = [];
 let activeModel: string = config.whisperModel;
+let modelSwitchSeq = 0;
 
 /** Resolve the full path to a Whisper model file. */
 function modelPath(model?: string): string {
   const m = model || activeModel;
-  const filename = WHISPER_MODEL_FILES[m];
+  const filename = getModelFilename(m);
   if (!filename) throw new Error(`Unknown Whisper model: ${m}`);
   return join(config.whisperModelDir, filename);
 }
@@ -59,16 +127,37 @@ export function isModelAvailable(model?: string): boolean {
   }
 }
 
+function waitForActiveTranscriptions(): Promise<void> {
+  if (activeTranscriptions === 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    drainResolvers.push(resolve);
+  });
+}
+
+function finishTranscription(): void {
+  activeTranscriptions = Math.max(0, activeTranscriptions - 1);
+  if (activeTranscriptions === 0 && drainResolvers.length > 0) {
+    const resolvers = drainResolvers;
+    drainResolvers = [];
+    for (const resolve of resolvers) {
+      resolve();
+    }
+  }
+}
+
 /**
  * Get or initialize the singleton WhisperContext.
  * The context loads the model into memory once and reuses it for all requests.
  * This avoids ~2-3 second model loading time on every transcription.
  */
-async function getContext(): Promise<WhisperContext> {
+async function getContext(): Promise<WhisperContext | null> {
   if (whisperContext) return whisperContext;
 
-  // Prevent concurrent initialization (multiple requests hitting at same time)
   if (contextInitializing) return contextInitializing;
+
+  const initGen = contextGeneration;
+  const targetModel = activeModel;
+  const targetPath = modelPath(targetModel);
 
   // useGpu is meaningful on macOS (triggers Metal) and on Linux when a Vulkan
   // ICD is present; on Linux without Vulkan we must keep useGpu false too so
@@ -86,7 +175,7 @@ async function getContext(): Promise<WhisperContext> {
   // Vulkan path fails — the probes are heuristics, not load-time guarantees.
   const initWithFallback = async (): Promise<WhisperContext> => {
     try {
-      return await initWhisper({ filePath: modelPath(), useGpu }, backend);
+      return await initWhisper({ filePath: targetPath, useGpu }, backend);
     } catch (err) {
       if (backend !== 'vulkan') throw err;
       console.warn(
@@ -94,30 +183,88 @@ async function getContext(): Promise<WhisperContext> {
       );
       vulkanBackendAvailable = false;
       gpuDetected = null;
-      return initWhisper({ filePath: modelPath(), useGpu: false });
+      return initWhisper({ filePath: targetPath, useGpu: false });
     }
   };
 
-  contextInitializing = initWithFallback().then((ctx) => {
-    whisperContext = ctx;
-    contextInitializing = null;
-    console.log(`[whisper-local] Model loaded: ${activeModel}`);
-    return ctx;
-  }).catch((err) => {
-    contextInitializing = null;
-    throw err;
-  });
+  const initPromise = initWithFallback()
+    .then(async (ctx) => {
+      if (initGen !== contextGeneration) {
+        try {
+          await ctx.release();
+        } catch {
+          // Ignore stale context release failures during model switch.
+        }
+        return null;
+      }
+      whisperContext = ctx;
+      console.log(`[whisper-local] Model loaded: ${targetModel}`);
+      return ctx;
+    })
+    .finally(() => {
+      if (contextInitializing === initPromise) {
+        contextInitializing = null;
+      }
+    });
 
-  return contextInitializing;
+  contextInitializing = initPromise;
+  return initPromise;
+}
+
+async function acquireWhisperContext(): Promise<WhisperContext> {
+  while (true) {
+    if (releaseInProgress) {
+      await releaseInProgress;
+    }
+    const gen = contextGeneration;
+    const ctx = await getContext();
+    if (!ctx || releaseInProgress || gen !== contextGeneration || ctx !== whisperContext) {
+      continue;
+    }
+    activeTranscriptions += 1;
+    return ctx;
+  }
+}
+
+async function releaseAndMaybeSwitch(nextModel?: string): Promise<void> {
+  while (releaseInProgress) {
+    await releaseInProgress;
+  }
+
+  const doRelease = async (): Promise<void> => {
+    contextGeneration += 1;
+
+    const pendingInit = contextInitializing;
+    if (pendingInit) {
+      await pendingInit.catch(() => undefined);
+    }
+
+    await waitForActiveTranscriptions();
+
+    if (whisperContext) {
+      const ctx = whisperContext;
+      whisperContext = null;
+      await ctx.release();
+      console.log('[whisper-local] Context released');
+    }
+
+    if (nextModel) {
+      activeModel = nextModel;
+    }
+  };
+
+  const run = doRelease().finally(() => {
+    if (releaseInProgress === run) {
+      releaseInProgress = null;
+    }
+  });
+  releaseInProgress = run;
+  await run;
 }
 
 /** Release the Whisper context (call on server shutdown). */
 export async function releaseWhisperContext(): Promise<void> {
-  if (whisperContext) {
-    await whisperContext.release();
-    whisperContext = null;
-    console.log('[whisper-local] Context released');
-  }
+  await releaseAndMaybeSwitch();
 }
 
 // ── Model download ───────────────────────────────────────────────────────────
@@ -144,13 +291,12 @@ export function getDownloadProgress(): DownloadProgress | null {
  * Tracks progress in `currentDownload` for the UI to poll.
  */
 async function downloadModel(model: string): Promise<{ ok: boolean; message: string }> {
-  const filename = WHISPER_MODEL_FILES[model];
+  const filename = getModelFilename(model);
   if (!filename) return { ok: false, message: `Unknown model: ${model}` };
 
   const destPath = modelPath(model);
   const tmpPath = destPath + '.downloading';
 
-  // Ensure directory exists
   mkdirSync(config.whisperModelDir, { recursive: true });
 
   const url = `${WHISPER_MODELS_BASE_URL}/${filename}`;
@@ -162,7 +308,28 @@ async function downloadModel(model: string): Promise<{ ok: boolean; message: str
   const controller = new AbortController();
   currentDownloadAbort = controller;
 
+  let timedOut = false;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let writer: ReturnType<typeof createWriteStream> | null = null;
+
+  const clearIdleTimer = (): void => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const resetIdleTimer = (): void => {
+    clearIdleTimer();
+    idleTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, DOWNLOAD_IDLE_TIMEOUT_MS);
+    idleTimer.unref?.();
+  };
+
   try {
+    resetIdleTimer();
     const response = await fetch(url, { redirect: 'follow', signal: controller.signal });
     if (!response.ok || !response.body) {
       if (currentDownload === progress) {
@@ -175,28 +342,23 @@ async function downloadModel(model: string): Promise<{ ok: boolean; message: str
     const totalBytes = Number(response.headers.get('content-length') || 0);
     progress.totalBytes = totalBytes;
 
-    const writer = createWriteStream(tmpPath);
+    writer = createWriteStream(tmpPath);
     let bytesDownloaded = 0;
 
-    const reader = response.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      writer.write(Buffer.from(value));
-      bytesDownloaded += value.byteLength;
-      progress.bytesDownloaded = bytesDownloaded;
-      progress.percent = totalBytes > 0 ? Math.round((bytesDownloaded / totalBytes) * 100) : 0;
-    }
-    writer.end();
-
-    // Wait for file to finish writing
-    await new Promise<void>((resolve, reject) => {
-      writer.on('finish', resolve);
-      writer.on('error', reject);
+    const progressStream = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        resetIdleTimer();
+        bytesDownloaded += chunk.byteLength;
+        progress.bytesDownloaded = bytesDownloaded;
+        progress.percent = totalBytes > 0 ? Math.round((bytesDownloaded / totalBytes) * 100) : 0;
+        callback(null, chunk);
+      },
     });
 
-    // Rename tmp → final (atomic-ish)
-    const { renameSync } = await import('node:fs');
+    const sourceStream = Readable.fromWeb(response.body as unknown as WebReadableStream);
+    await pipeline(sourceStream, progressStream, writer, { signal: controller.signal });
+    clearIdleTimer();
+
     renameSync(tmpPath, destPath);
 
     if (currentDownload === progress) {
@@ -205,15 +367,24 @@ async function downloadModel(model: string): Promise<{ ok: boolean; message: str
     }
     console.log(`[whisper-local] Model downloaded: ${model} (${(bytesDownloaded / 1024 / 1024).toFixed(0)}MB)`);
 
-    // Clear download state after a moment so UI can see completion
-    setTimeout(() => {
+    const clearTimer = setTimeout(() => {
       if (currentDownload === progress) currentDownload = null;
     }, 3000);
+    clearTimer.unref?.();
 
     return { ok: true, message: `Downloaded ${model}` };
   } catch (err) {
-    const isAbort = (err as { name?: string })?.name === 'AbortError';
-    const msg = isAbort ? 'Download cancelled' : (err as Error).message;
+    clearIdleTimer();
+    if (writer && !writer.destroyed) {
+      writer.destroy();
+    }
+
+    const isAbort = !timedOut && (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError');
+    const msg = timedOut
+      ? 'Download timed out'
+      : isAbort
+        ? 'Download cancelled'
+        : (err as Error).message;
     if (!isAbort) {
       console.error('[whisper-local] Download failed:', msg);
     }
@@ -223,18 +394,20 @@ async function downloadModel(model: string): Promise<{ ok: boolean; message: str
       progress.error = msg;
     }
 
-    // Clean up partial file
-    try { unlinkSync(tmpPath); } catch {
-      /* ignore */
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup errors for partial downloads.
     }
 
-    // Clear error/cancel state after a moment
-    setTimeout(() => {
+    const clearTimer = setTimeout(() => {
       if (currentDownload === progress) currentDownload = null;
     }, isAbort ? 1200 : 5000);
+    clearTimer.unref?.();
 
     return { ok: false, message: isAbort ? `${model} download cancelled` : `Download failed: ${msg}` };
   } finally {
+    clearIdleTimer();
     if (currentDownloadAbort === controller) {
       currentDownloadAbort = null;
     }
@@ -251,7 +424,7 @@ export async function setWhisperModel(
   model: string,
   onSwitched?: (model: string) => Promise<void>,
 ): Promise<{ ok: boolean; message: string; downloading?: boolean }> {
-  if (!WHISPER_MODEL_FILES[model]) {
+  if (!getModelFilename(model)) {
     return { ok: false, message: `Unknown model: ${model}. Available: ${Object.keys(WHISPER_MODEL_FILES).join(', ')}` };
   }
 
@@ -266,12 +439,13 @@ export async function setWhisperModel(
       currentDownloadAbort?.abort();
     }
 
+    const switchSeq = ++modelSwitchSeq;
+
     // Fire and forget — download runs in background
     downloadModel(model).then((result) => {
-      if (result.ok) {
+      if (result.ok && switchSeq === modelSwitchSeq) {
         // Auto-switch after successful download
-        releaseWhisperContext().then(async () => {
-          activeModel = model;
+        releaseAndMaybeSwitch(model).then(async () => {
           console.log(`[whisper-local] Switched to downloaded model: ${model}`);
           await onSwitched?.(model);
         }).catch((err) => {
@@ -281,6 +455,8 @@ export async function setWhisperModel(
     });
     return { ok: true, message: `Downloading ${model}...`, downloading: true };
   }
+
+  modelSwitchSeq += 1;
 
   // If switching to an already-available model while another download is in progress,
   // cancel the stale background download to avoid confusing progress UI.
@@ -293,8 +469,7 @@ export async function setWhisperModel(
   }
 
   // Release current context — next request will init with new model
-  await releaseWhisperContext();
-  activeModel = model;
+  await releaseAndMaybeSwitch(model);
   console.log(`[whisper-local] Switched to model: ${model}`);
   await onSwitched?.(model);
   return { ok: true, message: `Switched to ${model}` };
@@ -407,16 +582,26 @@ function hasFfmpeg(): boolean {
 }
 
 /** Convert audio to 16kHz mono WAV using ffmpeg. */
-function convertToWav(inputPath: string, outputPath: string): void {
-  execFileSync('ffmpeg', [
-    '-i', inputPath,
-    '-ar', '16000',
-    '-ac', '1',
-    '-sample_fmt', 's16',
-    '-f', 'wav',
-    '-y',
-    outputPath,
-  ], { stdio: 'pipe', timeout: 30_000 });
+function convertToWav(inputPath: string, outputPath: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    execFile(
+      'ffmpeg',
+      [
+        '-i', inputPath,
+        '-ar', '16000',
+        '-ac', '1',
+        '-sample_fmt', 's16',
+        '-f', 'wav',
+        '-y',
+        outputPath,
+      ],
+      { timeout: 30_000, maxBuffer: 1024 * 1024 },
+      (err) => {
+        if (err) reject(err);
+        else resolve();
+      },
+    );
+  });
 }
 
 // ── Main transcription function ──────────────────────────────────────────────
@@ -435,8 +620,8 @@ export async function transcribeLocal(
   fileData: Buffer,
   filename: string,
   language?: string,
+  mimeType?: string,
 ): Promise<TranscribeLocalResult | TranscribeLocalError> {
-  // Pre-flight checks
   if (!isModelAvailable()) {
     return {
       ok: false,
@@ -453,52 +638,48 @@ export async function transcribeLocal(
     };
   }
 
-  // Resolve the effective language for whisper
   const effectiveLang = language || config.language;
-  const isEnModel = activeModel.endsWith('.en');
-
-  // If language is non-English and model is .en, warn and fall back
-  if (effectiveLang !== 'en' && isEnModel) {
-    console.warn(
-      `[whisper-local] Language "${effectiveLang}" requested but model "${activeModel}" is English-only. ` +
-      'Falling back to English. Switch to a multilingual model (e.g. "base") for better non-English support.',
-    );
-  }
-
-  // Build whisper options: .en models only accept 'en'; multilingual accepts language codes
-  const whisperLang = isEnModel ? 'en' : (resolveLanguage(effectiveLang)?.whisperCode || effectiveLang);
-
-  const id = randomUUID().slice(0, 8);
-  const inputTmp = join(tmpdir(), `nerve-stt-in-${id}-${filename}`);
+  const safeExt = resolveSafeAudioExtension(filename, mimeType);
+  const id = randomUUID();
+  const inputTmp = join(tmpdir(), `nerve-stt-in-${id}.${safeExt}`);
   const wavTmp = join(tmpdir(), `nerve-stt-${id}.wav`);
 
   try {
-    // 1. Save uploaded audio to temp file
-    writeFileSync(inputTmp, fileData);
+    await writeFile(inputTmp, fileData);
 
-    // 2. Convert to 16kHz mono WAV
     try {
-      convertToWav(inputTmp, wavTmp);
+      await convertToWav(inputTmp, wavTmp);
     } catch (err) {
       console.error('[whisper-local] ffmpeg conversion failed:', (err as Error).message);
       return { ok: false, status: 500, message: 'Audio format conversion failed' };
     }
 
-    // 3. Get/init the singleton context and transcribe
-    const ctx = await getContext();
-    const transcribeOpts: TranscribeOptions = {
-      temperature: 0.0,
-      language: whisperLang,
-      // availableParallelism honors cgroup CPU quota on Linux (libuv reads
-      // cgroup v1/v2 CFS limits + sched_getaffinity); cpus().length over-allocates
-      // worker threads inside containers with a CPU quota smaller than the host.
-      maxThreads: availableParallelism(),
-    };
-    const { promise } = ctx.transcribeFile(wavTmp, transcribeOpts);
+    const ctx = await acquireWhisperContext();
+    let result;
+    try {
+      const isEnModel = activeModel.endsWith('.en');
+      if (effectiveLang !== 'en' && isEnModel) {
+        console.warn(
+          `[whisper-local] Language "${effectiveLang}" requested but model "${activeModel}" is English-only. ` +
+          'Falling back to English. Switch to a multilingual model (e.g. "base") for better non-English support.',
+        );
+      }
 
-    const result = await promise;
+      const whisperLang = isEnModel ? 'en' : (resolveLanguage(effectiveLang)?.whisperCode || effectiveLang);
+      const transcribeOpts: TranscribeOptions = {
+        temperature: 0.0,
+        language: whisperLang,
+        // availableParallelism honors cgroup CPU quota on Linux (libuv reads
+        // cgroup v1/v2 CFS limits + sched_getaffinity); cpus().length over-allocates
+        // worker threads inside containers with a CPU quota smaller than the host.
+        maxThreads: availableParallelism(),
+      };
+      const { promise } = ctx.transcribeFile(wavTmp, transcribeOpts);
+      result = await promise;
+    } finally {
+      finishTranscription();
+    }
 
-    // 4. Extract text
     if (result.isAborted) {
       return { ok: false, status: 500, message: 'Transcription was aborted' };
     }
@@ -513,12 +694,15 @@ export async function transcribeLocal(
     console.error('[whisper-local] Transcription failed:', (err as Error).message);
     return { ok: false, status: 500, message: 'Local transcription failed: ' + (err as Error).message };
   } finally {
-    // 5. Always clean up temp files
-    try { unlinkSync(inputTmp); } catch {
-      /* ignore */
+    try {
+      await unlink(inputTmp);
+    } catch {
+      // Ignore temp file cleanup errors.
     }
-    try { unlinkSync(wavTmp); } catch {
-      /* ignore */
+    try {
+      await unlink(wavTmp);
+    } catch {
+      // Ignore temp file cleanup errors.
     }
   }
 }

@@ -138,9 +138,15 @@ export function parseQuietHours(value: string | undefined): QuietHours | null {
   const raw = (value ?? '').trim().toLowerCase();
   if (!raw || raw === 'off' || raw === 'none' || raw === 'false') return null;
   const match = /^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/.exec(raw);
-  if (!match) return null;
+  if (!match) {
+    console.warn(`[calls] Invalid quiet hours "${value?.trim()}"; quiet hours disabled (expected HH:MM-HH:MM)`);
+    return null;
+  }
   const [sh, sm, eh, em] = match.slice(1).map(Number);
-  if (sh > 23 || eh > 23 || sm > 59 || em > 59) return null;
+  if (sh > 23 || eh > 23 || sm > 59 || em > 59) {
+    console.warn(`[calls] Invalid quiet hours "${value?.trim()}"; quiet hours disabled (expected HH:MM-HH:MM)`);
+    return null;
+  }
   const start = sh * 60 + sm;
   const end = eh * 60 + em;
   if (start === end) return null;
@@ -441,14 +447,14 @@ export class CallRequestStore {
   }
 
   /**
-   * Resolve when the request leaves `ringing`, or with its current state after
-   * `timeoutMs`. Resolves `null` for an unknown id.
+   * Resolve when the request leaves `ringing`, when `signal` aborts, or with
+   * its current state after `timeoutMs`. Resolves `null` for an unknown id.
    */
-  waitForResolution(id: string, timeoutMs: number): Promise<CallRequest | null> {
+  waitForResolution(id: string, timeoutMs: number, signal?: AbortSignal): Promise<CallRequest | null> {
     this.reconcileOverdue(Date.now());
     const request = this.requests.get(id);
     if (!request) return Promise.resolve(null);
-    if (isTerminal(request.state) || timeoutMs <= 0) return Promise.resolve({ ...request });
+    if (isTerminal(request.state) || timeoutMs <= 0 || signal?.aborted) return Promise.resolve({ ...request });
 
     return new Promise((resolve) => {
       let settled = false;
@@ -456,14 +462,17 @@ export class CallRequestStore {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
         const set = this.waiters.get(id);
         set?.delete(onResolved);
         if (set && set.size === 0) this.waiters.delete(id);
         resolve(value);
       };
       const onResolved = (resolved: CallRequest) => finish(resolved);
+      const onAbort = () => finish(this.get(id));
       const timer = setTimeout(() => finish(this.get(id)), timeoutMs);
       timer.unref?.();
+      signal?.addEventListener('abort', onAbort, { once: true });
       let set = this.waiters.get(id);
       if (!set) {
         set = new Set();

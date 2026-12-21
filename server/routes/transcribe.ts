@@ -24,6 +24,7 @@ const ALLOWED_AUDIO_TYPES = new Set([
   'audio/mpeg',
   'audio/mp4',
   'audio/m4a',
+  'audio/x-m4a',
   'audio/wav',
   'audio/x-wav',
   'audio/ogg',
@@ -46,7 +47,8 @@ app.post('/api/transcribe', rateLimitTranscribe, async (c) => {
       return c.text(`File too large (max ${MAX_FILE_SIZE / 1024 / 1024}MB)`, 413);
     }
 
-    if (file.type && !ALLOWED_AUDIO_TYPES.has(file.type)) {
+    const normalizedMime = file.type ? file.type.split(';', 1)[0].trim().toLowerCase() : '';
+    if (normalizedMime && !ALLOWED_AUDIO_TYPES.has(normalizedMime)) {
       return c.text(`Unsupported audio format: ${file.type}`, 415);
     }
 
@@ -54,16 +56,15 @@ app.post('/api/transcribe', rateLimitTranscribe, async (c) => {
     const fileData = Buffer.from(arrayBuf);
     const filename = file.name || 'audio.webm';
 
-    // Route to configured STT provider (pass language hint)
     const lang = config.language;
     let result;
     if (config.sttProvider === 'openai') {
       if (!config.openaiApiKey) {
         return c.text('OpenAI API key not configured. Set OPENAI_API_KEY in .env or switch to STT_PROVIDER=local', 500);
       }
-      result = await transcribeOpenAI(fileData, filename, file.type || 'audio/webm', lang);
+      result = await transcribeOpenAI(fileData, filename, normalizedMime || 'audio/webm', lang);
     } else {
-      result = await transcribeLocal(fileData, filename, lang);
+      result = await transcribeLocal(fileData, filename, lang, normalizedMime || undefined);
     }
 
     if (!result.ok) {
@@ -78,7 +79,7 @@ app.post('/api/transcribe', rateLimitTranscribe, async (c) => {
 });
 
 /** GET /api/transcribe/config — current STT provider info + download progress */
-app.get('/api/transcribe/config', (c) => {
+app.get('/api/transcribe/config', rateLimitGeneral, (c) => {
   const model = getActiveModel();
   const download = getDownloadProgress();
   const { hasGpu } = getSystemInfo();
@@ -113,7 +114,7 @@ app.get('/api/transcribe/config', (c) => {
  * so it survives a restart. A model that has to download first is saved once
  * the download finishes and the server switches to it.
  */
-app.put('/api/transcribe/config', async (c) => {
+app.put('/api/transcribe/config', rateLimitGeneral, async (c) => {
   try {
     const body = await c.req.json() as { model?: string; provider?: string; language?: string };
     const messages: string[] = [];

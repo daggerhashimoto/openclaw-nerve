@@ -331,7 +331,7 @@ async function handleSubscriptionChange(
 
     // Name the key the browser used so the server can refuse a stale one.
     const usedKey = subscription.options?.applicationServerKey;
-    await fetch('/api/push/subscribe', {
+    const response = await fetch('/api/push/subscribe', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
@@ -341,6 +341,30 @@ async function handleSubscriptionChange(
         ...(previous?.endpoint ? { oldEndpoint: previous.endpoint } : {}),
       }),
     });
+
+    if (response.status === 409) {
+      const publicKey = await fetchPublicKey();
+      if (!publicKey) return;
+      const staleEndpoint = previous?.endpoint ?? subscription.endpoint;
+      if (typeof subscription.unsubscribe === 'function') {
+        await subscription.unsubscribe().catch(() => false);
+      }
+      const rotated = await scope.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+      const rotatedKey = rotated.options?.applicationServerKey;
+      await fetch('/api/push/subscribe', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subscription: rotated.toJSON(),
+          applicationServerKey: rotatedKey ? uint8ArrayToUrlBase64(rotatedKey) : publicKey,
+          ...(staleEndpoint ? { oldEndpoint: staleEndpoint } : {}),
+        }),
+      });
+    }
   } catch {
     // Offline, signed out, or the push service refused; the app re-syncs later.
   }

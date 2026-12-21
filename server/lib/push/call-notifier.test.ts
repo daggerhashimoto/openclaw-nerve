@@ -168,7 +168,7 @@ describe('createWebPushCallNotifier', () => {
     expect(send.mock.calls.map(([payload]) => payload.kind)).toEqual(['call', 'call-cancel']);
   });
 
-  it('does not ring when the call ends while the name lookup is pending', async () => {
+  it('does not ring or send a spurious cancel when the call ends while the name lookup is pending', async () => {
     let lookupStarted!: () => void;
     const started = new Promise<void>((resolve) => {
       lookupStarted = resolve;
@@ -190,8 +190,7 @@ describe('createWebPushCallNotifier', () => {
     resolveName('Linus');
     await Promise.all([ring, cancel]);
 
-    expect(send.mock.calls.map(([payload]) => payload.kind)).toEqual(['call-cancel']);
-    expect(send.mock.calls[0][1]).toEqual({ ttl: CALL_CANCEL_TTL_SECONDS });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('derives the ring TTL from the remaining ring window and uses a longer cancel TTL', async () => {

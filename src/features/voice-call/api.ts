@@ -24,6 +24,7 @@ export class VoiceCallApiError extends Error {
 interface RequestOptions {
   timeoutMs?: number;
   keepalive?: boolean;
+  signal?: AbortSignal;
 }
 
 async function request<T>(
@@ -31,15 +32,40 @@ async function request<T>(
   body: Record<string, unknown>,
   options: RequestOptions = {},
 ): Promise<T> {
-  const { timeoutMs = 20_000, keepalive = false } = options;
-  const response = await fetch(`/api/voice-call/${path}`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    keepalive,
-    ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
-  });
+  const { timeoutMs = 20_000, keepalive = false, signal: externalSignal } = options;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => {
+      controller.abort(new DOMException('Request timed out', 'TimeoutError'));
+    }, timeoutMs);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`/api/voice-call/${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      keepalive,
+      signal: controller.signal,
+    });
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
 
   let payload: unknown = null;
   try {
@@ -73,26 +99,32 @@ export const voiceCallApi = {
     return request('offer', { callToken, sdp }, { timeoutMs: 35_000, ...options });
   },
 
-  toolCall(body: {
-    sessionKey: string;
-    voiceSessionId: string;
-    callId: string;
-    name: string;
-    args: unknown;
-  }): Promise<VoiceToolCallResponse> {
-    return request('tool-call', body, { timeoutMs: 20_000 });
+  toolCall(
+    body: {
+      sessionKey: string;
+      voiceSessionId: string;
+      callId: string;
+      name: string;
+      args: unknown;
+    },
+    options: RequestOptions = {},
+  ): Promise<VoiceToolCallResponse> {
+    return request('tool-call', body, { timeoutMs: 20_000, ...options });
   },
 
-  waitAgent(runId: string, timeoutMs = 120_000): Promise<VoiceAgentWaitResponse> {
-    return request('wait', { runId, timeoutMs }, { timeoutMs: timeoutMs + 15_000 });
+  waitAgent(runId: string, timeoutMs = 120_000, options: RequestOptions = {}): Promise<VoiceAgentWaitResponse> {
+    return request('wait', { runId, timeoutMs }, { timeoutMs: timeoutMs + 15_000, ...options });
   },
 
-  steer(body: {
-    sessionKey: string;
-    text: string;
-    mode?: 'status' | 'steer' | 'cancel' | 'followup';
-  }): Promise<VoiceSteerResponse> {
-    return request('steer', body, { timeoutMs: 20_000 });
+  steer(
+    body: {
+      sessionKey: string;
+      text: string;
+      mode?: 'status' | 'steer' | 'cancel' | 'followup';
+    },
+    options: RequestOptions = {},
+  ): Promise<VoiceSteerResponse> {
+    return request('steer', body, { timeoutMs: 20_000, ...options });
   },
 
   transcript(body: {

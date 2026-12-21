@@ -26,6 +26,7 @@ import {
   InvalidTransitionError,
   ProposalNotFoundError,
   ProposalAlreadyResolvedError,
+  matchesRunIdentifier,
 } from '../lib/kanban-store.js';
 import { InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
@@ -209,7 +210,8 @@ function resolveKanbanLaunchOptions(options: {
   const model = options.requestedModel ?? options.taskModel ?? options.defaultModel;
   const rawThinking = options.requestedThinking ?? options.taskThinking ?? options.defaultThinking;
   const trimmedThinking = typeof rawThinking === 'string' ? rawThinking.trim() : '';
-  const thinking = trimmedThinking !== '' ? trimmedThinking : 'low';
+  // Some models have no `off` level, and the gateway answers an unsupported one with an error text.
+  const thinking = trimmedThinking !== '' && trimmedThinking.toLowerCase() !== 'off' ? trimmedThinking : 'low';
 
   return { model, thinking };
 }
@@ -2028,8 +2030,12 @@ app.post('/api/kanban/tasks/:id/complete', rateLimitGeneral, async (c) => {
   }
 
   try {
-    const { sessionKey, error } = parsed.data;
+    const { error } = parsed.data;
     const current = await store.getTask(id);
+    // An agent may name its run by its own session key or run id: the store checks a linked run by the run's key.
+    const sessionKey = current.run?.childSessionKey && matchesRunIdentifier(current.run, parsed.data.sessionKey)
+      ? current.run.sessionKey
+      : parsed.data.sessionKey;
     const task = await saveRunEnd(
       store,
       current,

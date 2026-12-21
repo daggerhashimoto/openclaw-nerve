@@ -50,6 +50,16 @@ class SignInWatchTest {
     }
 
     @Test
+    fun signingOutAndBackInRegistersAgain() {
+        cookie = "nerve_session=first"
+        assertFalse(watch.notSignedIn(watch.beforeRequest(), now))
+        cookie = null
+        assertEquals(Tick.WAIT, watch.tick(now + SignInWatch.POLL_MS))
+        cookie = "nerve_session=second"
+        assertEquals(Tick.SIGNED_IN, watch.tick(now + 2 * SignInWatch.POLL_MS))
+    }
+
+    @Test
     fun stopsWatchingAfterTheWindow() {
         assertFalse(watch.notSignedIn(watch.beforeRequest(), now))
         assertEquals(Tick.IDLE, watch.tick(now + SignInWatch.WATCH_MS))

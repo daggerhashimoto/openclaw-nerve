@@ -4,12 +4,15 @@
  * Manages voice fallback text generation, TTS marker extraction,
  * auto-speak logic, and played-sound deduplication.
  */
-import { useRef, useCallback, useMemo } from 'react';
+import { useRef, useCallback, useEffect, useMemo } from 'react';
 import { playPing } from '@/features/voice/audio-feedback';
 import { extractTTSMarkers } from '@/features/tts/useTTS';
 import type { FinalMessageData } from '@/features/chat/operations';
 
 // ─── Constants ──────────────────────────────────────────────────────────────────
+
+const LIFECYCLE_PING_DELAY_MS = 250;
+const MAX_NOTIFIED_RUNS = 32;
 
 // ─── Pure helpers ───────────────────────────────────────────────────────────────
 
@@ -43,6 +46,32 @@ interface UseChatTTSDeps {
 export function useChatTTS({ soundEnabled, speak }: UseChatTTSDeps) {
   const lastMessageWasVoiceRef = useRef(false);
   const playedSoundsRef = useRef<Set<string>>(new Set());
+  const notifiedRunsRef = useRef<Set<string>>(new Set());
+  const pendingPingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const markRunNotified = useCallback((runId?: string | null) => {
+    if (!runId) return;
+    const notified = notifiedRunsRef.current;
+    notified.add(runId);
+    while (notified.size > MAX_NOTIFIED_RUNS) {
+      notified.delete(notified.values().next().value as string);
+    }
+  }, []);
+
+  const cancelPendingPing = useCallback(() => {
+    if (pendingPingTimerRef.current !== null) {
+      clearTimeout(pendingPingTimerRef.current);
+      pendingPingTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelPendingPing, [cancelPendingPing]);
+
+  /** Reset run-scoped notification state (called on session switch). */
+  const resetTTSState = useCallback(() => {
+    cancelPendingPing();
+    notifiedRunsRef.current.clear();
+  }, [cancelPendingPing]);
 
   /** Track whether the user sent a voice message (for TTS fallback). */
   const trackVoiceMessage = useCallback((text: string) => {
@@ -63,9 +92,10 @@ export function useChatTTS({ soundEnabled, speak }: UseChatTTSDeps) {
   const handleCommittedTTS = useCallback((text: string) => {
     const { ttsText } = extractTTSMarkers(text);
     if (!ttsText || playedSoundsRef.current.has(ttsText)) return;
+    cancelPendingPing();
     playedSoundsRef.current.add(ttsText);
     speak.current(ttsText);
-  }, [speak]);
+  }, [cancelPendingPing, speak]);
 
   /**
    * Handle TTS for a completed assistant turn.
@@ -78,42 +108,73 @@ export function useChatTTS({ soundEnabled, speak }: UseChatTTSDeps) {
     finalData: FinalMessageData | null,
     isActiveRun: boolean,
     ownsVoiceFallback = true,
+    runId?: string | null,
   ) => {
     const wasVoice = ownsVoiceFallback && lastMessageWasVoiceRef.current;
     if (wasVoice) lastMessageWasVoiceRef.current = false;
 
     if (!isActiveRun) return;
 
-    if (finalData?.ttsText && !playedSoundsRef.current.has(finalData.ttsText)) {
-      playedSoundsRef.current.add(finalData.ttsText);
-      speak.current(finalData.ttsText);
-    } else if (!finalData?.ttsText && wasVoice && finalData?.text) {
+    cancelPendingPing();
+    const alreadyNotified = Boolean(runId && notifiedRunsRef.current.has(runId));
+    markRunNotified(runId);
+
+    if (finalData?.ttsText) {
+      if (!playedSoundsRef.current.has(finalData.ttsText)) {
+        playedSoundsRef.current.add(finalData.ttsText);
+        speak.current(finalData.ttsText);
+      }
+    } else if (wasVoice && finalData?.text) {
       // Voice fallback: agent forgot [tts:...] marker — auto-speak cleaned response
       const fallback = buildVoiceFallbackText(finalData.text);
       if (fallback) speak.current(fallback);
-    } else if (soundEnabled.current) {
+    } else if (soundEnabled.current && !alreadyNotified) {
       playPing();
     }
-  }, [soundEnabled, speak]);
+  }, [cancelPendingPing, markRunNotified, soundEnabled, speak]);
 
-  /** Play the completion ping sound if sound is enabled. */
-  const playCompletionPing = useCallback(() => {
+  /** Play the completion ping sound if sound is enabled, at most once per run. */
+  const playCompletionPing = useCallback((runId?: string | null) => {
+    cancelPendingPing();
+    if (runId && notifiedRunsRef.current.has(runId)) return;
+    markRunNotified(runId);
     if (soundEnabled.current) playPing();
-  }, [soundEnabled]);
+  }, [cancelPendingPing, markRunNotified, soundEnabled]);
+
+  /**
+   * Defer a lifecycle-end ping briefly so an immediately following chat_final
+   * can own TTS playback or play a single ping without double-pinging.
+   */
+  const scheduleCompletionPing = useCallback((runId?: string | null, delayMs = LIFECYCLE_PING_DELAY_MS) => {
+    if (runId && notifiedRunsRef.current.has(runId)) return;
+    cancelPendingPing();
+    pendingPingTimerRef.current = setTimeout(() => {
+      pendingPingTimerRef.current = null;
+      if (runId && notifiedRunsRef.current.has(runId)) return;
+      markRunNotified(runId);
+      if (soundEnabled.current) playPing();
+    }, delayMs);
+  }, [cancelPendingPing, markRunNotified, soundEnabled]);
 
   return useMemo(() => ({
     trackVoiceMessage,
     clearVoiceMessage,
     resetPlayedSounds,
+    resetTTSState,
+    cancelPendingPing,
     handleCommittedTTS,
     handleFinalTTS,
     playCompletionPing,
+    scheduleCompletionPing,
   }), [
     trackVoiceMessage,
     clearVoiceMessage,
     resetPlayedSounds,
+    resetTTSState,
+    cancelPendingPing,
     handleCommittedTTS,
     handleFinalTTS,
     playCompletionPing,
+    scheduleCompletionPing,
   ]);
 }

@@ -14,6 +14,12 @@ function transient(error: unknown) {
   return error instanceof Error && /timeout|timed out|temporarily unavailable|network error/i.test(error.message);
 }
 
+function isExpiredCard(value: unknown, key: string): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const { sessionKey, expiresAt } = value as { sessionKey?: unknown; expiresAt?: unknown };
+  return sessionKey === key && typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt <= Date.now();
+}
+
 /** Mount per connection, session key and session incarnation. */
 export function useProgressCard(sessionKey: string, { agentId, refresh, onClear }: Options = {}) {
   const { rpc, subscribe, nativeAttention, methods, connectionState } = useGateway();
@@ -22,14 +28,18 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
     && (!target.params.agentId || nativeAttention.progressAgentScope);
   const [card, setCard] = useState<ProgressCard | null>(null);
   const [readState, setReadState] = useState<'current' | 'updating' | 'stale'>('current');
-  const [retry, reload] = useReducer((n: number) => n + 1, 0);
+  const [retry, bumpRetry] = useReducer((n: number) => n + 1, 0);
   const minimumRevision = useRef(0);
   // A gateway event can arrive before React disables the previous card's action.
   const confirmRevision = useCallback((revision: number) => revision === minimumRevision.current, []);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reload = useCallback(() => {
+    minimumRevision.current = 0;
+    bumpRetry();
+  }, []);
   const recheck = useCallback(() => {
-    if (retryTimer.current === undefined) reload();
-  }, [reload]);
+    if (retryTimer.current === undefined) bumpRetry();
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -59,7 +69,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
         minimumRevision.current = next?.revision ?? 0;
         setReadState('current');
         setCard(next);
-        if (result?.card === null) onClear?.();
+        if (!next && (result?.card === null || isExpiredCard(result?.card, target.key))) onClear?.();
       } catch (error) {
         if (closed || sequence !== request) return;
         if (!transient(error)) {

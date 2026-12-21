@@ -410,6 +410,49 @@ describe('native chat progress', () => {
     expect(rpc.mock.calls.map(([method]) => method)).toEqual(Array(3).fill('progressCard.get'));
   });
 
+  it('resets minimumRevision on explicit Retry after a progress store reset without a clear event', async () => {
+    vi.useFakeTimers();
+    rpc.mockResolvedValueOnce(snapshot(3))
+      .mockResolvedValueOnce(snapshot(1))
+      .mockResolvedValueOnce(snapshot(1))
+      .mockResolvedValueOnce(snapshot(1));
+    await act(async () => { render(widget()); });
+    expect(screen.getByText('Check 3')).toBeInTheDocument();
+
+    // Gateway announces revision 5, then the store resets to revision 1 without emitting revision: null.
+    await changed(5);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.getByText('Check 3')).toBeInTheDocument();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
+    expect(screen.getByText('Check 1')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('calls onClear when progressCard.get returns an already-expired card snapshot', async () => {
+    const expired = {
+      card: {
+        ...snapshot(2).card,
+        expiresAt: Date.now() - 1_000,
+      },
+    };
+    rpc.mockResolvedValueOnce(snapshot(1))
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(snapshot(2));
+    render(widget());
+    await screen.findByText('Check 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss task progress' }));
+    expect(region()).toBeNull();
+
+    // Returning an already-expired snapshot clears room dismissal state just like card: null.
+    await changed(2);
+    expect(region()).toBeNull();
+
+    await changed(2);
+    expect(screen.getByText('Check 2')).toBeInTheDocument();
+  });
+
   it('removes the retry notice on a denied read', async () => {
     vi.useFakeTimers();
     rpc.mockRejectedValueOnce(new Error('Timeout')).mockRejectedValueOnce(new GatewayRequestError('Denied', 'FORBIDDEN'));

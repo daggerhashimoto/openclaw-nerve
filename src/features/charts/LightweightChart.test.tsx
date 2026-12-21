@@ -82,4 +82,24 @@ describe('LightweightChart', () => {
     });
     expect(remove).toHaveBeenCalledTimes(1);
   });
+
+  it('computes signed percentage deltas correctly from a negative baseline', () => {
+    const positiveDelta: ChartData = {
+      type: 'line',
+      title: 'Net PnL',
+      data: { labels: ['Jan', 'Feb'], values: [-100, 100] },
+    };
+    const { getByText, rerender } = render(<LightweightChart chart={positiveDelta} />);
+    const gain = getByText('+200.0%');
+    expect(gain).toHaveClass('text-green');
+
+    const negativeDelta: ChartData = {
+      type: 'line',
+      title: 'Net PnL',
+      data: { labels: ['Jan', 'Feb'], values: [-100, -150] },
+    };
+    rerender(<LightweightChart chart={negativeDelta} />);
+    const loss = getByText('-50.0%');
+    expect(loss).toHaveClass('text-red');
+  });
 });

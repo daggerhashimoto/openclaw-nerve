@@ -362,6 +362,33 @@ async function resolveWorkspacePathToCanonicalReference(
   return item;
 }
 
+function isElementVisible(el: HTMLElement | null): boolean {
+  if (!el || !el.isConnected) return false;
+  let current: HTMLElement | null = el;
+  while (current) {
+    if (
+      current.hasAttribute('hidden')
+      || current.hasAttribute('inert')
+      || current.getAttribute('aria-hidden') === 'true'
+      || current.classList.contains('hidden')
+    ) {
+      return false;
+    }
+    const style = getComputedStyle(current);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    current = current.parentElement;
+  }
+  return true;
+}
+
+function hasOpenModalDialog(): boolean {
+  const dialogs = document.querySelectorAll('[aria-modal="true"], dialog[open]');
+  for (const dialog of dialogs) {
+    if (dialog instanceof HTMLElement && isElementVisible(dialog)) return true;
+  }
+  return false;
+}
+
 /** Chat input bar with file attachments, voice input, and model effort selector. */
 export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function InputBar({
   onSend,
@@ -950,8 +977,16 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     pasteAnyFileRef.current = gatewayFilesEnabled;
   }, [gatewayFilesEnabled]);
 
+  const isRecordingRef = useRef(isRecording);
+  useLayoutEffect(() => {
+    isRecordingRef.current = isRecording;
+  }, [isRecording]);
+
   useEffect(() => {
+    if (!backEnabled) return;
     const handlePaste = (e: ClipboardEvent) => {
+      if (isRecordingRef.current || questionRef.current?.secret) return;
+      if (!isElementVisible(inputRef.current) || hasOpenModalDialog()) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       // Another field of the page (a search box, an editor) keeps its own paste
@@ -991,7 +1026,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     };
     document.addEventListener('paste', handlePaste);
     return () => document.removeEventListener('paste', handlePaste);
-  }, []);
+  }, [backEnabled]);
 
   const removeStagedAttachment = useCallback((id: string) => {
     setStagedAttachments((prev) => {

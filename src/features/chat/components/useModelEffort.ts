@@ -507,29 +507,21 @@ export function useModelEffort(): UseModelEffortReturn {
   // Include currentSession in the source key so switching sessions always
   // triggers sync-back, even when both sessions report the same default model.
   const modelSourceKey = `${currentSession}:${modelSource}`;
-  if (modelSourceKey !== prevModelSource) {
+  if (modelSourceKey !== prevModelSource && Date.now() > modelLockUntilRef.current) {
     setPrevModelSource(modelSourceKey);
-    // Fix 1: Only sync from server if NOT in optimistic lock period.
-    // After a manual model change we hold off on sync-back for OPTIMISTIC_LOCK_MS
-    // so that stale poll data doesn't revert the dropdown.
-    if (modelSource !== '--' && Date.now() > modelLockUntilRef.current) {
+    if (modelSource !== '--') {
       setSelectedModel(modelSource);
     }
   }
 
   // Sync effort dropdown from gateway thinking level (setState-during-render pattern)
   const effortSource = `${currentSession}:${currentSessionThinking ?? INHERITED_EFFORT_VALUE}`;
-  if (effortSource !== prevEffortSource) {
+  if (effortSource !== prevEffortSource && Date.now() > effortLockUntilRef.current) {
     setPrevEffortSource(effortSource);
-    // Fix 1: Respect optimistic lock for effort changes too
-    if (Date.now() <= effortLockUntilRef.current) {
-      // Skip: we're in the grace period after a manual effort change
-    } else {
-      const nextEffortSelection = currentSessionThinking || INHERITED_EFFORT_VALUE;
-      setSelectedEffort(nextEffortSelection);
-      try { localStorage.setItem(getEffortKey(currentSession), nextEffortSelection); } catch {
-        /* ignore */
-      }
+    const nextEffortSelection = currentSessionThinking || INHERITED_EFFORT_VALUE;
+    setSelectedEffort(nextEffortSelection);
+    try { localStorage.setItem(getEffortKey(currentSession), nextEffortSelection); } catch {
+      /* ignore */
     }
   }
 
@@ -682,7 +674,7 @@ export function useModelEffort(): UseModelEffortReturn {
       console.warn('[useModelEffort] Failed to fetch session info:', err);
     });
     return () => { signal.cancelled = true; };
-  }, [currentSession, modelOptionsList]);
+  }, [currentSession]);
 
   // A gateway that listed its methods without sessions.patch cannot take a model or effort change.
   // Without sessions.patch the effort cannot change. The model still can, through the HTTP fallback
@@ -869,6 +861,7 @@ export function useModelEffort(): UseModelEffortReturn {
             && baseModelName(reported as string) === baseModelName(next);
           if (reported && !bareTwinOfPick) {
             if (modelRefsMatch(reported, primaryModelId, modelOptionsList)) {
+              recordPickedModel(pickedInRoom, primaryModelId || reported);
               setSelectedModel(INHERITED_MODEL_VALUE);
             } else {
               // An exact id wins over a shared bare name, so a model's twin on another harness
@@ -876,6 +869,7 @@ export function useModelEffort(): UseModelEffortReturn {
               const confirmedId = resolveModelId(reported, modelOptionsList);
               const confirmed = modelOptionsList.find(m => m.id === confirmedId);
               if (confirmed) {
+                recordPickedModel(pickedInRoom, confirmed.id);
                 setSelectedModel(confirmed.id);
               }
             }
@@ -931,6 +925,10 @@ export function useModelEffort(): UseModelEffortReturn {
     if (inRoom()) {
       setSelectedModel(pickedModel);
       modelLockUntilRef.current = Date.now() + OPTIMISTIC_LOCK_MS;
+      if (confirmTimerRef.current) {
+        clearTimeout(confirmTimerRef.current);
+        confirmTimerRef.current = null;
+      }
     }
     try {
       await rpc('sessions.patch', nativePermissionsPatch(sessionKey, pickedModel, restriction));
@@ -939,14 +937,21 @@ export function useModelEffort(): UseModelEffortReturn {
       try { localStorage.setItem(MODEL_KEY, pickedModel); } catch {
         /* ignore */
       }
+      if (inRoom()) {
+        if (confirmTimerRef.current) {
+          clearTimeout(confirmTimerRef.current);
+          confirmTimerRef.current = null;
+        }
+        confirmTimerRef.current = setTimeout(() => {
+          confirmTimerRef.current = null;
+          if (currentSessionRef.current === sessionKey) modelLockUntilRef.current = 0;
+        }, CONFIRM_POLL_DELAY_MS);
+      }
     } catch (err) {
       if (!inRoom()) return;
       setSelectedModel(selectedModel);
+      modelLockUntilRef.current = 0;
       setUiError(`Couldn't change this chat's execution permissions: ${(err as Error).message || 'Unknown error'}`);
-    } finally {
-      if (inRoom()) {
-        setTimeout(() => { if (currentSessionRef.current === sessionKey) modelLockUntilRef.current = 0; }, CONFIRM_POLL_DELAY_MS);
-      }
     }
   }, [pendingNativePermissions, rpc, recordPickedModel, refreshSessions, selectedModel]);
 
@@ -1049,6 +1054,7 @@ export function useModelEffort(): UseModelEffortReturn {
       if (pickedInRoom) {
         updateSession(pickedInRoom, {
           thinkingLevel: isInheritedDefault ? undefined : nextEffort,
+          ...(isInheritedDefault ? { thinking: undefined } : {}),
         });
       }
       if (stillInRoom()) {

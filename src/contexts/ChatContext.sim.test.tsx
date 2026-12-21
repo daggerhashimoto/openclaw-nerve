@@ -279,12 +279,12 @@ async function simulate(seed: number, paged = false): Promise<SimResult> {
   if (chat.stream.html) problems.push(`a stream is still showing: ${JSON.stringify(chat.stream.html.slice(0, 60))}`);
   const pending = chat.messages.filter((m) => m.pending);
   if (pending.length) problems.push(`prompts still pending: ${pending.map((m) => m.rawText).join(', ')}`);
-  const ghosts = chat.messages.filter((m) => m.failed && m.tempId && gw.acceptedSends.has(m.tempId));
-  if (ghosts.length) problems.push(`shown as failed but the gateway ran them: ${ghosts.map((m) => m.rawText).join(', ')}`);
+  const ghosts = chat.messages.filter((m) => (m.failed || m.unconfirmed) && m.tempId && gw.acceptedSends.has(m.tempId));
+  if (ghosts.length) problems.push(`shown as failed or unconfirmed but the gateway ran them: ${ghosts.map((m) => m.rawText).join(', ')}`);
 
-  // Prompts that never reached the gateway stay on screen as failed, with their
+  // Prompts that never reached the gateway stay on screen as failed or unconfirmed, with any
   // error notice; a fresh load cannot know about them.
-  const unsent = new Set(chat.messages.filter((m) => m.failed && !(m.tempId && gw.acceptedSends.has(m.tempId))));
+  const unsent = new Set(chat.messages.filter((m) => (m.failed || m.unconfirmed) && !(m.tempId && gw.acceptedSends.has(m.tempId))));
   const live = chat.messages
     .filter((m) => !unsent.has(m) && !(m.role === 'system' && m.rawText.startsWith('Send error')))
     .map(view);

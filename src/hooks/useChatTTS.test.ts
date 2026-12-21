@@ -162,4 +162,93 @@ describe('useChatTTS', () => {
     });
     expect(speak.current).toHaveBeenLastCalledWith('It is sunny outside.');
   });
+
+  it('pings once when lifecycle_end schedules a ping right before chat_final', () => {
+    vi.useFakeTimers();
+    try {
+      const soundEnabled = { current: true };
+      const speak = { current: vi.fn() };
+      const { result } = renderHook(() => useChatTTS({ soundEnabled, speak }));
+
+      act(() => {
+        result.current.scheduleCompletionPing('run-1');
+        result.current.handleFinalTTS({
+          message: { role: 'assistant', content: 'Done' },
+          text: 'Done',
+          ttsText: null,
+          charts: [],
+        }, true, true, 'run-1');
+        vi.advanceTimersByTime(500);
+      });
+
+      expect(playPingMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels a scheduled lifecycle ping when chat_final speaks TTS', () => {
+    vi.useFakeTimers();
+    try {
+      const soundEnabled = { current: true };
+      const speak = { current: vi.fn() };
+      const { result } = renderHook(() => useChatTTS({ soundEnabled, speak }));
+
+      act(() => {
+        result.current.scheduleCompletionPing('run-1');
+        result.current.handleFinalTTS({
+          message: { role: 'assistant', content: 'Done' },
+          text: 'Done',
+          ttsText: 'Task complete',
+          charts: [],
+        }, true, true, 'run-1');
+        vi.advanceTimersByTime(500);
+      });
+
+      expect(speak.current).toHaveBeenCalledWith('Task complete');
+      expect(playPingMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fires a scheduled ping once for a lifecycle-only turn and ignores a late final ping for the same run', () => {
+    vi.useFakeTimers();
+    try {
+      const soundEnabled = { current: true };
+      const speak = { current: vi.fn() };
+      const { result } = renderHook(() => useChatTTS({ soundEnabled, speak }));
+
+      act(() => {
+        result.current.scheduleCompletionPing('run-1');
+        vi.advanceTimersByTime(300);
+      });
+      expect(playPingMock).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        result.current.handleFinalTTS({
+          message: { role: 'assistant', content: 'Late final' },
+          text: 'Late final',
+          ttsText: null,
+          charts: [],
+        }, true, true, 'run-1');
+      });
+      expect(playPingMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('deduplicates repeated completion pings for the same run id', () => {
+    const soundEnabled = { current: true };
+    const speak = { current: vi.fn() };
+    const { result } = renderHook(() => useChatTTS({ soundEnabled, speak }));
+
+    act(() => {
+      result.current.playCompletionPing('run-dup');
+      result.current.playCompletionPing('run-dup');
+    });
+
+    expect(playPingMock).toHaveBeenCalledTimes(1);
+  });
 });

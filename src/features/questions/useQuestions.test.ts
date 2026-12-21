@@ -210,6 +210,50 @@ describe('useQuestions', () => {
     }
   });
 
+  it('reschedules local expiry when the timer wakes up early', async () => {
+    vi.useFakeTimers();
+    try {
+      const { hook, emit, clock } = setup({ now: 10_000 });
+      emit('question.requested', lifestyleRecord({ expiresAtMs: 20_000 }));
+      expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1);
+
+      // Wake up 1ms before the grace-adjusted deadline (22_000).
+      clock.t = 21_999;
+      await act(async () => { vi.advanceTimersByTime(12_000); });
+      expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1);
+
+      clock.t = 22_000;
+      await act(async () => { vi.advanceTimersByTime(1); });
+      expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(0);
+      expect(resolvedForSession(hook.result.current.state, SESSION)[0].status).toBe('expired');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reschedules local expiry past the 24.8-day setTimeout clamp', async () => {
+    vi.useFakeTimers();
+    try {
+      const clamp = 2_147_000_000;
+      const start = 10_000;
+      const expiresAtMs = start + clamp + 5_000;
+      const { hook, emit, clock } = setup({ now: start });
+      emit('question.requested', lifestyleRecord({ expiresAtMs }));
+      expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1);
+
+      clock.t = start + clamp;
+      await act(async () => { vi.advanceTimersByTime(clamp); });
+      expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1);
+
+      clock.t = expiresAtMs + 2_000;
+      await act(async () => { vi.advanceTimersByTime(7_000); });
+      expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(0);
+      expect(resolvedForSession(hook.result.current.state, SESSION)[0].status).toBe('expired');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('recovers a missed renewal on reconnect after a local timeout, with fresh drafts and a new timer', async () => {
     vi.useFakeTimers();
     try {

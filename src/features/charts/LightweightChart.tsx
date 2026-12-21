@@ -57,7 +57,7 @@ export default function LightweightChart({ chart }: { chart: ChartData }) {
     : (Array.isArray(data?.series?.[0]?.values) ? data.series[0].values : []);
   const firstVal = typeof values[0] === 'number' && Number.isFinite(values[0]) ? values[0] : 0;
   const lastVal = typeof values[values.length - 1] === 'number' && Number.isFinite(values[values.length - 1]) ? values[values.length - 1] : 0;
-  const pctChange = firstVal ? ((lastVal - firstVal) / firstVal) * 100 : 0;
+  const pctChange = firstVal ? ((lastVal - firstVal) / Math.abs(firstVal)) * 100 : 0;
   const isPositive = pctChange >= 0;
 
   useEffect(() => {

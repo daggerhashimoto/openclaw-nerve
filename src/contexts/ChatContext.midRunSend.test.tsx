@@ -31,15 +31,36 @@ describe('ChatContext send while a run is going', () => {
     vi.useRealTimers();
   });
 
-  async function setup({ refuseSecondSend = false, holdSecondAck = false } = {}) {
+  async function setup({
+    refuseFirstSend = false,
+    refuseSecondSend = false,
+    holdFirstAck = false,
+    holdSecondAck = false,
+    secondAckRunId,
+  }: {
+    refuseFirstSend?: boolean;
+    refuseSecondSend?: boolean;
+    holdFirstAck?: boolean;
+    holdSecondAck?: boolean;
+    secondAckRunId?: string;
+  } = {}) {
     let handler: ((msg: GatewayEvent) => void) | null = null;
+    let session = SESSION;
     let sends = 0;
+    let acknowledgeFirstSend: (() => void) | null = null;
     let acknowledgeSecondSend: (() => void) | null = null;
     const rpcMock = vi.fn(async (method: string) => {
       if (method === 'chat.send') {
         sends += 1;
+        if (refuseFirstSend && sends === 1) throw new Error('Not connected');
         if (refuseSecondSend && sends === 2) throw new Error('Not connected');
-        const ack = { runId: `run-${sends}`, status: 'started' };
+        const runId = sends === 2 && secondAckRunId ? secondAckRunId : `run-${sends}`;
+        const ack = { runId, status: 'started' };
+        if (holdFirstAck && sends === 1) {
+          return new Promise((resolve) => {
+            acknowledgeFirstSend = () => resolve(ack);
+          });
+        }
         if (holdSecondAck && sends === 2) {
           return new Promise((resolve) => {
             acknowledgeSecondSend = () => resolve(ack);
@@ -61,7 +82,7 @@ describe('ChatContext send while a run is going', () => {
       }),
     }));
     vi.doMock('./SessionContext', () => ({
-      useSessionContext: () => ({ currentSession: SESSION, sessions: [] }),
+      useSessionContext: () => ({ currentSession: session, sessions: [] }),
     }));
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
@@ -76,9 +97,13 @@ describe('ChatContext send while a run is going', () => {
       }, [value]);
       return null;
     }
-    render(<ChatProvider><Consumer /></ChatProvider>);
+    const view = render(<ChatProvider><Consumer /></ChatProvider>);
     await waitFor(() => expect(handler).not.toBeNull());
 
+    const setSession = (next: string) => {
+      session = next;
+      view.rerender(<ChatProvider><Consumer /></ChatProvider>);
+    };
     const emit = (event: string, payload: Record<string, unknown>, seq?: number) => {
       act(() => {
         handler!({ type: 'event', event, payload, ...(seq === undefined ? {} : { seq }) });
@@ -92,19 +117,20 @@ describe('ChatContext send while a run is going', () => {
     };
     const historyCalls = () => rpcMock.mock.calls.filter(([method]) => method === 'chat.history').length;
     /** Starts a send the Gateway has not acknowledged yet; the returned function delivers the ack. */
-    const sendHeld = (text: string) => {
+    const sendHeld = (text: string, which: 'first' | 'second' = 'second') => {
       let done: Promise<unknown> = Promise.resolve();
       act(() => {
         done = getChat().handleSend(text);
       });
       return async () => {
         await act(async () => {
-          acknowledgeSecondSend!();
+          const resolve = which === 'first' ? acknowledgeFirstSend : acknowledgeSecondSend;
+          resolve!();
           await done;
         });
       };
     };
-    return { emit, getChat, send, sendHeld, historyCalls };
+    return { emit, getChat, send, sendHeld, historyCalls, setSession };
   }
 
   const frame = (runId: string, payload: Record<string, unknown>) => ({ sessionKey: SESSION, runId, ...payload });
@@ -196,5 +222,70 @@ describe('ChatContext send while a run is going', () => {
     const before = historyCalls();
     emit('chat', frame('run-2', { state: 'delta', seq: 2, deltaText: 'Trees store carbon.', message: textMessage('Trees store carbon.', NOW + 3000) }), 5);
     await waitFor(() => expect(historyCalls()).toBeGreaterThan(before));
+  });
+
+  it('does not leak zombie activeRunIdRef when chat_final arrives before chat.send ack', async () => {
+    const { emit, getChat, sendHeld, historyCalls } = await setup({ holdFirstAck: true });
+
+    const acknowledge = sendHeld('Quick ping', 'first');
+    emit('chat', frame('run-1', { state: 'final', seq: 1, stopReason: 'stop', message: textMessage('Pong.', NOW + 100) }), 1);
+    await waitFor(() => expect(getChat().isGenerating).toBe(false));
+    await acknowledge();
+
+    expect(getChat().isGenerating).toBe(false);
+    expect(getChat().processingStage).toBeNull();
+    expect(getChat().messages.find((m) => m.rawText === 'Quick ping')?.pending).toBe(false);
+
+    // If activeRunIdRef had leaked, a frame-gap while idle would falsely trigger recovery.
+    const before = historyCalls();
+    emit('tick', {}, 3);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(historyCalls()).toBe(before);
+  });
+
+  it('does not resurrect a steered run as stuck Thinking when run-1 ends before ack resolves', async () => {
+    const { emit, getChat, send, sendHeld } = await setup({ holdSecondAck: true, secondAckRunId: 'run-1' });
+    await send('Write about forests');
+    emit('chat', frame('run-1', { state: 'delta', seq: 1, deltaText: 'Forests', message: textMessage('Forests', NOW) }), 1);
+    await waitFor(() => expect(getChat().stream.html).toContain('Forests'));
+
+    const acknowledge = sendHeld('Keep it short', 'second');
+    emit('chat', frame('run-1', { state: 'final', seq: 2, stopReason: 'stop', message: textMessage('Forests absorb carbon.', NOW + 500) }), 2);
+    await waitFor(() => expect(getChat().isGenerating).toBe(false));
+    await acknowledge();
+
+    expect(getChat().isGenerating).toBe(false);
+    expect(getChat().processingStage).toBeNull();
+  });
+
+  it('ignores a late chat.send ack after switching rooms', async () => {
+    const { emit, getChat, sendHeld, setSession, historyCalls } = await setup({ holdFirstAck: true });
+
+    const acknowledge = sendHeld('Hello room A', 'first');
+    act(() => setSession('agent:other:main'));
+    await waitFor(() => expect(getChat().isGenerating).toBe(false));
+    await acknowledge();
+
+    expect(getChat().isGenerating).toBe(false);
+    expect(getChat().processingStage).toBeNull();
+    const before = historyCalls();
+    emit('tick', {}, 1);
+    emit('tick', {}, 3);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(historyCalls()).toBe(before);
+  });
+
+  it('clears processingStage when an unrecorded initial send fails', async () => {
+    const { getChat, send } = await setup({ refuseFirstSend: true });
+
+    await send('Will fail');
+
+    expect(getChat().isGenerating).toBe(false);
+    expect(getChat().runStartedAt).toBeNull();
+    expect(getChat().processingStage).toBeNull();
   });
 });

@@ -54,8 +54,8 @@ async function requested(c: GatewayClient, count = 1): Promise<QuestionRecordSha
   return payload;
 }
 
-async function resolved(c: GatewayClient, id: string): Promise<Record<string, unknown>> {
-  await c.waitFor(() => questionEvents(c, 'question.resolved').some((e) => (e.payload as { id: string }).id === id), 5_000, 'question.resolved');
+async function resolved(c: GatewayClient, id: string, timeoutMs = 5_000): Promise<Record<string, unknown>> {
+  await c.waitFor(() => questionEvents(c, 'question.resolved').some((e) => (e.payload as { id: string }).id === id), timeoutMs, 'question.resolved');
   const payload = questionEvents(c, 'question.resolved').find((e) => (e.payload as { id: string }).id === id)!.payload as Record<string, unknown>;
   expectValidPayload('questions', 'QuestionResolvedEvent', payload);
   return payload;

@@ -39,6 +39,7 @@ agent-log.json
 tsconfig.server.tsbuildinfo
 server-dist/
 bin-dist/
+integrations/hermes-sidecar/dist/
 .nerve/
 tts-config.json
 voice-phrases.json

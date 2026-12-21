@@ -33,6 +33,7 @@ describe('transcribe routes', () => {
     vi.doMock('../middleware/rate-limit.js', () => ({
       rateLimitTranscribe: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
       rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
+      rateLimitPolling: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
     }));
     vi.doMock('../lib/constants.js', () => ({
       SUPPORTED_LANGUAGES: [

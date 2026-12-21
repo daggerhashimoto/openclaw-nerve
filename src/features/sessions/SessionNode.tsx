@@ -476,7 +476,7 @@ export const SessionNode = memo(function SessionNode({
             compact ? 'pr-1' : 'pr-2.5'
           )}
           /* With no chevron beside it, the row's own button covers the indent and the empty gutter */
-          style={hasChildren ? undefined : { paddingLeft: `${indent + 24}px` }}
+          style={hasChildren ? undefined : { paddingLeft: `calc(${indent + 4}px + 1.25rem)` }}
         >
           <MorphPane
             state={paneState}

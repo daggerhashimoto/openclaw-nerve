@@ -262,6 +262,20 @@ describe('BoardFleetReader', () => {
     expect(view.getByTestId('fleet').textContent).toBe('0:0:0');
   });
 
+  it('counts what arrives at once while another source fails', () => {
+    act(() => {
+      publishBoardFleet({ total: 1, running: 0, waiting: 0, failed: 0 });
+      publishBoardFleet(null);
+    });
+    const view = render(<><BoardFleetReader active kanbanEnabled /><Probe /></>);
+    answer(() => {
+      world.tasks = [review];
+      answerAll(T0 + 200);
+      world.polled = { ...world.polled, crons: { state: 'error' } };
+    });
+    expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
+  });
+
   it('pauses its 30s clock timer while hidden or offline and resumes on return', () => {
     const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
     const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');

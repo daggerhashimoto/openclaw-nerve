@@ -26,17 +26,23 @@ const isLinux = os.platform() === 'linux';
 /** Tick rate on Linux — SC_CLK_TCK is virtually always 100 */
 const CLK_TCK = 100;
 
-// Cache gateway start time (only changes on restart)
+// Cache gateway start time (including null misses when no local gateway exists)
 let gatewayStartedAtCache: number | null = null;
+let hasCachedGatewayStart = false;
 let cacheTs = 0;
 const CACHE_TTL = 30_000;
 
 async function execFileText(file: string, args: string[]): Promise<string> {
   return await new Promise<string>((resolve, reject) => {
-    execFile(file, args, { timeout: 2000 }, (err, stdout) => {
-      if (err) return reject(err);
-      resolve(stdout.trim());
-    });
+    execFile(
+      file,
+      args,
+      { timeout: 2000, env: { ...process.env, LC_ALL: 'C', LANG: 'C' } },
+      (err, stdout) => {
+        if (err) return reject(err);
+        resolve(stdout.trim());
+      },
+    );
   });
 }
 
@@ -78,7 +84,9 @@ async function getGatewayStartedAtLinux(pidStr: string): Promise<number | null> 
   const stat = await fs.promises.readFile(`/proc/${pidStr}/stat`, 'utf8');
   // Parse starttime (field 22, 0-indexed 21) after the comm field.
   // comm can contain spaces/parens, so find the last ')' first.
-  const afterComm = stat.slice(stat.lastIndexOf(')') + 2);
+  const closeParen = stat.lastIndexOf(')');
+  if (closeParen === -1) return null;
+  const afterComm = stat.slice(closeParen + 2);
   const startTimeTicks = parseInt(afterComm.split(' ')[19], 10);
 
   const procStat = await fs.promises.readFile('/proc/stat', 'utf8');
@@ -87,7 +95,7 @@ async function getGatewayStartedAtLinux(pidStr: string): Promise<number | null> 
   const btime = parseInt(btimeLine.split(' ')[1], 10);
 
   const startSecs = btime + startTimeTicks / CLK_TCK;
-  return Math.round(startSecs * 1000);
+  return Number.isFinite(startSecs) ? Math.round(startSecs * 1000) : null;
 }
 
 async function getGatewayStartedAtPs(pidStr: string): Promise<number | null> {
@@ -107,22 +115,26 @@ async function getGatewayStartedAtPs(pidStr: string): Promise<number | null> {
  */
 async function getGatewayStartedAt(): Promise<number | null> {
   const now = Date.now();
-  if (gatewayStartedAtCache && now - cacheTs < CACHE_TTL) return gatewayStartedAtCache;
+  if (hasCachedGatewayStart && now - cacheTs < CACHE_TTL) return gatewayStartedAtCache;
 
   try {
     const pidStr = await getGatewayPid();
-    if (!pidStr) return null;
+    const startedAt = pidStr
+      ? (isLinux
+        ? await getGatewayStartedAtLinux(pidStr)
+        : await getGatewayStartedAtPs(pidStr))
+      : null;
 
-    const startedAt = isLinux
-      ? await getGatewayStartedAtLinux(pidStr)
-      : await getGatewayStartedAtPs(pidStr);
-
-    if (startedAt !== null) {
-      gatewayStartedAtCache = startedAt;
-      cacheTs = now;
-    }
+    gatewayStartedAtCache = startedAt;
+    hasCachedGatewayStart = true;
+    cacheTs = now;
     return startedAt;
   } catch {
+    if (!hasCachedGatewayStart) {
+      gatewayStartedAtCache = null;
+      hasCachedGatewayStart = true;
+    }
+    cacheTs = now;
     return gatewayStartedAtCache;
   }
 }

@@ -153,4 +153,80 @@ describe('GET /api/server-info', () => {
     const json = (await (await app.request('/api/server-info')).json()) as Record<string, unknown>;
     expect(json.gatewayStartedAt).toBe(Math.round((1700000000 + 12.34) * 1000));
   });
+
+  it('forces C locale on subprocess calls so non-English macOS dates stay parseable', async () => {
+    const seenEnvs: Array<Record<string, string | undefined> | undefined> = [];
+
+    execFileImpl = (file, args, opts, cb) => {
+      seenEnvs.push((opts as { env?: Record<string, string | undefined> })?.env);
+      if (file === 'ps' && Array.isArray(args) && args[0] === '-axo') {
+        (cb as (err: Error | null, stdout: string) => void)(null, '72246 openclaw-gateway\n');
+        return;
+      }
+      if (file === 'ps' && Array.isArray(args) && args[0] === '-p') {
+        (cb as (err: Error | null, stdout: string) => void)(null, 'Tue Mar 31 20:14:31 2026\n');
+        return;
+      }
+      throw new Error(`Unexpected exec: ${String(file)}`);
+    };
+
+    const app = await buildApp('darwin');
+    const res = await app.request('/api/server-info');
+    expect(res.status).toBe(200);
+    expect(seenEnvs).toHaveLength(2);
+    for (const env of seenEnvs) {
+      expect(env?.LC_ALL).toBe('C');
+      expect(env?.LANG).toBe('C');
+    }
+  });
+
+  it('negative-caches null gateway lookups for 30s to avoid spawning ps on every request', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+
+    let execCount = 0;
+    execFileImpl = (_file, _args, _opts, cb) => {
+      execCount++;
+      (cb as (err: Error | null, stdout: string) => void)(null, '100 node\n');
+    };
+
+    try {
+      const app = await buildApp('darwin');
+      const first = (await (await app.request('/api/server-info')).json()) as Record<string, unknown>;
+      expect(first.gatewayStartedAt).toBeNull();
+      expect(execCount).toBe(1);
+
+      vi.setSystemTime(new Date('2026-12-20T10:00:15Z'));
+      const second = (await (await app.request('/api/server-info')).json()) as Record<string, unknown>;
+      expect(second.gatewayStartedAt).toBeNull();
+      expect(execCount).toBe(1);
+
+      vi.setSystemTime(new Date('2026-12-20T10:00:31Z'));
+      const third = (await (await app.request('/api/server-info')).json()) as Record<string, unknown>;
+      expect(third.gatewayStartedAt).toBeNull();
+      expect(execCount).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns null instead of NaN when Linux /proc stat fields are malformed', async () => {
+    runtime.listeningPid = 9999;
+    execFileImpl = () => {
+      throw new Error('no pgrep or ps expected');
+    };
+    readFileImpl = async (filePath) => {
+      if (filePath === '/proc/9999/stat') {
+        return '9999 (openclaw-gateway) S 1 2';
+      }
+      if (filePath === '/proc/stat') {
+        return 'btime not-a-number\n';
+      }
+      throw new Error(`Unexpected read: ${String(filePath)}`);
+    };
+
+    const app = await buildApp('linux');
+    const json = (await (await app.request('/api/server-info')).json()) as Record<string, unknown>;
+    expect(json.gatewayStartedAt).toBeNull();
+  });
 });

@@ -17,18 +17,21 @@ describe('api-keys routes', () => {
       replicateApiToken: '',
       mimoApiKey: overrides.mimoKey || '',
     };
+    const writeEnvKey = vi.fn(async () => {});
 
     vi.doMock('../lib/config.js', () => ({
       config: mockConfig,
     }));
 
     vi.doMock('../lib/env-file.js', () => ({
-      writeEnvKey: vi.fn(async () => {}),
+      writeEnvKey,
     }));
 
     vi.doMock('../middleware/rate-limit.js', () => ({
       rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
     }));
+
+    return { mockConfig, writeEnvKey };
   }
 
   async function buildApp() {
@@ -64,5 +67,36 @@ describe('api-keys routes', () => {
     const json = await res.json() as Record<string, unknown>;
     expect(json.ok).toBe(true);
     expect(json.xiaomiKeySet).toBe(true);
+  });
+
+  it('validates all keys upfront so an invalid second key does not partially write or mutate config', async () => {
+    const { mockConfig, writeEnvKey } = mockDeps();
+    const app = await buildApp();
+
+    const nonStringRes = await app.request('/api/keys', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ openaiKey: 'sk-valid', replicateToken: 12345 }),
+    });
+    expect(nonStringRes.status).toBe(400);
+    expect(writeEnvKey).not.toHaveBeenCalled();
+    expect(mockConfig.openaiApiKey).toBe('');
+
+    const multilineRes = await app.request('/api/keys', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ openaiKey: 'sk-valid', mimoApiKey: 'line1\nline2' }),
+    });
+    expect(multilineRes.status).toBe(400);
+    expect(writeEnvKey).not.toHaveBeenCalled();
+    expect(mockConfig.openaiApiKey).toBe('');
+
+    const arrayRes = await app.request('/api/keys', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(['sk-valid']),
+    });
+    expect(arrayRes.status).toBe(400);
+    expect(writeEnvKey).not.toHaveBeenCalled();
   });
 });

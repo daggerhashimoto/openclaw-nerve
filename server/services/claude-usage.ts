@@ -64,6 +64,8 @@ export interface RawClaudeLimits {
 const START_TIMEOUT_MS = 10_000;
 const PTY_COLS = 200;
 const PTY_ROWS = 50;
+const MAX_BUFFER_CHARS = 512 * 1024;
+const SIGKILL_GRACE_MS = 2_000;
 
 const FAILURE_MESSAGES: Record<Exclude<ClaudeUsageFailure, 'not-installed' | 'spawn-failed'>, string> = {
   'first-run': 'Claude Code has not finished its first-run setup. Run claude once as the user that runs Nerve, then check again.',
@@ -111,8 +113,23 @@ export function stripAnsi(s: string): string {
     .replace(/\r/g, '');
 }
 
+function clampPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(100, Math.max(0, value));
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+function sleepOrExit(ms: number, exitSignal: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const delay = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  return Promise.race([delay, exitSignal]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
 }
 
 /**
@@ -173,29 +190,80 @@ export function parseUsageScreen(screen: string): ScreenWindows {
       if (resetMatch && !resets) resets = resetMatch[1];
     }
     if (used === null) continue;
-    const window = { used_percent: used, left_percent: 100 - used, resets_at: resets };
+    const clamped = clampPercent(used);
+    const window = { used_percent: clamped, left_percent: 100 - clamped, resets_at: resets };
     if (kind === 'session') found.session = window;
     else found.weekly = window;
   }
   return found;
 }
 
+const STREAM_HEADING_RE = /\bCurrent\s*(session|week)\b(?:\s*\(([^)]*)\))?/gi;
+
+/**
+ * Fallback parser for ANSI-stripped stream output when the rendered screen had
+ * no readable windows. Mirrors {@link parseUsageScreen}'s per-model exclusion
+ * and bounds each match to its own heading section so it cannot cross headings.
+ */
+export function parseUsageStreamFallback(output: string): ScreenWindows {
+  const matches = Array.from(output.matchAll(STREAM_HEADING_RE));
+  const found: ScreenWindows = { session: null, weekly: null };
+
+  for (let i = 0; i < matches.length; i++) {
+    const match = matches[i];
+    const start = match.index ?? 0;
+    const end = i + 1 < matches.length ? (matches[i + 1].index ?? output.length) : output.length;
+    const kind = match[1].toLowerCase();
+    const scope = match[2]?.toLowerCase() ?? '';
+    if (kind === 'week' && scope && !/all\s+models/.test(scope)) continue;
+
+    const section = output.slice(start, end);
+    const body = section.match(/(\d{1,3})%\s*used[\s\S]*?Rese?t?s?\s*([^\n]+)/i);
+    if (!body) continue;
+
+    const clamped = clampPercent(parseInt(body[1], 10));
+    const window: RawLimitWindow = {
+      used_percent: clamped,
+      left_percent: 100 - clamped,
+      resets_at: body[2].trim(),
+    };
+    if (kind === 'session') found.session = window;
+    else found.weekly = window;
+  }
+
+  return found;
+}
+
+interface ExitSignalState {
+  isExited: () => boolean;
+  promise: Promise<void>;
+}
+
 /**
  * Poll the buffer until `test` returns true, checking every `intervalMs`.
- * Returns true if matched, false on timeout.
+ * Stops immediately if the child PTY exits, and returns true if matched or false on timeout/exit.
  */
 async function pollFor(
   getBuffer: () => string,
   test: (clean: string) => boolean,
   timeoutMs: number,
   intervalMs = 500,
+  exitState?: ExitSignalState,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (test(stripAnsi(getBuffer()))) return true;
-    await sleep(intervalMs);
+    if (exitState?.isExited()) return false;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const waitMs = Math.min(intervalMs, remaining);
+    if (exitState) {
+      await sleepOrExit(waitMs, exitState.promise);
+    } else {
+      await sleep(waitMs);
+    }
   }
-  return false;
+  return test(stripAnsi(getBuffer()));
 }
 
 const TRUST_OPTION_CURSOR_RE =
@@ -301,12 +369,41 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
 
   let pty: nodePty.IPty | null = null;
   let buffer = '';
+  let bufferDropped = 0;
+  let exited = false;
+  let exitCode: number | null = null;
+  let resolveExit: (() => void) | null = null;
+  let onExitCleanup: (() => void) | null = null;
+  let dataDisposable: nodePty.IDisposable | null = null;
+  let exitDisposable: nodePty.IDisposable | null = null;
+
+  const exitPromise = new Promise<void>((resolve) => {
+    resolveExit = resolve;
+  });
+
+  const exitState: ExitSignalState = {
+    isExited: () => exited,
+    promise: exitPromise,
+  };
+
+  const appendBuffer = (data: string) => {
+    buffer += data;
+    if (buffer.length > MAX_BUFFER_CHARS) {
+      const excess = buffer.length - MAX_BUFFER_CHARS;
+      buffer = buffer.slice(excess);
+      bufferDropped += excess;
+    }
+  };
+
+  const bufferOffset = () => bufferDropped + buffer.length;
+  const bufferSince = (offset: number) => buffer.slice(Math.max(0, offset - bufferDropped));
 
   try {
     // Under systemd or launchd the default PATH is minimal. The CLI's own folder
     // and ~/.local/bin go first, and so does the folder of the Node running
     // Nerve: an npm install of the CLI starts with `#!/usr/bin/env node`.
     const spawnEnv = { ...process.env } as Record<string, string>;
+    delete spawnEnv.CLAUDECODE;
     const extraPath = [dirname(claudeBin), dirname(process.execPath), join(homedir(), '.local', 'bin')];
     const pathParts = (spawnEnv.PATH ?? '').split(delimiter).filter(Boolean);
     spawnEnv.PATH = [...extraPath.filter((dir) => !pathParts.includes(dir)), ...pathParts].join(delimiter);
@@ -319,9 +416,16 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
       env: spawnEnv,
     });
 
-    pty.onData((data: string) => {
-      buffer += data;
+    dataDisposable = pty.onData((data: string) => {
+      appendBuffer(data);
     });
+
+    exitDisposable = pty.onExit?.((event) => {
+      exited = true;
+      exitCode = event.exitCode;
+      resolveExit?.();
+      onExitCleanup?.();
+    }) ?? null;
 
     const getBuffer = () => buffer;
 
@@ -335,9 +439,20 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
         hasLoginScreen(clean) ||
         (hasTrustPrompt(clean) ? hasTrustPromptChoice(clean) : hasReadyPrompt(clean)),
       START_TIMEOUT_MS,
+      500,
+      exitState,
     );
 
-    if (!gotInitial) return failure('start-timeout');
+    if (!gotInitial) {
+      if (exited) {
+        return {
+          available: false,
+          reason: 'spawn-failed',
+          error: `Claude Code exited unexpectedly before reaching its prompt (exit code ${exitCode ?? 'unknown'}).`,
+        };
+      }
+      return failure('start-timeout');
+    }
     const initial = stripAnsi(buffer);
     if (hasFirstRunScreen(initial)) return failure('first-run');
     if (hasLoginScreen(initial)) return failure('not-signed-in');
@@ -346,43 +461,61 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
     if (hasTrustPrompt(stripAnsi(buffer))) {
       const trustKeys = getTrustPromptKeys(stripAnsi(buffer));
       for (let i = 0; i < trustKeys.length - 1; i++) {
-        const beforeMove = buffer.length;
+        const beforeMove = bufferOffset();
         pty.write(trustKeys[i]);
         const gotSelection = await pollFor(
-          () => buffer.slice(beforeMove),
+          () => bufferSince(beforeMove),
           (clean) => /[❯>]\s*(?:\d+\.\s*)?yes\b/i.test(clean),
           15_000,
           50,
+          exitState,
         );
         if (!gotSelection) {
+          if (exited) {
+            return {
+              available: false,
+              reason: 'spawn-failed',
+              error: `Claude Code exited unexpectedly during the trust prompt (exit code ${exitCode ?? 'unknown'}).`,
+            };
+          }
           return { available: false, reason: 'start-timeout', error: 'Claude Code did not reach its prompt after the trust prompt.' };
         }
       }
-      const postTrustOffset = buffer.length;
+      const postTrustOffset = bufferOffset();
       pty.write(trustKeys[trustKeys.length - 1]);
 
       // A bare cursor can be a trust-menu redraw whose label is still in flight, so accept
       // it only after the output has been stable for a poll. Labeled prompts are immediate.
       let barePromptSince: number | null = null;
-      let barePromptBufferLength = -1;
+      let barePromptOffset = -1;
       const gotReady = await pollFor(
-        () => buffer.slice(postTrustOffset),
+        () => bufferSince(postTrustOffset),
         (clean) => {
           if (hasReadyPrompt(clean, true)) return true;
           if (!endsWithBarePrompt(clean)) {
             barePromptSince = null;
             return false;
           }
-          if (barePromptSince === null || barePromptBufferLength !== buffer.length) {
+          const currentOffset = bufferOffset();
+          if (barePromptSince === null || barePromptOffset !== currentOffset) {
             barePromptSince = Date.now();
-            barePromptBufferLength = buffer.length;
+            barePromptOffset = currentOffset;
             return false;
           }
           return Date.now() - barePromptSince >= 1_000;
         },
         15_000,
+        500,
+        exitState,
       );
       if (!gotReady) {
+        if (exited) {
+          return {
+            available: false,
+            reason: 'spawn-failed',
+            error: `Claude Code exited unexpectedly after the trust prompt (exit code ${exitCode ?? 'unknown'}).`,
+          };
+        }
         return { available: false, reason: 'start-timeout', error: 'Claude Code did not reach its prompt after the trust prompt.' };
       }
     }
@@ -390,40 +523,76 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
     // Step 3: Close a startup notice (a new default, an announcement) with Esc. Its
     // selection cursor passes for the ready prompt, and Enter would answer it.
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (exited) break;
       if (!hasStartupNotice(visibleRows(await renderScreen(buffer)))) break;
       pty.write('\x1b');
-      await sleep(1000);
+      await sleepOrExit(1000, exitPromise);
+    }
+
+    if (exited) {
+      return {
+        available: false,
+        reason: 'spawn-failed',
+        error: `Claude Code exited unexpectedly before running /usage (exit code ${exitCode ?? 'unknown'}).`,
+      };
     }
 
     // Step 4: Send /usage command
-    const postReadyOffset = buffer.length;
+    const postReadyOffset = bufferOffset();
     pty.write('/usage\r');
-    await sleep(1000);
-    pty.write('\r');
+    await sleepOrExit(1000, exitPromise);
+    if (!exited) {
+      pty.write('\r');
+    }
 
     // Step 5: Poll for usage data to appear (max 10s)
     const gotUsage = await pollFor(
-      () => buffer.slice(postReadyOffset),
+      () => bufferSince(postReadyOffset),
       (clean) => /\d+%\s*used/i.test(clean) || /hit\s*your\s*limit/i.test(clean),
       10_000,
+      500,
+      exitState,
     );
 
     if (!gotUsage) {
       console.error('Claude usage: no usage data found in output. Buffer (stripped):', stripAnsi(buffer).slice(-2000));
+      if (exited && exitCode !== 0) {
+        return {
+          available: false,
+          reason: 'spawn-failed',
+          error: `Claude Code exited unexpectedly while fetching usage (exit code ${exitCode ?? 'unknown'}).`,
+        };
+      }
       return failure('no-data');
     }
 
-    // Read the rendered screen, giving the panel a moment to fill in its reset lines.
+    // Read the rendered screen, giving the panel a moment to fill in its reset lines
+    // and waiting one stable frame after a single window renders so the weekly window isn't dropped.
     let screenWindows: ScreenWindows = { session: null, weekly: null };
+    let singleWindowOffset: number | null = null;
     for (let attempt = 0; attempt < 6; attempt++) {
+      const offsetBeforeRender = bufferOffset();
       screenWindows = parseUsageScreen(await renderScreen(buffer));
+      const hasSession = Boolean(screenWindows.session?.resets_at);
+      const hasWeekly = Boolean(screenWindows.weekly?.resets_at);
+      if (hasSession && hasWeekly) break;
+      if (exited) break;
+
       const windows = [screenWindows.session, screenWindows.weekly].filter((w) => w !== null);
-      if (windows.length > 0 && windows.every((w) => w.resets_at)) break;
-      await sleep(500);
+      if (windows.length === 1 && windows[0].resets_at) {
+        if (singleWindowOffset !== null && singleWindowOffset === offsetBeforeRender && bufferOffset() === offsetBeforeRender) {
+          break;
+        }
+        singleWindowOffset = bufferOffset();
+      } else {
+        singleWindowOffset = null;
+      }
+
+      await sleepOrExit(500, exitPromise);
     }
 
     // The stripped stream is the fallback for output the screen reader does not know.
-    const output = stripAnsi(buffer.slice(postReadyOffset));
+    const output = stripAnsi(bufferSince(postReadyOffset));
 
     let sessionUsed: number | null = screenWindows.session?.used_percent ?? null;
     let sessionResets: string | null = screenWindows.session?.resets_at ?? null;
@@ -432,32 +601,23 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
     // A screen that showed any window is the whole answer: the stream still holds earlier frames.
     const fromScreen = sessionUsed !== null || weeklyUsed !== null;
 
-    // Panel format — may be multi-line or single-line after ANSI stripping:
-    // Single: "Current session    █████  42%usedReses10:59pm (Europe/Berlin)"
-    // Multi:  "Current session\n  █████  42% used\n  Resets 10:59pm"
-    // Use [\s\S]*? to match across line boundaries
-    const mPanelSess = !fromScreen ? output.match(
-      /Current\s*session[\s\S]*?(\d+)%\s*used[\s\S]*?Rese?t?s?\s*([^\n]+)/i,
-    ) : null;
-    if (mPanelSess) {
-      sessionUsed = parseInt(mPanelSess[1], 10);
-      sessionResets = mPanelSess[2].trim();
-    }
-
-    // Weekly — same flexible matching across line boundaries
-    const mPanelWeek = !fromScreen ? output.match(
-      /Current\s*week(?:\s*\([^)]*\))?[\s\S]*?(\d+)%\s*used[\s\S]*?Rese?t?s?\s*([^\n]+)/i,
-    ) : null;
-    if (mPanelWeek) {
-      weeklyUsed = parseInt(mPanelWeek[1], 10);
-      weeklyResets = mPanelWeek[2].trim();
+    if (!fromScreen) {
+      const fallbackWindows = parseUsageStreamFallback(output);
+      if (fallbackWindows.session) {
+        sessionUsed = fallbackWindows.session.used_percent;
+        sessionResets = fallbackWindows.session.resets_at;
+      }
+      if (fallbackWindows.weekly) {
+        weeklyUsed = fallbackWindows.weekly.used_percent;
+        weeklyResets = fallbackWindows.weekly.resets_at;
+      }
     }
 
     // Footer fallbacks
     for (const line of fromScreen ? [] : output.split('\n')) {
       const sessionMatch = line.match(/used\s*(\d+)%\s*of\s*your\s*session\s*limit.*?rese?ts?\s*([^·]+)/i);
       if (sessionMatch) {
-        sessionUsed = parseInt(sessionMatch[1], 10);
+        sessionUsed = clampPercent(parseInt(sessionMatch[1], 10));
         sessionResets = sessionMatch[2].trim();
       }
 
@@ -477,21 +637,24 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
       };
     }
 
+    const finalSessionUsed = sessionUsed !== null ? clampPercent(sessionUsed) : null;
+    const finalWeeklyUsed = weeklyUsed !== null ? clampPercent(weeklyUsed) : null;
+
     return {
       available: true,
       session_limit:
-        sessionUsed !== null
+        finalSessionUsed !== null
           ? {
-              used_percent: sessionUsed,
-              left_percent: 100 - sessionUsed,
+              used_percent: finalSessionUsed,
+              left_percent: 100 - finalSessionUsed,
               resets_at: sessionResets!,
             }
           : null,
       weekly_limit:
-        weeklyUsed !== null
+        finalWeeklyUsed !== null
           ? {
-              used_percent: weeklyUsed,
-              left_percent: 100 - weeklyUsed,
+              used_percent: finalWeeklyUsed,
+              left_percent: 100 - finalWeeklyUsed,
               resets_at: weeklyResets!,
             }
           : null,
@@ -504,12 +667,48 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
       error: error instanceof Error ? error.message : 'Unknown error',
     };
   } finally {
+    dataDisposable?.dispose();
     if (pty) {
+      const activePty = pty as nodePty.IPty & { destroy?: () => void };
       try {
-        pty.kill();
+        activePty.destroy?.();
       } catch {
-        // already dead
+        // Already destroyed.
       }
+      if (exited) {
+        exitDisposable?.dispose();
+      } else {
+        const isWin = process.platform === 'win32';
+        try {
+          if (isWin) {
+            activePty.kill();
+          } else {
+            activePty.kill('SIGTERM');
+          }
+        } catch {
+          // Already dead.
+        }
+        if (isWin || exited) {
+          exitDisposable?.dispose();
+        } else {
+          const killTimer = setTimeout(() => {
+            exitDisposable?.dispose();
+            if (exited) return;
+            try {
+              activePty.kill('SIGKILL');
+            } catch {
+              // Already dead.
+            }
+          }, SIGKILL_GRACE_MS);
+          killTimer.unref?.();
+          onExitCleanup = () => {
+            clearTimeout(killTimer);
+            exitDisposable?.dispose();
+          };
+        }
+      }
+    } else {
+      exitDisposable?.dispose();
     }
   }
 }

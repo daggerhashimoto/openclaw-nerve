@@ -5,7 +5,8 @@
     { "path": "./config/tsconfig.node.json" },
     { "path": "./config/tsconfig.sw.json" },
     { "path": "./config/tsconfig.server.json" },
-    { "path": "./config/tsconfig.scripts.json" }
+    { "path": "./config/tsconfig.scripts.json" },
+    { "path": "./config/tsconfig.bin.json" }
   ],
   "compilerOptions": {
     "baseUrl": ".",

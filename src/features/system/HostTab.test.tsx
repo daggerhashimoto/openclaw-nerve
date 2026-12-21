@@ -390,4 +390,55 @@ describe('HostTab', () => {
     fireEvent.click(vital('Disk'));
     expect(container.querySelector('[class*="transition-"]')).toBeNull();
   });
+
+  it('disambiguates duplicate thermal zone and mount labels without React key warnings', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const snapshot = fullSnapshot();
+      snapshot.host = {
+        ...snapshot.host,
+        temperatures: [
+          { label: 'acpitz', celsius: 45 },
+          { label: 'acpitz', celsius: 52 },
+        ],
+      };
+      snapshot.memory = {
+        ...snapshot.memory!,
+        tmpfs: [
+          mount('/run', 20, { fsType: 'tmpfs', inodesPercent: null }),
+          mount('/run', 35, { fsType: 'tmpfs', inodesPercent: null }),
+        ],
+      };
+      snapshot.disks = {
+        ...snapshot.disks!,
+        mounts: [
+          mount('/', 48),
+          mount('/data', 55),
+          mount('/data', 60),
+        ],
+      };
+      setState(snapshot);
+
+      render(<HostTab />);
+      fireEvent.click(vital('CPU'));
+      fireEvent.click(vital('Memory'));
+      fireEvent.click(vital('Disk'));
+
+      const keyWarnings = errorSpy.mock.calls.filter((args) =>
+        String(args[0]).includes('same key'),
+      );
+      expect(keyWarnings).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('omits the stale timestamp when sampledAt is 0', () => {
+    const snapshot = fullSnapshot();
+    snapshot.sampledAt = 0;
+    setState(snapshot, { error: true });
+    render(<HostTab />);
+    expect(screen.getByRole('status')).toHaveTextContent('Update failed');
+    expect(screen.getByRole('status')).not.toHaveTextContent('showing');
+  });
 });

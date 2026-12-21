@@ -87,10 +87,15 @@ async function loadReport(range: UsageRange, tz: string): Promise<UsageReport> {
 
 const MAX_CACHED_VIEWS = 16;
 
+interface CachedReport {
+  report: UsageReport;
+  updatedAt: number;
+}
+
 interface View {
-  fetch: () => Promise<UsageReport>;
+  fetch: () => Promise<CachedReport>;
   /** The last report that loaded, served with a note while the Gateway is failing. */
-  lastGood: UsageReport | null;
+  lastGood: CachedReport | null;
 }
 
 const views = new Map<string, View>();
@@ -99,23 +104,32 @@ const views = new Map<string, View>();
 function viewFor(range: UsageRange, tz: string): View {
   const key = `${range}|${tz}`;
   let view = views.get(key);
-  if (!view) {
-    if (views.size >= MAX_CACHED_VIEWS) views.clear();
-    const created: View = {
-      lastGood: null,
-      fetch: createCachedFetch(
-        async () => {
-          const report = await loadReport(range, tz);
-          created.lastGood = report;
-          return report;
-        },
-        60_000,
-        { isValid: (report) => report.cacheStatus === undefined || report.cacheStatus === 'fresh' },
-      ),
-    };
-    view = created;
+  if (view) {
+    // Refresh recency order for LRU eviction.
+    views.delete(key);
     views.set(key, view);
+    return view;
   }
+
+  if (views.size >= MAX_CACHED_VIEWS) {
+    const oldestKey = views.keys().next().value;
+    if (oldestKey !== undefined) views.delete(oldestKey);
+  }
+  const created: View = {
+    lastGood: null,
+    fetch: createCachedFetch(
+      async () => {
+        const report = await loadReport(range, tz);
+        const entry: CachedReport = { report, updatedAt: Date.now() };
+        created.lastGood = entry;
+        return entry;
+      },
+      60_000,
+      { isValid: (entry) => entry.report.cacheStatus === undefined || entry.report.cacheStatus === 'fresh' },
+    ),
+  };
+  view = created;
+  views.set(key, view);
   return view;
 }
 
@@ -136,7 +150,8 @@ app.get('/api/tokens', rateLimitGeneral, async (c) => {
 
   const view = viewFor(rangeParam, tz);
   try {
-    return c.json({ ...(await view.fetch()), updatedAt: Date.now() });
+    const { report, updatedAt } = await view.fetch();
+    return c.json({ ...report, updatedAt });
   } catch (err) {
     const missing = unsupportedRequirement(err);
     if (missing) {
@@ -148,7 +163,7 @@ app.get('/api/tokens', rateLimitGeneral, async (c) => {
     const error = err instanceof Error ? err.message : 'Usage is unavailable';
     console.warn('[tokens] usage report failed:', error);
     if (view.lastGood) {
-      return c.json({ ...view.lastGood, stale: true, error, updatedAt: Date.now() });
+      return c.json({ ...view.lastGood.report, stale: true, error, updatedAt: view.lastGood.updatedAt });
     }
     return c.json({
       ...assembleReport([], new Set(), { source: 'gateway', range: rangeParam }),

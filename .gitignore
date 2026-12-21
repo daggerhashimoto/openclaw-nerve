@@ -48,6 +48,7 @@ src/test/*.js
 
 # Local review artifacts
 wave-reviews/
+.worktrees/
 
 # Kanban runtime data (legacy in-repo paths)
 server/data/kanban/tasks.json

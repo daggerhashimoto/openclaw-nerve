@@ -22,44 +22,65 @@ app.get('/api/keys', rateLimitGeneral, (c) => {
   });
 });
 
+const KEY_FIELDS = [
+  { bodyKey: 'openaiKey', envKey: 'OPENAI_API_KEY', configKey: 'openaiApiKey' },
+  { bodyKey: 'replicateToken', envKey: 'REPLICATE_API_TOKEN', configKey: 'replicateApiToken' },
+  { bodyKey: 'mimoApiKey', envKey: 'MIMO_API_KEY', configKey: 'mimoApiKey' },
+] as const;
+
 /** PUT /api/keys — save API keys to .env and update runtime config */
 app.put('/api/keys', rateLimitGeneral, async (c) => {
+  let raw: unknown;
   try {
-    const body = await c.req.json() as Record<string, string>;
-    const results: string[] = [];
-
-    if (body.openaiKey !== undefined) {
-      const val = body.openaiKey.trim();
-      await writeEnvKey('OPENAI_API_KEY', val);
-      // Update runtime config (cast away readonly for hot-reload)
-      (config as Record<string, unknown>).openaiApiKey = val;
-      results.push(val ? 'OPENAI_API_KEY saved' : 'OPENAI_API_KEY cleared');
-    }
-
-    if (body.replicateToken !== undefined) {
-      const val = body.replicateToken.trim();
-      await writeEnvKey('REPLICATE_API_TOKEN', val);
-      (config as Record<string, unknown>).replicateApiToken = val;
-      results.push(val ? 'REPLICATE_API_TOKEN saved' : 'REPLICATE_API_TOKEN cleared');
-    }
-
-    if (body.mimoApiKey !== undefined) {
-      const val = body.mimoApiKey.trim();
-      await writeEnvKey('MIMO_API_KEY', val);
-      (config as Record<string, unknown>).mimoApiKey = val;
-      results.push(val ? 'MIMO_API_KEY saved' : 'MIMO_API_KEY cleared');
-    }
-
-    return c.json({
-      ok: true,
-      message: results.join(', ') || 'No changes',
-      openaiKeySet: !!config.openaiApiKey,
-      replicateKeySet: !!config.replicateApiToken,
-      xiaomiKeySet: !!config.mimoApiKey,
-    });
+    raw = await c.req.json();
   } catch {
     return c.text('Invalid request', 400);
   }
+
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return c.text('Invalid request', 400);
+  }
+
+  const body = raw as Record<string, unknown>;
+  const updates: Array<{
+    envKey: (typeof KEY_FIELDS)[number]['envKey'];
+    configKey: (typeof KEY_FIELDS)[number]['configKey'];
+    val: string;
+  }> = [];
+
+  for (const field of KEY_FIELDS) {
+    const incoming = body[field.bodyKey];
+    if (incoming === undefined) continue;
+    if (typeof incoming !== 'string') {
+      return c.text('Invalid request', 400);
+    }
+    const val = incoming.trim();
+    const hasEveryQuoteKind = val.includes("'") && val.includes('"') && val.includes('`');
+    if (/[\r\n]/.test(val) || hasEveryQuoteKind) {
+      return c.text('Invalid request', 400);
+    }
+    updates.push({ envKey: field.envKey, configKey: field.configKey, val });
+  }
+
+  const results: string[] = [];
+  try {
+    for (const update of updates) {
+      await writeEnvKey(update.envKey, update.val);
+      // Update runtime config (cast away readonly for hot-reload)
+      (config as Record<string, unknown>)[update.configKey] = update.val;
+      results.push(update.val ? `${update.envKey} saved` : `${update.envKey} cleared`);
+    }
+  } catch {
+    return c.text('Failed to save API keys', 500);
+  }
+
+  return c.json({
+    ok: true,
+    message: results.join(', ') || 'No changes',
+    openaiKeySet: !!config.openaiApiKey,
+    replicateKeySet: !!config.replicateApiToken,
+    xiaomiKeySet: !!config.mimoApiKey,
+  });
 });
 
 export default app;

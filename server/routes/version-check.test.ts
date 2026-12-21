@@ -89,6 +89,47 @@ describe('GET /api/version/check', () => {
     expect(resolveLatestVersion).toHaveBeenCalledTimes(1);
   });
 
+  it('negative-caches failed release lookups for 5 minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T12:00:00Z'));
+
+    vi.doMock('../middleware/rate-limit.js', () => ({
+      rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
+    }));
+
+    const resolveLatestVersion = vi.fn<() => Promise<{ version: string; source: 'release' } | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ version: '9.9.9', source: 'release' });
+
+    vi.doMock('../lib/release-source.js', () => ({
+      compareSemver: vi.fn(() => 1),
+      resolveLatestVersion,
+    }));
+
+    try {
+      const mod = await import('./version-check.js');
+      const app = new Hono();
+      app.route('/', mod.default);
+
+      const first = await (await app.request('/api/version/check')).json() as { latest: string | null; error?: string };
+      expect(first.latest).toBeNull();
+      expect(first.error).toBe('Could not fetch release or semver tags');
+      expect(resolveLatestVersion).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(new Date('2026-12-20T12:02:00Z'));
+      const cached = await (await app.request('/api/version/check')).json() as { latest: string | null; error?: string };
+      expect(cached.latest).toBeNull();
+      expect(resolveLatestVersion).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(new Date('2026-12-20T12:05:01Z'));
+      const recovered = await (await app.request('/api/version/check')).json() as { latest: string | null };
+      expect(recovered.latest).toBe('9.9.9');
+      expect(resolveLatestVersion).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe('sudoRestartUnit', () => {
     it('names the system unit when Nerve runs under one as a user other than root', async () => {
       vi.spyOn(process, 'getuid').mockReturnValue(1000);

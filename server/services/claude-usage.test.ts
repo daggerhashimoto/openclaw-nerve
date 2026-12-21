@@ -33,37 +33,70 @@ vi.mock('../lib/claude-cli.js', () => ({
   claudeUsageDir: () => cli.usageDir,
 }));
 
-import { getClaudeUsage, getTrustPromptKeys, parseUsageScreen, renderScreen, stripAnsi } from './claude-usage.js';
+import {
+  getClaudeUsage,
+  getTrustPromptKeys,
+  parseUsageScreen,
+  parseUsageStreamFallback,
+  renderScreen,
+  stripAnsi,
+} from './claude-usage.js';
 
 interface FakePty {
   writes: string[];
   emit: (chunk: string) => void;
+  emitExit: (exitCode: number, signal?: number) => void;
   kill: ReturnType<typeof vi.fn>;
+  destroy: ReturnType<typeof vi.fn>;
 }
 
-function createFakePty(onWrite?: (data: string, pty: FakePty) => void): FakePty {
+interface FakePtyOptions {
+  ignoreSigterm?: boolean;
+}
+
+function createFakePty(
+  onWrite?: (data: string, pty: FakePty) => void,
+  options: FakePtyOptions = {},
+): FakePty {
   let dataListener: ((data: string) => void) | null = null;
+  let exitListener: ((event: { exitCode: number; signal?: number }) => void) | null = null;
   const writes: string[] = [];
-  const kill = vi.fn();
+  const destroy = vi.fn();
+
+  const emitExit = (exitCode: number, signal?: number) => {
+    exitListener?.({ exitCode, signal });
+  };
+
+  const kill = vi.fn((signal?: string) => {
+    if (signal === 'SIGTERM' && options.ignoreSigterm) return;
+    emitExit(0);
+  });
 
   const fakePty: FakePty = {
     writes,
     emit(chunk: string) {
       dataListener?.(chunk);
     },
+    emitExit,
     kill,
+    destroy,
   };
 
   spawnMock.mockReturnValue({
     onData(cb: (data: string) => void) {
       dataListener = cb;
-      return { dispose: vi.fn() };
+      return { dispose: vi.fn(() => { dataListener = null; }) };
+    },
+    onExit(cb: (event: { exitCode: number; signal?: number }) => void) {
+      exitListener = cb;
+      return { dispose: vi.fn(() => { exitListener = null; }) };
     },
     write(data: string) {
       writes.push(data);
       onWrite?.(data, fakePty);
     },
     kill,
+    destroy,
   });
 
   return fakePty;
@@ -636,6 +669,137 @@ describe('claude-usage', () => {
 
       expect(result).toMatchObject({ available: false, reason: 'no-data' });
       expect(result.error).toMatch(/could not read/);
+    });
+  });
+
+  describe('PTY hardening and parsing edge cases', () => {
+    it('strips CLAUDECODE from spawnEnv before launching claude', async () => {
+      const origClaudeCode = process.env.CLAUDECODE;
+      process.env.CLAUDECODE = '1';
+      try {
+        const pty = createFakePty((data, self) => {
+          if (data === '/usage\r') self.emit(SAMPLE_USAGE_OUTPUT);
+        });
+        const promise = getClaudeUsage();
+        pty.emit('❯ ');
+        await vi.advanceTimersByTimeAsync(5_000);
+        const result = await promise;
+
+        expect(result.available).toBe(true);
+        const [, , options] = spawnMock.mock.calls[0];
+        expect(options.env.CLAUDECODE).toBeUndefined();
+      } finally {
+        if (origClaudeCode === undefined) delete process.env.CLAUDECODE;
+        else process.env.CLAUDECODE = origClaudeCode;
+      }
+    });
+
+    it('fails fast via pty.onExit without waiting for the 10s start timeout', async () => {
+      const pty = createFakePty();
+      const promise = getClaudeUsage();
+      setTimeout(() => {
+        pty.emitExit(1);
+      }, 20);
+
+      await vi.advanceTimersByTimeAsync(50);
+      const result = await promise;
+
+      expect(result).toMatchObject({ available: false, reason: 'spawn-failed' });
+      expect(result.error).toMatch(/exit code 1/);
+      expect(pty.destroy).toHaveBeenCalledOnce();
+      expect(pty.kill).not.toHaveBeenCalled();
+    });
+
+    it('destroys PTY and escalates from SIGTERM to SIGKILL if child ignores SIGTERM', async () => {
+      const pty = createFakePty(
+        (data, self) => {
+          if (data === '/usage\r') self.emit(SAMPLE_USAGE_OUTPUT);
+        },
+        { ignoreSigterm: true },
+      );
+
+      const promise = getClaudeUsage();
+      pty.emit('❯ ');
+      await vi.advanceTimersByTimeAsync(2_000);
+      const result = await promise;
+
+      expect(result.available).toBe(true);
+      expect(pty.destroy).toHaveBeenCalledOnce();
+      expect(pty.kill).toHaveBeenCalledWith('SIGTERM');
+      expect(pty.kill).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(pty.kill).toHaveBeenCalledWith('SIGKILL');
+      expect(pty.kill).toHaveBeenCalledTimes(2);
+    });
+
+    it('waits one stable frame after the first window renders so a delayed weekly window is kept', async () => {
+      const pty = createFakePty((data, self) => {
+        if (data === '/usage\r') {
+          self.emit('Current session\n  ████  42% used\n  Resets 10:59pm (UTC)\n');
+          setTimeout(() => {
+            self.emit('Current week (all models)\n  ██  18% used\n  Resets Nov 24 at 11pm (UTC)\n');
+          }, 1_300);
+        }
+      });
+
+      const promise = getClaudeUsage();
+      pty.emit('❯ ');
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await promise;
+
+      expect(result).toEqual({
+        available: true,
+        session_limit: { used_percent: 42, left_percent: 58, resets_at: '10:59pm (UTC)' },
+        weekly_limit: { used_percent: 18, left_percent: 82, resets_at: 'Nov 24 at 11pm (UTC)' },
+      });
+    });
+
+    it('caps PTY buffer size while keeping post-ready offsets working after noisy output', async () => {
+      const pty = createFakePty((data, self) => {
+        if (data === '/usage\r') {
+          self.emit(SAMPLE_USAGE_OUTPUT);
+        }
+      });
+
+      const promise = getClaudeUsage();
+      pty.emit('x'.repeat(600 * 1024));
+      pty.emit('\n❯ Try "refactor <filepath>"');
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await promise;
+
+      expect(result.available).toBe(true);
+      expect(result.session_limit?.used_percent).toBe(42);
+      expect(result.weekly_limit?.used_percent).toBe(18);
+    });
+
+    it('excludes per-model weekly windows and prevents crossing headings in stream fallback', () => {
+      const sonnetOnly = [
+        'Current session',
+        '  42% used',
+        '  Resets 10:59pm (UTC)',
+        'Current week (Sonnet only)',
+        '  5% used',
+        '  Resets Dec 9, 8pm (UTC)',
+      ].join('\n');
+
+      expect(parseUsageStreamFallback(sonnetOnly)).toEqual({
+        session: { used_percent: 42, left_percent: 58, resets_at: '10:59pm (UTC)' },
+        weekly: null,
+      });
+
+      const crossingHeadings = [
+        'Current week (all models)',
+        '  loading...',
+        'Current session',
+        '  105% used',
+        '  Resets 10:59pm (UTC)',
+      ].join('\n');
+
+      expect(parseUsageStreamFallback(crossingHeadings)).toEqual({
+        session: { used_percent: 100, left_percent: 0, resets_at: '10:59pm (UTC)' },
+        weekly: null,
+      });
     });
   });
 });

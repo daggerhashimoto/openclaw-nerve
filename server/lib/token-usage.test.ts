@@ -128,6 +128,61 @@ describe('aggregateTranscriptUsageEntries', () => {
       },
     ]);
   });
+
+  it('handles Object.prototype property names as provider keys without collision', () => {
+    const result = aggregateTranscriptUsageEntries([
+      {
+        type: 'message',
+        message: {
+          provider: 'toString',
+          usage: { input: 10, output: 5, cost: { total: 0.25 } },
+        },
+      },
+      {
+        type: 'error',
+        provider: 'constructor',
+      },
+      {
+        type: 'message',
+        message: {
+          provider: '__proto__',
+          usage: { input: 20, output: 10, cost: { total: 0.5 } },
+        },
+      },
+    ]);
+
+    expect(result.totalCost).toBe(0.75);
+    expect(result.totalMessages).toBe(2);
+    expect(result.entries).toEqual([
+      {
+        source: '__proto__',
+        cost: 0.5,
+        messageCount: 1,
+        inputTokens: 20,
+        outputTokens: 10,
+        cacheReadTokens: 0,
+        errorCount: 0,
+      },
+      {
+        source: 'toString',
+        cost: 0.25,
+        messageCount: 1,
+        inputTokens: 10,
+        outputTokens: 5,
+        cacheReadTokens: 0,
+        errorCount: 0,
+      },
+      {
+        source: 'constructor',
+        cost: 0,
+        messageCount: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        errorCount: 1,
+      },
+    ]);
+  });
 });
 
 describe('resolveSessionTranscriptDirs', () => {

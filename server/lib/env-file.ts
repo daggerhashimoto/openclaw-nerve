@@ -4,15 +4,33 @@
  * Prevents concurrent read-modify-write races and preserves existing line endings.
  */
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { withMutex } from './mutex.js';
 
 const DEFAULT_ENV_PATH = path.resolve(process.cwd(), '.env');
 const ENV_KEY_RE = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/;
+const NEEDS_QUOTING_RE = /[#'"`\s]/;
 
 function detectLineEnding(content: string): '\n' | '\r\n' {
   return content.includes('\r\n') ? '\r\n' : '\n';
+}
+
+function formatEnvValue(value: string): string {
+  if (!NEEDS_QUOTING_RE.test(value)) {
+    return value;
+  }
+  if (!value.includes("'")) {
+    return `'${value}'`;
+  }
+  if (!value.includes('"') && !/\\[nr]/.test(value)) {
+    return `"${value}"`;
+  }
+  if (!value.includes('`')) {
+    return `\`${value}\``;
+  }
+  throw new Error('Invalid env value: cannot contain single, double and backtick quotes together');
 }
 
 /** Pure content upsert helper (used by file writer + tests). */
@@ -25,6 +43,7 @@ export function upsertEnvContent(content: string, key: string, value: string): s
     throw new Error(`Invalid env value for ${envKey}: multi-line values are not supported`);
   }
 
+  const formattedValue = formatEnvValue(value);
   const eol = detectLineEnding(content);
   const lines = content.length > 0 ? content.split(/\r?\n/) : [];
 
@@ -40,17 +59,40 @@ export function upsertEnvContent(content: string, key: string, value: string): s
 
     if (match[1] === envKey) {
       found = true;
-      return `${envKey}=${value}`;
+      return `${envKey}=${formattedValue}`;
     }
 
     return line;
   });
 
   if (!found) {
-    updated.push(`${envKey}=${value}`);
+    updated.push(`${envKey}=${formattedValue}`);
   }
 
   return `${updated.join(eol)}${eol}`;
+}
+
+function writePrivateFileAtomically(filePath: string, content: string): void {
+  const tmpPath = `${filePath}.tmp.${randomUUID()}`;
+  const fd = fs.openSync(tmpPath, 'wx', 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, content, 'utf8');
+      if (process.platform !== 'win32') {
+        fs.fchmodSync(fd, 0o600);
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // Preserve the original write failure.
+    }
+    throw err;
+  }
 }
 
 /**
@@ -67,12 +109,14 @@ export async function writeEnvKey(
     let content = '';
     try {
       content = fs.readFileSync(envPath, 'utf8');
-    } catch {
-      // File may not exist yet — we'll create it.
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw err;
+      }
     }
 
     const next = upsertEnvContent(content, key, value);
     fs.mkdirSync(path.dirname(envPath), { recursive: true });
-    fs.writeFileSync(envPath, next, 'utf8');
+    writePrivateFileAtomically(envPath, next);
   });
 }

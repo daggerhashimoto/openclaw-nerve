@@ -185,4 +185,14 @@ describe('GET /api/claude-code-limits', () => {
     // Unrecognized timezone returns null instead of shifting by wrong UTC offset
     expect(parseClaudeResetToEpochMs('7:59pm (Not/A_Zone)', now)).toBeNull();
   });
+
+  it('parses month abbreviations regardless of casing', async () => {
+    const { parseClaudeResetToEpochMs } = await import('./claude-code-limits.js');
+    const now = Date.UTC(2026, 1, 10, 12, 0, 0);
+
+    expect(parseClaudeResetToEpochMs('feb 13, 6:59pm (UTC)', now)).toBe(Date.UTC(2026, 1, 13, 18, 59, 0));
+    expect(parseClaudeResetToEpochMs('FEB 13 at 6:59pm (UTC)', now)).toBe(Date.UTC(2026, 1, 13, 18, 59, 0));
+    expect(parseClaudeResetToEpochMs('feb 13 at 7pm (UTC)', now)).toBe(Date.UTC(2026, 1, 13, 19, 0, 0));
+    expect(parseClaudeResetToEpochMs('MAR 2, 8pm (UTC)', now)).toBe(Date.UTC(2026, 2, 2, 20, 0, 0));
+  });
 });

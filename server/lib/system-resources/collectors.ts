@@ -111,10 +111,19 @@ export const realDeps: CollectorDeps = {
   readdir: (path) => fs.promises.readdir(path),
   statfs: (path) => fs.promises.statfs(path),
   exec: (file, args) => new Promise((resolve, reject) => {
-    execFile(file, args, { timeout: EXEC_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
-      if (err) reject(err);
-      else resolve(stdout);
-    });
+    execFile(
+      file,
+      args,
+      {
+        timeout: EXEC_TIMEOUT_MS,
+        maxBuffer: 16 * 1024 * 1024,
+        env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+      },
+      (err, stdout) => {
+        if (err) reject(err);
+        else resolve(stdout);
+      },
+    );
   }),
   os,
 };

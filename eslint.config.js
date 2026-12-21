@@ -6,9 +6,18 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'server-dist', 'bin-dist', '.worktrees', 'integrations/*/dist', 'integrations/*/node_modules']),
+  globalIgnores([
+    'dist',
+    'server-dist',
+    'bin-dist',
+    '.worktrees',
+    '.claude/**',
+    'coverage/**',
+    'integrations/*/dist',
+    'integrations/*/node_modules',
+  ]),
   {
-    files: ['**/*.{ts,tsx}'],
+    files: ['src/**/*.{ts,tsx}'],
     extends: [
       js.configs.recommended,
       tseslint.configs.recommended,
@@ -25,15 +34,22 @@ export default defineConfig([
       'react-hooks/exhaustive-deps': 'warn',
     },
   },
-  // Node.js scripts (setup CLI, etc.) — use Node globals, not browser
+  // Node.js server, CLI, scripts, integrations, and build configs — use Node globals without React rules
   {
-    files: ['scripts/**/*.ts'],
+    files: [
+      'server/**/*.ts',
+      'scripts/**/*.ts',
+      'bin/**/*.ts',
+      'integrations/**/*.ts',
+      '*.config.ts',
+    ],
+    extends: [
+      js.configs.recommended,
+      tseslint.configs.recommended,
+    ],
     languageOptions: {
+      ecmaVersion: 2022,
       globals: globals.node,
-    },
-    rules: {
-      'react-hooks/exhaustive-deps': 'off',
-      'react-refresh/only-export-components': 'off',
     },
   },
 ])

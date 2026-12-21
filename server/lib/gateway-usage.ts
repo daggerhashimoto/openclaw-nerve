@@ -128,6 +128,8 @@ export interface ProviderPlan {
   displayName: string;
   plan: string | null;
   windows: LimitWindow[];
+  /** The Gateway asked this provider and got an error instead of windows. */
+  failed?: true;
 }
 
 export interface UsageStatusResult {
@@ -185,15 +187,21 @@ export function parseUsageStatus(payload: unknown): ProviderPlan[] {
       displayName: typeof r.displayName === 'string' && r.displayName ? r.displayName : r.provider,
       plan: typeof r.plan === 'string' && r.plan ? r.plan : null,
       windows,
+      ...(windows.length === 0 && typeof r.error === 'string' && r.error ? { failed: true as const } : {}),
     });
   }
   return out;
 }
 
+/** Providers that have shown windows since the server started. */
+const shownPlans = new Set<string>();
+
 async function loadUsageStatus(): Promise<UsageStatusResult> {
   try {
     const payload = await gatewayRpcCall('usage.status', {}, STATUS_TIMEOUT_MS);
-    return { providers: parseUsageStatus(payload) };
+    const providers = parseUsageStatus(payload);
+    for (const p of providers) if (p.windows.length > 0) shownPlans.add(p.provider);
+    return { providers };
   } catch (err) {
     return {
       providers: [],
@@ -216,6 +224,7 @@ export function fetchUsageStatus(): Promise<UsageStatusResult> {
 
 /** Forget the cached `usage.status` answer (tests). */
 export function resetUsageStatusCache(): void {
+  shownPlans.clear();
   usageStatusFetch = createCachedFetch(loadUsageStatus, STATUS_TTL_MS, { isValid: (r) => !r.error });
 }
 
@@ -226,6 +235,14 @@ export function findProviderWindows(providers: readonly ProviderPlan[], ids: rea
     if (found) return found;
   }
   return null;
+}
+
+/**
+ * Whether a provider that has shown windows before now answers with an error: its limits are late,
+ * not gone. One that never had any (an API key has no plan) stays "no source".
+ */
+export function planLimitsLate(providers: readonly ProviderPlan[], ids: readonly string[]): boolean {
+  return providers.some((p) => ids.includes(p.provider) && p.failed === true && shownPlans.has(p.provider));
 }
 
 const SHORT_WINDOW = /^(5\s*-?\s*h|five|session)/i;

@@ -208,6 +208,44 @@ describe('GET /api/codex-limits', () => {
     ]);
   });
 
+  it('reports plan limits the Gateway stopped reading as late, not as gone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T12:00:00Z'));
+    rpc.call.mockResolvedValue(OPENAI_STATUS);
+    const app = await buildApp();
+    expect((await get(app)).body.available).toBe(true);
+
+    rpc.call.mockResolvedValue({ providers: [{ provider: 'openai', displayName: 'OpenAI', windows: [], error: 'HTTP 500' }] });
+    vi.setSystemTime(new Date('2026-12-20T12:01:01Z'));
+    expect((await get(app)).body).toMatchObject({ available: false, reason: 'error' });
+  });
+
+  it('stays hidden for a provider that errors and never had plan limits, such as an API key', async () => {
+    rpc.call.mockResolvedValue({ providers: [{ provider: 'openai', displayName: 'OpenAI', windows: [], error: 'Admin API key required' }] });
+    expect((await get()).body).toMatchObject({ available: false, reason: 'no-source' });
+  });
+
+  it('retries a signed-in Codex CLI within 30 seconds of one failed request', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T12:00:00Z'));
+    rpc.call.mockResolvedValue({ providers: [] });
+    mkdirSync(path.join(tempHome, '.codex'), { recursive: true });
+    writeFileSync(path.join(tempHome, '.codex', 'auth.json'), JSON.stringify({ tokens: { access_token: 'test-token' } }));
+    const usage = { plan_type: 'plus', rate_limit: { primary_window: { used_percent: 20, reset_at: 1796068478 } } };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(usage), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const app = await buildApp();
+    expect((await get(app)).body.available).toBe(true);
+
+    fetchMock.mockImplementation(async () => new Response('busy', { status: 503 }));
+    vi.setSystemTime(new Date('2026-12-20T12:05:01Z'));
+    expect((await get(app)).body).toMatchObject({ available: false, reason: 'error' });
+
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(usage), { status: 200 }));
+    vi.setSystemTime(new Date('2026-12-20T12:05:32Z'));
+    expect((await get(app)).body.available).toBe(true);
+  });
+
   it('caches no-source local misses for the full 5 minute TTL instead of retrying every 30s', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-20T12:00:00Z'));

@@ -105,15 +105,14 @@ describe('GET /api/files', () => {
     expect(res.status).toBe(400);
   });
 
-  it('refuses an image over 10MB without reading it into memory', async () => {
+  it('serves an image over 10MB, such as a 4K render an agent posted', async () => {
     const filePath = path.join(tmpDir, 'huge.png');
     const handle = await fs.open(filePath, 'w');
     await handle.truncate(10 * 1024 * 1024 + 1);
     await handle.close();
     const app = await buildApp();
-    const readSpy = vi.spyOn(fs, 'readFile');
     const res = await app.request(`/api/files?path=${encodeURIComponent(filePath)}`);
-    expect(res.status).toBe(413);
-    expect(readSpy).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect((await res.arrayBuffer()).byteLength).toBe(10 * 1024 * 1024 + 1);
   });
 });

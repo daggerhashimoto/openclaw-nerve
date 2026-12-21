@@ -674,7 +674,7 @@ curl -X POST http://localhost:3080/api/transcribe \
 
 Returns the current STT runtime config plus local model readiness and download state.
 
-**Rate limit:** None
+**Rate limit:** 150/min, room for the settings panel to follow a model download
 
 **Response (example):**
 
@@ -1975,7 +1975,7 @@ Cron routes go through the gateway's `cron.*` RPC methods (`cron.list`, `cron.ge
 
 **Rate limit:** General (60/min) on all endpoints.
 
-**Errors:** a failure on the gateway side, and also a malformed JSON body, returns **502** with `{ "ok": false, "error": "<message>" }`. The one exception is `POST /api/crons/:id/toggle`, which treats a missing or malformed body as `{ "enabled": true }` and can return success. A request that fails validation returns **400** with the same body shape.
+**Errors:** a failure on the gateway side, and also a malformed JSON body, returns **502** with `{ "ok": false, "error": "<message>" }`. The one exception is `POST /api/crons/:id/toggle`, which returns **400** for a missing or malformed body. A request that fails validation returns **400** with the same body shape.
 
 ### `GET /api/crons`
 
@@ -2065,7 +2065,7 @@ Sets a cron job's enabled state with `cron.update`.
 { "enabled": false }
 ```
 
-If the body is missing or not valid JSON, `enabled` defaults to `true`. A broken body therefore enables the job and returns success instead of 502, so send valid JSON whenever you mean to disable a job.
+`enabled` is required and must be a boolean. A missing body, invalid JSON or any other value returns 400 and leaves the job as it was.
 
 **Response:**
 

@@ -126,7 +126,7 @@ Useful flags: `--dir <path>` (default `~/nerve`), `--version vX.Y.Z`, `--dry-run
 | `npm not found`, `git not found` | Missing tool | [Step 2](#2-prerequisites), then rerun step 3. |
 | `Build tools can be auto-installed only when running as root` | No `make`/`g++` | `sudo -n apt-get install -y build-essential`, then rerun step 3. |
 | `Xcode Command Line Tools are missing` | macOS without CLT | Ask the user to accept the `xcode-select --install` dialog, then rerun step 3. |
-| `OpenClaw not found` | No `openclaw` CLI | [No OpenClaw yet](#no-openclaw-yet), or for a remote gateway the [manual install](#manual-install). |
+| `OpenClaw not found` | No `openclaw` CLI | [No OpenClaw yet](#no-openclaw-yet), or for a remote gateway rerun with `--gateway-url` ([Remote gateway](#remote-gateway)). |
 | `Setup failed for --access-mode local` | Setup could not verify the gateway token, so it wrote no `.env`. The lines above it say why (`Refusing to write .env because gateway auth could not be verified`) | Make sure the gateway answers `/health` ([step 4](#4-check-the-gateway-after-setup)), then run `cd ~/nerve && npm run setup -- --defaults --access-mode local`. The installer stopped before its service stage, so nothing runs Nerve yet. Once setup passes, rerun step 3 with `--skip-setup` in place of `--access-mode local`: it keeps the new `.env`, rebuilds (about 2 minutes) and sets up the service, then act on its exit code as in step 3. With `Cannot reach gateway: fetch failed` on a machine with 2 GB or less, the kernel may have killed the gateway during the build: see the out-of-memory row below. |
 | `Port 3080 is already in use` | Another program listens on 3080 | See which (`ss -ltnp 'sport = :3080'` or `lsof -iTCP:3080 -sTCP:LISTEN`). If it is an old Nerve, stop it. Otherwise ask the user which port to use, then rerun with that port (see [Change the port](#change-the-port)). |
 | `Refusing to overwrite a dirty install in non-interactive mode` | `~/nerve` has local changes | This is an existing install: go to [Existing install](#existing-install-repair-or-re-run). |
@@ -343,7 +343,7 @@ echo 'NERVE_WORKSPACE_REMOTE=true' >> ~/nerve/.env
 ```
 
 - `--skip-setup` matters: it makes the installer write the URL and token into `.env`, and setup then tests them. Setup exits 1 with `Refusing to write .env because gateway auth could not be verified` when the gateway is unreachable or rejects the token: ask the user to check the token.
-- The installer needs the `openclaw` CLI even here. Without it, use the [manual install](#manual-install) instead of asking to install OpenClaw.
+- The installer does not need the `openclaw` CLI here: with `--gateway-url` it warns that OpenClaw is missing and goes on.
 - `NERVE_WORKSPACE_REMOTE=true` keeps Nerve's file browser on the gateway's workspace.
 
 Start or restart Nerve ([step 5](#5-start-nerve-without-a-service-manager)), check `curl -fsS http://127.0.0.1:3080/health` shows `"gateway":"ok"`, and read Nerve's device id ([step 6](#6-pair-nerve-with-the-gateway)). `/api/crons` answers 502 until the gateway side is done.
@@ -402,7 +402,7 @@ If setup printed `Additional follow-up is required`, it could not confirm the Se
 
 ## Manual install
 
-When the installer cannot run (no `openclaw` CLI on a Nerve-only machine):
+When the installer cannot run:
 
 ```bash
 git clone https://github.com/daggerhashimoto/openclaw-nerve.git ~/nerve

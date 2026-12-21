@@ -50,7 +50,7 @@ If you need the full file browser, Memory, raw previews and file changes, put Ne
 ## Prerequisites
 
 - Node.js 22 or later on the Nerve host
-- The `openclaw` CLI on the Nerve host if you use the installer (`npm install -g openclaw`). `install.sh` checks for it and exits without it, even though the gateway is remote. Without the CLI, use the manual install in step 2
+- No `openclaw` CLI on the Nerve host, as long as you pass the installer `--gateway-url`. Without that option and without the CLI, `install.sh` exits
 - An OpenClaw gateway running on the gateway host (it must support connect protocol version 4)
 - A private network path to the gateway host (Tailscale, WireGuard, an SSH tunnel or a private VPC)
 - The gateway token
@@ -101,7 +101,7 @@ cd ~/nerve
 npm run setup
 ```
 
-Without the `openclaw` CLI on the Nerve host, install by hand instead. Setup itself does not need the CLI:
+The second form also works on a host without the `openclaw` CLI. To install by hand instead:
 
 ```bash
 git clone https://github.com/daggerhashimoto/openclaw-nerve.git ~/nerve

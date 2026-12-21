@@ -244,6 +244,24 @@ describe('BoardFleetReader', () => {
     expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
   });
 
+  it("keeps the Desk's counts when a source fails its first read, until it keeps failing", async () => {
+    act(() => {
+      publishBoardFleet({ total: 1, running: 0, waiting: 1, failed: 0 });
+      publishBoardFleet(null);
+    });
+    const view = render(<><BoardFleetReader active kanbanEnabled /><Probe /></>);
+    answer(() => {
+      answerAll(T0 + 200);
+      world.polled = { ...world.polled, tasks: { state: 'error' } };
+    });
+    expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(view.getByTestId('fleet').textContent).toBe('0:1:0');
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(view.getByTestId('fleet').textContent).toBe('0:0:0');
+  });
+
   it('pauses its 30s clock timer while hidden or offline and resumes on return', () => {
     const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
     const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');

@@ -25,7 +25,7 @@ import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { readLastLook } from './attentionStorage';
 import { backgroundFleet } from './backgroundFleet';
-import { publishBackgroundFleet } from './boardFleet';
+import { publishBackgroundFleet, useBoardFleet } from './boardFleet';
 import { useCarriedAsks } from './carriedAsks';
 import { useExecApprovals } from './execApprovals';
 import type { AttentionSources, SourceStatus } from './types';
@@ -37,13 +37,15 @@ import { useSeen } from './useSeen';
 export const BACKGROUND_KANBAN_POLL_MS = 15_000;
 /** The clock that lets a Later time, an approval or a question run out without a new answer. */
 const CLOCK_MS = 30_000;
+/** How long the Desk's counts outlast a source that fails: longer than the slowest poll, so each is asked twice. */
+const ERROR_GRACE_MS = 90_000;
 const SESSIONS_LIVE: SourceStatus = { state: 'live' };
 
-/** The source is off, answered since `since`, or errored after attempting. */
-function answeredSince(status: SourceStatus | undefined, since: number): boolean {
+/** The source is off, answered since `since`, or fails and is no longer waited for. */
+function answeredSince(status: SourceStatus | undefined, since: number, passErrors: boolean): boolean {
   if (!status) return false;
   if (status.state === 'off') return true;
-  if (status.state === 'error') return status.checkedAt === undefined || status.checkedAt >= since;
+  if (status.state === 'error') return passErrors;
   return status.state === 'live' && (status.checkedAt ?? 0) >= since;
 }
 
@@ -121,16 +123,22 @@ function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReader
     };
   }, []);
 
+  // A source that fails its first read here has an empty list, which must not wipe what the Desk
+  // had just counted. With no counts to keep, or once it keeps failing, the others are shown.
+  const standing = useBoardFleet() !== null;
+  const [hadCounts] = useState(standing);
+  const passErrors = !hadCounts || clock - since >= ERROR_GRACE_MS;
+
   const ready =
     connected &&
     !sessionsLoading &&
     native.ready &&
-    answeredSince(polled.tasks, since) &&
-    answeredSince(polled.proposals, since) &&
-    answeredSince(polled.crons, since) &&
-    answeredSince(approvals.status, since) &&
-    answeredSince(later.status, since) &&
-    answeredSince(seenStatus, since);
+    answeredSince(polled.tasks, since, passErrors) &&
+    answeredSince(polled.proposals, since, passErrors) &&
+    answeredSince(polled.crons, since, passErrors) &&
+    answeredSince(approvals.status, since, passErrors) &&
+    answeredSince(later.status, since, passErrors) &&
+    answeredSince(seenStatus, since, passErrors);
 
   const prompts = questions?.state.prompts;
   const counts = useMemo(() => {

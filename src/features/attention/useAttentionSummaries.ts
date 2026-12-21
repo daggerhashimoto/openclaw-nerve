@@ -360,7 +360,9 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
             batchController.signal,
           );
           state.activeBatches.delete(batch);
-          if (state.disposed || batchController.signal.aborted) return;
+          if (state.disposed) return;
+          // Every chat in this batch moved on; the batches after it are still owed.
+          if (batchController.signal.aborted) continue;
 
           const liveItems = activeItems.filter(({ key, stamp }) => isItemCurrent(key, stamp));
           if (liveItems.length === 0) continue;
@@ -412,7 +414,8 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
           scheduleNextWake();
         } catch {
           state.activeBatches.delete(batch);
-          if (state.disposed || batchController.signal.aborted) return;
+          if (state.disposed) return;
+          if (batchController.signal.aborted) continue;
 
           const liveItems = activeItems.filter(({ key, stamp }) => isItemCurrent(key, stamp));
           if (!readOnlineStatus()) {

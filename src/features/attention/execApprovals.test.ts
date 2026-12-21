@@ -238,7 +238,24 @@ describe('useExecApprovals forced reload generation guard (CR #564)', () => {
     expect(result.current.approvals.map((a) => a.id)).toEqual(['ap_keep', 'ap_new']);
   });
 
-  it('gates WS approval subscription on active && hasRpc', () => {
+  it('takes in a request that arrives while the Desk is off screen', () => {
+    gatewayListeners.clear();
+    gatewayHasRpc = true;
+    const { result } = renderHook(() => useExecApprovals({ active: false, connected: true }));
+
+    act(() => {
+      for (const listener of gatewayListeners) {
+        listener({
+          event: 'exec.approval.requested',
+          payload: { id: 'ap_away', createdAtMs: NOW, request: { command: 'npm test' } },
+        });
+      }
+    });
+
+    expect(result.current.approvals.map((a) => a.id)).toEqual(['ap_away']);
+  });
+
+  it('listens for approvals on and off screen, and only on a gateway that has them', () => {
     gatewayListeners.clear();
     gatewaySubscribeMock.mockClear();
     gatewayHasRpc = true;
@@ -247,14 +264,12 @@ describe('useExecApprovals forced reload generation guard (CR #564)', () => {
       ({ active }) => useExecApprovals({ active, connected: true }),
       { initialProps: { active: false } },
     );
-    expect(gatewayListeners.size).toBe(0);
+    expect(gatewayListeners.size).toBe(1);
 
     rerender({ active: true });
     expect(gatewayListeners.size).toBe(1);
-
-    rerender({ active: false });
-    expect(gatewayListeners.size).toBe(0);
     unmount();
+    expect(gatewayListeners.size).toBe(0);
 
     gatewayHasRpc = false;
     const noRpc = renderHook(() => useExecApprovals({ active: true, connected: true }));

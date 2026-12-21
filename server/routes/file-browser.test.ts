@@ -895,6 +895,21 @@ describe('file-browser routes', () => {
 
       expect(res.status).toBe(400);
     });
+
+    it('allows a case-only rename of the same file', async () => {
+      await fs.writeFile(path.join(tmpDir, 'readme.md'), 'case');
+      const app = await buildApp();
+
+      const res = await app.request('/api/files/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'readme.md', newName: 'README.md' }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(await fs.readdir(tmpDir)).toContain('README.md');
+      await expect(fs.readFile(path.join(tmpDir, 'README.md'), 'utf-8')).resolves.toBe('case');
+    });
   });
 
   describe('POST /api/files/move', () => {
@@ -1308,6 +1323,52 @@ describe('file-browser routes', () => {
       const json = (await res.json()) as { ok: boolean; error: string };
       expect(json.ok).toBe(false);
       expect(json.error).toBe('Deleting workspace root is not allowed');
+    });
+
+    it.each(['./.', 'sub/..', 'sub/../.'])('never deletes a symlinked workspace root via %s', async (requestedPath) => {
+      const realRoot = path.join(tmpDir, 'real-workspace');
+      await fs.mkdir(path.join(realRoot, 'sub'), { recursive: true });
+      await fs.writeFile(path.join(realRoot, 'keep.txt'), 'keep');
+      const linkedRoot = path.join(tmpDir, 'linked-workspace');
+      await fs.symlink(realRoot, linkedRoot);
+
+      const app = await buildApp({ fileBrowserRoot: linkedRoot });
+      const res = await app.request('/api/files/trash', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: requestedPath }),
+      });
+
+      expect(res.status).toBe(400);
+      await expect(fs.readFile(path.join(realRoot, 'keep.txt'), 'utf-8')).resolves.toBe('keep');
+    });
+  });
+
+  describe('PUT /api/files/write size and atomicity', () => {
+    it('rejects content over 1MB by UTF-8 bytes, not UTF-16 length', async () => {
+      const app = await buildApp();
+      const content = '\u6f22'.repeat(400_000);
+      expect(content.length).toBeLessThan(1_048_576);
+      const res = await app.request('/api/files/write', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'cjk.md', content }),
+      });
+      expect(res.status).toBe(413);
+      await expect(fs.access(path.join(tmpDir, 'cjk.md'))).rejects.toThrow();
+    });
+
+    it('writes through a temp file and leaves no temp files behind', async () => {
+      await fs.writeFile(path.join(tmpDir, 'atomic.md'), 'before');
+      const app = await buildApp();
+      const res = await app.request('/api/files/write', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'atomic.md', content: 'after' }),
+      });
+      expect(res.status).toBe(200);
+      await expect(fs.readFile(path.join(tmpDir, 'atomic.md'), 'utf-8')).resolves.toBe('after');
+      expect((await fs.readdir(tmpDir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
     });
   });
 

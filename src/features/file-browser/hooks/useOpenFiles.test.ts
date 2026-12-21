@@ -2208,6 +2208,112 @@ describe('useOpenFiles', () => {
     });
   });
 
+  it('clears changedOnDisk and saveError banners when discarding dirty files', async () => {
+    const { mock } = createLocalStorageMock({
+      [getWorkspaceStorageKey('open-files', 'main')]: JSON.stringify(['draft.md']),
+      [getWorkspaceStorageKey('active-tab', 'main')]: 'draft.md',
+    });
+    vi.stubGlobal('localStorage', mock);
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read') {
+        return createJsonResponse({ ok: true, content: 'original', mtime: 10 });
+      }
+      if (url.pathname === '/api/files/write' && init?.method === 'PUT') {
+        return createJsonResponse({ ok: false, error: 'Disk full' }, { ok: false, status: 500 });
+      }
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+    await waitFor(() => expect(result.current.openFiles[0]?.path).toBe('draft.md'));
+
+    act(() => {
+      result.current.updateContent('draft.md', 'edited');
+    });
+    act(() => {
+      result.current.handleFileChanged('draft.md');
+    });
+    await act(async () => {
+      await result.current.saveFile('draft.md', { reportFailure: true });
+    });
+
+    expect(result.current.openFiles[0]).toMatchObject({
+      dirty: true,
+      changedOnDisk: true,
+      saveError: 'Disk full',
+    });
+
+    act(() => {
+      result.current.discardDirtyFilesFor('main');
+    });
+
+    expect(result.current.openFiles[0]).toMatchObject({
+      content: 'original',
+      dirty: false,
+      changedOnDisk: false,
+      saveError: undefined,
+    });
+  });
+
+  it('extends recent-save suppression on rapid back-to-back saves without locking the tab', async () => {
+    const { mock } = createLocalStorageMock({
+      [getWorkspaceStorageKey('open-files', 'main')]: JSON.stringify(['notes.md']),
+      [getWorkspaceStorageKey('active-tab', 'main')]: 'notes.md',
+    });
+    vi.stubGlobal('localStorage', mock);
+
+    let now = 10_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let mtime = 10;
+    let readCalls = 0;
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read') {
+        readCalls += 1;
+        return createJsonResponse({ ok: true, content: 'v0', mtime });
+      }
+      if (url.pathname === '/api/files/write' && init?.method === 'PUT') {
+        mtime += 1;
+        return createJsonResponse({ ok: true, mtime });
+      }
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    try {
+      const { result } = renderHook(() => useOpenFiles('main'));
+      await waitFor(() => expect(result.current.openFiles[0]?.path).toBe('notes.md'));
+      expect(readCalls).toBe(1);
+
+      act(() => {
+        result.current.updateContent('notes.md', 'v1');
+      });
+      await act(async () => {
+        await result.current.saveFile('notes.md');
+      });
+
+      now += 1_800;
+      act(() => {
+        result.current.updateContent('notes.md', 'v2');
+      });
+      await act(async () => {
+        await result.current.saveFile('notes.md');
+      });
+
+      now += 500;
+      act(() => {
+        result.current.handleFileChanged('notes.md');
+      });
+
+      expect(result.current.openFiles[0]?.locked).toBeFalsy();
+      expect(readCalls).toBe(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it('keeps recent save suppression scoped when two agents share the same relative path', async () => {
     const { mock } = createLocalStorageMock({
       [getWorkspaceStorageKey('open-files', 'main')]: JSON.stringify(['shared.md']),

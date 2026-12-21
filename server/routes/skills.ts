@@ -4,10 +4,10 @@
  * GET /api/skills - List an agent's skills.
  *
  * On this host's OpenClaw the listing runs `openclaw skills list --json --agent <id>`, as it always
- * has (that command asks its gateway's `skills.status` itself). The connected gateway's own
- * `skills.status` is asked instead, with the same report shape, when the gateway listed that method
- * and either is not this host's OpenClaw (a loopback gateway on another port than this host's
- * OpenClaw config names) or there is no CLI here. Neither: "not available on this gateway".
+ * has (that command asks its gateway's `skills.status` itself). A remote gateway, or a loopback
+ * gateway on another port than this host's OpenClaw config names, never falls back to this host's
+ * CLI: it answers from its own `skills.status`, or "not available on this gateway" when it listed
+ * its methods without it. With no CLI here, the gateway's `skills.status` is asked when listed.
  */
 
 import { Hono, type Context } from 'hono';
@@ -248,19 +248,19 @@ function isUnknownAgentOption(err: unknown): boolean {
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 /**
- * Whether the gateway Nerve connects to is surely not this host's OpenClaw: it is on this host
- * (loopback) but on another port than the one this host's OpenClaw config names. A remote gateway,
- * or a port OpenClaw itself would have to work out (a named profile), is not decided here, and the
- * listing goes on as it always has.
+ * Whether the gateway Nerve connects to is surely not this host's OpenClaw: either it is on a
+ * non-loopback host (remote gateway), or it is on loopback on another port than the one this
+ * host's OpenClaw config names. A loopback gateway when this host's OpenClaw port cannot be
+ * determined (for example a named profile) is left to the local CLI path.
  */
-function isOtherLocalGateway(): boolean {
+function isRemoteOrOtherLocalGateway(): boolean {
   let url: URL;
   try {
     url = new URL(config.gatewayUrl);
   } catch {
     return false;
   }
-  if (!LOOPBACK_HOSTS.has(url.hostname)) return false;
+  if (!LOOPBACK_HOSTS.has(url.hostname)) return true;
   const localPort = getLocalOpenClawGatewayPort();
   if (localPort === null) return false;
   const port = Number(url.port) || (url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80);
@@ -302,8 +302,13 @@ async function answerFromGateway(c: Context, agentId: string | undefined) {
 
 app.get('/api/skills', rateLimitGeneral, async (c) => {
   const agentId = c.req.query('agentId');
-  // Another gateway on this host (not the OpenClaw this host's CLI would ask): its own list, if it has one
-  if (isOtherLocalGateway() && await gatewayLists('skills.status')) return answerFromGateway(c, agentId);
+  // A remote gateway or another gateway on this host must never fall back to this host's local
+  // OpenClaw CLI, which would leak the wrong machine's or wrong gateway's skills.
+  if (isRemoteOrOtherLocalGateway()) {
+    if (await gatewayLists('skills.status')) return answerFromGateway(c, agentId);
+    if (await gatewayLacks('skills.status')) return gatewayUnsupportedRead(c, 'skills.status', { skills: [] });
+    return answerFromGateway(c, agentId);
+  }
   try {
     const skills = await execOpenclawSkills(agentId);
     return c.json({ ok: true, skills });

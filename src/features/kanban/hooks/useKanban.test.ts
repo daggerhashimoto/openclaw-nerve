@@ -2,6 +2,49 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useKanban } from './useKanban';
 
+describe('useKanban workflow errors', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('reports the HTTP status, not a JSON parse error, when retry-result gets a non-JSON 502', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/retry-result')) {
+        return { ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } };
+      }
+      return { ok: true, status: 200, json: async () => ({ items: [], total: 0, limit: 200, offset: 0, hasMore: false }) };
+    }));
+    const { result } = renderHook(() => useKanban({ active: false }));
+
+    let caught: unknown;
+    await act(async () => {
+      await result.current.retryResult('task-1', 3, 'kanban-root:task-1').catch((err: unknown) => { caught = err; });
+    });
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe('HTTP 502');
+  });
+
+  it('sends the reviewed version with a reject', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes('/reject')) {
+        return { ok: true, status: 200, json: async () => ({ id: 'task-1', status: 'todo' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ items: [], total: 0, limit: 200, offset: 0, hasMore: false }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useKanban({ active: false }));
+
+    await act(async () => {
+      await result.current.rejectTask('task-1', 'Redo', 7);
+    });
+
+    const call = fetchMock.mock.calls.find(([url]) => String(url).includes('/reject')) as unknown as [string, RequestInit];
+    expect(JSON.parse(String(call[1].body))).toEqual({ note: 'Redo', version: 7 });
+  });
+});
+
 describe('useKanban polling', () => {
   const POLL_MS = 5_000;
 

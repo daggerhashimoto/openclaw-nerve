@@ -333,6 +333,51 @@ describe('cron routes', () => {
     });
   });
 
+  it.each([
+    ['an empty body', ''],
+    ['a missing enabled flag', JSON.stringify({})],
+    ['a non-boolean enabled flag', JSON.stringify({ enabled: 'false' })],
+  ])('refuses a toggle with %s instead of silently enabling the job', async (_label, body) => {
+    const { app, gatewayRpcCall } = await buildApp();
+
+    const res = await app.request('/api/crons/job-123/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+
+    expect(res.status).toBe(400);
+    expect(gatewayRpcCall).not.toHaveBeenCalled();
+  });
+
+  it('keeps a bare-array cron.list decodable when duplicate ids mark it partial', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    gatewayRpcCall.mockImplementation(async (method: string) => {
+      if (method === 'cron.list') return [{ id: 'job-1' }, { id: 'job-1' }, { id: 'job-2' }];
+      return { ok: true };
+    });
+
+    const res = await app.request('/api/crons');
+    const data = await res.json() as { ok: boolean; result: { jobs: Array<{ id: string }>; partial?: boolean } };
+
+    expect(res.status).toBe(200);
+    expect(data.result.jobs.map((job) => job.id)).toEqual(['job-1', 'job-2']);
+    expect(data.result.partial).toBe(true);
+  });
+
+  it('lets an edit clear the job name', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+
+    const res = await app.request('/api/crons/job-123', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patch: { name: '' } }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(gatewayRpcCall).toHaveBeenCalledWith('cron.update', { id: 'job-123', patch: { name: '' } });
+  });
+
   it('deletes a cron through cron.remove', async () => {
     const { app, gatewayRpcCall } = await buildApp();
 

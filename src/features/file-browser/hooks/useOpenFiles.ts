@@ -14,6 +14,8 @@ import type { OpenFile } from '../types';
 const MAX_OPEN_TABS = 20;
 /** How long the events of the operator's own rename, move or restore are ignored. */
 const OWN_PATH_CHANGE_MS = 2000;
+/** How long the watcher bounce-back of the operator's own save is ignored. */
+const RECENT_SAVE_IGNORE_MS = 2000;
 
 function normalizeAgentId(agentId: string): string {
   return agentId.trim();
@@ -222,9 +224,9 @@ export function useOpenFiles(agentId: string) {
   const restoreRequestRef = useRef(0);
   const restorePersistedFilesRef = useRef<(targetAgentId?: string) => Promise<void>>(async () => {});
 
-  // Track mtimes from our own saves so we can ignore the SSE bounce-back.
-  // Keys are agent-scoped so same relative paths in different workspaces stay isolated.
-  const recentSaveMtimes = useRef<Map<string, number>>(new Map());
+  // Track recent saves with an expiry timestamp so rapid back-to-back saves
+  // extend the suppression window instead of an older timer clearing a newer save.
+  const recentSaveMtimes = useRef<Map<string, { mtime: number; expiresAt: number }>>(new Map());
   /** Paths currently being saved, blocks lock overlay during the save round-trip. */
   const savingPaths = useRef<Set<string>>(new Set());
   /**
@@ -755,8 +757,14 @@ export function useOpenFiles(agentId: string) {
         const savedContent = typeof data.content === 'string' ? data.content : submitted;
         const ownsRequestState = stateOwnerAgentIdRef.current === requestAgentId;
 
-        recentSaveMtimes.current.set(scopedPathKey, data.mtime);
-        setTimeout(() => recentSaveMtimes.current.delete(scopedPathKey), 2000);
+        const now = Date.now();
+        for (const [key, entry] of recentSaveMtimes.current) {
+          if (entry.expiresAt <= now) recentSaveMtimes.current.delete(key);
+        }
+        recentSaveMtimes.current.set(scopedPathKey, {
+          mtime: data.mtime,
+          expiresAt: now + RECENT_SAVE_IGNORE_MS,
+        });
 
         // A read of this file that left before the save answers with the file as it was before it, so
         // it must not land on the tab this save just brought up to date.
@@ -982,9 +990,13 @@ export function useOpenFiles(agentId: string) {
 
     const scopedPathKey = getAgentScopedPathKey(requestAgentId, changedPath);
 
-    if (recentSaveMtimes.current.has(scopedPathKey)) return;
-    if (savingPaths.current.has(scopedPathKey)) return;
     const now = Date.now();
+    const recentSave = recentSaveMtimes.current.get(scopedPathKey);
+    if (recentSave) {
+      if (recentSave.expiresAt > now) return;
+      recentSaveMtimes.current.delete(scopedPathKey);
+    }
+    if (savingPaths.current.has(scopedPathKey)) return;
     for (const [key, expiresAt] of ownPathChanges.current) {
       if (expiresAt > now && matchesPathPrefix(scopedPathKey, key)) return;
     }
@@ -1175,7 +1187,14 @@ export function useOpenFiles(agentId: string) {
     setOpenFiles((prev) => {
       const next = prev.map((file) => (
         dirtyPaths.has(file.path)
-          ? { ...file, content: file.savedContent, dirty: false, error: undefined }
+          ? {
+              ...file,
+              content: file.savedContent,
+              dirty: false,
+              error: undefined,
+              changedOnDisk: false,
+              saveError: undefined,
+            }
           : file
       ));
       rememberDirtyFiles(requestAgentId, next);

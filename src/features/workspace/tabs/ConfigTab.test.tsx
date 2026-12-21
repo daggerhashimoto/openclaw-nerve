@@ -36,6 +36,17 @@ describe('ConfigTab', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps an empty persisted draft while the file is still loading', async () => {
+    const { writePersistedDraft, readPersistedDraft } = await import('../persistedDrafts');
+    writePersistedDraft('config-editor:soul', 'alpha', '');
+    globalThis.fetch = vi.fn(() => new Promise(() => {})) as unknown as typeof globalThis.fetch;
+
+    render(<ConfigTab agentId="alpha" />);
+
+    expect(await screen.findByRole('textbox')).toHaveValue('');
+    expect(readPersistedDraft<string>('config-editor:soul', 'alpha')).toBe('');
+  });
+
   it('keeps Markdown markers and whitespace identical between the reader and editor', async () => {
     const user = userEvent.setup();
     const content = '# Agreement\n\n## Handoff\n    1. Test   the preview.\n';

@@ -382,6 +382,94 @@ describe('memories routes', () => {
       });
       expect(res.status).toBe(404);
     });
+
+    it('removes one identical bullet, not every copy across sections', async () => {
+      await fs.writeFile(memoryPath, '# MEMORY.md\n\n## Work\n- Same text\n\n## Home\n- Same text\n');
+      const app = await buildApp();
+      const res = await app.request('/api/memories', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'Same text', type: 'item' }),
+      });
+      expect(res.status).toBe(200);
+      const content = await fs.readFile(memoryPath, 'utf-8');
+      expect(content.match(/- Same text/g)).toHaveLength(1);
+    });
+
+    it('removes the bullet only from the named section', async () => {
+      await fs.writeFile(memoryPath, '# MEMORY.md\n\n## Work\n- Same text\n\n## Home\n- Same text\n');
+      const app = await buildApp();
+      const res = await app.request('/api/memories', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'Same text', type: 'item', section: 'Home' }),
+      });
+      expect(res.status).toBe(200);
+      expect(await fs.readFile(memoryPath, 'utf-8')).toBe('# MEMORY.md\n\n## Work\n- Same text\n\n## Home\n');
+    });
+
+    it('keeps CRLF line endings when deleting a bullet', async () => {
+      await fs.writeFile(memoryPath, '# MEMORY.md\r\n\r\n## Work\r\n- One\r\n- Two\r\n');
+      const app = await buildApp();
+      const res = await app.request('/api/memories', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'One', type: 'item' }),
+      });
+      expect(res.status).toBe(200);
+      expect(await fs.readFile(memoryPath, 'utf-8')).toBe('# MEMORY.md\r\n\r\n## Work\r\n- Two\r\n');
+    });
+  });
+
+  describe('CRLF sections and filesystems without hard links', () => {
+    it('reads a CRLF section without carriage returns and writes it back with CRLF', async () => {
+      await fs.writeFile(memoryPath, '# MEMORY.md\r\n\r\n## Notes\r\n- One\r\n- Two\r\n\r\n## Other\r\n- Keep\r\n');
+      const app = await buildApp();
+      const loaded = (await (await app.request('/api/memories/section?title=Notes')).json()) as { content: string };
+      expect(loaded.content).toBe('- One\n- Two');
+
+      const res = await app.request('/api/memories/section', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Notes', content: '- One\n- Three', baseContent: loaded.content }),
+      });
+      expect(res.status).toBe(200);
+      const saved = await fs.readFile(memoryPath, 'utf-8');
+      expect(saved).toContain('## Notes\r\n- One\r\n- Three\r\n');
+      expect(saved).toContain('## Other\r\n- Keep');
+      expect(saved.replace(/\r\n/g, '')).not.toContain('\n');
+    });
+
+    it.each(['EPERM', 'EXDEV', 'ENOTSUP'])('creates MEMORY.md when hard links fail with %s', async (code) => {
+      vi.spyOn(fs, 'link').mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+      const app = await buildApp();
+      const res = await app.request('/api/memories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'First note', section: 'Facts' }),
+      });
+      expect(res.status).toBe(200);
+      await expect(fs.readFile(memoryPath, 'utf-8')).resolves.toContain('- First note');
+      expect((await fs.readdir(tmpDir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    });
+
+    it('adds to a MEMORY.md created between the missing read and the create', async () => {
+      const realLink = fs.link.bind(fs);
+      vi.spyOn(fs, 'link').mockImplementationOnce(async (from, to) => {
+        await fs.writeFile(String(to), '# MEMORY.md\n\n## Facts\n- Agent wrote this\n');
+        return realLink(from, to);
+      });
+      const app = await buildApp();
+      const res = await app.request('/api/memories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'Mine', section: 'Facts' }),
+      });
+      expect(res.status).toBe(200);
+      const content = await fs.readFile(memoryPath, 'utf-8');
+      expect(content).toContain('- Agent wrote this');
+      expect(content).toContain('- Mine');
+    });
   });
 
   describe('GET /api/memories/section', () => {

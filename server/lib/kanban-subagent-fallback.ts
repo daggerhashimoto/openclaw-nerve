@@ -14,7 +14,12 @@
 
 import { randomUUID } from 'node:crypto';
 import { kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from './kanban-assignee.js';
-import { gatewayRpcCall } from './gateway-rpc.js';
+import {
+  GatewayRpcClosedError,
+  GatewayRpcTransportError,
+  gatewayRpcCall,
+  isGatewayRpcShuttingDown,
+} from './gateway-rpc.js';
 
 export interface KanbanFallbackLaunchResult {
   /** Deterministic correlation key stored on the task run link. */
@@ -94,14 +99,24 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
       idempotencyKey: `kanban-subagent-${Date.now()}-${randomUUID().slice(0, 8)}`,
     }) as { runId?: string };
   } catch (error) {
-    try {
-      await gatewayRpcCall('sessions.delete', {
-        key: resolvedChildSessionKey,
-        ...(createResponse.sessionId ? { expectedSessionId: createResponse.sessionId } : {}),
-        deleteTranscript: true,
-      });
-    } catch {
-      // Best-effort cleanup only; preserve the original launch failure.
+    // Do not delete the child session when the send outcome is ambiguous (timeout,
+    // dropped socket, or server shutdown): the gateway may already have accepted the task.
+    const errMsg = error instanceof Error ? error.message : String(error);
+    const isAmbiguousTransportError =
+      error instanceof GatewayRpcClosedError
+      || error instanceof GatewayRpcTransportError
+      || isGatewayRpcShuttingDown()
+      || /timeout|timed out|connection closed|not ready|shutting down|rpc closed|econnreset|econnrefused|epipe/i.test(errMsg);
+    if (!isAmbiguousTransportError) {
+      try {
+        await gatewayRpcCall('sessions.delete', {
+          key: resolvedChildSessionKey,
+          ...(createResponse.sessionId ? { expectedSessionId: createResponse.sessionId } : {}),
+          deleteTranscript: true,
+        });
+      } catch {
+        // Best-effort cleanup only; preserve the original launch failure.
+      }
     }
     throw error;
   }

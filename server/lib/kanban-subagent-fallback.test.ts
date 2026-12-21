@@ -147,6 +147,27 @@ describe('launchKanbanFallbackSubagentViaRpc', () => {
     });
   });
 
+  it.each([
+    ['an RPC timeout', new Error('RPC timeout after 30000ms')],
+    ['a dropped socket', new Error('Gateway connection closed')],
+    ['a transport error', new gatewayRpc.GatewayRpcTransportError('socket hang up')],
+  ])('keeps the child session when sessions.send fails with %s, since the task may have been accepted', async (_label, sendError) => {
+    vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+      calls.push({ method, params });
+      if (method === 'sessions.create') return { ok: true, key: String(params.key) };
+      if (method === 'sessions.send') throw sendError;
+      return { ok: true };
+    });
+
+    await expect(launchKanbanFallbackSubagentViaRpc({
+      label: 'test-kanban-run',
+      task: 'Execute kanban task',
+      parentSessionKey: 'agent:reviewer:main',
+    })).rejects.toBe(sendError);
+
+    expect(calls.some((call) => call.method === 'sessions.delete')).toBe(false);
+  });
+
   it('returns the deterministic run correlation key, child session key, and runId', async () => {
     const result = await launchKanbanFallbackSubagentViaRpc({
       label: 'test-kanban-run',

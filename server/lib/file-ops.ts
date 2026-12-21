@@ -142,13 +142,13 @@ async function resolvePathAllowNewOrThrow(workspaceRoot: string, relPath: string
 }
 
 function assertNotProtected(relPath: string): void {
-  if (isTrashRoot(relPath)) {
+  if (relPath === '.' || isTrashRoot(relPath)) {
     throw new FileOpError(422, 'protected_path', 'This path is protected');
   }
 }
 
 function assertNotProtectedTarget(targetRelPath: string): void {
-  if (isTrashRoot(targetRelPath)) {
+  if (targetRelPath === '.' || isTrashRoot(targetRelPath)) {
     throw new FileOpError(422, 'protected_path', 'Cannot target reserved .trash root path');
   }
 }
@@ -157,6 +157,18 @@ function assertNotMovingDirIntoSelf(sourceAbs: string, targetAbs: string, source
   if (!sourceIsDirectory) return;
   if (targetAbs === sourceAbs || targetAbs.startsWith(sourceAbs + path.sep)) {
     throw new FileOpError(422, 'invalid_move', 'Cannot move a folder into itself');
+  }
+}
+
+async function isCaseOnlySameEntry(sourceAbs: string, targetAbs: string): Promise<boolean> {
+  if (sourceAbs.normalize('NFC').toLowerCase() !== targetAbs.normalize('NFC').toLowerCase()) {
+    return false;
+  }
+  try {
+    const [sourceStat, targetStat] = await Promise.all([fs.lstat(sourceAbs), fs.lstat(targetAbs)]);
+    return sourceStat.dev === targetStat.dev && sourceStat.ino === targetStat.ino;
+  } catch {
+    return false;
   }
 }
 
@@ -346,7 +358,9 @@ export async function renameEntry(params: {
       return { from: sourceRel, to: targetRel };
     }
 
-    await assertTargetNotExists(targetAbs);
+    if (!(await isCaseOnlySameEntry(params.sourceAbs, targetAbs))) {
+      await assertTargetNotExists(targetAbs);
+    }
     await fs.rename(params.sourceAbs, targetAbs);
     await updateTrashIndexAfterMove(workspaceRoot, sourceRel, targetRel);
 

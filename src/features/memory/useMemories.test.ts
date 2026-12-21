@@ -592,6 +592,35 @@ describe('useMemories', () => {
     expect(result.current.memories).toEqual([]);
   });
 
+  it('removes the optimistic section header too when adding to a new section fails with a non-JSON error', async () => {
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'POST') {
+        return {
+          ok: false,
+          status: 502,
+          json: async () => { throw new SyntaxError('Unexpected token < in JSON'); },
+        } as unknown as Response;
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [{ type: 'section', text: 'Existing' }, { type: 'item', text: 'kept' }];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let added = true;
+    await act(async () => {
+      added = await result.current.addMemory('new fact', 'Brand New');
+    });
+
+    expect(added).toBe(false);
+    expect(result.current.error).toBe('HTTP 502');
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(result.current.memories).toEqual(initialMemories);
+  });
+
   it('reconciles with server state and never reinserts a row already deleted on the server when response parsing fails', async () => {
     const deleteRequest = createDeferred<Response>();
 

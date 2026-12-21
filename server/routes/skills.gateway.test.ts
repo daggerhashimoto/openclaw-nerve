@@ -116,32 +116,54 @@ describe('GET /api/skills: which listing', () => {
     expect(rpcCalls).toEqual([]);
   });
 
-  it('still runs the CLI for a remote gateway when this host has one (the listing reflects this host, as documented)', async () => {
+  it('asks a remote gateway for its own skills.status instead of leaking local CLI skills', async () => {
     const app = await mount({ cli: true, listed: ['chat.send', 'skills.status'], gatewayUrl: 'http://gateway.example:18789' });
     const res = await app.request('/api/skills?agentId=main');
-    expect(await res.json()).toEqual({ ok: true, skills: CLI_REPORT.skills });
-    expect(rpcCalls).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, skills: GATEWAY_REPORT.skills });
+    expect(rpcCalls).toEqual([{ method: 'skills.status', params: { agentId: 'main' } }]);
+    expect(execCalls).toEqual([]);
   });
 
-  it('runs the CLI as before for another gateway on this host that does not list skills.status', async () => {
+  it('answers "not available" instead of running local CLI for a remote gateway without skills.status', async () => {
+    const app = await mount({ cli: true, listed: ['chat.send'], gatewayUrl: 'http://gateway.example:18789' });
+    const res = await app.request('/api/skills?agentId=main');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ skills: [], ...TYPED, missing: 'skills.status' });
+    expect(rpcCalls).toEqual([]);
+    expect(execCalls).toEqual([]);
+  });
+
+  it('answers "not available" instead of running local CLI for another local gateway without skills.status', async () => {
     const app = await mount({ cli: true, listed: ['chat.send'], gatewayUrl: 'http://127.0.0.1:39791' });
     const res = await app.request('/api/skills?agentId=main');
-    expect(await res.json()).toEqual({ ok: true, skills: CLI_REPORT.skills });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ skills: [], ...TYPED, missing: 'skills.status' });
     expect(rpcCalls).toEqual([]);
+    expect(execCalls).toEqual([]);
   });
 
-  it('answers "not available" when there is neither a CLI nor skills.status', async () => {
+  it('asks a remote gateway skills.status even when it sends no method list, without running local CLI', async () => {
+    const app = await mount({ cli: true, listed: null, gatewayUrl: 'http://gateway.example:18789' });
+    const res = await app.request('/api/skills?agentId=main');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, skills: GATEWAY_REPORT.skills });
+    expect(rpcCalls).toEqual([{ method: 'skills.status', params: { agentId: 'main' } }]);
+    expect(execCalls).toEqual([]);
+  });
+
+  it('answers "not available" when there is neither a CLI nor skills.status on this host', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const app = await mount({ cli: false, listed: ['chat.send'], gatewayUrl: 'http://127.0.0.1:39791' });
+    const app = await mount({ cli: false, listed: ['chat.send'], gatewayUrl: 'http://127.0.0.1:18789' });
     const res = await app.request('/api/skills?agentId=hermes');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ skills: [], ...TYPED, missing: 'openclaw-cli' });
     expect(rpcCalls).toEqual([]);
   });
 
-  it('keeps the CLI error when there is no CLI and the gateway sends no method list (unchanged)', async () => {
+  it('keeps the CLI error when there is no CLI for this host OpenClaw and the gateway sends no method list', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const app = await mount({ cli: false, listed: null, gatewayUrl: 'http://127.0.0.1:39791' });
+    const app = await mount({ cli: false, listed: null, gatewayUrl: 'http://127.0.0.1:18789' });
     const res = await app.request('/api/skills?agentId=main');
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ ok: false, error: 'openclaw CLI not found in PATH' });

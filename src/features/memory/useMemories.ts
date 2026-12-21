@@ -426,7 +426,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         // Section not found yet: append section header + item at end
         return [
           ...prev,
-          { type: 'section' as const, text: section },
+          { type: 'section' as const, text: section, tempId, pending: true },
           optimisticMemory,
         ];
       }
@@ -436,6 +436,31 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       return result;
     });
 
+    const rollbackFailedAdd = (errorMessage: string) => {
+      setMemories(prev => prev.map(m =>
+        m.tempId === tempId ? { ...m, pending: false, failed: true } : m
+      ));
+      scheduleTimeout(() => {
+        if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
+        setMemories(prev => {
+          const withoutItem = prev.filter(m => !(m.tempId === tempId && m.type !== 'section'));
+          return withoutItem.reduce<Memory[]>((acc, row, index) => {
+            if (row.tempId === tempId && row.type === 'section') {
+              const nextRow = withoutItem[index + 1];
+              const hasRemainingChildren = nextRow !== undefined && !isHeaderRow(nextRow);
+              if (hasRemainingChildren) {
+                acc.push({ ...row, pending: false, failed: false, tempId: undefined });
+              }
+              return acc;
+            }
+            acc.push(row);
+            return acc;
+          }, []);
+        });
+      }, 2000);
+      setError(errorMessage);
+    };
+
     try {
       const res = await fetch('/api/memories', {
         method: 'POST',
@@ -443,18 +468,11 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         body: JSON.stringify({ text, section, category, agentId: requestAgentId }),
       });
 
-      const data: MemoryApiResponse = await res.json();
+      const data = await res.json().catch(() => null) as MemoryApiResponse | null;
       if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
 
-      if (!data.ok) {
-        setMemories(prev => prev.map(m =>
-          m.tempId === tempId ? { ...m, pending: false, failed: true } : m
-        ));
-        scheduleTimeout(() => {
-          if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
-          setMemories(prev => prev.filter(m => m.tempId !== tempId));
-        }, 2000);
-        setError(data.error || 'Failed to add memory');
+      if (!res.ok || !data?.ok) {
+        rollbackFailedAdd(data?.error || (res.ok ? 'Failed to add memory' : `HTTP ${res.status}`));
         return false;
       }
 
@@ -470,14 +488,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       return true;
     } catch (err) {
       if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
-      setMemories(prev => prev.map(m =>
-        m.tempId === tempId ? { ...m, pending: false, failed: true } : m
-      ));
-      scheduleTimeout(() => {
-        if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
-        setMemories(prev => prev.filter(m => m.tempId !== tempId));
-      }, 2000);
-      setError((err as Error).message);
+      rollbackFailedAdd((err as Error).message);
       return false;
     } finally {
       pendingOpsRef.current.delete(tempId);
@@ -568,14 +579,21 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
           body: JSON.stringify({ query, type, date, agentId: requestAgentId }),
         });
 
-        const data: MemoryApiResponse = await res.json();
-        if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
-
-        if (!res.ok || !data.ok) {
-          markOperationFailed(data.error || 'Failed to delete memory');
+        if (!res.ok) {
+          const data = await res.json().catch(() => null) as MemoryApiResponse | null;
+          if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
+          markOperationFailed(data?.error || `HTTP ${res.status}`);
           if (res.status === 404) {
             reconcileWithServer(requestAgentId, requestGeneration);
           }
+          return false;
+        }
+
+        const data: MemoryApiResponse = await res.json();
+        if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
+
+        if (!data?.ok) {
+          markOperationFailed(data?.error || 'Failed to delete memory');
           return false;
         }
 

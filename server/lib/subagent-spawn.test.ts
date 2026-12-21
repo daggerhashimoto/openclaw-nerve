@@ -573,4 +573,57 @@ describe('subagent-spawn helper', () => {
       task: 'Do something',
     })).rejects.toThrow('parent root not found');
   });
+
+  it('follows sessions.list pagination past page 1 when monitoring a spawned child', async () => {
+    const childKey = 'agent:reviewer:subagent:page-two-child';
+    const rpcMock = vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+      if (method === 'sessions.create') return { key: childKey };
+      if (method === 'sessions.send' && params?.key === childKey) return { runId: 'run-page-2' };
+      if (method === 'sessions.list') {
+        if (!params?.offset) {
+          return {
+            sessions: [{ sessionKey: 'agent:reviewer:main' }],
+            hasMore: true,
+            nextOffset: 200,
+          };
+        }
+        return {
+          sessions: [{ sessionKey: childKey, status: 'done', runId: 'run-page-2' }],
+          hasMore: false,
+          nextOffset: null,
+        };
+      }
+      if (method === 'sessions.get') {
+        return {
+          messages: [
+            { role: 'user', content: 'Do something', runId: 'run-page-2' },
+            { role: 'assistant', content: 'Found on page 2', runId: 'run-page-2' },
+          ],
+        };
+      }
+      if (method === 'sessions.send' && params?.key === 'agent:reviewer:main') return { ok: true };
+      throw new Error(`unexpected ${method}`);
+    });
+
+    await spawnSubagent({
+      parentSessionKey: 'agent:reviewer:main',
+      task: 'Do something',
+      cleanup: 'keep',
+    });
+
+    await vi.advanceTimersByTimeAsync(3_000);
+
+    expect(rpcMock).toHaveBeenCalledWith('sessions.list', {
+      activeMinutes: 24 * 60,
+      limit: 200,
+      offset: 200,
+    });
+    expect(rpcMock).toHaveBeenCalledWith(
+      'sessions.send',
+      expect.objectContaining({
+        key: 'agent:reviewer:main',
+        message: expect.stringContaining('Found on page 2'),
+      }),
+    );
+  });
 });

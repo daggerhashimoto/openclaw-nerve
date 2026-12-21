@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
+import { InvalidAgentIdError } from '../lib/agent-workspace.js';
 import { BeadAdapterError, BeadNotFoundError, BeadValidationError, getBeadDetail } from '../lib/beads.js';
 
 const app = new Hono();
@@ -22,7 +23,7 @@ app.get('/api/beads/:id', rateLimitGeneral, async (c) => {
     });
     return c.json({ ok: true, bead });
   } catch (error) {
-    if (error instanceof BeadValidationError) {
+    if (error instanceof BeadValidationError || error instanceof InvalidAgentIdError) {
       return c.json({ error: 'invalid_request', details: error.message }, 400);
     }
     if (error instanceof BeadNotFoundError) {

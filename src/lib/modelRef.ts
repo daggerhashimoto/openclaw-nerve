@@ -48,19 +48,20 @@ export function carryModelPin(
   }
   if (!next.model) return { model: '' };
 
-  const { pin } = splitModelPin(currentRef);
-  if (!pin) return { model: next.model };
+  const saved = splitModelPin(currentRef);
+  if (!saved.pin) return { model: next.model };
+  if (next.model === saved.model) return { model: `${next.model}@${saved.pin}` };
 
-  const pinProvider = pin.slice(0, pin.indexOf(':'));
+  const pinProvider = saved.pin.slice(0, saved.pin.indexOf(':'));
   const slash = next.model.indexOf('/');
   const modelProvider = slash > 0 ? next.model.slice(0, slash) : null;
   if (modelProvider !== pinProvider) {
     return {
-      error: `Job ${subject} is pinned to the account "${pin}", which serves only ${pinProvider} models; `
+      error: `Job ${subject} is pinned to the account "${saved.pin}", which serves only ${pinProvider} models; `
         + `${next.model} is from ${modelProvider ?? 'an unknown provider'}. Pick a ${pinProvider} model here, `
         + `or change the account deliberately with \`openclaw automations edit ${subject} --model ${next.model}@<profileId>\`.`,
     };
   }
 
-  return { model: `${next.model}@${pin}` };
+  return { model: `${next.model}@${saved.pin}` };
 }

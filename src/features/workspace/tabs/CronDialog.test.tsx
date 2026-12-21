@@ -318,6 +318,47 @@ describe('CronDialog', () => {
     expect(onSubmit.mock.calls[0]![0].payload).not.toHaveProperty('model');
   });
 
+  it('sends back thinking, timeout, best-effort delivery and the interval anchor on an edit', async () => {
+    const { onSubmit } = renderDialog({
+      mode: 'edit',
+      initialData: makeJob({
+        anchorMs: 1_700_000_000_000,
+        thinking: 'high',
+        timeoutSeconds: 900,
+        delivery: { mode: 'none', bestEffort: true },
+      }),
+    });
+
+    await userEvent.type(screen.getByLabelText('Prompt'), ' now');
+    await save(/save changes/i);
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const job = onSubmit.mock.calls[0]![0];
+    expect(job.schedule).toEqual({ kind: 'every', everyMs: 3600000, anchorMs: 1_700_000_000_000 });
+    expect(job.payload).toMatchObject({ thinking: 'high', timeoutSeconds: 900 });
+    expect(job.delivery).toMatchObject({ bestEffort: true });
+  });
+
+  it('saves an edit of a job pinned to a bare model id without picking another model', async () => {
+    const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob({ model: 'claude-opus-4@anthropic:default' }) });
+
+    await userEvent.type(screen.getByLabelText('Prompt'), ' again');
+    await save(/save changes/i);
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ model: 'claude-opus-4@anthropic:default' });
+  });
+
+  it('lets an edit clear the job name', async () => {
+    const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob() });
+
+    await userEvent.clear(screen.getByDisplayValue('nerve-pr-review-fix'));
+    await save(/save changes/i);
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]![0].name).toBe('');
+  });
+
   it('reads every model as <Harness> - <Model>, and saves the exact provider/model id of the one picked', async () => {
     const claudeCode = { id: 'claude-cli', label: 'Claude Code' };
     const openCodeGo = { id: 'openclaw', label: 'OpenCode Go' };

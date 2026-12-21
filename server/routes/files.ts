@@ -15,6 +15,8 @@ import { config } from '../lib/config.js';
 
 const app = new Hono();
 
+const MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024;
+
 const MIME_MAP: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -72,6 +74,19 @@ app.get('/api/files', async (c) => {
   }
   const realAllowed = prefixes.some((prefix) => isPathWithinPrefix(realPath, prefix));
   if (!realAllowed) return c.text('Access denied', 403);
+
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.stat(realPath);
+  } catch {
+    return c.text('Not found', 404);
+  }
+  if (!stat.isFile()) {
+    return c.text('Not a file', 400);
+  }
+  if (stat.size > MAX_IMAGE_FILE_SIZE) {
+    return c.text('File too large (max 10MB)', 413);
+  }
 
   try {
     const data = await fs.promises.readFile(realPath);

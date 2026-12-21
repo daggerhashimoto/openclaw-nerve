@@ -386,7 +386,9 @@ function startCompletionMonitor(params: {
     }
 
     try {
-      const sessions = await listPollSessions<GatewaySessionSummary>();
+      const sessions = await listPollSessions<GatewaySessionSummary>(
+        (listed) => listed.some((candidate) => getSessionKey(candidate) === params.childSessionKey),
+      );
       const session = sessions.find((candidate) => getSessionKey(candidate) === params.childSessionKey);
 
       if (!session) {
@@ -516,7 +518,7 @@ async function launchDirect(params: SpawnSubagentParams): Promise<SpawnSubagentR
 }
 
 async function launchViaMarker(params: SpawnSubagentParams): Promise<SpawnSubagentResult> {
-  const snapshotSessions = await listPollSessions<GatewaySessionSummary>();
+  const snapshotSessions = await listPollSessions<GatewaySessionSummary>(() => false);
   const knownSessionKeysBefore = new Set(
     snapshotSessions
       .map(getSessionKey)
@@ -541,7 +543,9 @@ async function launchViaMarker(params: SpawnSubagentParams): Promise<SpawnSubage
       schedule(resolve, MARKER_DISCOVERY_POLL_MS);
     });
 
-    const sessions = await listPollSessions<GatewaySessionSummary>();
+    const sessions = await listPollSessions<GatewaySessionSummary>(
+      (listed) => pickMarkerSpawnedChildSession(listed, params.parentSessionKey, knownSessionKeysBefore) !== null,
+    );
     const spawned = pickMarkerSpawnedChildSession(sessions, params.parentSessionKey, knownSessionKeysBefore);
     const spawnedKey = spawned ? getSessionKey(spawned) : null;
     if (spawnedKey) {

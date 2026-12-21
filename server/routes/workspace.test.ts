@@ -89,6 +89,40 @@ describe('workspace routes', () => {
     await expect(fs.readFile(path.join(mainWorkspace, 'SOUL.md'), 'utf-8')).resolves.toBe('main soul');
   });
 
+  it('measures the 100KB limit in UTF-8 bytes and leaves the file untouched when over it', async () => {
+    await fs.writeFile(path.join(mainWorkspace, 'SOUL.md'), 'original');
+    const app = await buildApp();
+    const content = '\u6f22'.repeat(40_000);
+    expect(content.length).toBeLessThan(100_000);
+
+    const res = await app.request('/api/workspace/soul', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content }),
+    });
+
+    expect(res.status).toBe(400);
+    await expect(fs.readFile(path.join(mainWorkspace, 'SOUL.md'), 'utf-8')).resolves.toBe('original');
+  });
+
+  it('replaces a workspace file atomically, keeping its mode and leaving no temp files', async () => {
+    const soul = path.join(mainWorkspace, 'SOUL.md');
+    await fs.writeFile(soul, 'before', { mode: 0o640 });
+    await fs.chmod(soul, 0o640);
+    const app = await buildApp();
+
+    const res = await app.request('/api/workspace/soul', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'after' }),
+    });
+
+    expect(res.status).toBe(200);
+    await expect(fs.readFile(soul, 'utf-8')).resolves.toBe('after');
+    expect((await fs.stat(soul)).mode & 0o777).toBe(0o640);
+    expect((await fs.readdir(mainWorkspace)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('self-heals missing local CHAT_PATH_LINKS.json using the shared template', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const app = await buildApp();

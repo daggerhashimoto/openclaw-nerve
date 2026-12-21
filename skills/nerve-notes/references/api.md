@@ -21,7 +21,7 @@ export NERVE_URL="${NERVE_URL:-http://127.0.0.1:3080}"
 
 ## Privacy and caching
 
-Turning `NERVE_NOTES_TOKEN` on lets an agent read and search every note, so note text enters the agent's context and can be sent to the model provider that serves it. On the server, note text and search words are never logged and never quoted in an error, and search is a `POST` so the words never appear in a URL or the request log. Every response carries `Cache-Control: no-store`.
+Turning `NERVE_NOTES_TOKEN` on lets an agent read and search every note, so note text enters the agent's context and can be sent to the model provider that serves it. On the server, note text and search words are never logged and never quoted in a validation or server error, and search is a `POST` so the words never appear in a URL or the request log. A `409 version_conflict` returns the current note on purpose, so the caller can merge. Every response from the auth check onward carries `Cache-Control: no-store`, refusals included; a body over the size limit is refused earlier by `bodyLimit` (before auth) with a plain `413` that holds no note.
 
 ## Rate limits
 

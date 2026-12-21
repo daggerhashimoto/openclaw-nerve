@@ -360,6 +360,55 @@ describe('useVoiceInput regressions', () => {
     expect(result.current.error).toMatch(/disconnected/i);
   });
 
+  it('keeps listening for the wake word through a long silence', () => {
+    const { result } = renderHook(() => useVoiceInput(vi.fn(), 'Nerve', 'en'));
+
+    act(() => {
+      result.current.startWakeWordListener();
+      vi.advanceTimersByTime(250);
+    });
+
+    for (let i = 0; i < 20; i++) {
+      const current = recognitionInstances[recognitionInstances.length - 1];
+      act(() => {
+        current.onerror?.({ error: 'no-speech' });
+        current.onend?.();
+        vi.advanceTimersByTime(700);
+      });
+    }
+
+    expect(recognitionInstances).toHaveLength(21);
+    expect(result.current.wakeWordEnabled).toBe(true);
+    expect(result.current.error).toBeFalsy();
+  });
+
+  it('listens again after repeated errors when the wake word is turned back on', () => {
+    const { result } = renderHook(() => useVoiceInput(vi.fn(), 'Nerve', 'en'));
+    const failOnce = () => {
+      const current = recognitionInstances[recognitionInstances.length - 1];
+      act(() => {
+        current.onerror?.({ error: 'network' });
+        current.onend?.();
+        vi.advanceTimersByTime(60_000);
+      });
+    };
+
+    act(() => {
+      result.current.startWakeWordListener();
+      vi.advanceTimersByTime(250);
+    });
+    for (let i = 0; i < 6; i++) failOnce();
+    expect(result.current.error).toMatch(/repeated errors/i);
+
+    act(() => {
+      result.current.startWakeWordListener();
+      vi.advanceTimersByTime(250);
+    });
+    const restarted = recognitionInstances.length;
+    failOnce();
+    expect(recognitionInstances).toHaveLength(restarted + 1);
+  });
+
   it('deduplicates onerror+onend restarts with exponential backoff and caps repeated errors', () => {
     const onTranscription = vi.fn();
     const { result } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en'));

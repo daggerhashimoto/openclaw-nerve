@@ -565,7 +565,8 @@ export function useVoiceInput(
           }
           return;
         }
-        if (event.error === 'aborted') return;
+        // Chrome reports a quiet room as `no-speech`: `onend` follows and listening starts again.
+        if (event.error === 'aborted' || event.error === 'no-speech') return;
         instanceErrored = true;
         scheduleRestart(true);
       };
@@ -1031,6 +1032,7 @@ export function useVoiceInput(
     // Initialize AudioContext on user interaction
     ensureAudioContext({ warm: true });
     wakeWordEnabledRef.current = true;
+    consecutiveErrorCountRef.current = 0;
     setStoredWakeWordEnabled(true);
     if (voiceCallActiveRef.current || isVoiceCallActive()) {
       return;

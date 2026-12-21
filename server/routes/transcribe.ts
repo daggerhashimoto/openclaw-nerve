@@ -13,7 +13,7 @@ import { writeEnvKey } from '../lib/env-file.js';
 import { isLanguageSupported } from '../lib/language.js';
 import { transcribe as transcribeOpenAI } from '../services/openai-whisper.js';
 import { transcribeLocal, isModelAvailable, getActiveModel, setWhisperModel, getDownloadProgress, getSystemInfo } from '../services/whisper-local.js';
-import { rateLimitTranscribe, rateLimitGeneral } from '../middleware/rate-limit.js';
+import { rateLimitTranscribe, rateLimitGeneral, rateLimitPolling } from '../middleware/rate-limit.js';
 
 const MAX_FILE_SIZE = config.limits.transcribe;
 
@@ -79,7 +79,7 @@ app.post('/api/transcribe', rateLimitTranscribe, async (c) => {
 });
 
 /** GET /api/transcribe/config — current STT provider info + download progress */
-app.get('/api/transcribe/config', rateLimitGeneral, (c) => {
+app.get('/api/transcribe/config', rateLimitPolling, (c) => {
   const model = getActiveModel();
   const download = getDownloadProgress();
   const { hasGpu } = getSystemInfo();

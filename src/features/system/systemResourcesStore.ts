@@ -32,6 +32,7 @@ const listeners = new Set<() => void>();
 const readers = new Set<Reader>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let inflight: AbortController | null = null;
+let inflightDetail = false;
 let listening = false;
 
 function publish(next: SystemResourcesState): void {
@@ -82,6 +83,7 @@ async function poll(): Promise<void> {
   const query = detail ? (since > 0 ? `?since=${since}` : '') : '?view=summary';
   const controller = new AbortController();
   inflight = controller;
+  inflightDetail = detail;
   try {
     const res = await fetch(`${URL_PATH}${query}`, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -102,9 +104,12 @@ async function poll(): Promise<void> {
   } catch {
     if (!controller.signal.aborted) publish({ ...state, error: true });
   } finally {
-    if (inflight === controller) inflight = null;
+    if (inflight === controller) {
+      inflight = null;
+      inflightDetail = false;
+    }
   }
-  schedule();
+  if (!controller.signal.aborted) schedule();
 }
 
 function onVisibility(): void {
@@ -128,6 +133,11 @@ function addReader(reader: Reader): () => void {
       listening = true;
     }
   }
+  if (upgradesToDetail && inflight && !inflightDetail) {
+    inflight.abort();
+    inflight = null;
+    inflightDetail = false;
+  }
   if (first || upgradesToDetail || !timer) void poll();
   return () => {
     readers.delete(reader);
@@ -135,6 +145,7 @@ function addReader(reader: Reader): () => void {
       clearTimer();
       inflight?.abort();
       inflight = null;
+      inflightDetail = false;
       if (listening && typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
       listening = false;
     } else {
@@ -173,6 +184,7 @@ export function resetSystemResourcesStore(): void {
   clearTimer();
   inflight?.abort();
   inflight = null;
+  inflightDetail = false;
   readers.clear();
   if (listening && typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
   listening = false;

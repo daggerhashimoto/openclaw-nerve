@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  createCollector, createDarwinCollector, createGenericCollector, createLinuxCollector, type CollectorDeps,
+  createCollector, createDarwinCollector, createGenericCollector, createLinuxCollector, realDeps, type CollectorDeps,
 } from './collectors.js';
 import type { StatfsLike } from './linux-parsers.js';
 import { darwinFixture, linuxFixture } from './fixtures.js';
@@ -324,5 +324,24 @@ describe('generic collector and platform choice', () => {
     expect(createCollector('linux', deps).platform).toBe('linux');
     expect(createCollector('darwin', deps).platform).toBe('darwin');
     expect(createCollector('win32', deps).platform).toBe('linux');
+  });
+
+  it('forces LC_ALL=C and LANG=C in realDeps.exec regardless of host locale', async () => {
+    const origLcAll = process.env.LC_ALL;
+    const origLang = process.env.LANG;
+    process.env.LC_ALL = 'de_DE.UTF-8';
+    process.env.LANG = 'fr_FR.UTF-8';
+    try {
+      const out = await realDeps.exec(process.execPath, [
+        '-e',
+        'process.stdout.write(`${process.env.LC_ALL}|${process.env.LANG}`)',
+      ]);
+      expect(out).toBe('C|C');
+    } finally {
+      if (origLcAll === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = origLcAll;
+      if (origLang === undefined) delete process.env.LANG;
+      else process.env.LANG = origLang;
+    }
   });
 });

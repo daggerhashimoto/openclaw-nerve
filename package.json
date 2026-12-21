@@ -29,7 +29,7 @@
     "dev": "vite",
     "dev:server": "tsx watch server/index.ts",
     "build": "tsc -b && vite build && npm run build:server",
-    "build:server": "tsc -p config/tsconfig.server.json --outDir server-dist --noEmit false --declaration false && tsc -p config/tsconfig.bin.json",
+    "build:server": "node -e \"const fs=require('node:fs');fs.rmSync('server-dist',{recursive:true,force:true});fs.rmSync('bin-dist',{recursive:true,force:true})\" && tsc -p config/tsconfig.server.json --outDir server-dist --noEmit false --declaration false && tsc -p config/tsconfig.bin.json",
     "update": "node bin-dist/bin/nerve-update.js",
     "lint": "eslint .",
     "preview": "vite preview",

@@ -36,8 +36,8 @@ interface Credits {
 }
 
 interface RateLimits {
-  five_hour_limit: LimitWindow;
-  weekly_limit: LimitWindow;
+  five_hour_limit?: LimitWindow;
+  weekly_limit?: LimitWindow;
   credits: Credits;
   plan_type: string | null;
 }
@@ -71,15 +71,28 @@ interface CodexLimitsResponse {
 }
 
 interface OpenAIUsageResponse {
-  plan_type: string;
-  rate_limit: {
-    primary_window: { used_percent: number; reset_at: number };
-    secondary_window: { used_percent: number; reset_at: number };
-  };
-  credits: { has_credits: boolean; unlimited: boolean; balance: string };
+  plan_type?: string | null;
+  rate_limit?: {
+    primary_window?: { used_percent?: number; reset_at?: number } | null;
+    secondary_window?: { used_percent?: number; reset_at?: number } | null;
+  } | null;
+  credits?: { has_credits?: boolean; unlimited?: boolean; balance?: string | number | null } | null;
 }
 
+const TAIL_READ_BYTES = 256 * 1024;
+const STAT_BATCH_SIZE = 32;
+
 // ── Helpers ──────────────────────────────────────────────────────────
+
+function clampPercent(value: number): number {
+  return Math.min(100, Math.max(0, value));
+}
+
+function parseBalance(raw: unknown): number | null {
+  if (raw == null || raw === '') return null;
+  const parsed = typeof raw === 'number' ? raw : parseFloat(String(raw));
+  return Number.isFinite(parsed) ? parsed : null;
+}
 
 function formatTime(epoch: number): string {
   return new Date(epoch * 1000).toLocaleTimeString('en-US', {
@@ -100,9 +113,10 @@ function formatDateTime(epoch: number): string {
 }
 
 function buildLimitWindow(usedPercent: number, resetAt: number | null, includeDate = false): LimitWindow {
+  const clamped = clampPercent(usedPercent);
   return {
-    used_percent: usedPercent,
-    left_percent: 100 - usedPercent,
+    used_percent: clamped,
+    left_percent: 100 - clamped,
     resets_at: resetAt,
     resets_at_formatted: resetAt
       ? (includeDate ? formatDateTime(resetAt) : formatTime(resetAt))
@@ -110,11 +124,44 @@ function buildLimitWindow(usedPercent: number, resetAt: number | null, includeDa
   };
 }
 
+function parseRawWindow(
+  raw: { used_percent?: unknown; reset_at?: unknown; resets_at?: unknown } | null | undefined,
+  includeDate = false,
+): LimitWindow | undefined {
+  if (!raw || typeof raw.used_percent !== 'number' || !Number.isFinite(raw.used_percent)) {
+    return undefined;
+  }
+  const rawReset = raw.reset_at ?? raw.resets_at;
+  const resetAt = typeof rawReset === 'number' && Number.isFinite(rawReset) ? rawReset : null;
+  return buildLimitWindow(raw.used_percent, resetAt, includeDate);
+}
+
+async function readTailLines(filePath: string, maxBytes = TAIL_READ_BYTES): Promise<string[]> {
+  const handle = await fs.promises.open(filePath, 'r');
+  try {
+    const stat = await handle.stat();
+    if (stat.size === 0) return [];
+    const length = Math.min(stat.size, maxBytes);
+    const offset = stat.size - length;
+    const buf = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buf, 0, length, offset);
+    const text = buf.subarray(0, bytesRead).toString('utf-8');
+    const lines = text.split('\n');
+    if (offset > 0 && lines.length > 0) {
+      // Drop the potentially truncated first line when starting mid-file.
+      lines.shift();
+    }
+    return lines.filter(Boolean);
+  } finally {
+    await handle.close();
+  }
+}
+
 // ── Access token ─────────────────────────────────────────────────────
 
 async function getAccessToken(): Promise<string | null> {
   try {
-    const authPath = path.join(os.homedir(), CODEX_DIR, 'auth.json');
+    const authPath = path.resolve(os.homedir(), CODEX_DIR, 'auth.json');
     try {
       await fs.promises.access(authPath);
     } catch {
@@ -142,16 +189,19 @@ async function fetchFromAPI(token: string): Promise<RateLimits | null> {
     }
 
     const data = (await response.json()) as OpenAIUsageResponse;
-    const primary = data.rate_limit?.primary_window;
-    const secondary = data.rate_limit?.secondary_window;
+    const fiveHour = parseRawWindow(data.rate_limit?.primary_window, false);
+    const weekly = parseRawWindow(data.rate_limit?.secondary_window, true);
+    if (!fiveHour && !weekly) {
+      return null;
+    }
 
     return {
-      five_hour_limit: buildLimitWindow(primary?.used_percent || 0, primary?.reset_at || null),
-      weekly_limit: buildLimitWindow(secondary?.used_percent || 0, secondary?.reset_at || null, true),
+      ...(fiveHour ? { five_hour_limit: fiveHour } : {}),
+      ...(weekly ? { weekly_limit: weekly } : {}),
       credits: {
         has_credits: data.credits?.has_credits || false,
         unlimited: data.credits?.unlimited || false,
-        balance: data.credits?.balance ? parseFloat(data.credits.balance) : null,
+        balance: parseBalance(data.credits?.balance),
       },
       plan_type: data.plan_type || null,
     };
@@ -164,7 +214,7 @@ async function fetchFromAPI(token: string): Promise<RateLimits | null> {
 // ── Local session fallback ───────────────────────────────────────────
 
 async function parseLocalSessions(): Promise<RateLimits | null> {
-  const codexDir = path.join(os.homedir(), CODEX_DIR, 'sessions');
+  const codexDir = path.resolve(os.homedir(), CODEX_DIR, 'sessions');
   try {
     await fs.promises.access(codexDir);
   } catch {
@@ -182,26 +232,31 @@ async function parseLocalSessions(): Promise<RateLimits | null> {
         else if (entry.isFile() && entry.name.endsWith('.jsonl')) sessionFiles.push(fullPath);
       }
     } catch {
-      /* ignore permission errors */
+      // Ignore permission errors.
     }
   }
 
   await findJsonlFiles(codexDir);
 
-  // Sort by mtime async, tolerating files deleted or inaccessible mid-scan
-  const fileStats = (
-    await Promise.all(
-      sessionFiles.map(async (f) => {
+  // Stat in bounded batches, tolerating files deleted or inaccessible mid-scan.
+  const fileStats: Array<{ file: string; mtime: number }> = [];
+  for (let i = 0; i < sessionFiles.length; i += STAT_BATCH_SIZE) {
+    const batch = sessionFiles.slice(i, i + STAT_BATCH_SIZE);
+    const results = await Promise.all(
+      batch.map(async (f) => {
         const st = await fs.promises.stat(f).catch(() => null);
         return st ? { file: f, mtime: st.mtime.getTime() } : null;
       }),
-    )
-  ).filter((entry): entry is { file: string; mtime: number } => entry !== null);
+    );
+    for (const entry of results) {
+      if (entry) fileStats.push(entry);
+    }
+  }
   fileStats.sort((a, b) => b.mtime - a.mtime);
 
   for (const { file: sessionFile } of fileStats.slice(0, 10)) {
     try {
-      const lines = (await fs.promises.readFile(sessionFile, 'utf-8')).split('\n').filter(Boolean);
+      const lines = await readTailLines(sessionFile);
 
       for (let i = lines.length - 1; i >= 0; i--) {
         try {
@@ -213,18 +268,32 @@ async function parseLocalSessions(): Promise<RateLimits | null> {
           ) continue;
 
           const rl = entry.payload.rate_limits;
-          const primary = rl.primary || {};
-          const secondary = rl.secondary || {};
+          const fiveHour = parseRawWindow(rl.primary, false);
+          const weekly = parseRawWindow(rl.secondary, true);
+          if (!fiveHour && !weekly) continue;
+
+          const rawCredits = rl.credits;
+          const credits: Credits = rawCredits && typeof rawCredits === 'object'
+            ? {
+                has_credits: Boolean(rawCredits.has_credits),
+                unlimited: Boolean(rawCredits.unlimited),
+                balance: parseBalance(rawCredits.balance),
+              }
+            : { has_credits: false, unlimited: false, balance: null };
 
           return {
-            five_hour_limit: buildLimitWindow(primary.used_percent || 0, primary.resets_at || null),
-            weekly_limit: buildLimitWindow(secondary.used_percent || 0, secondary.resets_at || null, true),
-            credits: rl.credits || { has_credits: false, unlimited: false, balance: null },
+            ...(fiveHour ? { five_hour_limit: fiveHour } : {}),
+            ...(weekly ? { weekly_limit: weekly } : {}),
+            credits,
             plan_type: rl.plan_type || null,
           };
-        } catch { continue; }
+        } catch {
+          continue;
+        }
       }
-    } catch { continue; }
+    } catch {
+      continue;
+    }
   }
 
   return null;
@@ -272,7 +341,7 @@ async function getLocalCodexLimits(): Promise<CodexLimitsResponse> {
 }
 
 const getLocalCodexLimitsCached = createCachedFetch(getLocalCodexLimits, undefined, {
-  isValid: (r) => r.available,
+  isValid: (r) => r.available || r.reason === 'no-source',
 });
 
 async function getCodexLimits(): Promise<CodexLimitsResponse> {

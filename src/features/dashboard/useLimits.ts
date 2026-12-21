@@ -6,7 +6,7 @@
  * windows, or the reason there are none. Polls every 60s.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type Dispatch, type SetStateAction } from 'react';
 
 // ── Limits types ─────────────────────────────────────────────────────
 
@@ -44,13 +44,20 @@ export interface UseLimitsReturn {
 
 const POLL_INTERVAL_MS = 60_000;
 
-/** Fetch one limits route, keeping the last good answer when a later one fails. */
-async function fetchLimits(url: string): Promise<ProviderLimits> {
+function isPageHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+/** Fetch one limits route, returning null if aborted so cleanup never overwrites state. */
+async function fetchLimits(url: string, signal: AbortSignal): Promise<ProviderLimits | null> {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal });
     const json = (await res.json()) as ProviderLimits;
-    return typeof json?.available === 'boolean' ? json : { available: false, reason: 'error', error: 'Unexpected answer from Nerve' };
+    return typeof json?.available === 'boolean'
+      ? json
+      : { available: false, reason: 'error', error: 'Unexpected answer from Nerve' };
   } catch {
+    if (signal.aborted) return null;
     return { available: false, reason: 'error', error: 'Could not reach Nerve' };
   }
 }
@@ -64,33 +71,72 @@ export function useLimits(): UseLimitsReturn {
 
   useEffect(() => {
     let cancelled = false;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let activeController: AbortController | null = null;
+
+    function stopPolling() {
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+      activeController?.abort();
+      activeController = null;
+    }
 
     async function refresh(
       url: string,
-      setLimits: (update: (prev: ProviderLimits | null) => ProviderLimits) => void,
-      setChecked: (at: number) => void,
+      signal: AbortSignal,
+      setLimits: Dispatch<SetStateAction<ProviderLimits | null>>,
+      setChecked: Dispatch<SetStateAction<number | null>>,
     ) {
-      const limits = await fetchLimits(url);
-      if (cancelled) return;
+      const limits = await fetchLimits(url, signal);
+      if (cancelled || signal.aborted || !limits) return;
       if (limits.available) {
-        setLimits(() => limits);
+        setLimits(limits);
         setChecked(Date.now());
+      } else if (limits.reason === 'no-source') {
+        setLimits(limits);
+        setChecked(null);
       } else {
         setLimits((prev) => (prev?.available ? prev : limits));
       }
     }
 
     function refreshAll() {
-      void refresh('/api/codex-limits', setCodexLimits, setCodexLastChecked);
-      void refresh('/api/claude-code-limits', setClaudeLimits, setClaudeLastChecked);
+      if (cancelled || isPageHidden()) return;
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      void refresh('/api/codex-limits', controller.signal, setCodexLimits, setCodexLastChecked);
+      void refresh('/api/claude-code-limits', controller.signal, setClaudeLimits, setClaudeLastChecked);
     }
 
-    refreshAll();
-    const id = setInterval(refreshAll, POLL_INTERVAL_MS);
+    function startPolling() {
+      if (cancelled || isPageHidden()) return;
+      stopPolling();
+      refreshAll();
+      intervalId = setInterval(refreshAll, POLL_INTERVAL_MS);
+    }
+
+    function handleVisibilityChange() {
+      if (isPageHidden()) {
+        stopPolling();
+      } else {
+        startPolling();
+      }
+    }
+
+    startPolling();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
 
     return () => {
       cancelled = true;
-      clearInterval(id);
+      stopPolling();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, []);
 

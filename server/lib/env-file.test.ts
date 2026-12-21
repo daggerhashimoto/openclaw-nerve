@@ -1,3 +1,4 @@
+import dotenv from 'dotenv';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,6 +39,30 @@ describe('upsertEnvContent', () => {
       'Invalid env value for BAR: multi-line values are not supported',
     );
   });
+
+  it('quotes values containing #, quotes, or whitespace so dotenv preserves them verbatim', () => {
+    const cases = [
+      ['HASH_KEY', 'sk-secret#not-a-comment'],
+      ['SPACE_KEY', 'value with spaces'],
+      ['DOUBLE_QUOTE_KEY', 'abc"def#123'],
+      ['SINGLE_QUOTE_KEY', "abc'def#123"],
+      ['BOTH_QUOTES_KEY', `a'b"c#123`],
+    ] as const;
+
+    let content = '';
+    for (const [key, value] of cases) {
+      content = upsertEnvContent(content, key, value);
+    }
+
+    const parsed = dotenv.parse(content);
+    for (const [key, value] of cases) {
+      expect(parsed[key]).toBe(value);
+    }
+  });
+
+  it('refuses a value it cannot quote losslessly instead of corrupting it', () => {
+    expect(() => upsertEnvContent('', 'KEY', `a'b"c\`d`)).toThrow(/cannot contain/);
+  });
 });
 
 describe('writeEnvKey', () => {
@@ -58,5 +83,26 @@ describe('writeEnvKey', () => {
     expect(final).toContain('NERVE_LANGUAGE=tr\n');
 
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('writes atomically with 0600 permissions and leaves no temp files behind', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerve-env-perm-'));
+    const envPath = path.join(dir, '.env');
+
+    try {
+      await writeEnvKey('OPENAI_API_KEY', 'sk-live#hash', envPath);
+      expect(dotenv.parse(fs.readFileSync(envPath, 'utf8')).OPENAI_API_KEY).toBe('sk-live#hash');
+
+      if (process.platform !== 'win32') {
+        expect(fs.statSync(envPath).mode & 0o777).toBe(0o600);
+        fs.chmodSync(envPath, 0o644);
+        await writeEnvKey('REPLICATE_API_TOKEN', 'r8_next', envPath);
+        expect(fs.statSync(envPath).mode & 0o777).toBe(0o600);
+      }
+
+      expect(fs.readdirSync(dir)).toEqual(['.env']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -197,4 +197,70 @@ describe('GET /api/tokens', () => {
     expect(body).toMatchObject({ stale: true, totalCost: 1.5 });
     expect(body.error).toMatch(/timeout/);
   });
+
+  it('preserves real fetch updatedAt on cached and stale responses', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const fetchedAt = new Date('2026-11-30T12:00:00Z').getTime();
+    vi.setSystemTime(fetchedAt);
+    gatewayAnswers();
+
+    const first = await (await app().request('/api/tokens')).json();
+    expect(first.updatedAt).toBe(fetchedAt);
+
+    vi.setSystemTime(fetchedAt + 20_000);
+    const cached = await (await app().request('/api/tokens')).json();
+    expect(cached.updatedAt).toBe(fetchedAt);
+
+    vi.setSystemTime(fetchedAt + 120_000);
+    rpc.call.mockImplementation(async (method: string) => {
+      if (method === 'sessions.usage') throw new Error('Gateway timeout');
+      return USAGE_STATUS;
+    });
+    const stale = await (await app().request('/api/tokens')).json();
+    expect(stale.stale).toBe(true);
+    expect(stale.updatedAt).toBe(fetchedAt);
+  });
+
+  it('evicts only the least-recently-used view when exceeding the cache cap', async () => {
+    gatewayAnswers();
+    const zones = [
+      'UTC',
+      'America/New_York',
+      'America/Chicago',
+      'America/Denver',
+      'America/Los_Angeles',
+      'America/Toronto',
+      'America/Sao_Paulo',
+      'Europe/London',
+      'Europe/Paris',
+      'Europe/Berlin',
+      'Europe/Rome',
+      'Europe/Madrid',
+      'Asia/Tokyo',
+      'Asia/Seoul',
+      'Asia/Singapore',
+      'Australia/Sydney',
+    ];
+
+    const instance = app();
+    for (const tz of zones) {
+      await instance.request(`/api/tokens?range=30d&tz=${encodeURIComponent(tz)}`);
+    }
+    expect(rpc.call.mock.calls.filter((c) => c[0] === 'sessions.usage')).toHaveLength(16);
+
+    // Touch UTC so America/New_York becomes the oldest entry.
+    await instance.request('/api/tokens?range=30d&tz=UTC');
+    expect(rpc.call.mock.calls.filter((c) => c[0] === 'sessions.usage')).toHaveLength(16);
+
+    // A 17th timezone should evict only America/New_York, leaving UTC and Europe/London cached.
+    await instance.request('/api/tokens?range=30d&tz=Pacific/Auckland');
+    expect(rpc.call.mock.calls.filter((c) => c[0] === 'sessions.usage')).toHaveLength(17);
+
+    await instance.request('/api/tokens?range=30d&tz=UTC');
+    await instance.request('/api/tokens?range=30d&tz=Europe/London');
+    expect(rpc.call.mock.calls.filter((c) => c[0] === 'sessions.usage')).toHaveLength(17);
+
+    await instance.request('/api/tokens?range=30d&tz=America/New_York');
+    expect(rpc.call.mock.calls.filter((c) => c[0] === 'sessions.usage')).toHaveLength(18);
+  });
 });

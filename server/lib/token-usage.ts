@@ -62,7 +62,7 @@ function round4(n: number): number {
 
 export function createUsageAccumulator(): UsageAccumulator {
   return {
-    costByProvider: {},
+    costByProvider: Object.create(null) as Record<string, ProviderStats>,
     totalCost: 0,
     totalInput: 0,
     totalOutput: 0,

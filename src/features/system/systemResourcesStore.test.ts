@@ -202,4 +202,35 @@ describe('system resources store', () => {
     const second = renderHook(() => useSystemResources(true, 2000));
     expect(second.result.current.snapshot).toBeNull();
   });
+
+  it('aborts an in-flight summary poll immediately when a detail reader mounts', async () => {
+    const signals: Array<{ url: string; signal?: AbortSignal }> = [];
+    let resolveSummary!: (res: Response) => void;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      signals.push({ url, signal: init?.signal ?? undefined });
+      if (url.includes('view=summary')) {
+        return new Promise<Response>((resolve) => {
+          resolveSummary = resolve;
+        });
+      }
+      return Promise.resolve(json({ ...snapshot(1000), history: [point(1000)] }));
+    });
+
+    const readout = renderHook(() => useSystemResources(false, 5000));
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.url).toBe('/api/system/resources?view=summary');
+    expect(signals[0]!.signal?.aborted).toBe(false);
+
+    const detail = renderHook(() => useSystemResources(true, 2000));
+    expect(signals[0]!.signal?.aborted).toBe(true);
+    expect(signals).toHaveLength(2);
+    expect(signals[1]!.url).toBe('/api/system/resources');
+
+    await act(async () => {
+      resolveSummary(json(SUMMARY));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(detail.result.current.snapshot?.cpu?.percent).toBe(20);
+    expect(readout.result.current.summary?.cpuPercent).toBe(20);
+  });
 });

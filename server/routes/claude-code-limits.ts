@@ -64,8 +64,8 @@ interface ClaudeCodeLimitsResponse {
 // Claude CLI outputs times like "7:59pm", "1am", "Feb 13, 6:59pm", "Nov 24 at 11pm", all UTC.
 
 const MONTHS: Record<string, number> = {
-  Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
-  Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
 };
 
 function extractTimeZone(raw: string): string | null {
@@ -167,7 +167,8 @@ export function parseClaudeResetToEpochMs(raw: string, nowMs = Date.now()): numb
   // "Feb 13, 6:59pm", "Feb 13 at 6:59pm"
   const dt = s.match(/^([A-Za-z]{3})\s+(\d{1,2})(?:,\s*|,?\s+at\s+)(\d{1,2}):(\d{2})\s*(am|pm)$/i);
   if (dt) {
-    const mon = MONTHS[dt[1]];
+    const monthKey = dt[1].toLowerCase();
+    const mon = Object.hasOwn(MONTHS, monthKey) ? MONTHS[monthKey] : null;
     if (mon == null) return null;
     const day = parseInt(dt[2], 10);
     const h24 = (parseInt(dt[3], 10) % 12) + (dt[5].toLowerCase() === 'pm' ? 12 : 0);
@@ -183,7 +184,8 @@ export function parseClaudeResetToEpochMs(raw: string, nowMs = Date.now()): numb
   // "Feb 13, 7pm", "Feb 13 at 7pm"
   const dh = s.match(/^([A-Za-z]{3})\s+(\d{1,2})(?:,\s*|,?\s+at\s+)(\d{1,2})\s*(am|pm)$/i);
   if (dh) {
-    const mon = MONTHS[dh[1]];
+    const monthKey = dh[1].toLowerCase();
+    const mon = Object.hasOwn(MONTHS, monthKey) ? MONTHS[monthKey] : null;
     if (mon == null) return null;
     const day = parseInt(dh[2], 10);
     const h24 = (parseInt(dh[3], 10) % 12) + (dh[4].toLowerCase() === 'pm' ? 12 : 0);

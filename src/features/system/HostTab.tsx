@@ -331,11 +331,11 @@ function CpuDetail({ cpu, snapshot }: { cpu: CpuInfo; snapshot: ResourcesSnapsho
         {cpu.model && <Stat label="Processor" title={cpu.model}>{cpu.model}</Stat>}
         {cpu.iowait !== null && <Stat label="Waiting on disk (iowait)">{formatPercent(cpu.iowait)}</Stat>}
         {cpu.steal !== null && <Stat label="Taken by the host (steal)" title="Time the hypervisor gave to other machines">{formatPercent(cpu.steal)}</Stat>}
-        {temps.map((t) => {
+        {temps.map((t, index) => {
           const level = temperatureLevel(t.celsius);
           const word = levelWord(level);
           return (
-            <Stat key={t.label} label={t.label}>
+            <Stat key={`${t.label}-${index}`} label={t.label}>
               <span className={levelTextClass(level)}>{Math.round(t.celsius)} °C{word && <span className="ml-1.5 font-sans">{word}</span>}</span>
             </Stat>
           );
@@ -365,8 +365,8 @@ function MemoryDetail({ memory, snapshot, motion }: { memory: MemoryInfo; snapsh
         // RAM-backed mounts are mostly empty: one line each, with the figure coloured and worded only when it fills.
         <div>
           <Heading>Held in RAM</Heading>
-          {tmpfs.map((mount) => (
-            <div key={mount.mount} className="flex min-h-[var(--row-unit)] items-center gap-3 text-[0.8rem]">
+          {tmpfs.map((mount, index) => (
+            <div key={`${mount.mount}-${index}`} className="flex min-h-[var(--row-unit)] items-center gap-3 text-[0.8rem]">
               <span className="min-w-0 flex-1 truncate font-mono text-foreground">{mount.mount}</span>
               <span className="shrink-0 font-mono tabular text-muted-foreground">{formatBytes(mount.usedBytes)} of {formatBytes(mount.totalBytes)}</span>
               <span className="w-[5.5rem] shrink-0 text-right"><Reading percent={mount.usedPercent} /></span>
@@ -385,11 +385,11 @@ function DiskDetail({ snapshot, motion }: { snapshot: ResourcesSnapshot; motion:
   return (
     <>
       <div>
-        {disks.mounts.map((mount) => {
+        {disks.mounts.map((mount, index) => {
           const inodeLevel = resourceLevel(mount.inodesPercent);
           return (
             <MeterRow
-              key={mount.mount}
+              key={`${mount.mount}-${index}`}
               label={mount.mount}
               percent={mount.usedPercent}
               motion={motion}
@@ -454,9 +454,11 @@ function HostHeader({ snapshot, stale }: { snapshot: ResourcesSnapshot; stale: b
       {stale && (
         <p role="status" className="shrink-0 pt-px text-right text-[0.8rem] text-operator-text">
           Update failed
-          <span className="block text-muted-foreground">
-            showing <span className="font-mono tabular">{new Date(snapshot.sampledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
-          </span>
+          {snapshot.sampledAt > 0 && (
+            <span className="block text-muted-foreground">
+              showing <span className="font-mono tabular">{new Date(snapshot.sampledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+            </span>
+          )}
         </p>
       )}
     </div>

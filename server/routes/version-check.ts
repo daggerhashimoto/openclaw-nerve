@@ -17,12 +17,14 @@ const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'u
 };
 
 interface VersionCache {
-  latest: string;
-  source: 'release' | 'tag';
+  latest: string | null;
+  source: 'release' | 'tag' | null;
   checkedAt: number;
+  ttlMs: number;
 }
 
 const CACHE_TTL_MS = 60 * 60 * 1000;
+const FAILURE_CACHE_TTL_MS = 5 * 60 * 1000;
 let cache: VersionCache | null = null;
 let inFlightCheck: Promise<{ version: string; source: 'release' | 'tag' } | null> | null = null;
 const projectDir = resolve(__dirname, '../..');
@@ -53,8 +55,19 @@ const app = new Hono();
 app.get('/api/version/check', rateLimitGeneral, async (c) => {
   const now = Date.now();
 
-  // Serve from cache if fresh.
-  if (cache && now - cache.checkedAt < CACHE_TTL_MS) {
+  // Serve from cache if fresh (including negative-cached failures).
+  if (cache && now - cache.checkedAt < cache.ttlMs) {
+    if (cache.latest === null) {
+      return c.json({
+        current: pkg.version,
+        latest: null,
+        source: null,
+        updateAvailable: false,
+        error: 'Could not fetch release or semver tags',
+        projectDir,
+        sudoRestartUnit,
+      });
+    }
     return c.json({
       current: pkg.version,
       latest: cache.latest,
@@ -72,6 +85,12 @@ app.get('/api/version/check', rateLimitGeneral, async (c) => {
   }
   const latest = await inFlightCheck;
   if (!latest) {
+    cache = {
+      latest: null,
+      source: null,
+      checkedAt: Date.now(),
+      ttlMs: FAILURE_CACHE_TTL_MS,
+    };
     return c.json({
       current: pkg.version,
       latest: null,
@@ -87,6 +106,7 @@ app.get('/api/version/check', rateLimitGeneral, async (c) => {
     latest: latest.version,
     source: latest.source,
     checkedAt: Date.now(),
+    ttlMs: CACHE_TTL_MS,
   };
 
   return c.json({

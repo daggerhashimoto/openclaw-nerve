@@ -155,4 +155,113 @@ describe('SessionList rename and delete on channel sessions', () => {
     expect(within(dialog).getByText('Delete session tree')).toBeInTheDocument();
     expect(within(dialog).getByText('This will permanently delete this session and 1 nested child session.')).toBeInTheDocument();
   });
+
+  it('updates the Stop button when onAbort toggles on a memoized active row and invokes the latest callback', () => {
+    const sessions: Session[] = [OPS_ROOT];
+    const firstAbort = vi.fn(async () => {});
+    const secondAbort = vi.fn(async () => {});
+    const { rerender } = renderSessionList(sessions, {
+      currentSession: 'agent:ops:main',
+      busyState: { 'agent:ops:main': true },
+      onAbort: undefined,
+    });
+
+    expect(within(rowFor('Ops')).queryByTitle('Abort session')).toBeNull();
+
+    rerender(
+      <SessionList
+        sessions={sessions}
+        currentSession="agent:ops:main"
+        busyState={{ 'agent:ops:main': true }}
+        onSelect={() => {}}
+        onRefresh={() => {}}
+        onAbort={firstAbort}
+      />,
+    );
+    expect(within(rowFor('Ops')).getByTitle('Abort session')).toBeInTheDocument();
+
+    rerender(
+      <SessionList
+        sessions={sessions}
+        currentSession="agent:ops:main"
+        busyState={{ 'agent:ops:main': true }}
+        onSelect={() => {}}
+        onRefresh={() => {}}
+        onAbort={secondAbort}
+      />,
+    );
+
+    fireEvent.click(within(rowFor('Ops')).getByTitle('Abort session'));
+    expect(firstAbort).not.toHaveBeenCalled();
+    expect(secondAbort).toHaveBeenCalledWith('agent:ops:main');
+  });
+
+  it('uses fresh tree descendants and fresh onDelete on an unchanged memoized row', async () => {
+    const dmSession: Session = { sessionKey: 'agent:ops:telegram:direct:123', displayName: 'Telegram DM' };
+    const staleDelete = vi.fn(async () => {});
+    const freshDelete = vi.fn(async () => {});
+    const { rerender } = renderSessionList([OPS_ROOT, dmSession], { onDelete: staleDelete });
+
+    rerender(
+      <SessionList
+        sessions={[
+          OPS_ROOT,
+          dmSession,
+          { sessionKey: 'agent:ops:subagent:dm-helper', label: 'DM helper', parentSessionKey: 'agent:ops:telegram:direct:123' },
+        ]}
+        currentSession=""
+        busyState={{}}
+        onSelect={() => {}}
+        onRefresh={() => {}}
+        onDelete={freshDelete}
+      />,
+    );
+
+    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Delete session'));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Delete session tree')).toBeInTheDocument();
+    expect(within(dialog).getByText('This will permanently delete this session and 1 nested child session.')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    });
+    expect(staleDelete).not.toHaveBeenCalled();
+    expect(freshDelete).toHaveBeenCalledWith('agent:ops:telegram:direct:123');
+  });
+
+  it('renders chevron and rename input outside the row select button without nesting interactive controls', () => {
+    const onSelect = vi.fn();
+    renderSessionList([
+      OPS_ROOT,
+      { sessionKey: 'agent:ops:telegram:direct:123', displayName: 'Telegram DM' },
+    ], { onSelect });
+
+    const collapseBtn = within(rowFor('Ops')).getByRole('button', { name: 'Collapse' });
+    expect(collapseBtn.tagName).toBe('BUTTON');
+    expect(collapseBtn.parentElement?.closest('button')).toBeNull();
+
+    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Rename session'));
+    const field = screen.getByDisplayValue('Telegram DM');
+    expect(field.closest('button')).toBeNull();
+    fireEvent.keyDown(field, { key: ' ' });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('closes the compact actions menu on Escape and prevents default propagation', () => {
+    renderSessionList(
+      [OPS_ROOT, { sessionKey: 'agent:ops:telegram:direct:123', displayName: 'Telegram DM' }],
+      { compact: true },
+    );
+
+    fireEvent.click(within(rowFor('Telegram DM')).getByRole('button', { name: 'Session actions' }));
+    expect(rowActions('Telegram DM')).toEqual({ rename: true, delete: true });
+
+    const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => {
+      document.dispatchEvent(escapeEvent);
+    });
+
+    expect(escapeEvent.defaultPrevented).toBe(true);
+    expect(rowActions('Telegram DM')).toEqual({ rename: false, delete: false });
+  });
 });

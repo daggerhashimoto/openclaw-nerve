@@ -557,6 +557,26 @@ describe('sessions routes', () => {
     expect(json.runId).toBeUndefined();
   });
 
+  it('returns 501 gateway_unsupported when spawn-subagent hits an unsupported gateway method', async () => {
+    spawnSubagentMock.mockRejectedValueOnce(
+      Object.assign(new Error('unknown method: sessions.create'), { gatewayUnsupported: 'sessions.create' }),
+    );
+
+    const app = await buildApp();
+    const res = await app.request('/api/sessions/spawn-subagent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        parentSessionKey: 'agent:reviewer:main',
+        task: 'do something',
+      }),
+    });
+    expect(res.status).toBe(501);
+    const json = (await res.json()) as Record<string, unknown>;
+    expect(json.code).toBe('gateway_unsupported');
+    expect(json.missing).toBe('sessions.create');
+  });
+
   it('returns 500 with error message when helper throws', async () => {
     spawnSubagentMock.mockRejectedValueOnce(new Error('Gateway connection failed'));
 

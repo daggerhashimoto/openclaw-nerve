@@ -352,4 +352,42 @@ describe('useAuth', () => {
       expect(result.current.state).toBe('error');
     });
   });
+
+  it('boots cleanly when AbortSignal.timeout is unavailable (Safari < 16.4) and clears fallback timers', async () => {
+    const originalTimeout = AbortSignal.timeout;
+    Object.defineProperty(AbortSignal, 'timeout', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    try {
+      const { timeoutSignal } = await import('./connectDefaults');
+      vi.useFakeTimers();
+      try {
+        const cancelled = timeoutSignal(1_000);
+        cancelled.clear();
+        vi.advanceTimersByTime(2_000);
+        expect(cancelled.signal.aborted).toBe(false);
+
+        const expiring = timeoutSignal(500);
+        vi.advanceTimersByTime(500);
+        expect(expiring.signal.aborted).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      const useAuth = await importUseAuth({ authEnabled: false, authenticated: true });
+      const { result } = renderHook(() => useAuth());
+
+      await waitFor(() => {
+        expect(result.current.state).toBe('authenticated');
+      });
+    } finally {
+      Object.defineProperty(AbortSignal, 'timeout', {
+        configurable: true,
+        writable: true,
+        value: originalTimeout,
+      });
+    }
+  });
 });

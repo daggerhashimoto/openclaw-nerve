@@ -20,8 +20,10 @@ import { drainAndCloseGatewayRpc } from './lib/gateway-rpc.js';
 import { startFileWatcher, stopFileWatcher } from './lib/file-watcher.js';
 import { httpsListenerEnabled, startHttpsListener } from './lib/https-listener.js';
 import { getCallRequestStore } from './lib/call-requests.js';
-import { checkNativePushAtBoot } from './lib/native-push/index.js';
-import { resumeKanbanRuns } from './routes/kanban.js';
+import { checkNativePushAtBoot, getNativeDeviceStore } from './lib/native-push/index.js';
+import { resetSharedSampler } from './lib/system-resources/shared-sampler.js';
+import { closeAllSseConnections } from './routes/events.js';
+import { cleanupKanbanPollers, resumeKanbanRuns } from './routes/kanban.js';
 
 // ── Startup banner + validation ──────────────────────────────────────
 
@@ -126,7 +128,20 @@ function shutdown(signal: string) {
   console.log(`\n[openclaw-ui] ${signal} received, shutting down...`);
 
   stopFileWatcher();
+  resetSharedSampler();
+  closeAllSseConnections();
   closeAllWebSockets();
+  void cleanupKanbanPollers().catch(() => {});
+  try {
+    getCallRequestStore().dispose();
+  } catch {
+    // Ignore if call request store was not initialized.
+  }
+  try {
+    void getNativeDeviceStore().flush().catch(() => {});
+  } catch {
+    // Ignore if native device store was not initialized.
+  }
   releaseWhisperContext().catch(() => {});
 
   httpServer.close(() => {

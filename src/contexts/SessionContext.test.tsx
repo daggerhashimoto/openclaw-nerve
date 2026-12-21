@@ -7,6 +7,7 @@ import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { replyIndex } from '@/features/sessions/replyMarkers';
 import type { ChatMsg } from '@/features/chat/types';
 import { sessionPaneState } from '@/lib/paneState';
+import { GatewayRequestError } from '@/lib/gatewayRequestError';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from '@/features/sessions/pinnedSessions';
 
 const mockUseGateway = vi.fn();
@@ -4424,6 +4425,190 @@ describe('SessionContext', () => {
       connectionStateValue = 'disconnected';
       rerender(<SessionProvider><SessionLoadingProbe /></SessionProvider>);
       await waitFor(() => expect(screen.getByTestId('sessions-loading')).toHaveTextContent('false'));
+    });
+  });
+
+  describe('1.7.0 stability regressions', () => {
+    it('does not loop chat.history retries when chat.history is absent or returns a non-retryable refusal', async () => {
+      vi.useFakeTimers();
+      try {
+        mockUseGateway.mockImplementation(() => ({
+          connectionState: 'connected',
+          connectionEpoch: 1,
+          rpc: rpcMock,
+          subscribe: subscribeMock,
+          methods: new Set(['sessions.list']),
+        }));
+        rpcMock.mockImplementation(async (method: string) => {
+          if (method === 'sessions.list') {
+            return {
+              sessions: [{ sessionKey: 'agent:ops:main', label: 'Ops', status: 'running', hasActiveRun: true }],
+            };
+          }
+          if (method === 'chat.history') {
+            throw new GatewayRequestError('unknown method: chat.history', 'INVALID_REQUEST', { notListed: true });
+          }
+          return {};
+        });
+
+        const { unmount } = render(<SessionProvider><SessionLabels /></SessionProvider>);
+        await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(35_000); });
+        expect(rpcMock.mock.calls.filter(([m]) => m === 'chat.history')).toHaveLength(0);
+        unmount();
+
+        rpcMock.mockClear();
+        mockUseGateway.mockImplementation(() => ({
+          connectionState: 'connected',
+          connectionEpoch: 2,
+          rpc: rpcMock,
+          subscribe: subscribeMock,
+          methods: new Set(['sessions.list', 'chat.history']),
+        }));
+        rpcMock.mockImplementation(async (method: string) => {
+          if (method === 'sessions.list') {
+            return {
+              sessions: [{ sessionKey: 'agent:ops:main', label: 'Ops', status: 'running', hasActiveRun: true }],
+            };
+          }
+          if (method === 'chat.history') {
+            throw new GatewayRequestError('forbidden', 'FORBIDDEN');
+          }
+          return {};
+        });
+
+        render(<SessionProvider><SessionLabels /></SessionProvider>);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_600); });
+        expect(rpcMock.mock.calls.filter(([m]) => m === 'chat.history')).toHaveLength(1);
+        await act(async () => { await vi.advanceTimersByTimeAsync(35_000); });
+        expect(rpcMock.mock.calls.filter(([m]) => m === 'chat.history')).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('resets defaultSessionKey and gateway identities when switching to a gateway without agents.list', async () => {
+      let epoch = 1;
+      let allowAgentsList = true;
+      mockUseGateway.mockImplementation(() => ({
+        connectionState: 'connected',
+        connectionEpoch: epoch,
+        rpc: rpcMock,
+        subscribe: subscribeMock,
+      }));
+      rpcMock.mockImplementation(async (method: string) => {
+        if (method === 'sessions.list') {
+          return { sessions: [{ sessionKey: 'agent:ops:main' }] };
+        }
+        if (method === 'agents.list') {
+          if (!allowAgentsList) throw new Error('unknown method: agents.list');
+          return {
+            defaultId: 'hermes',
+            mainKey: 'main',
+            agents: [{ id: 'ops', identity: { name: 'Gateway Ops' } }],
+          };
+        }
+        return {};
+      });
+
+      function Probe() {
+        const { defaultSessionKey, sessions } = useSessionContext();
+        const ops = sessions.find((s) => getSessionKey(s) === 'agent:ops:main');
+        return (
+          <>
+            <div data-testid="default-key">{String(defaultSessionKey)}</div>
+            <div data-testid="ops-identity">{ops?.identityName ?? 'none'}</div>
+          </>
+        );
+      }
+
+      const { rerender } = render(<SessionProvider><Probe /></SessionProvider>);
+      await waitFor(() => {
+        expect(screen.getByTestId('default-key')).toHaveTextContent('agent:hermes:main');
+        expect(screen.getByTestId('ops-identity')).toHaveTextContent('Gateway Ops');
+      });
+
+      epoch = 2;
+      allowAgentsList = false;
+      rerender(<SessionProvider><Probe /></SessionProvider>);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('default-key')).toHaveTextContent('null');
+        expect(screen.getByTestId('ops-identity')).toHaveTextContent('none');
+      });
+    });
+
+    it('bumps identityRevision after agents.create so agents.list refreshes immediately', async () => {
+      rpcMock.mockImplementation(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:main:main', label: 'Main' }] };
+        if (method === 'agents.list') return { agents: [{ id: 'main', identity: { name: 'Main' } }] };
+        if (method === 'agents.create') return { ok: true, agentId: 'scout' };
+        return {};
+      });
+
+      function Spawn() {
+        const { spawnSession } = useSessionContext();
+        return (
+          <button
+            type="button"
+            data-testid="spawn-scout"
+            onClick={() => void spawnSession({ kind: 'root', agentName: 'Scout', task: 'hello' })}
+          />
+        );
+      }
+
+      render(<SessionProvider><Spawn /></SessionProvider>);
+      await waitFor(() => {
+        expect(rpcMock.mock.calls.filter(([m]) => m === 'agents.list')).toHaveLength(1);
+      });
+
+      await act(async () => {
+        screen.getByTestId('spawn-scout').click();
+      });
+
+      await waitFor(() => {
+        expect(rpcMock.mock.calls.filter(([m]) => m === 'agents.list').length).toBeGreaterThanOrEqual(2);
+      });
+    });
+
+    it('coalesces agent lifecycle error refreshes through scheduleTurnEndRefresh', async () => {
+      vi.useFakeTimers();
+      try {
+        rpcMock.mockImplementation(async (method: string) => {
+          if (method === 'sessions.list') {
+            return { sessions: [{ sessionKey: 'agent:main:main', label: 'Main' }] };
+          }
+          return {};
+        });
+
+        render(<SessionProvider><SessionLabels /></SessionProvider>);
+        await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+        rpcMock.mockClear();
+
+        act(() => {
+          subscribedHandler?.({
+            type: 'event',
+            event: 'agent',
+            payload: { sessionKey: 'agent:main:main', runId: 'r1', stream: 'lifecycle', data: { phase: 'error' } },
+          });
+          subscribedHandler?.({
+            type: 'event',
+            event: 'agent',
+            payload: { sessionKey: 'agent:main:main', runId: 'r2', stream: 'lifecycle', data: { phase: 'error' } },
+          });
+        });
+
+        // Not fired synchronously on every error frame; coalesced into a single scheduled refresh.
+        const fullListCalls = () => rpcMock.mock.calls.filter(
+          ([m, params]) => m === 'sessions.list' && !(params as { spawnedBy?: string } | undefined)?.spawnedBy,
+        );
+        expect(fullListCalls()).toHaveLength(0);
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+        expect(fullListCalls()).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

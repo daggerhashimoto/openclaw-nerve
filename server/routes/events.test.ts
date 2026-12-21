@@ -11,7 +11,13 @@ describe('SSE events', () => {
     const mod = await import('./events.js');
     const app = new Hono();
     app.route('/', mod.default);
-    return { app, broadcaster: mod.broadcaster, broadcast: mod.broadcast, _sseClients: mod._sseClients };
+    return {
+      app,
+      broadcaster: mod.broadcaster,
+      broadcast: mod.broadcast,
+      _sseClients: mod._sseClients,
+      closeAllSseConnections: mod.closeAllSseConnections,
+    };
   }
 
   describe('broadcaster', () => {
@@ -125,6 +131,20 @@ describe('SSE events', () => {
       expect(entry).toBeTruthy();
       expect(entry!.connectedAt).toBeGreaterThan(0);
       _sseClients.delete(testId);
+    });
+
+    it('closeAllSseConnections closes active streams and clears _sseClients', async () => {
+      const { app, _sseClients, closeAllSseConnections } = await importEvents();
+      const res = await app.request('/api/events');
+      const reader = res.body!.getReader();
+      await reader.read();
+
+      expect(_sseClients.size).toBeGreaterThanOrEqual(1);
+      closeAllSseConnections();
+      expect(_sseClients.size).toBe(0);
+
+      const next = await reader.read();
+      expect(next.done).toBe(true);
     });
   });
 });

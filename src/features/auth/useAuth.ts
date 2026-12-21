@@ -10,6 +10,7 @@ import { useState, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { clearClientSessionState } from '@/pwa/session';
 import { clearComposerDrafts } from '@/features/chat/composerDrafts';
 import { releasePushForSignOut } from '@/push/subscription';
+import { timeoutSignal } from './connectDefaults';
 
 export type AuthState = 'loading' | 'authenticated' | 'login' | 'error' | 'signing-out' | 'sign-out-pending';
 
@@ -56,8 +57,9 @@ const getSnapshot = () => authSnapshot;
 async function checkInitialAuthStatus(): Promise<void> {
   if (pendingSignOut()) return signOut();
   const generation = ++authGeneration;
+  const timeout = timeoutSignal(10_000);
   try {
-    const r = await fetch('/api/auth/status', { signal: AbortSignal.timeout(10_000) });
+    const r = await fetch('/api/auth/status', { signal: timeout.signal });
     if (generation !== authGeneration) return;
     if (r.status >= 500) {
       setAuthSnapshot('error');
@@ -79,6 +81,8 @@ async function checkInitialAuthStatus(): Promise<void> {
     setAuthSnapshot(!data.authEnabled || data.authenticated ? 'authenticated' : 'login');
   } catch {
     if (generation === authGeneration) setAuthSnapshot('error');
+  } finally {
+    timeout.clear();
   }
 }
 

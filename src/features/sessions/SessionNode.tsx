@@ -106,10 +106,11 @@ function arePropsEqual(prev: SessionNodeProps, next: SessionNodeProps): boolean 
     prev.agentId === next.agentId &&
     prev.compact === next.compact &&
     prev.deleteLabel === next.deleteLabel &&
-    // Rename and Delete are offered by handler presence, so a handler coming or going must re-render
+    // Rename, Pin, Delete, and Abort are offered by handler presence, so a handler coming or going must re-render
     Boolean(prev.onStartRename) === Boolean(next.onStartRename) &&
     Boolean(prev.onTogglePin) === Boolean(next.onTogglePin) &&
-    Boolean(prev.onDelete) === Boolean(next.onDelete)
+    Boolean(prev.onDelete) === Boolean(next.onDelete) &&
+    Boolean(prev.onAbort) === Boolean(next.onAbort)
   );
 }
 
@@ -296,8 +297,19 @@ export const SessionNode = memo(function SessionNode({
       setActionsOpen(false);
     };
 
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Used up here so Escape closes the compact menu instead of aborting an active reply.
+      event.preventDefault();
+      setActionsOpen(false);
+    };
+
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
   }, [compact, actionsOpen]);
 
   const handleKebabToggle = useCallback((e: React.MouseEvent) => {
@@ -392,59 +404,55 @@ export const SessionNode = memo(function SessionNode({
       {treeGuide}
       {night && depth > 0 && <span aria-hidden="true" className="night-branch" style={{ left: indent - 5 }} />}
 
-      <button
-        type="button"
-        onClick={handleSelect}
-        onPointerEnter={prefetchSoon}
-        onPointerLeave={cancelPrefetch}
-        onPointerDown={prefetchNow}
-        onFocus={prefetchSoon}
-        onBlur={cancelPrefetch}
-        aria-current={isActive ? 'true' : undefined}
-        className={cn(
-          'flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch border-0 bg-transparent text-left',
-          compact ? 'pr-1' : 'pr-2.5'
-        )}
-        style={{ paddingLeft: `${indent + 4}px` }}
-      >
-        {/* Collapse/expand chevron for nodes with children; an empty gutter otherwise */}
-        {hasChildren ? (
-          <span
-            role="button"
-            tabIndex={0}
-            onClick={handleToggle}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleToggle(e as unknown as React.MouseEvent); } }}
-            className="-mr-0.5 flex size-3.5 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground"
-            aria-expanded={night ? isExpanded : undefined}
-            aria-label={isExpanded ? 'Collapse' : 'Expand'}
-          >
-            {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </span>
-        ) : (
-          <span aria-hidden="true" className="-mr-0.5 w-3.5 shrink-0" />
-        )}
-
-        <MorphPane
-          state={paneState}
-          activity={activity}
-          toolSeq={granularStatus?.toolSeq}
-          tokens={activityTokens}
-          hue={hue}
-          label={isLive
-            ? paneActivityLabel(activity, granularStatus?.toolName)
-            : paneState === 'off' ? paneStateLabel(paneState) : undefined}
+      {/* Collapse/expand chevron sits as a sibling of the row button so interactive controls are never nested */}
+      {hasChildren ? (
+        <button
+          type="button"
+          onClick={handleToggle}
+          className="flex size-3.5 shrink-0 cursor-pointer items-center justify-center self-center border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground"
+          style={{ marginLeft: `${indent + 4}px`, alignItems: 'center' }}
+          aria-expanded={night ? isExpanded : undefined}
+          aria-label={isExpanded ? 'Collapse' : 'Expand'}
+        >
+          {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+      ) : (
+        <span
+          aria-hidden="true"
+          className="w-3.5 shrink-0"
+          style={{ marginLeft: `${indent + 4}px` }}
         />
+      )}
 
-        {/* Label (or rename input) */}
-        {isRenaming ? (
+      {isRenaming ? (
+        <div
+          className={cn(
+            'flex min-w-0 flex-1 items-center gap-2 self-stretch pl-1.5',
+            compact ? 'pr-1' : 'pr-2.5',
+          )}
+        >
+          <MorphPane
+            state={paneState}
+            activity={activity}
+            toolSeq={granularStatus?.toolSeq}
+            tokens={activityTokens}
+            hue={hue}
+            label={isLive
+              ? paneActivityLabel(activity, granularStatus?.toolName)
+              : paneState === 'off' ? paneStateLabel(paneState) : undefined}
+          />
           <input
             ref={renameInputRef}
             type="text"
             value={renameValue}
             onChange={(e) => onRenameChange(e.target.value)}
             onKeyDown={(e) => {
+              e.stopPropagation();
               if (e.key === 'Enter') onRenameCommit();
-              if (e.key === 'Escape') { e.preventDefault(); onRenameCancel(); }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                onRenameCancel();
+              }
             }}
             onBlur={onRenameBlur}
             onClick={(e) => e.stopPropagation()}
@@ -452,7 +460,33 @@ export const SessionNode = memo(function SessionNode({
             aria-describedby={showRenameError ? renameErrorId : undefined}
             className="h-6 min-w-0 flex-1 rounded-[3px] border border-input bg-background px-1.5 text-[0.867rem] text-foreground focus:border-ring focus:outline-none aria-invalid:border-destructive"
           />
-        ) : (
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={handleSelect}
+          onPointerEnter={prefetchSoon}
+          onPointerLeave={cancelPrefetch}
+          onPointerDown={prefetchNow}
+          onFocus={prefetchSoon}
+          onBlur={cancelPrefetch}
+          aria-current={isActive ? 'true' : undefined}
+          className={cn(
+            'flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch border-0 bg-transparent pl-1.5 text-left',
+            compact ? 'pr-1' : 'pr-2.5'
+          )}
+        >
+          <MorphPane
+            state={paneState}
+            activity={activity}
+            toolSeq={granularStatus?.toolSeq}
+            tokens={activityTokens}
+            hue={hue}
+            label={isLive
+              ? paneActivityLabel(activity, granularStatus?.toolName)
+              : paneState === 'off' ? paneStateLabel(paneState) : undefined}
+          />
+
           <SessionInfoPanel session={node.session} running={running}>
             <span className="flex min-w-0 items-baseline gap-2">
               <span className={cn(
@@ -489,29 +523,29 @@ export const SessionNode = memo(function SessionNode({
             </span>
             {detail && <span className="night-preview" data-live={isLive} title={detail}>{detail}</span>}
           </SessionInfoPanel>
-        )}
 
-        {/* Right-aligned state: live work shows its token count, unread waits on you, otherwise idle */}
-        {isLive && session.totalTokens != null ? (
-          <AnimatedNumber
-            value={activityTokens}
-            format={fmtK}
-            className="shrink-0 pl-1 text-right font-mono text-[0.8rem] tabular text-live-text"
-            duration={700}
-          />
-        ) : stateText ? (
-          <span
-            className={cn(
-              'shrink-0 whitespace-nowrap pl-1 text-right text-[0.8rem]',
-              paneState === 'operator' && 'text-operator-text',
-              paneState === 'error' && 'text-destructive',
-            )}
-            title={isAwaitingAnswer && paneState === 'operator' ? 'A question is waiting on you' : undefined}
-          >
-            {stateText}
-          </span>
-        ) : null}
-      </button>
+          {/* Right-aligned state: live work shows its token count, unread waits on you, otherwise idle */}
+          {isLive && session.totalTokens != null ? (
+            <AnimatedNumber
+              value={activityTokens}
+              format={fmtK}
+              className="shrink-0 pl-1 text-right font-mono text-[0.8rem] tabular text-live-text"
+              duration={700}
+            />
+          ) : stateText ? (
+            <span
+              className={cn(
+                'shrink-0 whitespace-nowrap pl-1 text-right text-[0.8rem]',
+                paneState === 'operator' && 'text-operator-text',
+                paneState === 'error' && 'text-destructive',
+              )}
+              title={isAwaitingAnswer && paneState === 'operator' ? 'A question is waiting on you' : undefined}
+            >
+              {stateText}
+            </span>
+          ) : null}
+        </button>
+      )}
 
       {compact ? (
         hasActions && (

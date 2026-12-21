@@ -19,11 +19,17 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...mock, default: mock };
 });
 
+const configMock = vi.hoisted(() => ({
+  auth: false,
+  port: 3000,
+  host: '127.0.0.1',
+  sslPort: 3443,
+  gatewayUrl: 'http://localhost:3100',
+  gatewayToken: 'test-token',
+}));
+
 vi.mock('../lib/config.js', () => ({
-  config: {
-    auth: false, port: 3000, host: '127.0.0.1', sslPort: 3443,
-    gatewayUrl: 'http://localhost:3100', gatewayToken: 'test-token',
-  },
+  config: configMock,
   SESSION_COOKIE_NAME: 'nerve_session_3000',
 }));
 
@@ -46,13 +52,15 @@ vi.mock('../lib/gateway-rpc.js', () => ({
 
 const socketMock = vi.hoisted(() => ({
   connectOk: false as boolean,
+  lastConnect: null as { port: number; host: string } | null,
 }));
 
 vi.mock('node:net', () => {
   class MockSocket {
     private handlers: Record<string, (() => void)[]> = {};
     setTimeout() { return this; }
-    connect(_port: number, _host: string, cb: () => void) {
+    connect(port: number, host: string, cb: () => void) {
+      socketMock.lastConnect = { port, host };
       queueMicrotask(() => {
         if (socketMock.connectOk) { cb(); }
         else { this.emit('error'); }
@@ -93,7 +101,8 @@ const OPENCLAW_CONFIG = {
   },
 };
 
-import gatewayRoutes from './gateway.js';
+import gatewayRoutes, { resolveGatewayProbeTarget } from './gateway.js';
+import { setGatewayMethodProbe } from '../lib/gateway-support.js';
 
 function buildApp() {
   const app = new Hono();
@@ -1065,7 +1074,60 @@ describe('gateway routes', () => {
   describe('POST /api/gateway/restart', () => {
     afterEach(() => {
       socketMock.connectOk = false;
+      socketMock.lastConnect = null;
+      configMock.gatewayUrl = 'http://localhost:3100';
+      setGatewayMethodProbe(null);
       vi.useRealTimers();
+    });
+
+    it('resolves scheme default ports and unbracketed IPv6 hosts for port probing', () => {
+      expect(resolveGatewayProbeTarget('https://gateway.example.com')).toEqual({ host: 'gateway.example.com', port: 443 });
+      expect(resolveGatewayProbeTarget('http://gateway.example.com')).toEqual({ host: 'gateway.example.com', port: 80 });
+      expect(resolveGatewayProbeTarget('wss://gateway.example.com')).toEqual({ host: 'gateway.example.com', port: 443 });
+      expect(resolveGatewayProbeTarget('ws://gateway.example.com')).toEqual({ host: 'gateway.example.com', port: 80 });
+      expect(resolveGatewayProbeTarget('http://[::1]:18789')).toEqual({ host: '::1', port: 18789 });
+      expect(resolveGatewayProbeTarget('https://[::1]')).toEqual({ host: '::1', port: 443 });
+    });
+
+    it('awaits cold partial-gateway capability check before executing openclaw restart', async () => {
+      const execSpy = vi.fn();
+      execFileImpl = execSpy;
+      setGatewayMethodProbe({
+        known: () => false,
+        afterConnect: async (method) => method === 'gateway.restart.request',
+      });
+
+      const app = buildApp();
+      const res = await app.request('/api/gateway/restart', { method: 'POST' });
+
+      expect(res.status).toBe(501);
+      const json = await res.json() as { code: string; missing: string };
+      expect(json.code).toBe('gateway_unsupported');
+      expect(json.missing).toBe('gateway.restart.request');
+      expect(execSpy).not.toHaveBeenCalled();
+    });
+
+    it('probes unbracketed IPv6 host and default HTTPS port 443 during restart verification', async () => {
+      vi.useFakeTimers();
+      socketMock.connectOk = true;
+      configMock.gatewayUrl = 'https://[::1]';
+      let call = 0;
+      execFileImpl = (_bin: unknown, _args: unknown, _opts: unknown, cb: unknown) => {
+        if (call === 0) {
+          call++;
+          (cb as (err: null, stdout: string) => void)(null, 'Restarted');
+        } else {
+          (cb as (err: null, stdout: string) => void)(null, 'Runtime: running');
+        }
+      };
+
+      const app = buildApp();
+      const resPromise = app.request('/api/gateway/restart', { method: 'POST' });
+      await vi.runAllTimersAsync();
+      const res = await resPromise;
+
+      expect(res.status).toBe(200);
+      expect(socketMock.lastConnect).toEqual({ host: '::1', port: 443 });
     });
 
     it('returns 500 when restart command fails', async () => {

@@ -261,6 +261,33 @@ describe('ws-proxy', () => {
       expect(code).toBe(1006);
       expect(reason).toContain('Unexpected server response: 403');
     });
+
+    it('answers 400 and keeps the server up when the upgrade auth check throws', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      mockedConfig.auth = true;
+      mockedParseSessionCookie.mockImplementationOnce(() => {
+        throw new URIError('URI malformed');
+      });
+      try {
+        const ws = new WebSocket(
+          `ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`,
+          { headers: { Cookie: 'nerve_session_3080=%E0%A4%A' } },
+        );
+        const { code, reason } = await waitForCloseOrError(ws);
+        expect(code).toBe(1006);
+        expect(reason).toContain('Unexpected server response: 400');
+        expect(warnSpy).toHaveBeenCalledWith('[ws-proxy] Upgrade error:', 'URI malformed');
+
+        mockedConfig.auth = false;
+        const healthy = new WebSocket(
+          `ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`,
+        );
+        expect(JSON.parse(await waitForMessage(healthy)).event).toBe('connect.challenge');
+        healthy.close();
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
   });
 
   describe('message relaying', () => {

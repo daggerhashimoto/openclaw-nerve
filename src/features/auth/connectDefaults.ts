@@ -7,12 +7,28 @@ interface ConnectDefaults {
   serverSideAuth?: boolean;
 }
 
-function timeoutSignal(ms: number): AbortSignal {
-  // AbortSignal.timeout() is unavailable in Safari <16.4.
-  if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+export interface TimeoutSignalHandle {
+  signal: AbortSignal;
+  clear: () => void;
+}
+
+/**
+ * Safari-safe timeout AbortSignal helper (AbortSignal.timeout() is missing in Safari < 16.4).
+ * Callers must invoke `clear()` in a `finally` block so fallback timers are released promptly.
+ */
+export function timeoutSignal(ms: number): TimeoutSignalHandle {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return {
+      signal: AbortSignal.timeout(ms),
+      clear: () => {},
+    };
+  }
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), ms);
-  return controller.signal;
+  const timer = setTimeout(() => controller.abort(), ms);
+  return {
+    signal: controller.signal,
+    clear: () => clearTimeout(timer),
+  };
 }
 
 // Only the server can attest to trusted token injection. Never infer this from a
@@ -23,9 +39,9 @@ export function isTrustedRelayTarget(url: string): boolean {
 }
 
 export async function fetchConnectDefaults(ms = 3000) {
-  const signal = timeoutSignal(ms);
+  const timeout = timeoutSignal(ms);
   try {
-    const resp = await fetch('/api/connect-defaults', { signal });
+    const resp = await fetch('/api/connect-defaults', { signal: timeout.signal });
     const defaults: ConnectDefaults | null = resp.ok ? await resp.json() : null;
     trustedRelayUrl = defaults?.serverSideAuth === true ? defaults.wsUrl : undefined;
     return { defaults, timedOut: false };
@@ -33,7 +49,9 @@ export async function fetchConnectDefaults(ms = 3000) {
     trustedRelayUrl = undefined;
     // Record the outcome now. A slow app chunk can consume the result after
     // the deadline even when the server already answered with an error.
-    return { defaults: null, timedOut: signal.aborted };
+    return { defaults: null, timedOut: timeout.signal.aborted };
+  } finally {
+    timeout.clear();
   }
 }
 

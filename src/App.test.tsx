@@ -6,6 +6,7 @@ import { demoTiming } from './features/canvas/catalog';
 import { PreviewAction } from './features/canvas/PreviewAction';
 import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
 import { AGENT_HUES, resetAgentHues, shadeFor } from '@/lib/agentColors';
+import { publishGatewayMethods } from '@/lib/gatewayMethods';
 import { BackNavigationProvider } from '@/pwa/BackNavigationProvider';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
 import { createBackNavigator, type BackNavigationWindow } from '@/pwa/backNavigation';
@@ -287,7 +288,10 @@ const sessionListSelects = vi.hoisted(() => ({ seen: [] as Array<(key: string) =
 vi.mock('@/features/command-palette/commands', () => ({
   createCommands: (actions: Record<string, unknown>) => {
     capturedCommandActions.current = actions;
-    return [];
+    return [
+      ...(actions.onNewSession ? [{ id: 'new-session' }] : []),
+      ...(actions.onResetSession ? [{ id: 'reset' }] : []),
+    ];
   },
   createAgentSwitchCommands: () => [{ id: 'previous-agent' }, { id: 'next-agent' }],
   createSessionCommands: (_sessions: unknown, _current: unknown, _agent: unknown, onSelect: (key: string) => void) => {
@@ -1984,10 +1988,19 @@ describe('App Escape and a running reply', () => {
     mockViewport(false);
     chatRun.isGenerating = true;
     chatRun.handleAbort.mockClear();
+    chatOverrides.intervention = { canStop: true };
   });
 
   afterEach(() => {
     chatRun.isGenerating = false;
+    delete chatOverrides.intervention;
+  });
+
+  it('does not stop the reply on Escape when this connection may not stop it', () => {
+    chatOverrides.intervention = { canStop: false };
+    render(<App />);
+    act(() => escapeShortcut()?.handler());
+    expect(chatRun.handleAbort).not.toHaveBeenCalled();
   });
 
   it('waits for a dialog, drawer, menu or field to take Escape first', () => {
@@ -2602,7 +2615,12 @@ describe('App entry links', () => {
 });
 
 /** Per-test values merged over the mocked chat context, such as a reply in progress. */
-const chatOverrides = vi.hoisted(() => ({}) as { isGenerating?: boolean; handleAbort?: () => void; historyLoaded?: boolean });
+const chatOverrides = vi.hoisted(() => ({}) as {
+  isGenerating?: boolean;
+  handleAbort?: () => void;
+  historyLoaded?: boolean;
+  intervention?: { canStop: boolean };
+});
 
 describe('App Ctrl+C while a reply streams', () => {
   const lastShortcuts = () => (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []) as ShortcutConfig[];
@@ -2617,11 +2635,13 @@ describe('App Ctrl+C while a reply streams', () => {
     mockViewport(false);
     chatOverrides.isGenerating = true;
     chatOverrides.handleAbort = vi.fn();
+    chatOverrides.intervention = { canStop: true };
   });
 
   afterEach(() => {
     delete chatOverrides.isGenerating;
     delete chatOverrides.handleAbort;
+    delete chatOverrides.intervention;
     // Drop the own property so the environment's platform getter shows again.
     delete (window.navigator as { platform?: string }).platform;
   });
@@ -2644,6 +2664,41 @@ describe('App Ctrl+C while a reply streams', () => {
     act(() => ctrlC()?.handler());
 
     expect(chatOverrides.handleAbort).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the reply running on a Mac when this connection may not stop it', () => {
+    setPlatform('MacIntel');
+    chatOverrides.intervention = { canStop: false };
+    render(<App />);
+
+    act(() => ctrlC()?.handler());
+
+    expect(chatOverrides.handleAbort).not.toHaveBeenCalled();
+  });
+
+  it('leaves a hidden chat run alone when Ctrl+C is pressed in Attention', () => {
+    setPlatform('MacIntel');
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    act(() => ctrlC()?.handler());
+
+    expect(chatOverrides.handleAbort).not.toHaveBeenCalled();
+  });
+
+  it('ignores Ctrl+C on a Mac while a modal dialog is open', () => {
+    setPlatform('MacIntel');
+    render(<App />);
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.appendChild(modal);
+    try {
+      act(() => ctrlC()?.handler());
+      expect(chatOverrides.handleAbort).not.toHaveBeenCalled();
+    } finally {
+      modal.remove();
+    }
   });
 });
 
@@ -3038,5 +3093,96 @@ describe('App status bar on the Desk', () => {
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     expect(screen.getByTestId('statusbar-slot')).toBeInTheDocument();
+  });
+});
+
+describe('App 1.7.0 shell hardening', () => {
+  const lastShortcuts = () => (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []) as ShortcutConfig[];
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(false);
+    openFileSpy.mockReset();
+    publishGatewayMethods(null);
+  });
+
+  afterEach(() => {
+    publishGatewayMethods(null);
+    global.fetch = originalFetch;
+  });
+
+  it('scopes Cmd+B to Chat view so hidden views do not toggle the file browser', () => {
+    render(<App />);
+    expect(lastShortcuts().some((shortcut) => shortcut.key === 'b' && shortcut.meta)).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(lastShortcuts().some((shortcut) => shortcut.key === 'b' && shortcut.meta)).toBe(false);
+  });
+
+  it('cancels stale openWorkspacePath resolves outside workbench-night theme', async () => {
+    let resolveFirst!: (value: Response) => void;
+    let resolveSecond!: (value: Response) => void;
+    let callIndex = 0;
+    global.fetch = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('/api/files/resolve')) {
+        callIndex += 1;
+        if (callIndex === 1) {
+          return new Promise<Response>((resolve) => { resolveFirst = resolve; });
+        }
+        return new Promise<Response>((resolve) => { resolveSecond = resolve; });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+    }) as typeof fetch;
+
+    render(<App />);
+    const linkButton = screen.getByRole('button', { name: 'Follow file link' });
+
+    fireEvent.click(linkButton);
+    fireEvent.click(linkButton);
+
+    await act(async () => {
+      resolveSecond({
+        ok: true,
+        json: async () => ({ ok: true, path: 'second.md', type: 'file', binary: false }),
+      } as Response);
+      await Promise.resolve();
+    });
+    expect(openFileSpy).toHaveBeenCalledWith('second.md');
+
+    await act(async () => {
+      resolveFirst({
+        ok: true,
+        json: async () => ({ ok: true, path: 'first.md', type: 'file', binary: false }),
+      } as Response);
+      await Promise.resolve();
+    });
+    expect(openFileSpy).toHaveBeenCalledTimes(1);
+    expect(openFileSpy).not.toHaveBeenCalledWith('first.md');
+  });
+
+  it('omits Create session and Reset session from the Command Palette when the gateway lacks their methods', async () => {
+    publishGatewayMethods(new Set(['sessions.list', 'chat.history']));
+    render(<App />);
+
+    const paletteShortcut = lastShortcuts().find((shortcut) => shortcut.key === 'k' && shortcut.meta);
+    act(() => paletteShortcut?.handler());
+
+    const palette = await screen.findByTestId('command-palette-state');
+    const ids = (palette.getAttribute('data-command-ids') ?? '').split(' ');
+    expect(ids).not.toContain('new-session');
+    expect(ids).not.toContain('reset');
+
+    act(() => {
+      publishGatewayMethods(new Set(['sessions.list', 'chat.history', 'agents.create', 'sessions.reset']));
+    });
+
+    await waitFor(() => {
+      const updatedIds = (screen.getByTestId('command-palette-state').getAttribute('data-command-ids') ?? '').split(' ');
+      expect(updatedIds).toContain('new-session');
+      expect(updatedIds).toContain('reset');
+    });
   });
 });

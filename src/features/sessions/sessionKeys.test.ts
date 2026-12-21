@@ -332,3 +332,15 @@ describe('getAgentDisplayName', () => {
     expect(getAgentDisplayName(placeholder, 'ops')).toBe('Ops');
   });
 });
+
+describe('group delivery sessions', () => {
+  it('resolves root agent id and parent key for :group: sessions', () => {
+    expect(getRootAgentId('agent:ops:telegram:group:123')).toBe('ops');
+    expect(getRootAgentId('agent:ops:group:456')).toBe('ops');
+    expect(getRootAgentId('agent:ops:telegram:group:123:topic:7')).toBe('ops');
+
+    expect(inferParentSessionKey('agent:ops:telegram:group:123')).toBe('agent:ops:main');
+    expect(inferParentSessionKey('agent:ops:group:456')).toBe('agent:ops:main');
+    expect(getRootAgentSessionKey('agent:ops:telegram:group:123')).toBe('agent:ops:main');
+  });
+});

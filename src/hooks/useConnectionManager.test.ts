@@ -135,7 +135,8 @@ describe('useConnectionManager', () => {
       expect(connectMock).toHaveBeenCalledWith('ws://127.0.0.1:18789/ws', '');
     });
 
-    expect(saveConfig).toHaveBeenCalledWith('ws://127.0.0.1:18789/ws', '');
+    // GatewayContext.connect persists the config itself; the manager must not save it a second time.
+    expect(saveConfig).not.toHaveBeenCalled();
     expect(result.current.editableUrl).toBe('ws://127.0.0.1:18789/ws');
     expect(result.current.editableToken).toBe('');
   });

@@ -24,6 +24,9 @@ import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
+import { gatewayLacks } from '@/lib/gatewayPolicy';
+import { isGatewayBusy, isGatewayRefusal } from '@/lib/gatewayRequestError';
+import { timeoutSignal } from '@/features/auth/connectDefaults';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
@@ -401,7 +404,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // ended, a connection that dropped, or a list that has moved on (a queued run that started).
   const seededKeysRef = useRef(new Set<string>());
   const seedAskedRef = useRef(new Map<string, { token: number; listed: string }>());
+  const seedRetryTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const seedTokenRef = useRef(0);
+  const clearAllSeedRetryTimers = useCallback(() => {
+    for (const timer of seedRetryTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    seedRetryTimersRef.current.clear();
+  }, []);
   // Bumped when a failed seed read may be asked again, so the seeding effect runs for it.
   const [seedRetries, setSeedRetries] = useState(0);
 
@@ -497,12 +507,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // A monotonic clock, so a system clock change cannot stretch the pause
     if (!hiddenStoreSeenRef.current && missingAt !== null && performance.now() - missingAt < HIDDEN_STORE_RECHECK_MS) return [];
     const seq = ++hiddenRequestSeqRef.current;
+    const timeout = timeoutSignal(5_000);
     try {
       const params = new URLSearchParams({
         activeMinutes: String(activeMinutes),
         limit: String(limit),
       });
-      const res = await fetch(`/api/sessions/hidden?${params.toString()}`, { signal: AbortSignal.timeout(5_000) });
+      const res = await fetch(`/api/sessions/hidden?${params.toString()}`, { signal: timeout.signal });
       if (!res.ok) return [];
       const data = await res.json() as { ok?: boolean; sessions?: Session[]; storeMissing?: boolean };
       if (!data.storeMissing) hiddenStoreSeenRef.current = true;
@@ -512,6 +523,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return Array.isArray(data.sessions) ? data.sessions : [];
     } catch {
       return [];
+    } finally {
+      timeout.clear();
     }
   }, []);
 
@@ -563,6 +576,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(iv);
   }, [connectionState, isPollDeferred]);
 
+  // Reset gateway-scoped identity and default-room state on disconnect or gateway switch
+  // so a previous gateway's roster never leaks into a newly connected gateway.
+  const identityEpochRef = useRef(connectionEpoch);
+  useEffect(() => {
+    const epochChanged = connectionEpoch !== identityEpochRef.current;
+    identityEpochRef.current = connectionEpoch;
+    if (connectionState === 'disconnected' || epochChanged) {
+      setDefaultSessionKey(undefined);
+      setGatewayIdentityNames({});
+      setRootIdentityNames({});
+      setRootIdentityMisses({});
+      setAgentRoster([]);
+      identityAttemptedAtRef.current = {};
+      identityRetryAfter.current = 0;
+      setRosterReady(null);
+    }
+  }, [connectionState, connectionEpoch]);
+
   // agents.list reports the identity the gateway itself holds. It outranks a workspace file and
   // reaches the labels without that file being fetched again.
   useEffect(() => {
@@ -591,7 +622,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     })();
     return () => { cancelled = true; clearTimeout(fallback); };
-  }, [connectionState, identityRevision, rpc]);
+  }, [connectionState, connectionEpoch, identityRevision, rpc]);
 
   // Token updates and a reordered sidebar should not abort and restart file
   // requests. A root id is one colon-delimited segment of the session key.
@@ -1351,7 +1382,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
                 markSessionUnread(sk);
                 pingSession(sk, eventRunId(ap));
               }
-              refreshSessions();
+              scheduleTurnEndRefresh();
             }
           } else if (ap.stream === 'tool' && ap.data) {
             if (ap.data.phase === 'start' && ap.data.name) {
@@ -1426,7 +1457,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               setGranularStatus(sk, { status: 'DONE', since: Date.now() });
             }
             if (state === 'final' || state === 'done' || state === 'completed') {
-              refreshSessions();
+              scheduleTurnEndRefresh();
             }
           }
         }
@@ -1441,7 +1472,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       unsub();
     };
-  }, [night, subscribe, setGranularStatus, countStreamedText, markSessionUnread, startReplyTurn, linkReplyRuns, pingSession, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
+  }, [night, subscribe, setGranularStatus, countStreamedText, markSessionUnread, startReplyTurn, linkReplyRuns, pingSession, updateSessionFromEvent, extractSessionUpdates, scheduleTurnEndRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1451,6 +1482,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         clearTimeout(doneTimeoutsRef.current[key]);
       }
       doneTimeoutsRef.current = {};
+      clearAllSeedRetryTimers();
       if (delayedRefreshTimeoutRef.current) {
         clearTimeout(delayedRefreshTimeoutRef.current);
         delayedRefreshTimeoutRef.current = null;
@@ -1464,7 +1496,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         turnEndRefreshTimeoutRef.current = null;
       }
     };
-  }, []);
+  }, [clearAllSeedRetryTimers]);
 
   // A reconnect may have missed lifecycle events, so the granular statuses held across the gap
   // are suspect: a retained DONE could hide a run that started while we were away, and a retained
@@ -1475,6 +1507,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // A seed read answering after the statuses are dropped would bring back the state they had.
     seedAskedRef.current.clear();
     seededKeysRef.current.clear();
+    clearAllSeedRetryTimers();
     if (connectionState !== 'connected') return;
     if (wasConnectedRef.current) {
       for (const key of Object.keys(doneTimeoutsRef.current)) {
@@ -1487,7 +1520,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       heartbeatRuns.settle();
     }
     wasConnectedRef.current = true;
-  }, [connectionState, heartbeatRuns]);
+  }, [connectionState, heartbeatRuns, clearAllSeedRetryTimers]);
 
   // A session the gateway lists as running but no frame has reached since the page loaded or the
   // connection came back has no status, so its pane cannot say whether it thinks, writes or runs a
@@ -1505,7 +1538,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     }
     for (const key of seedAskedRef.current.keys()) {
-      if (!running.has(key)) seedAskedRef.current.delete(key);
+      if (!running.has(key)) {
+        seedAskedRef.current.delete(key);
+        const timer = seedRetryTimersRef.current.get(key);
+        if (timer) {
+          clearTimeout(timer);
+          seedRetryTimersRef.current.delete(key);
+        }
+      }
     }
     // A seeded status whose run the gateway no longer lists as going: no frame came to end it.
     const ended = [...seededKeysRef.current].filter((key) => !running.has(key));
@@ -1518,8 +1558,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return next;
       });
     }
+    if (gatewayLacks(methods, 'chat.history')) return;
+    if ((typeof document !== 'undefined' && document.visibilityState === 'hidden') || !readOnlineStatus() || isPollDeferred?.()) {
+      return;
+    }
     for (const [key, listed] of running) {
       if (agentStatus[key] || seedAskedRef.current.get(key)?.listed === listed) continue;
+      const existingTimer = seedRetryTimersRef.current.get(key);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        seedRetryTimersRef.current.delete(key);
+      }
       const token = ++seedTokenRef.current;
       seedAskedRef.current.set(key, { token, listed });
       const current = () => mountedRef.current && seedAskedRef.current.get(key)?.token === token;
@@ -1535,17 +1584,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             return { ...prev, [key]: seed.status };
           });
         })
-        .catch(() => {
-          // A failed read (a busy gateway, a lost request) is asked again a little later, not on
+        .catch((err) => {
+          if (!current()) return;
+          if (gatewayLacks(methods, 'chat.history')) return;
+          if (isGatewayRefusal(err) && !isGatewayBusy(err)) return;
+          const delay = isGatewayBusy(err) && err.retryAfterMs !== undefined
+            ? Math.max(QUIET_RUN_POLL_MS, err.retryAfterMs)
+            : QUIET_RUN_POLL_MS;
+          const prevTimer = seedRetryTimersRef.current.get(key);
+          if (prevTimer) clearTimeout(prevTimer);
+          // A transient failure (busy gateway, lost request) is asked again a little later, not on
           // every frame: a long call or think would otherwise stay still to its end.
-          setTimeout(() => {
+          const timer = setTimeout(() => {
+            seedRetryTimersRef.current.delete(key);
             if (!current()) return;
             seedAskedRef.current.delete(key);
+            if ((typeof document !== 'undefined' && document.visibilityState === 'hidden') || !readOnlineStatus() || isPollDeferred?.()) {
+              return;
+            }
             setSeedRetries((count) => count + 1);
-          }, QUIET_RUN_POLL_MS);
+          }, delay);
+          seedRetryTimersRef.current.set(key, timer);
         });
     }
-  }, [agentStatus, connectionState, heartbeatRuns, rpc, seedRetries, sessions, sessionsReady]);
+  }, [agentStatus, connectionState, heartbeatRuns, isPollDeferred, methods, rpc, seedRetries, sessions, sessionsReady]);
 
   // Clear initial loading state if the initial WS connect fails so consumers do not spin forever.
   useEffect(() => {
@@ -1820,6 +1882,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const sessionKey = typeof created?.agentId === 'string' && created.agentId
         ? `agent:${created.agentId}:main`
         : previewKey;
+      const createdAgentId = getRootAgentId(sessionKey);
+      if (createdAgentId) {
+        delete identityAttemptedAtRef.current[createdAgentId];
+      }
+      setIdentityRevision((value) => value + 1);
       const thinkingLevel = opts.thinking ?? null;
 
       await rpc('sessions.patch', {

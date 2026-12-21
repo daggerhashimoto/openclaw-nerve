@@ -415,4 +415,36 @@ describe('gateway-rpc (persistent WebSocket)', () => {
       await expect(mod.gatewayRpcCall('after.shutdown', {})).rejects.toThrow(/shutting down/i);
     });
   });
+
+  describe('ping/pong keepalive watchdog', () => {
+    it('terminates a half-open socket when pong is missed and reconnects on the next call', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const mod = await importFreshGatewayRpc();
+      const prevPingMs = mod._internals.pingIntervalMs;
+      mod._internals.pingIntervalMs = 40;
+      try {
+        rpcHandler = () => ({ ok: true });
+        await mod.gatewayRpcCall('health.ping', {});
+
+        // Pause the server-side TCP stream so pings receive no pong (simulates a half-open wedge).
+        for (const client of wss.clients) {
+          const rawSocket = (client as unknown as { _socket?: { pause: () => void } })._socket;
+          rawSocket?.pause();
+        }
+
+        rpcHandler = () => ({ __frames: [] });
+        const wedgedCall = mod.gatewayRpcCall('wedged.method', {}, 5_000);
+        await expect(wedgedCall).rejects.toThrow(/Gateway connection closed/i);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/pong timeout/i));
+
+        // Subsequent calls establish a fresh connection and succeed.
+        rpcHandler = () => ({ recovered: true });
+        await expect(mod.gatewayRpcCall('after.recovery', {})).resolves.toEqual({ recovered: true });
+      } finally {
+        mod._internals.pingIntervalMs = prevPingMs;
+        mod.closeGatewayRpc();
+        warnSpy.mockRestore();
+      }
+    });
+  });
 });

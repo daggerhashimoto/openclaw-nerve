@@ -61,6 +61,15 @@ const PING_INTERVAL_MS = 30_000;
 /** Track active SSE client connections. Exported for testing. */
 export const _sseClients = new Map<string, { connectedAt: number }>();
 
+const sseDisconnectors = new Set<(reason?: string) => void>();
+
+/** Close all active SSE client connections (used during graceful shutdown). */
+export function closeAllSseConnections(): void {
+  for (const disconnect of [...sseDisconnectors]) {
+    disconnect('server shutdown');
+  }
+}
+
 app.get('/api/events', async (c) => {
   c.header('Content-Type', 'text/event-stream');
   c.header('Cache-Control', 'no-cache');
@@ -92,13 +101,19 @@ app.get('/api/events', async (c) => {
     function disconnect(reason = 'client disconnect') {
       if (!connected) return;
       connected = false;
-      if (pingTimer) clearInterval(pingTimer);
+      sseDisconnectors.delete(disconnect);
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
       broadcaster.off('message', onMessage);
       _sseClients.delete(clientId);
       writer?.close();
       console.log(`${tag} Client disconnected: ${reason} (active=${_sseClients.size})`);
       resolveDisconnect?.();
     }
+
+    sseDisconnectors.add(disconnect);
 
     writer = new BoundedSSEWriter(stream, {
       label: tag,
@@ -119,6 +134,7 @@ app.get('/api/events', async (c) => {
       }
       writer?.enqueue({ event: 'ping', data: JSON.stringify({ event: 'ping', ts: Date.now() }) });
     }, PING_INTERVAL_MS);
+    pingTimer.unref();
 
     stream.onAbort(() => disconnect('abort'));
 

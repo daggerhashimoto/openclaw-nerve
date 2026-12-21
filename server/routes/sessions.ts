@@ -557,6 +557,8 @@ app.post('/api/sessions/spawn-subagent', rateLimitGeneral, async (c) => {
       mode: result.mode,
     }, 200);
   } catch (err) {
+    const missing = unsupportedRequirement(err);
+    if (missing) return gatewayUnsupportedAction(c, missing);
     const message = err instanceof Error ? err.message : String(err);
     console.error('[sessions] spawn-subagent failed:', message);
     return c.json({ ok: false, error: message }, 500);

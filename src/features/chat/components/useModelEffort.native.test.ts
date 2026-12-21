@@ -551,6 +551,67 @@ describe('useModelEffort: native-agent models', () => {
         'Antigravity can’t enforce this session’s current execution permissions. Choose another model to keep this chat\'s current execution restrictions.',
       );
     });
+
+    it('unlocks immediately when confirmNativePermissions fails', async () => {
+      const rpc = vi.fn()
+        .mockRejectedValueOnce(restricted(RECOVERY))
+        .mockRejectedValueOnce(new Error('consent rejected'));
+      openRoom(rpc);
+      const { result, rerender } = await loadedHook();
+
+      await act(async () => {
+        await result.current.handleModelChange(NEON.id);
+      });
+      await act(async () => {
+        await result.current.confirmNativePermissions();
+      });
+
+      expect(result.current.selectedModel).toBe('primary');
+      expect(result.current.uiError).toMatch(/consent rejected/);
+
+      // Because the lock cleared immediately on catch, a gateway update syncs without waiting 3s.
+      sessionContext = {
+        ...sessionContext,
+        sessions: [{ key: ROOM, model: NEON_TWIN.id }],
+      };
+      rerender();
+      expect(result.current.selectedModel).toBe(NEON_TWIN.id);
+    });
+
+    it('cancels the confirmNativePermissions unlock timer when a subsequent model pick runs', async () => {
+      const rpc = vi.fn()
+        .mockRejectedValueOnce(restricted(RECOVERY))
+        .mockResolvedValue({ ok: true });
+      openRoom(rpc);
+      const { result, rerender } = await loadedHook();
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await act(async () => {
+        await result.current.handleModelChange(NEON.id);
+      });
+      await act(async () => {
+        await result.current.confirmNativePermissions();
+      });
+      expect(result.current.selectedModel).toBe(NEON.id);
+
+      // 1s later, pick a second model; its own 3s confirmation timer must replace the first unlock timer.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+        await result.current.handleModelChange(NEON_TWIN.id);
+      });
+      expect(result.current.selectedModel).toBe(NEON_TWIN.id);
+
+      // Advance 2.1s more (past confirmNativePermissions's 3s mark, before the second pick's 3s mark).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      sessionContext = {
+        ...sessionContext,
+        sessions: [{ key: ROOM, model: OPUS.id }],
+      };
+      rerender();
+      expect(result.current.selectedModel).toBe(NEON_TWIN.id);
+    });
   });
 
   it('keeps the old fallbacks for an ordinary model, but never falls back onto a native agent', async () => {

@@ -1321,6 +1321,119 @@ describe('useModelEffort', () => {
       expect(result.current.selectedEffort).toBe('medium');
     });
 
+    it('syncs a gateway model and effort change that arrived during the optimistic lock once unlocked', async () => {
+      const EXTRA: GatewayModelInfo = { id: 'anthropic/claude-sonnet-5-5', label: 'claude-sonnet-5-5', provider: 'anthropic', role: 'allowed' };
+      const catalog = [...CONFIGURED_MODELS, EXTRA];
+      globalThis.fetch = vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.split('?')[0] === '/api/gateway/models') {
+          return Promise.resolve(jsonResponse({ models: catalog, error: null }));
+        }
+        if (url.startsWith('/api/gateway/session-info?sessionKey=')) {
+          return Promise.resolve(jsonResponse({}));
+        }
+        if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
+          return Promise.resolve(jsonResponse({ ok: true, model: null, thinking: null, missing: true }));
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof globalThis.fetch;
+
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms([{ key: MAIN, model: GLM.id, thinkingLevel: 'low' }], rpc);
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.modelOptions).toHaveLength(4);
+        expect(result.current.selectedModel).toBe('primary');
+        expect(result.current.selectedEffort).toBe('low');
+      });
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      await act(async () => {
+        await result.current.handleModelChange(QWEN.id);
+        await result.current.handleEffortChange('high');
+      });
+      expect(result.current.selectedModel).toBe(QWEN.id);
+      expect(result.current.selectedEffort).toBe('high');
+
+      // While locked, gateway polls report a different model and effort (e.g. clamped or set from another tab).
+      rooms.sessions = [{ key: MAIN, model: EXTRA.id, thinkingLevel: 'medium' }];
+      rerender();
+      expect(result.current.selectedModel).toBe(QWEN.id);
+      expect(result.current.selectedEffort).toBe('high');
+
+      // After the lock expires, the next render with the same gateway values must sync back.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(16_000);
+      });
+      rerender();
+      expect(result.current.selectedModel).toBe(EXTRA.id);
+      expect(result.current.selectedEffort).toBe('medium');
+    });
+
+    it('does not re-fetch session info or runtime when modelOptionsList updates in the same session', async () => {
+      let resolveCatalog!: (value: unknown) => void;
+      let sessionInfoCalls = 0;
+      let runtimeCalls = 0;
+      globalThis.fetch = vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.split('?')[0] === '/api/gateway/models') {
+          return new Promise((resolve) => {
+            resolveCatalog = resolve;
+          });
+        }
+        if (url.startsWith('/api/gateway/session-info?sessionKey=')) {
+          sessionInfoCalls += 1;
+          return Promise.resolve(jsonResponse({ thinking: 'medium' }));
+        }
+        if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
+          runtimeCalls += 1;
+          return Promise.resolve(jsonResponse({ ok: true, model: QWEN.id, thinking: 'medium', missing: false }));
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof globalThis.fetch;
+
+      useRooms([{ key: SUBAGENT }], vi.fn().mockResolvedValue({ ok: true }));
+      const { result } = renderHook(() => useModelEffort());
+
+      await waitFor(() => expect(runtimeCalls).toBe(1));
+      await act(async () => {
+        resolveCatalog(jsonResponse({ models: CONFIGURED_MODELS, error: null }));
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(result.current.modelOptions).toHaveLength(3));
+      await act(async () => {});
+
+      expect(sessionInfoCalls).toBe(1);
+      expect(runtimeCalls).toBe(1);
+    });
+
+    it('clears thinking when resetting effort to thinkingDefault so stale effective thinking does not override it', async () => {
+      stubRuntime({ [MAIN]: GLM.id });
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms(
+        [{ key: MAIN, model: GLM.id, thinkingLevel: 'high', thinking: 'high', thinkingDefault: 'medium' } as { key: string; model?: string; thinkingLevel?: string; thinking?: string; thinkingDefault?: string }],
+        rpc,
+      );
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => expect(result.current.selectedEffort).toBe('high'));
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      await act(async () => {
+        await result.current.handleEffortChange('thinkingDefault');
+      });
+      const updated = rooms.sessions[0] as { thinkingLevel?: string; thinking?: string };
+      expect(updated.thinkingLevel).toBeUndefined();
+      expect(updated.thinking).toBeUndefined();
+
+      // Advance past lock expiration and re-render with the updated session row.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+      });
+      rerender();
+      expect(result.current.selectedEffort).toBe('thinkingDefault');
+      expect(result.current.selectedEffortLabel).toBe('medium');
+    });
+
     it('keeps an acknowledged Hermes reset even when the session report names an old model', async () => {
       const runtimeCalls = stubRuntime({ [MAIN]: QWEN.id });
       const rpc = vi.fn().mockResolvedValue({ ok: true, entry: { modelInherited: true } });

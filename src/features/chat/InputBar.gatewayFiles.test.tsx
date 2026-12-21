@@ -12,9 +12,10 @@ import { InputBar, resetInputBarComposerSnapshotForTests } from './InputBar';
 
 const MB = 1024 * 1024;
 
-const { policyMock, roomMock } = vi.hoisted(() => ({
+const { policyMock, roomMock, voiceStateMock } = vi.hoisted(() => ({
   policyMock: { value: null as GatewayAttachmentPolicy | null },
   roomMock: { value: 'agent:main:main' },
+  voiceStateMock: { value: 'idle' as 'idle' | 'listening' | 'recording' | 'transcribing' },
 }));
 
 vi.mock('@/contexts/GatewayContext', () => ({
@@ -25,7 +26,7 @@ vi.mock('@/contexts/GatewayContext', () => ({
 
 vi.mock('@/features/voice/useVoiceInput', () => ({
   useVoiceInput: () => ({
-    voiceState: 'idle',
+    voiceState: voiceStateMock.value,
     isStarting: false,
     interimTranscript: '',
     startRecording: vi.fn(),
@@ -69,6 +70,7 @@ describe('InputBar with a Gateway that takes files', () => {
   beforeEach(() => {
     resetInputBarComposerSnapshotForTests();
     roomMock.value = 'agent:main:main';
+    voiceStateMock.value = 'idle';
     policyMock.value = { maxBytes: 20 * MB, maxImageBytes: 6 * MB, maxPayload: 25 * MB };
     // The server's defaults: no file-reference flags, so the old picker offered images only
     uploadConfig = { twoModeEnabled: false, inlineEnabled: true, fileReferenceEnabled: false, inlineAttachmentMaxMb: 4 };
@@ -311,6 +313,82 @@ describe('InputBar with a Gateway that takes files', () => {
       const pdfPaste = paste({ kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) });
 
       expect(pdfPaste.defaultPrevented).toBe(false);
+    });
+
+    it('does not hijack file pastes when Chat is inactive via backEnabled={false}', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} backEnabled={false} />);
+
+      const event = paste({ kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('screenshot.png')).not.toBeInTheDocument();
+    });
+
+    it('does not hijack file pastes when Chat is inside a hidden tab panel', async () => {
+      render(
+        <div className="hidden" role="tabpanel">
+          <InputBar onSend={vi.fn()} isGenerating={false} />
+        </div>,
+      );
+
+      const event = paste({ kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('screenshot.png')).not.toBeInTheDocument();
+    });
+
+    it('does not hijack file pastes during voice recording', async () => {
+      voiceStateMock.value = 'recording';
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = paste({ kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('screenshot.png')).not.toBeInTheDocument();
+    });
+
+    it('does not hijack file pastes during a secret question', async () => {
+      render(
+        <InputBar
+          onSend={vi.fn()}
+          isGenerating={false}
+          question={{ id: 'q-secret', label: 'API key', secret: true, busy: false, route: vi.fn(() => true) }}
+        />,
+      );
+
+      const event = paste({ kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('screenshot.png')).not.toBeInTheDocument();
+    });
+
+    it('does not hijack file pastes while a modal dialog is open', async () => {
+      const { rerender } = render(
+        <>
+          <InputBar onSend={vi.fn()} isGenerating={false} />
+          <div role="dialog" aria-modal="true">Modal content</div>
+        </>,
+      );
+
+      const ariaModalEvent = paste({ kind: 'file', file: fileOf('modal.png', 'image/png', 900) });
+      expect(ariaModalEvent.defaultPrevented).toBe(false);
+
+      rerender(
+        <>
+          <InputBar onSend={vi.fn()} isGenerating={false} />
+          <dialog open>Native modal</dialog>
+        </>,
+      );
+
+      const nativeDialogEvent = paste({ kind: 'file', file: fileOf('dialog.png', 'image/png', 900) });
+      expect(nativeDialogEvent.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('modal.png')).not.toBeInTheDocument();
+      expect(screen.queryByText('dialog.png')).not.toBeInTheDocument();
     });
   });
 

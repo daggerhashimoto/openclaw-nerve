@@ -33,6 +33,7 @@ describe('ChatContext gateway errors', () => {
 
   async function setup(history: unknown[] = []) {
     let handler: ((msg: GatewayEvent) => void) | null = null;
+    let session = SESSION;
     const rpcMock = vi.fn(async (method: string) => {
       if (method === 'chat.send') return { runId: RUN, status: 'started' };
       if (method === 'chat.history') return { messages: history };
@@ -46,7 +47,7 @@ describe('ChatContext gateway errors', () => {
       }),
     }));
     vi.doMock('./SessionContext', () => ({
-      useSessionContext: () => ({ currentSession: SESSION, sessions: [] }),
+      useSessionContext: () => ({ currentSession: session, sessions: [] }),
     }));
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
@@ -59,12 +60,16 @@ describe('ChatContext gateway errors', () => {
       useEffect(() => { chat = value; }, [value]);
       return null;
     }
-    render(<ChatProvider><Consumer /></ChatProvider>);
+    const view = render(<ChatProvider><Consumer /></ChatProvider>);
     await waitFor(() => expect(handler).not.toBeNull());
     const emit = (event: string, payload: Record<string, unknown>) => {
       act(() => { handler!({ type: 'event', event, payload }); });
     };
-    return { emit, getChat: () => chat! };
+    const setSession = (next: string) => {
+      session = next;
+      view.rerender(<ChatProvider><Consumer /></ChatProvider>);
+    };
+    return { emit, getChat: () => chat!, setSession };
   }
 
   it('shows the rejection of a plain-text answer as an error line in the chat', async () => {
@@ -96,6 +101,19 @@ describe('ChatContext gateway errors', () => {
     emit('chat', { sessionKey: SESSION, runId: 'r2', state: 'error' });
     emit('chat', { sessionKey: 'agent:main:main', runId: 'r3', state: 'error', errorMessage: 'boom' });
     expect(getChat().messages.filter((m) => m.role === 'system')).toHaveLength(0);
+  });
+
+  it('clears noticedErrorRunsRef on session switch so a reused run id is not suppressed', async () => {
+    const { emit, getChat, setSession } = await setup();
+    emit('chat', { sessionKey: SESSION, runId: RUN, state: 'error', errorMessage: REJECTION });
+    await waitFor(() => expect(getChat().messages.some((m) => m.rawText.includes('not accepted'))).toBe(true));
+
+    const otherSession = 'agent:other:main';
+    act(() => setSession(otherSession));
+    await waitFor(() => expect(getChat().messages).toHaveLength(0));
+
+    emit('chat', { sessionKey: otherSession, runId: RUN, state: 'error', errorMessage: REJECTION });
+    await waitFor(() => expect(getChat().messages.some((m) => m.rawText.includes('not accepted'))).toBe(true));
   });
 });
 

@@ -178,11 +178,20 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   const nextExpiry = nextExpiryMs(state);
   useEffect(() => {
     if (nextExpiry === null) return;
-    const delay = Math.max(0, nextExpiry + 2000 - nowRef.current());
-    const timer = setTimeout(() => {
-      const t = nowRef.current();
-      update((s) => expiredPromptIds(s, t).reduce((acc, id) => applyResolved(acc, { id, status: 'local-expiry' }, t), s));
-    }, Math.min(delay, 2_147_000_000));
+    const deadline = nextExpiry + 2000;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const delay = Math.max(0, Math.ceil(deadline - nowRef.current()));
+      timer = setTimeout(() => {
+        const t = nowRef.current();
+        if (t < deadline) {
+          schedule();
+          return;
+        }
+        update((s) => expiredPromptIds(s, t).reduce((acc, id) => applyResolved(acc, { id, status: 'local-expiry' }, t), s));
+      }, Math.min(delay, 2_147_000_000));
+    };
+    schedule();
     return () => clearTimeout(timer);
   }, [nextExpiry, update]);
 

@@ -375,6 +375,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   } = streamHook;
   const {
     playCompletionPing,
+    scheduleCompletionPing,
+    cancelPendingPing,
+    resetTTSState,
     resetPlayedSounds,
     handleFinalTTS,
     handleCommittedTTS,
@@ -565,6 +568,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setRunStartedAt(null);
     completedToolsRef.current.clear();
     endedRunsRef.current.clear();
+    noticedErrorRunsRef.current.clear();
     restoredStageRef.current = null;
     restoredThinkingRef.current = null;
     restoredRunIdRef.current = null;
@@ -573,6 +577,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     voiceRunRef.current = null;
     setLastHeartbeatAt(null);
     ttsHook.trackVoiceMessage('');
+    resetTTSState();
     msgHook.resetMessageState(currentSession);
     streamHook.resetStreamState();
     recoveryHook.resetRecoveryState();
@@ -1002,25 +1007,47 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
 
         if (type === 'lifecycle_end') {
+          const activeRun = activeRunIdRef.current;
+          const isRestoredAlias = Boolean(
+            activeRun
+            && classified.runId
+            && activeRun === restoredLiveIdRef.current
+            && classified.runId === restoredRunIdRef.current,
+          );
+          const frameAlreadyEnded = Boolean(
+            classified.runId
+            && (runsRef.current.get(classified.runId)?.finalized
+              || endedRunsRef.current.has(classified.runId)
+              || endedRunIdRef.current === classified.runId),
+          );
+          const isActiveRun = isRestoredAlias
+            || (!frameAlreadyEnded && (!activeRun || !classified.runId || activeRun === classified.runId));
+
           noteRunEnded(classified.runId);
-          runClocks.clearForFrame(classified.sessionKey, currentSk);
+          if (!isActiveRun) return;
+
+          runClocks.clearForFrame(
+            classified.sessionKey,
+            currentSk,
+            Date.now(),
+            isRestoredAlias ? null : (classified.runId ?? null),
+          );
           setIsGenerating(false);
           setRunStartedAt(null);
           setProcessingStage(null);
           setActivityLog([]);
           setLastEventTimestamp(0);
-          playCompletionPing();
 
           incrementGeneration();
 
-          const activeRun = activeRunIdRef.current;
           // A run with no chat frame before its end (a final-only reply) is not
           // active, but the lifecycle frame names the run that just ended.
           const endedRun = activeRun ?? classified.runId ?? null;
-          const runFinalized = endedRun ? runsRef.current.get(endedRun)?.finalized : false;
+          const runFinalized = endedRun ? Boolean(runsRef.current.get(endedRun)?.finalized) : false;
           if (!runFinalized) {
             triggerRecovery('reconnect');
             endedRunIdRef.current = endedRun;
+            scheduleCompletionPing(endedRun);
           } else {
             // The run already settled; do not carry an older ended run across it.
             endedRunIdRef.current = null;
@@ -1250,7 +1277,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // Only the run started by the voice send may consume its fallback;
         // an earlier run that finalizes while a newer send is pending must not.
         const voiceOwner = voiceRunRef.current?.runId === runId;
-        handleFinalTTS(finalData, isActiveRun, voiceOwner);
+        handleFinalTTS(finalData, isActiveRun, voiceOwner, runId);
         if (voiceOwner) {
           voiceRunRef.current = null;
         }
@@ -1291,7 +1318,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           setActivityLog([]);
           setLastEventTimestamp(0);
           clearStreamBuffer();
-          playCompletionPing();
+          playCompletionPing(runId);
         }
 
         if (isActiveRun && voiceRunRef.current?.runId === runId) {
@@ -1323,6 +1350,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const errorText = chatErrorText(cp);
         if (errorText && !noticedErrorRunsRef.current.has(runId)) {
           noticedErrorRunsRef.current.add(runId);
+          while (noticedErrorRunsRef.current.size > 64) {
+            noticedErrorRunsRef.current.delete(noticedErrorRunsRef.current.values().next().value as string);
+          }
           const all = getAllMessages();
           const last = all[all.length - 1];
           if (!(last?.role === 'system' && last.rawText === errorText)) {
@@ -1334,6 +1364,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         incrementGeneration();
 
         if (isActiveRun) {
+          cancelPendingPing();
           runClocks.clearForFrame(classified.sessionKey, currentSk);
           setIsGenerating(false);
           setRunStartedAt(null);
@@ -1380,6 +1411,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     incrementGeneration,
     getGeneration,
     playCompletionPing,
+    scheduleCompletionPing,
+    cancelPendingPing,
     resetPlayedSounds,
     handleFinalTTS,
     handleCommittedTTS,
@@ -1441,31 +1474,41 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       });
 
       if (runOnScreen) track(ack.runId ?? idempotencyKey);
-      // A read the gateway took before it accepted this send cannot speak for its run.
-      runEpochRef.current += 1;
-      if (ack.runId) {
-        const run = getOrCreateRunState(runsRef.current, ack.runId, sendSession);
-        run.status = ack.status;
-        run.finalized = false;
-        // The run that was on screen when this went out may have ended while the ack was on its
-        // way. Then the acknowledged run is the one that follows and nothing else holds the
-        // screen, so it takes it: a frame of it that is lost is then caught as a gap.
-        const screenFree = !isGeneratingRef.current && activeRunIdRef.current === null;
-        if (sendSession === currentSessionRef.current && (!runOnScreen || screenFree)) {
-          activeRunIdRef.current = ack.runId;
-          endedRunIdRef.current = null;
-          let thinkingFrom = runClocks.get(sendSession)?.startedAt ?? Date.now();
-          if (runOnScreen) {
-            thinkingFrom = runClocks.noteSend(sendSession, Date.now(), ack.runId);
-            setRunStartedAt(thinkingFrom);
-            setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
-            setIsGenerating(true);
-            setProcessingStage('thinking');
+      if (sendSession === currentSessionRef.current) {
+        // A read the gateway took before it accepted this send cannot speak for its run.
+        runEpochRef.current += 1;
+        if (ack.runId) {
+          const runFinalized = Boolean(runsRef.current.get(ack.runId)?.finalized);
+          const alreadyEnded = Boolean(
+            runFinalized
+            || endedRunsRef.current.has(ack.runId)
+            || endedRunIdRef.current === ack.runId,
+          );
+          if (!alreadyEnded) {
+            const run = getOrCreateRunState(runsRef.current, ack.runId, sendSession);
+            run.status = ack.status;
+            run.finalized = false;
+            // The run that was on screen when this went out may have ended while the ack was on its
+            // way. Then the acknowledged run is the one that follows and nothing else holds the
+            // screen, so it takes it: a frame of it that is lost is then caught as a gap.
+            const screenFree = !isGeneratingRef.current && activeRunIdRef.current === null;
+            if (!runOnScreen || screenFree) {
+              activeRunIdRef.current = ack.runId;
+              endedRunIdRef.current = null;
+              let thinkingFrom = runClocks.get(sendSession)?.startedAt ?? Date.now();
+              if (runOnScreen) {
+                thinkingFrom = runClocks.noteSend(sendSession, Date.now(), ack.runId);
+                setRunStartedAt(thinkingFrom);
+                setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
+                setIsGenerating(true);
+                setProcessingStage('thinking');
+              }
+              startThinking(ack.runId, thinkingFrom);
+            }
           }
-          startThinking(ack.runId, thinkingFrom);
-        }
-        if (isVoice && voiceSendSeqRef.current === sendSeq) {
-          voiceRunRef.current = { runId: ack.runId };
+          if (!runFinalized && isVoice && voiceSendSeqRef.current === sendSeq) {
+            voiceRunRef.current = { runId: ack.runId };
+          }
         }
       }
 
@@ -1564,6 +1607,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (sendSession === currentSessionRef.current) {
           setIsGenerating(false);
           setRunStartedAt(null);
+          setProcessingStage(null);
         }
       }
       return unconfirmed ? { ok: false, error: errMsg, unconfirmed: true, sendKey: idempotencyKey } : { ok: false, error: errMsg };
@@ -1657,6 +1701,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const shownRun = activeRunIdRef.current ?? restoredRunIdRef.current;
       const keepShown = rosterMoved && Boolean(shownRun) && !ids.has(shownRun!);
       if (!keepShown) {
+        cancelPendingPing();
         setIsGenerating(false);
         setRunStartedAt(null);
         activeRunIdRef.current = null;
@@ -1685,7 +1730,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => [...prev, msg]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
-  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, rpc, runClocks, resetRunsRef, replyMarkers, markSessionRead,
+  }, [getAllMessages, msgHook, recoveryHook, resetStreamState, cancelPendingPing, rpc, runClocks, resetRunsRef, replyMarkers, markSessionRead,
     guarded, connectionEpoch, session?.sessionId, clearIntervention, loadHistory]);
 
   const cancelReset = useCallback(() => {

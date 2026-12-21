@@ -48,9 +48,11 @@ describe('ChatContext realtime handling (protocol v4)', () => {
   async function setup(
     history: unknown[] = [],
     connectionState: 'disconnected' | 'connected' = 'disconnected',
+    options: { soundEnabled?: boolean } = {},
   ) {
     let handler: ((msg: GatewayEvent) => void) | null = null;
     let session = SESSION;
+    const pingMock = vi.fn();
     const subscribeMock = vi.fn((h: (msg: GatewayEvent) => void) => {
       handler = h;
       return () => {};
@@ -60,6 +62,10 @@ describe('ChatContext realtime handling (protocol v4)', () => {
       if (method === 'chat.history') return { messages: session === SESSION ? history : [] };
       return {};
     });
+
+    vi.doMock('@/features/voice/audio-feedback', () => ({
+      playPing: pingMock,
+    }));
 
     vi.doMock('./GatewayContext', () => ({
       useGateway: () => ({
@@ -79,7 +85,7 @@ describe('ChatContext realtime handling (protocol v4)', () => {
     const speakMock = vi.fn();
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({
-        soundEnabled: false,
+        soundEnabled: options.soundEnabled ?? false,
         speak: speakMock,
       }),
     }));
@@ -119,7 +125,7 @@ describe('ChatContext realtime handling (protocol v4)', () => {
     };
     const historyCalls = () => rpcMock.mock.calls.filter(([method]) => method === 'chat.history').length;
 
-    return { emit, historyCalls, getChat: () => chat!, rpcMock, speakMock, setSession };
+    return { emit, historyCalls, getChat: () => chat!, rpcMock, speakMock, pingMock, setSession };
   }
 
   const chat = (payload: Record<string, unknown>) => ({ sessionKey: SESSION, runId: RUN, ...payload });
@@ -905,6 +911,92 @@ describe('ChatContext realtime handling (protocol v4)', () => {
 
       expect(speakMock).toHaveBeenCalledTimes(2);
       expect(speakMock).toHaveBeenLastCalledWith(spoken);
+    });
+
+    it('ignores a late lifecycle_end from an earlier run so a newer active run stays intact', async () => {
+      const { emit, getChat, pingMock } = await setup([], 'disconnected', { soundEnabled: true });
+
+      emit('chat', chat({ state: 'status', seq: 1, phase: 'preparing_workspace' }));
+      emit('chat', chat({ state: 'final', seq: 2, stopReason: 'stop', message: textMessage('First reply.', NOW + 1_000) }));
+      expect(pingMock).toHaveBeenCalledTimes(1);
+
+      emit('chat', { sessionKey: SESSION, runId: 'run-2', state: 'status', seq: 1, phase: 'preparing_workspace' });
+      emit('agent', {
+        sessionKey: SESSION,
+        runId: 'run-2',
+        seq: 2,
+        stream: 'tool',
+        data: { phase: 'start', name: 'read', toolCallId: 'tc-run-2' },
+      });
+      await waitFor(() => {
+        expect(getChat().isGenerating).toBe(true);
+        expect(getChat().activityLog).toHaveLength(1);
+      });
+      const startedAt = getChat().runStartedAt;
+
+      // Run 1's delayed lifecycle_end must not tear down Run 2 or fire a second ping.
+      emit('agent', lifecycle('end', 3));
+
+      expect(getChat().isGenerating).toBe(true);
+      expect(getChat().runStartedAt).toBe(startedAt);
+      expect(getChat().activityLog).toHaveLength(1);
+      expect(pingMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('plays the completion ping once across lifecycle_end and chat_final for text replies', async () => {
+      const { emit, pingMock } = await setup([], 'disconnected', { soundEnabled: true });
+
+      emit('chat', chat({ state: 'status', seq: 1, phase: 'preparing_workspace' }));
+      emit('agent', lifecycle('start', 2));
+      emit('agent', lifecycle('end', 74));
+      emit('chat', chat({ state: 'final', seq: 75, stopReason: 'stop', message: textMessage('All done.', NOW + 3_000) }));
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+      expect(pingMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not play a completion ping right before TTS playback on lifecycle_end then chat_final', async () => {
+      const { emit, speakMock, pingMock } = await setup([], 'disconnected', { soundEnabled: true });
+
+      emit('chat', chat({ state: 'status', seq: 1, phase: 'preparing_workspace' }));
+      emit('agent', lifecycle('start', 2));
+      emit('agent', lifecycle('end', 74));
+      emit('chat', chat({ state: 'final', seq: 75, stopReason: 'stop', message: textMessage(reply, NOW + 3_000) }));
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+      expect(speakMock).toHaveBeenCalledTimes(1);
+      expect(speakMock).toHaveBeenCalledWith(spoken);
+      expect(pingMock).not.toHaveBeenCalled();
+    });
+
+    it('plays a single completion ping for a lifecycle-only turn with no chat_final', async () => {
+      const { emit, pingMock } = await setup([], 'disconnected', { soundEnabled: true });
+
+      emit('agent', lifecycle('start', 1));
+      emit('agent', lifecycle('end', 2));
+      expect(pingMock).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+      expect(pingMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('plays a single completion ping when chat_final arrives before lifecycle_end', async () => {
+      const { emit, pingMock } = await setup([], 'disconnected', { soundEnabled: true });
+
+      emit('chat', chat({ state: 'status', seq: 1, phase: 'preparing_workspace' }));
+      emit('chat', chat({ state: 'final', seq: 2, stopReason: 'stop', message: textMessage('Done.', NOW + 1_000) }));
+      emit('agent', lifecycle('end', 3));
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+      expect(pingMock).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryList } from './MemoryList';
 import type { Memory } from '@/types';
@@ -58,6 +58,27 @@ describe('MemoryList', () => {
     await user.click(screen.getByRole('button', { name: 'Clear search' }));
     expect(input).toHaveFocus();
     expect(screen.getByText('Publish the report')).toBeVisible();
+  });
+
+  it('deletes the copy the user pointed at when two sections hold the same text', async () => {
+    const user = userEvent.setup();
+    const deletes: unknown[] = [];
+    globalThis.fetch = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      if (init?.method === 'DELETE') deletes.push(JSON.parse(String(init.body)));
+      return jsonResponse({ ok: true });
+    }) as unknown as typeof fetch;
+    render(<MemoryList agentId="copies" memories={[
+      { type: 'section', text: 'Work' }, { type: 'item', text: 'Same text' },
+      { type: 'section', text: 'Home' }, { type: 'item', text: 'Same text' },
+    ]} onRefresh={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: /Work/ }));
+    await user.click(screen.getByRole('button', { name: /Home/ }));
+
+    await user.click(screen.getAllByRole('button', { name: /delete/i }).at(-1)!);
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /delete/i }));
+
+    await waitFor(() => expect(deletes).toHaveLength(1));
+    expect(deletes[0]).toMatchObject({ query: 'Same text', type: 'item', section: 'Home' });
   });
 
   it('highlights original characters and clears a search from the focused button', async () => {

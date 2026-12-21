@@ -367,12 +367,8 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
     };
     if (targetSessionKey) job.sessionKey = targetSessionKey;
     if (targetAgentId) job.agentId = targetAgentId;
-    const trimmedName = name.trim();
-    if (trimmedName) {
-      job.name = trimmedName;
-    } else if (mode === 'edit' && prefill?.name) {
-      job.name = '';
-    }
+    // The gateway refuses an empty name, and the whole edit with it: a cleared field keeps the old one.
+    if (name.trim()) job.name = name.trim();
 
     setSubmitting(true);
     const ok = await onSubmit(job).catch(() => false);

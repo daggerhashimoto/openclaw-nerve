@@ -576,23 +576,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(iv);
   }, [connectionState, isPollDeferred]);
 
-  // Reset gateway-scoped identity and default-room state on disconnect or gateway switch
-  // so a previous gateway's roster never leaks into a newly connected gateway.
-  const identityEpochRef = useRef(connectionEpoch);
+  // Gateway-scoped identity and default-room state must not leak from one gateway into the next.
+  const resetIdentities = useCallback((defaultKey: null | undefined) => {
+    setDefaultSessionKey(defaultKey);
+    setGatewayIdentityNames({});
+    setRootIdentityNames({});
+    setRootIdentityMisses({});
+    setAgentRoster([]);
+    identityAttemptedAtRef.current = {};
+    identityRetryAfter.current = 0;
+  }, []);
   useEffect(() => {
-    const epochChanged = connectionEpoch !== identityEpochRef.current;
-    identityEpochRef.current = connectionEpoch;
-    if (connectionState === 'disconnected' || epochChanged) {
-      setDefaultSessionKey(undefined);
-      setGatewayIdentityNames({});
-      setRootIdentityNames({});
-      setRootIdentityMisses({});
-      setAgentRoster([]);
-      identityAttemptedAtRef.current = {};
-      identityRetryAfter.current = 0;
-      setRosterReady(null);
-    }
-  }, [connectionState, connectionEpoch]);
+    if (connectionState !== 'disconnected') return;
+    resetIdentities(undefined);
+    setRosterReady(null);
+  }, [connectionState, resetIdentities]);
+  // The connection the identities were read on. A new one is most often the same gateway coming
+  // back, so they stand until it answers: without a default agent the open file and tree close.
+  const identityEpochRef = useRef(connectionEpoch);
 
   // agents.list reports the identity the gateway itself holds. It outranks a workspace file and
   // reaches the labels without that file being fetched again.
@@ -609,20 +610,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const answer = await rpc('agents.list', {});
         const names = readAgentIdentityNames(answer);
         if (!cancelled) {
+          if (identityEpochRef.current !== connectionEpoch) {
+            identityEpochRef.current = connectionEpoch;
+            // Names from workspace files may be another gateway's: read them again.
+            identityAttemptedAtRef.current = {};
+            identityRetryAfter.current = 0;
+          }
           setAgentRoster(readAgentIds(answer));
           setDefaultSessionKey(readDefaultSessionKey(answer));
           setGatewayIdentityNames((prev) => (sameIdentityNames(prev, names) ? prev : names));
         }
       } catch {
-        if (!cancelled) setDefaultSessionKey(previous => previous ?? null);
-        // Keep the names from the last answer; the workspace fallback still covers unknown agents.
+        if (!cancelled && identityEpochRef.current !== connectionEpoch) {
+          identityEpochRef.current = connectionEpoch;
+          resetIdentities(null);
+        } else if (!cancelled) {
+          // Keep the names from the last answer; the workspace fallback still covers unknown agents.
+          setDefaultSessionKey(previous => previous ?? null);
+        }
       } finally {
         clearTimeout(fallback);
         if (!cancelled) setRosterReady(identityRevision);
       }
     })();
     return () => { cancelled = true; clearTimeout(fallback); };
-  }, [connectionState, connectionEpoch, identityRevision, rpc]);
+  }, [connectionState, connectionEpoch, identityRevision, resetIdentities, rpc]);
 
   // Token updates and a reordered sidebar should not abort and restart file
   // requests. A root id is one colon-delimited segment of the session key.

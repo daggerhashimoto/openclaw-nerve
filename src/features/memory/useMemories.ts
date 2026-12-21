@@ -74,7 +74,8 @@ export interface UseMemoriesReturn {
   error: string | null;
   refresh: () => Promise<void>;
   addMemory: (text: string, section?: string, category?: MemoryCategory) => Promise<boolean>;
-  deleteMemory: (query: string, type?: Memory['type'], date?: string) => Promise<boolean>;
+  /** `section` names the heading an item sits under, so an identical item elsewhere stays. */
+  deleteMemory: (query: string, type?: Memory['type'], date?: string, section?: string) => Promise<boolean>;
   clearError: () => void;
 }
 
@@ -495,10 +496,10 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     }
   }, [cancelReconciliation, isCurrentRequest, refresh, scheduleTimeout]);
 
-  const deleteMemory = useCallback((query: string, type?: Memory['type'], date?: string): Promise<boolean> => {
+  const deleteMemory = useCallback((query: string, type?: Memory['type'], date?: string, section?: string): Promise<boolean> => {
     const requestAgentId = agentIdRef.current;
     const requestGeneration = generationRef.current;
-    const deleteKey = JSON.stringify([requestAgentId, type ?? null, date ?? null, query]);
+    const deleteKey = JSON.stringify([requestAgentId, type ?? null, date ?? null, section ?? null, query]);
 
     // Guard against duplicate in-flight deletes for the same agent and target.
     const existingDelete = inFlightDeletesRef.current.get(deleteKey);
@@ -515,12 +516,15 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       // Dim the matching rows in place while the request is in flight. The request goes out
       // whether or not a row matches: the server answers for the file, and its 404 is shown.
       setMemories(prev => {
-        const removedIndex = prev.findIndex(m =>
-          !m.deleting &&
-          m.text === query &&
-          (type === undefined || m.type === type) &&
-          (date === undefined || m.date === date)
-        );
+        let currentSection: string | undefined;
+        const removedIndex = prev.findIndex(m => {
+          if (m.type === 'section') currentSection = m.text;
+          return !m.deleting &&
+            m.text === query &&
+            (type === undefined || m.type === type) &&
+            (date === undefined || m.date === date) &&
+            (section === undefined || currentSection === section);
+        });
         if (removedIndex === -1) return prev;
 
         let indicesToDelete: number[] = [removedIndex];
@@ -576,7 +580,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         const res = await fetch('/api/memories', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query, type, date, agentId: requestAgentId }),
+          body: JSON.stringify({ query, type, date, section, agentId: requestAgentId }),
         });
 
         if (!res.ok) {

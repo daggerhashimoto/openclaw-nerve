@@ -65,7 +65,7 @@ const cronJobSchema = z.object({
 
 const cronPatchSchema = z.object({
   patch: z.object({
-    name: z.string().max(200).optional(),
+    name: z.string().min(1).max(200).optional(),
     schedule: scheduleSchema.optional(),
     payload: payloadSchema.optional(),
     delivery: deliverySchema,

@@ -349,14 +349,14 @@ describe('CronDialog', () => {
     expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ model: 'claude-opus-4@anthropic:default' });
   });
 
-  it('lets an edit clear the job name', async () => {
+  it('saves an edit whose name was cleared, leaving the old name in place', async () => {
     const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob() });
 
     await userEvent.clear(screen.getByDisplayValue('nerve-pr-review-fix'));
     await save(/save changes/i);
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0]![0].name).toBe('');
+    expect(onSubmit.mock.calls[0]![0]).not.toHaveProperty('name');
   });
 
   it('reads every model as <Harness> - <Model>, and saves the exact provider/model id of the one picked', async () => {

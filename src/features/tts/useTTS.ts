@@ -1,5 +1,6 @@
 import { useRef, useCallback, useEffect } from 'react';
 import { ensureAudioContext } from '@/features/voice/audio-feedback';
+import { isVoiceCallActive, subscribeVoiceCallActive } from '@/features/voice-call/voiceCallActive';
 
 // ─── Audio autoplay unlock ─────────────────────────────────────────────────────
 // Browsers block audio.play() until the user has interacted with the page.
@@ -28,7 +29,12 @@ export function migrateTTSProvider(provider: string): TTSProvider {
   return 'openai';
 }
 
-async function fetchTTS(text: string, provider: TTSProvider = 'openai', model?: string): Promise<Blob> {
+async function fetchTTS(
+  text: string,
+  provider: TTSProvider = 'openai',
+  model?: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
   const body: Record<string, string> = { text, provider };
   if (model) body.model = model;
   const resp = await fetch('/api/tts', {
@@ -36,6 +42,7 @@ async function fetchTTS(text: string, provider: TTSProvider = 'openai', model?: 
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     body: JSON.stringify(body),
+    signal,
   });
   if (!resp.ok) throw new Error(`TTS failed: ${resp.status}`);
   // Use the server's content type (audio/mpeg for MP3, audio/wav for WAV)
@@ -77,10 +84,15 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
   // Importing this module also happens on the sign-in page.
   useEffect(listenForAudioUnlock, []);
   const currentAudio = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
 
   const cleanupAudio = useCallback(() => {
     generationRef.current += 1;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
     const current = currentAudio.current;
     if (!current) return;
     current.audio.pause();
@@ -90,23 +102,42 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
   }, []);
 
   useEffect(() => {
+    if (!enabled) {
+      cleanupAudio();
+    }
+  }, [enabled, cleanupAudio]);
+
+  useEffect(() => {
+    if (isVoiceCallActive()) {
+      cleanupAudio();
+    }
+    return subscribeVoiceCallActive((active) => {
+      if (active) {
+        cleanupAudio();
+      }
+    });
+  }, [cleanupAudio]);
+
+  useEffect(() => {
     return () => {
       cleanupAudio();
     };
   }, [cleanupAudio]);
 
   const speak = useCallback(async (text: string) => {
-    if (!enabled || !text) return;
+    if (!enabled || !text || isVoiceCallActive()) return;
     cleanupAudio();
     const gen = generationRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     const chunks = splitTTSChunks(text);
     let prefetched: Promise<Blob> | null = null;
     const playChunk = async (index: number): Promise<void> => {
-      if (gen !== generationRef.current || index >= chunks.length) return;
+      if (gen !== generationRef.current || controller.signal.aborted || index >= chunks.length) return;
       try {
-        const blob = await (prefetched ?? fetchTTS(chunks[index], provider, model));
+        const blob = await (prefetched ?? fetchTTS(chunks[index], provider, model, controller.signal));
         prefetched = null;
-        if (gen !== generationRef.current) return;
+        if (gen !== generationRef.current || controller.signal.aborted) return;
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         currentAudio.current = { audio, url };
@@ -127,8 +158,8 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
         }, { once: true });
         try {
           await audio.play();
-          if (gen === generationRef.current && index + 1 < chunks.length) {
-            prefetched = fetchTTS(chunks[index + 1], provider, model);
+          if (gen === generationRef.current && !controller.signal.aborted && index + 1 < chunks.length) {
+            prefetched = fetchTTS(chunks[index + 1], provider, model, controller.signal);
             // The next clip may finish loading before this one ends.
             void prefetched.catch(() => {});
           }
@@ -137,7 +168,7 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
           throw err;
         }
       } catch (err: unknown) {
-        if (gen === generationRef.current) {
+        if (gen === generationRef.current && !controller.signal.aborted) {
           console.error('[TTS] play failed:', err instanceof Error ? err.message : String(err));
         }
       }

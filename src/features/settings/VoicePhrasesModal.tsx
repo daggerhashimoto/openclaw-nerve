@@ -194,7 +194,20 @@ export function VoicePhrasesModal({
       });
 
       if (!resp.ok) {
-        const msg = await resp.text().catch(() => 'Failed to save phrases');
+        const raw = await resp.text().catch(() => '');
+        let msg = raw.trim();
+        if (msg.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(msg) as { error?: unknown; message?: unknown };
+            if (typeof parsed.error === 'string' && parsed.error.trim()) {
+              msg = parsed.error.trim();
+            } else if (typeof parsed.message === 'string' && parsed.message.trim()) {
+              msg = parsed.message.trim();
+            }
+          } catch {
+            // Fall back to raw response text when not valid JSON.
+          }
+        }
         setSaveError(msg || 'Failed to save phrases');
         return;
       }

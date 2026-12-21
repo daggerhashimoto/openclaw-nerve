@@ -178,7 +178,7 @@ app.get('/api/calls/:id', rateLimitGeneral, async (c) => {
   const store = getCallRequestStore();
   const waitRaw = Number(c.req.query('waitMs') ?? 0);
   const waitMs = Number.isFinite(waitRaw) ? Math.min(MAX_WAIT_MS, Math.max(0, Math.floor(waitRaw))) : 0;
-  const request = waitMs > 0 ? await store.waitForResolution(id, waitMs) : store.get(id);
+  const request = waitMs > 0 ? await store.waitForResolution(id, waitMs, c.req.raw.signal) : store.get(id);
   if (!request) return c.json({ error: 'Call request not found', code: 'not_found' }, 404);
   return c.json({ request: request });
 });

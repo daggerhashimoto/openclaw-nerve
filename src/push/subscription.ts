@@ -125,6 +125,7 @@ function subscriptionKey(subscription: PushSubscription): string | null {
 async function registerWithServer(
   subscription: PushSubscription,
   fallbackKey: string,
+  oldEndpoint?: string,
 ): Promise<{ ok: true } | { ok: false; status: number }> {
   const response = await fetch('/api/push/subscribe', {
     method: 'POST',
@@ -133,6 +134,7 @@ async function registerWithServer(
     body: JSON.stringify({
       subscription: subscription.toJSON(),
       applicationServerKey: subscriptionKey(subscription) ?? fallbackKey,
+      ...(oldEndpoint ? { oldEndpoint } : {}),
     }),
   });
   return response.ok ? { ok: true } : { ok: false, status: response.status };
@@ -210,14 +212,31 @@ export async function loadPushSnapshot(): Promise<PushSnapshot> {
   if (!key.ok) return { status: 'enabled', endpoint: subscription.endpoint };
 
   try {
-    if (subscriptionKey(subscription) !== key.publicKey) {
+    const existingKey = subscriptionKey(subscription);
+    let oldEndpoint: string | undefined;
+    if (existingKey !== null && existingKey !== key.publicKey) {
+      oldEndpoint = subscription.endpoint;
       await subscription.unsubscribe();
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(key.publicKey),
       });
     }
-    await registerWithServer(subscription, key.publicKey);
+    const registered = await registerWithServer(subscription, key.publicKey, oldEndpoint);
+    if (!registered.ok) {
+      if (registered.status === 409 && existingKey === null) {
+        const previousEndpoint = subscription.endpoint;
+        await subscription.unsubscribe();
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(key.publicKey),
+        });
+        const retried = await registerWithServer(subscription, key.publicKey, previousEndpoint);
+        if (!retried.ok) return { status: 'disabled' };
+      } else {
+        return { status: 'disabled' };
+      }
+    }
   } catch {
     // Repair is best effort, but a half-done repair may have removed the
     // subscription: report what the browser holds now, not the removed one.
@@ -291,11 +310,17 @@ export async function enablePush(): Promise<EnablePushResult> {
 
   let created = false;
   let subscription: PushSubscription | null = null;
+  let oldEndpoint: string | undefined;
+  let reusedKeyless = false;
   try {
     subscription = await registration.pushManager.getSubscription();
-    if (subscription && subscriptionKey(subscription) !== key.publicKey) {
+    const existingKey = subscription ? subscriptionKey(subscription) : null;
+    if (subscription && existingKey !== null && existingKey !== key.publicKey) {
+      oldEndpoint = subscription.endpoint;
       await subscription.unsubscribe();
       subscription = null;
+    } else if (subscription && existingKey === null) {
+      reusedKeyless = true;
     }
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({
@@ -309,7 +334,17 @@ export async function enablePush(): Promise<EnablePushResult> {
   }
 
   try {
-    const registered = await registerWithServer(subscription, key.publicKey);
+    let registered = await registerWithServer(subscription, key.publicKey, oldEndpoint);
+    if (!registered.ok && registered.status === 409 && reusedKeyless) {
+      const previousEndpoint = subscription.endpoint;
+      await subscription.unsubscribe();
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(key.publicKey),
+      });
+      created = true;
+      registered = await registerWithServer(subscription, key.publicKey, previousEndpoint);
+    }
     if (!registered.ok) {
       if (created) await subscription.unsubscribe().catch(() => false);
       return failure('server', 'The server rejected this device. Try again.');
@@ -363,31 +398,68 @@ export async function sendTestPush(endpoint: string): Promise<TestPushResult> {
   }
 }
 
+const ANDROID_SIGN_OUT_DONE_EVENT = 'nerve-android:sign-out-done';
+
+interface AndroidSignOutBridge {
+  postMessage(message: string): void;
+}
+
+function getAndroidBridge(): AndroidSignOutBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { NerveAndroid?: Partial<AndroidSignOutBridge> }).NerveAndroid;
+  return bridge && typeof bridge.postMessage === 'function' ? (bridge as AndroidSignOutBridge) : null;
+}
+
+async function releaseAndroidNativePush(timeoutMs: number): Promise<void> {
+  const bridge = getAndroidBridge();
+  if (!bridge) return;
+  const waitMs = Math.max(0, Math.min(timeoutMs, 2000));
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      window.removeEventListener(ANDROID_SIGN_OUT_DONE_EVENT, finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, waitMs);
+    window.addEventListener(ANDROID_SIGN_OUT_DONE_EVENT, finish, { once: true });
+    try {
+      bridge.postMessage(JSON.stringify({ type: 'sign-out' }));
+    } catch {
+      finish();
+    }
+  });
+}
+
 /**
  * Sign-out step: unsubscribe this device so a handed-over phone stops getting
  * the previous operator's calls. Runs BEFORE the session cookie is cleared
- * because the unsubscribe route is authenticated. The browser unsubscribe
- * starts at once and does not wait for the server, whose request is itself
- * cut off at the timeout. Bounded by that timeout and never throws: sign-out
- * must not hang on a slow network, so a browser unsubscribe that is still
- * pending when it expires can outlast sign-out.
+ * because the unsubscribe route is authenticated. Also notifies the Android
+ * companion app bridge so native FCM registration is cleared before logout.
  */
 export async function releasePushForSignOut(timeoutMs = 3000): Promise<void> {
-  if (detectPushSupport().kind !== 'supported') return;
+  const androidTask = releaseAndroidNativePush(timeoutMs).catch(() => undefined);
 
-  const work = (async () => {
+  if (detectPushSupport().kind !== 'supported') {
+    await androidTask;
+    return;
+  }
+
+  const webPushTask = (async () => {
     const registration = await navigator.serviceWorker.getRegistration('/');
     const subscription = await registration?.pushManager.getSubscription();
     if (!subscription) return;
     await dropSubscription(subscription, timeoutMs);
-  })();
+  })().catch(() => undefined);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, timeoutMs);
   });
   try {
-    await Promise.race([work.catch(() => undefined), expired]);
+    await Promise.race([Promise.all([androidTask, webPushTask]), expired]);
   } finally {
     clearTimeout(timer);
   }

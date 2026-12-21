@@ -387,4 +387,25 @@ describe('CallRequestStore', () => {
     expect(buildCallDeepLink('call_abc12345', 'answer')).toBe('/?call=call_abc12345&action=answer');
     expect(buildCallDeepLink('call_abc12345', 'decline')).toBe('/?call=call_abc12345&action=decline');
   });
+
+  it('logs a warning for malformed quiet hours and cancels waitForResolution when signal aborts', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warnSpy.mockClear();
+    expect(parseQuietHours('24:00-08:00')).toBeNull();
+    expect(parseQuietHours('11pm-8am')).toBeNull();
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    warnSpy.mockRestore();
+
+    const store = makeStore();
+    const created = store.create(CALL);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const controller = new AbortController();
+    const pending = store.waitForResolution(created.request.id, 30_000, controller.signal);
+    controller.abort();
+    const result = await pending;
+    expect(result?.id).toBe(created.request.id);
+    expect(result?.state).toBe('ringing');
+  });
 });

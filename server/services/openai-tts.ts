@@ -23,6 +23,10 @@ export interface OpenAITTSError {
   message: string;
 }
 
+const LEGACY_SPEECH_MODELS = new Set(['tts-1', 'tts-1-hd']);
+const LEGACY_UNSUPPORTED_VOICES = new Set(['ballad', 'cedar', 'marin', 'verse']);
+const LEGACY_FALLBACK_VOICE = 'nova';
+
 /**
  * Generate speech via OpenAI TTS API.
  * Returns the audio buffer on success, or an error object.
@@ -46,7 +50,10 @@ export async function synthesizeOpenAI(
       config.openaiApiKey,
     );
   }
-  const effectiveVoice = voice || ttsConfig.voice;
+  const requestedVoice = voice || ttsConfig.voice;
+  const effectiveVoice = LEGACY_SPEECH_MODELS.has(effectiveModel) && LEGACY_UNSUPPORTED_VOICES.has(requestedVoice)
+    ? LEGACY_FALLBACK_VOICE
+    : requestedVoice;
 
   const resp = await fetch(OPENAI_TTS_URL, {
     method: 'POST',

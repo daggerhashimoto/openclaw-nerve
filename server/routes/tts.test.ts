@@ -353,5 +353,39 @@ describe('TTS routes', () => {
       });
       expect(res.status).toBe(400);
     });
+
+    it('rejects Object.prototype property names like constructor and __proto__', async () => {
+      mockDeps();
+      const app = await buildApp();
+      const res1 = await app.request('/api/tts/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"constructor":{}}',
+      });
+      expect(res1.status).toBe(400);
+
+      const res2 = await app.request('/api/tts/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"__proto__":{}}',
+      });
+      expect(res2.status).toBe(400);
+    });
+
+    it('returns 500 when persisting config fails', async () => {
+      mockDeps();
+      const ttsConfigMod = await import('../lib/tts-config.js');
+      vi.mocked(ttsConfigMod.updateTTSConfig).mockImplementationOnce(() => {
+        throw new Error('ENOSPC');
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const app = await buildApp();
+      const res = await app.request('/api/tts/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ edge: { voice: 'en-US-GuyNeural' } }),
+      });
+      expect(res.status).toBe(500);
+    });
   });
 });

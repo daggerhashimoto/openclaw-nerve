@@ -174,7 +174,7 @@ function validateTTSPatch(patch: unknown): string | null {
     return 'Body must be a JSON object';
   }
   for (const [key, val] of Object.entries(patch as Record<string, unknown>)) {
-    if (!(key in TTS_CONFIG_SCHEMA)) return `Unknown section: "${key}"`;
+    if (!Object.hasOwn(TTS_CONFIG_SCHEMA, key)) return `Unknown section: "${key}"`;
     if (typeof val !== 'object' || val === null || Array.isArray(val)) {
       return `"${key}" must be an object`;
     }
@@ -190,15 +190,21 @@ function validateTTSPatch(patch: unknown): string | null {
 
 /** PUT /api/tts/config — partial update TTS voice config */
 app.put('/api/tts/config', rateLimitGeneral, async (c) => {
+  let patch: unknown;
   try {
-    const patch = await c.req.json();
-    const err = validateTTSPatch(patch);
-    if (err) return c.text(err, 400);
-    const updated = updateTTSConfig(patch);
-    return c.json(updated);
+    patch = await c.req.json();
   } catch (err) {
-    console.error('[tts-config] update error:', (err as Error).message);
+    console.error('[tts-config] parse error:', (err as Error).message);
     return c.text('Invalid config', 400);
+  }
+  const err = validateTTSPatch(patch);
+  if (err) return c.text(err, 400);
+  try {
+    const updated = updateTTSConfig(patch as Record<string, unknown>);
+    return c.json(updated);
+  } catch (saveErr) {
+    console.error('[tts-config] save error:', (saveErr as Error).message);
+    return c.text('Failed to save TTS config', 500);
   }
 });
 

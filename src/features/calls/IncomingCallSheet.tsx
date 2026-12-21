@@ -227,7 +227,7 @@ export function IncomingCallSheet({ view, agentName, agentHue, onAnswer, onDecli
                 type="button"
                 onClick={onDecline}
                 disabled={pending !== null}
-                className="flex size-14 items-center justify-center rounded-full bg-destructive text-white shadow-md disabled:opacity-50"
+                className="flex size-14 items-center justify-center rounded-full bg-destructive text-destructive-foreground shadow-md disabled:opacity-50"
                 aria-label={`Decline call from ${agentName}`}
                 data-testid="incoming-call-decline"
               >

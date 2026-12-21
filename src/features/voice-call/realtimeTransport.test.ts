@@ -262,4 +262,46 @@ describe('opening context', () => {
     );
     expect(sent.filter((e) => e.type === 'response.create')).toHaveLength(2);
   });
+
+  it('aborts in-flight waitAgent requests when stop() is called', async () => {
+    const { transport, receive } = makeTransport();
+    let capturedSignal: AbortSignal | undefined;
+    vi.mocked(voiceCallApi.toolCall).mockResolvedValueOnce({ runId: 'run-abort' } as never);
+    vi.mocked(voiceCallApi.waitAgent).mockImplementationOnce((_runId, _timeout, options) => {
+      capturedSignal = options?.signal;
+      return new Promise(() => {});
+    });
+
+    receive(consultCall('call-abort'));
+    await vi.waitFor(() => expect(capturedSignal).toBeDefined());
+    expect(capturedSignal?.aborted).toBe(false);
+
+    transport.stop();
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  it('notifies and fails after grace timeout on sustained disconnected state', () => {
+    vi.useFakeTimers();
+    try {
+      const { transport, callbacks } = makeTransport();
+      const fakePeer = {
+        connectionState: 'disconnected',
+        iceConnectionState: 'disconnected',
+        close: vi.fn(),
+        ontrack: null,
+        onconnectionstatechange: null,
+        oniceconnectionstatechange: null,
+      };
+      (transport as unknown as { peer: unknown }).peer = fakePeer;
+      (transport as unknown as { handleConnectionState: (s: string) => void }).handleConnectionState('disconnected');
+
+      expect(callbacks.onNotice).toHaveBeenCalledWith('Connection interrupted, reconnecting…');
+      expect(callbacks.onFatal).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(10_000);
+      expect(callbacks.onFatal).toHaveBeenCalledWith('The realtime connection dropped');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

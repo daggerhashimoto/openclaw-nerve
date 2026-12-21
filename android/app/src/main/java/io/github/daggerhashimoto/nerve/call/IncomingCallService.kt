@@ -46,9 +46,10 @@ class IncomingCallService : Service() {
         }
 
         fun ringWithoutService(context: Context, message: CallMessage.Incoming, deadline: Long) {
+            val app = context.applicationContext
             CallState.setRinging(message.id)
             CallState.publishFallback(message) {
-                CallNotifications.showFallback(context, message, deadline)
+                CallNotifications.showFallback(app, message, deadline)
             }
             Handler(Looper.getMainLooper()).postDelayed({
                 // B's deadline: A may still be the service's call and should get
@@ -61,21 +62,21 @@ class IncomingCallService : Service() {
                 )
                 if (end.applyRinging) CallState.setRingingIf(message.id, end.ringing)
                 val claim = CallState.claimFallback(message.id) {
-                    CallNotifications.cancelFallback(context)
+                    CallNotifications.cancelFallback(app)
                 }
-                if (claim.granted && CallGuards.shouldShowMissed(missed = true, isTest = message.isTest)) {
-                    CallNotifications.showMissed(context, message.id, message.agentName, message.reason)
+                if (CallGuards.shouldShowFallbackMissed(claim.message, CallState.hasEnded(message.id))) {
+                    CallNotifications.showMissed(app, message.id, message.agentName, message.reason)
                 }
                 if (end.finishCurrent != null) {
                     sendEnd(
-                        context,
+                        app,
                         end.finishCurrent,
                         CallState.endedMissed(end.finishCurrent),
                         "Agent",
                     )
                 }
                 // A service call kept alive for this fallback can now stop.
-                stopServiceIfIdle(context)
+                stopServiceIfIdle(app)
             }, (deadline - System.currentTimeMillis()).coerceAtLeast(0))
         }
 
@@ -89,7 +90,51 @@ class IncomingCallService : Service() {
         fun resume(context: Context) = command(context, ACTION_RESUME)
 
         /** The call was answered on this phone. */
-        fun answered(context: Context, id: String) = command(context, ACTION_ANSWERED, id)
+        fun answered(context: Context, id: String) {
+            CallState.markEnded(id, missed = false)
+            command(context, ACTION_ANSWERED, id)
+        }
+
+        /**
+         * Stop ringing locally for a declined call without posting to Nerve.
+         * Safe to invoke from [CallDeclineReceiver] in the background when the
+         * service was refused and only the fallback notification is showing.
+         */
+        fun declineLocally(context: Context, id: String) {
+            val app = context.applicationContext
+            CallState.markEnded(id, missed = false)
+            when (CallGuards.endAction(CallState.currentId, CallState.ringingId, id, CallState.fallbackOwnerId())) {
+                CallGuards.EndAction.FINISH_CURRENT -> {
+                    try {
+                        app.startService(
+                            Intent(app, IncomingCallService::class.java)
+                                .setAction(ACTION_ANSWERED)
+                                .putExtra(EXTRA_ID, id),
+                        )
+                    } catch (_: Exception) {
+                        stopEverything(app)
+                    }
+                }
+                CallGuards.EndAction.FINISH_FALLBACK,
+                CallGuards.EndAction.CANCEL_FALLBACK -> {
+                    val end = CallGuards.afterFallbackEnds(
+                        current = CallState.currentId,
+                        fallback = id,
+                        ringingNow = CallState.ringingId,
+                        hasEnded = CallState::hasEnded,
+                    )
+                    if (end.applyRinging) CallState.setRingingIf(id, end.ringing)
+                    CallState.claimFallback(id) {
+                        CallNotifications.cancelFallback(app)
+                    }
+                    if (end.finishCurrent != null) {
+                        sendEnd(app, end.finishCurrent, CallState.endedMissed(end.finishCurrent), "Agent")
+                    }
+                    stopServiceIfIdle(app)
+                }
+                CallGuards.EndAction.IGNORE -> Unit
+            }
+        }
 
         fun declineIntent(context: Context, message: CallMessage.Incoming): Intent =
             Intent(context, IncomingCallService::class.java)
@@ -99,10 +144,26 @@ class IncomingCallService : Service() {
                 .putExtra(EXTRA_MESSAGE, message.toJson())
 
         fun decline(context: Context, message: CallMessage.Incoming) {
+            CallState.markEnded(message.id, missed = false)
             try {
                 context.startService(declineIntent(context, message))
             } catch (_: Exception) {
-                stopEverything(context)
+                val app = context.applicationContext
+                declineLocally(app, message.id)
+                val path = message.declinePath ?: return
+                val origin = Prefs(app).origin ?: return
+                val cookie = try {
+                    NerveApi.sessionCookie(origin)
+                } catch (_: Exception) {
+                    null
+                }
+                NerveApi.io.execute {
+                    try {
+                        NerveApi.request(origin, cookie, "POST", path)
+                    } catch (_: Exception) {
+                        // Unreachable: Nerve times the call out as missed instead.
+                    }
+                }
             }
         }
 
@@ -284,7 +345,7 @@ class IncomingCallService : Service() {
             false
         }
         if (!promoted) {
-            ringWithoutService(this, message, deadline)
+            ringWithoutService(applicationContext, message, deadline)
             if (previous == null) stopSelf()
             return
         }
@@ -372,6 +433,7 @@ class IncomingCallService : Service() {
             if (isIdle()) stopSelf()
             return
         }
+        CallState.markEnded(message.id, missed = false)
         val path = message.declinePath
         val origin = Prefs(this).origin
         // Keep the (no longer foreground) service started until the request is

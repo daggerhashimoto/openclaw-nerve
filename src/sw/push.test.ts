@@ -488,6 +488,46 @@ describe('pushsubscriptionchange', () => {
     expect(body.applicationServerKey).toBe(uint8ArrayToUrlBase64(key));
   });
 
+  it('re-subscribes with a fresh server key when /api/push/subscribe returns 409', async () => {
+    const { dispatch, subscribe } = createScope();
+    const oldKey = new Uint8Array(65).fill(7);
+    const freshKey = new Uint8Array(65).fill(9);
+    const freshPublicKey = uint8ArrayToUrlBase64(freshKey);
+    const unsubscribe = vi.fn().mockResolvedValue(true);
+    const staleSub = {
+      ...newSubscription('https://fcm.googleapis.com/fcm/send/stale', oldKey),
+      unsubscribe,
+    };
+    subscribe.mockResolvedValue(newSubscription('https://fcm.googleapis.com/fcm/send/rotated', freshKey));
+
+    let subscribeAttempts = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/push/public-key') {
+        return { ok: true, status: 200, json: async () => ({ publicKey: freshPublicKey }) };
+      }
+      subscribeAttempts += 1;
+      if (subscribeAttempts === 1) {
+        return { ok: false, status: 409, json: async () => ({ error: 'key rotated' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    });
+
+    await dispatch('pushsubscriptionchange', {
+      oldSubscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/older', options: {} },
+      newSubscription: staleSub,
+    });
+
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    const posts = fetchMock.mock.calls.filter(([url]) => url === '/api/push/subscribe');
+    expect(posts).toHaveLength(2);
+    expect(JSON.parse(posts[1][1].body)).toEqual({
+      subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/rotated', keys: { p256dh: 'p', auth: 'a' } },
+      applicationServerKey: freshPublicKey,
+      oldEndpoint: 'https://fcm.googleapis.com/fcm/send/older',
+    });
+  });
+
   it('swallows network failures so the event never rejects', async () => {
     const { dispatch } = createScope();
     fetchMock.mockRejectedValue(new Error('offline'));

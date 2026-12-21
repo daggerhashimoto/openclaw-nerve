@@ -45,10 +45,20 @@ class RecordingSignal(
     /** The watcher (and polling) is still useful. */
     val watching: Boolean get() = state != State.UNAVAILABLE
 
-    /** The page was granted the microphone. [supported]: a per-app signal exists here (Android 11+). */
-    fun start(now: Long, supported: Boolean) {
-        state = if (supported) State.WAITING else State.UNAVAILABLE
+    /**
+     * The page was granted the microphone. [supported]: a per-app signal exists
+     * here (Android 11+); [pageManaged]: the page explicitly reports call
+     * lifecycle via `call-active`, so the recording watchdog is disabled.
+     */
+    fun start(now: Long, supported: Boolean, pageManaged: Boolean = false) {
+        state = if (supported && !pageManaged) State.WAITING else State.UNAVAILABLE
         startedAt = now
+        silentSince = null
+    }
+
+    /** The page opted into explicit call lifecycle reporting: drop the watchdog. */
+    fun disable() {
+        state = State.UNAVAILABLE
         silentSince = null
     }
 

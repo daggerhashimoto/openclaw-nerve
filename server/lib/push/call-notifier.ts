@@ -163,6 +163,15 @@ export function createWebPushCallNotifier(options: WebPushCallNotifierOptions = 
   // still waiting on its name lookup can see that the call is over. The
   // cancel's finally removes the id once its own send has settled.
   const endedCalls = new Set<string>();
+  const ringStatus = new Map<string, 'sent' | 'skipped'>();
+
+  const recordRingStatus = (id: string, status: 'sent' | 'skipped') => {
+    ringStatus.set(id, status);
+    if (ringStatus.size > 500) {
+      const oldest = ringStatus.keys().next().value;
+      if (oldest !== undefined) ringStatus.delete(oldest);
+    }
+  };
 
   return {
     onIncomingCall(request) {
@@ -170,12 +179,22 @@ export function createWebPushCallNotifier(options: WebPushCallNotifierOptions = 
       // over (or ends while the name lookup runs) must not ring.
       if (request.state !== 'ringing') return Promise.resolve();
       return inOrder(request.id, async () => {
-        if (endedCalls.has(request.id)) return;
+        if (endedCalls.has(request.id)) {
+          recordRingStatus(request.id, 'skipped');
+          return;
+        }
         const agentName = await nameFor(request.agentId);
-        if (endedCalls.has(request.id)) return;
+        if (endedCalls.has(request.id)) {
+          recordRingStatus(request.id, 'skipped');
+          return;
+        }
         const remainingMs = request.ringUntil - now();
-        if (remainingMs <= 0) return;
+        if (remainingMs <= 0) {
+          recordRingStatus(request.id, 'skipped');
+          return;
+        }
         const ttl = Math.max(1, Math.ceil(remainingMs / 1000));
+        recordRingStatus(request.id, 'sent');
         await deliver(send, buildIncomingCallPush(request, agentName), 'ring', { ttl });
       });
     },
@@ -183,10 +202,12 @@ export function createWebPushCallNotifier(options: WebPushCallNotifierOptions = 
       endedCalls.add(request.id);
       return inOrder(request.id, async () => {
         try {
+          if (ringStatus.get(request.id) === 'skipped') return;
           const agentName = await nameFor(request.agentId);
           await deliver(send, buildCallEndedPush(request, agentName), 'cancel', { ttl: CALL_CANCEL_TTL_SECONDS });
         } finally {
           endedCalls.delete(request.id);
+          ringStatus.delete(request.id);
         }
       });
     },

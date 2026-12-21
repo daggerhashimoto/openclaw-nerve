@@ -8,6 +8,7 @@
  */
 
 import { Hono } from 'hono';
+import { z } from 'zod';
 import { config } from '../lib/config.js';
 import { DEFAULT_VOICE_PHRASES, SUPPORTED_LANGUAGES } from '../lib/constants.js';
 import {
@@ -16,6 +17,20 @@ import {
   hasCustomPhrases,
   setLanguagePhrases,
 } from '../lib/voice-phrases.js';
+import { rateLimitGeneral } from '../middleware/rate-limit.js';
+
+const MAX_PHRASES_PER_LIST = 50;
+const MAX_PHRASE_LENGTH = 100;
+
+const phraseListSchema = z
+  .array(z.string().max(MAX_PHRASE_LENGTH, `Phrase too long (max ${MAX_PHRASE_LENGTH} chars)`))
+  .max(MAX_PHRASES_PER_LIST, `Too many phrases (max ${MAX_PHRASES_PER_LIST})`);
+
+const updatePhrasesSchema = z.object({
+  stopPhrases: phraseListSchema.optional(),
+  cancelPhrases: phraseListSchema.optional(),
+  wakePhrases: phraseListSchema.optional(),
+});
 
 const app = new Hono();
 
@@ -24,7 +39,7 @@ const app = new Hono();
  * Client uses these for voice recognition matching.
  * Query param `lang` overrides the server config language.
  */
-app.get('/api/voice-phrases', (c) => {
+app.get('/api/voice-phrases', rateLimitGeneral, (c) => {
   const lang = (c.req.query('lang') || config.language || 'en').toLowerCase();
   return c.json(getVoicePhrases(lang));
 });
@@ -33,12 +48,12 @@ app.get('/api/voice-phrases', (c) => {
  * GET /api/voice-phrases/status — which languages have custom phrases.
  * Used by the UI to decide whether to show the configuration modal.
  */
-app.get('/api/voice-phrases/status', (c) => {
+app.get('/api/voice-phrases/status', rateLimitGeneral, (c) => {
   const status: Record<string, { configured: boolean; hasDefaults: boolean }> = {};
   for (const lang of SUPPORTED_LANGUAGES) {
     status[lang.code] = {
       configured: hasCustomPhrases(lang.code),
-      hasDefaults: lang.code in DEFAULT_VOICE_PHRASES,
+      hasDefaults: Object.hasOwn(DEFAULT_VOICE_PHRASES, lang.code),
     };
   }
   return c.json(status);
@@ -48,11 +63,11 @@ app.get('/api/voice-phrases/status', (c) => {
  * GET /api/voice-phrases/:lang — phrases for a specific language (no English merge).
  * Returns custom phrases if set, otherwise defaults, otherwise null.
  */
-app.get('/api/voice-phrases/:lang', (c) => {
+app.get('/api/voice-phrases/:lang', rateLimitGeneral, (c) => {
   const lang = c.req.param('lang').toLowerCase();
   const custom = getLanguagePhrases(lang);
   if (custom) return c.json({ source: 'custom', ...custom });
-  const defaults = DEFAULT_VOICE_PHRASES[lang];
+  const defaults = Object.hasOwn(DEFAULT_VOICE_PHRASES, lang) ? DEFAULT_VOICE_PHRASES[lang] : undefined;
   if (defaults) return c.json({ source: 'defaults', ...defaults });
   return c.json({ source: 'none', stopPhrases: [], cancelPhrases: [] });
 });
@@ -60,28 +75,42 @@ app.get('/api/voice-phrases/:lang', (c) => {
 /**
  * PUT /api/voice-phrases/:lang — save custom phrases for a language.
  */
-app.put('/api/voice-phrases/:lang', async (c) => {
+app.put('/api/voice-phrases/:lang', rateLimitGeneral, async (c) => {
   const lang = c.req.param('lang').toLowerCase();
   const valid = SUPPORTED_LANGUAGES.some(l => l.code === lang) || lang === 'en';
   if (!valid) return c.text(`Unsupported language: ${lang}`, 400);
 
+  let rawBody: unknown;
   try {
-    const body = await c.req.json() as { stopPhrases?: string[]; cancelPhrases?: string[]; wakePhrases?: string[] };
-    if (!body.stopPhrases && !body.cancelPhrases && !body.wakePhrases) {
-      return c.text('At least one of stopPhrases, cancelPhrases, or wakePhrases required', 400);
-    }
+    rawBody = await c.req.json();
+  } catch {
+    return c.text('Invalid JSON body', 400);
+  }
 
-    // Merge with existing or defaults
-    const existing = getLanguagePhrases(lang) || DEFAULT_VOICE_PHRASES[lang] || { stopPhrases: [], cancelPhrases: [] };
+  const parsed = updatePhrasesSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.text(parsed.error.issues[0]?.message || 'Invalid phrases payload', 400);
+  }
+
+  const body = parsed.data;
+  if (!body.stopPhrases && !body.cancelPhrases && !body.wakePhrases) {
+    return c.text('At least one of stopPhrases, cancelPhrases, or wakePhrases required', 400);
+  }
+
+  try {
+    const existing = getLanguagePhrases(lang)
+      || (Object.hasOwn(DEFAULT_VOICE_PHRASES, lang) ? DEFAULT_VOICE_PHRASES[lang] : undefined)
+      || { stopPhrases: [], cancelPhrases: [] };
     setLanguagePhrases(lang, {
-      stopPhrases: Array.isArray(body.stopPhrases) ? body.stopPhrases : existing.stopPhrases,
-      cancelPhrases: Array.isArray(body.cancelPhrases) ? body.cancelPhrases : existing.cancelPhrases,
-      wakePhrases: Array.isArray(body.wakePhrases) ? body.wakePhrases : existing.wakePhrases,
+      stopPhrases: body.stopPhrases ?? existing.stopPhrases,
+      cancelPhrases: body.cancelPhrases ?? existing.cancelPhrases,
+      wakePhrases: body.wakePhrases ?? existing.wakePhrases,
     });
 
     return c.json({ ok: true, lang });
-  } catch {
-    return c.text('Invalid JSON body', 400);
+  } catch (err) {
+    console.error('[voice-phrases] save failed:', (err as Error).message);
+    return c.text('Failed to save voice phrases', 500);
   }
 });
 

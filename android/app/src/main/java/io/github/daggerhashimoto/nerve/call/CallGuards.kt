@@ -173,6 +173,14 @@ object CallGuards {
     fun shouldShowMissed(missed: Boolean, isTest: Boolean): Boolean = missed && !isTest
 
     /**
+     * Whether a fallback ring's deadline timer should post a missed-call
+     * notification. If the fallback was already claimed (answered, declined,
+     * cancelled, or replaced), [claimedMessage] is null and no missed note is shown.
+     */
+    fun shouldShowFallbackMissed(claimedMessage: CallMessage.Incoming?, hasEnded: Boolean): Boolean =
+        claimedMessage != null && !hasEnded && shouldShowMissed(missed = true, isTest = claimedMessage.isTest)
+
+    /**
      * Whether the fallback notification belongs to the call being finished.
      * Finishing service call A may leave fallback B ringing (another call owns
      * it), but a fallback A posted by a failed duplicate ring of A must go with

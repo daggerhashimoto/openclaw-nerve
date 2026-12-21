@@ -112,3 +112,56 @@ describe('startRingVibration', () => {
     expect(() => stop()).not.toThrow();
   });
 });
+
+describe('primeCallAudio', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('resumes AudioContext synchronously in gesture and keeps listeners until running', async () => {
+    vi.resetModules();
+    let state = 'suspended';
+    const resume = vi.fn(() => {
+      if (resume.mock.calls.length >= 2) {
+        state = 'running';
+      }
+      return Promise.resolve();
+    });
+    class FakeAudioContext {
+      get state() {
+        return state;
+      }
+      resume = resume;
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+
+    const listeners = new Map<string, EventListener>();
+    const target = {
+      addEventListener: vi.fn((type: string, fn: EventListener) => {
+        listeners.set(type, fn);
+      }),
+      removeEventListener: vi.fn((type: string) => {
+        listeners.delete(type);
+      }),
+    };
+
+    const { primeCallAudio } = await import('./tones');
+    primeCallAudio(target as unknown as Window);
+
+    const pointerHandler = listeners.get('pointerdown');
+    expect(pointerHandler).toBeDefined();
+
+    pointerHandler?.(new Event('pointerdown'));
+    expect(resume).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    expect(listeners.has('pointerdown')).toBe(true);
+
+    pointerHandler?.(new Event('pointerdown'));
+    expect(resume).toHaveBeenCalledTimes(2);
+    await Promise.resolve();
+    expect(listeners.has('pointerdown')).toBe(false);
+    expect(listeners.has('keydown')).toBe(false);
+    expect(listeners.has('touchstart')).toBe(false);
+  });
+});

@@ -255,6 +255,30 @@ object PushRegistrar {
     }
 
     /**
+     * The operator signed out inside the WebView. Delete this device from Nerve
+     * while the session cookie is still valid, clear local registration state,
+     * and rotate the payload key so any push already in flight cannot be opened.
+     * Does not set `pushOptedOut`, so signing back in registers automatically.
+     */
+    fun signOut(context: Context, done: (() -> Unit)? = null) {
+        val app = context.applicationContext
+        val prefs = Prefs(app)
+        val origin = prefs.origin
+        val id = prefs.deviceId
+        prefs.clearRegistration()
+        prefs.rotatePayloadKey()
+        prefs.lastRegistrationAttempt = 0
+        prefs.pushStatus = STATUS_NOT_SIGNED_IN
+        if (origin == null || id == null) {
+            done?.invoke()
+            return
+        }
+        NerveApi.async(origin, "DELETE", "/api/native/devices/$id") { _ ->
+            done?.invoke()
+        }
+    }
+
+    /**
      * The Nerve URL changed. Forget the registration with the old server and
      * tell it so (best effort, with that server's own cookie), and start over
      * with a new payload key, so pushes the old server still sends can't be

@@ -106,25 +106,31 @@ export function getSharedAudioContext(): AudioContextLike | null {
 
 let primed = false;
 
-/** Unlock call audio on the first user gesture so later rings are audible. */
+/** Unlock call audio synchronously inside a user gesture so later rings are audible on Safari/iOS. */
 export function primeCallAudio(target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window): void {
   if (primed) return;
   primed = true;
-  const unlock = () => {
+  const cleanup = () => {
     target.removeEventListener('pointerdown', unlock, true);
     target.removeEventListener('keydown', unlock, true);
-    const finish = () => {
-      const ctx = getSharedAudioContext();
-      if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
-    };
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => { setTimeout(finish, 0); });
-    } else {
-      finish();
+    target.removeEventListener('touchstart', unlock, true);
+  };
+  const unlock = () => {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'running') {
+      cleanup();
+      return;
     }
+    void ctx.resume().then(() => {
+      if (ctx.state === 'running') {
+        cleanup();
+      }
+    }).catch(() => undefined);
   };
   target.addEventListener('pointerdown', unlock, true);
   target.addEventListener('keydown', unlock, true);
+  target.addEventListener('touchstart', unlock, true);
 }
 
 // ── Tone player ──────────────────────────────────────────────────────

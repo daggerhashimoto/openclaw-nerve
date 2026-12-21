@@ -89,9 +89,9 @@ describe('audio-feedback', () => {
       const fetchCalls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls;
       const urls = fetchCalls.map((c: string[]) => c[0]);
       expect(urls).toContain('/sounds/wake.mp3');
-      expect(urls).toContain('/sounds/send.ogg');
-      expect(urls).toContain('/sounds/cancel.ogg');
-      expect(urls).toContain('/sounds/notify.ogg');
+      expect(urls).toContain('/sounds/send.mp3');
+      expect(urls).toContain('/sounds/cancel.mp3');
+      expect(urls).toContain('/sounds/notify.mp3');
     });
 
     it('should decode audio data for each file', () => {
@@ -117,6 +117,23 @@ describe('audio-feedback', () => {
       expect(fetchMock).toHaveBeenCalledTimes(5);
       audio.playWakePing();
       expect(mockStart).toHaveBeenCalledOnce();
+    });
+    it('caches permanent decodeAudioData failures so broken assets never re-fetch on subsequent plays', async () => {
+      vi.resetModules();
+      const audio = await import('./audio-feedback');
+      const fetchMock = vi.mocked(globalThis.fetch);
+      fetchMock.mockClear();
+      mockDecodeAudioData.mockRejectedValueOnce(new Error('EncodingError'));
+
+      audio.setUiSoundVolume(1);
+      audio.playSubmitPing();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      audio.playSubmitPing();
+      audio.playSubmitPing();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
 

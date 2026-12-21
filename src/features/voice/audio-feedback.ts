@@ -8,6 +8,7 @@ let outputGain: GainNode | null = null;
 let uiSoundVolume = 1;
 const bufferCache = new Map<string, AudioBuffer>();
 const loadingCache = new Map<string, Promise<AudioBuffer | null>>();
+const failedDecodeCache = new Set<string>();
 
 /**
  * Clamp a UI sound volume to 0 (silent) through 1 (full), rounded to whole percent so the value the
@@ -40,19 +41,27 @@ function getOutputGain(): GainNode {
 
 /** Preload an audio file into an AudioBuffer. */
 function preloadSound(path: string): Promise<AudioBuffer | null> {
+  if (failedDecodeCache.has(path)) return Promise.resolve(null);
   const existing = loadingCache.get(path);
   if (existing) return existing;
 
   const promise = (async () => {
+    let arrayBuffer: ArrayBuffer;
     try {
       const resp = await fetch(path);
       if (!resp.ok) return null;
-      const arrayBuffer = await resp.arrayBuffer();
+      arrayBuffer = await resp.arrayBuffer();
+    } catch {
+      return null;
+    }
+
+    try {
       if (!audioCtx) audioCtx = new AudioContext(UI_AUDIO_CONTEXT_OPTIONS);
       const buffer = await audioCtx.decodeAudioData(arrayBuffer);
       bufferCache.set(path, buffer);
       return buffer;
     } catch {
+      failedDecodeCache.add(path);
       return null;
     }
   })().finally(() => loadingCache.delete(path));
@@ -61,23 +70,27 @@ function preloadSound(path: string): Promise<AudioBuffer | null> {
   return promise;
 }
 
-const SOUND_PATHS = ['/sounds/wake.mp3', '/sounds/send.ogg', '/sounds/cancel.ogg', '/sounds/notify.ogg'];
+const SOUND_PATHS = ['/sounds/wake.mp3', '/sounds/send.mp3', '/sounds/cancel.mp3', '/sounds/notify.mp3'];
 /** Warm after startup, or immediately when voice input needs sound. */
 export function warmSounds(): void {
   if (uiSoundVolume === 0 || typeof window === 'undefined') return;
-  SOUND_PATHS.forEach(path => { if (!bufferCache.has(path)) void preloadSound(path); });
+  SOUND_PATHS.forEach(path => {
+    if (!bufferCache.has(path) && !failedDecodeCache.has(path)) {
+      void preloadSound(path);
+    }
+  });
 }
 
 function playSound(path: string, playbackRate = 1): void {
   try {
-    if (uiSoundVolume === 0) return;
+    if (uiSoundVolume === 0 || failedDecodeCache.has(path)) return;
     if (!audioCtx) audioCtx = new AudioContext(UI_AUDIO_CONTEXT_OPTIONS);
     if (audioCtx.state === 'suspended') audioCtx.resume();
 
     const buffer = bufferCache.get(path);
     if (!buffer) {
       // Not yet loaded — trigger preload for next time, skip this play
-      preloadSound(path);
+      void preloadSound(path);
       return;
     }
 
@@ -109,15 +122,15 @@ export function playWakePing(): void {
 
 /** Play confirmation sound when voice input is submitted. */
 export function playSubmitPing(): void {
-  playSound('/sounds/send.ogg');
+  playSound('/sounds/send.mp3');
 }
 
 /** Play cancel sound when voice input is cancelled. */
 export function playCancelPing(): void {
-  playSound('/sounds/cancel.ogg');
+  playSound('/sounds/cancel.mp3');
 }
 
 /** Simple notification ping (used for chat completion sounds) */
 export function playPing(): void {
-  playSound('/sounds/notify.ogg');
+  playSound('/sounds/notify.mp3');
 }

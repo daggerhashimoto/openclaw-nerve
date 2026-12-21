@@ -58,4 +58,19 @@ describe('OpenAI TTS model routing', () => {
     expect(payload).toMatchObject({ model: 'gpt-4o-mini-tts', voice: 'nova', input: 'Hello Shaun' });
     expect(fetchMock.mock.calls[0]![1]!.signal).toBeInstanceOf(AbortSignal);
   });
+
+  it('falls back to a supported voice when legacy tts-1 receives a gpt-4o-mini-tts-only voice', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => ({
+      ok: true,
+      arrayBuffer: async () => Uint8Array.of(1, 2, 3).buffer,
+    } as Response));
+    vi.stubGlobal('fetch', fetchMock);
+    const { synthesizeOpenAI } = await import('./openai-tts.js');
+
+    const result = await synthesizeOpenAI('Hello Shaun', 'ballad', 'tts-1');
+
+    expect(result.ok).toBe(true);
+    const payload = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
+    expect(payload).toMatchObject({ model: 'tts-1', voice: 'nova', input: 'Hello Shaun' });
+  });
 });

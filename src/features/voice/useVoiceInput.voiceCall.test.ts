@@ -336,4 +336,91 @@ describe('useVoiceInput regressions', () => {
     expect(onTranscription).toHaveBeenCalledWith('first part and the rest');
     expect(result.current.voiceState).toBe('idle');
   });
+
+  it('recovers cleanly from recording when the audio track ends unexpectedly', async () => {
+    const track = { stop: vi.fn(), onended: null as (() => void) | null };
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockResolvedValueOnce({
+      getTracks: () => [track],
+    } as unknown as MediaStream);
+
+    const onTranscription = vi.fn();
+    const { result } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en', 0, 'local'));
+
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    expect(result.current.voiceState).toBe('recording');
+    expect(track.onended).toBeTypeOf('function');
+
+    act(() => {
+      track.onended?.();
+    });
+
+    expect(result.current.voiceState).toBe('idle');
+    expect(result.current.error).toMatch(/disconnected/i);
+  });
+
+  it('deduplicates onerror+onend restarts with exponential backoff and caps repeated errors', () => {
+    const onTranscription = vi.fn();
+    const { result } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en'));
+
+    act(() => {
+      result.current.startWakeWordListener();
+      vi.advanceTimersByTime(250);
+    });
+    expect(recognitionInstances).toHaveLength(1);
+
+    for (let i = 0; i < 6; i++) {
+      const current = recognitionInstances[recognitionInstances.length - 1];
+      act(() => {
+        current.onerror?.({ error: 'network' });
+        current.onend?.();
+        vi.advanceTimersByTime(60_000);
+      });
+    }
+
+    const instancesAtCap = recognitionInstances.length;
+    expect(instancesAtCap).toBe(6);
+    expect(result.current.voiceState).toBe('idle');
+    expect(result.current.error).toMatch(/repeated errors/i);
+
+    act(() => {
+      vi.advanceTimersByTime(120_000);
+    });
+    expect(recognitionInstances).toHaveLength(instancesAtCap);
+  });
+
+  it('resets wake trigger after a getUserMedia failure so a later wake phrase works', async () => {
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockRejectedValueOnce(new Error('Device busy'));
+
+    const onTranscription = vi.fn();
+    const { result } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en'));
+
+    act(() => {
+      result.current.startWakeWordListener();
+      vi.advanceTimersByTime(250);
+    });
+
+    const firstRec = recognitionInstances[recognitionInstances.length - 1];
+    await act(async () => {
+      firstRec.onresult?.({
+        resultIndex: 0,
+        results: [{ 0: { transcript: 'hey nerve' }, isFinal: true, length: 1 }],
+      });
+      await vi.advanceTimersByTimeAsync(700);
+    });
+
+    expect(result.current.voiceState).toBe('listening');
+
+    const nextRec = recognitionInstances[recognitionInstances.length - 1];
+    await act(async () => {
+      nextRec.onresult?.({
+        resultIndex: 0,
+        results: [{ 0: { transcript: 'hey nerve' }, isFinal: true, length: 1 }],
+      });
+      await vi.advanceTimersByTimeAsync(700);
+    });
+
+    expect(result.current.voiceState).toBe('recording');
+  });
 });

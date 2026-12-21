@@ -16,6 +16,7 @@ import type { VoiceTranscriptLine } from './types';
 const OFFER_TIMEOUT_MS = 35_000;
 const CHANNEL_OPEN_TIMEOUT_MS = 25_000;
 const ICE_GATHER_TIMEOUT_MS = 3_000;
+const DISCONNECT_GRACE_MS = 10_000;
 const MAX_TOOL_CALLS = 100;
 
 export interface RealtimeCallCallbacks {
@@ -119,6 +120,8 @@ export class RealtimeCallTransport {
   private closed = false;
   private starting = false;
   private startupError: Error | null = null;
+  private abortController: AbortController | null = null;
+  private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private responseState: ResponseState = 'idle';
   private pendingResponseCreate = false;
   private readonly completedToolCalls = new Set<string>();
@@ -141,6 +144,7 @@ export class RealtimeCallTransport {
     this.closed = false;
     this.starting = true;
     this.startupError = null;
+    this.abortController = new AbortController();
 
     try {
       const peer = new RTCPeerConnection();
@@ -155,13 +159,10 @@ export class RealtimeCallTransport {
         if (stream) this.attachRemoteAudio(stream);
       };
       peer.onconnectionstatechange = () => {
-        if (this.closed) return;
-        const state = peer.connectionState;
-        if (state === 'failed') {
-          this.fail(new Error('The realtime connection failed'));
-        } else if (state === 'closed') {
-          this.fail(new Error('The realtime connection closed'));
-        }
+        this.handleConnectionState(peer.connectionState);
+      };
+      peer.oniceconnectionstatechange = () => {
+        this.handleConnectionState(peer.iceConnectionState);
       };
 
       const channel = peer.createDataChannel('oai-events');
@@ -187,7 +188,10 @@ export class RealtimeCallTransport {
       const sdp = peer.localDescription?.sdp ?? offer.sdp;
       if (!sdp) throw new Error('The browser produced an empty WebRTC offer');
 
-      const answer = await voiceCallApi.offer(this.options.callToken, sdp, { timeoutMs: OFFER_TIMEOUT_MS });
+      const answer = await voiceCallApi.offer(this.options.callToken, sdp, {
+        timeoutMs: OFFER_TIMEOUT_MS,
+        signal: this.getAbortSignal(),
+      });
       if (this.closed) throw this.startupError ?? new Error('The call was cancelled');
       const answerSdp = typeof answer?.sdp === 'string' ? answer.sdp : '';
       if (!answerSdp) throw new Error('The voice provider returned an empty SDP answer');
@@ -258,6 +262,52 @@ export class RealtimeCallTransport {
     } catch {
       if (!this.closed) this.options.callbacks.onPlaybackBlocked();
       return false;
+    }
+  }
+
+  private getAbortSignal(): AbortSignal {
+    if (!this.abortController) {
+      this.abortController = new AbortController();
+    }
+    return this.abortController.signal;
+  }
+
+  private clearDisconnectTimer(): void {
+    if (this.disconnectTimer !== null) {
+      clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+  }
+
+  private handleConnectionState(state: string | undefined): void {
+    if (this.closed || !state) return;
+    if (state === 'connected' || state === 'completed') {
+      this.clearDisconnectTimer();
+      return;
+    }
+    if (state === 'disconnected') {
+      if (this.disconnectTimer === null) {
+        this.options.callbacks.onNotice('Connection interrupted, reconnecting…');
+        this.disconnectTimer = setTimeout(() => {
+          this.disconnectTimer = null;
+          if (this.closed) return;
+          const peer = this.peer;
+          const stillDisconnected = !peer
+            || peer.connectionState === 'disconnected'
+            || peer.iceConnectionState === 'disconnected';
+          if (stillDisconnected) {
+            this.fail(new Error('The realtime connection dropped'));
+          }
+        }, DISCONNECT_GRACE_MS);
+      }
+      return;
+    }
+    if (state === 'failed') {
+      this.clearDisconnectTimer();
+      this.fail(new Error('The realtime connection failed'));
+    } else if (state === 'closed') {
+      this.clearDisconnectTimer();
+      this.fail(new Error('The realtime connection closed'));
     }
   }
 
@@ -399,17 +449,21 @@ export class RealtimeCallTransport {
         this.options.callbacks.onAgentWorking(true);
         this.options.callbacks.onStatus('thinking');
         const args = parseToolArgs(call.args);
-        const started = await voiceCallApi.toolCall({
-          sessionKey: this.options.sessionKey,
-          voiceSessionId: this.options.voiceSessionId,
-          callId: call.callId,
-          name: call.name,
-          args,
-        });
+        const signal = this.getAbortSignal();
+        const started = await voiceCallApi.toolCall(
+          {
+            sessionKey: this.options.sessionKey,
+            voiceSessionId: this.options.voiceSessionId,
+            callId: call.callId,
+            name: call.name,
+            args,
+          },
+          { signal },
+        );
         if (this.closed) return;
         if (!started?.runId) throw new Error('The agent consult did not return a run id');
 
-        const waited = await voiceCallApi.waitAgent(started.runId, 120_000);
+        const waited = await voiceCallApi.waitAgent(started.runId, 120_000, { signal });
         if (this.closed) return;
         this.submitToolResult(call.callId, buildConsultOutput(waited));
         return;
@@ -422,11 +476,14 @@ export class RealtimeCallTransport {
         const mode = typeof args.mode === 'string' && ['status', 'steer', 'cancel', 'followup'].includes(args.mode)
           ? args.mode as 'status' | 'steer' | 'cancel' | 'followup'
           : undefined;
-        const result = await voiceCallApi.steer({
-          sessionKey: this.options.sessionKey,
-          text,
-          ...(mode ? { mode } : {}),
-        });
+        const result = await voiceCallApi.steer(
+          {
+            sessionKey: this.options.sessionKey,
+            text,
+            ...(mode ? { mode } : {}),
+          },
+          { signal: this.getAbortSignal() },
+        );
         if (this.closed) return;
         // The model speaks the result; lead with the Gateway's spoken message
         // instead of making it interpret the control envelope.
@@ -488,11 +545,17 @@ export class RealtimeCallTransport {
   }
 
   stop(): void {
-    if (this.closed && !this.peer) return;
+    if (this.closed && !this.peer && !this.abortController) return;
     this.closed = true;
     this.starting = false;
     this.responseState = 'idle';
     this.pendingResponseCreate = false;
+    this.clearDisconnectTimer();
+
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
 
     const channel = this.channel;
     this.channel = null;
@@ -512,6 +575,7 @@ export class RealtimeCallTransport {
     if (peer) {
       peer.ontrack = null;
       peer.onconnectionstatechange = null;
+      peer.oniceconnectionstatechange = null;
       try {
         peer.close();
       } catch {

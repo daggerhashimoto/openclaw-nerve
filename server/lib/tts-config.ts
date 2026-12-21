@@ -8,6 +8,7 @@
  * @module
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,17 +103,30 @@ export function getTTSConfig(): TTSVoiceConfig {
 
   // First run — write defaults to disk
   cached = { ...DEFAULTS };
-  saveTTSConfig(cached);
+  try {
+    saveTTSConfig(cached);
+  } catch (err) {
+    console.warn('[tts-config] Failed to write initial default config:', (err as Error).message);
+  }
   return cached;
 }
 
-/** Save TTS config to disk and update cache. */
+/** Save TTS config atomically to disk and update cache on success. */
 export function saveTTSConfig(cfg: TTSVoiceConfig): void {
-  cached = cfg;
+  const payload = JSON.stringify(cfg, null, 2) + '\n';
+  const tmpPath = `${CONFIG_PATH}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2) + '\n', 'utf-8');
+    fs.writeFileSync(tmpPath, payload, 'utf-8');
+    fs.renameSync(tmpPath, CONFIG_PATH);
+    cached = cfg;
   } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup errors for temp file.
+    }
     console.error('[tts-config] Failed to write config:', (err as Error).message);
+    throw err;
   }
 }
 
@@ -124,13 +138,17 @@ export function updateTTSConfig(patch: Record<string, any>): TTSVoiceConfig {
   saveTTSConfig(updated);
   return updated;
 }
+
+const FORBIDDEN_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** Simple deep merge (target ← source). Only merges plain objects, overwrites everything else. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function deepMerge(target: any, source: any): any {
   const result = { ...target };
   for (const key of Object.keys(source)) {
+    if (FORBIDDEN_MERGE_KEYS.has(key) || !Object.hasOwn(source, key)) continue;
     const sv = source[key];
-    const tv = target[key];
+    const tv = Object.hasOwn(target, key) ? target[key] : undefined;
     if (
       sv !== undefined &&
       typeof sv === 'object' &&

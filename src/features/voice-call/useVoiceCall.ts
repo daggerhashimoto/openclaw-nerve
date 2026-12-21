@@ -227,6 +227,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
         stream,
         callbacks: {
           onTranscript: (line) => {
+            if (!isCurrent()) return;
             dispatch({ type: 'TRANSCRIPT', line });
             if (line.final && line.text.trim()) persistTranscript(session, line);
           },
@@ -259,6 +260,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
         return;
       }
 
+      startingRef.current = false;
       dispatch({ type: 'CONNECTED' });
       // An answered agent call (or a call back) opens with the agent's reason,
       // so the agent speaks first instead of waiting for "hello".

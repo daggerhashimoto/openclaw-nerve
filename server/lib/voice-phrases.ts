@@ -15,6 +15,7 @@
  *   → interpreted as the "en" entry.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -109,13 +110,25 @@ function readStore(): PhrasesStore {
   }
 }
 
-/** Write the full store to disk and refresh cache. */
+/** Write the full store atomically to disk and refresh cache on success. */
 function writeStore(store: PhrasesStore): void {
   fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
-  fs.writeFileSync(CONFIG_PATH, `${JSON.stringify(store, null, 2)}\n`, 'utf-8');
-  cached = store;
-  cachedPath = CONFIG_PATH;
-  cachedMtime = fs.statSync(CONFIG_PATH).mtimeMs;
+  const payload = `${JSON.stringify(store, null, 2)}\n`;
+  const tmpPath = `${CONFIG_PATH}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, payload, 'utf-8');
+    fs.renameSync(tmpPath, CONFIG_PATH);
+    cached = store;
+    cachedPath = CONFIG_PATH;
+    cachedMtime = fs.statSync(CONFIG_PATH).mtimeMs;
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore temp file cleanup errors.
+    }
+    throw err;
+  }
 }
 
 /**
@@ -127,12 +140,13 @@ export function getVoicePhrases(lang?: string): LanguageVoicePhrases {
   const store = readStore();
   const effectiveLang = (lang || 'en').toLowerCase();
 
-  const langPhrases = store[effectiveLang] || DEFAULT_VOICE_PHRASES[effectiveLang];
+  const langPhrases = (Object.hasOwn(store, effectiveLang) ? store[effectiveLang] : undefined)
+    || (Object.hasOwn(DEFAULT_VOICE_PHRASES, effectiveLang) ? DEFAULT_VOICE_PHRASES[effectiveLang] : undefined);
   if (langPhrases) {
     return langPhrases;
   }
 
-  return store['en'] || DEFAULT_VOICE_PHRASES.en;
+  return (Object.hasOwn(store, 'en') ? store['en'] : undefined) || DEFAULT_VOICE_PHRASES.en;
 }
 
 /**
@@ -141,7 +155,7 @@ export function getVoicePhrases(lang?: string): LanguageVoicePhrases {
  */
 export function getLanguagePhrases(lang: string): LanguageVoicePhrases | null {
   const store = readStore();
-  return store[lang] || null;
+  return Object.hasOwn(store, lang) ? store[lang] : null;
 }
 
 /**
@@ -149,7 +163,7 @@ export function getLanguagePhrases(lang: string): LanguageVoicePhrases | null {
  */
 export function hasCustomPhrases(lang: string): boolean {
   const store = readStore();
-  return lang in store;
+  return Object.hasOwn(store, lang);
 }
 
 /**
@@ -169,8 +183,11 @@ export function setLanguagePhrases(lang: string, phrases: LanguageVoicePhrases):
       entry.wakePhrases = [primaryWake];
     }
   }
-  store[lang] = entry;
-  writeStore(store);
+  const nextStore: PhrasesStore = {
+    ...store,
+    [lang]: entry,
+  };
+  writeStore(nextStore);
 }
 
 /**

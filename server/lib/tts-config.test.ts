@@ -48,6 +48,8 @@ async function loadTtsModule(opts: {
       existsSync: () => false,
       readFileSync: () => '',
       writeFileSync: () => {},
+      renameSync: () => {},
+      unlinkSync: () => {},
     },
   }));
 

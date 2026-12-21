@@ -58,4 +58,34 @@ class FallbackRegistryTest {
         assertEquals("call_bbbbbbbb", registry.ownerId())
         assertEquals("call_bbbbbbbb", registry.claim("call_bbbbbbbb") {}.message?.id)
     }
+
+    @Test
+    fun delayedDeadlineAfterAlreadyClaimedFallbackDoesNotShowMissedCall() {
+        val registry = FallbackRegistry()
+        val call = incoming("call_answered1")
+        registry.publish(call) {}
+
+        // Answering or declining claims the fallback before its deadline fires.
+        val firstClaim = registry.claim(call.id) {}
+        assertTrue(firstClaim.granted)
+        assertEquals(call.id, firstClaim.message?.id)
+
+        // When the original deadline timer later runs, owner is null so granted is
+        // true with message = null; it must not post a spurious Missed call.
+        val lateClaim = registry.claim(call.id) {}
+        assertTrue(lateClaim.granted)
+        assertNull(lateClaim.message)
+        assertFalse(CallGuards.shouldShowFallbackMissed(lateClaim.message, hasEnded = false))
+    }
+
+    @Test
+    fun activeFallbackAtDeadlineShowsMissedCallOnlyWhenNotEndedAndNotTest() {
+        val call = incoming("call_missed01")
+        val testCall = call.copy(id = "call_test0001", isTest = true)
+
+        assertTrue(CallGuards.shouldShowFallbackMissed(call, hasEnded = false))
+        assertFalse(CallGuards.shouldShowFallbackMissed(call, hasEnded = true))
+        assertFalse(CallGuards.shouldShowFallbackMissed(testCall, hasEnded = false))
+        assertFalse(CallGuards.shouldShowFallbackMissed(null, hasEnded = false))
+    }
 }

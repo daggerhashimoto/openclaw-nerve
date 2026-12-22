@@ -87,8 +87,18 @@ export function questionRedactions(prompt: QuestionPrompt): QuestionRedaction[] 
   return [{ sessionKey, requesterSessionKey: prompt.requesterSessionKey, runId, createdAtMs, expiresAtMs, secretIds }];
 }
 
+/** What the operator had typed, picked and reached in a question when the line dropped. Never a private answer. */
+export interface KeptDraft {
+  /** The question as it was put then (see askedAs). */
+  asked: string;
+  drafts: PromptDrafts;
+  step: number;
+}
+
 export interface QuestionsState {
   prompts: Record<string, QuestionPrompt>;
+  /** Half-written answers by question id, from a drop of the line until the gateway says which questions still wait. */
+  kept?: Record<string, KeptDraft>;
   /** Private fields outlive both resolved-prompt eviction and pending-list recovery. */
   historyRedactions?: QuestionRedaction[];
   drafts: Record<string, PromptDrafts>;
@@ -437,7 +447,45 @@ function pruneResolved(state: QuestionsState): QuestionsState {
   };
 }
 
-/** A prompt arrived (question.requested, or recovered from question.list). Drafts are kept. */
+/** The question as put: other rooms, words, options or fields make it another question, which an old draft does not answer. */
+function askedAs(prompt: QuestionPrompt): string {
+  return JSON.stringify([prompt.sessionKey, prompt.requesterSessionKey, prompt.questions]);
+}
+
+/**
+ * The line dropped, or another connection came. Every waiting question goes, with the requester links
+ * and what was being submitted: only the next connection's list says what this viewer may see and
+ * answer. What the operator had written waits under the question's id when the viewer is the same
+ * (`keepDrafts`), without the private fields.
+ */
+export function suspendPending(state: QuestionsState, keepDrafts: boolean): QuestionsState {
+  const all = Object.values(state.prompts);
+  const stale = all.filter((p) => p.status === 'pending' || p.requesterSessionKey);
+  if (!stale.length) return keepDrafts || !state.kept ? state : { ...state, kept: undefined };
+  const written = stale.filter((p) => p.status === 'pending').map((p): [string, KeptDraft] => {
+    const open = p.questions.filter((q) => !q.isSecret && state.drafts[p.id]?.[q.questionId]);
+    return [p.id, {
+      asked: askedAs(p),
+      drafts: Object.fromEntries(open.map((q) => [q.questionId, state.drafts[p.id][q.questionId]])),
+      step: state.steps[p.id] ?? 0,
+    }];
+  });
+  return {
+    ...EMPTY_QUESTIONS_STATE,
+    prompts: Object.fromEntries(all.filter((p) => p.status !== 'pending').map((p) => [p.id, { ...p, requesterSessionKey: undefined }])),
+    historyRedactions: [...(state.historyRedactions ?? []), ...stale.flatMap(questionRedactions)],
+    ...(keepDrafts ? { kept: { ...state.kept, ...Object.fromEntries(written) } } : {}),
+  };
+}
+
+function withoutKept(state: QuestionsState, id: string): QuestionsState {
+  return state.kept && id in state.kept ? { ...state, kept: withoutKey(state.kept, id) } : state;
+}
+
+/**
+ * A prompt arrived (question.requested, or recovered from question.list). Drafts are kept, and one from
+ * before the line dropped comes back when the question is still put the same way.
+ */
 export function applyRequested(state: QuestionsState, prompt: QuestionPrompt): QuestionsState {
   const existing = state.prompts[prompt.id];
   // An ended prompt does not come back to life from a late or replayed request.
@@ -450,11 +498,13 @@ export function applyRequested(state: QuestionsState, prompt: QuestionPrompt): Q
     return state;
   }
   if (prompt.status !== 'pending') return state;
+  const kept = state.kept?.[prompt.id];
+  const back = kept?.asked === askedAs(prompt) ? kept : undefined;
   return {
-    ...state,
+    ...withoutKept(state, prompt.id),
     prompts: { ...state.prompts, [prompt.id]: prompt },
-    drafts: state.drafts[prompt.id] ? state.drafts : { ...state.drafts, [prompt.id]: initialDrafts(prompt) },
-    steps: prompt.id in state.steps ? state.steps : { ...state.steps, [prompt.id]: 0 },
+    drafts: state.drafts[prompt.id] ? state.drafts : { ...state.drafts, [prompt.id]: { ...initialDrafts(prompt), ...back?.drafts } },
+    steps: prompt.id in state.steps ? state.steps : { ...state.steps, [prompt.id]: back?.step ?? 0 },
   };
 }
 
@@ -464,6 +514,8 @@ export function applyResolved(
   event: QuestionResolvedEvent | { id: string; status: 'local-expiry' },
   nowMs: number,
 ): QuestionsState {
+  // It can end before the new connection has listed it: nothing is left to answer then.
+  state = withoutKept(state, event.id);
   const prompt = state.prompts[event.id];
   if (!prompt || (prompt.status !== 'pending' && !prompt.locallyExpired)) return state;
   const ended: QuestionPrompt = {
@@ -519,7 +571,8 @@ export function applyPendingList(
       next = dropPrompt(next, prompt.id);
     }
   }
-  return next;
+  // What the list does not hand back is gone, or is put another way now.
+  return next.kept ? { ...next, kept: undefined } : next;
 }
 
 /** A missing prompt leaves the dock. Its privacy flags still apply to a later history read. */

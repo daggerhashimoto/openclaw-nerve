@@ -12,7 +12,6 @@ import {
   applyPendingList,
   applyRequested,
   applyResolved,
-  questionRedactions,
   buildAnswerMap,
   buildResolveParams,
   canSubmitPrompt,
@@ -26,6 +25,7 @@ import {
   setNotice,
   setStep as setStepState,
   setSubmitting,
+  suspendPending,
   toggleOption as toggleOptionDraft,
   updateDraft,
   type QuestionPrompt,
@@ -39,6 +39,8 @@ export interface UseQuestionsInput {
   subscribe: (handler: (msg: GatewayEvent) => void) => () => void;
   connectionState: ConnectionState;
   connectionEpoch?: number;
+  /** Moves when the gateway or the viewer may be another one (see useWebSocket). */
+  viewerEpoch?: number;
   requesterEnabled?: boolean;
   canResolve?: boolean;
   /** The open session: switching sessions refreshes the pending list. */
@@ -72,7 +74,7 @@ export interface QuestionsApi {
 /** Errors that mean the prompt is gone from the gateway (answered elsewhere, expired, or unknown). */
 const GONE_ERROR = /not found|no longer|unavailable|expired|already (?:answered|resolved)|not pending/iu;
 
-export function useQuestions({ rpc, subscribe, connectionState, currentSessionKey, connectionEpoch, requesterEnabled = true, canResolve = true, now = Date.now }: UseQuestionsInput): QuestionsApi {
+export function useQuestions({ rpc, subscribe, connectionState, currentSessionKey, connectionEpoch, viewerEpoch = 0, requesterEnabled = true, canResolve = true, now = Date.now }: UseQuestionsInput): QuestionsApi {
   const [state, setState] = useState<QuestionsState>(EMPTY_QUESTIONS_STATE);
   const stateRef = useRef(state);
   const nowRef = useRef(now);
@@ -87,13 +89,18 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   }, []);
 
   // A list snapshot and a resolution may both be in flight when the socket changes.
-  // Keep privacy masks and ended questions across a boundary; never carry drafts or authorization.
+  // Keep privacy masks, ended questions and half-written answers across a boundary; never carry a
+  // private answer or authorization. The answers wait for the list, and only for the same viewer.
   const generation = useRef(0);
   const snapshots = useRef(new Set<Set<string>>());
   const recordChange = useCallback((id: string) => {
     for (const changed of snapshots.current) changed.add(id);
   }, []);
+  const viewer = connectionState === 'connected' || connectionState === 'reconnecting' ? viewerEpoch : null;
+  const draftsOf = useRef(viewer);
   useLayoutEffect(() => {
+    const sameViewer = viewer !== null && draftsOf.current === viewer;
+    draftsOf.current = viewer;
     const epoch = ++generation.current;
     const invalidate = () => { generation.current = epoch + 1; };
     snapshots.current.clear();
@@ -101,18 +108,9 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
       update(s => Object.keys(s.submitting).reduce((next, id) => setSubmitting(next, id, false), s));
       return invalidate;
     }
-    update(s => {
-      const all = Object.values(s.prompts);
-      const stale = all.filter(p => p.status === 'pending' || p.requesterSessionKey);
-      if (!stale.length) return s;
-      return {
-        ...EMPTY_QUESTIONS_STATE,
-        prompts: Object.fromEntries(all.filter(p => p.status !== 'pending').map(p => [p.id, { ...p, requesterSessionKey: undefined }])),
-        historyRedactions: [...(s.historyRedactions ?? []), ...stale.flatMap(questionRedactions)],
-      };
-    });
+    update(s => suspendPending(s, sameViewer));
     return invalidate;
-  }, [connectionEpoch, connectionState, requesterEnabled, canResolve, update]);
+  }, [connectionEpoch, connectionState, viewer, requesterEnabled, canResolve, update]);
 
   const parse = useCallback((value: unknown) => {
     const prompt = parseQuestionRecord(value);

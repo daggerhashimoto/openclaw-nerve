@@ -486,6 +486,147 @@ describe('requester-scoped questions', () => {
     expect(JSON.stringify(state)).not.toContain('private answer');
   });
 
+  describe('a half-written answer over a dropped line', () => {
+    const secretKey = { questionId: 'key', question: 'Private key?', isSecret: true, options: [] };
+    const asked = lifestyleRecord({ questions: [...lifestyleRecord().questions, secretKey] });
+
+    async function writeThenDrop() {
+      const options = { list: [asked] as unknown[] };
+      const kit = setup(options);
+      const { hook, initialProps } = kit;
+      hook.rerender({ ...initialProps, connectionEpoch: 1, viewerEpoch: 1 });
+      await waitFor(() => expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1));
+      act(() => {
+        const api = hook.result.current;
+        api.setFreeText('q-1', 'use_moment', 'Tuesday, after the release');
+        api.toggleOption('q-1', 'glance_job', 'Calendar');
+        api.toggleOption('q-1', 'glance_job', 'commute_time');
+        api.setFreeText('q-1', 'key', 'hunter2');
+        api.setStep('q-1', 2);
+      });
+      // Several failed attempts, each a change of its own.
+      hook.rerender({ ...initialProps, connectionState: 'reconnecting', connectionEpoch: 1, viewerEpoch: 1, requesterEnabled: false });
+      hook.rerender({ ...initialProps, connectionState: 'reconnecting', connectionEpoch: 1, viewerEpoch: 1 });
+      const back = (viewerEpoch = 1) => hook.rerender({ ...initialProps, connectionEpoch: 2, viewerEpoch });
+      return { ...kit, options, back };
+    }
+    const settled = async (calls: Array<{ method: string }>, lists: number) => {
+      await waitFor(() => expect(calls.filter(call => call.method === 'question.list')).toHaveLength(lists));
+      await act(async () => {});
+    };
+
+    it('comes back with the same question: typed, picked and the step reached, but no private answer', async () => {
+      const { hook, back, calls } = await writeThenDrop();
+      expect(pendingForSession(hook.result.current.state, SESSION)).toEqual([]);
+      expect(JSON.stringify(hook.result.current.state)).not.toContain('hunter2');
+      back();
+      await settled(calls, 3);
+      const { state } = hook.result.current;
+      expect(state.drafts['q-1']).toEqual({
+        use_moment: { selected: [], freeText: 'Tuesday, after the release' },
+        glance_job: { selected: ['Calendar', 'commute_time'], freeText: '' },
+        tuna_identity: { selected: [], freeText: '' },
+        key: { selected: [], freeText: '' },
+      });
+      expect(state.steps['q-1']).toBe(2);
+      expect(state.submitting).toEqual({});
+      // Only once: the next list hands back nothing old.
+      act(() => { hook.result.current.setFreeText('q-1', 'use_moment', 'Wednesday'); });
+      await act(async () => { await hook.result.current.refresh(); });
+      expect(hook.result.current.state.drafts['q-1'].use_moment.freeText).toBe('Wednesday');
+      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+    });
+
+    it('comes back with a request the gateway repeats before the list answers', async () => {
+      const { hook, back, emit } = await writeThenDrop();
+      back();
+      emit('question.requested', asked);
+      expect(hook.result.current.state.drafts['q-1'].use_moment.freeText).toBe('Tuesday, after the release');
+      await act(async () => {});
+      expect(hook.result.current.state.drafts['q-1'].use_moment.freeText).toBe('Tuesday, after the release');
+    });
+
+    const [first, ...rest] = asked.questions as Array<Record<string, unknown>>;
+    it.each([
+      ['is gone', []],
+      ['has other options', [lifestyleRecord({ questions: [{ ...first, options: [{ label: 'Nights' }] }, ...rest] })]],
+      ['has other fields', [lifestyleRecord({ questions: [first, secretKey] })]],
+      ['became private', [lifestyleRecord({ questions: [{ ...first, isSecret: true }, ...rest] })]],
+      ['belongs to another chat', [{ ...asked, sessionKey: 'agent:lifestyle:other' }]],
+    ])('is dropped when the question %s', async (_name, list) => {
+      const { hook, back, calls, options } = await writeThenDrop();
+      options.list = list;
+      back();
+      await settled(calls, 3);
+      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+      for (const draft of Object.values(hook.result.current.state.drafts['q-1'] ?? {})) expect(draft).toEqual({ selected: [], freeText: '' });
+      expect(hook.result.current.state.steps['q-1'] ?? 0).toBe(0);
+    });
+
+    it('is dropped when the question was answered elsewhere before the list came', async () => {
+      const { hook, back, emit } = await writeThenDrop();
+      back();
+      emit('question.resolved', { id: 'q-1', status: 'answered', answers: { answers: { use_moment: ['Mornings (Recommended)'] } } });
+      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+      await act(async () => {});
+      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+    });
+
+    it('stays when the line drops again before the list came, whatever else was asked meanwhile', async () => {
+      const { hook, back, calls, emit, initialProps, options, rpc } = await writeThenDrop();
+      rpc.mockRejectedValueOnce(new Error('WebSocket disconnected'));
+      back();
+      const other = lifestyleRecord({ id: 'q-2' });
+      emit('question.requested', other);
+      act(() => { hook.result.current.setFreeText('q-2', 'use_moment', 'Sunday'); });
+      hook.rerender({ ...initialProps, connectionState: 'reconnecting', connectionEpoch: 2, viewerEpoch: 1 });
+      options.list = [asked, other];
+      hook.rerender({ ...initialProps, connectionEpoch: 3, viewerEpoch: 1 });
+      await settled(calls, 3);
+      const { drafts } = hook.result.current.state;
+      expect([drafts['q-1'].use_moment.freeText, drafts['q-2'].use_moment.freeText]).toEqual(['Tuesday, after the release', 'Sunday']);
+    });
+
+    it('stays through a list that never came, and is dropped with one that was refused', async () => {
+      const { hook, back, rpc } = await writeThenDrop();
+      rpc.mockRejectedValueOnce(new Error('Timeout'));
+      back();
+      await act(async () => {});
+      expect(JSON.stringify(hook.result.current.state)).toContain('Tuesday');
+      rpc.mockRejectedValueOnce(new Error('missing scope: operator.questions'));
+      await act(async () => { await hook.result.current.refresh(); });
+      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+    });
+
+    it('is dropped at once for another viewer or gateway, and on a disconnect', async () => {
+      for (const next of [
+        { connectionState: 'reconnecting' as const, viewerEpoch: 2 },
+        { connectionState: 'connected' as const, connectionEpoch: 2, viewerEpoch: 2 },
+        { connectionState: 'connecting' as const, viewerEpoch: 1 },
+        { connectionState: 'disconnected' as const, viewerEpoch: 1 },
+      ]) {
+        const { hook, initialProps } = await writeThenDrop();
+        expect(JSON.stringify(hook.result.current.state)).toContain('Tuesday');
+        hook.rerender({ ...initialProps, connectionEpoch: 1, ...next });
+        expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+        await act(async () => {});
+        hook.unmount();
+      }
+    });
+
+    it('can be sent again when the line dropped before the gateway took it', async () => {
+      const { hook, back, calls } = await writeThenDrop();
+      back();
+      await settled(calls, 3);
+      act(() => {
+        hook.result.current.toggleOption('q-1', 'tuna_identity', 'Albacore');
+        hook.result.current.setFreeText('q-1', 'key', 'again');
+      });
+      await act(async () => { expect(await hook.result.current.submit('q-1')).toBe(true); });
+      expect(calls.at(-1)).toMatchObject({ method: 'question.resolve', params: { answers: { answers: { use_moment: ['Tuesday, after the release'] } } } });
+    });
+  });
+
   it('still sends an answer in the moment between the deadline and the local expiry', async () => {
     const { hook, emit, clock, calls } = setup({ now: 10_000 });
     emit('question.requested', lifestyleRecord({ expiresAtMs: 20_000 }));

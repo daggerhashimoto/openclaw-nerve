@@ -22,8 +22,10 @@ describe('cron routes', () => {
       invokeGatewayTool,
     }));
 
+    const { GatewayRpcResponseError } = await vi.importActual<typeof import('../lib/gateway-rpc.js')>('../lib/gateway-rpc.js');
     vi.doMock('../lib/gateway-rpc.js', () => ({
       gatewayRpcCall,
+      GatewayRpcResponseError,
     }));
 
     vi.doMock('../lib/config.js', async (importOriginal) => {
@@ -44,7 +46,7 @@ describe('cron routes', () => {
     const mod = await import('./crons.js');
     const app = new Hono();
     app.route('/', mod.default);
-    return { app, invokeGatewayTool, gatewayRpcCall, tempHome };
+    return { app, invokeGatewayTool, gatewayRpcCall, GatewayRpcResponseError, tempHome };
   }
 
   it('derives agentId from sessionKey when creating a cron', async () => {
@@ -363,6 +365,41 @@ describe('cron routes', () => {
     expect(res.status).toBe(200);
     expect(data.result.jobs.map((job) => job.id)).toEqual(['job-1', 'job-2']);
     expect(data.result.partial).toBe(true);
+  });
+
+  const patchJob = (app: Awaited<ReturnType<typeof buildApp>>['app'], body: Record<string, unknown>) => app.request('/api/crons/job-123', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+
+  it('passes on parts of a job, and what clears one, with the revision they were made from', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    const patch = { displayName: 'Daily digest', payload: { kind: 'agentTurn', model: null }, delivery: { mode: 'announce', target: null, channel: 'telegram', to: null } };
+    expect((await patchJob(app, { patch, expectedConfigRevision: 'r1' })).status).toBe(200);
+    expect(gatewayRpcCall).toHaveBeenCalledExactlyOnceWith('cron.update', { id: 'job-123', patch, expectedConfigRevision: 'r1' });
+  });
+
+  it('answers 409 with the job as it is now when somebody changed it meanwhile', async () => {
+    const { app, gatewayRpcCall, GatewayRpcResponseError } = await buildApp();
+    const refusal = new GatewayRpcResponseError('words that may change', { details: { code: 'CRON_JOB_CHANGED' } });
+    gatewayRpcCall.mockImplementation(async (method: string) => {
+      if (method === 'cron.update') throw refusal;
+      return { id: 'job-123', name: 'Theirs', configRevision: 'r2' };
+    });
+    const res = await patchJob(app, { patch: { name: 'Mine' }, expectedConfigRevision: 'r1' });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, code: 'cron_changed', error: 'This job was changed since you opened it.', job: { id: 'job-123', name: 'Theirs', configRevision: 'r2' } });
+
+    // Without the job, for example because it was deleted since, the reason still arrives.
+    gatewayRpcCall.mockImplementation(async (method: string) => { throw method === 'cron.update' ? refusal : new Error('gone'); });
+    const gone = await patchJob(app, { patch: { name: 'Mine' }, expectedConfigRevision: 'r1' });
+    expect(gone.status).toBe(409);
+    expect(await gone.json()).toEqual({ ok: false, code: 'cron_changed', error: 'This job was changed since you opened it.' });
+
+    // Any other refusal is passed on as before.
+    gatewayRpcCall.mockRejectedValue(new GatewayRpcResponseError('invalid time zone'));
+    const refused = await patchJob(app, { patch: { name: 'Mine' } });
+    expect(refused.status).toBe(502);
+    expect(await refused.json()).toEqual({ ok: false, error: 'invalid time zone' });
   });
 
   it('refuses an empty job name, which the gateway would reject', async () => {

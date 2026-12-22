@@ -18,34 +18,46 @@ export function cronRunsUrl(id: string): string {
 
 export interface CronDelivery {
   mode: string;
+  /** `owner`: OpenClaw finds the owner's own chat when it sends. */
+  target?: string;
   channel?: string;
   to?: string;
   bestEffort?: boolean;
 }
 
+/** How a save ended. `latest` is the job as it is now, when it was changed since it was opened. */
+export type CronSave = { ok: true } | { ok: false; error: string; latest?: CronJob };
+
 export interface CronJob {
   id: string;
   name?: string;
   label?: string;
-  /** The name for people that OpenClaw keeps beside the job's own; only for showing, an edit changes `name`. */
+  /** The name for people that OpenClaw keeps beside the job's own. A job that has one is shown and renamed by it. */
   displayName?: string;
   enabled: boolean;
-  // Schedule (normalized)
-  scheduleKind: 'every' | 'cron' | 'at';
+  /** Names this version of the job, so a save can tell whether somebody changed it meanwhile. */
+  configRevision?: string;
+  // Schedule (normalized). OpenClaw has more kinds than Nerve has fields for.
+  scheduleKind: 'every' | 'cron' | 'at' | 'on-exit' | 'stream' | 'event';
   schedule?: string;
   scheduleTz?: string;
   everyMs?: number;
   anchorMs?: number;
+  /** How far the starts of a cron schedule may spread; 0 for the exact minute. */
+  staggerMs?: number;
   at?: string;
   // Payload
-  payloadKind: 'agentTurn' | 'systemEvent';
+  payloadKind: 'agentTurn' | 'systemEvent' | 'command' | 'script';
   /** The job runs an agent, so it has a model. False for a chat event and for a command or a script. */
   runsAgent?: boolean;
   message?: string;
+  /** What a job without an agent runs, to read. */
+  command?: string;
   model?: string;
   thinking?: string;
   timeoutSeconds?: number;
-  sessionTarget?: 'main' | 'isolated';
+  /** `main`, `isolated`, `current` (the chat it was made in) or `session:<name>`. */
+  sessionTarget?: string;
   sessionKey?: string;
   /** The agent the gateway runs the job under, when the job names one. An edit keeps it. */
   agentId?: string;
@@ -99,6 +111,7 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     rawDelivery && typeof rawDelivery.mode === 'string' && rawDelivery.mode
       ? {
           mode: rawDelivery.mode,
+          ...(typeof rawDelivery.target === 'string' ? { target: rawDelivery.target } : {}),
           ...(typeof rawDelivery.channel === 'string' ? { channel: rawDelivery.channel } : {}),
           ...(typeof rawDelivery.to === 'string' ? { to: rawDelivery.to } : {}),
           ...(typeof rawDelivery.bestEffort === 'boolean' ? { bestEffort: rawDelivery.bestEffort } : {}),
@@ -113,15 +126,18 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     label: (j.label || j.name || '') as string,
     ...(typeof j.displayName === 'string' && j.displayName.trim() ? { displayName: j.displayName.trim() } : {}),
     enabled: (j.enabled as boolean) ?? true,
+    ...(typeof j.configRevision === 'string' && j.configRevision ? { configRevision: j.configRevision } : {}),
     // Schedule
     scheduleKind: scheduleKind as CronJob['scheduleKind'],
     schedule: sched.expr as string | undefined,
     scheduleTz: sched.tz as string | undefined,
     everyMs: sched.everyMs as number | undefined,
     anchorMs: typeof sched.anchorMs === 'number' && Number.isFinite(sched.anchorMs) ? sched.anchorMs : undefined,
+    staggerMs: typeof sched.staggerMs === 'number' && Number.isFinite(sched.staggerMs) ? sched.staggerMs : undefined,
     at: sched.at as string | undefined,
     // Payload
-    payloadKind: (payload.kind as string) === 'systemEvent' ? 'systemEvent' : 'agentTurn',
+    payloadKind: payload.kind === 'systemEvent' || payload.kind === 'command' || payload.kind === 'script' ? payload.kind : 'agentTurn',
+    command: Array.isArray(payload.argv) ? payload.argv.join(' ') : typeof payload.script === 'string' ? payload.script : undefined,
     runsAgent: payload.kind === undefined || payload.kind === 'agentTurn',
     message: (payload.message || payload.text || '') as string,
     model: payload.model as string | undefined,
@@ -129,10 +145,7 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     timeoutSeconds: typeof payload.timeoutSeconds === 'number' && Number.isFinite(payload.timeoutSeconds)
       ? payload.timeoutSeconds
       : undefined,
-    sessionTarget:
-      (j.sessionTarget as string) === 'main' || (j.sessionTarget as string) === 'isolated'
-        ? (j.sessionTarget as 'main' | 'isolated')
-        : undefined,
+    sessionTarget: typeof j.sessionTarget === 'string' && j.sessionTarget ? j.sessionTarget : undefined,
     sessionKey:
       typeof j.sessionKey === 'string' && j.sessionKey.trim().length > 0
         ? j.sessionKey
@@ -329,7 +342,7 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
     }
   }, []);
 
-  const addJob = useCallback(async (job: Record<string, unknown>) => {
+  const addJob = useCallback(async (job: Record<string, unknown>): Promise<CronSave> => {
     try {
       const res = await fetch('/api/crons', {
         method: 'POST',
@@ -339,29 +352,34 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to add cron');
       await fetchJobs();
-      return true;
+      return { ok: true };
     } catch (err) {
       setErrorState(err);
-      return false;
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }, [fetchJobs, setErrorState]);
 
-  const updateJob = useCallback(async (id: string, patch: Record<string, unknown>) => {
+  /** Changes parts of a job. With the revision it had when it was opened, a change made meanwhile is not overwritten. */
+  const updateJob = useCallback(async (id: string, patch: Record<string, unknown>, revision?: string): Promise<CronSave> => {
     try {
       const res = await fetch(`/api/crons/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ patch }),
+        body: JSON.stringify({ patch, ...(revision ? { expectedConfigRevision: revision } : {}) }),
       });
-      const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; error?: string; job?: unknown } | null;
+      if (res.status === 409 && isRecord(data?.job)) {
+        void loadJobs(true);
+        return { ok: false, error: data.error ?? '', latest: normalizeCronJob(data.job) };
+      }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to update cron');
       await fetchJobs();
-      return true;
+      return { ok: true };
     } catch (err) {
       setErrorState(err);
-      return false;
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-  }, [fetchJobs, setErrorState]);
+  }, [fetchJobs, loadJobs, setErrorState]);
 
   const deleteJob = useCallback(async (id: string) => {
     try {

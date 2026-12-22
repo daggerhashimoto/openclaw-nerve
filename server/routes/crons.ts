@@ -26,14 +26,14 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { readCronReceipts } from '../lib/cron-receipts.js';
 import { config } from '../lib/config.js';
-import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { GatewayRpcResponseError, gatewayRpcCall } from '../lib/gateway-rpc.js';
 import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 
 const scheduleSchema = z.union([
   z.object({ kind: z.literal('at'), at: z.string() }),
   z.object({ kind: z.literal('every'), everyMs: z.number(), anchorMs: z.number().optional() }),
-  z.object({ kind: z.literal('cron'), expr: z.string(), tz: z.string().optional() }),
+  z.object({ kind: z.literal('cron'), expr: z.string(), tz: z.string().optional(), staggerMs: z.number().int().min(0).optional() }),
 ]);
 
 const payloadSchema = z.union([
@@ -63,12 +63,34 @@ const cronJobSchema = z.object({
   }),
 });
 
+/** A change names the payload's kind and the fields that change. The gateway keeps the others, and null clears one. */
+const payloadPatchSchema = z.union([
+  z.object({ kind: z.literal('systemEvent'), text: z.string().min(1).optional() }),
+  z.object({
+    kind: z.literal('agentTurn'),
+    message: z.string().min(1).optional(),
+    model: z.string().nullable().optional(),
+    thinking: z.string().nullable().optional(),
+    timeoutSeconds: z.number().nullable().optional(),
+  }),
+]);
+
+const deliveryPatchSchema = z.object({
+  mode: z.enum(['none', 'announce']).optional(),
+  target: z.null().optional(),
+  channel: z.string().nullable().optional(),
+  to: z.string().nullable().optional(),
+  bestEffort: z.boolean().optional(),
+});
+
 const cronPatchSchema = z.object({
+  expectedConfigRevision: z.string().min(1).max(200).optional(),
   patch: z.object({
     name: z.string().min(1).max(200).optional(),
+    displayName: z.string().min(1).max(200).optional(),
     schedule: scheduleSchema.optional(),
-    payload: payloadSchema.optional(),
-    delivery: deliverySchema,
+    payload: payloadPatchSchema.optional(),
+    delivery: deliveryPatchSchema.optional(),
     sessionTarget: z.enum(['main', 'isolated']).optional(),
     sessionKey: z.string().max(200).optional(),
     agentId: sessionAgentIdSchema,
@@ -347,11 +369,17 @@ app.patch('/api/crons/:id', rateLimitGeneral, async (c) => {
   const legacyError = legacyFlatFieldsError((raw as { patch: Record<string, unknown> }).patch);
   if (legacyError) return c.json({ ok: false, error: legacyError }, 400);
   try {
-    const body = parsed.data;
-    const normalizedPatch = normalizeCronTarget(body.patch);
-    const result = await gatewayRpcCall('cron.update', { id, patch: normalizedPatch });
+    const { patch, expectedConfigRevision } = parsed.data;
+    const result = await gatewayRpcCall('cron.update', {
+      id, patch: normalizeCronTarget(patch), ...(expectedConfigRevision ? { expectedConfigRevision } : {}),
+    });
     return c.json({ ok: true, result });
   } catch (err) {
+    if (err instanceof GatewayRpcResponseError && err.reason === 'CRON_JOB_CHANGED') {
+      // The job as it is now lets the page put the change on top of it, or ask.
+      const job = await gatewayRpcCall('cron.get', { id }).catch(() => null);
+      return c.json({ ok: false, code: 'cron_changed', error: 'This job was changed since you opened it.', ...(job ? { job } : {}) }, 409);
+    }
     return cronFailure(c, 'update', err);
   }
 });

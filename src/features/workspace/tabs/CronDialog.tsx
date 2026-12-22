@@ -6,25 +6,22 @@ import { useState, useCallback, useRef, useEffect, type SelectHTMLAttributes } f
 import { ChevronDown, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useBackHandler } from '@/hooks/useBackHandler';
-import type { CronJob } from '../hooks/useCrons';
+import type { CronJob, CronSave } from '../hooks/useCrons';
+import { cronChanges, cronFormOf, rebaseCronForm, type CronForm, type DeliveryMode, type PayloadKind, type ScheduleKind } from '../cronForm';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
 import { modelOptionLabels, modelRefDisplay, modelRefSource, type ModelLabelSource } from '@/lib/modelLabels';
-import { carryModelPin, splitModelPin } from '@/lib/modelRef';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 
 interface CronDialogProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: (job: Record<string, unknown>) => Promise<boolean>;
+  /** A new job, or what an edit changes about one that had `revision` when it was opened. */
+  onSubmit: (changes: Record<string, unknown>, revision?: string) => Promise<CronSave>;
   mode: 'create' | 'edit';
   /** Pre-fill form when editing */
   initialData?: CronJob | null;
 }
-
-type ScheduleKind = 'cron' | 'every' | 'at';
-type PayloadKind = 'agentTurn' | 'systemEvent';
-type DeliveryMode = 'none' | 'announce';
 
 type ModelInfo = Omit<ModelLabelSource, 'label'> & { label?: string };
 
@@ -40,6 +37,7 @@ const INTERVAL_PRESETS = [
 ];
 
 const CHANNEL_LABELS: Record<string, string> = {
+  last: 'Last used channel',
   whatsapp: 'WhatsApp',
   telegram: 'Telegram',
   discord: 'Discord',
@@ -65,18 +63,36 @@ function agentIdFromSessionKey(sessionKey: string | undefined): string | undefin
   return sessionKey?.match(/^agent:([^:]+):/)?.[1];
 }
 
-/**
- * Split the send line Nerve appends to a prompt (see handleSubmit) back into the prompt,
- * channel and recipient, so an edit shows the delivery and Save rebuilds the same line.
- * The exact line handleSubmit writes is matched first, so a target may hold parentheses;
- * older wordings fall back to a looser match. A line without a readable channel and target
- * stays in the prompt, so Save keeps it as is.
- */
-function splitDeliveryInstruction(msg: string): { message: string; channel?: string; to?: string } {
-  const match = msg.match(/\n\nSend the result using the message tool \(channel=([^,)]+), target=(.+)\)\. Keep the message concise\. After sending, respond with only: NO_REPLY\s*$/)
-    ?? msg.match(/\n\n(?:After completing the task, s|S)end the result using the message tool \(channel=([^,)]+), target=([^)]+)\).*$/s);
-  if (!match) return { message: msg };
-  return { message: msg.slice(0, match.index), channel: match[1].trim(), to: match[2].trim() };
+/** When a job runs that Nerve has no fields for. */
+const OTHER_SCHEDULES: Partial<Record<CronJob['scheduleKind'], string>> = {
+  'on-exit': 'It runs when a command has ended.',
+  stream: 'It runs when a watched command reports something.',
+  event: 'It runs when an event arrives.',
+};
+
+/** Where an agent task runs that is not a private run, by its session target. */
+const CONTEXT_NOTES: Record<string, string> = {
+  current: 'This task runs with the context of the chat it was made in.',
+  main: "This task runs in the agent's main session and shares its context.",
+};
+
+/** What to say when the operator and somebody else both changed the same part of a job. */
+function clashNotice(parts: string[]): string {
+  const [verb, pronoun] = parts.length === 1 ? ['was', 'it'] : ['were', 'them'];
+  return `The ${parts.join(' and the ')} ${verb} changed somewhere else while this was open. Save again to replace ${pronoun} with yours, or cancel to keep ${pronoun}.`;
+}
+
+/** What to say when somebody else took away the part of a job that the operator changed. */
+function goneNotice(parts: string[]): string {
+  const many = parts.length > 1;
+  return `Somewhere else this job was made into one without the ${parts.join(' and the ')} you changed, so ${many ? 'those changes are' : 'that change is'} not saved. This is the job as it is now.`;
+}
+
+function deliverySummary({ deliveryMode, channel, to }: CronForm): string {
+  if (deliveryMode === 'webhook') return 'Send to a web address';
+  if (deliveryMode === 'none') return 'Keep the result inside Nerve';
+  const via = !channel ? 'the default channel' : channel === 'last' ? 'the last used channel' : CHANNEL_LABELS[channel] ?? channel;
+  return `Send to ${to.trim() || 'the default recipient'} via ${via}`;
 }
 
 function formatCustomInterval(ms: number): string {
@@ -98,18 +114,6 @@ function formatCustomInterval(ms: number): string {
     return `${seconds} ${seconds === 1 ? 'second' : 'seconds'} (custom)`;
   }
   return `${ms} ms (custom)`;
-}
-
-function isoToLocal(iso: string): string {
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    // datetime-local expects YYYY-MM-DDTHH:MM
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  } catch {
-    return '';
-  }
 }
 
 function SectionShell({
@@ -158,55 +162,31 @@ function CronSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
 /** Modal dialog for creating or editing a cron job (schedule, prompt, model, channel). */
 export function CronDialog(props: CronDialogProps) {
   // Closing ends this form's lifetime, even when reopening the same job.
-  return props.open ? <CronForm {...props} /> : null;
+  return props.open ? <CronDialogForm {...props} /> : null;
 }
 
-function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProps) {
-  const prefill = mode === 'edit' && initialData ? initialData : null;
-  // The catalog strips `@provider:profile` pins, so the select holds the bare model and the
-  // job's saved pin is carried back onto whatever same-provider model the operator picks.
-  const savedModelRef = prefill?.model ?? '';
-  const savedModel = splitModelPin(savedModelRef);
-  const jobId = prefill?.id ?? '';
+function CronDialogForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProps) {
+  // The job as it was opened, which an edit is compared with. Null for a new one.
+  const [job, setJob] = useState(() => (mode === 'edit' && initialData ? initialData : null));
+  const [form, setForm] = useState(() => cronFormOf(job));
+  const edit = (change: Partial<CronForm>) => setForm(current => ({ ...current, ...change }));
+  const saved = cronFormOf(job);
+  const savedModel = saved.model;
   const { agentName, sessions, defaultSessionKey } = useSessionContext();
 
-  // Where the job runs. Saving must not move it: an edit sends back the job's own
-  // sessionKey and agentId (or neither, when it has none), and keeps its enabled state.
-  // When the roster is unavailable, leave the choice to cron.add rather than pinning a guess.
-  const targetSessionKey = prefill ? prefill.sessionKey : defaultSessionKey ?? undefined;
-  const targetAgentId = prefill ? prefill.agentId : undefined;
-  const jobEnabled = prefill ? prefill.enabled : true;
-  const jobAgentId = targetAgentId ?? agentIdFromSessionKey(targetSessionKey ?? defaultSessionKey ?? undefined);
+  // A new job goes to the gateway's default chat. When the roster is unavailable, leave the choice to
+  // cron.add rather than pinning a guess. A job that exists stays where it is.
+  const targetSessionKey = job ? job.sessionKey : defaultSessionKey ?? undefined;
+  const jobAgentId = job?.agentId ?? agentIdFromSessionKey(targetSessionKey ?? defaultSessionKey ?? undefined);
   const jobAgentName = !jobAgentId || jobAgentId === 'main'
     ? agentName
     : sessions.find(session => getSessionKey(session) === `agent:${jobAgentId}:main`)?.identityName || jobAgentId;
 
-  const [name, setName] = useState(() => prefill?.name || '');
-  const [scheduleKind, setScheduleKind] = useState<ScheduleKind>(() => prefill?.scheduleKind || 'every');
-  const [cronExpr, setCronExpr] = useState(() => prefill?.schedule || '0 9 * * *');
-  const [cronTz, setCronTz] = useState(() => prefill?.scheduleTz || '');
-  const [everyMs, setEveryMs] = useState(() => prefill?.everyMs?.toString() || '3600000');
-  const [atTime, setAtTime] = useState(() => {
-    const original = prefill?.scheduleKind === 'at' ? prefill.at : undefined;
-    const initial = original ? isoToLocal(original) : '';
-    return { original, initial, value: initial };
-  });
-  // A job Nerve set up to send its result carries the send line in its prompt and delivery
-  // mode none; read the channel and recipient back from that line.
-  const prefillSplit = splitDeliveryInstruction(prefill?.message || '');
-  const prefillSends = Boolean(prefillSplit.channel) || prefill?.delivery?.mode === 'announce';
-  const prefillChannel = prefillSplit.channel ?? prefill?.delivery?.channel ?? '';
-  const [payloadKind, setPayloadKind] = useState<PayloadKind>(() => prefill?.payloadKind || 'agentTurn');
-  const [message, setMessage] = useState(() => prefillSplit.message);
-  const [model, setModel] = useState(() => savedModel.model);
-  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>(() => prefillSends ? 'announce' : 'none');
-  const [deliveryChannel, setDeliveryChannel] = useState(() => prefillChannel);
-  const [deliveryTo, setDeliveryTo] = useState(() => prefillSplit.to ?? prefill?.delivery?.to ?? '');
   const [models, setModels] = useState<{ value: string; label: string }[]>([]);
   const [availableChannels, setAvailableChannels] = useState<string[]>([]);
   // The job's own channel stays listed even when this host's config does not name it.
-  const channelOptions = prefillChannel && !availableChannels.includes(prefillChannel)
-    ? [...availableChannels, prefillChannel]
+  const channelOptions = saved.channel && !availableChannels.includes(saved.channel)
+    ? [...availableChannels, saved.channel]
     : availableChannels;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -217,7 +197,7 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
     if (!open) return;
     const fallbackModels = [
       { value: '', label: 'Default model' },
-      ...(savedModel.model ? [{ value: savedModel.model, label: modelRefDisplay(savedModel.model).full }] : []),
+      ...(savedModel ? [{ value: savedModel, label: modelRefDisplay(savedModel).full }] : []),
     ];
     fetchGatewayRoute('/api/gateway/models')
       .then(r => (r.ok ? r.json().catch(() => null) : null))
@@ -228,10 +208,10 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
             ...m,
             label: m.label || m.id.split('/').pop() || m.id,
           }));
-          // The job's saved bare model, when the catalog does not list it, is labelled with the rest so
-          // it cannot read like a different catalog row, and keeps the pin saved above.
-          if (savedModel.model && !catalog.some(m => m.id === savedModel.model)) {
-            catalog.push(modelRefSource(savedModel.model));
+          // The job's saved model, when the catalog does not list it, is labelled with the rest so
+          // it cannot read like a different catalog row.
+          if (savedModel && !catalog.some(m => m.id === savedModel)) {
+            catalog.push(modelRefSource(savedModel));
           }
           const labels = modelOptionLabels(catalog, ['Default model']);
           setModels([
@@ -252,7 +232,7 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
         setAvailableChannels(ch);
       })
       .catch(() => setAvailableChannels([]));
-  }, [open, savedModel.model]);
+  }, [open, savedModel]);
 
   useEffect(() => {
     if (open) {
@@ -273,119 +253,50 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
     if (e.target === dialogRef.current) handleClose();
   }, [handleClose]);
 
-  const handleSubmit = useCallback(async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError('');
-
-    if (!message.trim()) {
-      setError('Message/prompt is required');
-      return;
-    }
-
-    const preservesExistingImplicitChannel =
-      mode === 'edit' && prefill?.delivery?.mode === 'announce' && !prefillChannel;
-    if (
-      payloadKind === 'agentTurn' &&
-      deliveryMode === 'announce' &&
-      !deliveryChannel &&
-      !preservesExistingImplicitChannel
-    ) {
-      setError('Select a delivery channel or switch to "Keep it inside Nerve"');
-      return;
-    }
-
-    // Build schedule
-    let schedule: Record<string, unknown>;
-    if (scheduleKind === 'cron') {
-      if (!cronExpr.trim()) { setError('Cron expression required'); return; }
-      schedule = { kind: 'cron', expr: cronExpr.trim() };
-      if (cronTz.trim()) schedule.tz = cronTz.trim();
-    } else if (scheduleKind === 'every') {
-      schedule = { kind: 'every', everyMs: parseInt(everyMs) };
-      if (mode === 'edit' && prefill?.scheduleKind === 'every' && prefill.anchorMs !== undefined) {
-        schedule.anchorMs = prefill.anchorMs;
-      }
-    } else {
-      const { value, initial, original } = atTime;
-      if (!value.trim()) { setError('Date/time required'); return; }
-      // The displayed minute loses seconds and cannot distinguish the two sides of a DST overlap.
-      if (original && value === initial) {
-        schedule = { kind: 'at', at: original };
-      } else {
-        const parsedAt = new Date(value);
-        if (Number.isNaN(parsedAt.getTime())) { setError('Enter a valid date/time'); return; }
-        schedule = { kind: 'at', at: parsedAt.toISOString() };
-      }
-    }
-
-    // Build payload
-    const sessionTarget = payloadKind === 'agentTurn' ? 'isolated' : 'main';
-    let payload: Record<string, unknown>;
-    if (payloadKind === 'agentTurn') {
-      const carried = carryModelPin(savedModelRef, model, jobId);
-      if ('error' in carried) {
-        setError(carried.error);
-        return;
-      }
-
-      let finalMessage = message.trim();
-
-      // Workaround: announce delivery doesn't reliably send to channels like WhatsApp.
-      // Instead, append a send instruction to the agent prompt so it uses the message tool directly.
-      if (deliveryMode === 'announce' && deliveryChannel && deliveryTo.trim()) {
-        finalMessage += `\n\nSend the result using the message tool (channel=${deliveryChannel}, target=${deliveryTo.trim()}). Keep the message concise. After sending, respond with only: NO_REPLY`;
-      }
-
-      payload = { kind: 'agentTurn', message: finalMessage };
-      if (carried.model) payload.model = carried.model;
-      if (mode === 'edit') {
-        if (prefill?.thinking !== undefined) payload.thinking = prefill.thinking;
-        if (prefill?.timeoutSeconds !== undefined) payload.timeoutSeconds = prefill.timeoutSeconds;
-      }
-    } else {
-      payload = { kind: 'systemEvent', text: message.trim() };
-    }
-
-    // Build delivery: use "none" when we've baked send instructions into the prompt
-    const hasInlineDelivery = payloadKind === 'agentTurn' && deliveryMode === 'announce' && deliveryChannel && deliveryTo.trim();
-    const delivery: Record<string, unknown> = { mode: hasInlineDelivery ? 'none' : deliveryMode };
-    if (deliveryMode === 'announce' && !hasInlineDelivery) {
-      if (deliveryChannel) delivery.channel = deliveryChannel;
-      if (deliveryTo.trim()) delivery.to = deliveryTo.trim();
-    }
-    if (mode === 'edit' && prefill?.delivery?.bestEffort !== undefined) {
-      delivery.bestEffort = prefill.delivery.bestEffort;
-    }
-
-    const job: Record<string, unknown> = {
-      schedule,
-      payload,
-      sessionTarget,
-      delivery,
-      enabled: jobEnabled,
+    const stop = (reason: string) => {
+      setSubmitting(false);
+      setError(reason);
     };
-    if (targetSessionKey) job.sessionKey = targetSessionKey;
-    if (targetAgentId) job.agentId = targetAgentId;
-    // The gateway refuses an empty name, and the whole edit with it: a cleared field keeps the old one.
-    if (name.trim()) job.name = name.trim();
 
-    setSubmitting(true);
-    const ok = await onSubmit(job).catch(() => false);
-    // The operator may have closed this instance and opened another during the request.
-    if (!dialogRef.current) return;
-    setSubmitting(false);
+    let opened = job;
+    let fields = form;
+    for (let attempt = 0; ; attempt += 1) {
+      const built = cronChanges(opened, fields);
+      if ('error' in built) return stop(built.error);
+      const { changes } = built;
+      if (opened && Object.keys(changes).length === 0) return handleClose();
 
-    if (ok) {
-      handleClose();
-    } else {
-      setError(`Failed to ${mode === 'edit' ? 'update' : 'create'} cron job`);
+      setSubmitting(true);
+      const result: CronSave = await onSubmit(
+        opened ? changes : { ...changes, enabled: true, ...(targetSessionKey ? { sessionKey: targetSessionKey } : {}) },
+        opened?.configRevision,
+      ).catch((err: unknown) => ({ ok: false, error: err instanceof Error ? err.message : '' }));
+      // The operator may have closed this instance and opened another during the request.
+      if (!dialogRef.current) return;
+      if (result.ok) return handleClose();
+      if (!opened || !result.latest) return stop(result.error || `Failed to ${opened ? 'update' : 'create'} cron job`);
+
+      // Somebody changed the job meanwhile. What the operator changed goes on top of it, unless both changed the same part.
+      const rebased = rebaseCronForm(opened, result.latest, fields);
+      opened = result.latest;
+      fields = rebased.form;
+      setJob(opened);
+      setForm(fields);
+      if (rebased.gone.length > 0) return stop([goneNotice(rebased.gone), ...(rebased.clashes.length > 0 ? [clashNotice(rebased.clashes)] : [])].join(' '));
+      if (rebased.clashes.length > 0) return stop(clashNotice(rebased.clashes));
+      if (attempt > 0) return stop('This job keeps changing. Try again in a moment.');
     }
-  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, submitting, onSubmit, handleClose, mode, prefill, prefillChannel]);
+  };
 
   if (!open) return null;
 
   const isEdit = mode === 'edit';
+  // A job that runs in a chat, or in a conversation of its own, goes on doing so while it stays an agent task.
+  const keepsContext = saved.payloadKind === 'agentTurn' && (job?.sessionTarget ?? 'isolated') !== 'isolated';
   // The dialog's box is inset by the safe areas on every side (plus a small margin), and
   // m-auto centers the fit-content dialog inside it, so a full-height form never runs
   // under the status bar or gesture bar. max-h is that box's height, at every breakpoint.
@@ -428,36 +339,44 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
                   <input
                     id="cron-name"
                     type="text"
-                    value={name}
-                    onChange={e => setName(e.target.value)}
+                    value={form.name}
+                    onChange={e => edit({ name: e.target.value })}
                     placeholder="Morning status digest"
                     className="cockpit-input"
                   />
                 </div>
 
-                <div className="flex flex-col gap-1">
-                  <span className="cockpit-field-label">Schedule type</span>
-                  <CronSelect
-                    value={scheduleKind}
-                    onChange={e => setScheduleKind(e.target.value as ScheduleKind)}
-                    aria-label="Schedule type"
-                  >
-                    <option value="every">Recurring interval</option>
-                    <option value="cron">Cron expression</option>
-                    <option value="at">One-shot at time</option>
-                  </CronSelect>
-                </div>
+                {form.scheduleKind && (
+                  <div className="flex flex-col gap-1">
+                    <span className="cockpit-field-label">Schedule type</span>
+                    <CronSelect
+                      value={form.scheduleKind}
+                      onChange={e => edit({ scheduleKind: e.target.value as ScheduleKind })}
+                      aria-label="Schedule type"
+                    >
+                      <option value="every">Recurring interval</option>
+                      <option value="cron">Cron expression</option>
+                      <option value="at">One-shot at time</option>
+                    </CronSelect>
+                  </div>
+                )}
               </div>
 
-              {scheduleKind === 'cron' && (
+              {job && !form.scheduleKind && (
+                <div className="cockpit-note">
+                  {OTHER_SCHEDULES[job.scheduleKind] ?? 'It runs on a schedule of its own.'} Nerve cannot change that and leaves it as it is.
+                </div>
+              )}
+
+              {form.scheduleKind === 'cron' && (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="flex flex-col gap-1">
                     <label htmlFor="cron-expr" className="cockpit-field-label">Cron expression</label>
                     <input
                       id="cron-expr"
                       type="text"
-                      value={cronExpr}
-                      onChange={e => setCronExpr(e.target.value)}
+                      value={form.expr}
+                      onChange={e => edit({ expr: e.target.value })}
                       placeholder="0 9 * * *"
                       className="cockpit-input cockpit-input-mono"
                     />
@@ -468,8 +387,8 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
                     <input
                       id="cron-tz"
                       type="text"
-                      value={cronTz}
-                      onChange={e => setCronTz(e.target.value)}
+                      value={form.tz}
+                      onChange={e => edit({ tz: e.target.value })}
                       placeholder="Europe/Berlin"
                       className="cockpit-input cockpit-input-mono"
                     />
@@ -478,16 +397,16 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
                 </div>
               )}
 
-              {scheduleKind === 'every' && (
+              {form.scheduleKind === 'every' && (
                 <div className="flex flex-col gap-1">
                   <span className="cockpit-field-label">Interval</span>
                   <CronSelect
-                    value={everyMs}
-                    onChange={e => setEveryMs(e.target.value)}
+                    value={form.everyMs}
+                    onChange={e => edit({ everyMs: e.target.value })}
                     aria-label="Interval"
                   >
-                    {!INTERVAL_PRESETS.some((option) => option.value === everyMs) && everyMs && (
-                      <option value={everyMs}>{formatCustomInterval(Number(everyMs))}</option>
+                    {!INTERVAL_PRESETS.some((option) => option.value === form.everyMs) && form.everyMs && (
+                      <option value={form.everyMs}>{formatCustomInterval(Number(form.everyMs))}</option>
                     )}
                     {INTERVAL_PRESETS.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
@@ -497,14 +416,14 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
                 </div>
               )}
 
-              {scheduleKind === 'at' && (
+              {form.scheduleKind === 'at' && (
                 <div className="flex flex-col gap-1">
                   <label htmlFor="cron-at-time" className="cockpit-field-label">Date &amp; time</label>
                   <input
                     id="cron-at-time"
                     type="datetime-local"
-                    value={atTime.value}
-                    onChange={e => setAtTime({ ...atTime, value: e.target.value })}
+                    value={form.at}
+                    onChange={e => edit({ at: e.target.value })}
                     className="cockpit-input cockpit-input-mono [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-calendar-picker-indicator]:hover:opacity-100"
                   />
                   <span className="cockpit-field-hint">Use this for a single future run.</span>
@@ -512,61 +431,72 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
               )}
             </SectionShell>
 
-            <SectionShell
-              title="How it runs"
-              description={`Cron jobs currently run under ${jobAgentName}'s main agent. Choose whether the work happens in a private cron session or posts into the main thread.`}
-            >
-              <div className="flex flex-col gap-1">
-                <span className="cockpit-field-label">Execution type</span>
-                <CronSelect
-                  value={payloadKind}
-                  onChange={e => setPayloadKind(e.target.value as PayloadKind)}
-                  aria-label="Payload type"
-                >
-                  <option value="agentTurn">Agent task (private run)</option>
-                  <option value="systemEvent">System event (post into root)</option>
-                </CronSelect>
-              </div>
-              <div className="cockpit-note">
-                {payloadKind === 'agentTurn'
-                  ? `Agent tasks run in their own private cron session beneath ${jobAgentName}'s main agent and keep the main thread clean.`
-                  : `System events post directly into ${jobAgentName}'s main thread and suit reminders or lightweight alerts.`}
-              </div>
-            </SectionShell>
+            {form.payloadKind ? (
+              <SectionShell
+                title="How it runs"
+                description={`Cron jobs currently run under ${jobAgentName}'s main agent. Choose whether the work happens in a private cron session or posts into the main thread.`}
+              >
+                <div className="flex flex-col gap-1">
+                  <span className="cockpit-field-label">Execution type</span>
+                  <CronSelect
+                    value={form.payloadKind}
+                    onChange={e => edit({ payloadKind: e.target.value as PayloadKind })}
+                    aria-label="Payload type"
+                  >
+                    <option value="agentTurn">{keepsContext ? 'Agent task (keeps its context)' : 'Agent task (private run)'}</option>
+                    <option value="systemEvent">System event (post into root)</option>
+                  </CronSelect>
+                </div>
+                <div className="cockpit-note">
+                  {form.payloadKind === 'systemEvent'
+                    ? `System events post directly into ${jobAgentName}'s main thread and suit reminders or lightweight alerts.`
+                    : keepsContext
+                      ? `${CONTEXT_NOTES[job?.sessionTarget ?? ''] ?? 'This task runs in a conversation of its own and remembers earlier runs.'} That stays as it is.`
+                      : `Agent tasks run in their own private cron session beneath ${jobAgentName}'s main agent and keep the main thread clean.`}
+                </div>
+              </SectionShell>
+            ) : job && (
+              <SectionShell title="What it runs" description={`This job runs a ${job.payloadKind}, without an agent.`}>
+                {job.command && (
+                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-[3px] border border-border bg-background px-3 py-2 font-mono text-[0.8rem] text-foreground">{job.command}</pre>
+                )}
+                <div className="cockpit-note">Nerve cannot change that and leaves it as it is.</div>
+              </SectionShell>
+            )}
           </div>
 
           <div className="space-y-4">
-            <SectionShell
-              title={payloadKind === 'agentTurn' ? 'What the agent should do' : 'What the event should say'}
-              description={payloadKind === 'agentTurn'
+            {form.payloadKind && <SectionShell
+              title={form.payloadKind === 'agentTurn' ? 'What the agent should do' : 'What the event should say'}
+              description={form.payloadKind === 'agentTurn'
                 ? 'Write the task the same way you would brief a teammate.'
                 : 'Write the message that should appear when the schedule fires.'}
             >
               <div className="flex flex-col gap-1">
                 <label htmlFor="cron-message" className="cockpit-field-label">
-                  {payloadKind === 'agentTurn' ? 'Prompt' : 'Event text'}
+                  {form.payloadKind === 'agentTurn' ? 'Prompt' : 'Event text'}
                 </label>
                 {/* The brief is the operator's words: an operator window that warms while you type */}
                 <div className="nerve-window-frame">
                   <div className="nerve-window rounded-[3px]">
                     <textarea
                       id="cron-message"
-                      value={message}
-                      onChange={e => setMessage(e.target.value)}
+                      value={form.message}
+                      onChange={e => edit({ message: e.target.value })}
                       rows={3}
-                      placeholder={payloadKind === 'agentTurn' ? 'Check my inbox, summarize the important items, and flag anything that needs a reply.' : 'Reminder: standup in 10 minutes.'}
+                      placeholder={form.payloadKind === 'agentTurn' ? 'Check my inbox, summarize the important items, and flag anything that needs a reply.' : 'Reminder: standup in 10 minutes.'}
                       className="block min-h-[118px] w-full resize-y border-0 bg-transparent px-3 py-2 text-[0.867rem] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
                     />
                   </div>
                 </div>
               </div>
 
-              {payloadKind === 'agentTurn' && models.length > 0 && (
+              {form.payloadKind === 'agentTurn' && models.length > 0 && (
                 <div className="flex flex-col gap-1">
                   <span className="cockpit-field-label">Model</span>
                   <CronSelect
-                    value={model}
-                    onChange={e => setModel(e.target.value)}
+                    value={form.model}
+                    onChange={e => edit({ model: e.target.value })}
                     aria-label="Model"
                   >
                     {models.map((option) => (
@@ -576,9 +506,9 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
                   <span className="cockpit-field-hint">Leave this on default unless the job needs a specific model.</span>
                 </div>
               )}
-            </SectionShell>
+            </SectionShell>}
 
-            {payloadKind === 'agentTurn' && (
+            {form.payloadKind !== 'systemEvent' && (
               <SectionShell
                 title="What happens after it finishes"
                 description="Choose whether the result stays in Nerve or gets sent out."
@@ -586,22 +516,29 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
                 <div className="flex flex-col gap-1">
                   <span className="cockpit-field-label">Result handling</span>
                   <CronSelect
-                    value={deliveryMode}
-                    onChange={e => setDeliveryMode(e.target.value as DeliveryMode)}
+                    value={form.deliveryMode}
+                    onChange={e => edit({ deliveryMode: e.target.value as DeliveryMode })}
                     aria-label="Delivery mode"
                   >
+                    {saved.deliveryMode === 'webhook' && <option value="webhook">Send result to a web address</option>}
                     <option value="announce">Send result to a channel</option>
                     <option value="none">Keep it inside Nerve</option>
                   </CronSelect>
                 </div>
 
-                {deliveryMode === 'none' && (
+                {form.deliveryMode === 'none' && (
                   <div className="cockpit-note">
-                    The result stays in the session transcript for later review.
+                    {form.payloadKind ? 'The result stays in the session transcript for later review.' : 'The result stays in the run history.'}
                   </div>
                 )}
 
-                {deliveryMode === 'announce' && (
+                {form.deliveryMode === 'webhook' && (
+                  <div className="cockpit-note">
+                    The result goes to the web address set for this job. Nerve cannot change the address and leaves it as it is.
+                  </div>
+                )}
+
+                {form.deliveryMode === 'announce' && (
                   <div className="space-y-2.5">
                     {channelOptions.length === 0 ? (
                       <div className="cockpit-note">
@@ -612,8 +549,8 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
                         <div className="flex flex-col gap-1">
                           <span className="cockpit-field-label">Channel</span>
                           <CronSelect
-                            value={deliveryChannel}
-                            onChange={e => setDeliveryChannel(e.target.value)}
+                            value={form.channel}
+                            onChange={e => edit({ channel: e.target.value })}
                             aria-label="Delivery channel"
                           >
                             <option value="">Select channel…</option>
@@ -627,16 +564,16 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
                           <input
                             id="cron-deliver-to"
                             type="text"
-                            value={deliveryTo}
-                            onChange={e => setDeliveryTo(e.target.value)}
-                            placeholder={CHANNEL_PLACEHOLDERS[deliveryChannel] || 'recipient ID'}
+                            value={form.to}
+                            onChange={e => edit({ to: e.target.value })}
+                            placeholder={CHANNEL_PLACEHOLDERS[form.channel] || 'recipient ID'}
                             className="cockpit-input cockpit-input-mono"
                           />
                         </div>
                       </div>
                     )}
                     <div className="cockpit-note">
-                      Nerve appends the delivery instruction so the agent can send the result directly when it finishes.
+                      OpenClaw sends the result when the run has finished.
                     </div>
                   </div>
                 )}
@@ -649,9 +586,7 @@ function CronForm({ open, onClose, onSubmit, mode, initialData }: CronDialogProp
 
             <div className="flex flex-col items-stretch gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <p className="min-w-0 break-words text-[0.8rem] leading-relaxed text-muted-foreground" aria-live="polite">
-                {deliveryMode === 'announce'
-                  ? `Send to ${deliveryTo.trim() || 'the default recipient'} via ${CHANNEL_LABELS[deliveryChannel] || deliveryChannel || 'the default channel'}`
-                  : 'Keep the result inside Nerve'}
+                {deliverySummary(form)}
               </p>
               <div className="flex items-center justify-end gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={handleClose} disabled={submitting}>

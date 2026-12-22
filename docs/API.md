@@ -2078,7 +2078,7 @@ Creates a cron job.
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | `string` | 1 to 200 characters |
-| `schedule` | `object` | One of `{ "kind": "at", "at": string }`, `{ "kind": "every", "everyMs": number, "anchorMs"?: number }` or `{ "kind": "cron", "expr": string, "tz"?: string }` |
+| `schedule` | `object` | One of `{ "kind": "at", "at": string }`, `{ "kind": "every", "everyMs": number, "anchorMs"?: number }` or `{ "kind": "cron", "expr": string, "tz"?: string, "staggerMs"?: number }` |
 | `payload` | `object` | `{ "kind": "systemEvent", "text": string }` or `{ "kind": "agentTurn", "message": string, "model"?: string, "thinking"?: string, "timeoutSeconds"?: number }` |
 | `delivery` | `object` | `{ "mode"?: "none" \| "announce", "channel"?: string, "to"?: string, "bestEffort"?: boolean }` |
 | `sessionTarget` | `"main" \| "isolated"` | Where the job runs |
@@ -2104,12 +2104,29 @@ Updates a cron job.
 { "patch": { "schedule": { "kind": "cron", "expr": "0 9 * * *" } } }
 ```
 
-`patch` accepts the same fields and validation as `job` above, including the rejection of the legacy flat fields.
+`patch` holds only what changes. The gateway merges it into the job and leaves everything else as it is.
+
+- The fields are those of `job` above, with the same rejection of the legacy flat fields, and `displayName`, the name for people that OpenClaw keeps beside `name`.
+- `payload` names its `kind` and the fields that change. For `agentTurn`, `model`, `thinking` and `timeoutSeconds` take `null` to go back to the default. A different `kind` replaces the payload, and needs the matching `sessionTarget`.
+- In `delivery`, `channel`, `to` and `target` take `null` to clear them.
+- `schedule` is replaced as a whole. Send a cron schedule's `staggerMs` along to keep it: with a new `expr` and without it, the gateway picks its own spread.
+
+`expectedConfigRevision` is optional: the job's `configRevision` as `GET /api/crons` returned it. With it, a job that somebody else changed since then is not overwritten.
+
+```json
+{ "patch": { "payload": { "kind": "agentTurn", "model": null } }, "expectedConfigRevision": "<configRevision>" }
+```
 
 **Response:**
 
 ```
 { "ok": true, "result": <gateway cron.update result> }
+```
+
+**409** when the job no longer has the expected revision. `job` is the job as it is now; it is missing when it could not be read.
+
+```
+{ "ok": false, "code": "cron_changed", "error": "This job was changed since you opened it.", "job": <job> }
 ```
 
 ### `DELETE /api/crons/:id`

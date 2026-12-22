@@ -27,6 +27,9 @@ import { useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethod
 
 type CronRowJob = CronJob;
 
+/** What a job without an agent is, where the others name their model. */
+const NO_AGENT_LABELS: Partial<Record<CronJob['payloadKind'], string>> = { systemEvent: 'Main thread event', command: 'Command' };
+
 function everyPhrase(count: number, unit: string): string {
   return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
 }
@@ -364,7 +367,7 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
         </div>
         <div className="flex min-w-0 items-center justify-between gap-3">
           {job.runsAgent === false
-            ? <span className="min-w-0 truncate">{job.payloadKind === 'systemEvent' ? 'Main thread event' : 'Script'}</span>
+            ? <span className="min-w-0 truncate">{NO_AGENT_LABELS[job.payloadKind] ?? 'Script'}</span>
             : <CronModel job={job} onOpen={onOpenModels} />}
           <span className="job-last shrink-0 font-mono tabular" title={fullTime(job.lastRun)}>
             {job.lastRun ? (
@@ -495,12 +498,9 @@ export function CronsTab({ crons, focusCronId = null, focusNonce, onOpenModels }
     setDialogOpen(true);
   }, []);
 
-  const handleDialogSubmit = useCallback(async (jobData: Record<string, unknown>) => {
-    if (dialogMode === 'edit' && editingJob) {
-      return updateJob(editingJob.id, jobData);
-    }
-    return addJob(jobData);
-  }, [dialogMode, editingJob, addJob, updateJob]);
+  const handleDialogSubmit = useCallback((changes: Record<string, unknown>, revision?: string) => (
+    dialogMode === 'edit' && editingJob ? updateJob(editingJob.id, changes, revision) : addJob(changes)
+  ), [dialogMode, editingJob, addJob, updateJob]);
 
   // Searching can unmount a row while its request is still in flight.
   const [starting, setStarting] = useState<Set<string>>(() => new Set());

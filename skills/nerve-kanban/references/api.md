@@ -70,6 +70,7 @@ interface KanbanTask {
   result?: string;           // agent result, Kanban markers stripped
   resultAt?: number;         // epoch ms
   completedAt?: number;      // epoch ms; stamped on entering "done", cleared on leaving "done"
+  reviewAt?: number;         // epoch ms; stamped on entering "review" and on a new result there, cleared on leaving "review"
   model?: string;            // model override for execution
   thinking?: ThinkingLevel;
   dueAt?: number;            // epoch ms

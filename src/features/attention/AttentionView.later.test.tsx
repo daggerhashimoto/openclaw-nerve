@@ -508,6 +508,31 @@ describe('Dismiss', () => {
     expect(itemOf('Second review')).toBeInTheDocument();
   });
 
+  it('a dismissed review stays out through notes and labels, and its next result brings it back', async () => {
+    settledChats();
+    const shown = task({ version: 4, reviewAt: NOW - 90 * MINUTE });
+    setSources({ tasks: [shown] });
+    const { rerender } = await renderView();
+    const read = (next: KanbanTask) => {
+      setSources({ tasks: [next] });
+      rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await pass();
+    expect(posts().map((post) => post.body)).toEqual([
+      { key: `tasks:t1:review:at${NOW - 90 * MINUTE}`, wake: 'change', stamp: Number.MAX_SAFE_INTEGER },
+    ]);
+    expect(heading()).toHaveAccessibleName('Nothing needs you');
+
+    // An agent's note and a label: the card is changed, and nothing about it is new to review.
+    read({ ...shown, version: 6, updatedAt: NOW, labels: ['ci'], feedback: [{ at: NOW, by: 'agent:forge', note: 'Rebased.' }] });
+    expect(heading()).toHaveAccessibleName('Nothing needs you');
+
+    read({ ...shown, version: 7, updatedAt: NOW, result: 'Fixed the second race too.', reviewAt: NOW - 5 * MINUTE });
+    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(screen.getByRole('region', { name: 'Start here' })).toHaveTextContent('Ready 5m ago');
+  });
+
   it('with something parked too, the group stays Later and counts only what is parked', async () => {
     parked = [
       { key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE },

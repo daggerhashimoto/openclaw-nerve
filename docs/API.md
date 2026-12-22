@@ -3256,6 +3256,8 @@ Task lists and board summaries include `unresolvedPrerequisiteCount` for linked 
 | `run` | `object` | Current or last run link (see below) |
 | `result` | `string` | Agent result text with Kanban markers stripped (max 50000 chars when set through the API) |
 | `resultAt` | `number` | When `result` was set (epoch ms) |
+| `completedAt` | `number` | When the task last entered `done` (epoch ms). Set by the server and removed when the task leaves `done` |
+| `reviewAt` | `number` | When the task last entered `review`, or got a new `result` while there (epoch ms). Set by the server and removed when the task leaves `review`. Notes, labels and a new place in the column leave it alone. A task in review since before this field existed gets it on its next edit |
 | `model` | `string` | Model override for execution |
 | `thinking` | `string` | Thinking level: `off`, `low`, `medium`, `high` |
 | `dueAt` | `number` | Due date (epoch ms) |

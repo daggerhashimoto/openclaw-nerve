@@ -75,6 +75,8 @@ export interface KanbanTask {
   resultAt?: number;
   /** When the task last moved into done (older cards may not have it). */
   completedAt?: number;
+  /** When the task last entered review or got a new result there (older cards may not have it). */
+  reviewAt?: number;
   model?: string;
   thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'adaptive' | 'max' | 'ultra';
   dueAt?: number;

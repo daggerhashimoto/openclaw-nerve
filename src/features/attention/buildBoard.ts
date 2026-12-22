@@ -346,7 +346,7 @@ export function buildBoard(input: BoardInput): Board {
   const stampOf = (item: AttentionItem) => changeStamp(item, byKey, tasksById);
   const later: ParkedItem[] = [];
   const parkedIn = (lane: ParkedItem['lane']) => (item: AttentionItem) => {
-    // Its Later entry, or its dismissal (a review's is kept under the task version it showed).
+    // Its Later entry, or its dismissal (a review's is kept under the time it came up).
     const entry = [laterKeyOf(item), dismissKeyOf(item)]
       .map((key) => input.later?.get(key))
       .find((candidate) => candidate && isParked(candidate, stampOf(item), now));

@@ -106,16 +106,23 @@ export function canDismiss(item: Pick<AttentionItem, 'kind'>): boolean {
 /** A dismissal's stamp: nothing the same item does is newer than it, and it marks the entry as one. */
 export const DISMISS_STAMP = Number.MAX_SAFE_INTEGER;
 
-type Dismissable = Pick<AttentionItem, 'key' | 'kind' | 'source' | 'sourceId'> & { detail?: Pick<AttentionItem['detail'], 'version'> };
+type Dismissable = Pick<AttentionItem, 'key' | 'kind' | 'source' | 'sourceId'> & { detail?: Pick<AttentionItem['detail'], 'version' | 'reviewAt'> };
 
 /**
  * The key a dismissal is kept under. A question's key names its message and a proposal's key the
  * proposal, so the next one is a new item already. A review keeps one key however often its task
- * comes back, so its dismissal names the task version the card showed: the next result is a new
- * version, and is not dismissed with it.
+ * comes back, so its dismissal names when this review came up: a note or a label leaves it
+ * dismissed, and the next result, or the card coming back to review, is a new one.
+ *
+ * A card in review since before the server kept that time has none until its next edit. Its
+ * dismissal names the task version it showed, as they all did, so one made before still holds. The
+ * edit gives the card its time and brings it back that once.
  */
 export function dismissKeyOf(item: Dismissable): string {
-  return item.kind === 'review' && item.detail?.version !== undefined ? `${item.key}:v${item.detail.version}` : laterKeyOf(item);
+  if (item.kind !== 'review') return laterKeyOf(item);
+  const { reviewAt, version } = item.detail ?? {};
+  if (reviewAt !== undefined) return `${item.key}:at${reviewAt}`;
+  return version !== undefined ? `${item.key}:v${version}` : laterKeyOf(item);
 }
 
 /**

@@ -586,11 +586,10 @@ export function ReplyPanel({
         <button type="button" onClick={() => onOpen({ type: 'session', key: reply.sessionKey })} className={linkClass}>
           Open in chat
         </button>
-        {!working && (
-          <button type="button" onClick={onDismiss} className={linkClass}>
-            Dismiss
-          </button>
-        )}
+        {/* Also while it works: a run that hangs would otherwise hold the box until a reload. The run goes on. */}
+        <button type="button" onClick={onDismiss} className={linkClass}>
+          Dismiss
+        </button>
       </div>
       <p className="m-0 truncate text-[0.8rem] text-muted-foreground" title={reply.prompt}>
         {`You: ${reply.prompt}`}

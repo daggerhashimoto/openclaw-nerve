@@ -19,8 +19,10 @@
  * A reply can finish while the connection is down (a locked phone, a sleeping laptop, a gateway
  * restart), and the gateway does not send again the frames a connection missed. So the frames
  * are not the only way a reply ends: history is read when the connection is back, and when the
- * clock runs out, and a reply it holds for the send ends the run as done. Only a read that
- * holds none gives the run up as an error. A read that cannot be made settles nothing.
+ * clock runs out, and a reply it holds for the send ends the run as done. A long tool call sends no
+ * frame while it lasts, so a read that says a run is still going starts the clock again. Only a read
+ * that holds no reply and reports no run gives the run up as an error. A read that cannot be made
+ * settles nothing.
  */
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -39,8 +41,8 @@ import type { ChatMsg } from '@/features/chat/types';
 import type { ChatEventPayload, ChatMessage, GatewayEvent } from '@/types';
 
 /**
- * With no frame for the run in this long, its history is read: a reply there ends the run as done,
- * and no reply gives the run up as an error.
+ * With no frame for the run in this long, its history is read: a reply there ends the run as done, a
+ * run still going gets as long again, and neither gives the run up as an error.
  */
 export const REPLY_TIMEOUT_MS = 90_000;
 export const TIMEOUT_MESSAGE = 'No word from the agent for 90 seconds.';
@@ -203,24 +205,28 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
 
   /**
    * Reads the session's history for the run's reply. With `expired` (the clock ran out) a read that
-   * holds none ends the run as an error; a read after a reconnect only ever ends it as done, since
-   * the run may well be going on. A read that cannot be made (the connection is down, or on its
-   * way back) says nothing: the clock runs again, and the reconnect reads once more.
+   * holds none ends the run as an error, unless the gateway has a run going on the session: then the
+   * agent is at work without a word, and the clock runs again. A read after a reconnect only ever
+   * ends it as done, since the run may well be going on. A read that cannot be made (the connection
+   * is down, or on its way back) says nothing: the clock runs again, and the reconnect reads once more.
    */
   const check = async (sessionKey: string, run: Run, expired: boolean) => {
     const clock = run.timer;
     // A frame, a reconnect or the end of the run while the read was out is newer than the read
     const current = () => runs.get(sessionKey) === run && run.timer === clock;
     let text: string | null;
+    let active: boolean | null;
     try {
       const read = await readChatHistory({ rpc: gateway.rpc, sessionKey, limit: HISTORY_ROWS });
-      text = replyTo(read.raw, run, sessionKey, read.run.active);
+      active = read.run.active;
+      text = replyTo(read.raw, run, sessionKey, active);
     } catch {
       if (expired && current()) arm(sessionKey, run);
       return;
     }
     if (!current()) return;
     if (text !== null) settle(sessionKey, { status: 'done', text });
+    else if (expired && active === true) arm(sessionKey, run);
     else if (expired) settle(sessionKey, { status: 'error', error: TIMEOUT_MESSAGE });
   };
 

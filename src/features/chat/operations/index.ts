@@ -22,6 +22,7 @@ export {
   markToolCompleted,
   appendActivityEntry,
   asAgentFrame,
+  doubtRunning,
   deriveProcessingStage,
   isActiveAgentState,
 } from './streamEventHandler';

@@ -245,7 +245,7 @@ export function commandText(p: Record<string, unknown>): string {
 }
 
 /** `bash -lc '...'` (sh or zsh, any path) only wraps the command; the one inside is what ran. */
-export function unwrapShell(cmd: string): string {
+function unwrapShell(cmd: string): string {
   const m = cmd.match(/^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+(['"])([\s\S]*)\1\s*$/);
   if (!m) {
     // Unquoted: `bash -lc pwd`
@@ -256,8 +256,8 @@ export function unwrapShell(cmd: string): string {
   return inner.trim();
 }
 
-/** The pipeline, `&&`, `||` and `;` segments of a command, and its lines when asked, split outside quotes. */
-export function commandSegments(cmd: string, splitLines = false): string[] {
+/** The pipeline, `&&`, `||` and `;` segments of a command, split outside quotes. */
+function commandSegments(cmd: string): string[] {
   const segments: string[] = [];
   let current = '';
   let quote: string | null = null;
@@ -270,7 +270,7 @@ export function commandSegments(cmd: string, splitLines = false): string[] {
       continue;
     }
     if (ch === "'" || ch === '"') { quote = ch; current += ch; continue; }
-    if (ch === '|' || ch === ';' || (splitLines && ch === '\n') || (ch === '&' && cmd[i + 1] === '&')) {
+    if (ch === '|' || ch === ';' || (ch === '&' && cmd[i + 1] === '&')) {
       segments.push(current.trim());
       current = '';
       if ((ch === '&' || ch === '|') && cmd[i + 1] === ch) i++;
@@ -283,16 +283,16 @@ export function commandSegments(cmd: string, splitLines = false): string[] {
 }
 
 /** A segment split into words, with quotes removed (enough to find a pattern, a path or a URL). */
-export function shellWords(segment: string): string[] {
+function shellWords(segment: string): string[] {
   const words: string[] = [];
   for (const m of segment.matchAll(/'([^']*)'|"((?:[^"\\]|\\.)*)"|(\S+)/g)) {
-    words.push(m[1] ?? (m[2] !== undefined ? m[2].replace(/\\(["\\$`])/g, '$1') : m[3]));
+    words.push(m[1] ?? (m[2] !== undefined ? m[2].replace(/\\(.)/g, '$1') : m[3]));
   }
   return words;
 }
 
 /** The first operand after the flags, skipping the values of flags that take one. */
-function firstOperand(words: string[], valueFlags: ReadonlySet<string>): string | undefined {
+export function firstOperand(words: string[], valueFlags: ReadonlySet<string>): string | undefined {
   for (let i = 1; i < words.length; i++) {
     const word = words[i];
     if (word === '-e' || word === '--regexp') return words[i + 1];
@@ -305,7 +305,7 @@ function firstOperand(words: string[], valueFlags: ReadonlySet<string>): string 
   return undefined;
 }
 
-const SEARCH_VALUE_FLAGS = new Set([
+export const SEARCH_VALUE_FLAGS = new Set([
   '-A', '-B', '-C', '-m', '-g', '-t', '-T', '-d', '-f', '--glob', '--type', '--type-not',
   '--max-count', '--max-depth', '--context', '--after-context', '--before-context',
 ]);

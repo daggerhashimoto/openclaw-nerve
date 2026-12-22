@@ -272,12 +272,62 @@ describe('ChatContext with runs started outside Nerve (#334)', () => {
       await waitFor(() => expect(getChat().activityLog).toMatchObject([{ id: 'tc-1', explanation: 'Read CI result' }]));
     });
 
-    it('leaves the open chat alone when they belong to another session', async () => {
-      const { emit, getChat, settle } = await setup([earlier]);
+    it('leaves the open chat alone when they belong to another session, and times that one', async () => {
+      const { emit, getChat, settle, rerenderWith } = await setup([earlier]);
       emit('session.tool', { ...start('tc-1', 'Read CI result'), sessionKey: OTHER });
       await settle();
       expect(getChat().isGenerating).toBe(false);
       expect(getChat().activityLog).toEqual([]);
+
+      // Opened a minute later, its run counts from the first call heard of it, as for `agent` frames.
+      vi.setSystemTime(NOW + 60_000);
+      rerenderWith({ currentSession: OTHER });
+      await settle();
+      emit('session.tool', { ...start('tc-2', 'Read the log'), sessionKey: OTHER });
+      await waitFor(() => expect(getChat().runStartedAt).toBe(NOW));
+      expect(getChat().activityLog).toMatchObject([{ id: 'tc-2' }]);
+    });
+
+    it('ignores a call that arrives after its run was stopped', async () => {
+      const { emit, getChat, settle } = await setup([earlier]);
+      emit('agent', agent('lifecycle', { phase: 'start', startedAt: NOW }));
+      emit('chat', chat({ state: 'aborted', seq: 5 }));
+      await waitFor(() => expect(getChat().isGenerating).toBe(false));
+      emit('session.tool', start('tc-late', 'Read CI result'));
+      await settle();
+      expect(getChat().isGenerating).toBe(false);
+      expect(getChat().activityLog).toEqual([]);
+
+      emit('agent', { ...agent('lifecycle', { phase: 'start', startedAt: NOW + 1_000 }), runId: 'run-next' });
+      await waitFor(() => expect(getChat().isGenerating).toBe(true));
+      expect(getChat().activityLog).toEqual([]);
+    });
+
+    it('does not start up again for a late result of an earlier run, but reads its rows', async () => {
+      const { emit, getChat, settle, calls } = await setup([earlier]);
+      for (const runId of ['run-2', 'run-3']) {
+        emit('agent', { ...agent('lifecycle', { phase: 'start', startedAt: NOW }), runId });
+        emit('agent', { ...agent('lifecycle', { phase: 'end', startedAt: NOW, endedAt: NOW + 500 }), runId });
+      }
+      await waitFor(() => expect(getChat().isGenerating).toBe(false));
+      await settle();
+      const reads = calls('chat.history').length;
+      emit('session.tool', { ...result('tc-1'), runId: 'run-2' });
+      expect(getChat().isGenerating).toBe(false);
+      expect(getChat().processingStage).toBeNull();
+      await settle();
+      expect(getChat().isGenerating).toBe(false);
+      expect(calls('chat.history').length).toBeGreaterThan(reads);
+    });
+
+    it('follows a run that begins again under the same id', async () => {
+      const { emit, getChat } = await setup([earlier]);
+      emit('agent', agent('lifecycle', { phase: 'start', startedAt: NOW }));
+      emit('agent', agent('lifecycle', { phase: 'end', startedAt: NOW, endedAt: NOW + 500 }));
+      await waitFor(() => expect(getChat().isGenerating).toBe(false));
+      emit('agent', agent('lifecycle', { phase: 'start', startedAt: NOW + 1_000 }));
+      emit('session.tool', start('tc-1', 'Read CI result'));
+      await waitFor(() => expect(getChat().activityLog).toMatchObject([{ id: 'tc-1', phase: 'running' }]));
     });
   });
 

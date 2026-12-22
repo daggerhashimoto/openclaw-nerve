@@ -16,8 +16,10 @@ export interface InFlightRun {
   text: string;
   /** When the run started, by the gateway's clock */
   startedAt: number | null;
-  /** The run's tool calls as the log keeps them: the last six, and any older one still out */
+  /** Every tool call the snapshot holds the start of, for `mergeActivity` to trim */
   activity: ActivityLogEntry[];
+  /** When calls ended, by id, also those whose start the snapshot no longer holds */
+  ended: ReadonlyMap<string, number>;
   /** A tool call is still out */
   toolRunning: boolean;
 }
@@ -56,32 +58,53 @@ function parseInFlightRun(value: unknown): InFlightRun | null {
   if (!value || typeof value !== 'object') return null;
   const snapshot = value as Record<string, unknown>;
   if (typeof snapshot.runId !== 'string' || !snapshot.runId) return null;
-  const calls = activityFromRunEvents(Array.isArray(snapshot.events) ? snapshot.events : [], Infinity);
+  const events = Array.isArray(snapshot.events) ? snapshot.events : [];
+  const calls = activityFromRunEvents(events, Infinity);
   return {
     runId: snapshot.runId,
     text: typeof snapshot.text === 'string' ? snapshot.text : '',
     startedAt: typeof snapshot.startedAt === 'number' && Number.isFinite(snapshot.startedAt) ? snapshot.startedAt : null,
-    activity: trimActivity(calls),
+    activity: calls,
+    ended: endedCalls(events),
     toolRunning: calls.some((entry) => entry.phase === 'running'),
   };
+}
+
+/** The tool events among a run's progress events, with their time. */
+function* toolEvents(events: unknown[]): Generator<{ at: number; data: AgentToolStreamData }> {
+  for (const value of events) {
+    if (!value || typeof value !== 'object') continue;
+    const { stream, ts, data } = value as { stream?: unknown; ts?: unknown; data?: AgentToolStreamData };
+    if (stream === 'tool' && data) yield { at: typeof ts === 'number' ? ts : Date.now(), data };
+  }
+}
+
+/**
+ * When the calls in a run's progress events ended. The gateway drops the oldest events of a long
+ * run, so a result can outlive its start.
+ */
+function endedCalls(events: unknown[]): Map<string, number> {
+  const ended = new Map<string, number>();
+  for (const { at, data } of toolEvents(events)) {
+    if (!data.toolCallId) continue;
+    if (data.phase === 'result') ended.set(data.toolCallId, at);
+    else if (data.phase === 'start') ended.delete(data.toolCallId);
+  }
+  return ended;
 }
 
 /** The tool calls in a run's progress events, as the activity log shows them, timed by the events. */
 export function activityFromRunEvents(events: unknown[], maxEntries = ACTIVITY_KEPT): ActivityLogEntry[] {
   let log: ActivityLogEntry[] = [];
-  for (const value of events) {
-    if (!value || typeof value !== 'object') continue;
-    const event = value as { stream?: unknown; ts?: unknown; data?: AgentToolStreamData };
-    if (event.stream !== 'tool' || !event.data) continue;
-    const at = typeof event.ts === 'number' ? event.ts : Date.now();
-    if (event.data.phase === 'start') {
-      const entry = buildActivityLogEntry({ stream: 'tool', data: event.data });
+  for (const { at, data } of toolEvents(events)) {
+    if (data.phase === 'start') {
+      const entry = buildActivityLogEntry({ stream: 'tool', data });
       if (entry) log = appendActivityEntry(log.filter((e) => e.id !== entry.id), { ...entry, startedAt: at }, maxEntries);
       continue;
     }
-    const id = event.data.toolCallId;
-    if (event.data.phase !== 'result' || !id) continue;
-    const words = describeToolResult(event.data);
+    const id = data.toolCallId;
+    if (data.phase !== 'result' || !id) continue;
+    const words = describeToolResult(data);
     log = log.map((e) => (e.id === id
       ? { ...e, ...words, phase: 'completed' as const, completedAt: at }
       : e));
@@ -93,7 +116,8 @@ export function activityFromRunEvents(events: unknown[], maxEntries = ACTIVITY_K
  * The run's activity from a snapshot united with what is on screen already.
  * An entry on screen wins over the snapshot's, except that a call either side
  * saw finish shows as completed: a result that came live after the snapshot
- * was taken, or one the snapshot holds that no live frame brought.
+ * was taken, or one the snapshot holds that no live frame brought. A call that
+ * was in doubt after lost frames is confirmed by a snapshot that lists it.
  */
 export function mergeActivity(
   live: ActivityLogEntry[],
@@ -105,9 +129,10 @@ export function mergeActivity(
   for (const entry of restored) byId.set(entry.id, entry);
   for (const entry of live) {
     const snapshotEntry = byId.get(entry.id);
+    const { unconfirmed, ...call } = entry;
     byId.set(entry.id, entry.phase === 'running' && snapshotEntry?.phase === 'completed'
-      ? { ...entry, phase: 'completed', completedAt: snapshotEntry.completedAt }
-      : entry);
+      ? { ...call, phase: 'completed', completedAt: snapshotEntry.completedAt }
+      : unconfirmed && !snapshotEntry ? entry : call);
   }
   const merged = [...byId.values()]
     .map((entry) => {
@@ -116,7 +141,9 @@ export function mergeActivity(
         ? { ...entry, phase: 'completed' as const, completedAt: doneAt }
         : entry;
     })
-    .sort((a, b) => a.startedAt - b.startedAt);
+    // The gateway forgets the oldest calls first, so one still in doubt is older than all it lists,
+    // whatever this device's clock says.
+    .sort((a, b) => Number(Boolean(b.unconfirmed)) - Number(Boolean(a.unconfirmed)) || a.startedAt - b.startedAt);
   return trimActivity(merged, maxEntries);
 }
 

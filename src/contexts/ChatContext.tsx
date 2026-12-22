@@ -44,6 +44,7 @@ import {
   extractFinalMessages,
   deriveProcessingStage,
   asAgentFrame,
+  doubtRunning,
   describeToolResult,
   isActiveAgentState,
   getOrCreateRunState,
@@ -91,6 +92,10 @@ export interface ActivityLogEntry {
   startedAt: number;
   completedAt?: number;
   phase: 'running' | 'completed';
+  /** The call whose script made this one. */
+  parentId?: string;
+  /** Frames were lost while it ran, so it may have ended since; a snapshot that lists it settles that. */
+  unconfirmed?: true;
 }
 
 export interface ChatStreamState {
@@ -222,8 +227,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const getRunReadToken = useCallback(() => runReadTokenRef.current(), []);
   const runReportRef = useRef<(room: string, report: RunReport, token: number) => void>(() => {});
   const onRunReport = useCallback((room: string, report: RunReport, token: number) => runReportRef.current(room, report, token), []);
-  // Tool calls whose result came live on the open room's run, so a snapshot taken
-  // before cannot show them running again.
+  // Tool calls whose result came, live or in a snapshot, on the open room's run, so a
+  // snapshot taken before cannot show them running again.
   const completedToolsRef = useRef(new Map<string, number>());
   // Runs that ended on the open room, by every id their frames used: a read that
   // lands as one ends may still list it, under an id the chat frames did not use.
@@ -489,6 +494,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       startedAt = runClocks.noteSnapshotWithoutStart(room, snapshot.runId);
     }
     setRunStartedAt(startedAt);
+    for (const [id, at] of snapshot.ended) {
+      if (!completedToolsRef.current.has(id)) completedToolsRef.current.set(id, at);
+    }
     setActivityLog(prev => mergeActivity(otherRun ? [] : prev, snapshot.activity, completedToolsRef.current));
 
     // The run's id stays unset: the chat frames may name it by another id, and
@@ -604,8 +612,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const prevConnection = previousConnectionStateRef.current;
 
     if (connectionState === 'connected') {
-      if (prevConnection === 'reconnecting' && wasGeneratingOnDisconnect()) {
-        triggerRecovery('reconnect');
+      if (prevConnection === 'reconnecting') {
+        setActivityLog(doubtRunning);
+        if (wasGeneratingOnDisconnect()) triggerRecovery('reconnect');
       }
       clearDisconnectState();
       // The gateway numbers frames per connection, so the new socket counts from 1 again.
@@ -628,6 +637,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     clearDisconnectState,
     captureDisconnectState,
     heartbeatRuns,
+    setActivityLog,
   ]);
 
   // ─── History refresh ──────────────────────────────────────────────────────
@@ -856,8 +866,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       scheduleHistoryRefresh();
     };
 
-    return subscribe((frame: GatewayEvent) => {
-      const msg = asAgentFrame(frame);
+    return subscribe((event: GatewayEvent) => {
+      const msg = asAgentFrame(event);
       let recoveryTriggeredThisEvent = false;
       const triggerRecoveryOnce = (reason: RecoveryReason) => {
         if (recoveryTriggeredThisEvent) return;
@@ -870,6 +880,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (typeof msg.seq === 'number') {
         const gap = hasSeqGap(lastGatewaySeqRef.current, msg.seq);
         if (gap && (isGeneratingRef.current || Boolean(activeRunIdRef.current))) {
+          setActivityLog(doubtRunning);
           triggerRecoveryOnce('frame-gap');
         }
         // The lost frames may hold a heartbeat's end; stop holding its rows back.
@@ -934,8 +945,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const resetRoom = classified.runId && resetRunsRef.current.get(classified.runId);
       if (resetRoom && isFrameOfRoom(room, resetRoom)) return;
       if (!isFrameOfRoom(classified.sessionKey, currentSk)) {
-        // Tool frames of every watched session arrive; only the open room shows them.
-        if (frame.event === 'session.tool') return;
         // The unread mark can be clicked before history catches up. Only keep
         // completed assistant replies, without changing the open chat or playing TTS.
         if (room && classified.type === 'chat_final' && classified.chatPayload) {
@@ -1004,6 +1013,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (type === 'lifecycle_start') {
           // A newer run has begun, so a late final of the run that ended is obsolete.
           endedRunIdRef.current = null;
+          if (classified.runId) endedRunsRef.current.delete(classified.runId);
           // A lifecycle-only turn has no chat_started to begin it; clear the
           // speech dedup set here so it can repeat the previous run's tts text.
           resetPlayedSounds();
@@ -1073,8 +1083,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // Any frame of a run still going puts the run on screen when nothing else
         // has: the room opened after its start and no read reported it.
         const frameRun = classified.runId;
-        const frameRunOver = Boolean(frameRun && (endedRunIdRef.current === frameRun || runsRef.current.get(frameRun)?.finalized));
-        if (!isGeneratingRef.current && showsRunGoing(classified) && !frameRunOver) {
+        const frameRunOver = Boolean(frameRun && unavailableRun(frameRun));
+        if (frameRunOver) {
+          // A late frame of a run that is over: it may bring rows, but nothing is going on.
+          if (type === 'agent_tool_result' || type === 'tool_item_end') scheduleHistoryRefresh();
+          return;
+        }
+        if (!isGeneratingRef.current && showsRunGoing(classified)) {
           const startedAt = observeRoomRunStart(currentSk, classified.sessionKey, classified.runId);
           setIsGenerating(true);
           setRunStartedAt(startedAt);
@@ -1093,6 +1108,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
         if (type === 'agent_tool_start') {
           setProcessingStage('tool_use');
+          // Some providers number the calls of each reply from 0 again
+          if (ap.data?.toolCallId) completedToolsRef.current.delete(ap.data.toolCallId);
           addActivityEntry(ap);
           return;
         }
@@ -1406,6 +1423,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     applyMessageWindow,
     rememberBackgroundReply,
     noteReply,
+    unavailableRun,
     resetRunsRef,
     noteRunEnded,
     setProcessingStage,

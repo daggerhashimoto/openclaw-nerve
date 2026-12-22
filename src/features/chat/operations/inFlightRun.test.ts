@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ActivityLogEntry } from '@/contexts/ChatContext';
 import { activityFromRunEvents, mergeActivity, readRunReport, stageOfRun } from './inFlightRun';
+import { doubtRunning } from './streamEventHandler';
 
 const T0 = 1_795_974_352_434;
 const SESSION = 'agent:linus:cron:job-1:run:sess-1';
@@ -92,6 +93,41 @@ describe('mergeActivity', () => {
   });
 });
 
+describe('a call that was running when frames were lost', () => {
+  const call = (id: number, phases = ['start', 'result']) => phases.map((phase, j) => (
+    event(2 * id + j, T0 + 1000 * id + j, 'tool', { phase, name: 'exec', toolCallId: `tc-${id}` })));
+  const later = (count: number) => Array.from({ length: count }, (_, i) => call(i + 1)).flat();
+  const after = (events: unknown[], startedAt = T0) => {
+    const run = readRunReport({ messages: [], inFlightRun: { runId: 'run-1', text: '', startedAt: T0, events } }).run!;
+    const live = doubtRunning([{ ...entry('tc-0', startedAt), explanation: 'Run the full suite' }]);
+    return mergeActivity(live, run.activity, run.ended).find((e) => e.id === 'tc-0');
+  };
+
+  it('is over once a snapshot has its result, however many calls came after it', () => {
+    expect(after([...call(0), ...later(4)])).toMatchObject({ phase: 'completed', completedAt: T0 + 1 });
+    expect(after([...call(0), ...later(20)])).toBeUndefined();
+  });
+
+  it('is over also when the snapshot no longer holds its start', () => {
+    expect(after([...call(0, ['result']), ...later(4)])).toMatchObject({ phase: 'completed' });
+  });
+
+  it('goes when the snapshot has moved past it, also on a device whose clock is ahead', () => {
+    expect(after(later(20))).toBeUndefined();
+    expect(after(later(20), T0 + 3_600_000)).toBeUndefined();
+  });
+
+  it('stays, with its own words, while a snapshot lists it as running', () => {
+    const kept = after([...call(0, ['start']), ...later(20)]);
+    expect(kept).toMatchObject({ phase: 'running', explanation: 'Run the full suite' });
+    expect(kept).not.toHaveProperty('unconfirmed');
+  });
+
+  it('stays in doubt when the gateway had no room for the calls', () => {
+    expect(after([])).toMatchObject({ phase: 'running', unconfirmed: true });
+  });
+});
+
 describe('a run with more calls than the log shows', () => {
   it('is still using a tool, and still has it, when six later calls have ended', () => {
     const events = [
@@ -99,7 +135,7 @@ describe('a run with more calls than the log shows', () => {
       ...Array.from({ length: 6 }, (_, i) => event(10 + i, T0 + 100 + i, 'tool', { phase: 'result', name: 'exec', toolCallId: `tc-${i + 1}` })),
     ];
     const run = readRunReport({ messages: [], inFlightRun: { runId: 'run-1', text: 'Partial', startedAt: T0, events } }).run!;
-    expect(run.activity.map((e) => [e.id, e.phase])).toEqual([
+    expect(mergeActivity([], run.activity).map((e) => [e.id, e.phase])).toEqual([
       ['tc-0', 'running'], ...[2, 3, 4, 5, 6].map((i) => [`tc-${i}`, 'completed']),
     ]);
     expect(stageOfRun(run)).toBe('tool_use');

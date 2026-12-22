@@ -1157,8 +1157,8 @@ html[data-performance="on"] .live-tool-shimmer {
 /* Summary shimmer (SummaryShimmer): the lines a summary will fill while a model writes it. Quiet
    bars in the text's own line height, so the text lands without moving anything, lit by a soft
    band of light that crosses them every 2s. Each placeholder joins one clock (--shimmer-phase),
-   so the light reads as one pass over the page. The band moves by transform only. It is the
-   third sign of live work after the mark and the live horizon, and still under reduced motion
+   so the light reads as one pass over the page. The band moves by transform only. It is one
+   of the four signs of live work (The Switch Rule in DESIGN.md), and still under reduced motion
    and in performance mode, where the bars alone say what is coming. */
 .summary-shimmer {
   display: flex;

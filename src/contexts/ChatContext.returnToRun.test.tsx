@@ -924,6 +924,49 @@ describe('ChatContext when coming back to a room mid-run', () => {
     await waitFor(() => expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs', 'Found it: the disk is full.']));
   });
 
+  describe('a call that was running when the connection dropped', () => {
+    // The gateway keeps the last 50 events of a run, so a long absence pushes the first calls out.
+    const later = (count: number) => Array.from({ length: count }, (_, i) => [
+      runEvent(20 + 2 * i, NOW + 1_000 + 100 * i, { phase: 'start', name: 'exec', toolCallId: `n${i}` }),
+      runEvent(21 + 2 * i, NOW + 1_050 + 100 * i, { phase: 'result', name: 'exec', toolCallId: `n${i}` }),
+    ]).flat();
+    const [readStart, readResult, , execStart] = IN_FLIGHT.events;
+    const execResult = runEvent(8, STARTED + 60_500, { phase: 'result', name: 'exec', toolCallId: 't2' });
+
+    async function away(events: Array<ReturnType<typeof runEvent>>) {
+      const t = await setup(MAIN);
+      t.emit('agent', t.agentFrame('lifecycle', { phase: 'start', startedAt: STARTED }));
+      t.emit('agent', t.agentFrame('tool', { phase: 'start', name: 'exec', toolCallId: 't2', args: { title: 'Run the full suite' } }));
+      await waitFor(() => expect(t.getChat().activityLog).toMatchObject([{ id: 't2', phase: 'running' }]));
+      t.rerenderWith({ connectionState: 'reconnecting' });
+      vi.setSystemTime(NOW + 30_000);
+      t.rooms[MAIN].sessionInfo = { hasActiveRun: true };
+      t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, events };
+      t.rerenderWith({ connectionState: 'connected' });
+      await t.settle();
+      await t.settle();
+      return { ...t, call: () => t.getChat().activityLog.find((e) => e.id === 't2') };
+    }
+
+    it('is not shown running again when it ended meanwhile and many calls followed', async () => {
+      const listed = await away([readStart, readResult, execStart, execResult, ...later(8)]);
+      expect(listed.getChat().isGenerating).toBe(true);
+      expect(listed.call()).toBeUndefined();
+      expect(listed.getChat().currentToolDescription).toBeNull();
+    });
+
+    it('is not shown running again when the gateway no longer knows it', async () => {
+      const forgotten = await away(later(12));
+      expect(forgotten.call()).toBeUndefined();
+    });
+
+    it('stays on, in its own words, when it is still running', async () => {
+      const kept = await away([readStart, readResult, execStart, ...later(8)]);
+      expect(kept.call()).toMatchObject({ phase: 'running', explanation: 'Run the full suite' });
+      expect(kept.getChat().currentToolDescription).toBe('Run the full suite');
+    });
+  });
+
   it('a read sent before the run ended does not put the run back', async () => {
     const t = await setup(LINUS);
     t.runGoing();

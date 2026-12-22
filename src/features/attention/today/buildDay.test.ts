@@ -352,7 +352,55 @@ describe('cron runs', () => {
     const day = buildDay(input({ crons: [stale, paused], cronRuns: { paused: [run(at(9), 'error')] } }));
     expect(day.failing.map((row) => [row.cronId, row.cron?.error])).toEqual([['old', 'Gone']]);
     expect(day.done.map((row) => [row.cronId, row.cron?.enabled])).toEqual([['paused', false]]);
-    expect(cronLatestState(stale, [])).toMatchObject({ failed: true, fromHistory: false });
+    expect(cronLatestState(stale, [], NOW)).toMatchObject({ failed: true, fromHistory: false });
+  });
+
+  describe('a job that looks every ten minutes and seldom runs', () => {
+    // As the gateway lists it: a check that failed is its last run, and good checks since are no runs.
+    const watcher = (overrides: Partial<CronJob> = {}) => cron({
+      scheduleKind: 'every', lastStatus: 'error', lastError: 'Trigger script timed out',
+      lastRun: new Date(at(9)).toISOString(), consecutiveErrors: 0, lastTriggerEvalAtMs: at(12, 10), ...overrides,
+    });
+
+    it('is not failing once a later check went well', () => {
+      expect(cronLatestState(watcher(), [], NOW)).toMatchObject({ failed: false, failing: false, ok: false, checkedAt: at(12, 10) });
+    });
+
+    it('is failing while the check still fails, or when nothing was checked since', () => {
+      expect(cronLatestState(watcher({ consecutiveErrors: 2, lastTriggerEvalAtMs: at(8, 50) }), [], NOW)).toMatchObject({ failing: true, checkedAt: undefined });
+      // A run that fired and failed counts as checked at its end.
+      expect(cronLatestState(watcher({ consecutiveErrors: 1 }), [], NOW).failing).toBe(true);
+      // A good check after it starts the count of errors over, but that work was still not done.
+      expect(cronLatestState(watcher({ lastTriggerFireAtMs: at(9, 1) }), [], NOW)).toMatchObject({ failing: true, checkedAt: undefined });
+      // An earlier run that fired says nothing of the check that failed since.
+      expect(cronLatestState(watcher({ lastTriggerFireAtMs: at(8) }), [], NOW)).toMatchObject({ failing: false, checkedAt: at(12, 10) });
+      // Cut off by a restart: no error is counted, and no check has come since.
+      expect(cronLatestState(watcher({ lastTriggerEvalAtMs: at(8, 50) }), [], NOW).failing).toBe(true);
+      // A gateway that does not say.
+      expect(cronLatestState(watcher({ consecutiveErrors: undefined }), [], NOW).failing).toBe(true);
+      // The history has a newer failure than the list, which is read once a minute.
+      expect(cronLatestState(watcher(), [run(at(12, 20), 'error')], NOW).failing).toBe(true);
+    });
+
+    it('keeps its line of the day, which says that it is fine', () => {
+      const day = buildDay(input({ crons: [watcher()], cronRuns: { c1: [run(at(9), 'error')] } }));
+      expect(day.failing).toEqual([]);
+      expect(day.done.map((row) => [row.cronId, row.cron?.failedAt, row.cron?.checkedAt])).toEqual([['c1', [at(9)], at(12, 10)]]);
+    });
+  });
+
+  it('a one-time job that failed is failing, although the gateway switched it off, for seven days', () => {
+    const once = (failedAt: number, overrides: Partial<CronJob> = {}) => cron({
+      scheduleKind: 'at', enabled: false, lastStatus: 'error', lastError: 'Out of credits', lastRun: new Date(failedAt).toISOString(), consecutiveErrors: 1, ...overrides,
+    });
+    const day = buildDay(input({ crons: [once(at(9))], cronRuns: { c1: [run(at(9), 'error')] } }));
+    expect(day.failing.map((row) => [row.cronId, row.cron?.enabled])).toEqual([['c1', true]]);
+    expect(day.done).toEqual([]);
+    expect(cronLatestState(once(NOW - 6 * 24 * HOUR), [], NOW).failing).toBe(true);
+    expect(cronLatestState(once(NOW - 8 * 24 * HOUR), [], NOW).failing).toBe(false);
+    expect(cronLatestState(once(at(9), { lastStatus: 'ok' }), [], NOW).failing).toBe(false);
+    // A repeating job that is off was paused by someone.
+    expect(cronLatestState(once(at(9), { scheduleKind: 'cron' }), [], NOW)).toMatchObject({ failed: true, failing: false });
   });
 
   it('fails the same crons as the Now board on the same data', () => {
@@ -362,6 +410,8 @@ describe('cron runs', () => {
       cron({ id: 'c', lastStatus: 'error', lastRun: new Date(MIDNIGHT - HOUR).toISOString() }),
       cron({ id: 'd', enabled: false, lastStatus: 'error' }),
       cron({ id: 'e', lastStatus: 'ok', lastRun: new Date(at(7)).toISOString() }),
+      cron({ id: 'f', lastStatus: 'error', lastRun: new Date(at(8)).toISOString(), consecutiveErrors: 0, lastTriggerEvalAtMs: at(14, 50) }),
+      cron({ id: 'g', enabled: false, scheduleKind: 'at', lastStatus: 'error', lastRun: new Date(at(8)).toISOString(), consecutiveErrors: 1 }),
     ];
     const cronRuns = {
       a: [run(at(13), 'error'), run(at(7))],

@@ -247,4 +247,17 @@ describe('CronsTab', () => {
     expect(screen.queryByRole('button', { name: 'Price watcher runs on Claude Haiku 5.5, low. Change' })).not.toBeInTheDocument();
     expect(screen.getByText('Claude Haiku 5.5')).toBeInTheDocument();
   });
+
+  it('does not call a job failed whose check went well after its last run failed', () => {
+    const ranAt = Date.now() - 3 * 3_600_000;
+    const job = (id: string, state: Record<string, unknown>) => normalizeCronJob({
+      id, name: id, enabled: true, payload: { kind: 'agentTurn' }, state: { lastStatus: 'error', lastError: 'check timed out', lastRunAtMs: ranAt, ...state },
+    });
+    const jobs = [
+      job('well-again', { consecutiveErrors: 0, lastTriggerEvalAtMs: ranAt + 60_000 }),
+      job('still-failing', { consecutiveErrors: 2, lastTriggerEvalAtMs: ranAt - 60_000 }),
+    ];
+    render(<CronsTab crons={{ ...mockUseCrons(), jobs }} />);
+    expect(screen.getByText('1 failed')).toBeInTheDocument();
+  });
 });

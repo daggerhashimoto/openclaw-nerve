@@ -12,6 +12,12 @@ describe('normalizeCronJob', () => {
     expect(job.lastManualAtMs).toBe(2000);
   });
 
+  it('keeps what tells a failing job from one whose checks have gone well since', () => {
+    const job = normalizeCronJob({ id: 'job', state: { lastRunStatus: 'error', lastRunAtMs: 1000, consecutiveErrors: 0, lastTriggerEvalAtMs: 2000 } });
+    expect(job).toMatchObject({ lastStatus: 'error', consecutiveErrors: 0, lastTriggerEvalAtMs: 2000 });
+    const bare = normalizeCronJob({ id: 'job', state: {} });
+    expect([bare.consecutiveErrors, bare.lastTriggerEvalAtMs]).toEqual([undefined, undefined]);
+  });
 
   it('preserves explicit root routing fields from the gateway', () => {
     const job = normalizeCronJob({

@@ -12,7 +12,7 @@ import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isSubagentSes
 import { lastRunEnd, runStart } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
 import type { CronRunEntry } from './today/buildDay';
-import { isChatSession, prMentions, startOfWorkingDay } from './today/buildDay';
+import { cronLatestState, isChatSession, prMentions, startOfWorkingDay } from './today/buildDay';
 import type { ExecApproval } from './execApprovals';
 import { sessionDisplayName, taskOfSession } from './sessionNames';
 import { isSessionWorking } from './buildAgents';
@@ -331,9 +331,8 @@ function proposalItem(proposal: KanbanProposal, tasks: KanbanTask[], status: Sou
 }
 
 /**
- * A failing cron while its latest run failed, and a recovered one when a failure since the last
- * look was followed by a good run. The run history, when read, overrides the job's own last
- * status: a failure followed by a later good run is not failing. Good runs are not listed.
+ * A failing cron while its latest run stands failed ({@link cronLatestState}), and a recovered one
+ * when a failure since the last look was followed by a good run. Good runs are not listed.
  */
 function cronItems(
   crons: CronJob[],
@@ -344,7 +343,9 @@ function cronItems(
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
   for (const job of crons) {
-    if (!job.enabled) continue;
+    const latest = cronLatestState(job, runsByJob?.[job.id], now);
+    if (!job.enabled && !latest.failing) continue;
+    const { newest, runs, fromHistory: newestIsLater } = latest;
     const lastRun = isoToMs(job.lastRun);
     const nextRun = isoToMs(job.nextRun);
     const base = {
@@ -357,37 +358,29 @@ function cronItems(
       freshness: freshnessOf(status),
       open: { type: 'cron' as const, id: job.id },
     };
-    const runs = [...(runsByJob?.[job.id] ?? [])]
-      .filter((entry) => !entry.manual && entry.status.toLowerCase() !== 'skipped')
-      .sort((a, b) => b.at - a.at);
-    const newest = runs[0];
-    const newestIsLater = newest !== undefined && (lastRun === undefined || newest.at > lastRun);
-    const latestOk = newestIsLater ? isOkCronStatus(newest.status) : isOkCronStatus(job.lastStatus);
-    const latestFailed = newestIsLater ? isFailedCronStatus(newest.status) : isFailedCronStatus(job.lastStatus);
 
-    if (latestFailed) {
-      const failedAt = newestIsLater ? newest.at : lastRun;
+    if (latest.failing) {
       // The failure is named by when its run started: the job's lastRun, or the run's runAtMs when
       // the history has a newer run than the job says. The gateway gives both the same time, so the
       // key holds when the job catches up, and a new failure gets a new key even while it has not
       // (one already seen never hides the next). A history entry without runAtMs is timed by its
       // end, which would re-key the job's own last run, so it names the failure only when the job
       // has no run time. A job that failed with no run time anywhere keeps one stable key.
-      const startedAt = newestIsLater && newest.runAt !== undefined ? newest.runAt : lastRun ?? newest?.at;
+      const startedAt = newestIsLater && newest?.runAt !== undefined ? newest.runAt : lastRun ?? newest?.at;
       items.push({
         ...base,
         key: `crons:${job.id}:cron-failed:${startedAt !== undefined ? new Date(startedAt).toISOString() : job.lastRun ?? 'unknown'}`,
         kind: 'cron-failed',
         section: 'blocked',
-        updatedAt: failedAt ?? now,
+        updatedAt: latest.at ?? now,
         deadline: nextRun,
-        detail: { error: (newestIsLater ? newest.error : undefined) ?? job.lastError, nextRun },
+        detail: { error: latest.error, nextRun },
       });
       continue;
     }
-    if (!latestOk || runs.length === 0) continue;
+    if (!latest.ok || newest === undefined) continue;
     // The newest failure since the last look that a good run came after.
-    const okAt = newestIsLater ? newest.at : lastRun ?? newest.at;
+    const okAt = latest.at ?? newest.at;
     const failure = runs.find((entry) => isFailedCronStatus(entry.status) && entry.at > since && entry.at < okAt);
     if (!failure) continue;
     // Runs are newest first, so the last good run after the failure is the first to recover it.
@@ -459,6 +452,24 @@ function runFailure(session: Session, input: AttentionInput): { at: number; star
   return { at, startedAt: end?.startedAt, ...(error ? { error } : {}) };
 }
 
+/** A run and the session it used are stamped apart, by the time it takes to start one. */
+const JOB_START_SLACK_MS = 60_000;
+
+/**
+ * This failure is a job's: the job runs in a chat of the agent instead of a session of its own, so
+ * the chat's last run is the job's, and the job tells of it.
+ */
+function toldByJob(key: string, startedAt: number | undefined, input: AttentionInput): boolean {
+  if (startedAt === undefined || !contributes(input.sources.crons)) return false;
+  const agentId = getSessionAgentId(key);
+  return input.crons.some((job) => {
+    const ranAt = isoToMs(job.lastRun);
+    return ranAt !== undefined && Math.abs(startedAt - ranAt) < JOB_START_SLACK_MS
+      && job.sessionTarget !== undefined && job.sessionTarget !== 'isolated' && (job.effectiveAgentId ?? job.agentId) === agentId
+      && cronLatestState(job, input.cronRuns?.[job.id], input.now).failing;
+  });
+}
+
 function isLinkedSessionFailed(
   key: string,
   sessionsByKey: Map<string, Session>,
@@ -486,6 +497,7 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
       open: { type: 'session' as const, key },
     };
     const failure = runFailure(session, input);
+    if (failure && toldByJob(key, failure.startedAt, input)) continue;
     if (failure) {
       // A task's run speaks through its task: an older run is settled by the newer one the task
       // holds now, and a failed current run is the task's own failure, which has Retry.

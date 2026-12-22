@@ -7,7 +7,8 @@
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
-import { PanelLeftClose, RefreshCw, X } from 'lucide-react';
+import { PanelLeftClose, RefreshCw, Search, X } from 'lucide-react';
+import { FileSearch } from './FileSearch';
 import { FileTreeNode } from './FileTreeNode';
 import { buildFileTreeMenuActions } from './fileTreeMenuActions';
 import {
@@ -15,6 +16,7 @@ import {
   FILE_TREE_ROW_HEIGHT,
   flattenVisibleFileTree,
 } from './fileTreeRows';
+import { useFileSearch } from './hooks/useFileSearch';
 import { useFileTree, type TreeSnapshot } from './hooks/useFileTree';
 import type { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
@@ -22,6 +24,7 @@ import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useSettings } from '@/contexts/SettingsContext';
 import type { TreeEntry } from './types';
+import { opensInEditor } from './utils/fileTypes';
 
 const MIN_WIDTH = 160;
 const MAX_WIDTH = 400;
@@ -72,7 +75,8 @@ export interface FileTreeChangeEvent {
 interface FileTreePanelProps {
   treeCache?: RecentWorkspaces<TreeSnapshot>;
   workspaceAgentId: string;
-  onOpenFile: (path: string) => void;
+  /** `reveal` also shows the file in the tree, for one that was opened from the search. */
+  onOpenFile: (path: string, options?: { reveal?: boolean }) => void;
   /** Direct tree navigation supersedes pending links. Programmatic reveals do not. */
   onUserSelect?: () => void;
   onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void> | void;
@@ -87,6 +91,8 @@ interface FileTreePanelProps {
   resyncRequest?: number;
   /** Ask the tree to reveal and select a workspace path. */
   revealRequest?: { id: number; path: string; kind: 'file' | 'directory'; agentId: string } | null;
+  /** The tree took on a reveal request. Drop it, or a panel that mounts later shows the path again. */
+  onRevealHandled?: (id: number) => void;
   /** Layout hint retained for compatibility with existing callers. */
   isCompactLayout?: boolean;
   /** Callback to notify parent of collapse state changes */
@@ -141,6 +147,7 @@ export function FileTreePanel({
   fileChanges = NO_FILE_CHANGES,
   resyncRequest = 0,
   revealRequest,
+  onRevealHandled,
   isCompactLayout = false,
   onCollapseChange,
   collapsed,
@@ -149,14 +156,30 @@ export function FileTreePanel({
   const { showHiddenWorkspaceEntries } = useSettings();
   const {
     entries, loading, error, expandedPaths, selectedPath,
-    loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, applyPathChange, handleFileChange, refreshOpenDirectories, revealPath,
+    loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, applyPathChange: applyPathChangeToTree,
+    handleFileChange, refreshOpenDirectories, revealPath,
   } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries, treeCache);
+  const search = useFileSearch(workspaceAgentId, showHiddenWorkspaceEntries, !collapsed);
+  const { close: closeFileSearch, searchAgain } = search;
+  const searchToggleRef = useRef<HTMLButtonElement>(null);
+  // The panel renamed, moved, trashed or restored something: the tree and the search results both change.
+  const applyPathChange = useCallback((from: string, to: string, targetAgentId: string) => {
+    void applyPathChangeToTree(from, to, targetAgentId);
+    searchAgain();
+  }, [applyPathChangeToTree, searchAgain]);
   const selectEntry = useCallback((path: string) => {
     onUserSelect?.();
     selectFile(path);
   }, [onUserSelect, selectFile]);
+  const closeSearch = useCallback(() => {
+    closeFileSearch();
+    searchToggleRef.current?.focus();
+  }, [closeFileSearch]);
+  // Counts what was shown in the tree on request, so it scrolls to a row that was open and selected already, too.
+  const [shownCount, setShownCount] = useState(0);
   // A workspace that lives on the gateway, on a gateway without agents.files.list, cannot be listed at all.
   const filesAbsent = useGatewayLacks('agents.files.list');
+  const cannotListFiles = Boolean(workspaceInfo?.remoteWorkspace) && filesAbsent;
 
   // React to external file changes. Every change newer than the last one handled counts, so changes that land
   // together (a new folder and its first file) all refresh; sequence keeps repeated same-path events distinct,
@@ -225,8 +248,14 @@ export function FileTreePanel({
     if (lastHandledRevealIdRef.current === revealRequest.id) return;
 
     lastHandledRevealIdRef.current = revealRequest.id;
-    void revealPath(revealRequest.path, revealRequest.kind, workspaceAgentId);
-  }, [revealPath, revealRequest, workspaceAgentId]);
+    onRevealHandled?.(revealRequest.id);
+    const { kind, path } = revealRequest;
+    void (async () => {
+      await revealPath(path, kind, workspaceAgentId);
+      // Only a file is selected as well, and the tree scrolls to what is selected.
+      if (kind === 'file') setShownCount((count) => count + 1);
+    })();
+  }, [onRevealHandled, revealPath, revealRequest, workspaceAgentId]);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const treeScrollRef = useRef<HTMLDivElement>(null);
@@ -337,6 +366,22 @@ export function FileTreePanel({
     }
   }, [clearToastTimer]);
 
+  const openSearchResult = useCallback(async (entry: TreeEntry) => {
+    if (opensInEditor(entry)) {
+      onOpenFile(entry.path, { reveal: true });
+      return;
+    }
+    // A folder, or a file without a viewer: show where it is.
+    onUserSelect?.();
+    closeSearch();
+    const listed = await revealPath(entry.path, entry.type, workspaceAgentId, { select: true });
+    if (!listed) {
+      showToastForAgent(workspaceAgentId, { type: 'error', message: `Could not show ${entry.name} in the tree` }, 4500);
+      return;
+    }
+    setShownCount((count) => count + 1);
+  }, [closeSearch, onOpenFile, onUserSelect, revealPath, showToastForAgent, workspaceAgentId]);
+
   const visibleToast = toast?.agentId === workspaceAgentId ? toast : null;
   const visibleContextMenu = contextMenu?.agentId === workspaceAgentId ? contextMenu : null;
   const visibleDeleteConfirmation = deleteConfirmation?.agentId === workspaceAgentId
@@ -356,6 +401,8 @@ export function FileTreePanel({
   const visibleEndIndex = Math.min(flatRows.length, visibleStartIndex + visibleCapacity);
   const virtualRows = flatRows.slice(visibleStartIndex, visibleEndIndex);
   const virtualTreeHeight = flatRows.length * rowHeight;
+  // Not the height itself: the tree also gets shorter when the search bar opens, and stays where it is then.
+  const treeHasHeight = treeViewportHeight > 0;
 
   useEffect(() => {
     if (!selectedPath) return;
@@ -365,23 +412,24 @@ export function FileTreePanel({
     const selectedIndex = flatRows.findIndex((row) => row.entry.path === selectedPath);
     if (selectedIndex < 0) return;
 
-    const viewportHeight = scrollEl.clientHeight || treeViewportHeight;
-    if (viewportHeight <= 0) return;
+    const viewportHeight = scrollEl.clientHeight;
+    if (!treeHasHeight || viewportHeight <= 0) return;
 
     const rowTop = selectedIndex * rowHeight;
     const rowBottom = rowTop + rowHeight;
     const currentTop = scrollEl.scrollTop;
     const currentBottom = currentTop + viewportHeight;
+    if (rowTop >= currentTop && rowBottom <= currentBottom) return;
 
-    if (rowTop < currentTop) {
-      scrollEl.scrollTop = rowTop;
-      setTreeScrollTop(rowTop);
-    } else if (rowBottom > currentBottom) {
-      const nextTop = rowBottom - viewportHeight;
-      scrollEl.scrollTop = nextTop;
-      setTreeScrollTop(nextTop);
+    let nextTop = rowTop < currentTop ? rowTop : rowBottom - viewportHeight;
+    if (rowBottom <= currentTop || rowTop >= currentBottom) {
+      // Out of sight: bring it in with rows on both sides, so an opened folder shows what it holds.
+      const lowestTop = Math.max(0, flatRows.length * rowHeight - viewportHeight);
+      nextTop = Math.min(lowestTop, Math.max(0, rowTop - Math.floor(viewportHeight / 3)));
     }
-  }, [flatRows, rowHeight, selectedPath, treeViewportHeight]);
+    scrollEl.scrollTop = nextTop;
+    setTreeScrollTop(nextTop);
+  }, [flatRows, rowHeight, selectedPath, shownCount, treeHasHeight]);
 
   useEffect(() => {
     workspaceAgentIdRef.current = workspaceAgentId;
@@ -480,6 +528,26 @@ export function FileTreePanel({
     }
   }, [visibleContextMenu]);
 
+  // Escape closes the search from anywhere in the panel, and while nothing has the focus: a row that had it goes
+  // away with a rename or a trashed file. A menu or a rename that closes on Escape uses the key up first.
+  const searchIsOpen = search.isOpen;
+  useEffect(() => {
+    if (!searchIsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      const panel = panelRef.current;
+      const focused = document.activeElement;
+      if (focused && focused !== document.body && !panel?.contains(focused)) return;
+      // Behind the Desk or the board the panel is only hidden, and Escape is theirs.
+      if (panel?.checkVisibility?.() === false) return;
+      // Used up here, so the app's own Escape (which stops a running reply) stands down.
+      event.preventDefault();
+      closeSearch();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [closeSearch, searchIsOpen]);
+
   const toggleCollapsed = useCallback(() => {
     onCollapseChange(!collapsed);
   }, [collapsed, onCollapseChange]);
@@ -568,7 +636,7 @@ export function FileTreePanel({
             sourcePath,
             targetDirPath: '.trash',
           });
-          void applyPathChange(result.from, result.to, workspaceAgentId);
+          applyPathChange(result.from, result.to, workspaceAgentId);
           onRemapOpenPaths?.(result.from, result.to, workspaceAgentId);
           selectFile(result.to, workspaceAgentId);
           showToastForAgent(workspaceAgentId, { type: 'success', message: `Moved ${basename(result.from)} to .trash` }, 3000);
@@ -577,7 +645,7 @@ export function FileTreePanel({
 
         const result = await postFileOp<FileOpResult>('/api/files/trash', { path: sourcePath });
         onCloseOpenPaths?.(result.from, workspaceAgentId);
-        void applyPathChange(result.from, result.to, workspaceAgentId);
+        applyPathChange(result.from, result.to, workspaceAgentId);
         showToastForAgent(
           workspaceAgentId,
           {
@@ -595,7 +663,7 @@ export function FileTreePanel({
         sourcePath,
         targetDirPath,
       });
-      void applyPathChange(result.from, result.to, workspaceAgentId);
+      applyPathChange(result.from, result.to, workspaceAgentId);
       onRemapOpenPaths?.(result.from, result.to, workspaceAgentId);
       selectFile(result.to, workspaceAgentId);
       showToastForAgent(workspaceAgentId, { type: 'success', message: `Moved ${basename(result.from)}` }, 3000);
@@ -728,7 +796,7 @@ export function FileTreePanel({
         newName: nextName,
       }, targetAgentId);
       clearRenameIfCurrent(renameSession);
-      void applyPathChange(result.from, result.to, targetAgentId);
+      applyPathChange(result.from, result.to, targetAgentId);
       onRemapOpenPaths?.(result.from, result.to, targetAgentId);
       selectFile(result.to, targetAgentId);
       showToastForAgent(targetAgentId, { type: 'success', message: `Renamed to ${basename(result.to)}` }, 3000);
@@ -769,7 +837,7 @@ export function FileTreePanel({
     try {
       const result = await postFileOp<FileOpResult>('/api/files/trash', { path: entry.path }, targetAgentId);
       onCloseOpenPaths?.(result.from, targetAgentId);
-      void applyPathChange(result.from, result.to, targetAgentId);
+      applyPathChange(result.from, result.to, targetAgentId);
       clearContextMenuIfCurrent(originatingContextMenu);
       showToastForAgent(
         targetAgentId,
@@ -793,7 +861,7 @@ export function FileTreePanel({
     try {
       const result = await postFileOp<FileOpResult>('/api/files/trash', { path: confirmation.entry.path }, targetAgentId);
       onCloseOpenPaths?.(result.from, targetAgentId);
-      void applyPathChange(result.from, result.to, targetAgentId);
+      applyPathChange(result.from, result.to, targetAgentId);
       showToastForAgent(
         targetAgentId,
         { type: 'success', message: `Permanently deleted ${basename(result.from)}` },
@@ -810,7 +878,7 @@ export function FileTreePanel({
   const restoreEntry = useCallback(async (entryPath: string, targetAgentId = workspaceAgentId) => {
     try {
       const result = await postFileOp<FileOpResult>('/api/files/restore', { path: entryPath }, targetAgentId);
-      void applyPathChange(result.from, result.to, targetAgentId);
+      applyPathChange(result.from, result.to, targetAgentId);
       onRemapOpenPaths?.(result.from, result.to, targetAgentId);
       selectFile(result.to, targetAgentId);
       showToastForAgent(targetAgentId, { type: 'success', message: `Restored ${basename(result.to)}` }, 3000);
@@ -949,11 +1017,28 @@ export function FileTreePanel({
               <span className="truncate font-mono text-[0.8rem] font-normal" title={workspaceInfo.rootPath}>
                 {workspaceInfo.rootPath}
               </span>
-            ) : 'Workspace'}
+            ) : <span className="truncate">Workspace</span>}
           </span>
           <div className="flex shrink-0 items-center">
+            {!cannotListFiles && (
+              <button
+                ref={searchToggleRef}
+                type="button"
+                onClick={search.isOpen ? closeSearch : search.open}
+                className="shell-icon-button px-0"
+                data-active={search.isOpen}
+                title="Search files"
+                aria-label="Search files"
+                aria-expanded={search.isOpen}
+              >
+                <Search size={14} />
+              </button>
+            )}
             <button
-              onClick={() => refresh(workspaceAgentId)}
+              onClick={() => {
+                refresh(workspaceAgentId);
+                searchAgain({ fresh: true });
+              }}
               className="shell-icon-button px-0"
               title="Refresh file tree"
               aria-label="Refresh file tree"
@@ -978,75 +1063,91 @@ export function FileTreePanel({
             <button className="ml-auto min-h-11 px-2 underline" onClick={() => refresh(workspaceAgentId)}>Retry</button>
           </div>
         )}
-        <div
-          ref={treeScrollRef}
-          className="flex-1 overflow-y-auto overflow-x-hidden"
-          role="tree"
-          aria-label="File explorer"
-          onScroll={(event) => setTreeScrollTop(event.currentTarget.scrollTop)}
+        <FileSearch
+          search={search}
+          compact={isCompactLayout}
+          selectedPath={selectedPath}
+          hiddenEntriesShown={showHiddenWorkspaceEntries}
+          onOpen={(entry) => { void openSearchResult(entry); }}
+          onClose={closeSearch}
+          onContextMenu={handleContextMenu}
+          onOpenActions={openCompactActionsMenu}
+          renamingPath={visibleRenameState?.path || null}
+          renameValue={visibleRenameState?.value || ''}
+          onRenameChange={handleRenameChange}
+          onRenameCommit={() => { void commitRename(); }}
+          onRenameCancel={cancelRename}
         >
-          {loading ? (
-            <LoadingStatus label="Loading files" />
-          ) : error && entries.length === 0 ? (
-            <div role="alert" className="px-3 py-2 text-[0.8rem] text-destructive">
-              {error}
-              <button
-                onClick={() => refresh(workspaceAgentId)}
-                className="mt-1 -ml-2 flex min-h-[var(--row-unit)] items-center rounded-[3px] px-2 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised"
-              >
-                Retry
-              </button>
-            </div>
-          ) : entries.length === 0 && workspaceInfo?.remoteWorkspace && filesAbsent ? (
-            <GatewayUnavailable what="workspace files" />
-          ) : entries.length === 0 ? (
-            <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">
-              Empty workspace
-            </div>
-          ) : (
-            <div className="relative" style={{ height: virtualTreeHeight }}>
-              {virtualRows.map((row) => (
-                <div
-                  key={row.entry.path}
-                  className="absolute left-0 right-0"
-                  style={{
-                    top: row.index * rowHeight,
-                    height: rowHeight,
-                  }}
+          <div
+            ref={treeScrollRef}
+            className="flex-1 overflow-y-auto overflow-x-hidden"
+            role="tree"
+            aria-label="File explorer"
+            onScroll={(event) => setTreeScrollTop(event.currentTarget.scrollTop)}
+          >
+            {loading ? (
+              <LoadingStatus label="Loading files" />
+            ) : error && entries.length === 0 ? (
+              <div role="alert" className="px-3 py-2 text-[0.8rem] text-destructive">
+                {error}
+                <button
+                  onClick={() => refresh(workspaceAgentId)}
+                  className="mt-1 -ml-2 flex min-h-[var(--row-unit)] items-center rounded-[3px] px-2 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised"
                 >
-                  <FileTreeNode
-                    entry={row.entry}
-                    depth={row.depth}
-                    expandedPaths={expandedPaths}
-                    selectedPath={selectedPath}
-                    loadingPaths={loadingPaths}
-                    onToggleDir={toggleDirectory}
-                    onOpenFile={onOpenFile}
-                    onTouchLongPress={isCompactLayout ? undefined : openTouchContextMenu}
-                    onSelect={selectEntry}
-                    onContextMenu={handleContextMenu}
-                    dragSourcePath={visibleDragSource?.path || null}
-                    dropTargetPath={visibleDropTargetPath}
-                    onDragStart={handleDragStart}
-                    onDragEnd={handleDragEnd}
-                    onDragOverDirectory={handleDragOverDirectory}
-                    onDragLeaveDirectory={handleDragLeaveDirectory}
-                    onDropDirectory={handleDropDirectory}
-                    renamingPath={visibleRenameState?.path || null}
-                    renameValue={visibleRenameState?.value || ''}
-                    onRenameChange={handleRenameChange}
-                    onRenameCommit={() => { void commitRename(); }}
-                    onRenameCancel={cancelRename}
-                    renderChildren={false}
-                    compact={isCompactLayout}
-                    onOpenActions={openCompactActionsMenu}
-                    livePath={livePath}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                  Retry
+                </button>
+              </div>
+            ) : entries.length === 0 && cannotListFiles ? (
+              <GatewayUnavailable what="workspace files" />
+            ) : entries.length === 0 ? (
+              <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">
+                Empty workspace
+              </div>
+            ) : (
+              <div className="relative" style={{ height: virtualTreeHeight }}>
+                {virtualRows.map((row) => (
+                  <div
+                    key={row.entry.path}
+                    className="absolute left-0 right-0"
+                    style={{
+                      top: row.index * rowHeight,
+                      height: rowHeight,
+                    }}
+                  >
+                    <FileTreeNode
+                      entry={row.entry}
+                      depth={row.depth}
+                      expandedPaths={expandedPaths}
+                      selectedPath={selectedPath}
+                      loadingPaths={loadingPaths}
+                      onToggleDir={toggleDirectory}
+                      onOpenFile={onOpenFile}
+                      onTouchLongPress={isCompactLayout ? undefined : openTouchContextMenu}
+                      onSelect={selectEntry}
+                      onContextMenu={handleContextMenu}
+                      dragSourcePath={visibleDragSource?.path || null}
+                      dropTargetPath={visibleDropTargetPath}
+                      onDragStart={handleDragStart}
+                      onDragEnd={handleDragEnd}
+                      onDragOverDirectory={handleDragOverDirectory}
+                      onDragLeaveDirectory={handleDragLeaveDirectory}
+                      onDropDirectory={handleDropDirectory}
+                      renamingPath={search.coversTree ? null : visibleRenameState?.path || null}
+                      renameValue={visibleRenameState?.value || ''}
+                      onRenameChange={handleRenameChange}
+                      onRenameCommit={() => { void commitRename(); }}
+                      onRenameCancel={cancelRename}
+                      renderChildren={false}
+                      compact={isCompactLayout}
+                      onOpenActions={openCompactActionsMenu}
+                      livePath={livePath}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </FileSearch>
       </div>
 
       {/* Context menu */}

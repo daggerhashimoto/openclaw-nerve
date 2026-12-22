@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { ChevronRight, ChevronDown, EllipsisVertical, Loader2 } from 'lucide-react';
-import { isRawAssetFile } from './utils/fileTypes';
+import { FileRenameInput } from './FileRenameInput';
+import { opensInEditor } from './utils/fileTypes';
 import type { TreeEntry } from './types';
 import { Pane } from '@/components/ui/Pane';
 
@@ -107,7 +108,7 @@ export function FileTreeNode({
     }
   };
 
-  const canOpen = !isDir && (!entry.binary || isRawAssetFile(entry.name));
+  const canOpen = opensInEditor(entry);
 
   const handleDoubleClick = () => {
     if (canOpen && !isRenaming) {
@@ -252,18 +253,7 @@ export function FileTreeNode({
 
         {/* Name */}
         {isRenaming ? (
-          <input
-            autoFocus
-            value={renameValue}
-            onChange={(e) => onRenameChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') onRenameCommit();
-              if (e.key === 'Escape') { e.preventDefault(); onRenameCancel(); }
-            }}
-            onBlur={onRenameCommit}
-            onClick={(e) => e.stopPropagation()}
-            className="flex-1 min-w-0 rounded-sm border border-input bg-background px-1 py-0 text-[0.867rem] leading-5 text-foreground focus:outline-none focus:border-ring"
-          />
+          <FileRenameInput value={renameValue} onChange={onRenameChange} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         ) : (
           <span className={`flex-1 min-w-0 truncate${isDir ? ' font-medium' : ''}`}>{entry.name}</span>
         )}

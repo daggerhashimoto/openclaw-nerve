@@ -2278,6 +2278,50 @@ Pass the optional `agentId` used by the tree route. Returns `{ ok, scope, paths,
 - `top-level` contains only available names from the gateway listing. Nerve never requests file content for this lookup.
 - `truncated` marks incomplete coverage. An unavailable listing returns 503.
 
+### `GET /api/files/search`
+
+Finds files and folders by name in the whole workspace. The search bar of the workspace panel uses it. File contents are never read. The response is private and uncached.
+
+**Rate limit:** None
+
+**Query parameters:**
+
+| Param | Type | Default | Description |
+|-------|------|---------|-------------|
+| `q` | `string` | Required | What to find, up to 1,000 characters |
+| `showHidden` | `string` | `false` | `true` includes entries whose name starts with `.` |
+| `fresh` | `string` | `false` | `true` reads the disk again instead of reusing the names of an earlier search |
+| `agentId` | `string` | `main` | Workspace agent id |
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "scope": "workspace",
+  "results": [
+    { "path": "docs/API.md", "type": "file", "matches": [[5, 8]] },
+    { "path": "artifacts/api-map.png", "type": "file", "binary": true, "matches": [[10, 13]] }
+  ],
+  "total": 2,
+  "truncated": false
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `scope` | `string` | `workspace`, or `top-level` for a remote workspace, where only the names the gateway lists can be searched |
+| `results` | `array` | The best 100 matches, best first. `type` is `file` or `directory`, and `binary` is `true` for a known binary file |
+| `results[].matches` | `array` | The parts of `path` that matched, as `[start, end)` offsets, in order |
+| `total` | `number` | Everything that matched, including what is not in `results` |
+| `truncated` | `boolean` | `true` when the workspace was too large to look at every name |
+
+**Matching.** Letter case and accents don't count (`isik` finds `Işık`). `q` is split at spaces. Every word (the first 16 count) has to be in the path and at least one in the name, so a folder that matches does not bring in everything inside it. A word with a slash is part of a path that has to reach the name: `docs/api` finds `docs/api.md`, and `docs/` finds what is directly in `docs`. A pasted path works however it is written: absolute, from `~`, as `/workspace/...` or `./...`, in quotes or backticks, and with a line number at its end (`API.md:12`). The whole name comes first, then a name that starts with the word, then one with the word at the start of a later part (`FileTreePanel` for `panel`), then the rest. Between equals, the one fewer folders down and then the shorter name come first.
+
+**Coverage.** The same entries as the tree: excluded names, symlinks and, without `showHidden`, hidden entries are left out. So is everything in the trash. A walk goes level by level and stops at 200,000 names or after 5 seconds, so what is missing from a truncated answer is what lies deepest. The names are then reused for 5 seconds, or for four times as long as the walk took when that is more. Writing, renaming, moving, trashing or restoring a file through this API makes the next search read the disk again.
+
+**Errors:** 400 for a missing or too long `q` or an invalid `agentId`, 503 `File names unavailable` when the workspace or the gateway's list cannot be read.
+
 ### `GET /api/files/tree`
 
 Lists the entries of one workspace directory, optionally expanding nested directories. Listings are bounded and paged.

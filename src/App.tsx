@@ -490,11 +490,16 @@ export default function App({ onLogout }: AppProps) {
     cancelLink();
     selectTab(id);
   }, [cancelLink, selectTab]);
-  const openFile = useCallback((path: string) => {
+  const openFile = useCallback((path: string, options?: { reveal?: boolean }) => {
     cancelLink();
     if (night && isCompactLayout) setFileBrowserCollapsed(true);
+    // Kept here and not in the panel, which is gone on a phone by now: it shows the file when it opens again.
+    if (options?.reveal) setRevealRequest({ id: nextOpenRequestNonce(), path, kind: 'file', agentId: workspaceAgentId });
     return openTab(path);
-  }, [cancelLink, isCompactLayout, night, openTab, setFileBrowserCollapsed]);
+  }, [cancelLink, isCompactLayout, night, openTab, setFileBrowserCollapsed, workspaceAgentId]);
+  const dropRevealRequest = useCallback((id: number) => {
+    setRevealRequest((current) => (current?.id === id ? null : current));
+  }, []);
   const revealFolder = useCallback((path: string) => {
     cancelLink();
     setFileBrowserCollapsed(false);
@@ -2042,6 +2047,7 @@ export default function App({ onLogout }: AppProps) {
                 fileChanges={fileChanges}
                 resyncRequest={fileTreeResyncRequest}
                 revealRequest={revealRequest}
+                onRevealHandled={dropRevealRequest}
                 onRemapOpenPaths={remapOpenPaths}
                 onPathChangeStart={ignorePathChange}
                 onCloseOpenPaths={closeOpenPathsByPrefix}
@@ -2077,6 +2083,7 @@ export default function App({ onLogout }: AppProps) {
                     fileChanges={fileChanges}
                     resyncRequest={fileTreeResyncRequest}
                     revealRequest={revealRequest}
+                    onRevealHandled={dropRevealRequest}
                     onRemapOpenPaths={remapOpenPaths}
                     onPathChangeStart={ignorePathChange}
                     onCloseOpenPaths={closeOpenPathsByPrefix}

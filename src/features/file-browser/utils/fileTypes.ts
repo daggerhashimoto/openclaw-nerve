@@ -48,3 +48,8 @@ export function isAudioFile(name: string): boolean {
 export function isRawAssetFile(name: string): boolean {
   return isImageFile(name) || isPdfFile(name) || isVideoFile(name) || isAudioFile(name);
 }
+
+/** Whether an entry of the workspace opens in a tab: a text file, or one with a viewer of its own. */
+export function opensInEditor(entry: { name: string; type: 'file' | 'directory'; binary?: boolean }): boolean {
+  return entry.type === 'file' && (!entry.binary || isRawAssetFile(entry.name));
+}

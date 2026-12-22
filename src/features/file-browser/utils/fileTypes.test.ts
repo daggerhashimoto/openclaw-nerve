@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAudioFile, isRawAssetFile, isVideoFile } from './fileTypes';
+import { isAudioFile, isRawAssetFile, isVideoFile, opensInEditor } from './fileTypes';
 
 describe('media file types', () => {
   it('tells video from audio by extension, in any case', () => {
@@ -20,5 +20,12 @@ describe('media file types', () => {
     for (const name of ['notes.md', 'main.ts', 'Makefile', 'archive.zip']) {
       expect(isRawAssetFile(name)).toBe(false);
     }
+  });
+
+  it('opens text and what has a viewer, not other binaries or folders', () => {
+    expect(opensInEditor({ name: 'notes.md', type: 'file' })).toBe(true);
+    expect(opensInEditor({ name: 'photo.png', type: 'file', binary: true })).toBe(true);
+    expect(opensInEditor({ name: 'archive.zip', type: 'file', binary: true })).toBe(false);
+    expect(opensInEditor({ name: 'photo.png', type: 'directory' })).toBe(false);
   });
 });

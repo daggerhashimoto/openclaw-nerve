@@ -18,12 +18,16 @@ describe('scheduleWords', () => {
     expect(cron('*/15 * * * *')).toBe('every 15 min');
     expect(cron('5 * * * *')).toBe('hourly');
     expect(cron('0 */6 * * *')).toBe('every 6 h');
+    expect(cron('* * * * *')).toBe('every 1 min');
   });
 
   it('shows an expression it cannot put in words as it is', () => {
     expect(cron('0 9 1 * *')).toBe('0 9 1 * *');
     expect(cron('0 9 * * mon')).toBe('0 9 * * mon');
     expect(cron('0 0 9 * * *')).toBe('0 0 9 * * *');
+    // Steps start again with the hour and the day: these run at :00 and :45, and at 20:00 and 00:00.
+    expect(cron('*/45 * * * *')).toBe('*/45 * * * *');
+    expect(cron('0 */5 * * *')).toBe('0 */5 * * *');
   });
 
   it('names the time zone only when it is another one and a clock time is shown', () => {

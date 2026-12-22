@@ -215,6 +215,9 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   }, [isOpen, isOver, picked]);
 
   const [appliedRequest, setAppliedRequest] = useState<number | null>(null);
+  /** A request whose place was still not there after a read made for it. */
+  const [lostRequest, setLostRequest] = useState<number | null>(null);
+  let searchedRequest: number | null = null;
   const [reveal, setReveal] = useState<{ nonce: number; key: string } | null>(null);
   if (request && board && request.nonce !== appliedRequest) {
     const agentId = 'agentId' in request ? request.agentId : null;
@@ -222,8 +225,9 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
       ? [settingKey('cron', request.cronId)]
       : (['main', 'chat', 'sub'] as const).map((kind) => settingKey(kind, request.agentId));
     const known = keys.filter((key) => board.settings.has(key));
-    // What was remembered may not know a new cron or agent yet: wait for the first read before giving up.
-    if (known.length > 0 || store.readAt > 0) {
+    if (known.length === 0 && lostRequest !== request.nonce) {
+      searchedRequest = request.nonce;
+    } else {
       setAppliedRequest(request.nonce);
       setQuery('');
       setMoved(null);
@@ -232,6 +236,13 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
       setReveal(known.length > 0 ? { nonce: request.nonce, key: known[0] } : null);
     }
   }
+  // What was read before can be from before a new cron or agent: read again before giving up on it.
+  useEffect(() => {
+    if (searchedRequest === null) return;
+    let isWanted = true;
+    void store.reload().then(() => { if (isWanted) setLostRequest(searchedRequest); });
+    return () => { isWanted = false; };
+  }, [searchedRequest, store]);
   const scrolledTo = useRef<number | null>(null);
   useEffect(() => {
     if (!active || !reveal || scrolledTo.current === reveal.nonce) return;
@@ -299,7 +310,9 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
         else if (isOpen || isCollecting) close();
         else return;
         event.preventDefault();
-      } else if (event.key === '/' && !isTyping) {
+      } else if (event.key === 'Tab' && isOver) {
+        if (wrapFocus(setterRef.current, target, event.shiftKey)) event.preventDefault();
+      } else if (event.key === '/' && !isTyping && !isOver) {
         event.preventDefault();
         findRef.current?.focus();
       } else if ((event.key === 'Enter' || event.key === ' ') && target.dataset.setting) {
@@ -310,7 +323,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [active, close, isCollecting, isOpen, query, save]);
+  }, [active, close, isCollecting, isOpen, isOver, query, save]);
 
   // ── The page ──
   const words = query.trim().toLowerCase();
@@ -444,6 +457,22 @@ function moveFocus(root: HTMLElement, from: HTMLElement, key: string): boolean {
     ? inRow.filter((place) => (Number(place.dataset.column) - column) * right > 0).at(right > 0 ? 0 : -1)
     : inRow.find((place) => Number(place.dataset.column) === column) ?? inRow.at(-1);
   next?.focus();
+  return true;
+}
+
+/**
+ * Tab stays in the setter while that covers the room: after its last control comes the first again.
+ * Radio buttons of one name are one stop, wherever in them the focus is.
+ */
+function wrapFocus(setter: HTMLElement | null, from: HTMLElement, isBack: boolean): boolean {
+  const controls = [...setter?.querySelectorAll<HTMLButtonElement | HTMLInputElement>(':is(button, input):not(:disabled)') ?? []];
+  const isGroup = (control: HTMLElement | undefined, name: string) => control instanceof HTMLInputElement && control.type === 'radio' && control.name === name;
+  const name = from instanceof HTMLInputElement ? from.name : '';
+  const at = controls.findIndex((control) => control === from);
+  const rest = at < 0 ? [] : isBack ? controls.slice(0, at) : controls.slice(at + 1);
+  if (rest.some((control) => !isGroup(control, name))) return false;
+  const end = isBack ? controls.at(-1) : controls[0];
+  (controls.find((control) => end && isGroup(control, end.name) && (control as HTMLInputElement).checked) ?? end)?.focus();
   return true;
 }
 

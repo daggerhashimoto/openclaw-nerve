@@ -1433,7 +1433,7 @@ Every model and effort an operator can set, for the Models view: everyone's defa
 
 - `model` and `effort` are what that place sets itself; `null` follows its default. An agent's default follows everyone's, its main chat follows the agent's, its subagents follow everyone's subagents and then the chat that starts them. A cron takes the model of its agent's subagents before the agent's default, and its effort from the agent's default. That is OpenClaw's own order.
 - `chat` is `null` for an agent without a main chat, and `crons` is `null` on a gateway without `cron.list`. `otherCrons` counts the active crons that run no agent.
-- `models[].agents` is there only when not every agent can use the model. `modelEfforts` are efforts the config sets for single models (`models.<ref>.params.thinking`), which come before everyone's default effort.
+- `models[].agents` is there only when not every agent can use the model. `models[].thinkingDefault` is the model's own default effort; it is left out while the config sets one, because the gateway then reports that instead. `modelEfforts` are efforts the config sets for single models (`models.<ref>.params.thinking`), which come before everyone's default effort.
 - `settled: false` means the gateway is still finding models or Nerve is reading a newer catalog: ask again in a few seconds.
 - `partial: true` means the gateway held config values back because Nerve's connection has no admin access.
 
@@ -1456,13 +1456,14 @@ Save a list of changes. Each says what the page showed (`from`) and what the pla
 
 `target` is `{ "kind": "main" | "sub", "agentId": string | null }` (`null` is everyone), `{ "kind": "chat", "agentId": string }` or `{ "kind": "cron", "id": string }`. A model is a `provider/model` ref without an account: the account a place is pinned to (`model@profile`) is kept while it serves the new model.
 
-**Response:** `{ "ok": true, "results": [...] }`, one per change in the order sent: `{ "ok": true, "note"?: string }`, or `{ "ok": false, "code": "changed" | "refused" | "failed", "error": string }`.
+**Response:** `{ "ok": true, "results": [...] }`, one per change in the order sent: `{ "ok": true, "note"?: string, "now"?: { "model", "effort" } }`, or `{ "ok": false, "code": "changed" | "refused" | "failed", "error": string }`.
 
+- `now`: what the place holds when that is not word for word what was asked for. The gateway stores a chat's pick of its agent's default model as following it. Use it as `from` to undo the change.
 - `changed`: the place no longer held `from`. Read again and decide again.
 - `refused`: the agent cannot use the model, the model does not offer the effort, or the gateway would have to restart for the change.
 - `failed`: the gateway's own error. What the gateway shows afterwards decides, so a write whose answer was lost still counts as saved.
 
-All config changes of one request go out as one `config.patch`, which OpenClaw takes a few seconds over; crons (`cron.update`) are saved beside it, and main chats (`sessions.patch`) once it is in force. A place that goes back to the model it had before its last save here gets back exactly what it held, its account included. Without `config.patch` on the gateway the answer is **501**.
+All config changes of one request go out as one `config.patch`, which OpenClaw takes a few seconds over. Crons (`cron.update`) are saved beside it, except one whose effort has to fit a model it follows: like the main chats (`sessions.patch`), it waits until the config is in force. A place that goes back to the model it had before its last save here gets back exactly what it held, its account included. Without `config.patch` on the gateway the answer is **501**.
 
 ### `POST /api/gateway/restart`
 

@@ -602,6 +602,7 @@ export default function App({ onLogout }: AppProps) {
   // The view reads and writes the gateway's config: one that lists its methods without them has none to offer
   const modelsAbsent = useGatewayLacks('config.get', 'config.patch', 'models.list', 'sessions.describe');
   const canShowModels = modelsVisible && !modelsAbsent;
+  const showsModels = viewMode === 'models' && canShowModels;
   if (paletteOpen && !paletteMounted) setPaletteMounted(true);
   const handleTopBarPanelOpen = useCallback((panel: 'usage' | 'sessions' | 'workspace') => {
     if (panel === 'usage' || panel === 'workspace') setTopBarDashboardNeeded(true);
@@ -1797,7 +1798,7 @@ export default function App({ onLogout }: AppProps) {
     </div>
   );
 
-  // Picking a session closes the dropdown, so the room just picked is not left under it
+  // What opens another room from a dropdown closes it, so the room is not left under it
   const compactSessionsPanel = (closePanel: () => void) => (
     <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
       <PanelErrorBoundary name="Sessions">
@@ -1822,7 +1823,10 @@ export default function App({ onLogout }: AppProps) {
           onSpawn={handleSpawnSession}
           onRename={renameSession}
           onAbort={intervention?.canStop ? handleAbort : undefined}
-          onOpenModels={canShowModels ? openAgentModels : undefined}
+          onOpenModels={canShowModels ? (agentId) => {
+            closePanel();
+            openAgentModels(agentId);
+          } : undefined}
           isLoading={sessionsLoading}
           agentName={agentName}
           compact
@@ -1831,7 +1835,7 @@ export default function App({ onLogout }: AppProps) {
     </Suspense>
   );
 
-  const compactWorkspacePanel = (
+  const compactWorkspacePanel = (closePanel: () => void) => (
     <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
       <PanelErrorBoundary name="Workspace">
         <WorkspacePanel
@@ -1845,7 +1849,10 @@ export default function App({ onLogout }: AppProps) {
           compact
           onOpenBoard={() => setViewMode('kanban')}
           onOpenTask={openTaskInBoard}
-          onOpenCronModels={canShowModels ? openCronModels : undefined}
+          onOpenCronModels={canShowModels ? (cronId) => {
+            closePanel();
+            openCronModels(cronId);
+          } : undefined}
           focusRequest={workspaceFocusRequest}
           fileChanges={fileChanges}
         />
@@ -2196,13 +2203,13 @@ export default function App({ onLogout }: AppProps) {
             </PanelErrorBoundary>
           </div>
         )}
-        {/* Models stays mounted after its first showing and is only hidden while another view is open */}
-        {modelsMounted && canShowModels && (
-          <div className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${viewMode === 'models' ? '' : ' hidden'}`}>
+        {/* Models stays mounted after its first showing, also while Settings hides it: it holds changes nobody saved yet */}
+        {modelsMounted && !modelsAbsent && (
+          <div className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${showsModels ? '' : ' hidden'}`}>
             <PanelErrorBoundary name="Models">
               <Suspense fallback={<LoadingStatus label="Loading models" fill />}>
                 <ModelsView
-                  active={viewMode === 'models'}
+                  active={showsModels}
                   request={modelsRequest}
                   onOpenChat={handleSessionChange}
                   onOpenCron={openCronsTab}

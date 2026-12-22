@@ -99,8 +99,11 @@ export interface SettingChange {
 }
 
 export type ChangeResult =
-  /** `note` says what else came of it, such as another account. */
-  | { ok: true; note?: string }
+  /**
+   * `note` says what else came of it, such as another account. `now` is what the place holds when that
+   * is not what was asked for word by word: a chat's pick of its agent's default is stored as following it.
+   */
+  | { ok: true; note?: string; now?: ModelChoice }
   /** `changed`: the place no longer held `from`. `refused`: not something this place can be set to. `failed`: the gateway. */
   | { ok: false; code: 'changed' | 'refused' | 'failed'; error: string };
 
@@ -333,20 +336,28 @@ export function readCatalog(reply: unknown): SettingsModel[] {
 }
 
 /**
- * Every model any agent can use, once. The gateway reports a model's default effort after what the
- * asking agent sets, for everything or for that model, so it is only kept from one that sets none.
+ * An agent's catalog with only the default efforts that are the models' own. The gateway reports one
+ * after what the config sets, for this agent, for the model or for everyone, and where one of them
+ * does it says nothing about the model.
  */
-export function mergeCatalogs(source: Dict, catalogs: Catalogs): SettingsModel[] {
-  const setsEffort = (id: string, model: string) => {
-    const entry = dict(agentEntries(source)[id]);
-    return text(entry.thinkingDefault) !== null || model in modelEfforts(entry.models);
-  };
+export function withOwnDefaults(rows: readonly SettingsModel[], source: Dict, agentId: string): SettingsModel[] {
+  const entry = dict(agentEntries(source)[agentId]);
+  const defaults = agentDefaults(source);
+  const isSet = text(entry.thinkingDefault) !== null || text(defaults.thinkingDefault) !== null;
+  const byModel = { ...modelEfforts(defaults.models), ...modelEfforts(entry.models) };
+  return rows.map(({ thinkingDefault, ...row }) => (
+    thinkingDefault && !isSet && !(row.id in byModel) ? { ...row, thinkingDefault } : row
+  ));
+}
+
+/** Every model any agent can use, once. */
+export function mergeCatalogs(catalogs: Catalogs): SettingsModel[] {
   const merged = new Map<string, SettingsModel & { agents: string[] }>();
   for (const [agentId, rows] of catalogs) {
     for (const { thinkingDefault, ...row } of rows) {
       const known = merged.get(row.id) ?? { ...row, agents: [] };
       known.agents.push(agentId);
-      if (thinkingDefault && !known.thinkingDefault && !setsEffort(agentId, row.id)) known.thinkingDefault = thinkingDefault;
+      if (thinkingDefault) known.thinkingDefault ??= thinkingDefault;
       merged.set(row.id, known);
     }
   }
@@ -431,7 +442,7 @@ export function buildView(input: {
     }),
     crons: input.jobs && input.jobs.filter(runsAgent).map((job) => cronView(job, catalogs)),
     otherCrons: (input.jobs ?? []).filter((job) => job.enabled !== false && !runsAgent(job)).length,
-    models: mergeCatalogs(source, catalogs),
+    models: mergeCatalogs(catalogs),
     modelEfforts: modelEfforts(agentDefaults(source).models),
     settled: input.settled,
     partial,
@@ -533,10 +544,11 @@ function configPatch(source: Dict, change: ConfigChange, context: PlanContext): 
 export interface ConfigPlan {
   /** What to send, or null when no change is left to make. */
   patch: Dict | null;
-  /** The config with the patch in it. */
-  next: Dict;
   results: Map<ConfigChange, ChangeResult>;
 }
+
+/** Where a place stands in OpenClaw's order: what it runs on can only come from places with a lower rank. */
+const rankOf = ({ target: { kind, agentId } }: ConfigChange) => (kind === 'sub' ? 2 : 0) + (agentId === null ? 0 : 1);
 
 /**
  * One patch for every config change that can be made, and an answer for each. Models go first,
@@ -550,7 +562,7 @@ export function planConfigChanges(
 ): ConfigPlan {
   const { catalogs, needsRestart } = context;
   const results = new Map<ConfigChange, ChangeResult>();
-  const everyModel = mergeCatalogs(source, catalogs);
+  const everyModel = mergeCatalogs(catalogs);
   const modelsFor = (agentId: string | null) => (agentId === null ? everyModel : catalogs.get(agentId) ?? []);
   /** Run a check and answer the change when it is refused. */
   const passes = (change: ConfigChange, check: () => void): boolean => {
@@ -575,7 +587,8 @@ export function planConfigChanges(
     }
   }));
 
-  // A refused change comes out of the patch, which can change what another effort is checked against.
+  // A refused change comes out of the patch, which can change what another effort is checked against. So
+  // the refused ones that decide most go first, and what they decided is looked at again without them.
   for (;;) {
     let next: unknown = source;
     let patch: unknown = {};
@@ -585,11 +598,13 @@ export function planConfigChanges(
       next = mergePatch(next, step.patch);
       results.set(change, step.note ? { ok: true, note: step.note } : { ok: true });
     }));
-    const kept = planned.filter((change) => passes(change, () => {
+    const refused = planned.filter((change) => !passes(change, () => {
       const { target, from, to } = change;
       if (to.effort !== null && !sameChoice(from, to)) checkEffort(to.effort, configModel(dict(next), target, catalogs), modelsFor(target.agentId));
     }));
-    if (kept.length === open.length) return { patch: open.length > 0 ? dict(patch) : null, next: dict(next), results };
+    const first = Math.min(...refused.map(rankOf));
+    const kept = planned.filter((change) => !refused.includes(change) || rankOf(change) > first);
+    if (kept.length === open.length) return { patch: open.length > 0 ? dict(patch) : null, results };
     open = kept;
   }
 }
@@ -703,16 +718,16 @@ export function resetModelSettings(): void {
   replacedRefs.clear();
 }
 
-function fetchCatalog(agentId: string, configHash: string | null): Promise<CachedCatalog> {
+function fetchCatalog(agentId: string, { source, hash }: GatewayConfig): Promise<CachedCatalog> {
   const running = catalogReads.get(agentId);
   if (running) return running;
   const read = (async () => {
     const reply = await gatewayRpcCall('models.list', { includeDetails: true, agentId }, CATALOG_TIMEOUT_MS);
     const pending = dict(reply).pendingProviders;
     const catalog: CachedCatalog = {
-      rows: readCatalog(reply),
+      rows: withOwnDefaults(readCatalog(reply), source, agentId),
       generation: gatewayConnection().generation,
-      configHash,
+      configHash: hash,
       at: Date.now(),
       pending: Array.isArray(pending) && pending.length > 0,
     };
@@ -727,19 +742,19 @@ function fetchCatalog(agentId: string, configHash: string | null): Promise<Cache
  * Each agent's catalog. One already read over this connection is used at once; when the config
  * changed since or it is old, a newer one is read behind it and `settled` is false.
  */
-async function catalogsFor(ids: readonly string[], configHash: string | null): Promise<{ catalogs: Map<string, SettingsModel[]>; settled: boolean }> {
+async function catalogsFor(ids: readonly string[], config: GatewayConfig): Promise<{ catalogs: Map<string, SettingsModel[]>; settled: boolean }> {
   const { generation } = gatewayConnection();
   let settled = true;
   const rows = await Promise.all(ids.map(async (id) => {
     const known = catalogCache.get(id);
     if (!known || known.generation !== generation) {
-      const fresh = await fetchCatalog(id, configHash);
+      const fresh = await fetchCatalog(id, config);
       if (fresh.pending) settled = false;
       return fresh.rows;
     }
-    if (known.pending || known.configHash !== configHash || Date.now() - known.at > CATALOG_TTL_MS) {
+    if (known.pending || known.configHash !== config.hash || Date.now() - known.at > CATALOG_TTL_MS) {
       settled = false;
-      fetchCatalog(id, configHash).catch((err: unknown) => {
+      fetchCatalog(id, config).catch((err: unknown) => {
         console.warn('[model-settings] models.list failed:', messageOf(err));
       });
     }
@@ -794,7 +809,7 @@ export async function readModelSettings(options: { crons: boolean }): Promise<Mo
   if (hasAgentList(config.source)) throw new AgentListError();
   const ids = agentIdsOf(config.source);
   const [{ catalogs, settled }, rows] = await Promise.all([
-    catalogsFor(ids, config.hash),
+    catalogsFor(ids, config),
     Promise.all(ids.map(readChat)),
   ]);
   const chats = new Map(ids.flatMap((id, index) => (rows[index] ? [[id, rows[index]] as const] : [])));
@@ -844,24 +859,19 @@ function remember(target: SettingTarget, ref: string | null): void {
   if (ref) replacedRefs.set(placeOf(target), ref);
 }
 
-/**
- * Plan and make the config changes. `onPlan` gets the config they lead to as soon as it is known,
- * before the write: the gateway takes seconds over a config change, and crons and chats do not have
- * to wait for it.
- */
-async function saveConfigChanges(changes: readonly ConfigChange[], onPlan: (next: GatewayConfig) => void): Promise<Map<ConfigChange, ChangeResult>> {
+/** Plan and make the config changes. */
+async function saveConfigChanges(changes: readonly ConfigChange[]): Promise<Map<ConfigChange, ChangeResult>> {
   for (let attempt = 0; ; attempt += 1) {
     const config = await readGatewayConfig();
     if (hasAgentList(config.source)) throw new AgentListError();
-    const { catalogs } = await freshCatalogs(agentIdsOf(config.source), config.hash, changes.flatMap(({ target, from, to }) => (
+    const { catalogs } = await freshCatalogs(agentIdsOf(config.source), config, changes.flatMap(({ target, from, to }) => (
       to.model !== null && to.model !== from.model ? [{ agentId: target.agentId, model: to.model }] : []
     )));
     const [accounts, needsRestart] = await Promise.all([
       readAccounts(changes.some(({ from, to }) => to.model !== null && to.model !== from.model)),
       learnRestartPaths(changes.flatMap(configPaths)),
     ]);
-    const { patch, next, results } = planConfigChanges(config.source, changes, { catalogs, accounts, needsRestart });
-    onPlan({ ...config, source: next });
+    const { patch, results } = planConfigChanges(config.source, changes, { catalogs, accounts, needsRestart });
     if (!patch) return results;
     let failure: unknown = null;
     try {
@@ -878,7 +888,9 @@ async function saveConfigChanges(changes: readonly ConfigChange[], onPlan: (next
     const landed = (change: ConfigChange) => sameChoice(configChoice(after.source, change.target, catalogs), change.to);
     const allLanded = [...results].every(([change, result]) => !result.ok || landed(change));
     // These changes do not decide which models an agent may use, so what is known of them stays current.
-    if (allLanded && !failure) for (const catalog of catalogCache.values()) if (catalog.configHash === config.hash) catalog.configHash = after.hash;
+    // Once a default effort is gone, the gateway can say what the models' own are, so then it is asked again.
+    const uncovers = changes.some(({ target, from, to }) => target.kind === 'main' && from.effort !== null && to.effort === null);
+    if (allLanded && !failure && !uncovers) for (const catalog of catalogCache.values()) if (catalog.configHash === config.hash) catalog.configHash = after.hash;
     // Somebody else changed the config between the read and the write: plan once more on what it is now.
     if (failure && !allLanded && attempt === 0 && after.hash !== config.hash) continue;
     for (const [change, result] of results) {
@@ -897,15 +909,15 @@ async function saveConfigChanges(changes: readonly ConfigChange[], onPlan: (next
 /** Catalogs to check a write against: a model the known one lacks may be new, so that agent's is read again. */
 async function freshCatalogs(
   ids: readonly string[],
-  configHash: string | null,
+  config: GatewayConfig,
   wanted: ReadonlyArray<{ agentId: string | null; model: string }>,
 ): Promise<{ catalogs: Map<string, SettingsModel[]> }> {
-  const { catalogs } = await catalogsFor(ids, configHash);
+  const { catalogs } = await catalogsFor(ids, config);
   const lacks = (id: string, model: string) => !catalogs.get(id)?.some((row) => row.id === model);
   const stale = ids.filter((id) => wanted.some(({ agentId, model }) => (
     agentId === id ? lacks(id, model) : agentId === null && ids.every((any) => lacks(any, model))
   )));
-  await Promise.all(stale.map(async (id) => { catalogs.set(id, (await fetchCatalog(id, configHash)).rows); }));
+  await Promise.all(stale.map(async (id) => { catalogs.set(id, (await fetchCatalog(id, config)).rows); }));
   return { catalogs };
 }
 
@@ -934,7 +946,7 @@ async function saveCronChange(change: CronChange, config: GatewayConfig): Promis
   const agentId = known ? cronAgentId(known) : IMPLICIT_AGENT;
   const wanted = wantedModel(agentId, change);
   const [{ catalogs }, accounts, jobs] = await Promise.all([
-    freshCatalogs([agentId], config.hash, wanted),
+    freshCatalogs([agentId], config, wanted),
     readAccounts(wanted.length > 0),
     wanted.length > 0 ? readJobs() : [],
   ]);
@@ -964,21 +976,22 @@ async function saveCronChange(change: CronChange, config: GatewayConfig): Promis
 async function saveChatChange(change: ChatChange, config: GatewayConfig): Promise<ChangeResult> {
   const { target: { agentId }, to } = change;
   if (!agentIdsOf(config.source).includes(agentId)) throw new Refusal('This agent is gone.', 'changed');
-  const { catalogs } = await freshCatalogs([agentId], config.hash, wantedModel(agentId, change));
+  const { catalogs } = await freshCatalogs([agentId], config, wantedModel(agentId, change));
   const agentModel = configModel(config.source, { kind: 'main', agentId }, catalogs);
   // Read last, so nothing set meanwhile is overwritten.
   const params = planChatChange(await readChat(agentId), change, { source: config.source, catalogs });
+  let now: ModelChoice = to;
   await confirmed(
     () => gatewayRpcCall('sessions.patch', params, WRITE_TIMEOUT_MS),
     async () => {
       const after = await readChat(agentId);
       if (!after) return false;
-      const { model, effort } = chatChoice(after);
+      now = chatChoice(after);
       // The gateway stores a pick of the agent's own default as following it.
-      return effort === to.effort && (model === to.model || (model === null && to.model === agentModel));
+      return now.effort === to.effort && (now.model === to.model || (now.model === null && to.model === agentModel));
     },
   );
-  return { ok: true };
+  return sameChoice(now, to) ? { ok: true } : { ok: true, now };
 }
 
 const isConfigChange = (change: SettingChange): change is ConfigChange => change.target.kind === 'main' || change.target.kind === 'sub';
@@ -988,54 +1001,39 @@ const isChatChange = (change: SettingChange): change is ChatChange => change.tar
 
 /**
  * Make every change that can be made and answer each in the order given. All config changes go out
- * together. Crons go out beside them, checked against the defaults they lead to, because the
- * gateway takes seconds over a config change. Main chats wait until it is in force: the gateway
- * compares a chat with the default it has right then.
+ * together, and the gateway takes seconds over them, so crons go out beside them. Only a cron whose
+ * effort has to fit a model it follows waits, because a default saved with it can change that model
+ * or can be refused. Main chats wait too: the gateway compares one with the default it has right then.
  */
 export async function saveModelSettings(changes: readonly SettingChange[]): Promise<ChangeResult[]> {
   return writing(async () => {
     const results = new Map<SettingChange, ChangeResult>();
     const inConfig = changes.filter(isConfigChange);
-    const each = <T extends SettingChange>(some: readonly T[], save: (change: T) => Promise<ChangeResult>) => (
-      Promise.all(some.map(async (change) => {
+    const crons = changes.filter(isCronChange);
+    const waits = ({ to }: CronChange) => inConfig.length > 0 && to.model === null && to.effort !== null;
+
+    /** Make these changes beside each other, against the config as it is now. */
+    const each = async <T extends SettingChange>(some: readonly T[], save: (change: T, config: GatewayConfig) => Promise<ChangeResult>) => {
+      if (some.length === 0) return;
+      const config = readGatewayConfig();
+      await Promise.all(some.map(async (change) => {
         try {
-          results.set(change, await save(change));
+          results.set(change, await save(change, await config));
         } catch (err) {
           results.set(change, changeFailure(err));
         }
-      }))
-    );
-
-    let planned: (config: GatewayConfig | null) => void = () => {};
-    const plan = new Promise<GatewayConfig | null>((resolve) => { planned = resolve; });
-    const savesConfig = async () => {
+      }));
+    };
+    const configFirst = async () => {
       try {
-        if (inConfig.length === 0) return;
-        for (const [change, result] of await saveConfigChanges(inConfig, planned)) results.set(change, result);
+        if (inConfig.length > 0) for (const [change, result] of await saveConfigChanges(inConfig)) results.set(change, result);
       } catch (err) {
         for (const change of inConfig) results.set(change, changeFailure(err));
-      } finally {
-        // Without a plan the crons are checked against the config as it is.
-        planned(null);
       }
-    };
-    /** Read the config for changes of one kind, and answer them all when it cannot be read. */
-    const against = async <T extends SettingChange>(
-      some: readonly T[],
-      read: () => Promise<GatewayConfig>,
-      save: (change: T, config: GatewayConfig) => Promise<ChangeResult>,
-    ) => {
-      if (some.length === 0) return;
-      const config = read();
-      await each(some, async (change) => save(change, await config));
+      await Promise.all([each(crons.filter(waits), saveCronChange), each(changes.filter(isChatChange), saveChatChange)]);
     };
 
-    const config = savesConfig();
-    await Promise.all([
-      config,
-      against(changes.filter(isCronChange), async () => await plan ?? await readGatewayConfig(), saveCronChange),
-      against(changes.filter(isChatChange), async () => { await config; return readGatewayConfig(); }, saveChatChange),
-    ]);
+    await Promise.all([each(crons.filter((change) => !waits(change)), saveCronChange), configFirst()]);
     return changes.map((change) => results.get(change) ?? { ok: false, code: 'failed', error: 'Not saved.' });
   });
 }

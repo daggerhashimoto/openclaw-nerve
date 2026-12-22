@@ -21,14 +21,24 @@ function days(field: string): string | null {
   return field.split(',').map((day) => DAYS[Number(day) % 7]).join(', ');
 }
 
+/**
+ * How far apart the runs of a step field are, or null when that is not one number: steps start again
+ * with each cycle, so one that does not divide it leaves a shorter gap at its end.
+ */
+function step(field: string, cycle: number): number | null {
+  if (field === '*') return 1;
+  const size = Number(/^\*\/(\d+)$/.exec(field)?.[1] ?? 0);
+  return size > 0 && cycle % size === 0 ? size : null;
+}
+
 function expression(expr: string): string | null {
   const [minute, hour, date, month, day, ...rest] = expr.trim().split(/\s+/);
   if (day === undefined || rest.length > 0 || date !== '*' || month !== '*') return null;
-  const everyMinutes = /^\*\/(\d+)$/.exec(minute);
-  if (everyMinutes && hour === '*' && day === '*') return interval(Number(everyMinutes[1]) * 60_000);
+  const minutes = step(minute, 60);
+  if (minutes && hour === '*' && day === '*') return interval(minutes * 60_000);
   if (!/^\d+$/.test(minute)) return null;
-  const everyHours = /^\*(?:\/(\d+))?$/.exec(hour);
-  if (everyHours && day === '*') return interval(Number(everyHours[1] ?? 1) * 3_600_000);
+  const hours = step(hour, 24);
+  if (hours && day === '*') return interval(hours * 3_600_000);
   if (!/^\d+(,\d+)*$/.test(hour)) return null;
   const times = hour.split(',').map((value) => `${two(Number(value))}:${two(Number(minute))}`).join(', ');
   if (day === '*') return `daily ${times}`;

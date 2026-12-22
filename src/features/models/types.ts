@@ -69,7 +69,10 @@ export type SettingTarget =
   | { kind: 'chat'; agentId: string }
   | { kind: 'cron'; id: string };
 
-export type ChangeResult = { ok: true; note?: string } | { ok: false; code: string; error: string };
+export type ChangeResult =
+  /** `now` is what the place holds when that is not what was asked for word by word. */
+  | { ok: true; note?: string; now?: ModelChoice }
+  | { ok: false; code: string; error: string };
 
 /** What another part of Nerve asks the view to open on. Each new `nonce` is applied once. */
 export type OpenSettingsRequest = { nonce: number } & ({ agentId: string } | { cronId: string });

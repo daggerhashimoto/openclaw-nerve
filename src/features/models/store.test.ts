@@ -2,13 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetGatewayRouteAnswers } from '@/lib/gatewayMethods';
 import { fleet, HAIKU, OPUS, SONNET } from './fixture';
 import { ModelsStore } from './store';
-import type { ModelChoice, ModelSettingsView, SettingTarget } from './types';
+import type { ChangeResult, ModelChoice, ModelSettingsView, SettingTarget } from './types';
 
 interface Sent { target: SettingTarget; from: ModelChoice; to: ModelChoice }
 
 /** A server whose answers wait until they are let go, so reads and saves can cross. */
 function server(view: ModelSettingsView = fleet()) {
-  const state = { view, saves: [] as Sent[][], held: false, waiting: [] as (() => void)[] };
+  const state = {
+    view,
+    saves: [] as Sent[][],
+    held: false,
+    waiting: [] as (() => void)[],
+    /** What becomes of each change. */
+    result: ((): ChangeResult => ({ ok: true })) as (change: Sent) => ChangeResult,
+  };
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
     const answer = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
     // What a read answers is decided when it is asked, as on the real one.
@@ -16,7 +23,7 @@ function server(view: ModelSettingsView = fleet()) {
     const isSave = init?.method === 'POST';
     if (isSave) state.saves.push((JSON.parse(String(init.body)) as { changes: Sent[] }).changes);
     if (state.held) await new Promise<void>((resolve) => { state.waiting.push(resolve); });
-    return answer(isSave ? { ok: true, results: state.saves.at(-1)!.map(() => ({ ok: true })) } : { ok: true, ...read });
+    return answer(isSave ? { ok: true, results: state.saves.at(-1)!.map(state.result) } : { ok: true, ...read });
   }));
   return state;
 }
@@ -59,6 +66,47 @@ describe('ModelsStore', () => {
     await store.undo();
     expect(state.saves[1]).toEqual([{ target: { kind: 'main', agentId: 'main' }, from: { model: HAIKU, effort: 'low' }, to: { model: OPUS, effort: 'xhigh' } }]);
     expect(store.get().receipt?.undo).toBeNull();
+  });
+
+  it('undoes from what a place holds, when that is not what was asked for', async () => {
+    const { store, state } = await loaded();
+    // The gateway stores a pick of the agent's default as following it.
+    state.result = () => ({ ok: true, now: { model: null, effort: 'max' } });
+    store.pick(['chat/main'], { model: SONNET });
+    await store.save();
+    state.result = () => ({ ok: true });
+    await store.undo();
+    expect(state.saves[1]).toEqual([{ target: { kind: 'chat', agentId: 'main' }, from: { model: null, effort: 'max' }, to: { model: OPUS, effort: 'max' } }]);
+  });
+
+  it('says so when what it should put back is gone, and puts back the rest', async () => {
+    const { store, state } = await loaded();
+    store.pick(['cron/c1', 'cron/c2'], { effort: 'low' });
+    await store.save();
+    state.view = fleet((view) => { view.crons = view.crons!.filter(({ id }) => id !== 'c1'); });
+    await store.load();
+    await store.undo();
+    expect(state.saves[1].map(({ target }) => target)).toEqual([{ kind: 'cron', id: 'c2' }]);
+    expect(store.get().receipt).toEqual({ count: 1, notes: ['One setting is gone and was left out.'], undo: null });
+
+    store.pick(['cron/c2'], { effort: 'max' });
+    await store.save();
+    state.view = fleet((view) => { view.crons = []; });
+    await store.load();
+    await store.undo();
+    expect(state.saves).toHaveLength(3);
+    expect(store.get().receipt).toEqual({ count: 0, notes: ['One setting is gone and was left out.'], undo: null });
+  });
+
+  it('remembers the effort that was asked for when a save fails', async () => {
+    const { store, state } = await loaded();
+    state.result = () => ({ ok: false, code: 'failed', error: 'rate limit exceeded' });
+    // Sonnet has no max, so the effort gives way until a model has it again.
+    store.pick(['chat/main'], { model: SONNET });
+    await store.save();
+    expect(store.get().drafts.get('chat/main')).toMatchObject({ model: SONNET, effort: 'xhigh' });
+    store.pick(['chat/main'], { model: 'opencode-go/deepseek-v4.1-flash' });
+    expect(store.get().drafts.get('chat/main')).toMatchObject({ effort: 'max' });
   });
 
   it('does not show what was read before a save ended', async () => {

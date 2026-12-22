@@ -49,7 +49,7 @@ describe('what a place runs on', () => {
     const unset = board((view) => { view.everyone.main.effort = null; });
     expect(effective(unset, 'main/raven')).toMatchObject({ effort: 'medium', effortFrom: 'model' });
     const unknown = board((view) => { view.everyone.main = { model: 'x/gone', effort: null }; });
-    expect(effective(unknown, 'main/raven')).toEqual({ model: 'x/gone', effort: null, modelFrom: EVERYONE_MAIN, effortFrom: null });
+    expect(effective(unknown, 'main/raven')).toEqual({ model: 'x/gone', effort: null, modelFrom: EVERYONE_MAIN, effortFrom: 'model' });
   });
 
   it('shows the effort the gateway fits an inherited one to', () => {
@@ -199,6 +199,17 @@ describe('words', () => {
     expect(settingWords(board().settings.get('sub/main')!, nameOf)).toBe('Subagents');
   });
 
+  it('say where a value comes from, also when only the model decides', () => {
+    const bare = board((entry) => { entry.everyone = { main: { model: OPUS, effort: null }, sub: { model: null, effort: null } }; });
+    const from = (key: string, view = bare) => followsWords(view, key, NO_DRAFTS, nameOf);
+    expect(from(EVERYONE_MAIN)).toBe('Effort from the model itself.');
+    expect(from(EVERYONE_SUB)).toBe('Follows the chat that starts them.');
+    const unknown = board((entry) => { entry.everyone = { main: { model: 'x/some-model', effort: null }, sub: { model: null, effort: null } }; });
+    expect(from('main/raven', unknown)).toBe('Model from everyone’s default, effort from the model itself.');
+    const nothing = board((entry) => { entry.everyone = { main: { model: null, effort: null }, sub: { model: null, effort: null } }; });
+    expect(from(EVERYONE_MAIN, nothing)).toBeNull();
+  });
+
   it('count the places a default reaches', () => {
     expect(followerCount(board(), EVERYONE_MAIN)).toBe(4);
     expect(followerCount(board(), 'main/main')).toBe(0);
@@ -224,6 +235,13 @@ describe('the board', () => {
       EVERYONE_MAIN, EVERYONE_SUB, 'main/gizmo', 'chat/gizmo', 'sub/gizmo', 'main/main', 'chat/main', 'sub/main', 'main/raven', 'sub/raven',
       'cron/c2', 'cron/c1', 'cron/c3',
     ]);
+  });
+
+  it('knows the models that read like another one', () => {
+    expect(board().twins).toEqual(new Set());
+    const shared = MODELS.find(({ id }) => id === ZEN_OPUS)!;
+    const twins = board((entry) => { entry.models.push({ ...shared, id: 'opencode-eu/claude-opus-5-6' }); }).twins;
+    expect(twins).toEqual(new Set([ZEN_OPUS, 'opencode-eu/claude-opus-5-6']));
   });
 
   it('names each place for the server', () => {

@@ -30,16 +30,16 @@ export function SaveBar({ state: { saving, failures, receipt }, onSave, onDiscar
     return () => clearTimeout(timer);
   }, [receipt, onDismiss]);
 
+  const undoButton = receipt?.undo && <button type="button" className="models-text" onClick={onUndo}>Undo</button>;
+  const notes = receipt?.notes.map((note) => <span key={note}>{note}</span>);
   if (count === 0) {
     if (!saving && !receipt) return null;
+    const done = receipt?.undo ? (receipt.count === 1 ? 'Saved' : `Saved ${changes(receipt.count)}`) : receipt?.count ? 'Put back' : 'Not put back';
     return (
       <div className="models-bar" data-settled="true" role="status">
         <div className="models-bar-line">
-          <span className="models-bar-words">
-            <strong>{saving ? 'Saving…' : receipt?.undo === null ? 'Put back' : receipt?.count === 1 ? 'Saved' : `Saved ${changes(receipt?.count ?? 0)}`}</strong>
-            {receipt?.notes.map((note) => <span key={note}>{note}</span>)}
-          </span>
-          {receipt?.undo && <button type="button" className="models-text" onClick={onUndo}>Undo</button>}
+          <span className="models-bar-words"><strong>{saving ? 'Saving…' : done}</strong>{notes}</span>
+          {undoButton}
         </div>
       </div>
     );
@@ -101,6 +101,17 @@ export function SaveBar({ state: { saving, failures, receipt }, onSave, onDiscar
         <span className="models-bar-words" role="status">
           <strong>{saving ? 'Saving…' : count === 1 ? 'Not saved' : `${changes(count)} not saved`}</strong>
           {saving ? <span>The gateway can take a few seconds.</span> : about && <span className={reason ? 'text-destructive' : undefined}>{about}</span>}
+          {/* The rest of a save that not everything came through of. */}
+          {!saving && receipt && (
+            <>
+              {receipt.count > 0 && (
+                <span>
+                  {receipt.count === 1 ? 'The other one is' : `The other ${receipt.count} are`} {receipt.undo ? 'saved.' : 'put back.'} {undoButton}
+                </span>
+              )}
+              {notes}
+            </>
+          )}
         </span>
         {count > 1 && <button type="button" className="models-text" aria-expanded={showsReview} onClick={() => setReviewing((shown) => !shown)}>{showsReview ? 'Hide' : 'Review'}</button>}
         <button type="button" className="models-text" disabled={saving} onClick={() => onDiscard()}>Discard</button>

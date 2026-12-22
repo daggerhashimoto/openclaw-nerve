@@ -253,12 +253,12 @@ describe('TopBar', () => {
     });
   });
 
-  it('closes the Sessions dropdown once a session is picked from it', () => {
+  it.each(['sessions', 'workspace'] as const)('closes the %s dropdown once another room is opened from it', (panel) => {
     renderTopBar({
       mobilePanelButtonsVisible: true,
-      sessionsPanel: (closePanel) => <button onClick={closePanel}>Pick room</button>,
+      [`${panel}Panel`]: (closePanel: () => void) => <button onClick={closePanel}>Pick room</button>,
     });
-    const launcher = screen.getByRole('button', { name: /toggle sessions panel/i });
+    const launcher = screen.getByRole('button', { name: `Toggle ${panel} panel` });
     fireEvent.click(launcher);
     expect(launcher).toHaveAttribute('aria-expanded', 'true');
 

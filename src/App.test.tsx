@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, forwardRef, useImperativeHandle, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import App from './App';
@@ -58,6 +58,7 @@ const {
 } = vi.hoisted(() => {
   const settingsContext = {
     kanbanVisible: true,
+    modelsVisible: false,
     commandPaletteButtonVisible: true,
     performanceMode: false,
     showSystemResources: false,
@@ -224,6 +225,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     setTheme: vi.fn(),
     setFont: vi.fn(),
     kanbanVisible: settingsContext.kanbanVisible,
+    modelsVisible: settingsContext.modelsVisible,
     commandPaletteButtonVisible: settingsContext.commandPaletteButtonVisible,
     performanceMode: settingsContext.performanceMode,
     showSystemResources: settingsContext.showSystemResources,
@@ -294,6 +296,7 @@ vi.mock('@/features/command-palette/commands', () => ({
     ];
   },
   createAgentSwitchCommands: () => [{ id: 'previous-agent' }, { id: 'next-agent' }],
+  createModelCommands: () => [],
   createSessionCommands: (_sessions: unknown, _current: unknown, _agent: unknown, onSelect: (key: string) => void) => {
     paletteSessionSelect.current = onSelect;
     return [];
@@ -378,17 +381,24 @@ vi.mock('@/components/TopBar', () => ({
     onViewModeChange,
     mobilePanelButtonsVisible,
     sessionsPanel,
+    workspacePanel,
+    showModelsView,
+    unsavedModels,
   }: {
     showKanbanView?: boolean;
     viewMode?: string;
     onSettings?: () => void;
     extraActions?: ReactNode;
-    onViewModeChange?: (mode: 'attention' | 'chat' | 'kanban') => void;
+    onViewModeChange?: (mode: 'attention' | 'chat' | 'kanban' | 'models') => void;
     mobilePanelButtonsVisible?: boolean;
     sessionsPanel?: ReactNode | ((closePanel: () => void) => ReactNode);
+    workspacePanel?: ReactNode | ((closePanel: () => void) => ReactNode);
+    showModelsView?: boolean;
+    unsavedModels?: number;
   }) => {
     // The compact Sessions dropdown, open from the start; its closePanel shuts it as the real bar's does
     const [sessionsOpen, setSessionsOpen] = useState(true);
+    const [workspaceOpen, setWorkspaceOpen] = useState(true);
     topBarRenderSnapshots.push({ showKanbanView, viewMode } as { showKanbanView?: boolean; viewMode?: string });
     return (
       <div>
@@ -398,6 +408,10 @@ vi.mock('@/components/TopBar', () => ({
         {extraActions}
         <button type="button" onClick={() => onViewModeChange?.('chat')}>Chat chip</button>
         <button type="button" onClick={() => onViewModeChange?.('attention')}>Attention chip</button>
+        {showModelsView && <button type="button" onClick={() => onViewModeChange?.('models')}>Models chip, {unsavedModels} not saved</button>}
+        {mobilePanelButtonsVisible && workspaceOpen && typeof workspacePanel === 'function' && (
+          <div data-testid="topbar-workspace-panel">{workspacePanel(() => setWorkspaceOpen(false))}</div>
+        )}
         {mobilePanelButtonsVisible && sessionsOpen && typeof sessionsPanel === 'function' && (
           <div data-testid="topbar-sessions-panel">{sessionsPanel(() => setSessionsOpen(false))}</div>
         )}
@@ -538,9 +552,19 @@ vi.mock('@/features/command-palette/CommandPalette', () => ({
   ),
 }));
 
+vi.mock('@/features/models/ModelsView', () => ({
+  // What is typed here stands for changes nobody saved yet: it is gone when the view is.
+  ModelsView: ({ active, request, onUnsaved }: { active: boolean; request: object | null; onUnsaved: (count: number) => void }) => (
+    <div data-testid="models-view" data-active={active} data-request={JSON.stringify(request)}>
+      <input aria-label="A change" onChange={(event) => onUnsaved(event.target.value.length)} />
+    </div>
+  ),
+}));
+
 vi.mock('@/features/sessions/SessionList', () => ({
-  SessionList: ({ onSelect, onSpawn, onRemoveAgent }: {
+  SessionList: ({ onSelect, onSpawn, onRemoveAgent, onOpenModels }: {
     onSelect: (key: string) => void;
+    onOpenModels?: (agentId: string) => void;
     onRemoveAgent?: (agentId: string, opts: { deleteFiles: boolean }) => Promise<void>;
     onSpawn?: (opts: { kind: 'root' | 'subagent'; agentName?: string; parentSessionKey?: string; task: string; model: string; thinking: string; cleanup?: string }) => Promise<void>;
   }) => {
@@ -548,6 +572,7 @@ vi.mock('@/features/sessions/SessionList', () => ({
     return (
     <div>
       <button type="button" onClick={() => onSelect('agent:bravo:main')}>Select Bravo</button>
+      {onOpenModels && <button type="button" onClick={() => onOpenModels('bravo')}>Models of Bravo</button>}
       <button type="button" onClick={() => onSelect('agent:alpha:subagent:abc')}>Select Alpha Subagent</button>
       {onRemoveAgent && ['alpha', 'bravo'].map((agentId) => (
         <button
@@ -597,7 +622,9 @@ vi.mock('@/features/sessions/SessionList', () => ({
 }));
 
 vi.mock('@/features/workspace/WorkspacePanel', () => ({
-  WorkspacePanel: () => null,
+  WorkspacePanel: ({ onOpenCronModels }: { onOpenCronModels?: (cronId: string) => void }) => (
+    onOpenCronModels ? <button type="button" onClick={() => onOpenCronModels('c1')}>Model of a cron</button> : null
+  ),
 }));
 
 vi.mock('@/features/kanban/KanbanPanel', async () => {
@@ -2281,6 +2308,49 @@ describe('App compact Sessions panel', () => {
 
     expect(await screen.findByRole('button', { name: 'Select Bravo' })).toBeInTheDocument();
     expect(screen.queryByTestId('topbar-sessions-panel')).not.toBeInTheDocument();
+  });
+});
+
+describe('App Models view', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.modelsVisible = true;
+    onTestFinished(() => { settingsContext.modelsVisible = false; });
+  });
+  const request = () => JSON.parse(screen.getByTestId('models-view').dataset.request ?? 'null');
+
+  it.each([
+    ['the Sessions dropdown', 'topbar-sessions-panel', 'Models of Bravo', { agentId: 'bravo' }],
+    ['the Workspace dropdown', 'topbar-workspace-panel', 'Model of a cron', { cronId: 'c1' }],
+  ])('opens from %s and closes that, so it is not left over the view', async (_from, panel, button, target) => {
+    mockViewport(true);
+    render(<App />);
+    fireEvent.click(await within(screen.getByTestId(panel)).findByRole('button', { name: button }));
+    expect(await screen.findByTestId('models-view')).toHaveAttribute('data-active', 'true');
+    expect(request()).toMatchObject(target);
+    expect(screen.queryByTestId(panel)).not.toBeInTheDocument();
+  });
+
+  it('keeps changes nobody saved yet while another view is open and while Settings hides it', async () => {
+    mockViewport(false);
+    const { rerender } = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Models chip, 0 not saved' }));
+    fireEvent.change(await screen.findByLabelText('A change'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
+    expect(screen.getByTestId('models-view')).toHaveAttribute('data-active', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Models chip, 1 not saved' }));
+
+    settingsContext.modelsVisible = false;
+    rerender(<App />);
+    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+    expect(screen.queryByRole('button', { name: /^Models chip/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId('models-view')).toHaveAttribute('data-active', 'false');
+
+    settingsContext.modelsVisible = true;
+    rerender(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Models chip, 1 not saved' }));
+    expect(screen.getByLabelText('A change')).toHaveValue('x');
   });
 });
 

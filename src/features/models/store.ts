@@ -28,6 +28,7 @@ interface Change {
 }
 
 export interface Receipt {
+  /** How many places were changed; 0 when the ones to put back are gone. */
   count: number;
   /** What else came of the save, such as another account. */
   notes: string[];
@@ -119,6 +120,12 @@ export class ModelsStore {
     return this.reading;
   };
 
+  /** Read what is there now: a read already on its way may have been asked too early, so it does not count. */
+  readonly reload = async (): Promise<void> => {
+    await this.reading;
+    await this.load();
+  };
+
   private async read(): Promise<void> {
     const { saves } = this;
     /** What was read while a save was on its way can be from before it. The read after the save counts. */
@@ -198,8 +205,14 @@ export class ModelsStore {
 
   private async write(changes: readonly Change[], isUndo: boolean): Promise<void> {
     const settings = this.board()?.settings;
-    const open = changes.filter(({ key }) => settings?.has(key));
-    if (!settings || this.state.saving || open.length === 0) return;
+    if (!settings || this.state.saving || changes.length === 0) return;
+    const open = changes.filter(({ key }) => settings.has(key));
+    const gone = changes.length - open.length;
+    const notes = new Set(gone === 0 ? [] : [gone === 1 ? 'One setting is gone and was left out.' : `${gone} settings are gone and were left out.`]);
+    if (open.length === 0) {
+      this.set({ receipt: { count: 0, notes: [...notes], undo: null } });
+      return;
+    }
     this.set({ saving: true, receipt: null });
     let results: ChangeResult[];
     try {
@@ -217,18 +230,16 @@ export class ModelsStore {
     const drafts = new Map(this.state.drafts);
     const failures = new Map<string, Failure>(this.state.failures);
     const saved: Change[] = [];
-    const notes = new Set<string>();
-    for (const [index, change] of open.entries()) {
-      const { key, to } = change;
+    for (const [index, { key, from, to }] of open.entries()) {
       const result = results[index];
       failures.delete(key);
       if (result.ok) {
-        saved.push(change);
+        saved.push({ key, from, to: result.now ?? to });
         drafts.delete(key);
         if (result.note) notes.add(result.note);
       } else {
         // An undo that failed becomes a draft again, so it can be seen and tried once more.
-        drafts.set(key, to);
+        if (isUndo) drafts.set(key, to);
         failures.set(key, { code: result.code, error: result.error });
       }
     }
@@ -243,8 +254,6 @@ export class ModelsStore {
         ? { count: saved.length, notes: [...notes], undo: isUndo ? null : saved.map(({ key, from, to }) => ({ key, from: to, to: from })) }
         : null,
     });
-    // A read that is still on its way began before this save ended, so it does not count: wait for it and read again.
-    await this.reading;
-    await this.load();
+    await this.reload();
   }
 }

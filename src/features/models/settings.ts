@@ -44,6 +44,8 @@ export interface Board {
   /** In the order they depend on each other: a default always comes before what follows it. */
   settings: ReadonlyMap<string, Setting>;
   models: ReadonlyMap<string, SettingsModel>;
+  /** The models that read like another one, with the same name and harness: only their refs tell them apart. */
+  twins: ReadonlySet<string>;
   view: ModelSettingsView;
 }
 
@@ -55,7 +57,7 @@ export interface Effective {
   effort: string | null;
   /** The key of the place that sets the model; the place's own when it sets it itself. */
   modelFrom: string | null;
-  /** The same for the effort; `config` when the config sets one for the model, `model` for the model's own default. */
+  /** The same for the effort; `config` when the config sets one for the model, `model` when it is the model's own. */
   effortFrom: string | null;
 }
 
@@ -97,7 +99,13 @@ export function buildBoard(view: ModelSettingsView, agentOrder: readonly string[
   const order = new Map(agents.map((agent, index) => [agent.id, index]));
   const crons = [...(view.crons ?? [])].sort((a, b) => (order.get(a.agentId) ?? agents.length) - (order.get(b.agentId) ?? agents.length));
   for (const cron of crons) add('cron', cron.id, { agentId: cron.agentId, own: { model: cron.model, effort: cron.effort }, cron });
-  return { settings, models: new Map(view.models.map((model) => [model.id, model])), view };
+  const byText = new Map<string, string[]>();
+  for (const model of view.models) {
+    const text = modelDisplay(model).full;
+    byText.set(text, [...(byText.get(text) ?? []), model.id]);
+  }
+  const twins = new Set([...byText.values()].filter((ids) => ids.length > 1).flat());
+  return { settings, models: new Map(view.models.map((model) => [model.id, model])), twins, view };
 }
 
 export function targetOf(setting: Setting): SettingTarget {
@@ -171,7 +179,7 @@ export function effective(board: Board, key: string, drafts: Drafts = NO_DRAFTS)
   if (forModel) return { ...base, effort: fitEffort(row, forModel), effortFrom: 'config' };
   const everyone = firstSet(board, drafts, [EVERYONE_MAIN], 'effort');
   if (everyone) return { ...base, effort: fitEffort(row, everyone.value), effortFrom: everyone.from };
-  return { ...base, effort: row?.thinkingDefault ?? null, effortFrom: row?.thinkingDefault ? 'model' : null };
+  return { ...base, effort: row?.thinkingDefault ?? null, effortFrom: model && 'model' };
 }
 
 /** The model a setting's effort is chosen for: its own, or for subagents of a chat the one the agent's default stands in for. */
@@ -332,8 +340,11 @@ function sourceWords(board: Board, from: string | null, nameOf: AgentNamer): str
 /** Where a place's values come from when it does not set them itself, or null when it sets both. */
 export function followsWords(board: Board, key: string, drafts: Drafts, nameOf: AgentNamer): string | null {
   const { modelFrom, effortFrom } = effective(board, key, drafts);
-  const model = modelFrom === key ? null : sourceWords(board, modelFrom, nameOf);
-  const effort = effortFrom === key ? null : sourceWords(board, effortFrom, nameOf);
+  // Only subagents have a chat to take from. Anything else without a source has no model at all.
+  const isSub = board.settings.get(key)?.kind === 'sub';
+  const words = (from: string | null) => (from === key || (from === null && !isSub) ? null : sourceWords(board, from, nameOf));
+  const model = words(modelFrom);
+  const effort = words(effortFrom);
   if (model === null && effort === null) return null;
   if (model === null) return `Effort from ${effort}.`;
   if (effort === null) return `Model from ${model}.`;

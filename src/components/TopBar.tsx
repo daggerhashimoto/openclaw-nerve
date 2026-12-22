@@ -87,8 +87,8 @@ interface TopBarProps {
    * can close the dropdown instead of leaving it over the chat.
    */
   sessionsPanel?: ReactNode | ((closePanel: () => void) => ReactNode);
-  /** Renderable Workspace panel content (compact mode). */
-  workspacePanel?: ReactNode;
+  /** Renderable Workspace panel content (compact mode); a function gets `closePanel` too. */
+  workspacePanel?: ReactNode | ((closePanel: () => void) => ReactNode);
   /** Current view mode (attention, chat, kanban or models). */
   viewMode?: ViewMode;
   /** Callback to change the view mode. */
@@ -431,7 +431,8 @@ export function TopBar({
             )}
             {visiblePanel === "sessions" &&
               (typeof sessionsPanel === "function" ? sessionsPanel(closePanel) : sessionsPanel)}
-            {visiblePanel === "workspace" && workspacePanel}
+            {visiblePanel === "workspace" &&
+              (typeof workspacePanel === "function" ? workspacePanel(closePanel) : workspacePanel)}
           </Suspense>
         </div>
       </div>

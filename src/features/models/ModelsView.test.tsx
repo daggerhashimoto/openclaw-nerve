@@ -115,6 +115,22 @@ describe('ModelsView', () => {
     expect(place(/^Kim, Pulse: Claude Opus 5.6, low, not saved$/)).toBeInTheDocument();
   });
 
+  it('offers the way back for what was saved beside a change that was not', async () => {
+    const { saves } = serve(fleet(), ({ target }) => (target.kind === 'cron' ? { ok: false, code: 'refused', error: 'It cannot run on that.' } : { ok: true, note: 'Saved with a note.' }));
+    await show();
+    await userEvent.click(place('Kim, Pulse: Claude Opus 5.6, high'));
+    fireEvent.click(place('Kim, Default: Claude Opus 5.6, xhigh'), { ctrlKey: true });
+    await userEvent.click(setter().getByRole('radio', { name: 'low' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save 2' }));
+    expect(await screen.findByText(/The other one is saved\./)).toBeInTheDocument();
+    expect(screen.getByText('Saved with a note.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(saves[1].map(({ target }) => target)).toEqual([{ kind: 'main', agentId: 'main' }]);
+    expect(await screen.findByText(/The other one is put back\./)).toBeInTheDocument();
+    expect(screen.getByText('Not saved')).toBeInTheDocument();
+    expect(screen.getByText('Kim, Pulse: It cannot run on that.')).toBeInTheDocument();
+  });
+
   it('says so when a place changed under a draft', async () => {
     const { state } = serve(fleet());
     const { rerender } = await show();
@@ -165,6 +181,38 @@ describe('ModelsView', () => {
     expect(props.onOpenCron).toHaveBeenCalledWith('c3');
     rerender(<ModelsView {...props} request={{ nonce: 2, agentId: 'main' }} />);
     expect(screen.getByRole('region', { name: 'Kim, All its settings' })).toHaveTextContent('What you pick applies to all 3.');
+  });
+
+  it('looks once more for a cron it does not know yet, and gives up on one that is not there', async () => {
+    const { state } = serve(fleet());
+    const { rerender } = await show();
+    state.view = fleet((view) => { view.crons!.push({ ...view.crons![0], id: 'new', name: 'Brand new' }); });
+    rerender(<ModelsView {...props} request={{ nonce: 7, cronId: 'new' }} />);
+    expect(await screen.findByRole('region', { name: 'Kim, Brand new' })).toBeInTheDocument();
+    const reads = vi.mocked(fetch).mock.calls.length;
+    rerender(<ModelsView {...props} request={{ nonce: 8, cronId: 'gone' }} />);
+    await waitFor(() => expect(screen.queryByRole('region', { name: /, / })).not.toBeInTheDocument());
+    expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 1);
+  });
+
+  it('selects an agent\'s paused crons as what they are', async () => {
+    serve(fleet((view) => { view.crons!.push({ ...view.crons![2], id: 'c4', name: 'Archiver' }); }));
+    await show();
+    await userEvent.click(screen.getByRole('button', { name: '2 paused' }));
+    await userEvent.click(screen.getByTitle('Select Kim’s paused crons'));
+    expect(screen.getByRole('region', { name: 'Kim, 2 paused crons' })).toHaveTextContent('What you pick applies to all 2.');
+    await userEvent.click(screen.getByTitle('Select Kim’s crons'));
+    expect(screen.getByRole('region', { name: 'Kim, 1 cron' })).toBeInTheDocument();
+  });
+
+  it('tells models apart that have the same name and harness', async () => {
+    serve(fleet((view) => { view.models.push({ ...view.models[0], id: 'anthropic-eu/claude-opus-5-6', provider: 'anthropic-eu' }); }));
+    await show();
+    await userEvent.click(place(/^Kim, Default/));
+    await userEvent.click(setter().getByRole('button', { name: /^Claude Code/ }));
+    const all = within(setter().getByRole('radiogroup', { name: 'All models' }));
+    expect(all.getByRole('radio', { name: 'Claude Opus 5.6 anthropic-eu/claude-opus-5-6' })).toBeInTheDocument();
+    expect(all.getByRole('radio', { name: 'Claude Sonnet 5.6' })).toBeInTheDocument();
   });
 
   it('offers only models every selected agent can use', async () => {
@@ -250,6 +298,28 @@ describe('ModelsView', () => {
       await userEvent.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       await waitFor(() => expect(place(/^Kim, Default/)).toHaveFocus());
+    });
+
+    it('keeps the focus inside while it covers the room', async () => {
+      serve(fleet());
+      await show();
+      await userEvent.click(place(/^Kim, Default/));
+      const dialog = within(screen.getByRole('dialog'));
+      await userEvent.click(dialog.getByRole('radio', { name: 'low' }));
+      dialog.getByRole('button', { name: 'Save' }).focus();
+      await userEvent.tab();
+      expect(dialog.getByRole('button', { name: 'Close' })).toHaveFocus();
+      await userEvent.tab({ shift: true });
+      expect(dialog.getByRole('button', { name: 'Save' })).toHaveFocus();
+      await userEvent.click(dialog.getByRole('button', { name: 'Discard' }));
+      // Without the bar the last control is a list of models.
+      dialog.getByRole('button', { name: 'Close' }).focus();
+      await userEvent.tab({ shift: true });
+      expect(dialog.getAllByRole('button').at(-1)).toHaveFocus();
+      await userEvent.keyboard('{Enter}');
+      dialog.getAllByRole('radio').at(-1)!.focus();
+      await userEvent.tab();
+      expect(dialog.getByRole('button', { name: 'Close' })).toHaveFocus();
     });
 
     it('collects places first when asked to', async () => {

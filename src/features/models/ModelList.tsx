@@ -9,11 +9,12 @@ import type { SettingsModel } from './types';
 /** One model something runs on: its name, what runs it, and a pane for every place that does. */
 function UsedModel({ use: { ref, keys } }: { use: ModelUse }) {
   const { board, nameOf, hot } = useBoard();
+  const harness = board.models.has(ref) ? modelHarness(board, ref) : 'not in the catalog';
   return (
     <>
       <span className="models-used-line">
         <span className="models-model">{modelName(board, ref)}</span>
-        <span className="models-used-harness">{board.models.has(ref) ? modelHarness(board, ref) : 'not in the catalog'}</span>
+        <span className="models-used-harness">{board.twins.has(ref) ? ref : harness}</span>
         <span className="font-mono tabular">{keys.length}</span>
       </span>
       <span className="models-panes" aria-hidden="true">
@@ -138,6 +139,7 @@ export function ModelPicker({ settings, model, onPick }: ModelPickerProps) {
                 <label key={entry.id} className="models-option" title={entry.id}>
                   <input type="radio" name="models-all" className="sr-only" checked={model === entry.id} onChange={() => onPick(entry.id)} />
                   <span className="models-model">{modelDisplay(entry).name}</span>
+                  {board.twins.has(entry.id) && <>{' '}<span className="models-used-harness">{entry.id}</span></>}
                 </label>
               ))}
             </div>

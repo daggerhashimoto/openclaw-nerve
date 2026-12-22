@@ -11,7 +11,7 @@ vi.mock('./gateway-rpc.js', () => ({
 
 import {
   accountIndex, chatChoice, mergeCatalogs, mergePatch, planConfigChanges, readCatalog, readConfig, readModelSettings,
-  plainModel, resetModelSettings, saveModelSettings, splitPin, withAccount,
+  plainModel, resetModelSettings, saveModelSettings, splitPin, withAccount, withOwnDefaults,
   type ChangeResult, type ModelChoice, type SettingChange, type SettingTarget,
 } from './model-settings.js';
 
@@ -120,7 +120,12 @@ function fakeGateway(options: FakeOptions = {}): FakeState {
         state.revision += 1;
         state.applied = state.revision;
         return { ok: true };
-      case 'models.list': return { models: params.agentId === 'main' ? [...ROWS, NEON_ROW] : ROWS };
+      case 'models.list': {
+        const rows = params.agentId === 'main' ? [...ROWS, NEON_ROW] : ROWS;
+        // The default effort it reports is the one the config sets, when it sets one.
+        const set = at(state.config, 'agents', 'entries', String(params.agentId), 'thinkingDefault') ?? at(state.config, 'agents', 'defaults', 'thinkingDefault');
+        return { models: set ? rows.map((row) => ({ ...row, thinkingDefault: set })) : rows };
+      }
       case 'models.authStatus': return ACCOUNTS;
       case 'cron.list': return { jobs: [...state.jobs.values()], hasMore: false };
       case 'cron.get': {
@@ -276,21 +281,32 @@ describe('the catalog', () => {
   });
 
   it('merges the agents\' catalogs and names the agents only where not all have a model', () => {
-    const merged = mergeCatalogs(sourceConfig(), new Map([['main', readCatalog({ models: [...ROWS, NEON_ROW] })], ['lifestyle', CATALOG]]));
+    const merged = mergeCatalogs(new Map([['main', readCatalog({ models: [...ROWS, NEON_ROW] })], ['lifestyle', CATALOG]]));
     expect(merged.find((row) => row.id === NEON)?.agents).toEqual(['main']);
     expect(merged.find((row) => row.id === OPUS)).not.toHaveProperty('agents');
   });
 
-  it('takes a model\'s own default effort from an agent that sets none', () => {
-    const forMain = CATALOG.map((row) => ({ ...row, thinkingDefault: 'xhigh' }));
-    const merged = mergeCatalogs(sourceConfig(), new Map([['main', forMain], ['lifestyle', CATALOG]]));
+  it('takes a default effort only from where it is the model\'s own', () => {
+    const configured = (agents: object = {}) => mergePatch(sourceConfig(), { agents: { defaults: { thinkingDefault: null }, ...agents } }) as Record<string, unknown>;
+    const known = (source: Record<string, unknown>, agentId: string) => (
+      withOwnDefaults(CATALOG, source, agentId).filter((row) => row.thinkingDefault).map((row) => row.id)
+    );
+    // The config sets one for Haiku, for everyone.
+    expect(known(configured(), 'gizmo')).toEqual([OPUS, SONNET]);
+    expect(known(configured({ entries: { gizmo: { models: { [OPUS]: { params: { thinking: 'max' } } } } } }), 'gizmo')).toEqual([SONNET]);
+    expect(known(configured(), 'main')).toEqual([]);
+    expect(known(sourceConfig(), 'gizmo')).toEqual([]);
+    const merged = mergeCatalogs(new Map([['main', withOwnDefaults(CATALOG, configured(), 'main')], ['gizmo', withOwnDefaults(CATALOG, configured(), 'gizmo')]]));
     expect(merged.find((row) => row.id === OPUS)?.thinkingDefault).toBe('medium');
-    expect(mergeCatalogs(sourceConfig(), new Map([['main', forMain]]))[0]).not.toHaveProperty('thinkingDefault');
-    // Lifestyle sets one for this model only.
-    const source = mergePatch(sourceConfig(), { agents: { entries: { lifestyle: { models: { [OPUS]: { params: { thinking: 'max' } } } } } } }) as Record<string, unknown>;
-    const lifestyle = CATALOG.map((row) => (row.id === OPUS ? { ...row, thinkingDefault: 'max' } : row));
-    const both = mergeCatalogs(source, new Map([['lifestyle', lifestyle], ['gizmo', CATALOG]]));
-    expect(both.find((row) => row.id === OPUS)?.thinkingDefault).toBe('medium');
+  });
+
+  it('does not show an effort that was just removed as the model\'s own', async () => {
+    fakeGateway({ source: { agents: { defaults: { model: OPUS }, entries: { lifestyle: { thinkingDefault: 'low' } } } } });
+    const own = async () => (await readModelSettings({ crons: true })).models[0].thinkingDefault;
+    expect(await own()).toBeUndefined();
+    expect(await saveModelSettings([change({ kind: 'main', agentId: 'lifestyle' }, { effort: 'low' }, { effort: null })])).toEqual([{ ok: true }]);
+    expect(await own()).toBeUndefined();
+    await vi.waitFor(async () => expect(await own()).toBe('medium'));
   });
 
   it('reads an alias in the config as the model it stands for', async () => {
@@ -447,6 +463,15 @@ describe('planning config changes', () => {
     // The new default is refused, so the effort that only fits it is refused too.
     const refused = change({ kind: 'main', agentId: null }, { model: HAIKU, effort: 'high' }, { model: SONNET });
     expect(plan(refused, off).results.map((result) => result.ok)).toEqual([false, false]);
+  });
+
+  it('looks at what follows a refused default again without it', () => {
+    // Luna has no high, so everyone stays on Opus. That has medium, which Luna does not.
+    const everyone = change({ kind: 'main', agentId: null }, { model: OPUS, effort: 'high' }, { model: LUNA });
+    const medium = change({ kind: 'main', agentId: 'lifestyle' }, {}, { effort: 'medium' });
+    const { patch, results } = plan(medium, everyone);
+    expect(results.map((result) => result.ok)).toEqual([true, false]);
+    expect(patch).toEqual({ agents: { entries: { lifestyle: { thinkingDefault: 'medium' } } } });
   });
 
   it('lets a subagent effort stand on the agent\'s own model when nothing sets one', () => {
@@ -697,9 +722,16 @@ describe('saveModelSettings', () => {
     ]);
   });
 
-  it('counts a pick of the default model in a chat as saved, although the gateway stores it as following', async () => {
-    fakeGateway();
-    expect(await saveModelSettings([change({ kind: 'chat', agentId: 'lifestyle' }, {}, { model: OPUS })])).toEqual([{ ok: true }]);
+  it('says what a chat holds when the gateway stores a pick of its default as following it, so it can be undone', async () => {
+    const state = fakeGateway();
+    const target: SettingTarget = { kind: 'chat', agentId: 'lifestyle' };
+    const before = { model: SONNET, effort: 'low' };
+    state.chats.set('agent:lifestyle:main', before);
+    const [result] = await saveModelSettings([change(target, before, { model: OPUS })]);
+    const now = { model: null, effort: 'low' };
+    expect(result).toEqual({ ok: true, now });
+    expect(await saveModelSettings([{ target, from: now, to: before }])).toEqual([{ ok: true }]);
+    expect(state.chats.get('agent:lifestyle:main')).toEqual(before);
   });
 
   it('refuses a chat that changed, is gone or belongs to nobody', async () => {
@@ -719,5 +751,13 @@ describe('saveModelSettings', () => {
       change({ kind: 'cron', id: 'j3' }, {}, { effort: 'medium' }),
       change({ kind: 'sub', agentId: 'gizmo' }, { model: SONNET, effort: 'xhigh' }, { model: LUNA }),
     ])).toEqual([expect.objectContaining({ ok: false, code: 'refused' }), { ok: true }]);
+  });
+
+  it('checks a cron against the default that stays when a new one cannot be saved', async () => {
+    fakeGateway({ before: (method) => { if (method === 'config.patch') throw new Error('rate limit exceeded'); } });
+    expect(await saveModelSettings([
+      change({ kind: 'cron', id: 'j3' }, {}, { effort: 'medium' }),
+      change({ kind: 'sub', agentId: 'gizmo' }, { model: SONNET, effort: 'xhigh' }, { model: LUNA }),
+    ])).toEqual([{ ok: true }, expect.objectContaining({ ok: false, code: 'failed' })]);
   });
 });

@@ -63,15 +63,16 @@ export const CronsTable = memo(function CronsTable({ shows, finding }: { shows: 
         const before = rows[index - 1];
         const leads = !before || before.agentId !== setting.agentId || isActive(before) !== isActive(setting);
         const id = setting.agentId ?? '';
-        const family = active.filter((other) => other.agentId === id).map((other) => other.key);
+        const family = (isActive(setting) ? active : paused).filter((other) => other.agentId === id).map((other) => other.key);
+        const kind = isActive(setting) ? 'cron' : 'paused cron';
         return (
           <div className="models-row" data-leads={leads && index > 0} key={setting.key}>
             {leads ? (
               <button
                 type="button"
                 className="models-who"
-                title={`Select ${nameOf(id)}’s crons`}
-                onClick={() => pick(isActive(setting) ? family : [setting.key], { who: nameOf(id), what: family.length === 1 ? '1 cron' : `${family.length} crons`, agentId: id })}
+                title={`Select ${nameOf(id)}’s ${kind}s`}
+                onClick={() => pick(family, { who: nameOf(id), what: `${family.length} ${kind}${family.length === 1 ? '' : 's'}`, agentId: id })}
               >
                 <Pane state="off" hue={hueOf(id)} />
                 <span className="name-hued truncate font-display font-semibold" style={nameHueStyle(hueOf(id))}>{nameOf(id)}</span>

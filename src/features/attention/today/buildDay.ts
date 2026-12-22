@@ -31,7 +31,7 @@ import {
   isSubagentSessionKey,
   isTopLevelAgentSessionKey,
 } from '@/features/sessions/sessionKeys';
-import { isSessionLive } from '@/lib/paneState';
+import { isSessionLive, lastRunEnd } from '@/lib/paneState';
 import { getSessionKey, type GranularAgentState, type Session } from '@/types';
 import { formatClock } from '../briefCopy';
 import { channelOf, sessionDisplayName } from '../sessionNames';
@@ -41,13 +41,6 @@ import type { ChatState } from '../buildBoard';
 
 export { channelOf };
 
-const ENDED_STATUSES = new Set(['done', 'failed', 'interrupted', 'killed', 'timeout']);
-/**
- * Ends that are failures. A run stopped or interrupted (`killed`, `interrupted`, or any end with
- * `abortedLastRun`) is finished, whatever error text it left: OpenClaw itself reads those as
- * stopped, and the operator's own Stop must never come back as a failure.
- */
-const FAILED_END_STATUSES = new Set(['failed', 'timeout']);
 const MODEL_RUN_RE = /:explicit:model-run-/;
 const PR_LINK_RE = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 const PR_REF_RE = /(?:^|[^\w&/])#(\d{1,6})\b/g;
@@ -438,26 +431,16 @@ function isRunning(session: Session, input: Pick<DayInput, 'busyState' | 'agentS
 }
 
 /**
- * When a spawned session's run ended, and how: the row's terminal `status` (done, failed,
- * interrupted, killed, timeout) with `endedAt`, or a failure or finish this page saw live.
- * `failed` only for a run that failed or timed out; a stopped run is finished.
- * Null while it runs, or when nothing says it ended.
+ * When a spawned session's run ended, and how ({@link lastRunEnd}). Null for a chat, which goes on
+ * after every turn, while the run goes on, and when nothing says it ended.
  */
 export function sessionEnd(
   session: Session,
   input: Pick<DayInput, 'busyState' | 'agentStatus'>,
 ): { at: number; status: string; failed: boolean } | null {
-  if (!isSpawnedSession(session) || isRunning(session, input)) return null;
-  const status = session.status?.toLowerCase();
-  if (status && ENDED_STATUSES.has(status)) {
-    const at = session.endedAt ?? session.updatedAt ?? sessionActivity(session);
-    const failed = FAILED_END_STATUSES.has(status) && session.abortedLastRun !== true;
-    return at === undefined ? null : { at, status, failed };
-  }
-  const granular = input.agentStatus[getSessionKey(session)];
-  if (granular?.status === 'ERROR') return { at: granular.since, status: 'failed', failed: true };
-  if (granular?.status === 'DONE') return { at: granular.since, status: 'done', failed: false };
-  return null;
+  const end = isSpawnedSession(session) ? lastRunEnd(session, input.busyState, input.agentStatus) : null;
+  const at = end ? end.at ?? sessionActivity(session) : undefined;
+  return end && at !== undefined ? { at, status: end.status, failed: end.failed } : null;
 }
 
 function agentName(agentId: string | undefined, input: DayInput): string | undefined {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fleetActivity, fleetCounts, fleetWords, isSessionLive, isSessionRunning, paneActivity, paneActivityLabel, paneStateFor, sessionCounts, sessionPaneState } from './paneState';
+import { fleetActivity, fleetCounts, fleetWords, isSessionLive, isSessionRunning, lastRunEnd, paneActivity, paneActivityLabel, paneStateFor, sessionCounts, sessionPaneState } from './paneState';
 import type { GranularAgentState, Session } from '@/types';
 
 function session(overrides: Partial<Session> = {}): Session {
@@ -124,6 +124,55 @@ describe('isSessionLive', () => {
     expect(isSessionLive(session({ key: 'agent:a', hasActiveRun: true } as Partial<Session>))).toBe(true);
     expect(isSessionLive(session({ key: 'agent:a', status: 'queued' } as Partial<Session>))).toBe(true);
     expect(isSessionLive(session({ key: 'agent:a' }))).toBe(false);
+  });
+});
+
+describe('lastRunEnd', () => {
+  const KEY = 'agent:a:main';
+  const row = (fields: Partial<Session>) => session({ key: KEY, startedAt: 10, endedAt: 20, updatedAt: 30, ...fields });
+  const seen = (status: 'ERROR' | 'DONE' | 'IDLE' | 'THINKING') => ({ [KEY]: { status, since: 40 } });
+  const end = (fields: Partial<Session>, status?: Parameters<typeof seen>[0]) => lastRunEnd(row(fields), {}, status ? seen(status) : {});
+
+  it('reads the end the gateway recorded, for a page that did not see the run', () => {
+    expect(end({ status: 'failed' })).toEqual({ at: 20, startedAt: 10, status: 'failed', failed: true });
+    expect(end({ status: 'timeout' })).toMatchObject({ failed: true });
+    expect(end({ status: 'done' })).toEqual({ at: 20, startedAt: 10, status: 'done', failed: false });
+    expect(end({ status: 'failed', endedAt: undefined })).toMatchObject({ at: 30 });
+    expect(end({})).toBeNull();
+  });
+
+  it('does not take a stop for a failure, whatever the last frame said', () => {
+    expect(end({ status: 'killed' }, 'ERROR')).toMatchObject({ status: 'killed', failed: false });
+    expect(end({ status: 'interrupted' })).toMatchObject({ failed: false });
+    expect(end({ status: 'failed', abortedLastRun: true }, 'ERROR')).toMatchObject({ failed: false });
+  });
+
+  it('is nothing while the session works, though the row still holds the run before', () => {
+    expect(end({ status: 'failed' }, 'THINKING')).toBeNull();
+    expect(end({ status: 'running', hasActiveRun: true })).toBeNull();
+  });
+
+  it('counts a message turned down well after a run that failed, or was stopped, as a failure of its own', () => {
+    const refused = { [KEY]: { status: 'ERROR' as const, since: 20 + 61_000 } };
+    for (const status of ['failed', 'killed']) {
+      expect(lastRunEnd(row({ status }), {}, refused)).toEqual({ at: 20 + 61_000, startedAt: undefined, status: 'failed', failed: true });
+    }
+  });
+
+  it('says nothing of a failure the gateway keeps to itself', () => {
+    expect(end({ status: 'failed', suppressErrorNotice: true }, 'ERROR')).toMatchObject({ status: 'failed', failed: false });
+  });
+
+  it('counts a failure only this page saw, which began with no run the row knows of', () => {
+    expect(end({ status: 'done' }, 'ERROR')).toEqual({ at: 40, startedAt: undefined, status: 'failed', failed: true });
+    expect(end({ endedAt: undefined }, 'ERROR')).toEqual({ at: 40, startedAt: 10, status: 'failed', failed: true });
+    expect(end({ endedAt: undefined }, 'DONE')).toMatchObject({ at: 40, status: 'done', failed: false });
+  });
+
+  it('a run that timed out is red at once: its last frame is an ordinary end', () => {
+    for (const status of [undefined, 'DONE', 'IDLE'] as const) {
+      expect(sessionPaneState(row({ status: 'timeout' }), { agentStatus: status ? seen(status) : {} })).toBe('error');
+    }
   });
 });
 

@@ -29,6 +29,8 @@ export interface Session {
   lastActivity?: string | number;
   updatedAt?: number;
   abortedLastRun?: boolean;
+  /** The gateway asks not to show that the last run failed. */
+  suppressErrorNotice?: boolean;
   model?: string;
   thinking?: string;
   thinkingLevel?: string;

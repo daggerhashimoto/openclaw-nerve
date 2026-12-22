@@ -8,11 +8,11 @@ import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
 import { cronTitle } from '@/features/workspace/cronTitle';
-import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
-import { runStart } from '@/lib/paneState';
+import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isSubagentSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
+import { lastRunEnd, runStart } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
 import type { CronRunEntry } from './today/buildDay';
-import { prMentions, sessionEnd, startOfWorkingDay } from './today/buildDay';
+import { isChatSession, prMentions, startOfWorkingDay } from './today/buildDay';
 import type { ExecApproval } from './execApprovals';
 import { sessionDisplayName, taskOfSession } from './sessionNames';
 import { isSessionWorking } from './buildAgents';
@@ -439,21 +439,24 @@ function approvalItems(approvals: ExecApproval[], input: AttentionInput, status:
 }
 
 /**
- * A session's run that ended in failure this working day (from 04:00), judged from the run's own
- * end the way Today reads it ({@link sessionEnd}: failed or timed out; a run stopped or
- * interrupted is finished), or from a live error this page saw. Null when the
- * latest run did not fail, is running again, or ended before the day began.
+ * The failure a session's last run ended in ({@link lastRunEnd}), for any chat: the operator's own
+ * and the runs agents start. It is kept as long as a failed task is, seven days or until it is
+ * marked seen, so what fails in the night is there in the morning. Null when the last run did not
+ * fail or is going again: the gateway keeps only the last end, so a later good run clears it.
+ *
+ * A cron's failure is its job's own item. Its session counts only when this page saw it fail, and
+ * no longer than the working day: the job's next run has a session of its own and would not clear it.
  */
-function runFailure(session: Session, input: AttentionInput): { at: number; error?: string } | null {
+function runFailure(session: Session, input: AttentionInput): { at: number; startedAt?: number; error?: string } | null {
   const key = getSessionKey(session);
-  const end = sessionEnd(session, input);
-  const granular = input.agentStatus[key];
-  const failure = end
-    ? (end.failed ? end.at : null)
-    : granular?.status === 'ERROR' ? granular.since : null;
-  if (failure === null || failure < startOfWorkingDay(input.now)) return null;
+  const end = lastRunEnd(session, input.busyState, input.agentStatus);
+  const at = end?.failed ? end.at ?? sessionActivity(session) : undefined;
+  if (at === undefined) return null;
+  if (isChatSession(key)) {
+    if (input.now - at > FAILURE_WINDOW_MS) return null;
+  } else if (input.agentStatus[key]?.status !== 'ERROR' || at < startOfWorkingDay(input.now)) return null;
   const error = session.lastRunError?.trim();
-  return { at: failure, ...(error ? { error } : {}) };
+  return { at, startedAt: end?.startedAt, ...(error ? { error } : {}) };
 }
 
 function isLinkedSessionFailed(
@@ -494,8 +497,9 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
       }
       items.push({
         ...base,
-        // The run's start names it, so the live error and the listed end are one item.
-        key: `sessions:${key}:session-failed:${session.startedAt ?? failure.at}`,
+        // The run's start names it, so the live error and the listed end are one item. The row of a
+        // subagent keeps its first start when it is sent more work, so there the end names the run.
+        key: `sessions:${key}:session-failed:${(isSubagentSessionKey(key) ? undefined : failure.startedAt) ?? failure.at}`,
         kind: 'session-failed',
         section: 'blocked',
         updatedAt: failure.at,

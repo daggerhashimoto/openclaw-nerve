@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import { sessionCounts, sessionPaneState } from '@/lib/paneState';
 import type { Session } from '@/types';
 import { answeringAsks, ASK_WINDOW_MS, askChatKeys, asksRead, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
@@ -606,7 +607,7 @@ describe('buildBoard: a failed run is a failure everywhere', () => {
     expect(board.lanes.failing.map((item) => [item.kind, item.title, item.detail.error, item.updatedAt])).toEqual([
       ['session-failed', 'Wire web push', 'Rate limited by the provider', at(13, 40)],
     ]);
-    expect(board.lanes.failing[0].key).toBe(`sessions:${FAILED_RUN.key}:session-failed:${at(13)}`);
+    expect(board.lanes.failing[0].key).toBe(`sessions:${FAILED_RUN.key}:session-failed:${at(13, 40)}`);
     expect(board.counts.failing).toBe(1);
     expect(headlineFor({ ...board.counts, later: 0 }, board.brief.allClear).text).toBe('1 failing · 1 working');
     // Each item appears once: one entry, in the failing lane.
@@ -631,24 +632,40 @@ describe('buildBoard: a failed run is a failure everywhere', () => {
     expect(flattenChats(day.chats).find((row) => row.key === FAILED_RUN.key)).toMatchObject({ failed: true, turn: 'failing' });
   });
 
-  it('a run the operator stopped, a run that ended before the working day and one running again are not failing', () => {
+  it('a run the operator stopped, a run that failed more than seven days ago and one running again are not failing', () => {
     // A stop that left error text behind is still a stop.
     const stopped: Session = { ...FAILED_RUN, status: 'killed', lastRunError: 'Stopped by operator' };
-    const yesterday: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:old', startedAt: at(2), endedAt: at(3), updatedAt: at(3) };
+    const eightDaysAgo = at(13) - 8 * 24 * 60 * 60_000;
+    const old: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:old', startedAt: eightDaysAgo - 60_000, endedAt: eightDaysAgo, updatedAt: eightDaysAgo };
     const again: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:again', status: 'running', hasActiveRun: true };
-    const board = buildBoard(input({ sessions: [LINUS, stopped, yesterday, again] }));
+    const board = buildBoard(input({ sessions: [LINUS, stopped, old, again] }));
     expect(board.lanes.failing).toEqual([]);
     expect(board.counts.failing).toBe(0);
-    const day = dayOf(board, [LINUS, stopped, yesterday, again]);
+    const day = dayOf(board, [LINUS, stopped, old, again]);
     expect(flattenChats(day.chats).find((row) => row.key === stopped.key)).toMatchObject({ failed: false, end: { status: 'killed', failed: false } });
   });
 
+  it('lists a failed main chat after a reload, and counts what the agents list and the status bar count', () => {
+    // It failed last night, and this page was opened this morning.
+    const main: Session = { ...LINUS, status: 'failed', startedAt: at(1), endedAt: at(2), updatedAt: at(2), lastRunError: 'Rate limited by the provider' };
+    const sessions = [main, FAILED_RUN];
+    const board = buildBoard(input({ sessions }));
+    expect(board.lanes.failing.map((item) => item.detail.sessionKey)).toEqual([LINUS.key, FAILED_RUN.key]);
+    expect(board.counts.failing).toBe(sessionCounts({ sessions }).failed);
+    expect(sessions.map((session) => sessionPaneState(session, {}))).toEqual(['error', 'error']);
+    expect(board.chats.get(LINUS.key)?.lane).toBe('failing');
+    // Nothing of it goes to the day's work: what failed is not done.
+    expect(board.lanes.done).toEqual([]);
+  });
+
   it('a live error this page saw and the listed end are one item', () => {
+    const main: Session = { ...LINUS, startedAt: at(13), updatedAt: at(13, 40) };
     const live = buildBoard(input({
-      sessions: [LINUS, { ...FAILED_RUN, status: undefined, endedAt: undefined }],
-      agentStatus: { [FAILED_RUN.key]: { status: 'ERROR', since: at(13, 41) } as never },
+      sessions: [{ ...main, status: undefined, endedAt: undefined }],
+      agentStatus: { [LINUS.key]: { status: 'ERROR', since: at(13, 41) } as never },
     }));
-    const listed = buildBoard(input({ sessions: [LINUS, FAILED_RUN] }));
+    const listed = buildBoard(input({ sessions: [{ ...main, status: 'failed', endedAt: at(13, 40) }] }));
+    expect(live.lanes.failing).toHaveLength(1);
     expect(live.lanes.failing.map((item) => item.key)).toEqual(listed.lanes.failing.map((item) => item.key));
   });
 

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useState } from 'react';
 import type { Dispatch, PropsWithChildren, SetStateAction } from 'react';
 import { ChevronDown, ChevronUp, RefreshCw, X } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
@@ -7,7 +7,8 @@ import { writable as sessionWritable } from '@/features/chat/intervention';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { isGatewayRefusal } from '@/lib/gatewayRequestError';
 import { getSessionKey, type Session } from '@/types';
-import { summarizeProgress, type ProgressCard } from './cardModel';
+import { progressTarget, summarizeProgress, type ProgressCard } from './cardModel';
+import { readDismissals, saveDismissal, withDismissal, type Dismissal, type Dismissals } from './dismissals';
 import { ProgressDetails, ProgressReadError } from './ProgressDetails';
 import { useProgressCard } from './useProgressCard';
 
@@ -20,20 +21,20 @@ interface Props {
   running: boolean;
 }
 
-interface Choice {
+interface Choice extends Dismissal {
   mode: 'open' | 'closed' | 'dismissed';
-  revision: number;
-  observedThrough: number;
-  idleRevision?: number;
 }
 
 function startsNewTask(choice: Choice, card: ProgressCard, { startedAt = 0, endedAt, runStartedAt, running }: SessionProgressProps) {
   // Revisions only grow for one progress store. A lower one means the store was reset or replaced,
   // so the dismissed card is gone and this one is new.
   if (card.revision < choice.revision) return true;
-  if (card.revision === choice.revision) return false;
-  const { idleRevision, observedThrough } = choice;
   const { updatedAt } = card;
+  if (card.revision === choice.revision) {
+    // A deleted and recreated session counts from one again and can reach the same revision.
+    return updatedAt !== undefined && choice.updatedAt !== undefined && updatedAt !== choice.updatedAt;
+  }
+  const { idleRevision, observedThrough } = choice;
   // A local clock can start after the first save. Use gateway times regardless of when the read finished.
   if (updatedAt !== undefined) {
     if (startedAt > observedThrough) return updatedAt >= startedAt;
@@ -60,23 +61,36 @@ interface Room {
 type ReplaceUpdate = (previous: Update | undefined, next?: Update) => void;
 
 type Rooms = Record<string, Room>;
-const RoomsContext = createContext<[Rooms, Dispatch<SetStateAction<Rooms>>] | null>(null);
+
+interface ProgressState {
+  rooms: Rooms;
+  setRooms: Dispatch<SetStateAction<Rooms>>;
+  dismissals: Dismissals;
+  setDismissals: Dispatch<SetStateAction<Dismissals>>;
+}
+
+const ProgressContext = createContext<ProgressState | null>(null);
 
 // A resize replaces the chat panel, but the gateway may still be processing a request.
 export function ChatProgressProvider({ children }: PropsWithChildren) {
-  const rooms = useState<Rooms>({});
-  return <RoomsContext.Provider value={rooms}>{children}</RoomsContext.Provider>;
+  const [rooms, setRooms] = useState<Rooms>({});
+  const [dismissals, setDismissals] = useState(readDismissals);
+  const state = useMemo(() => ({ rooms, setRooms, dismissals, setDismissals }), [rooms, dismissals]);
+  return <ProgressContext.Provider value={state}>{children}</ProgressContext.Provider>;
 }
 
 export function ChatProgress({ active, session, agentId, runStartedAt, compact, running }: Props) {
   const { nativeAttention, methods, connectionState, connectionEpoch } = useGateway();
-  const state = useContext(RoomsContext);
+  const state = useContext(ProgressContext);
   if (!state) throw new Error('ChatProgress must be used within ChatProgressProvider');
-  const [rooms, setRooms] = state;
+  const { rooms, setRooms, dismissals, setDismissals } = state;
   const sessionKey = session && getSessionKey(session);
   const legacyRead = Boolean(sessionKey && agentId && !getSessionAgentId(sessionKey) && !nativeAttention?.progressAgentScope);
   const id = JSON.stringify([sessionKey, session?.sessionId, agentId, legacyRead]);
   const room = rooms[id];
+  const cardKey = sessionKey ? progressTarget(sessionKey, legacyRead ? undefined : agentId).key : '';
+  const dismissal = Object.hasOwn(dismissals, cardKey) ? dismissals[cardKey] : undefined;
+  const choice = useMemo<Choice | undefined>(() => dismissal ? { ...dismissal, mode: 'dismissed' } : room?.choice, [dismissal, room?.choice]);
 
   // Acknowledgements can arrive after a clear or after another room is opened.
   const edit = useCallback((change: (current: Room) => Room) => {
@@ -91,13 +105,28 @@ export function ChatProgress({ active, session, agentId, runStartedAt, compact, 
       return next;
     });
   }, [id, setRooms]);
-  const choose = useCallback((choice?: Choice) => {
-    edit(current => ({ ...current, choice }));
-  }, [edit]);
+  const remember = useCallback((next?: Dismissal) => {
+    setDismissals(current => withDismissal(current, cardKey, next));
+    saveDismissal(cardKey, next);
+  }, [cardKey, setDismissals]);
+  const choose = useCallback((next?: Choice) => {
+    if (next?.mode === 'dismissed') {
+      const { revision, updatedAt, observedThrough, idleRevision } = next;
+      remember({ revision, updatedAt, observedThrough, idleRevision });
+      edit(current => ({ ...current, choice: undefined }));
+    } else {
+      // Another tab may have dismissed this card. Only this tab's own dismissal ends here.
+      if (dismissal) remember(undefined);
+      edit(current => ({ ...current, choice: next }));
+    }
+  }, [dismissal, edit, remember]);
   const replaceUpdate = useCallback<ReplaceUpdate>((previous, next) => {
     edit(current => current.update === previous ? { ...current, update: next } : current);
   }, [edit]);
-  const forget = useCallback(() => edit(() => ({})), [edit]);
+  const forget = useCallback(() => {
+    remember(undefined);
+    edit(() => ({}));
+  }, [edit, remember]);
 
   // The next lifecycle event can arrive before the session row has its new start time.
   const endedAt = session?.endedAt;
@@ -109,12 +138,13 @@ export function ChatProgress({ active, session, agentId, runStartedAt, compact, 
   if (!active || !session || !sessionKey || connectionState !== 'connected' ||
       !nativeAttention?.progress || !methods?.has('progressCard.get')) return null;
 
-  const writable = !legacyRead && nativeAttention.progressWrite && methods.has('progressCard.refresh') && sessionWritable(session);
+  const writable = !legacyRead && nativeAttention.progressWrite && sessionWritable(session);
   return (
     <SessionProgress key={connectionEpoch + ':' + id} sessionKey={sessionKey} agentId={legacyRead ? undefined : agentId} running={running}
       startedAt={session.startedAt} endedAt={Math.max(endedAt ?? 0, room?.endedAt ?? 0)}
-      runStartedAt={runStartedAt} compact={compact} writable={writable}
-      choice={room?.choice} update={room?.update} replaceUpdate={replaceUpdate}
+      runStartedAt={runStartedAt} compact={compact}
+      refreshable={writable && methods.has('progressCard.refresh')} clearable={writable && methods.has('progressCard.put')}
+      choice={choice} update={room?.update} replaceUpdate={replaceUpdate}
       onChoose={choose} onClear={forget} />
   );
 }
@@ -127,7 +157,8 @@ interface SessionProgressProps {
   runStartedAt?: number | null;
   running: boolean;
   compact: boolean;
-  writable: boolean;
+  refreshable: boolean;
+  clearable: boolean;
   choice?: Choice;
   update?: Update;
   replaceUpdate: ReplaceUpdate;
@@ -137,9 +168,10 @@ interface SessionProgressProps {
 
 function SessionProgress(props: SessionProgressProps) {
   const {
-    sessionKey, agentId, startedAt, endedAt, runStartedAt, running, compact, writable, choice,
+    sessionKey, agentId, startedAt, endedAt, runStartedAt, running, compact, refreshable, clearable, choice,
     update, replaceUpdate, onChoose, onClear,
   } = props;
+  const { rpc } = useGateway();
   const { card, stale, confirmRevision, reload, recheck, target } = useProgressCard(sessionKey, { agentId, onClear });
   const detailsId = useId();
 
@@ -164,15 +196,29 @@ function SessionProgress(props: SessionProgressProps) {
     return () => clearTimeout(timer);
   }, [answered, update, recheck, replaceUpdate]);
 
-  const mode = newTask ? undefined : choice?.mode;
-  if (!card || mode === 'dismissed') return stale ? <ProgressReadError reload={reload} /> : null;
-  const { updatedAt } = card;
+  const summary = card && summarizeProgress(card);
+  const updatedAt = card?.updatedAt;
   const fromOlderRun = updatedAt !== undefined && (updatedAt < (startedAt ?? 0) || (running && updatedAt <= endedAt));
+  const runEnded = !running || fromOlderRun;
+  // The next run can start before the session row says when, so a card seen finished stays finished.
+  const [finishedRevision, setFinishedRevision] = useState(0);
+  if (card && summary?.complete && runEnded && finishedRevision !== card.revision) setFinishedRevision(card.revision);
+  const finished = summary?.complete && card?.revision === finishedRevision;
+
+  const mode = newTask ? undefined : choice?.mode;
+  if (!card || !summary || finished || mode === 'dismissed') return stale ? <ProgressReadError reload={reload} /> : null;
   const choose = (mode: Choice['mode']) => onChoose({
-    mode, revision: card.revision,
+    mode, revision: card.revision, updatedAt,
     observedThrough: fromOlderRun ? updatedAt : Math.max(updatedAt ?? 0, startedAt || runStartedAt || 0),
   });
-  const { done, complete, current, headline } = summarizeProgress(card);
+  // An agent at work saves its card again, so only a card whose run is over is cleared for every device.
+  const clears = clearable && runEnded;
+  const dismiss = () => {
+    choose('dismissed');
+    // The gateway keeps a newer card. If it refuses or cannot be reached, the saved dismissal still hides this one.
+    if (clears) void rpc('progressCard.put', { ...target.params, expectedRevision: card.revision }).catch(() => {});
+  };
+  const { done, complete, current, headline } = summary;
   const paused = !!current && (!running || fromOlderRun);
   const open = mode ? mode === 'open' : !(compact || complete || paused || fromOlderRun);
   const updated = updatedAt ? new Date(updatedAt) : null;
@@ -197,10 +243,10 @@ function SessionProgress(props: SessionProgressProps) {
               dateTime={updated.toISOString()} title={'Updated ' + updated.toLocaleString()}>
               {updated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </time>}
-            {writable && !stale && <RequestUpdate revision={card.revision} confirmRevision={confirmRevision} params={target.params}
+            {refreshable && !stale && <RequestUpdate revision={card.revision} confirmRevision={confirmRevision} params={target.params}
               pending={answered ? undefined : update} replaceUpdate={replaceUpdate} />}
             <button type="button" className="progress-ask" aria-label="Dismiss task progress"
-              title="Hide progress for this task" onClick={() => choose('dismissed')}>
+              title={clears ? 'Clear this progress card on all devices' : 'Hide progress for this task'} onClick={dismiss}>
               <X size={15} aria-hidden="true" />
             </button>
           </div>

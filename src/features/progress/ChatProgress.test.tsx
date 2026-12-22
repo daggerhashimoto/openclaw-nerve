@@ -53,6 +53,7 @@ async function changed(revision: number | null, sessionKey = key) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   gateway.connectionEpoch = 1;
   gateway.methods = new Set(['progressCard.get', 'progressCard.refresh']);
   gateway.connectionState = 'connected';
@@ -237,7 +238,8 @@ describe('native chat progress', () => {
   it('retains dismissal across reconnects while replacing reads and isolating session resets', async () => {
     let finish!: (value: unknown) => void;
     rpc.mockResolvedValueOnce(snapshot(1)).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
-      .mockResolvedValueOnce(snapshot(2)).mockResolvedValueOnce(snapshot(1));
+      .mockResolvedValueOnce(snapshot(2))
+      .mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: Date.now() + 1000 } });
     const { rerender } = render(widget());
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
     await changed(2);
@@ -568,6 +570,240 @@ describe('native chat progress', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1);
     expect(region()?.querySelector('script, img')).toBeNull();
     expect(screen.getByText('Ready').tagName).toBe('STRONG');
+  });
+});
+
+describe('finished and dismissed cards', () => {
+  type Card = { sessionKey: string; revision: number; updatedAt: number; steps: { step: string; status: string }[] };
+  const dismissButton = () => screen.getByRole('button', { name: 'Dismiss task progress' });
+  const clears = () => rpc.mock.calls.filter(([method]) => method === 'progressCard.put');
+  const card = (revision: number, updatedAt: number, statuses = ['completed', 'in_progress'], sessionKey = key): Card => ({
+    sessionKey, revision, updatedAt, steps: statuses.map((status, index) => ({ step: 'Step ' + (index + 1), status })),
+  });
+  const complete = ['completed', 'completed'];
+  const idle = { running: false };
+  const ran = { ...session, startedAt: 100, endedAt: 200 };
+  let saved: Card | null;
+  let refuse: Error | null;
+
+  /** Saves the way OpenClaw does: announce the revision, then answer the read. */
+  async function save(next: Card) {
+    saved = next;
+    await changed(next.revision, next.sessionKey);
+  }
+  async function open(row: Session = ran, props = {}) {
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(widget(row, props)); });
+    return view;
+  }
+  async function dismiss() {
+    await act(async () => { fireEvent.click(dismissButton()); });
+  }
+
+  beforeEach(() => {
+    saved = null;
+    refuse = null;
+    gateway.methods.add('progressCard.put');
+    rpc.mockImplementation(async (method, params) => {
+      if (method === 'progressCard.get') return { card: saved };
+      if (method !== 'progressCard.put') throw new Error('Unexpected ' + method);
+      if (refuse) throw refuse;
+      const { expectedRevision } = params as { expectedRevision: number };
+      if (saved?.revision !== expectedRevision) return { card: saved };
+      const { sessionKey } = saved;
+      saved = null;
+      for (const fn of listeners) fn({ type: 'event', event: 'progressCard.changed', payload: { sessionKey, revision: null } });
+      return { card: null };
+    });
+  });
+
+  it('keeps a card dismissed mid-run hidden after a reload and shows the next task', async () => {
+    const running = { ...session, startedAt: 100 };
+    saved = card(1, 110);
+    const { unmount } = await open(running);
+    expect(dismissButton()).toHaveAttribute('title', 'Hide progress for this task');
+    await dismiss();
+    expect(region()).toBeNull();
+    expect(clears()).toEqual([]);
+    unmount();
+
+    const reloaded = await open(running);
+    expect(region()).toBeNull();
+    await save(card(2, 150));
+    expect(region()).toBeNull();
+    await act(async () => reloaded.rerender(widget(ran, idle)));
+    expect(region()).toBeNull();
+    reloaded.unmount();
+
+    const later = await open(ran, idle);
+    expect(region()).toBeNull();
+    await act(async () => later.rerender(widget({ ...session, startedAt: 300 })));
+    expect(region()).toBeNull();
+    await save(card(3, 310));
+    expect(region()).toBeInTheDocument();
+    later.unmount();
+    await open({ ...session, startedAt: 300 });
+    expect(region()).toBeInTheDocument();
+  });
+
+  it('clears an ended card on the gateway so no device shows it, and still shows the next one', async () => {
+    saved = card(4, 150);
+    const { rerender, unmount } = await open(ran, idle);
+    expect(screen.getAllByText('Paused').length).toBeGreaterThan(0);
+    expect(dismissButton()).toHaveAttribute('title', 'Clear this progress card on all devices');
+    await dismiss();
+    expect(clears()).toEqual([['progressCard.put', { sessionKey: key, expectedRevision: 4 }]]);
+    expect(saved).toBeNull();
+    expect(region()).toBeNull();
+    await act(async () => rerender(widget({ ...session, startedAt: 300 })));
+    await save(card(6, 310));
+    expect(region()).toBeInTheDocument();
+    unmount();
+    localStorage.clear();
+    saved = null;
+    await open(ran, idle);
+    expect(region()).toBeNull();
+  });
+
+  it('clears a card left by an earlier run without waiting for the current run', async () => {
+    saved = card(4, 150);
+    await open({ ...session, startedAt: 300 });
+    await dismiss();
+    expect(clears()).toHaveLength(1);
+    expect(region()).toBeNull();
+  });
+
+  it('names the owner when it clears a raw session key', async () => {
+    saved = card(2, 150, undefined, 'agent:main:global');
+    await open({ ...ran, key: 'global' }, idle);
+    await dismiss();
+    expect(clears()).toEqual([['progressCard.put', { sessionKey: 'global', agentId: 'main', expectedRevision: 2 }]]);
+  });
+
+  it('leaves a newer card alone when it overtakes the clear', async () => {
+    saved = card(4, 150);
+    const { rerender } = await open(ran, idle);
+    saved = card(5, 310);
+    await dismiss();
+    expect(clears()).toHaveLength(1);
+    expect(saved).toMatchObject({ revision: 5 });
+    await act(async () => rerender(widget({ ...session, startedAt: 300 })));
+    await changed(5);
+    expect(region()).toBeInTheDocument();
+  });
+
+  it.each(['refused', 'offline', 'viewer', 'read-only', 'unsupported'])('remembers the dismissal across a reload without a gateway clear (%s)', async reason => {
+    let row: Session = ran;
+    if (reason === 'refused') refuse = new GatewayRequestError('Denied', 'FORBIDDEN');
+    if (reason === 'offline') refuse = new Error('Timeout');
+    if (reason === 'viewer') row = { ...ran, sharingRole: 'viewer' };
+    if (reason === 'read-only') gateway.nativeAttention.progressWrite = false;
+    if (reason === 'unsupported') gateway.methods.delete('progressCard.put');
+    saved = card(4, 150);
+    const { unmount } = await open(row, idle);
+    await dismiss();
+    expect(clears()).toHaveLength(refuse ? 1 : 0);
+    expect(region()).toBeNull();
+    unmount();
+    await open(row, idle);
+    expect(saved).toMatchObject({ revision: 4 });
+    expect(region()).toBeNull();
+  });
+
+  it('keeps the dismissal when the session gets a new id but keeps its card', async () => {
+    gateway.methods.delete('progressCard.put');
+    saved = card(4, 150);
+    const { rerender } = await open(ran, idle);
+    await dismiss();
+    await act(async () => rerender(widget({ ...ran, sessionId: 'second' }, idle)));
+    expect(region()).toBeNull();
+  });
+
+  it('shows the card of a recreated session that reached the dismissed revision', async () => {
+    gateway.methods.delete('progressCard.put');
+    saved = card(1, 150);
+    const { unmount } = await open(ran, idle);
+    await dismiss();
+    unmount();
+    saved = card(1, 450);
+    await open({ key, sessionId: 'second', startedAt: 400, endedAt: 500 }, idle);
+    expect(region()).toBeInTheDocument();
+  });
+
+  it('forgets a dismissal once the gateway has no card', async () => {
+    const running = { ...session, startedAt: 100 };
+    saved = card(1, 110);
+    const { unmount } = await open(running);
+    await dismiss();
+    unmount();
+    saved = null;
+    await open(running);
+    await save(card(3, 120));
+    expect(region()).toBeInTheDocument();
+  });
+
+  it('still dismisses when the browser blocks storage', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Blocked'); });
+    const running = { ...session, startedAt: 100 };
+    saved = card(1, 110);
+    await open(running);
+    await dismiss();
+    await save(card(2, 120));
+    expect(region()).toBeNull();
+  });
+
+  it('keeps another tab’s dismissal when this tab only collapses the card', async () => {
+    const running = { ...session, startedAt: 100 };
+    saved = card(1, 110);
+    const tab = await open(running);
+    const other = await open(running);
+    await act(async () => { fireEvent.click(within(other.container).getByRole('button', { name: 'Dismiss task progress' })); });
+    await act(async () => { fireEvent.click(within(tab.container).getByRole('button', { name: 'Collapse task progress' })); });
+    tab.unmount();
+    other.unmount();
+    await open(running);
+    expect(region()).toBeNull();
+  });
+
+  it('removes a finished card when its run ends, without a click or a gateway write', async () => {
+    const running = { ...session, startedAt: 100 };
+    saved = card(1, 110);
+    const { rerender } = await open(running);
+    await save(card(2, 120, complete));
+    expect(expand()).toHaveTextContent('All steps complete');
+    await act(async () => rerender(widget(ran, idle)));
+    expect(region()).toBeNull();
+    expect(saved).toMatchObject({ revision: 2 });
+    expect(clears()).toEqual([]);
+  });
+
+  it('never shows an already finished card on a fresh page load, idle or during the next run', async () => {
+    saved = card(157, 150, complete);
+    const { unmount } = await open(ran, idle);
+    expect(region()).toBeNull();
+    unmount();
+    await open({ ...session, startedAt: 300 });
+    expect(region()).toBeNull();
+    await save(card(158, 310, ['in_progress', 'pending']));
+    expect(region()).toBeInTheDocument();
+  });
+
+  it.each([ran, session])('keeps a finished card away when the next run starts before the session row catches up (%o)', async row => {
+    saved = card(2, 150, complete);
+    const { rerender } = await open(row, idle);
+    await act(async () => rerender(widget({ ...row, endedAt: undefined }, { runStartedAt: 300 })));
+    expect(region()).toBeNull();
+    await save(card(3, 310, [...complete, 'in_progress']));
+    expect(region()).toBeInTheDocument();
+  });
+
+  it('keeps unfinished and note-only cards after the run ends', async () => {
+    saved = card(1, 150, ['completed', 'pending']);
+    await open(ran, idle);
+    expect(screen.getAllByText('Paused').length).toBeGreaterThan(0);
+    saved = { sessionKey: key, revision: 2, updatedAt: 160, markdown: 'Blocked: waiting for a token' } as never;
+    await changed(2);
+    expect(region()).toHaveTextContent('Blocked: waiting for a token');
   });
 });
 

@@ -201,7 +201,7 @@ describe('useAttentionSources (Desk crons, polled every 60 s)', () => {
 describe('useDashboardData (usage, polled every 60 s)', () => {
   async function mountDashboard() {
     const { useDashboardData } = await import('@/hooks/useDashboardData');
-    const hook = renderHook(() => useDashboardData({ agentId: 'ops' }));
+    const hook = renderHook(() => useDashboardData({ agentId: 'ops', usageOpen: true }));
     await advance(0);
     return hook;
   }

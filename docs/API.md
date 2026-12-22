@@ -968,7 +968,7 @@ Custom phrase overrides are stored in `~/.nerve/voice-phrases.json` (created on 
 
 ### `GET /api/tokens`
 
-Returns token usage and OpenClaw's cost estimate for one date range, per provider. The numbers come from the Gateway's `sessions.usage` over the persistent Gateway connection, so they cover every agent and need no local files; Nerve and the Gateway can run on different hosts.
+Returns token usage and OpenClaw's cost estimate for one date range, per provider. The numbers come from the Gateway's `sessions.usage` over the persistent Gateway connection, so they cover every agent and need no local files; Nerve and the Gateway can run on different hosts. Nerve asks for the short form of that report (`projection: "overview"`), which has the same totals and also counts sessions deleted since; a Gateway that does not know it gets the request without. The page reads this only while the usage panel is open.
 
 **Rate limit:** General (60/min)
 

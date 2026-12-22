@@ -336,10 +336,40 @@ describe('fetchUsageReport', () => {
       endDate: report.endDate,
       mode: 'specific',
       timeZone: 'Europe/Vienna',
+      projection: 'overview',
     });
     expect(usageCall[1]).not.toHaveProperty('utcOffset');
     expect(report).toMatchObject({ source: 'gateway', range: '7d', totalCost: 0.3, incomplete: false });
     expect(JSON.stringify(report)).not.toContain('owner@example.test');
+  });
+
+  const asked = () => rpc.call.mock.calls.filter((c) => c[0] === 'sessions.usage').map((c) => c[1]);
+
+  it.each([
+    ['an older OpenClaw', "invalid sessions.usage params: at root: unexpected property 'projection'"],
+    ['the Hermes sidecar', 'projection is not supported by the Hermes sidecar: Hermes keeps usage per session only'],
+  ])('asks %s, which has no short report, again without it', async (_gateway, refusal) => {
+    rpc.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method !== 'sessions.usage') return USAGE_STATUS;
+      if ('projection' in params) throw new Error(refusal);
+      return SESSIONS_USAGE;
+    });
+
+    const report = await fetchUsageReport('7d', 'UTC');
+
+    expect(report).toMatchObject({ range: '7d', totalCost: 0.3 });
+    const [short, long] = asked();
+    expect(short).toEqual({ ...(long as object), projection: 'overview' });
+    expect(asked()).toHaveLength(2);
+  });
+
+  it('does not ask for the long report when the short one failed for another reason', async () => {
+    rpc.call.mockImplementation(async (method: string) => {
+      if (method === 'sessions.usage') throw new Error('Gateway RPC timeout after 20000ms calling sessions.usage');
+      return USAGE_STATUS;
+    });
+    await expect(fetchUsageReport('30d', 'UTC')).rejects.toThrow(/timeout/);
+    expect(asked()).toHaveLength(1);
   });
 
   it('still reports spend when usage.status fails, with only CLI runtimes counted as subscriptions', async () => {

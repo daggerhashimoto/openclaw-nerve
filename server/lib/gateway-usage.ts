@@ -386,17 +386,28 @@ export function parseSessionsUsage(payload: unknown): { rows: UsageRow[]; totalE
 const SESSIONS_USAGE_TIMEOUT_MS = 20_000;
 
 /**
+ * OpenClaw's report in its short form, `overview`: the same totals, summed in its database, and with
+ * what sessions deleted since have spent. The long form reads every session one by one, which is up to
+ * 15 seconds of work for a month and then often a partial answer. An OpenClaw from before the short
+ * form, and the Hermes sidecar, refuse the field by its name; they get the request without it.
+ */
+async function readSessionsUsage(params: Record<string, unknown>): Promise<unknown> {
+  try {
+    return await gatewayRpcCall('sessions.usage', { ...params, projection: 'overview' }, SESSIONS_USAGE_TIMEOUT_MS);
+  } catch (err) {
+    if (!(err instanceof Error && /\bprojection\b/.test(err.message))) throw err;
+    return gatewayRpcCall('sessions.usage', params, SESSIONS_USAGE_TIMEOUT_MS);
+  }
+}
+
+/**
  * Spend for one range across every agent. Throws the Gateway's error, which
  * {@link isUnsupportedMethodError} tells apart from a failure worth reporting.
  */
 export async function fetchUsageReport(range: UsageRange, tz: string): Promise<UsageReport> {
   const { startDate, endDate } = rangeDates(range, tz);
   const [payload, status] = await Promise.all([
-    gatewayRpcCall(
-      'sessions.usage',
-      { agentScope: 'all', startDate, endDate, mode: 'specific', timeZone: tz },
-      SESSIONS_USAGE_TIMEOUT_MS,
-    ),
+    readSessionsUsage({ agentScope: 'all', startDate, endDate, mode: 'specific', timeZone: tz }),
     fetchUsageStatus(),
   ]);
 

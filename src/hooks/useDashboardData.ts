@@ -39,6 +39,7 @@ function watchAvailability(check: () => void) {
 // These are just safety nets for edge cases
 const MEMORY_POLL_INTERVAL = 60000;
 
+/** How often the usage report is read again while its panel stays open. */
 const TOKEN_POLL_INTERVAL = 60000;
 
 export type FileChangedHandler = (path: string, agentId: string) => void;
@@ -51,8 +52,10 @@ export interface DashboardDataOptions {
   onServerEvent?: (event: ServerEvent) => void;
   /** Called when the SSE stream is back after a drop, to read again what its missed events would have said. */
   onReconnect?: () => void;
-  /** When false, keeps SSE connected but defers memories/workspace/tokens fetches until needed. */
+  /** When false, keeps SSE connected but defers memories/workspace fetches until needed. */
   enabled?: boolean;
+  /** Whether the usage panel shows. The report costs the gateway seconds of work, so it is read only then. */
+  usageOpen?: boolean;
 }
 
 export interface DashboardDataState {
@@ -82,6 +85,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const activeAgentId = options.agentId ?? '';
   const available = useSyncExternalStore(watchAvailability, canRefresh);
   const enabled = (options.enabled ?? true) && available;
+  const usageWanted = options.usageOpen === true && available;
   const [recent] = useState(() => new RecentWorkspaces<Memory[]>());
   const [locations] = useState(() => new RecentWorkspaces<boolean>());
   const remember = useCallback((agent: string, rows: Memory[]) => {
@@ -267,7 +271,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     return () => window.removeEventListener(MEMORIES_SYNC_EVENT, handleMemoriesSync);
   }, [remember]);
 
-  // Usage and the shared event stream can start before a workspace is known.
+  // The shared event stream can start before a workspace is known.
   useEffect(() => {
     if (!enabled || !activeAgentId) return;
     const controller = new AbortController();
@@ -299,9 +303,10 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     };
   }, [activeAgentId, enabled, locations, refreshMemories]);
 
-  // Usage is per range, not per agent: a new range loads on its own and keeps its own poll.
+  // Usage is per range, not per agent, and read as its panel opens, on another range and every minute
+  // while it stays open. The last report is kept, so the panel opens with it and fills in the new one.
   useEffect(() => {
-    if (!enabled) return;
+    if (!usageWanted) return;
     const controller = new AbortController();
     refreshTokens(controller.signal);
     // A gateway without usage, as the route said on this connection, is not asked again until the next one
@@ -313,7 +318,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       controller.abort();
       clearInterval(tokIv);
     };
-  }, [enabled, tokenRange, refreshTokens]);
+  }, [usageWanted, tokenRange, refreshTokens]);
 
   return {
     memories,

@@ -628,14 +628,14 @@ Runs that never finish end with `Run timed out (polling limit reached)`. A run t
 
 ### The usage panel says it could not read usage, or shows $0
 
-**Symptom:** The panel shows "Usage could not be read: ..." above an empty list, or the top bar reads `$0.00` while agents work.
+**Symptom:** The panel shows "Usage could not be read: ..." above an empty list.
 
 **Cause:** Spend comes from the Gateway's `sessions.usage`, over the same connection Nerve uses for everything else. If that fails, the panel says why instead of reading as $0. The message is the Gateway's own, for example `Gateway connection not ready` (Nerve is not connected; check `GATEWAY_URL` and `GATEWAY_TOKEN`) or a timeout (a very large history can take longer than the Gateway's 15 second budget). Nerve no longer reads `~/.openclaw/agents/*/sessions/*.jsonl` for spend: current OpenClaw keeps transcripts in a per-agent SQLite database. It scans those files only when the Gateway answers `unknown method` for `sessions.usage`, which an older OpenClaw does.
 
 **Fix:**
 
-- Check that the Gateway is reachable, then reload. `openclaw gateway call sessions.usage --params '{"agentScope":"all","range":"30d"}' --json` on the Gateway host shows what Nerve receives.
-- A top bar figure far below what you expect is usually correct: providers on a plan (a Claude Code CLI, ChatGPT Plus) show tokens, and their API-price estimate stays out of the total. See [Token usage](./API.md#token-usage).
+- Check that the Gateway is reachable, then reload. `openclaw gateway call sessions.usage --params '{"agentScope":"all","range":"30d","projection":"overview"}' --json` on the Gateway host shows what Nerve receives.
+- A total far below what you expect is usually correct: providers on a plan (a Claude Code CLI, ChatGPT Plus) show tokens, and their API-price estimate stays out of the total. See [Token usage](./API.md#token-usage).
 
 ### The totals say "Totals may be short"
 

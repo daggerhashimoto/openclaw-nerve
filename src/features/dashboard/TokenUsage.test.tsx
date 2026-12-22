@@ -218,6 +218,13 @@ describe('TokenUsage', () => {
     expect(screen.getByText('reset time passed')).toBeInTheDocument();
   });
 
+  it('says how old the last report is while a new one is read, and its range once it is in', () => {
+    const { rerender } = render(<TokenUsage data={{ ...data, updatedAt: Date.now() - 3 * 3_600_000 }} />);
+    expect(screen.getByText(/est\. spend, read 3h ago/)).toBeInTheDocument();
+    rerender(<TokenUsage data={{ ...data, updatedAt: Date.now() }} />);
+    expect(screen.getByText(/est\. spend, last 30 days/)).toBeInTheDocument();
+  });
+
   it('says how old a held-over reading is', () => {
     limits.claudeLimits = { available: true, source: 'gateway', plan: null, windows: [{ label: '5h', used_percent: 10, left_percent: 90, resets_at_epoch: null }] };
     limits.claudeLastChecked = Date.now() - 5 * 60_000;

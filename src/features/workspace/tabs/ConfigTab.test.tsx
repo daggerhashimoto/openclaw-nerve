@@ -451,7 +451,8 @@ describe('ConfigTab', () => {
       expect(disk.soul).toBe('old soul mine');
       expect(screen.getByRole('textbox')).toHaveValue('old soul mine and more');
       expect(screen.queryByRole('alert')).toBeNull();
-      expect(readPersistedDraft('config-editor:soul', 'alpha')).toEqual({ text: 'old soul mine and more', base: 'old soul mine' });
+      // Stored in an effect, which can run a moment after the screen has changed
+      await waitFor(() => expect(readPersistedDraft('config-editor:soul', 'alpha')).toEqual({ text: 'old soul mine and more', base: 'old soul mine' }));
       await user.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(disk.soul).toBe('old soul mine and more'));
     });

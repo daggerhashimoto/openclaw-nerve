@@ -2,6 +2,7 @@ import { touchedPaths } from './edit-blocks';
 import { isBlankAssistantRow, type ChatMsg } from './types';
 
 export function isWorkStep(row: ChatMsg): boolean {
+  if (row.agentMessage) return false;
   return row.role === 'tool' || row.role === 'toolResult'
     || (row.role === 'assistant' && !!(row.isThinking || row.intermediate) && !row.delivered && !row.questionSummary);
 }
@@ -60,7 +61,7 @@ export function completedTurns(rows: ChatMsg[]) {
     if (row.role === 'user') {
       steps = [];
       start = row.timestamp.getTime();
-    } else if (isWorkStep(row)) {
+    } else if (isWorkStep(row) || row.role === 'tool') {
       steps.push(row);
     } else if (row.role === 'assistant' && !row.streaming && !row.questionSummary && !isBlankAssistantRow(row)) {
       if (!row.delivered && (start !== undefined || steps.length)) {

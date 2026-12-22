@@ -48,7 +48,8 @@ import { InputBar, type InputBarHandle } from './InputBar';
 import { SearchBar } from './SearchBar';
 import { useMessageSearch, holdsQuery } from './useMessageSearch';
 import { ActivityLog, ChatHeader, ProcessingIndicator, ScrollToBottomButton, StreamingMessage, ToolGroupBlock, toolStackClass } from './components';
-import { isBlankAssistantRow, isMessageCollapsible } from './types';
+import { isBlankAssistantRow, isMessageCollapsible, type AgentMessage } from './types';
+import { isLongAgentMessage, type AgentParty } from './agentMessages';
 import type { ChatMsg, ComposerQuestion, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
 import type { BeadLinkTarget } from '@/features/beads';
 
@@ -83,6 +84,10 @@ interface ChatPanelProps {
   sessionName?: string;
   /** Identity hue of the agent family; tints idle panes in the header and transcript. */
   agentHue?: string;
+  /** Names one end of an agent-to-agent message, from the live session list. */
+  describeParty?: DescribeParty;
+  /** Opens another chat, for the other end of an agent message. */
+  onOpenSession?: (sessionKey: string) => void;
   /** Load more (older) messages: returns true if still more available */
   loadMore?: () => boolean;
   /** Whether there are older messages to load */
@@ -137,6 +142,8 @@ interface ChatPanelProps {
   question?: ComposerQuestion;
 }
 
+export type DescribeParty = (who: Pick<AgentMessage, 'sessionKey' | 'agentId' | 'sessionLabel'>) => AgentParty & { hue?: string };
+
 export interface ChatPanelHandle {
   focusInput: () => void;
   addWorkspacePath: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void>;
@@ -152,8 +159,9 @@ function ChatViewport({ children, progressCard }: { children: ReactNode; progres
   );
 }
 
-/** Thinking, tool calls, system lines and notification strips start folded; replies start open. */
+/** Thinking, tool calls, system lines, notification strips and long agent messages start folded; replies start open. */
 function isCollapsedByDefault(msg: ChatMsg): boolean {
+  if (msg.agentMessage) return isLongAgentMessage(msg);
   return Boolean(msg.isThinking) || Boolean(msg.isSystemNotification) || isMessageCollapsible(msg);
 }
 
@@ -198,7 +206,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   processingStage,
   lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, searchTarget, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
-  loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, rowsAbove = NO_ROWS, onReadOlder, onShowRowsFrom, onShowFullMessage, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
+  describeParty, onOpenSession, loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, rowsAbove = NO_ROWS, onReadOlder, onShowRowsFrom, onShowFullMessage, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
   onOpenWorkspacePath,
   pathLinkPrefixes,
@@ -761,7 +769,19 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   // First message time for mission time calculation
   const firstMessageTime = messages.length > 0 ? messages[0].timestamp : null;
 
-  const isToolMessage = (msg: ChatMsg) => msg.role === 'tool' || msg.role === 'toolResult';
+  const isToolMessage = (msg: ChatMsg) => (msg.role === 'tool' || msg.role === 'toolResult') && !msg.agentMessage;
+
+  /** Both ends of an agent message: the other agent, and this chat's own. */
+  const agentEnds = ({ agentMessage }: ChatMsg) => {
+    if (!agentMessage || !describeParty) return undefined;
+    const other = describeParty(agentMessage);
+    const own = describeParty({ sessionKey: roomKey });
+    return {
+      from: agentMessage.direction === 'received' ? other : own,
+      to: agentMessage.direction === 'received' ? own : other,
+      openKey: other.listed && agentMessage.sessionKey !== roomKey ? agentMessage.sessionKey : undefined,
+    };
+  };
 
   const renderMessage = (msg: ChatMsg, i: number) => {
     const collapseKey = collapseKeyOf(msg, i);
@@ -828,6 +848,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           isCurrentMatch={isCurrentMatch}
           agentName={agentName}
           agentHue={agentHue}
+          agentEnds={agentEnds(msg)}
+          onOpenSession={onOpenSession}
           onOpenWorkspacePath={onOpenWorkspacePath}
           pathLinkPrefixes={pathLinkPrefixes}
           pathLinkAliases={pathLinkAliases}

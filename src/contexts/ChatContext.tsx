@@ -889,10 +889,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             if (finalData) handleCommittedTTS(finalData.text);
           }
         }
-        // Rows of a run on screen are reconciled by its final; a new prompt
-        // (an inbound channel message) shows as soon as it is committed.
+        // Rows of a run on screen are reconciled by its final; a new prompt (an inbound
+        // channel message, another agent's message) shows as soon as it is committed.
         const runOnScreen = isGeneratingRef.current || activeRunIdRef.current !== null;
-        if (!runOnScreen || committed.role === 'user') scheduleHistoryRefresh();
+        if (!runOnScreen || committed.role === 'user' || committed.fromAgent) scheduleHistoryRefresh();
         return;
       }
 

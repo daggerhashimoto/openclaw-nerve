@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayEvent, Session } from '@/types';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 import { ChatProgress, ChatProgressProvider } from './ChatProgress';
+import { DISMISSALS_KEY, readDismissals, updateStoredDismissals, withDismissal } from './dismissals';
 import { SessionInfoPanel } from '@/features/sessions/SessionInfoPanel';
 
 const listeners = new Set<(event: GatewayEvent) => void>();
@@ -238,8 +239,7 @@ describe('native chat progress', () => {
   it('retains dismissal across reconnects while replacing reads and isolating session resets', async () => {
     let finish!: (value: unknown) => void;
     rpc.mockResolvedValueOnce(snapshot(1)).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
-      .mockResolvedValueOnce(snapshot(2))
-      .mockResolvedValueOnce({ card: { ...snapshot(1).card, updatedAt: Date.now() + 1000 } });
+      .mockResolvedValueOnce(snapshot(2)).mockResolvedValueOnce(snapshot(1));
     const { rerender } = render(widget());
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss task progress' }));
     await changed(2);
@@ -574,15 +574,20 @@ describe('native chat progress', () => {
 });
 
 describe('finished and dismissed cards', () => {
-  type Card = { sessionKey: string; revision: number; updatedAt: number; steps: { step: string; status: string }[] };
+  type Card = { sessionKey: string; revision: number; updatedAt: number; steps?: { step: string; status: string }[]; markdown?: string };
   const dismissButton = () => screen.getByRole('button', { name: 'Dismiss task progress' });
   const clears = () => rpc.mock.calls.filter(([method]) => method === 'progressCard.put');
-  const card = (revision: number, updatedAt: number, statuses = ['completed', 'in_progress'], sessionKey = key): Card => ({
-    sessionKey, revision, updatedAt, steps: statuses.map((status, index) => ({ step: 'Step ' + (index + 1), status })),
+  /** One word per step. '+' is complete, '>' in progress, none pending. */
+  const card = (revision: number, updatedAt: number, plan = '+fix >check', sessionKey = key): Card => ({
+    sessionKey, revision, updatedAt, steps: plan.split(' ').map(step => ({
+      step: step.replace(/^[+>]/, ''), status: step[0] === '+' ? 'completed' : step[0] === '>' ? 'in_progress' : 'pending',
+    })),
   });
-  const complete = ['completed', 'completed'];
+  const note = (revision: number, updatedAt: number): Card => ({ sessionKey: key, revision, updatedAt, markdown: 'Blocked: waiting for a token' });
   const idle = { running: false };
-  const ran = { ...session, startedAt: 100, endedAt: 200 };
+  const first = { ...session, startedAt: 100 };
+  const ran = { ...first, endedAt: 200 };
+  const second = { ...session, startedAt: 300 };
   let saved: Card | null;
   let refuse: Error | null;
 
@@ -594,10 +599,13 @@ describe('finished and dismissed cards', () => {
   async function open(row: Session = ran, props = {}) {
     let view!: ReturnType<typeof render>;
     await act(async () => { view = render(widget(row, props)); });
-    return view;
+    return {
+      show: (next: Session, nextProps = {}) => act(async () => view.rerender(widget(next, nextProps))),
+      container: view.container, close: view.unmount,
+    };
   }
-  async function dismiss() {
-    await act(async () => { fireEvent.click(dismissButton()); });
+  async function dismiss(container: HTMLElement = document.body) {
+    await act(async () => { fireEvent.click(within(container).getByRole('button', { name: 'Dismiss task progress' })); });
   }
 
   beforeEach(() => {
@@ -618,76 +626,74 @@ describe('finished and dismissed cards', () => {
   });
 
   it('keeps a card dismissed mid-run hidden after a reload and shows the next task', async () => {
-    const running = { ...session, startedAt: 100 };
     saved = card(1, 110);
-    const { unmount } = await open(running);
+    const page = await open(first);
     expect(dismissButton()).toHaveAttribute('title', 'Hide progress for this task');
     await dismiss();
     expect(region()).toBeNull();
     expect(clears()).toEqual([]);
-    unmount();
+    page.close();
 
-    const reloaded = await open(running);
+    const reloaded = await open(first);
     expect(region()).toBeNull();
-    await save(card(2, 150));
+    await save(card(2, 150, '+fix +check >report'));
     expect(region()).toBeNull();
-    await act(async () => reloaded.rerender(widget(ran, idle)));
+    await reloaded.show(ran, idle);
     expect(region()).toBeNull();
-    reloaded.unmount();
+    reloaded.close();
 
     const later = await open(ran, idle);
     expect(region()).toBeNull();
-    await act(async () => later.rerender(widget({ ...session, startedAt: 300 })));
+    await later.show(second);
     expect(region()).toBeNull();
-    await save(card(3, 310));
+    await save(card(3, 310, '>design build'));
     expect(region()).toBeInTheDocument();
-    later.unmount();
-    await open({ ...session, startedAt: 300 });
+    later.close();
+    await open(second);
     expect(region()).toBeInTheDocument();
   });
 
-  it('clears an ended card on the gateway so no device shows it, and still shows the next one', async () => {
+  it('clears an ended card on the gateway and still shows the next task', async () => {
     saved = card(4, 150);
-    const { rerender, unmount } = await open(ran, idle);
+    const page = await open(ran, idle);
     expect(screen.getAllByText('Paused').length).toBeGreaterThan(0);
     expect(dismissButton()).toHaveAttribute('title', 'Clear this progress card on all devices');
     await dismiss();
     expect(clears()).toEqual([['progressCard.put', { sessionKey: key, expectedRevision: 4 }]]);
     expect(saved).toBeNull();
     expect(region()).toBeNull();
-    await act(async () => rerender(widget({ ...session, startedAt: 300 })));
-    await save(card(6, 310));
+    await page.show(second);
+    await save(card(6, 310, '>design build'));
     expect(region()).toBeInTheDocument();
-    unmount();
-    localStorage.clear();
-    saved = null;
-    await open(ran, idle);
-    expect(region()).toBeNull();
   });
 
   it('clears a card left by an earlier run without waiting for the current run', async () => {
     saved = card(4, 150);
-    await open({ ...session, startedAt: 300 });
+    await open(second);
     await dismiss();
     expect(clears()).toHaveLength(1);
     expect(region()).toBeNull();
   });
 
-  it('names the owner when it clears a raw session key', async () => {
+  it('names the owner when it clears a raw session key and keeps each owner’s dismissal apart', async () => {
+    const raw = { ...ran, key: 'global' };
     saved = card(2, 150, undefined, 'agent:main:global');
-    await open({ ...ran, key: 'global' }, idle);
+    const page = await open(raw, idle);
     await dismiss();
     expect(clears()).toEqual([['progressCard.put', { sessionKey: 'global', agentId: 'main', expectedRevision: 2 }]]);
+    saved = card(4, 150, undefined, 'agent:linus:global');
+    await page.show(raw, { ...idle, agentId: 'linus' });
+    expect(region()).toBeInTheDocument();
   });
 
   it('leaves a newer card alone when it overtakes the clear', async () => {
     saved = card(4, 150);
-    const { rerender } = await open(ran, idle);
-    saved = card(5, 310);
+    const page = await open(ran, idle);
+    saved = card(5, 310, '>design build');
     await dismiss();
     expect(clears()).toHaveLength(1);
     expect(saved).toMatchObject({ revision: 5 });
-    await act(async () => rerender(widget({ ...session, startedAt: 300 })));
+    await page.show(second);
     await changed(5);
     expect(region()).toBeInTheDocument();
   });
@@ -700,109 +706,235 @@ describe('finished and dismissed cards', () => {
     if (reason === 'read-only') gateway.nativeAttention.progressWrite = false;
     if (reason === 'unsupported') gateway.methods.delete('progressCard.put');
     saved = card(4, 150);
-    const { unmount } = await open(row, idle);
+    const page = await open(row, idle);
     await dismiss();
     expect(clears()).toHaveLength(refuse ? 1 : 0);
     expect(region()).toBeNull();
-    unmount();
+    page.close();
     await open(row, idle);
     expect(saved).toMatchObject({ revision: 4 });
+    expect(region()).toBeNull();
+  });
+
+  describe.each(['mid-run', 'after the run'])('a task that goes on in later runs, dismissed %s', when => {
+    async function dismissed() {
+      saved = card(3, 150, '+fix >check report');
+      const page = when === 'mid-run' ? await open(first) : await open(ran, idle);
+      await dismiss();
+      expect(clears()).toHaveLength(when === 'mid-run' ? 0 : 1);
+      return page;
+    }
+
+    it('stays hidden while its plan moves on, with the page open or reloaded', async () => {
+      const page = await dismissed();
+      await page.show(ran, idle);
+      await page.show(second);
+      await save(card(6, 310, '+fix +check >report'));
+      expect(region()).toBeNull();
+      page.close();
+
+      const reloaded = await open(second);
+      expect(region()).toBeNull();
+      await save(card(7, 320, '+check >report publish'));
+      expect(region()).toBeNull();
+      await reloaded.show({ ...second, endedAt: 400 }, idle);
+      expect(region()).toBeNull();
+      reloaded.close();
+
+      await open({ ...session, startedAt: 500 });
+      expect(region()).toBeNull();
+      await save(card(8, 510, '+check +report >publish'));
+      expect(region()).toBeNull();
+    });
+
+    it('shows a new plan, also one with some of the same steps', async () => {
+      const page = await dismissed();
+      await page.show(ran, idle);
+      await page.show(second);
+      await save(card(6, 310, '>design check report'));
+      expect(region()).toBeInTheDocument();
+    });
+
+    it('shows the same plan when it starts over', async () => {
+      const page = await dismissed();
+      await page.show(ran, idle);
+      await page.show(second);
+      await save(card(6, 310, '>fix check report'));
+      expect(region()).toBeInTheDocument();
+    });
+  });
+
+  it.each([
+    ['another plan', card(6, 310, '>design build')],
+    ['a note', note(6, 310)],
+  ])('shows %s saved by a run that came and went while the page was closed', async (_, next) => {
+    saved = card(3, 150);
+    const page = await open(first);
+    await dismiss();
+    page.close();
+    saved = next;
+    const third = { ...session, startedAt: 500 };
+    const reloaded = await open(third);
+    expect(region()).toBeInTheDocument();
+    reloaded.close();
+    await open({ ...third, endedAt: 600 }, idle);
+    expect(region()).toBeInTheDocument();
+  });
+
+  it('shows a card saved by a run that came and went while another chat was open', async () => {
+    saved = card(3, 150);
+    const page = await open(first);
+    await dismiss();
+    await page.show(ran, idle);
+    await page.show({ key: 'agent:other:main' }, idle);
+    saved = note(6, 310);
+    await page.show({ ...session, startedAt: 500 });
+    expect(region()).toBeInTheDocument();
+  });
+
+  it('shows a different plan steered into the dismissed run, but not a note about the same work', async () => {
+    saved = card(1, 110, '+fix >check report');
+    await open(first);
+    await dismiss();
+    await save(note(2, 120));
+    expect(region()).toBeNull();
+    await save(card(3, 130, '+fix +check >report'));
+    expect(region()).toBeNull();
+    await save(card(4, 140, '>design build report'));
+    expect(region()).toBeInTheDocument();
+  });
+
+  it('still knows the dismissed plan after a note replaced it for a while', async () => {
+    saved = card(1, 110, '+fix >check report');
+    const page = await open(first);
+    await dismiss();
+    await save(note(2, 120));
+    await page.show(ran, idle);
+    await page.show(second);
+    await save(card(3, 310, '+fix +check >report'));
     expect(region()).toBeNull();
   });
 
   it('keeps the dismissal when the session gets a new id but keeps its card', async () => {
     gateway.methods.delete('progressCard.put');
     saved = card(4, 150);
-    const { rerender } = await open(ran, idle);
+    const page = await open(ran, idle);
     await dismiss();
-    await act(async () => rerender(widget({ ...ran, sessionId: 'second' }, idle)));
+    await page.show({ ...ran, sessionId: 'second' }, idle);
     expect(region()).toBeNull();
   });
 
   it('shows the card of a recreated session that reached the dismissed revision', async () => {
     gateway.methods.delete('progressCard.put');
     saved = card(1, 150);
-    const { unmount } = await open(ran, idle);
+    const page = await open(ran, idle);
     await dismiss();
-    unmount();
+    page.close();
     saved = card(1, 450);
     await open({ key, sessionId: 'second', startedAt: 400, endedAt: 500 }, idle);
     expect(region()).toBeInTheDocument();
   });
 
-  it('forgets a dismissal once the gateway has no card', async () => {
-    const running = { ...session, startedAt: 100 };
+  it('forgets a dismissal once the agent clears the card', async () => {
     saved = card(1, 110);
-    const { unmount } = await open(running);
+    const page = await open(first);
     await dismiss();
-    unmount();
+    page.close();
     saved = null;
-    await open(running);
+    await open(first);
     await save(card(3, 120));
     expect(region()).toBeInTheDocument();
   });
 
   it('still dismisses when the browser blocks storage', async () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Blocked'); });
-    const running = { ...session, startedAt: 100 };
     saved = card(1, 110);
-    await open(running);
+    await open(first);
     await dismiss();
     await save(card(2, 120));
     expect(region()).toBeNull();
   });
 
-  it('keeps another tab’s dismissal when this tab only collapses the card', async () => {
-    const running = { ...session, startedAt: 100 };
+  it('never lets an outdated tab undo a dismissal made in another one', async () => {
     saved = card(1, 110);
-    const tab = await open(running);
-    const other = await open(running);
-    await act(async () => { fireEvent.click(within(other.container).getByRole('button', { name: 'Dismiss task progress' })); });
+    const tab = await open(first);
+    const other = await open(first);
+    await dismiss(other.container);
     await act(async () => { fireEvent.click(within(tab.container).getByRole('button', { name: 'Collapse task progress' })); });
-    tab.unmount();
-    other.unmount();
-    await open(running);
+    expect(readDismissals()).toHaveProperty([key, 'revision'], 1);
+    tab.close();
+
+    // This tab still holds the dismissal of revision 1 when it sees the next task.
+    updateStoredDismissals(current => withDismissal(current, key, { revision: 3, updatedAt: 310, observedThrough: 310 }));
+    await other.show(second);
+    await save(card(3, 310, '>design build'));
+    expect(readDismissals()).toHaveProperty([key, 'revision'], 3);
+    other.close();
+    await open(second);
+    expect(region()).toBeNull();
+  });
+
+  it('follows a dismissal made in another tab', async () => {
+    saved = card(1, 110);
+    await open(first);
+    updateStoredDismissals(current => withDismissal(current, key, { revision: 1, updatedAt: 110, observedThrough: 110 }));
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated' })); });
+    expect(region()).toBeInTheDocument();
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: DISMISSALS_KEY })); });
     expect(region()).toBeNull();
   });
 
   it('removes a finished card when its run ends, without a click or a gateway write', async () => {
-    const running = { ...session, startedAt: 100 };
     saved = card(1, 110);
-    const { rerender } = await open(running);
-    await save(card(2, 120, complete));
+    const page = await open(first);
+    await save(card(2, 120, '+fix +check'));
     expect(expand()).toHaveTextContent('All steps complete');
-    await act(async () => rerender(widget(ran, idle)));
+    await page.show(ran, idle);
     expect(region()).toBeNull();
     expect(saved).toMatchObject({ revision: 2 });
     expect(clears()).toEqual([]);
   });
 
   it('never shows an already finished card on a fresh page load, idle or during the next run', async () => {
-    saved = card(157, 150, complete);
-    const { unmount } = await open(ran, idle);
+    saved = card(157, 150, '+fix +check');
+    const page = await open(ran, idle);
     expect(region()).toBeNull();
-    unmount();
-    await open({ ...session, startedAt: 300 });
+    page.close();
+    await open(second);
     expect(region()).toBeNull();
-    await save(card(158, 310, ['in_progress', 'pending']));
+    await save(card(158, 310, '>design build'));
     expect(region()).toBeInTheDocument();
   });
 
   it.each([ran, session])('keeps a finished card away when the next run starts before the session row catches up (%o)', async row => {
-    saved = card(2, 150, complete);
-    const { rerender } = await open(row, idle);
-    await act(async () => rerender(widget({ ...row, endedAt: undefined }, { runStartedAt: 300 })));
+    saved = card(2, 150, '+fix +check');
+    const page = await open(row, idle);
+    const next = { ...row, endedAt: undefined };
+    await page.show(next, { runStartedAt: 300 });
     expect(region()).toBeNull();
-    await save(card(3, 310, [...complete, 'in_progress']));
+    gateway.connectionEpoch++;
+    await page.show(next, { runStartedAt: 300 });
+    expect(region()).toBeNull();
+    await save(card(3, 310, '+fix +check >report'));
     expect(region()).toBeInTheDocument();
   });
 
+  it('offers a retry without revealing a finished card when a later read fails', async () => {
+    vi.useFakeTimers();
+    saved = card(2, 150, '+fix +check');
+    await open(ran, idle);
+    rpc.mockRejectedValueOnce(new Error('Timeout')).mockRejectedValueOnce(new Error('Timeout'));
+    await changed(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(region()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
   it('keeps unfinished and note-only cards after the run ends', async () => {
-    saved = card(1, 150, ['completed', 'pending']);
+    saved = card(1, 150, '+fix check');
     await open(ran, idle);
     expect(screen.getAllByText('Paused').length).toBeGreaterThan(0);
-    saved = { sessionKey: key, revision: 2, updatedAt: 160, markdown: 'Blocked: waiting for a token' } as never;
-    await changed(2);
+    await save(note(2, 160));
     expect(region()).toHaveTextContent('Blocked: waiting for a token');
   });
 });

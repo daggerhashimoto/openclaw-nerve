@@ -210,9 +210,9 @@ export default function App({ onLogout }: AppProps) {
 
   // Session state
   const {
-    sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
+    sessions, sessionsLoading, sessionsReady, sessionsStale, currentSession, setCurrentSession,
     busyState, agentStatus, streamedTokens, unreadSessions, markSessionRead, replyMarkers, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
-    agentName, defaultSessionKey,
+    agentName, identityNames, defaultSessionKey,
   } = useSessionContext();
 
   // Chat state
@@ -265,8 +265,8 @@ export default function App({ onLogout }: AppProps) {
   // Who speaks in the open room and what the session is called when that is not the agent
   // (a Telegram peer, a Discord channel, a cron job). The rule lives in getChatRoomNames.
   const chatRoomNames = useMemo(
-    () => getChatRoomNames(currentSession, sessions, agentName),
-    [currentSession, sessions, agentName],
+    () => getChatRoomNames(currentSession, sessions, agentName, identityNames),
+    [currentSession, sessions, agentName, identityNames],
   );
 
   // Identity hue of the open session's agent family, for the chat header and transcript panes.
@@ -1707,7 +1707,7 @@ export default function App({ onLogout }: AppProps) {
             progressCard={
               <ChatProgress
                 active={viewMode === 'chat' && activeTab === 'chat' && pendingQuestions.length === 0}
-                session={currentSessionData}
+                session={sessionsStale ? undefined : currentSessionData}
                 agentId={currentRootAgentId}
                 runStartedAt={runStartedAt}
                 compact={isCompactLayout}
@@ -1769,6 +1769,7 @@ export default function App({ onLogout }: AppProps) {
               onAbort={intervention?.canStop ? handleAbort : undefined}
               onOpenModels={canShowModels ? openAgentModels : undefined}
               isLoading={sessionsLoading}
+              isStale={sessionsStale}
               agentName={agentName}
             />
           </Suspense>
@@ -1827,6 +1828,7 @@ export default function App({ onLogout }: AppProps) {
             openAgentModels(agentId);
           } : undefined}
           isLoading={sessionsLoading}
+          isStale={sessionsStale}
           agentName={agentName}
           compact
         />

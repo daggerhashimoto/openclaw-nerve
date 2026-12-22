@@ -229,6 +229,24 @@ describe('buildAttention', () => {
     expect(brief.progress[0].kind).toBe('task-running');
   });
 
+  it('leaves a quiet run quiet, and a working one working, over a dropped line', () => {
+    const rows = [
+      session({ key: 'agent:kim:subagent:quiet', updatedAt: NOW - GONE_QUIET_MS - 60_000 }),
+      session({ key: 'agent:kim:subagent:busy', updatedAt: NOW - 60_000 }),
+    ];
+    const tasks = ['quiet', 'busy'].map(id => task({
+      id, status: 'in-progress', run: run({ sessionKey: `agent:kim:subagent:${id}`, startedAt: NOW - 5 * HOUR }),
+    }));
+    // Two hours after the line went: silence nobody could hear says nothing.
+    const base = input({ tasks, sessions: rows });
+    const brief = buildAttention({
+      ...base, now: NOW + 4 * HOUR,
+      sources: { ...base.sources, sessions: { state: 'error', error: 'not connected', checkedAt: NOW } },
+    });
+    expect(brief.blocked.map(i => i.sourceId)).toEqual(['quiet']);
+    expect(brief.progress.map(i => i.sourceId)).toEqual(['busy']);
+  });
+
   it('keys each run of a running task apart, so a new run is a new item (and a Stop for one never reaches the next)', () => {
     const keyOf = (startedAt: number) => buildAttention(input({
       tasks: [task({ status: 'in-progress', run: run({ startedAt }) })],

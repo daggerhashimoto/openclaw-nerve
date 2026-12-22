@@ -1,12 +1,15 @@
-import { StrictMode, useEffect } from 'react';
+import { StrictMode, useEffect, useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render, renderHook, screen, waitFor, act, cleanup } from '@testing-library/react';
 import { SessionProvider, useSessionContext, type RosterEvidence } from './SessionContext';
 import { getSessionKey, type GatewayEvent } from '@/types';
-import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
+import { getChatRoomNames, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
+import { SESSIONS_STALE_MESSAGE } from '@/features/sessions/staleSessions';
+import { getListedWorkspaceAgentId } from '@/features/workspace/workspaceScope';
 import { replyIndex } from '@/features/sessions/replyMarkers';
 import type { ChatMsg } from '@/features/chat/types';
 import { sessionPaneState } from '@/lib/paneState';
+import { fleetCounts } from '@/lib/paneState';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from '@/features/sessions/pinnedSessions';
 
@@ -381,7 +384,7 @@ describe('SessionContext', () => {
       expect(facts()).toMatchObject(row);
       const old = subscribedHandler;
       connectionEpoch++;
-      rpcMock.mockImplementation(async () => { throw new Error('access denied'); });
+      rpcMock.mockImplementation(async () => { throw new GatewayRequestError('access denied', 'FORBIDDEN'); });
       rerender(view());
       await tick();
       expect(calls('sessions.subscribe')).toHaveLength(2);
@@ -404,7 +407,7 @@ describe('SessionContext', () => {
       await tick();
       expect(facts()).toMatchObject(row);
       mockUseGateway.mockReturnValue({
-        connectionState: 'connected', rpc: rpcMock, subscribe: subscribeMock, methods: new Set(['sessions.list']),
+        connectionState: 'connected', connectionEpoch: 2, rpc: rpcMock, subscribe: subscribeMock, methods: new Set(['sessions.list']),
       });
       rpcMock.mockImplementation(async () => ({}));
       rerender(view());
@@ -431,6 +434,223 @@ describe('SessionContext', () => {
       expect(calls('sessions.subscribe')).toHaveLength(1);
       expect(screen.getByTestId('facts').textContent).toBe('');
       expect(screen.getByTestId('facts')).toHaveAttribute('data-count', '0');
+    });
+
+    describe('over a dropped line', () => {
+      const BEN = 'agent:ben:main';
+      const ben = {
+        key: BEN, sessionId: 'ben-1', label: 'Ben', sharingRole: 'owner', invitedAccess: 'send', sendDisabledReason: 'muted',
+        totalTokens: 100, status: 'running', hasActiveRun: true, activeRunIds: ['run-ben'], startedAt: 1,
+      };
+      const ada = { key, sessionId: 'ada-1', label: 'Ada', status: 'done', hasActiveRun: false, activeRunIds: [] };
+      const list = (...rows: object[]) => ({ sessions: rows, count: rows.length, totalCount: rows.length, hasMore: false });
+      let gateway: { connectionState: typeof connectionStateValue; connectionEpoch: number; viewerEpoch: number };
+      let ctx: ReturnType<typeof useSessionContext>;
+      let shown: object[];
+      // Everything the shell works out from the list for Ben's open chat, on every commit.
+      function Shell() {
+        const session = useSessionContext();
+        useLayoutEffect(() => {
+          const { sessions, currentSession, agentName, identityNames, defaultSessionKey, agentStatus, busyState, unreadSessions } = session;
+          ctx = session;
+          shown.push({
+            rows: sessions.length,
+            name: getChatRoomNames(BEN, sessions, agentName, identityNames).agentName,
+            workspace: getListedWorkspaceAgentId(currentSession, sessions, defaultSessionKey),
+            fleet: fleetCounts({ sessions, busyState, unreadSessions, agentStatus, currentSessionKey: currentSession }),
+            tokens: sessions.find(item => getSessionKey(item) === BEN)?.totalTokens,
+            status: agentStatus[BEN]?.status, tool: agentStatus[BEN]?.toolName,
+          });
+        });
+        return null;
+      }
+      const shell = () => <SessionProvider><Shell /></SessionProvider>;
+      let rerender: (ui: React.ReactElement) => void;
+      const set = async (next: Partial<typeof gateway>, ms = 0) => {
+        Object.assign(gateway, next);
+        rerender(shell());
+        await tick(ms);
+      };
+      const back = (ms = 0) => set({ connectionState: 'connected', connectionEpoch: gateway.connectionEpoch + 1 }, ms);
+      let answers: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }>;
+      const holdAnswers = () => {
+        answers = [];
+        rpcMock.mockImplementation((method: string, params?: Record<string, unknown>) => (method === 'sessions.subscribe' || method === 'sessions.list') && !params?.spawnedBy
+          ? new Promise((resolve, reject) => { answers.push({ resolve, reject }); })
+          : Promise.resolve(method === 'agents.list' ? { defaultId: 'main', agents: [{ id: 'main' }, { id: 'ben' }] } : { sessions: [] }));
+      };
+      const actions: Array<[string, () => Promise<unknown>]> = [
+        ['delete', () => ctx.deleteSession(BEN)],
+        ['remove', () => ctx.removeAgent('ben', { deleteFiles: false })],
+        ['rename', () => ctx.renameSession(BEN, 'New')],
+        ['spawn an agent', () => ctx.spawnSession({ kind: 'root', task: 'go', agentName: 'Cleo' })],
+        ['spawn a subagent', () => ctx.spawnSession({ kind: 'subagent', task: 'go', parentSessionKey: BEN })],
+      ];
+
+      beforeEach(async () => {
+        gateway = { connectionState: 'connected', connectionEpoch: 1, viewerEpoch: 1 };
+        shown = [];
+        sessionStorage.setItem('nerve:openSession', BEN);
+        mockUseGateway.mockImplementation(() => ({ ...gateway, rpc: rpcMock, subscribe: subscribeMock, methods }));
+        rpcMock.mockImplementation(async (method: string) => {
+          if (method === 'sessions.subscribe') return { subscribed: true, list: list(ada, ben) };
+          if (method === 'sessions.list') return { sessions: [] };
+          return method === 'agents.list' ? { defaultId: 'main', agents: [{ id: 'main' }, { id: 'ben' }] } : {};
+        });
+        ({ rerender } = render(shell()));
+        await tick();
+        expect(ctx.currentSession).toBe(BEN);
+        act(() => subscribedHandler?.({
+          type: 'event', event: 'agent',
+          payload: { sessionKey: BEN, runId: 'run-ben', stream: 'tool', data: { phase: 'start', name: 'exec', toolCallId: 't1' } },
+        }));
+      });
+      afterEach(() => { sessionStorage.clear(); });
+
+      it.each([300, 5_000, 60_000])('changes nothing on screen in a drop of %i ms, until the first list', async (ms) => {
+        const before = shown.at(-1);
+        expect(before).toMatchObject({ rows: 2, name: 'Ben', workspace: 'ben', status: 'THINKING', tool: 'exec' });
+        shown = [];
+        await set({ connectionState: 'reconnecting' }, ms);
+        holdAnswers();
+        await back(400);
+        expect(ctx.sessionsStale).toBe(true);
+        expect(ctx.sessionsReady).toBe(false);
+        for (const frame of shown) expect(frame).toEqual(before);
+
+        await act(async () => answers[0].resolve({ subscribed: true, list: list(ada, ben) }));
+        await tick();
+        expect(ctx.sessionsStale).toBe(false);
+        expect(ctx.sessionsReady).toBe(true);
+      });
+
+      it('drops what the gateway said of this viewer with the line, and takes the first list as it is', async () => {
+        await set({ connectionState: 'reconnecting' });
+        const kept = ctx.sessions.find(item => getSessionKey(item) === BEN)!;
+        expect(kept).toMatchObject({ sessionId: 'ben-1', label: 'Ben' });
+        for (const field of ['sharingRole', 'invitedAccess', 'sendDisabledReason']) expect(kept).not.toHaveProperty(field);
+
+        holdAnswers();
+        await back();
+        // Another viewer's list, as long as the old one: other rights, and fields the refresh does not compare.
+        const kin = { ...ada, participants: [{ identity: { id: 'someone' } }] };
+        await act(async () => answers[0].resolve({ subscribed: true, list: list(kin, { ...ben, sharingRole: 'viewer', lastRunError: 'boom' }) }));
+        await tick();
+        expect(ctx.sessions[0]).toMatchObject({ participants: kin.participants });
+        expect(ctx.sessions[1]).toMatchObject({ sharingRole: 'viewer', lastRunError: 'boom' });
+      });
+
+      it.each([
+        ['disconnected', { connectionState: 'disconnected' }],
+        ['connecting to another address', { connectionState: 'connecting', viewerEpoch: 2 }],
+        ['refused by the gateway', { viewerEpoch: 2 }],
+      ] as const)('empties the list at once when %s', async (_name, next) => {
+        await set({ connectionState: 'reconnecting' });
+        expect(ctx.sessions).toHaveLength(2);
+        shown = [];
+        await set(next);
+        for (const frame of shown) expect(frame).toMatchObject({ rows: 0, status: undefined });
+        expect(ctx.sessionsStale).toBe(false);
+      });
+
+      it('never shows the rows on a connection that comes back with other rights', async () => {
+        await set({ connectionState: 'reconnecting' });
+        holdAnswers();
+        shown = [];
+        await back();
+        expect(shown.at(-1)).toMatchObject({ rows: 2 });
+        await set({ connectionState: 'reconnecting' });
+        shown = [];
+        gateway.viewerEpoch++;
+        await back();
+        for (const frame of shown) expect(frame).toMatchObject({ rows: 0, status: undefined });
+      });
+
+      it('empties the list when the gateway refuses to list, and keeps it when nothing was answered', async () => {
+        await set({ connectionState: 'reconnecting' });
+        holdAnswers();
+        await back();
+        // Timed out, then busy: neither says whose rows these are.
+        await act(async () => answers[0].reject(new Error('Timeout')));
+        await act(async () => answers[1].reject(new Error('Timeout')));
+        await tick();
+        expect(ctx.sessions).toHaveLength(2);
+        expect(ctx.sessionsStale).toBe(true);
+        expect(ctx.sessionsError).toBeTruthy();
+        await tick(30_000);
+        await act(async () => answers.at(-1)!.reject(new GatewayRequestError('busy', 'UNAVAILABLE', undefined, { retryable: true, retryAfterMs: 500 })));
+        await tick();
+        expect(ctx.sessions).toHaveLength(2);
+        await tick(30_000);
+        await act(async () => answers.at(-1)!.reject(new GatewayRequestError('missing scope: operator.read', 'FORBIDDEN')));
+        await tick();
+        expect(ctx.sessions).toHaveLength(0);
+        expect(ctx.sessionsStale).toBe(false);
+        // What a chat was doing goes with its row, for whoever reads it without one.
+        expect(ctx.agentStatus).toEqual({});
+        expect(ctx.busyState[BEN] ?? false).toBe(false);
+      });
+
+      it.each(actions)('refuses to %s in plain words until the new list is there', async (_name, run) => {
+        const fetchMock = vi.fn(globalThis.fetch);
+        globalThis.fetch = fetchMock as typeof fetch;
+        await set({ connectionState: 'reconnecting' });
+        await expect(run()).rejects.toThrow(SESSIONS_STALE_MESSAGE);
+        holdAnswers();
+        await back();
+        rpcMock.mockClear();
+        fetchMock.mockClear();
+        await expect(run()).rejects.toThrow(SESSIONS_STALE_MESSAGE);
+        expect(rpcMock).not.toHaveBeenCalled();
+        expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('spawn'))).toHaveLength(0);
+      });
+
+      it('renames again once the new list is there', async () => {
+        await set({ connectionState: 'reconnecting' });
+        rpcMock.mockImplementation(async (method: string) => method === 'sessions.subscribe' ? { subscribed: true, list: list(ada, ben) } : {});
+        await back(100);
+        await act(async () => { await ctx.renameSession(BEN, 'Benjamin'); });
+        expect(rpcMock).toHaveBeenCalledWith('sessions.patch', { key: BEN, label: 'Benjamin' });
+      });
+
+      it('has every run that ended, started or failed meanwhile right with the first list', async () => {
+        await set({ connectionState: 'reconnecting' });
+        holdAnswers();
+        await back();
+        expect(shown.at(-1)).toMatchObject({ status: 'THINKING', tool: 'exec' });
+        shown = [];
+        await act(async () => answers[0].resolve({ subscribed: true, list: list(
+          { ...ada, status: 'running', hasActiveRun: true, activeRunIds: ['run-ada'], startedAt: 5 },
+          { ...ben, status: 'failed', hasActiveRun: false, activeRunIds: [], endedAt: 9 },
+        ) }));
+        await tick();
+        const pane = (item: string) => sessionPaneState(ctx.sessions.find(entry => getSessionKey(entry) === item)!, ctx);
+        // No frame has the new rows with the old connection's status.
+        for (const frame of shown) expect(frame).toMatchObject({ status: undefined, tool: undefined });
+        expect(ctx.agentStatus[BEN]).toBeUndefined();
+        expect(pane(key)).toBe('live');
+        expect(pane(BEN)).not.toBe('live');
+      });
+
+      it('keeps a status a frame of the new connection has set', async () => {
+        await set({ connectionState: 'reconnecting' });
+        holdAnswers();
+        await back();
+        act(() => subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: BEN, runId: 'run-ben', stream: 'assistant', data: {} } }));
+        await act(async () => answers[0].resolve({ subscribed: true, list: list(ada, ben) }));
+        await tick();
+        expect(ctx.agentStatus[BEN]?.status).toBe('STREAMING');
+      });
+
+      it('takes a list without a session deleted meanwhile in one read', async () => {
+        await set({ connectionState: 'reconnecting' });
+        rpcMock.mockClear();
+        const child = { key: 'agent:ben:subagent:one', spawnedBy: BEN };
+        rpcMock.mockImplementation(async (method: string) => method === 'sessions.subscribe' ? { subscribed: true, list: list(ben, child) } : {});
+        await back(100);
+        expect(ctx.sessions.map(getSessionKey)).toEqual([BEN, child.key]);
+        expect(rpcMock.mock.calls.filter(([method]) => method === 'sessions.list')).toHaveLength(0);
+      });
     });
 
     it('discards late A and B bootstrap replies and handlers after reconnecting to A', async () => {
@@ -3938,7 +4158,7 @@ describe('SessionContext', () => {
     });
   });
 
-  it('drops the granular statuses held across a reconnect so the refreshed snapshot decides', async () => {
+  it('drops the granular statuses held across a reconnect once the refreshed snapshot decides', async () => {
     const view = render(
       <SessionProvider>
         <SessionStatusProbe />
@@ -3965,7 +4185,10 @@ describe('SessionContext', () => {
     });
     expect(screen.getByTestId('reviewer-status')).toHaveTextContent('THINKING');
 
-    // Back online: whatever happened in the gap is unknown, so the retained status goes
+    // Back online: whatever happened in the gap is unknown until the list, which ends the retained status
+    let answer: (value: unknown) => void = () => {};
+    rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => method === 'sessions.list' && !params?.spawnedBy
+      ? new Promise(resolve => { answer = resolve; }) : { sessions: [] });
     act(() => {
       connectionStateValue = 'connected';
       view.rerender(
@@ -3974,7 +4197,9 @@ describe('SessionContext', () => {
         </SessionProvider>,
       );
     });
-    expect(screen.getByTestId('reviewer-status')).toHaveTextContent('NONE');
+    expect(screen.getByTestId('reviewer-status')).toHaveTextContent('THINKING');
+    await act(async () => { answer({ sessions: [{ sessionKey: 'agent:main:main' }] }); });
+    await waitFor(() => expect(screen.getByTestId('reviewer-status')).toHaveTextContent('NONE'));
   });
 
   describe('a session running when the page opens', () => {

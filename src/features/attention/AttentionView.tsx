@@ -146,6 +146,8 @@ const TICK_MS = 5 * 60_000;
 const LOADING: SourceStatus = { state: 'loading' };
 const SESSIONS_LIVE: SourceStatus = { state: 'live' };
 const DISCONNECTED: SourceStatus = { state: 'error', error: NOT_CONNECTED };
+/** The session list over a dropped line, as old as the drop. */
+const keptSince = (at: number | null | undefined): SourceStatus => (at == null ? DISCONNECTED : { ...DISCONNECTED, checkedAt: at });
 const SWIPE_ACTIONS = new Set<ActionId>(['approve', 'approve-proposal', 'allow-once', 'retry', 'run-cron']);
 const HIT_MS = 1_600;
 const MAX_SUMMARY_KEYS = 50;
@@ -384,7 +386,7 @@ const AttentionViewInner = memo(function AttentionViewInner({
   sessionCtx,
 }: AttentionViewInnerProps) {
   const { tasks, proposals, crons, sources: polled, refresh } = useAttentionSources({ active, kanbanEnabled });
-  const { sessions, sessionsLoading, sessionsReady, sessionsError, sessionsUpdatedAt, refreshSessions, agentStatus, streamedTokens, busyState, replyMarkers } = sessionCtx;
+  const { sessions, sessionsStale = false, sessionsLoading, sessionsReady, sessionsError, sessionsUpdatedAt, refreshSessions, agentStatus, streamedTokens, busyState, replyMarkers } = sessionCtx;
   const questions = useQuestionsContext();
   const gateway = useGateway();
   const { connectionState } = gateway;
@@ -614,17 +616,18 @@ const AttentionViewInner = memo(function AttentionViewInner({
   }, [active, nextBoundary]);
 
   const outage = !connected && link.lostAt !== null;
-  const agentsUnavailable = sessionsError || (!sessionsLoading && sessionsReady === false ? 'Can’t load agents' : null);
+  const agentsUnavailable = sessionsError || (!sessionsLoading && sessionsReady === false && !sessionsStale ? 'Can’t load agents' : null);
   // The gate holds the order, not the board: asked again, a source keeps its last answer on screen.
   const effectiveSources = useMemo<AttentionSources>(() => ({
     tasks: polled.tasks,
     proposals: polled.proposals,
     crons: polled.crons,
-    sessions: outage ? DISCONNECTED : sessionsLoading ? LOADING : agentsUnavailable
+    sessions: outage ? keptSince(sessionsUpdatedAt) : sessionsLoading ? LOADING : agentsUnavailable
       ? { state: 'error', error: agentsUnavailable, checkedAt: sessionsUpdatedAt ?? undefined }
-      : SESSIONS_LIVE,
+      // The line is back, but these are still the rows from before it dropped.
+      : sessionsStale ? keptSince(sessionsUpdatedAt) : SESSIONS_LIVE,
     approvals: approvals.status.state === 'off' ? approvals.status : outage ? DISCONNECTED : approvals.status,
-  }), [polled, sessionsLoading, outage, agentsUnavailable, sessionsUpdatedAt, approvals.status]);
+  }), [polled, sessionsLoading, sessionsStale, outage, agentsUnavailable, sessionsUpdatedAt, approvals.status]);
 
 
   const agentNames = useMemo(() => {
@@ -655,9 +658,10 @@ const AttentionViewInner = memo(function AttentionViewInner({
     [allPendingPrompts],
   );
 
-  const flags = useMemo(() => connected && !sessionsError && sessionsReady !== false
+  // Rows kept over a dropped line keep their flags, like everything else the Desk counts from them.
+  const flags = useMemo(() => !sessionsError && (sessionsStale || (connected && sessionsReady !== false))
     ? rosterAttention(sessions, now).filter(flag => !promptSessionKeys.has(flag.key))
-    : [], [connected, sessionsError, sessionsReady, sessions, now, promptSessionKeys]);
+    : [], [connected, sessionsStale, sessionsError, sessionsReady, sessions, now, promptSessionKeys]);
   const structured = useMemo(() => new Set([...promptSessionKeys, ...flags.map(flag => flag.key)]), [promptSessionKeys, flags]);
   const extraCount = flags.length + native.count;
   const nativeFailed = native.failed;
@@ -1416,7 +1420,8 @@ const AttentionViewInner = memo(function AttentionViewInner({
     [actions, onTodayCommit],
   );
 
-  const connecting = connectionState === 'connecting' || connectionState === 'reconnecting';
+  // A reply goes to one of the listed chats, so it waits for the new connection's list as well.
+  const connecting = connectionState === 'connecting' || connectionState === 'reconnecting' || sessionsStale;
   const nameOfSession = useCallback(
     (key: string) => {
       const id = getSessionAgentId(key);
@@ -1428,11 +1433,11 @@ const AttentionViewInner = memo(function AttentionViewInner({
   const replies = useMemo<ReplyConfig>(
     () => ({
       store: replyStore,
-      connected,
+      connected: connected && !sessionsStale,
       connecting,
       nameOf: nameOfSession,
     }),
-    [replyStore, connected, connecting, nameOfSession],
+    [replyStore, connected, sessionsStale, connecting, nameOfSession],
   );
 
   const mainName = askTargets[0]?.name;

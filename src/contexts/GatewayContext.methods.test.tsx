@@ -52,6 +52,11 @@ describe('useGatewayMethod', () => {
       expect(result.current.model).toBe('provider/default');
       expect(wsMock.rpc).toHaveBeenCalledTimes(4);
       expect(wsMock.rpc).not.toHaveBeenCalledWith('sessions.list', expect.anything());
+      // A dropped line keeps both; only another gateway or viewer, or a disconnect, takes them away.
+      wsMock.state = 'reconnecting';
+      rerender();
+      expect(result.current.thinking).toBe('high');
+      expect(result.current.model).toBe('provider/default');
       wsMock.state = 'disconnected';
       rerender();
       expect(result.current.thinking).toBe('--');

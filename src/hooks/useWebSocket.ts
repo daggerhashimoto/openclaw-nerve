@@ -1,5 +1,5 @@
 import { isTrustedRelayTarget } from '@/features/auth/connectDefaults';
-import { readInterventionAccess, type InterventionAccess } from '@/lib/interventionAccess';
+import { readInterventionAccess, readViewerKey, type InterventionAccess } from '@/lib/interventionAccess';
 import { readNativeAttention, type NativeAttention } from '@/lib/nativeAttention';
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
@@ -7,7 +7,7 @@ import type { SessionListPrefix } from '@/session';
 import { gatewayLacks, readGatewayAnnouncesCapabilities, readGatewayAttachmentPolicy, readGatewayMethods, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
-import { GatewayRequestError } from '@/lib/gatewayRequestError';
+import { GatewayRequestError, isGatewayBusy } from '@/lib/gatewayRequestError';
 import { forgetGatewayRouteAnswers, publishGatewayAnnouncesCapabilities, publishGatewayMethods } from '@/lib/gatewayMethods';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
@@ -26,6 +26,12 @@ interface UseWebSocketReturn {
   connectionState: ConnectionState;
   /** Unique per successful socket, even if React batches away the connecting state. */
   connectionEpoch: number;
+  /**
+   * Moves when what the page still shows of the gateway may not be this viewer's: the operator
+   * connects or disconnects, the gateway refuses the connection, or the line comes back with other
+   * rights. A line that drops and comes back as it was leaves it alone.
+   */
+  viewerEpoch: number;
   nativeAttention: NativeAttention | null;
   interventionAccess: InterventionAccess | null;
   connect: (url: string, token: string) => Promise<void>;
@@ -106,6 +112,13 @@ function getOrCreateInstanceId(): string {
  */
 export function useWebSocket(): UseWebSocketReturn {
   const [connectionEpoch, setConnectionEpoch] = useState(0);
+  const [viewerEpoch, setViewerEpoch] = useState(0);
+  /** Who the last accepted connection was for; null when nothing kept here belongs to anyone. */
+  const viewerKeyRef = useRef<string | null>(null);
+  const forgetViewer = useCallback(() => {
+    viewerKeyRef.current = null;
+    setViewerEpoch((epoch) => epoch + 1);
+  }, []);
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [connectError, setConnectError] = useState('');
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
@@ -415,6 +428,9 @@ export function useWebSocket(): UseWebSocketReturn {
               setMethods(methodsRef.current);
               setInterventionAccess(readInterventionAccess(response.payload, Boolean(token.trim()), !token && isTrustedRelayTarget(url)));
               setNativeAttention(readNativeAttention(response.payload, url, Boolean(token.trim()), !token && isTrustedRelayTarget(url)));
+              const viewer = readViewerKey(response.payload);
+              if (viewerKeyRef.current !== null && viewerKeyRef.current !== viewer) forgetViewer();
+              viewerKeyRef.current = viewer;
               setConnectionEpoch(gen);
               setConnectionState('connected');
               settleConnectSuccess();
@@ -423,6 +439,10 @@ export function useWebSocket(): UseWebSocketReturn {
               const errMsg = 'Auth failed: ' + (response.error?.message || 'unknown');
               setConnectError(errMsg);
               setConnectionState('disconnected');
+              // The state set above is gone again before anything renders, since the retry below puts
+              // it back to reconnecting. A gateway that is only starting up has not judged this viewer.
+              const refusal = new GatewayRequestError(errMsg, response.error?.code, response.error?.details, response.error);
+              if (refusal.code !== 'UNAVAILABLE' || !isGatewayBusy(refusal)) forgetViewer();
               // Treat auth failures during reconnect like transient failures so the
               // socket keeps retrying instead of getting stuck until a manual reload.
               settleConnectFailure(new Error(errMsg));
@@ -473,7 +493,7 @@ export function useWebSocket(): UseWebSocketReturn {
 
       ws.onclose = (ev) => closed(ev.reason);
     });
-  }, [clearConnectTimeout, clearReconnectTimeout, invalidateConnection, reconnectNow, rejectPending, settleConnectFailure, settleConnectSuccess]);
+  }, [clearConnectTimeout, clearReconnectTimeout, forgetViewer, invalidateConnection, reconnectNow, rejectPending, settleConnectFailure, settleConnectSuccess]);
   
   // Store doConnect in ref so it can reference itself for reconnection
   useEffect(() => {
@@ -519,8 +539,9 @@ export function useWebSocket(): UseWebSocketReturn {
     publishGatewayAnnouncesCapabilities(false);
     forgetGatewayRouteAnswers();
     setMethods(null);
+    forgetViewer();
     setConnectionState('disconnected');
-  }, [clearConnectTimeout, clearReconnectTimeout, invalidateConnection, rejectPending, settleConnectFailure]);
+  }, [clearConnectTimeout, clearReconnectTimeout, forgetViewer, invalidateConnection, rejectPending, settleConnectFailure]);
 
   const connect = useCallback((url: string, token: string): Promise<void> => {
     // Store credentials for reconnection
@@ -532,8 +553,9 @@ export function useWebSocket(): UseWebSocketReturn {
     clearReconnectTimeout();
     reconnectAttemptRef.current = 0;
     setReconnectAttempt(0);
+    forgetViewer();
     return doConnect(url, token, false);
-  }, [doConnect, clearReconnectTimeout]);
+  }, [doConnect, clearReconnectTimeout, forgetViewer]);
 
   // The attempt counter is above zero for as long as a reconnect is under way, and only then.
   const retryNow = useCallback(() => {
@@ -567,5 +589,5 @@ export function useWebSocket(): UseWebSocketReturn {
     };
   }, [clearReconnectTimeout, retryNow]);
 
-  return { connectionState, connectionEpoch, interventionAccess: connectionState === 'connected' ? interventionAccess : null, nativeAttention: connectionState === 'connected' ? nativeAttention : null, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
+  return { connectionState, connectionEpoch, viewerEpoch, interventionAccess: connectionState === 'connected' ? interventionAccess : null, nativeAttention: connectionState === 'connected' ? nativeAttention : null, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
 }

@@ -266,6 +266,14 @@ describe('getChatRoomNames', () => {
     expect(getChatRoomNames('agent:main:main', [], 'Jen')).toEqual({ agentId: 'main', agentName: 'Jen' });
   });
 
+  it('never gives a chat without a row another agent\'s name', () => {
+    const known = { ben: 'Ben' };
+    expect(getChatRoomNames('agent:ben:main', [], 'Jen')).toEqual({ agentId: 'ben', agentName: 'ben' });
+    expect(getChatRoomNames('agent:ben:main', [], 'Jen', known)).toEqual({ agentId: 'ben', agentName: 'Ben (ben)' });
+    expect(getChatRoomNames('agent:ben:telegram:direct:7', [], 'Jen', known)).toEqual({ agentId: 'ben', agentName: 'Ben (ben)' });
+    expect(getChatRoomNames('agent:ben:subagent:12345678-9', [], 'Jen', known)).toEqual({ agentId: 'ben', agentName: 'Subagent 12345678' });
+  });
+
   it('keeps a session outside any agent family named by its own row', () => {
     expect(getChatRoomNames('custom-key', [session('custom-key', { label: 'Side room' })], 'Jen')).toEqual({ agentId: null, agentName: 'Side room' });
   });

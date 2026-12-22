@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, act, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
 import type { GatewayEvent } from '@/types';
+import { SESSIONS_STALE_MESSAGE } from '@/features/sessions/staleSessions';
 import type { OutgoingUploadPayload } from '@/features/chat/types';
 import type { useChat as UseChat } from './ChatContext';
 
@@ -25,6 +26,7 @@ describe('ChatContext handleSend result', () => {
     currentSession = SESSION,
     connectionState: 'connected' | 'reconnecting' = 'connected',
     history: (params: Record<string, unknown>) => unknown = () => ({ messages: [] }),
+    list: { sessions: unknown[]; sessionsStale?: boolean } = { sessions: [] },
   ) {
     let handler: ((msg: GatewayEvent) => void) | null = null;
     const rpcMock = vi.fn(async (method: string, params?: Record<string, unknown>, options?: unknown) => {
@@ -40,7 +42,7 @@ describe('ChatContext handleSend result', () => {
       }),
     }));
     vi.doMock('./SessionContext', () => ({
-      useSessionContext: () => ({ currentSession, sessions: [] }),
+      useSessionContext: () => ({ currentSession, ...list }),
     }));
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
@@ -129,6 +131,33 @@ describe('ChatContext handleSend result', () => {
     expect(rpcMock.mock.calls.some(([method]) => method === 'chat.send')).toBe(false);
     expect(getChat().messages).toEqual([]);
     expect(getChat().isGenerating).toBe(false);
+  });
+
+  it('sends while the rows are from before the line dropped, but stops and resets nothing and says why', async () => {
+    // Connected again, the list not read yet: the row still says what was true before.
+    const row = { key: SESSION, sessionId: 'old', activeRunIds: ['run-old'], hasActiveRun: true };
+    const { getChat, rpcMock, emit, settled } = await setup(
+      async () => ({ runId: 'run-1', status: 'started' }), SESSION, 'connected', undefined, { sessions: [row], sessionsStale: true },
+    );
+    await settled();
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+    expect(result!).toEqual({ ok: true });
+    expect(rpcMock.mock.calls.find(([method]) => method === 'chat.send')?.[1]).toMatchObject({ sessionKey: SESSION, message: 'Hello' });
+    expect(getChat().messages.map(msg => [msg.rawText, msg.pending])).toEqual([['Hello', false]]);
+
+    emit('chat', { runId: 'run-1', sessionKey: SESSION, state: 'started', seq: 1 });
+    expect(getChat().isGenerating).toBe(true);
+    expect(getChat().intervention?.canStop ?? false).toBe(false);
+    await act(async () => { await getChat().handleAbort(); });
+
+    act(() => getChat().handleReset());
+    await act(async () => { await getChat().confirmReset(); });
+    expect(getChat().messages.at(-1)?.rawText).toBe(`Reset failed: ${SESSIONS_STALE_MESSAGE}`);
+
+    const asked = rpcMock.mock.calls.map(([method]) => method);
+    for (const method of ['chat.abort', 'sessions.reset']) expect(asked).not.toContain(method);
   });
 
   it.each(['WebSocket disconnected', 'Disconnected', 'Timeout'])(

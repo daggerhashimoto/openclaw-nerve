@@ -61,6 +61,8 @@ interface SessionListProps {
   /** Opens an agent's models and efforts. */
   onOpenModels?: (agentId: string) => void;
   isLoading?: boolean;
+  /** The rows are from before the line dropped; the gateway has not listed them again yet. */
+  isStale?: boolean;
   agentName?: string;
   /** Render in compact dropdown mode (chat-first topbar panel). */
   compact?: boolean;
@@ -143,7 +145,7 @@ function findAncestorKeys(nodes: TreeNode[], targetKey: string): string[] {
 }
 
 /** Sidebar list of agent sessions with tree structure and context menus. */
-export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, night = false, replyMarkers, onMarkRead, nextUnread, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp, onAbort, onOpenModels, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
+export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, night = false, replyMarkers, onMarkRead, nextUnread, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp, onAbort, onOpenModels, isLoading, isStale = false, agentName = 'Agent', compact = false }: SessionListProps) {
   // An action whose gateway method is known to be absent is not offered: the row loses that control.
   // A new session is a top-level agent (agents.create) or a subagent (see useSubagentSpawnAbsent).
   const deleteAbsent = useGatewayLacks('sessions.delete');
@@ -306,8 +308,9 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   }, [sessions]);
 
   useEffect(() => {
-    prevPercentsRef.current = percents;
-  }, [percents]);
+    // Rows kept over a dropped line are such a gap: what grew meanwhile may be long over.
+    prevPercentsRef.current = isStale ? {} : percents;
+  }, [percents, isStale]);
 
   // Build tree and flatten for rendering; pinned rows lead their siblings
   const tree = useMemo(() => buildAgentSidebarTree(sessions, { pinnedKeys }), [sessions, pinnedKeys]);

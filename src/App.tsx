@@ -1234,6 +1234,11 @@ export default function App({ onLogout }: AppProps) {
     })
   ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, workspaceAgentId]);
 
+  // Rows of the transcript keep this one, so it stays the same when the session list changes.
+  const switchSessionRef = useRef(switchSession);
+  useLayoutEffect(() => { switchSessionRef.current = switchSession; }, [switchSession]);
+  const openAgentChat = useCallback((key: string) => { void switchSessionRef.current(key); }, []);
+
   const openTaskRun = useCallback(async (id: string, session: string, filters: KanbanFilters) => {
     if (!await switchSession(session, true)) return;
     setTaskVisit({ id, session, filters });
@@ -1628,7 +1633,7 @@ export default function App({ onLogout }: AppProps) {
             sessionName={chatRoomNames.sessionName}
             agentHue={currentAgentHue}
             describeParty={describeParty}
-            onOpenSession={switchSession}
+            onOpenSession={openAgentChat}
             loadMore={loadMore}
             olderHistory={olderHistory}
             onRetryOlder={retryOlderHistory}

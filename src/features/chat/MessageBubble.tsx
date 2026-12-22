@@ -547,10 +547,11 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   // Agent name (rare change but must re-render when it does)
   if (prev.agentName !== next.agentName) return false;
   if (prev.agentHue !== next.agentHue) return false;
-  const [before, after] = [prev.msg.agentMessage, next.msg.agentMessage];
-  if (before?.summary !== after?.summary || before?.error !== after?.error || before?.reply !== after?.reply || before?.direction !== after?.direction) return false;
-  if (!sameParty(prev.agentEnds?.from, next.agentEnds?.from) || !sameParty(prev.agentEnds?.to, next.agentEnds?.to)) return false;
-  if (prev.agentEnds?.openKey !== next.agentEnds?.openKey || prev.onOpenSession !== next.onOpenSession) return false;
+  if (next.msg.agentMessage) {
+    if (JSON.stringify(prev.msg.agentMessage) !== JSON.stringify(next.msg.agentMessage)) return false;
+    if (!sameParty(prev.agentEnds?.from, next.agentEnds?.from) || !sameParty(prev.agentEnds?.to, next.agentEnds?.to)) return false;
+    if (prev.agentEnds?.openKey !== next.agentEnds?.openKey || prev.onOpenSession !== next.onOpenSession) return false;
+  }
   if (prev.onOpenWorkspacePath !== next.onOpenWorkspacePath) return false;
   if (prev.pathLinkPrefixes !== next.pathLinkPrefixes) return false;
   if (prev.pathLinkAliases !== next.pathLinkAliases) return false;

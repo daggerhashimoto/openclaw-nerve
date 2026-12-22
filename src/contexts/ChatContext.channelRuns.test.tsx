@@ -58,11 +58,15 @@ describe('ChatContext with runs started outside Nerve (#334)', () => {
     const gateway = { connectionState: 'connected' as ConnectionState, currentSession: openSession };
     let releaseFirst: (() => void) | null = null;
     let reads = 0;
+    let holdNext = false;
     const rpcMock = vi.fn<(method: string, params?: Record<string, unknown>) => Promise<unknown>>(async (method) => {
       if (method === 'chat.history') {
         const snapshot = { messages: [...history] };
         reads += 1;
-        if (holdFirstHistory && reads === 1) return new Promise((resolve) => { releaseFirst = () => resolve(snapshot); });
+        if ((holdFirstHistory && reads === 1) || holdNext) {
+          holdNext = false;
+          return new Promise((resolve) => { releaseFirst = () => resolve(snapshot); });
+        }
         return snapshot;
       }
       if (method === 'chat.send') return { runId: RUN, status: 'started' };
@@ -134,7 +138,9 @@ describe('ChatContext with runs started outside Nerve (#334)', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
-    return { emit, rerenderWith, calls, settle, releaseFirstHistory, getChat: () => chat! };
+    const holdNextHistory = () => { holdNext = true; };
+
+    return { emit, rerenderWith, calls, settle, releaseFirstHistory, holdNextHistory, getChat: () => chat! };
   }
 
   // Agent frames for a hidden run carry the session snapshot (buildSessionEventSnapshot).
@@ -257,6 +263,32 @@ describe('ChatContext with runs started outside Nerve (#334)', () => {
 
     expect(getChat().isGenerating).toBe(true);
     expect(getChat().messages.map((m) => m.rawText)).toEqual(fromAgent ? ['Earlier', 'Please look at this'] : ['Earlier']);
+  });
+
+  it('keeps another agent’s message when the answer to it streams before history is read', async () => {
+    const history: unknown[] = [earlier];
+    const { emit, getChat, settle, holdNextHistory, releaseFirstHistory } = await setup(history);
+    emit('agent', agent('lifecycle', { phase: 'start', startedAt: NOW }));
+
+    const message = {
+      role: 'assistant', content: 'Please look at this', timestamp: NOW + 100, __openclaw: { id: 'm1', seq: 2 },
+      provenance: { kind: 'inter_session', sourceSessionKey: 'agent:linus:main', sourceTool: 'sessions_send' },
+    };
+    history.push(message);
+    holdNextHistory();
+    emit('session.message', committed(message));
+    await settle();
+    emit('chat', chat({ state: 'delta', seq: 7, deltaText: 'Hello', message: { role: 'assistant', content: [{ type: 'text', text: 'Hello' }], timestamp: NOW + 1_500 } }));
+    await releaseFirstHistory();
+
+    expect(getChat().messages.map((m) => m.rawText)).toEqual(['Earlier', 'Please look at this']);
+    await waitFor(() => expect(getChat().stream.html).toContain('Hello'));
+
+    history.push(reply);
+    emit('chat', chat({ state: 'final', seq: 9, message: reply }));
+    emit('agent', agent('lifecycle', { phase: 'end', endedAt: NOW + 2_100 }));
+    await settle();
+    expect(getChat().messages.map((m) => m.rawText)).toEqual(['Earlier', 'Please look at this', 'Hello back']);
   });
 
   it('reconciles when the gateway reports a transcript change without the row', async () => {

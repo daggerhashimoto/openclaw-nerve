@@ -28,7 +28,7 @@ import { extractImages } from '@/features/chat/extractImages';
 import { isClaudeCliImport, isImportedPromptCopy, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
 import { mediaAttachmentChips } from './inboundMedia';
 import { CUT_MARKER, isCutShort } from './oversizedRows';
-import { receivedAgentMessage, sentAgentMessage, withSendResult } from '@/features/chat/agentMessages';
+import { AGENT_SEND_TOOL, receivedAgentMessage, sentAgentMessage, withSendResult } from '@/features/chat/agentMessages';
 import type { MessageImage } from '@/features/chat/types';
 
 function toArray<T>(value: T | T[] | undefined): T[] {
@@ -610,6 +610,20 @@ function splitSystemEvents(text: string): Array<{ role: 'event' | 'user'; text: 
 
 // ─── Tool blocks ───────────────────────────────────────────────────────────────
 
+/** A message to another agent shows its words the way a reply does: charts and images as what they draw. */
+function sentMessageParts(name: string, args: Record<string, unknown>): Partial<ChatMsg> {
+  const agentMessage = sentAgentMessage(name, args);
+  if (!agentMessage?.text) return {};
+  const { cleaned: ttsStripped } = extractTTSMarkers(agentMessage.text);
+  const { cleaned: chartCleaned, charts } = extractChartMarkers(ttsStripped);
+  const { cleaned, images: extractedImages } = extractImages(chartCleaned);
+  return {
+    agentMessage: { ...agentMessage, text: cleaned },
+    ...(charts.length > 0 ? { charts } : {}),
+    ...(extractedImages.length > 0 ? { extractedImages } : {}),
+  };
+}
+
 /** A tool call block as a tool row: what the call does, with its arguments kept for diffs and file views. */
 function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
   const rawArgs = block.input || block.arguments || {};
@@ -618,9 +632,8 @@ function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
     : rawArgs;
   const name = toolDisplayName(block.name || 'unknown');
   const desc = describeToolUse(name, args) || name;
-  const agentMessage = sentAgentMessage(name, args);
   return {
-    ...(agentMessage && { agentMessage }),
+    ...sentMessageParts(name, args),
     role: 'tool',
     html: renderMarkdown(desc),
     rawText: `**tool:** \`${name}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``,
@@ -1287,16 +1300,20 @@ export function processChatMessages(messages: ChatMessage[], options: { sessionK
  * The entry a result leaves stays in place (empty, so it is not shown) and keeps
  * its place among the turns. A result whose call is not in the read stays where
  * it is, and shows as a result row. Entries that are themselves tool results
- * (role `toolResult` or `tool`) and a call with a result already beside it are left alone.
+ * (role `toolResult` or `tool`) and a call with a result already beside it are left alone,
+ * except the result of a message to another agent: its row says whether it arrived.
  */
 function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
   const callEntry = new Map<string, number>();
+  const sends = new Set<string>();
   messages.forEach((message, index) => {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) return;
     for (const block of message.content) {
       const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
       // A question ends at its result. Keep that entry's position, id and timestamp.
-      if (id && !questionTool(block.name) && !callEntry.has(id)) callEntry.set(id, index);
+      if (!id || questionTool(block.name) || callEntry.has(id)) continue;
+      callEntry.set(id, index);
+      if (toolDisplayName(block.name ?? '') === AGENT_SEND_TOOL) sends.add(id);
     }
   });
   if (callEntry.size === 0) return messages;
@@ -1313,6 +1330,12 @@ function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
 
   const moved = new Map<string, ContentBlock>();
   const result = messages.map((message, index) => {
+    const { toolCallId } = message;
+    if (toolCallId && sends.has(toolCallId) && (callEntry.get(toolCallId) ?? index) < index && !answered.has(toolCallId)) {
+      answered.add(toolCallId);
+      moved.set(toolCallId, { type: 'toolResult', toolCallId, content: message.content, isError: message.isError });
+      return { ...message, content: [] };
+    }
     if ((message.role !== 'user' && message.role !== 'assistant') || !Array.isArray(message.content)) return message;
     const kept = message.content.filter((block) => {
       const id = isToolResultBlock(block) ? toolBlockId(block) : undefined;
@@ -1465,11 +1488,19 @@ function withDelivered(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, delivered: true } : part));
 }
 
-/** The rows of a message another agent sent say who sent it. */
+/** Gateways before 2026.7 keep another agent's message as a prompt, with their note to the agent in front. */
+const FORWARDED_NOTE_RE = /^\[Inter-session message\][^\n]*\n(?:This content was routed by OpenClaw[^\n]*\n*)?/;
+
+/** The rows of a message another agent sent say who sent it, and are the same from every gateway. */
 function withAgentMessage(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   const agentMessage = receivedAgentMessage(source);
   if (!agentMessage) return parts;
-  return parts.map((part) => ((part.role === 'assistant' || part.role === 'user') && !part.isThinking ? { ...part, agentMessage } : part));
+  return parts.map((part) => {
+    if (part.role === 'assistant') return part.isThinking ? part : { ...part, agentMessage };
+    if (part.role !== 'user') return part;
+    const rawText = part.rawText.replace(FORWARDED_NOTE_RE, '');
+    return { ...part, role: 'assistant', delivered: true, agentMessage, rawText, html: renderMarkdown(rawText) };
+  });
 }
 
 /**

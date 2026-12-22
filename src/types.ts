@@ -144,6 +144,8 @@ export interface ChatMessage {
   toolName?: string;
   /** On a tool result: the id of the call it answers. */
   toolCallId?: string;
+  /** On a tool result: whether the tool failed. */
+  isError?: boolean;
   /** On an entry that reports subagents done (its content holds a `subagent_completion` block). */
   subagentCompletions?: SubagentCompletion[];
   text?: string;

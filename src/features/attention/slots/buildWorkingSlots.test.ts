@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Session } from '@/types';
 import type { AttentionItem } from '../types';
 import { buildWorkingSlots } from './buildWorkingSlots';
 
@@ -83,6 +84,22 @@ describe('buildWorkingSlots', () => {
     });
     expect(board.groups[0].slots[0].title).toBe('nightly-report');
     expect(board.groups[0].slots[0].since).toBeUndefined();
+  });
+
+  it('times a main chat by the start of its run, and never by the run before it', () => {
+    const since = (row: Partial<Session>, live: boolean) => buildWorkingSlots({
+      brief: { progress: [], blocked: [], seen: { blocked: [], finished: [] } },
+      sessions: [{ key: 'agent:linus:main', status: 'running', hasActiveRun: true, ...row }],
+      agentStatus: live ? { 'agent:linus:main': { status: 'THINKING', toolName: 'exec', since: NOW - 5_000 } } : {},
+      busyState: {},
+      agentNames: new Map([['linus', 'Linus']]),
+    }).groups[0].slots[0].since;
+
+    expect(since({ startedAt: NOW - 3_600_000 }, true)).toBe(NOW - 3_600_000);
+    // The row still holds the last run, start and end: the live step is all there is, or nothing.
+    const before = { startedAt: NOW - 3 * 3_600_000, endedAt: NOW - 2 * 3_600_000 };
+    expect(since(before, true)).toBe(NOW - 5_000);
+    expect(since(before, false)).toBeUndefined();
   });
 
   it('lists every concurrent task, subagent, and chat slot per agent without collapsing behind +N more', () => {

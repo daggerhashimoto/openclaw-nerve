@@ -98,6 +98,17 @@ export function isSessionLive(
     || session.status === 'queued';
 }
 
+/**
+ * When the run a session has going began, as the gateway recorded it, or undefined when its row
+ * does not say. The gateway writes a run's start and clears the end before it as the run begins, so
+ * a row whose end is not before its start still holds the run before: it was read too early, or the
+ * new run waits for its turn.
+ */
+export function runStart(session: Pick<Session, 'startedAt' | 'endedAt'>): number | undefined {
+  const { startedAt, endedAt } = session;
+  return startedAt !== undefined && (endedAt === undefined || endedAt < startedAt) ? startedAt : undefined;
+}
+
 interface FleetActivityInput {
   sessions: readonly Session[];
   busyState?: Record<string, boolean>;

@@ -45,6 +45,15 @@ function build(progress: AttentionItem[], blocked: AttentionItem[] = [], extra: 
 }
 
 describe('buildAgents', () => {
+  it('times a main chat by the start of its run, not by the step it is on', () => {
+    const since = (row: Partial<Session>) => build([], [], {
+      sessions: [{ key: 'agent:main:main', identityName: 'Kim', ...row }],
+      agentStatus: { 'agent:main:main': { status: 'THINKING', since: NOW - MINUTE } },
+    })[0].since;
+    expect(since({ startedAt: NOW - HOUR })).toBe(NOW - HOUR);
+    expect(since({ startedAt: NOW - 3 * HOUR, endedAt: NOW - 2 * HOUR })).toBe(NOW - MINUTE);
+  });
+
   it('lists every top-level agent, working first, idle collapsed', () => {
     const lines = build([item({ ownerId: 'linus' })], [], {
       agentStatus: { 'agent:main:main': { status: 'THINKING', since: NOW - MINUTE } as never },

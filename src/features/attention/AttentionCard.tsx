@@ -4,13 +4,13 @@
  * data carries.
  */
 
-import { memo, useState, useLayoutEffect, useRef } from 'react';
+import { lazy, memo, Suspense, useState, useLayoutEffect, useRef } from 'react';
 import { Pane } from '@/components/ui/Pane';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { nameHueStyle } from '@/lib/agentColors';
 import { cn } from '@/lib/utils';
 import { formatClock, kindWord, reasonNamesKind } from './briefCopy';
-import { freshnessNote, openLabel, paneFor, type ItemView } from './itemPresentation';
+import { decidingLine, freshnessNote, openLabel, paneFor, type ItemView } from './itemPresentation';
 import { Clocked, DotRow, NewTag, SummaryShimmer } from './textBits';
 import { ActionButton, ActionError, ChangesNote, StopConfirm } from './AttentionActions';
 import { PRIMARY_BUTTON, TEXT_BUTTON, variantClass } from './actionStyles';
@@ -24,6 +24,10 @@ import { LaterMenu, type LaterControl } from './LaterMenu';
 import type { AttentionItem, OpenTarget } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
 
+const MarkdownRenderer = lazy(() =>
+  import('@/features/markdown/MarkdownRenderer').then((m) => ({ default: m.MarkdownRenderer })),
+);
+
 /** Long unbroken tokens (ids, paths) wrap instead of pushing the plate wider than the screen. */
 const WRAP = '[overflow-wrap:anywhere]';
 /** Evidence longer than this is clamped to a few lines with Show all in place, never cut. */
@@ -32,12 +36,15 @@ const CLAMP_CHARS = 420;
 /**
  * Text shown whole, or clamped to six lines with an in-place Show all when it is long. `chars`
  * is how much fits in six lines where it sits: the rail holds far fewer than the work column.
+ * `markdown` draws the text as Markdown, without its images. Its headings and lists do not keep to
+ * six even lines, so it is held to their height, and fades out where it is cut.
  */
 export function ClampedText({
   text,
   className,
   chars = CLAMP_CHARS,
   measure = false,
+  markdown = false,
   compact = false,
 }: {
   text: string;
@@ -45,11 +52,12 @@ export function ClampedText({
   chars?: number;
   /** Always clamp to six lines and offer Show all only when the text overflows them (the rail). */
   measure?: boolean;
+  markdown?: boolean;
   /** Phone layout: enforces 44px minimum touch target on Show all. */
   compact?: boolean;
 }) {
   const [all, setAll] = useState(false);
-  const ref = useRef<HTMLParagraphElement>(null);
+  const ref = useRef<HTMLDivElement & HTMLParagraphElement>(null);
   const [overflows, setOverflows] = useState<boolean | null>(null);
   const byLength = text.length > chars || text.split('\n').length > 6;
   useLayoutEffect(() => {
@@ -69,7 +77,24 @@ export function ClampedText({
   const clamped = measure ? !all : long && !all;
   return (
     <div className="flex min-w-0 flex-col items-start gap-1">
-      <p ref={ref} className={cn('m-0 whitespace-pre-wrap', clamped && 'line-clamp-6', className)}>{text}</p>
+      {markdown ? (
+        <div
+          ref={ref}
+          data-clamped={clamped && long ? '' : undefined}
+          className={cn(
+            'msg-body [&>.markdown-content>:first-child]:mt-0 [&>.markdown-content>:last-child]:mb-0',
+            clamped && 'max-h-[9.75rem] overflow-hidden',
+            clamped && long && '[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]',
+            className,
+          )}
+        >
+          <Suspense fallback={<p className="whitespace-pre-wrap">{text}</p>}>
+            <MarkdownRenderer content={text} suppressImages />
+          </Suspense>
+        </div>
+      ) : (
+        <p ref={ref} className={cn('m-0 whitespace-pre-wrap', clamped && 'line-clamp-6', className)}>{text}</p>
+      )}
       {long && (
         <button
           type="button"
@@ -138,16 +163,19 @@ export function CommandBlock({ item }: { item: AttentionItem }) {
 
 /**
  * The item's own evidence, whole: an update proposal's changes, what the decision rests on (a
- * proposal's description, a review's result), pull request links in its result and notes, the
- * run line and its run session. Long text is clamped with Show all, never cut. Nothing at all
+ * proposal's description, a review's result, or the note that stands in for one, under who wrote
+ * it and when), pull request links in its result and notes, the run line and its run session. Long text is clamped with Show all, never cut. Nothing at all
  * when it carries none.
  */
 export function Evidence({
   item,
+  note,
   compact,
   onOpen,
 }: {
   item: AttentionItem;
+  /** The line over a note ("Note from Linus · 5h ago"), when the evidence is one. */
+  note?: string;
   compact: boolean;
   onOpen: (target: OpenTarget) => void;
 }) {
@@ -166,8 +194,15 @@ export function Evidence({
           {changes.map((change) => <li key={change}>{change}</li>)}
         </ul>
       )}
+      {text && note && <p className="m-0 text-[0.8rem] text-muted-foreground">{note}</p>}
       {text && (
-        <ClampedText text={text} compact={compact} className="max-w-[72ch] text-[1rem] leading-relaxed text-foreground" />
+        <ClampedText
+          text={text}
+          compact={compact}
+          measure={Boolean(note)}
+          markdown={Boolean(note)}
+          className="max-w-[72ch] text-[1rem] leading-relaxed text-foreground"
+        />
       )}
       {(links.length > 0 || run || sessionKey) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -221,7 +256,8 @@ interface StartHereProps {
   later?: LaterControl;
   /**
    * Phones, with more than one thing waiting: what the decision rests on folds behind Details,
-   * so the rest of the board stays in sight under it. An approval's command never folds.
+   * so the rest of the board stays in sight under it. Its deciding sentence stays, as on every
+   * other card. An approval's command never folds.
    */
   folded?: boolean;
 }
@@ -312,6 +348,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
     const ask = leadAsk(item, primary);
     const hasDetail = hasLeadDetail(item, summary, summaryAwaited);
     const showDetail = hasDetail && (!folded || detailsOpen);
+    const line = hasDetail && !showDetail && item.kind !== 'ask' ? decidingLine(item) : undefined;
     const detailId = `attention-lead-${item.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
     // The meta wraps between its parts, never inside one, so a pull request number is always whole.
     const metaParts = [
@@ -365,10 +402,13 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
         <h3 className="m-0 text-[1rem] font-semibold leading-snug text-foreground [text-wrap:balance]">
           {leadHeadline(item, view)}
         </h3>
+        {line && (
+          <p data-testid="attention-lead-line" className="m-0 line-clamp-2 text-[1rem] leading-snug text-foreground">{line}</p>
+        )}
         {showDetail && (
           <div id={detailId} className="flex min-w-0 flex-col gap-2">
             <ItemDetail item={item} full />
-            <Evidence item={item} compact={compact} onOpen={onOpen} />
+            <Evidence item={item} note={view.note} compact={compact} onOpen={onOpen} />
             <WhatHappened summary={summary} awaiting={summaryAwaited} />
           </div>
         )}
@@ -456,7 +496,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
       {item.kind === 'approval' && <CommandBlock item={item} />}
       <ItemDetail item={item} full />
       {/* What the decision rests on comes first; the thread's story follows. */}
-      <Evidence item={item} compact={compact} onOpen={onOpen} />
+      <Evidence item={item} note={view.note} compact={compact} onOpen={onOpen} />
       <WhatHappened summary={summary} awaiting={summaryAwaited} />
 
       <div className="mt-0.5 flex flex-col gap-2">

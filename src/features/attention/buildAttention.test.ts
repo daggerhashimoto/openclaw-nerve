@@ -528,6 +528,31 @@ describe('buildAttention', () => {
     expect(buildAttention(input({ sources: { ...live(), approvals: { state: 'error', error: 'boom' } } })).allClear).toBe(false);
   });
 
+  it('a review without a result rests on the newest note an agent left on its card', () => {
+    const feedback = [
+      { at: NOW - 5 * HOUR, by: 'agent:kim' as const, note: 'Started on it.' },
+      { at: NOW - 2 * HOUR, by: 'agent:linus' as const, note: '  Opened https://github.com/acme/app/pull/460, all checks pass.\n' },
+      { at: NOW - 3 * HOUR, by: 'agent:kim' as const, note: 'Halfway there.' },
+      { at: NOW - HOUR, by: 'operator' as const, note: 'Mind the retry.' },
+      { at: NOW - HOUR, by: 'agent:kim' as const, note: '  ' },
+    ];
+    const detail = (overrides: Partial<KanbanTask>) => buildAttention(input({ tasks: [task({ status: 'review', ...overrides })] })).decide[0].detail;
+    expect(detail({ feedback })).toMatchObject({
+      evidence: 'Opened https://github.com/acme/app/pull/460, all checks pass.',
+      note: { by: 'linus', at: NOW - 2 * HOUR },
+      measure: 'PR #460',
+      links: [{ label: 'PR #460', href: 'https://github.com/acme/app/pull/460' }],
+    });
+    // A result is what was asked for, so it goes before any note.
+    const withResult = detail({ feedback, result: 'Patched the backoff.' });
+    expect(withResult).toMatchObject({ evidence: 'Patched the backoff.' });
+    expect(withResult.note).toBeUndefined();
+    expect(withResult.measure).toBeUndefined();
+    // The operator's own words are not a report.
+    const own = detail({ feedback: [feedback[3]] });
+    expect([own.evidence, own.note]).toEqual([undefined, undefined]);
+  });
+
   it('a review carries the pull request links in its result and notes', () => {
     const t = task({
       status: 'review',

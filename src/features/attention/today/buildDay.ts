@@ -18,7 +18,7 @@
  * - cronsOk: cron receipts, folded into one quiet line with a row per job.
  */
 
-import type { KanbanTask, TaskActor } from '@/features/kanban/types';
+import type { KanbanTask, TaskActor, TaskFeedback } from '@/features/kanban/types';
 import type { CronRunEntry } from '@/features/workspace/cronReceipts';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { goodCheckSince, isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
@@ -525,10 +525,10 @@ export function taskAgent(task: KanbanTask, runKey?: string): string | undefined
     ?? agentIdOf(task.createdBy);
 }
 
-function newestNote(task: KanbanTask): string | undefined {
-  const notes = (task.feedback ?? []).filter((note) => note?.note?.trim());
-  if (notes.length === 0) return undefined;
-  return notes.reduce((a, b) => (b.at >= a.at ? b : a)).note.trim();
+/** A task's newest note with words in it: anyone's, or with `fromAgents` the newest that is not the operator's. */
+export function newestNote(task: KanbanTask, fromAgents = false): TaskFeedback | undefined {
+  const notes = (task.feedback ?? []).filter((note) => note?.note?.trim() && !(fromAgents && note.by === 'operator'));
+  return notes.length > 0 ? notes.reduce((a, b) => (b.at >= a.at ? b : a)) : undefined;
 }
 
 export function buildDay(input: DayInput): Day {
@@ -602,7 +602,7 @@ export function buildDay(input: DayInput): Day {
         at,
         kind: 'task',
         title: task.title,
-        detail: task.result?.trim() || newestNote(task),
+        detail: task.result?.trim() || newestNote(task)?.note.trim(),
         ...(prs.length > 0 ? { prs } : {}),
         sessionKey: runKey,
         agentId,

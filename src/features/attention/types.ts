@@ -59,10 +59,13 @@ export interface AttentionItemDetail {
   /** The fields an update proposal changes, in words ("priority, title"). */
   proposalChange?: string;
   /**
-   * What the decision rests on, whole: a proposal's description, a review's result. Rows show its
-   * deciding sentence, the plate all of it.
+   * What the decision rests on, whole: a proposal's description, a review's result, or without a
+   * result the newest note an agent left on its task. Rows show its deciding sentence, the plate
+   * all of it.
    */
   evidence?: string;
+  /** The evidence is a note: who wrote it (an agent's id) and when. */
+  note?: { by: string; at: number };
   /** An update proposal's changes, before and after ("Priority high to critical"). */
   changes?: string[];
   /** One measure the evidence carries, set in mono: a pull request, checks, a count. */

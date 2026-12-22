@@ -877,6 +877,15 @@ describe('Today: done', () => {
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
   });
 
+  it('says when a later check of a failed job was fine', async () => {
+    stubFetch({ runs: { c1: [{ ts: at(9), status: 'error', error: 'Trigger script timed out' }] } });
+    renderToday({
+      crons: [cron({ scheduleKind: 'every', lastStatus: 'error', lastRun: new Date(at(9)).toISOString(), consecutiveErrors: 0, lastTriggerEvalAtMs: at(12, 10) })],
+    });
+    await waitFor(() => expect(rowFor('Morning brief')).toHaveTextContent('Failed 09:00, check at 12:10 was fine'));
+    expect(screen.queryByTestId('today-failing')).toBeNull();
+  });
+
   it('shows a failure that recovered as one quiet line', async () => {
     stubFetch({ runs: { c1: [
       { ts: at(12, 3), status: 'ok', deliveryStatus: 'delivered' },

@@ -16,7 +16,7 @@ import { useSessionContext } from '@/contexts/SessionContext';
 import { Pane } from '@/components/ui/Pane';
 import { paneStateLabel, type PaneState } from '@/lib/paneState';
 import { CronReceiptFacts } from '../CronReceiptFacts';
-import { isFailedCronStatus, isOkCronStatus } from '../cronStatus';
+import { goodCheckSince, isFailedCronStatus, isOkCronStatus } from '../cronStatus';
 import { cronTitle } from '../cronTitle';
 import { EffortBars } from '@/features/models/EffortBars';
 import { useKnownModel } from '@/lib/knownModels';
@@ -29,6 +29,12 @@ type CronRowJob = CronJob;
 
 /** What a job without an agent is, where the others name their model. */
 const NO_AGENT_LABELS: Partial<Record<CronJob['payloadKind'], string>> = { systemEvent: 'Main thread event', command: 'Command' };
+
+/** On, its last run failed, and no check since says it is well again. */
+function isBroken(job: CronJob): boolean {
+  const ranAt = job.lastRun ? Date.parse(job.lastRun) : undefined;
+  return job.enabled && isFailedCronStatus(job.lastStatus) && goodCheckSince(job, ranAt) === undefined;
+}
 
 function everyPhrase(count: number, unit: string): string {
   return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
@@ -237,7 +243,7 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
 
   const name = cronTitle(job);
   const lastOk = isOkCronStatus(job.lastStatus);
-  const broken = job.enabled && isFailedCronStatus(job.lastStatus);
+  const broken = isBroken(job);
   const paneState: PaneState = running ? 'live' : broken ? 'error' : 'off';
   const schedule = humanSchedule(job);
   const outcome = lastOk ? 'Completed'
@@ -472,7 +478,7 @@ export function CronsTab({ crons, focusCronId = null, focusNonce, onOpenModels }
 
   const toolbarSummary = useMemo(() => {
     const enabledJobs = visibleJobs.filter((job) => job.enabled);
-    const failedCount = enabledJobs.filter((job) => isFailedCronStatus(job.lastStatus)).length;
+    const failedCount = enabledJobs.filter(isBroken).length;
     const nextJob = enabledJobs
       .filter((job) => job.nextRun)
       .sort((a, b) => new Date(a.nextRun as string).getTime() - new Date(b.nextRun as string).getTime())[0];

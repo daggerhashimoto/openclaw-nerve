@@ -1211,6 +1211,7 @@ function doneSub(row: DayRow, now: number): string {
   const failedWords = failed.length > 3 ? `${failed.length} times, last ${failed.at(-1)}` : joinWords(failed);
   if (!cron.enabled) return `Failed ${failedWords}, now paused`;
   if (cron.recoveredAt !== undefined) return `Failed ${failedWords}, recovered ${formatDayClock(cron.recoveredAt, now)}`;
+  if (cron.checkedAt !== undefined) return `Failed ${failedWords}, check at ${formatDayClock(cron.checkedAt, now)} was fine`;
   return `Failed ${failedWords}`;
 }
 

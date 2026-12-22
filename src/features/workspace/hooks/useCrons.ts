@@ -72,6 +72,12 @@ export interface CronJob {
   lastManualAtMs?: number;
   listPartial?: boolean;
   lastStatus?: string;
+  /** Failures in a row, by the gateway. A check that finds nothing to do ends the row and leaves `lastStatus`. */
+  consecutiveErrors?: number;
+  /** When the trigger of a job that has one was last checked, unless that check threw or ran out of time. */
+  lastTriggerEvalAtMs?: number;
+  /** When such a check last started a run. */
+  lastTriggerFireAtMs?: number;
   lastError?: string;
   lastDeliveryStatus?: string;
 }
@@ -163,6 +169,9 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     lastManualAtMs: typeof state.lastManualAtMs === 'number' ? state.lastManualAtMs : undefined,
     lastRun: toIsoDate(lastRun),
     lastStatus: (state.lastRunStatus ?? state.lastStatus ?? j.lastRunStatus) as string | undefined,
+    consecutiveErrors: typeof state.consecutiveErrors === 'number' ? state.consecutiveErrors : undefined,
+    lastTriggerEvalAtMs: toMs(state.lastTriggerEvalAtMs),
+    lastTriggerFireAtMs: toMs(state.lastTriggerFireAtMs),
     lastError: state.lastError as string | undefined,
     lastDeliveryStatus: state.lastDeliveryStatus as string | undefined,
   };

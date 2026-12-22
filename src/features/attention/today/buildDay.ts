@@ -21,7 +21,7 @@
 import type { KanbanTask, TaskActor } from '@/features/kanban/types';
 import type { CronRunEntry } from '@/features/workspace/cronReceipts';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
-import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
+import { goodCheckSince, isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
 import { cronTitle } from '@/features/workspace/cronTitle';
 import {
   getSessionAgentId,
@@ -77,13 +77,16 @@ export interface MergedPr {
 
 /** What a cron row knows about its job today. */
 export interface CronDay extends ReceiptCounts {
-  /** The latest run failed and the job is enabled: the same rule as Now's Failing. */
+  /** The board lists the job as failing ({@link cronLatestState}). */
   failing: boolean;
+  /** Not paused. A one-time job goes off by itself, so it is not paused either. */
   enabled: boolean;
   /** Today's failed runs, oldest first. */
   failedAt: number[];
   /** The first good run after today's last failure, when the job is no longer failing. */
   recoveredAt?: number;
+  /** A check of its trigger that went well after the last failure, when no run has since. */
+  checkedAt?: number;
   /** Whether the source could guarantee coverage of the window. */
   partial: boolean;
   /** The newest relevant receipt: the last failure on a failure row, otherwise the last record. */
@@ -365,33 +368,58 @@ export function mergedPrs(task: KanbanTask, doneAt: number): Array<PrMention & {
 // ── Crons ────────────────────────────────────────────────────────────
 
 export interface CronLatest {
-  /** The latest run failed. */
+  /** The latest run failed, and nothing since says the job is well. */
   failed: boolean;
+  /** The job is failing now: that failure is the operator's to look at. */
+  failing: boolean;
+  /** The latest run went well. */
   ok: boolean;
   /** When that latest run ran. */
   at?: number;
+  /** A check of its trigger that went well after the latest run failed. */
+  checkedAt?: number;
+  /** The scheduled runs read for it, newest first. */
+  runs: CronRunEntry[];
   /** The run history's newest run is newer than the job's own last run. */
   fromHistory: boolean;
   newest?: CronRunEntry;
   error?: string;
 }
 
+/** Schedules that run once. The gateway switches such a job off after its run, however it went. */
+const ONE_TIME_SCHEDULES = new Set<string>(['at', 'on-exit']);
+/** How long a failed one-time job is listed: no later run can clear it. A failed task stays as long. */
+const ONE_TIME_FAILURE_MS = 7 * 86_400_000;
+
 /**
- * A job's latest state, the rule Now's Failing uses: skipped runs do not count, and the run
- * history overrides the job's own last status only when its newest run is later. A failure
+ * A job's latest state, the one rule for Now's Failing and Today: skipped runs do not count, and
+ * the run history overrides the job's own last status only when its newest run is later. A failure
  * followed by a good run is not failing.
+ *
+ * Nor is one followed by a good check. A job with a trigger looks every few minutes and seldom
+ * runs. A check that times out is recorded as a failed run, and the good checks after it are no
+ * runs: they leave the last status and only set the gateway's count of failures in a row to zero.
+ *
+ * A job that is off is not failing, except a one-time job, which the gateway itself switched off.
  */
-export function cronLatestState(job: CronJob, runs: CronRunEntry[] | undefined): CronLatest {
+export function cronLatestState(job: CronJob, runs: CronRunEntry[] | undefined, now: number): CronLatest {
   const lastRun = isoToMs(job.lastRun);
   const sorted = [...(runs ?? [])]
     .filter((entry) => !entry.manual && entry.status.toLowerCase() !== 'skipped')
     .sort((a, b) => b.at - a.at);
   const newest = sorted[0];
   const fromHistory = newest !== undefined && (lastRun === undefined || newest.at > lastRun);
+  const status = fromHistory ? newest.status : job.lastStatus;
+  const at = fromHistory ? newest.at : lastRun;
+  const checkedAt = isFailedCronStatus(status) ? goodCheckSince(job, at) : undefined;
+  const failed = isFailedCronStatus(status) && checkedAt === undefined;
   return {
-    failed: fromHistory ? isFailedCronStatus(newest.status) : isFailedCronStatus(job.lastStatus),
-    ok: fromHistory ? isOkCronStatus(newest.status) : isOkCronStatus(job.lastStatus),
-    at: fromHistory ? newest.at : lastRun,
+    failed,
+    failing: failed && (job.enabled || (ONE_TIME_SCHEDULES.has(job.scheduleKind) && now - (at ?? now) <= ONE_TIME_FAILURE_MS)),
+    ok: isOkCronStatus(status),
+    at,
+    checkedAt,
+    runs: sorted,
     fromHistory,
     newest,
     error: (fromHistory ? newest.error : undefined) ?? job.lastError,
@@ -608,7 +636,7 @@ export function buildDay(input: DayInput): Day {
     };
     for (const job of input.crons) {
       const entries = input.cronRuns[job.id] ?? [];
-      const latest = cronLatestState(job, entries);
+      const latest = cronLatestState(job, entries, now);
       const todays = entries.filter(entry => entry.at >= midnight && entry.at <= now + 60_000).sort((a, b) => a.at - b.at);
       const partial = input.partialJobs?.has(job.id) ?? false;
       const scheduled = todays.filter(entry => !entry.manual);
@@ -631,9 +659,10 @@ export function buildDay(input: DayInput): Day {
         : undefined;
       const cron: CronDay = {
         failing: isFailing,
-        enabled: job.enabled,
+        enabled: job.enabled || ONE_TIME_SCHEDULES.has(job.scheduleKind),
         failedAt: failures.map((entry) => entry.at),
         ...(recoveredAt !== undefined ? { recoveredAt } : {}),
+        ...(latest.checkedAt !== undefined ? { checkedAt: latest.checkedAt } : {}),
         okRuns: ok.length,
         failedRuns: failures.length,
         skippedRuns: skipped.length,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { KanbanTask, TaskRunLink } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
-import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import { normalizeCronJob, type CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
 import {
   buildAttention,
@@ -378,6 +378,19 @@ describe('buildAttention', () => {
       expect(again.blocked.map((item) => item.updatedAt)).toEqual([NOW - HOUR]);
     });
 
+    it('is told once, by the job, when the run was a job that runs in the chat', () => {
+      const ranAt = NOW - HOUR;
+      const job = normalizeCronJob({
+        id: 'c1', name: 'Morning', enabled: true, agentId: 'kim', sessionTarget: 'main', schedule: { kind: 'cron', expr: '0 9 * * *' },
+        payload: { kind: 'systemEvent', text: 'Good morning.' }, state: { lastRunAtMs: ranAt, lastRunStatus: 'error', lastError: 'Out of credits' },
+      });
+      const kinds = (row: Session) => buildAttention(input({ crons: [job], sessions: [row] })).blocked.map((item) => item.kind);
+      expect(kinds(failed(MAIN, ranAt + 90_000, { startedAt: ranAt + 2_000 }))).toEqual(['cron-failed']);
+      // Another run in that chat, and another agent's chat, are failures of their own.
+      expect(kinds(failed(MAIN, NOW - 60_000)).sort()).toEqual(['cron-failed', 'session-failed']);
+      expect(kinds(failed('agent:ops:main', ranAt + 90_000, { startedAt: ranAt + 2_000 })).sort()).toEqual(['cron-failed', 'session-failed']);
+    });
+
     it('a message turned down before its run began is a new failure, not the one already seen', () => {
       // The gateway records no run for it, so the row still tells of the run before.
       const row = failed(MAIN, NOW - 5 * HOUR, { status: 'done', lastRunError: undefined });
@@ -426,6 +439,22 @@ describe('buildAttention', () => {
       open: { type: 'cron', id: 'c1' },
     });
     expect(brief.blocked[0].detail).toMatchObject({ error: 'disk full', nextRun: NOW + 18 * HOUR });
+  });
+
+  it('a job is not failing after a check that went well, and a one-time job that failed is, though it is off', () => {
+    const lastRun = new Date(NOW - 6 * HOUR).toISOString();
+    const watcher = cron({ id: 'watch', scheduleKind: 'every', lastStatus: 'error', lastError: 'timed out', lastRun, consecutiveErrors: 0, lastTriggerEvalAtMs: NOW - 5 * 60_000 });
+    const once = cron({ id: 'once', name: 'Remind me', enabled: false, scheduleKind: 'at', lastStatus: 'error', lastError: 'Out of credits', lastRun, consecutiveErrors: 1 });
+    const brief = buildAttention(input({ crons: [watcher, once] }));
+    expect(brief.blocked.map((item) => [item.key, item.updatedAt, item.detail.error])).toEqual([
+      [`crons:once:cron-failed:${lastRun}`, NOW - 6 * HOUR, 'Out of credits'],
+    ]);
+    expect(brief.finished).toEqual([]);
+    const seen = buildAttention(input({ crons: [once], seen: new Set([brief.blocked[0].key]) }));
+    expect(seen.blocked).toEqual([]);
+    // Off for another reason than a failure, it stays out, also with a failure before its good run.
+    const runs = [{ at: NOW - HOUR, status: 'ok' }, { at: NOW - 2 * HOUR, status: 'error' }];
+    expect(all(buildAttention(input({ crons: [{ ...once, lastStatus: 'ok' }], cronRuns: { once: runs } })))).toEqual([]);
   });
 
   it('successful cron runs are never listed on Now', () => {

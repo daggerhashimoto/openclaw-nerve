@@ -638,15 +638,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // the run, since a short window that shares no row with the screen would
   // replace the transcript.
   const refreshRowsRef = useRef(false);
-  const scheduleHistoryRefresh = useCallback((what: 'rows' | 'run' = 'rows') => {
-    if (what === 'rows') refreshRowsRef.current = true;
+  // Whether it brings in a prompt. The answer may stream while the read is out, and no
+  // later read is due before that run's next tool or its end.
+  const refreshPromptRef = useRef(false);
+  const scheduleHistoryRefresh = useCallback((what: 'rows' | 'prompt' | 'run' = 'rows') => {
+    if (what !== 'run') refreshRowsRef.current = true;
+    if (what === 'prompt') refreshPromptRef.current = true;
     if (historyRefreshRef.current) clearTimeout(historyRefreshRef.current);
     const capturedSession = currentSessionRef.current;
     const capturedGeneration = getGeneration();
     historyRefreshRef.current = setTimeout(async () => {
       historyRefreshRef.current = null;
       const withRows = refreshRowsRef.current;
+      const withPrompt = refreshPromptRef.current;
       refreshRowsRef.current = false;
+      refreshPromptRef.current = false;
       try {
         await historyLoadRef.current;
         // A switch while the old history was loading already started its own
@@ -664,7 +670,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (capturedGeneration !== getGeneration()) return;
         // The read is united with the transcript held, and the rows made of it all
         // (an empty read is staged too: it can be the answer of another conversation, which absorbTail tells)
-        if (withRows && capturedRunEpoch === getRunEpoch()) {
+        if (withRows && (withPrompt || capturedRunEpoch === getRunEpoch())) {
           stageRead(capturedSession, read).apply({ merge: true });
         }
         // A short read carries the run's whole snapshot: a long one leaves the
@@ -892,7 +898,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // Rows of a run on screen are reconciled by its final; a new prompt (an inbound
         // channel message, another agent's message) shows as soon as it is committed.
         const runOnScreen = isGeneratingRef.current || activeRunIdRef.current !== null;
-        if (!runOnScreen || committed.role === 'user' || committed.fromAgent) scheduleHistoryRefresh();
+        if (committed.role === 'user' || committed.fromAgent) scheduleHistoryRefresh('prompt');
+        else if (!runOnScreen) scheduleHistoryRefresh();
         return;
       }
 

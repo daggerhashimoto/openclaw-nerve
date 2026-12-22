@@ -5,7 +5,7 @@ import {
 } from '@/features/sessions/sessionKeys';
 import type { AgentMessage, ChatMsg } from './types';
 
-const SEND_TOOL = 'sessions_send';
+export const AGENT_SEND_TOOL = 'sessions_send';
 
 /** Text longer than this, or with more lines, starts folded to its summary. */
 const FOLD_CHARS = 480;
@@ -13,6 +13,7 @@ const FOLD_LINES = 8;
 const EXCERPT_CHARS = 280;
 
 const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+const record = (value: unknown) => (value && typeof value === 'object' ? value as Record<string, unknown> : {});
 
 /**
  * The sender of a message another agent put in this chat with `sessions_send`. The gateway hands
@@ -21,7 +22,7 @@ const text = (value: unknown) => (typeof value === 'string' && value.trim() ? va
  */
 export function receivedAgentMessage(message: ChatMessage): AgentMessage | undefined {
   const { provenance, senderSession } = message;
-  if (provenance?.kind !== 'inter_session' || provenance.sourceTool !== SEND_TOOL) return undefined;
+  if (provenance?.kind !== 'inter_session' || provenance.sourceTool !== AGENT_SEND_TOOL) return undefined;
   return {
     direction: 'received',
     sessionKey: text(senderSession?.sessionKey) ?? text(provenance.sourceSessionKey),
@@ -33,34 +34,42 @@ export function receivedAgentMessage(message: ChatMessage): AgentMessage | undef
 
 /** The message a `sessions_send` call put in another agent's chat. */
 export function sentAgentMessage(tool: string, args: Record<string, unknown>): AgentMessage | undefined {
-  const body = text(args.message);
-  if (tool !== SEND_TOOL || !body) return undefined;
+  const words = text(args.message);
+  if (tool !== AGENT_SEND_TOOL || !words) return undefined;
   return {
     direction: 'sent',
     sessionKey: text(args.sessionKey),
     agentId: text(args.agentId),
     sessionLabel: text(args.label),
     summary: text(args.description),
-    text: body,
+    text: words,
   };
 }
 
-/** What the call's result adds: where the message really went, whether it arrived, and an answer that came back with it. */
-export function withSendResult(sent: AgentMessage, result: string, toolFailed: boolean): AgentMessage {
-  let answer: Record<string, unknown> = {};
+function readResult(result: string): Record<string, unknown> {
   try {
-    const parsed: unknown = JSON.parse(result);
-    if (parsed && typeof parsed === 'object') answer = parsed as Record<string, unknown>;
+    return record(JSON.parse(result));
   } catch {
-    // An error can come as plain text.
+    return {}; // An error can come as plain text.
   }
-  const failed = toolFailed || ['error', 'forbidden', 'not_delivered', 'unavailable'].includes(String(answer.status));
-  const error = failed ? text(answer.error) ?? text(result) ?? 'The gateway gave no reason.' : undefined;
+}
+
+/** The tool names its run in every result of its own. One that names none is a call cut off on the way. */
+function arrived({ status, runId, error, sentBeforeError, selfHold }: Record<string, unknown>): 'yes' | 'no' | 'unknown' {
+  if (sentBeforeError === true || status === 'timeout') return 'yes';
+  const unsure = !runId || record(selfHold).acceptance === 'uncertain' || String(error).includes('may have been accepted');
+  return unsure ? 'unknown' : 'no';
+}
+
+/** What the call's result adds: where the message went, whether it arrived, and an answer that came back with it. */
+export function withSendResult(sent: AgentMessage, result: string, toolFailed: boolean): AgentMessage {
+  const answer = readResult(result);
+  const failed = typeof answer.status === 'string' ? ['error', 'forbidden', 'timeout'].includes(answer.status) : toolFailed;
   return {
     ...sent,
     sessionKey: text(answer.sessionKey) ?? sent.sessionKey,
     reply: text(answer.reply),
-    ...(error && { error, unconfirmed: /may have been accepted|timed out/i.test(error) }),
+    problem: failed ? { reason: text(answer.error) ?? text(result) ?? 'No reason given.', arrived: arrived(answer) } : undefined,
   };
 }
 
@@ -69,8 +78,8 @@ export function agentMessageText(msg: ChatMsg): string {
 }
 
 export function isLongAgentMessage(msg: ChatMsg): boolean {
-  const body = agentMessageText(msg);
-  return body.length > FOLD_CHARS || body.split('\n').length > FOLD_LINES;
+  const words = agentMessageText(msg);
+  return words.length > FOLD_CHARS || words.split('\n').length > FOLD_LINES;
 }
 
 /** The sender's own summary, or else the start of the message without its markdown. */
@@ -102,15 +111,20 @@ export function describeAgentParty(
   mainAgentName: string,
 ): AgentParty {
   const find = (key: string) => sessions.find(session => getSessionKey(session) === key);
-  const id = agentId ?? sessionKey?.match(/^agent:([^:]+):/)?.[1];
   const session = sessionKey ? find(sessionKey) : undefined;
   const listed = Boolean(session);
-  const label = session ? getSessionDisplayLabel(session, mainAgentName) : undefined;
-  if (!id) return { name: sessionLabel ?? label ?? 'Another agent', listed };
+  const label = session && getSessionDisplayLabel(session, mainAgentName);
+  const id = sessionKey?.match(/^agent:([^:]+):/)?.[1] ?? agentId?.toLowerCase();
+  if (!id) return { name: label ?? sessionLabel ?? sessionKey ?? 'Another agent', listed };
 
   const name = getAgentDisplayName(find(`agent:${id}:main`), id, mainAgentName);
-  if (!sessionKey || isTopLevelAgentSessionKey(sessionKey)) return { name, agentId: id, listed };
-  const type = getSessionType(sessionKey);
-  const chat = sessionLabel ?? label ?? (type === 'subagent' ? 'subagent' : type === 'main' ? sessionKey.split(':').pop() : 'automation');
-  return { name, agentId: id, chat, listed };
+  if (!sessionKey) return { name, agentId: id, chat: sessionLabel, listed };
+  if (isTopLevelAgentSessionKey(sessionKey)) return { name, agentId: id, listed };
+  switch (getSessionType(sessionKey)) {
+    // The gateway names an automation by its job. The list may only know the run's id.
+    case 'cron':
+    case 'cron-run': return { name, agentId: id, chat: sessionLabel ?? label ?? 'automation', listed };
+    case 'subagent': return { name, agentId: id, chat: label ?? sessionLabel ?? 'subagent', listed };
+    default: return { name, agentId: id, chat: label ?? sessionLabel ?? sessionKey.split(':').pop(), listed };
+  }
 }

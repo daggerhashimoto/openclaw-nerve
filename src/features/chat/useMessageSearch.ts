@@ -49,7 +49,10 @@ export interface UseMessageSearchReturn {
  * which stays the call for copy, diffs and file previews.
  */
 function searchableTexts(msg: ChatMsg): string[] {
-  if (msg.agentMessage) return [agentMessageText(msg), msg.agentMessage.reply ?? ''];
+  if (msg.agentMessage) {
+    const { summary = '', reply = '', problem } = msg.agentMessage;
+    return [agentMessageText(msg), summary, reply, problem?.reason ?? ''];
+  }
   const texts = [msg.rawText];
   if (msg.toolResult !== undefined) texts.push(msg.toolResult);
   for (const entry of msg.toolGroup ?? []) {

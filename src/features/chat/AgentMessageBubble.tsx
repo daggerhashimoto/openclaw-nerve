@@ -32,6 +32,13 @@ interface AgentMessageBubbleProps {
 const linkClass =
   'cursor-pointer rounded-sm underline underline-offset-2 transition-colors duration-[120ms] hover:text-foreground max-sm:min-h-[44px]';
 
+/** What a sent message came to when the call reported a problem. */
+const OUTCOME = {
+  no: { label: 'Not delivered', tone: 'text-destructive' },
+  unknown: { label: 'Delivery unknown', tone: 'text-operator-text' },
+  yes: { label: 'No answer', tone: 'text-muted-foreground' },
+};
+
 function PartyName({ party, sender }: { party: PartyView; sender?: boolean }) {
   return (
     <span className={cn('min-w-0 truncate', sender && 'shrink-0 max-w-[55%]')}>
@@ -50,13 +57,17 @@ export function AgentMessageBubble({
   msg, from, to, isCollapsed, onToggle, onOpenChat, pinned, onPin, searchQuery, isCurrentMatch, children,
 }: AgentMessageBubbleProps) {
   const [copied, setCopied] = useState(false);
-  const { direction, error, unconfirmed, reply } = msg.agentMessage!;
+  const { direction, summary, problem, reply } = msg.agentMessage!;
   const other = direction === 'received' ? from : to;
   const time = msg.timestamp.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  const problem = error && (unconfirmed ? 'Delivery unknown' : 'Not delivered');
+  const outcome = problem && OUTCOME[problem.arrived];
 
   const spoken = (party: PartyView) => [party.name, party.chat].filter(Boolean).join(', ');
-  const label = [`${spoken(from)} to ${spoken(to)}`, time, problem].filter(Boolean).join(', ');
+  const label = [`${spoken(from)} to ${spoken(to)}`, time, outcome?.label].filter(Boolean).join(', ');
+
+  // Search opens the row it stops at. Words only the summary has stay in view above the message.
+  const holds = (words?: string) => Boolean(searchQuery?.trim() && words?.toLowerCase().includes(searchQuery.toLowerCase()));
+  const foundInSummary = holds(summary) && !holds(agentMessageText(msg)) && !holds(reply);
 
   async function copy() {
     try {
@@ -77,7 +88,7 @@ export function AgentMessageBubble({
         <div className="flex min-h-[var(--row-unit)] min-w-0 items-center gap-2 text-[0.867rem]">
           <button type="button" aria-label={label} aria-expanded={!isCollapsed} onClick={onToggle}
             className="flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-sm text-left max-sm:min-h-[44px]">
-            <Pane state={error && !unconfirmed ? 'error' : 'off'} size="sm" className="absolute left-0 sm:top-[1.1rem]" hue={from.hue} />
+            <Pane state={problem?.arrived === 'no' ? 'error' : 'off'} size="sm" className="absolute left-0 sm:top-[1.1rem]" hue={from.hue} />
             <span className="flex min-w-0 items-center gap-1.5">
               <PartyName party={from} sender />
               <ArrowRight size={13} className="shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -86,7 +97,7 @@ export function AgentMessageBubble({
             <span className="shrink-0 font-mono text-[0.8rem] tabular text-muted-foreground">
               {time}
             </span>
-            {problem && <span className={cn('shrink-0 text-[0.8rem]', unconfirmed ? 'text-operator-text' : 'text-destructive')}>{problem}</span>}
+            {outcome && <span className={cn('shrink-0 text-[0.8rem]', outcome.tone)}>{outcome.label}</span>}
           </button>
           {onPin && (
             <button type="button" onClick={onPin} className="night-pin" aria-pressed={pinned}
@@ -100,10 +111,17 @@ export function AgentMessageBubble({
             {copied ? 'Copied' : 'Copy'}
           </button>
         </div>
-        {isCollapsed
-          ? <p className="m-0 mt-0.5 text-[1rem] leading-[1.6] text-foreground [overflow-wrap:anywhere]">{agentMessageGist(msg)}</p>
-          : <div className="msg-content relative mt-0.5">{children}</div>}
-        {error && <p className="m-0 mt-1.5 text-[0.8rem] text-muted-foreground [overflow-wrap:anywhere]">{error}</p>}
+        {(isCollapsed || foundInSummary) && (
+          <p className="m-0 mt-0.5 text-[1rem] leading-[1.6] text-foreground [overflow-wrap:anywhere]">
+            <SearchHighlight text={agentMessageGist(msg)} query={searchQuery} />
+          </p>
+        )}
+        {!isCollapsed && <div className="msg-content relative mt-0.5">{children}</div>}
+        {problem && (
+          <p className="m-0 mt-1.5 text-[0.8rem] text-muted-foreground [overflow-wrap:anywhere]">
+            <SearchHighlight text={problem.reason} query={searchQuery} />
+          </p>
+        )}
         {!isCollapsed && reply && (
           <div className="mt-2 border-t border-border pt-2">
             <p className="m-0 mb-1 text-[0.8rem] text-muted-foreground">{to.name} answered</p>

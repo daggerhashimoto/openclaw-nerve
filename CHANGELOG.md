@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Messages between agents have their own look in chat. A message another agent sent sits on a neutral plate headed with both names in their colours, such as Linus → Kim, instead of appearing under the chat's own agent, and a message this chat's agent sent looks the same instead of hiding among the tool calls. A long one starts folded to the sender's summary, Open Linus's chat takes you to the other side while that chat exists, and a sent message that did not arrive says so. Subagent reports and automation results look as before
+- Messages between agents have their own look in chat. A message another agent sent sits on a neutral plate headed with both names in their colours, such as Linus → Kim, instead of appearing under the chat's own agent, and a message this chat's agent sent looks the same instead of hiding among the tool calls. A long one starts folded to the sender's summary, Open Linus's chat takes you to the other side while that chat exists, and a sent message says when it was not delivered, when that is unknown, or when no answer came back. Subagent reports and automation results look as before
 
 ### Fixed
 

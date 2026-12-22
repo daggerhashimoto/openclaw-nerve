@@ -153,9 +153,8 @@ export interface AgentMessage {
   summary?: string;
   /** On a sent message: its words. A received one holds them in rawText. */
   text?: string;
-  /** Why a sent message did not arrive. With `unconfirmed` it may have. */
-  error?: string;
-  unconfirmed?: boolean;
+  /** What went wrong with a sent message, in the gateway's words, and whether it arrived all the same. */
+  problem?: { reason: string; arrived: 'yes' | 'no' | 'unknown' };
   /** An answer the call waited for. */
   reply?: string;
 }

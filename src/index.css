@@ -1145,10 +1145,12 @@ html[data-performance="on"] .live-tool-shimmer {
   }
 }
 @media (forced-colors: active) {
+  .live-tool-text {
+    animation: none;
+  }
   .live-tool-shimmer {
     color: CanvasText;
     background: none;
-    animation: none;
   }
 }
 

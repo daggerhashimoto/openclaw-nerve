@@ -233,6 +233,54 @@ describe('ChatContext with runs started outside Nerve (#334)', () => {
     expect(getChat().messages.map((m) => m.rawText)).toEqual(['Earlier', 'Hi from Telegram', 'Hello back']);
   });
 
+  describe('tool calls the gateway sends as session.tool', () => {
+    // Captured from the gateway: a run that a finished background task started has no connection
+    // of its own, so its tool frames go to the session watchers under this name.
+    const start = (id: string, title: string) => agent('tool', {
+      phase: 'start', name: 'exec', toolCallId: id, args: { command: 'gh run view 12', title, awaitResults: true },
+    });
+    const result = (id: string) => agent('tool', { phase: 'result', name: 'exec', toolCallId: id, isError: false, result: {} });
+
+    it('shows them live, in the words the agent gave them', async () => {
+      const { emit, getChat } = await setup([earlier]);
+      emit('agent', agent('lifecycle', { phase: 'start', startedAt: NOW }));
+
+      emit('session.tool', start('tc-1', 'Read CI result'));
+      await waitFor(() => expect(getChat().processingStage).toBe('tool_use'));
+      expect(getChat().activityLog).toMatchObject([{ id: 'tc-1', explanation: 'Read CI result', phase: 'running' }]);
+      expect(getChat().currentToolDescription).toBe('Read CI result');
+
+      emit('session.tool', result('tc-1'));
+      await waitFor(() => expect(getChat().activityLog).toMatchObject([{ id: 'tc-1', phase: 'completed' }]));
+
+      emit('agent', agent('lifecycle', { phase: 'end', startedAt: NOW, endedAt: NOW + 2_100 }));
+      await waitFor(() => expect(getChat().isGenerating).toBe(false));
+      expect(getChat().activityLog).toEqual([]);
+    });
+
+    it('puts a run on screen when its start was missed', async () => {
+      const { emit, getChat } = await setup([earlier]);
+      emit('session.tool', start('tc-1', 'Read CI result'));
+      await waitFor(() => expect(getChat().isGenerating).toBe(true));
+      expect(getChat().activityLog).toHaveLength(1);
+    });
+
+    it('counts a call reported started twice once', async () => {
+      const { emit, getChat } = await setup([earlier]);
+      emit('session.tool', start('tc-1', 'Read'));
+      emit('session.tool', start('tc-1', 'Read CI result'));
+      await waitFor(() => expect(getChat().activityLog).toMatchObject([{ id: 'tc-1', explanation: 'Read CI result' }]));
+    });
+
+    it('leaves the open chat alone when they belong to another session', async () => {
+      const { emit, getChat, settle } = await setup([earlier]);
+      emit('session.tool', { ...start('tc-1', 'Read CI result'), sessionKey: OTHER });
+      await settle();
+      expect(getChat().isGenerating).toBe(false);
+      expect(getChat().activityLog).toEqual([]);
+    });
+  });
+
   it('brings in rows committed while no run is on screen', async () => {
     // For example a subagent coordination run, which the gateway never streams to anyone.
     const history: unknown[] = [earlier];
@@ -385,6 +433,8 @@ describe('ChatContext with runs started outside Nerve (#334)', () => {
       const loads = calls('chat.history').length;
 
       emit('agent', heartbeatAgent('lifecycle', { phase: 'start', startedAt: NOW }));
+      expectQuiet(getChat());
+      emit('session.tool', heartbeatAgent('tool', { phase: 'start', name: 'read', toolCallId: 'hb-tc-1', args: { path: 'a.md' } }));
       expectQuiet(getChat());
       emit('agent', heartbeatAgent('item', { kind: 'tool', phase: 'end', name: 'read', toolCallId: 'hb-tc-1', status: 'completed' }));
       emit('agent', heartbeatAgent('lifecycle', { phase: 'end', startedAt: NOW, endedAt: NOW + 3_000 }));

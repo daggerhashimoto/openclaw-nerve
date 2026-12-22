@@ -342,6 +342,7 @@ A room opens on its newest entries and reads further back as the reader scrolls,
 | `connect.challenge` | Starts the handshake (`{ nonce }`) |
 | `chat` | Run state for a session: `started` (protocol v4 gateways send repeated `status` frames instead), `delta` (`deltaText`, with a `message` snapshot on the first frame; a room opened mid-reply can get bare appends first, and takes the text before them from the run's `inFlightRun` snapshot in history), `final`, `aborted`, `error` |
 | `agent` | Agent streams: `lifecycle`, `tool` (start and result), `assistant` |
+| `session.tool` | A tool call of a run another connection started, or none did; the open session reads it as an `agent` tool event |
 | `session.message` | A row committed to a subscribed session's transcript |
 | `sessions.changed` | With `phase: "message"`, reports a committed row the gateway could not send as `session.message` |
 | `cron` | A cron job fired |

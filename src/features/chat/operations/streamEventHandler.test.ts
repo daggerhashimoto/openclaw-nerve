@@ -440,8 +440,8 @@ describe('buildActivityLogEntry', () => {
 describe('markToolCompleted', () => {
   it('marks the matching tool as completed', () => {
     const log = [
-      { id: 'tc-1', toolName: 'read', description: 'Reading', startedAt: 1, phase: 'running' as const },
-      { id: 'tc-2', toolName: 'write', description: 'Writing', startedAt: 2, phase: 'running' as const },
+      { id: 'tc-1', toolName: 'read', description: 'Reading', explanation: 'Reading', startedAt: 1, phase: 'running' as const },
+      { id: 'tc-2', toolName: 'write', description: 'Writing', explanation: 'Writing', startedAt: 2, phase: 'running' as const },
     ];
     const updated = markToolCompleted(log, 'tc-1');
     expect(updated[0].phase).toBe('completed');
@@ -451,17 +451,20 @@ describe('markToolCompleted', () => {
 
   it('returns unchanged log when id not found', () => {
     const log = [
-      { id: 'tc-1', toolName: 'read', description: 'Reading', startedAt: 1, phase: 'running' as const },
+      { id: 'tc-1', toolName: 'read', description: 'Reading', explanation: 'Reading', startedAt: 1, phase: 'running' as const },
     ];
     const updated = markToolCompleted(log, 'tc-999');
     expect(updated[0].phase).toBe('running');
   });
 
-  it('takes a better description when the result supplies one', () => {
+  it('takes better words when the result supplies them', () => {
     const log = [
-      { id: 'tc-1', toolName: 'web_search', description: 'searching the web', startedAt: 1, phase: 'running' as const },
+      { id: 'tc-1', toolName: 'web_search', description: 'searching the web', explanation: 'searching the web', startedAt: 1, phase: 'running' as const },
     ];
-    const updated = markToolCompleted(log, 'tc-1', 'searching: OpenClaw gateway release notes');
+    const updated = markToolCompleted(log, 'tc-1', {
+      description: 'searching: OpenClaw gateway release notes',
+      explanation: 'Searching the web for “OpenClaw gateway release notes”',
+    });
     expect(updated[0]).toMatchObject({ phase: 'completed', description: 'searching: OpenClaw gateway release notes' });
     expect(markToolCompleted(log, 'tc-1', null)[0].description).toBe('searching the web');
   });
@@ -473,7 +476,7 @@ describe('describeToolResult', () => {
       name: 'web_search',
       phase: 'result',
       result: { status: 'completed', action: 'findInPage', pattern: 'Local embeddings' },
-    } as never)).toBe('finding in page: Local embeddings');
+    } as never)?.description).toBe('finding in page: Local embeddings');
   });
 
   // Result frames as a 2026.9 gateway sends them with the Codex harness.
@@ -481,14 +484,14 @@ describe('describeToolResult', () => {
     expect(describeToolResult({
       phase: 'result', name: 'web_search', toolCallId: 'exec-1',
       result: { status: 'completed', query: 'OpenClaw gateway release notes' },
-    })).toBe('searching: OpenClaw gateway release notes');
+    })?.description).toBe('searching: OpenClaw gateway release notes');
   });
 
   it('names the text a find-in-page looks for', () => {
     expect(describeToolResult({
       phase: 'result', name: 'web_search', toolCallId: 'exec-4',
       result: { status: 'completed', query: "'Local embeddings' in https://docs.openclaw.ai/x", action: 'findInPage', url: 'https://docs.openclaw.ai/x', pattern: 'Local embeddings' },
-    })).toBe('finding in page: Local embeddings');
+    })?.description).toBe('finding in page: Local embeddings');
   });
 
   it('leaves other results alone', () => {
@@ -502,22 +505,42 @@ describe('describeToolResult', () => {
 
 describe('appendActivityEntry', () => {
   it('appends entry to log', () => {
-    const log = [{ id: '1', toolName: 'a', description: 'a', startedAt: 1, phase: 'running' as const }];
-    const entry = { id: '2', toolName: 'b', description: 'b', startedAt: 2, phase: 'running' as const };
+    const log = [{ id: '1', toolName: 'a', description: 'a', explanation: 'a', startedAt: 1, phase: 'running' as const }];
+    const entry = { id: '2', toolName: 'b', description: 'b', explanation: 'b', startedAt: 2, phase: 'running' as const };
     const result = appendActivityEntry(log, entry);
     expect(result).toHaveLength(2);
     expect(result[1].id).toBe('2');
   });
 
-  it('caps at maxEntries', () => {
-    const log = Array.from({ length: 6 }, (_, i) => ({
-      id: String(i), toolName: 'x', description: 'x', startedAt: i, phase: 'running' as const,
-    }));
-    const entry = { id: '7', toolName: 'x', description: 'x', startedAt: 7, phase: 'running' as const };
-    const result = appendActivityEntry(log, entry, 6);
-    expect(result).toHaveLength(6);
-    expect(result[5].id).toBe('7');
-    expect(result[0].id).toBe('1');
+  const call = (id: number, phase: 'running' | 'completed') => ({
+    id: String(id), toolName: 'x', description: 'x', explanation: 'x', startedAt: id, phase,
+  });
+  const ids = (log: Array<{ id: string }>) => log.map((entry) => entry.id);
+
+  it('caps at maxEntries, dropping the oldest finished call', () => {
+    const log = Array.from({ length: 6 }, (_, i) => call(i, 'completed'));
+    expect(ids(appendActivityEntry(log, call(7, 'running'), 6))).toEqual(['1', '2', '3', '4', '5', '7']);
+  });
+
+  it('keeps every call still out, however many calls came after it', () => {
+    const log = [call(0, 'running'), ...Array.from({ length: 5 }, (_, i) => call(i + 1, 'completed'))];
+    expect(ids(appendActivityEntry(log, call(7, 'running'), 6))).toEqual(['0', '2', '3', '4', '5', '7']);
+    const eight = Array.from({ length: 8 }, (_, i) => call(i, 'running'));
+    expect(appendActivityEntry(eight, call(9, 'running'), 6)).toHaveLength(9);
+  });
+
+  it('stops somewhere when no result ever arrives', () => {
+    const lost = Array.from({ length: 60 }, (_, i) => call(i, 'running'));
+    const kept = appendActivityEntry(lost, call(99, 'running'), 6);
+    expect(kept).toHaveLength(24);
+    expect(kept.at(-1)?.id).toBe('99');
+  });
+
+  it('replaces a call reported started again and keeps its clock', () => {
+    const again = { ...call(1, 'running'), explanation: 'Read CI result', startedAt: 50 };
+    expect(appendActivityEntry([call(1, 'running'), call(2, 'running')], again)).toEqual([
+      call(2, 'running'), { ...again, startedAt: 1 },
+    ]);
   });
 });
 

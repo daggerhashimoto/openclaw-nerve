@@ -42,7 +42,7 @@ export function useChatStreaming() {
   // Derive currentToolDescription from activityLog — no separate state needed
   const currentToolDescription = useMemo(() => {
     const lastRunning = [...activityLog].reverse().find(e => e.phase === 'running');
-    return lastRunning ? lastRunning.description : null;
+    return lastRunning ? lastRunning.explanation : null;
   }, [activityLog]);
 
   const clearScheduledStreamFlush = useCallback(() => {
@@ -115,9 +115,9 @@ export function useChatStreaming() {
     }
   }, []);
 
-  /** Mark a tool as completed in the activity log, with the result's description when it has a better one. */
-  const completeActivityEntry = useCallback((toolCallId: string, description?: string | null) => {
-    setActivityLog(prev => markToolCompleted(prev, toolCallId, description));
+  /** Mark a tool as completed in the activity log, with the result's words when it has better ones. */
+  const completeActivityEntry = useCallback((toolCallId: string, words?: Parameters<typeof markToolCompleted>[2]) => {
+    setActivityLog(prev => markToolCompleted(prev, toolCallId, words));
   }, []);
 
   // ─── Thinking duration tracking ───────────────────────────────────────────────

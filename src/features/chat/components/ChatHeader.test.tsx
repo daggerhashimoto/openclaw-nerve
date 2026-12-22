@@ -126,14 +126,13 @@ describe('ChatHeader', () => {
         onAbort={mockOnAbort}
         isGenerating={true}
         processingStage="tool_use"
-        currentToolDescription="exec: openclaw cron run nightly-backup"
+        currentToolDescription="Running the nightly backup"
         elapsedMs={14_000}
       />
     );
 
     const runState = screen.getByTestId('chat-run-state');
-    expect(runState).toHaveTextContent('Running:');
-    expect(runState).toHaveTextContent('exec: openclaw cron run nightly-backup');
+    expect(runState).toHaveTextContent(/^Running the nightly backup00:14/);
     expect(runState).toHaveTextContent('00:14');
     expect(runState.querySelector('.pane')).toHaveAttribute('data-state', 'live');
   });
@@ -154,7 +153,7 @@ describe('ChatHeader', () => {
 
     const runState = screen.getByTestId('chat-run-state');
     expect(runState).toHaveTextContent('Thinking');
-    expect(runState).not.toHaveTextContent('Running:');
+    expect(runState).not.toHaveTextContent('Running');
   });
 
   it('shows the file browser expand button when provided', () => {
@@ -497,7 +496,7 @@ describe('ChatHeader', () => {
         onAbort={mockOnAbort}
         isGenerating={true}
         processingStage="tool_use"
-        currentToolDescription="exec: npm test"
+        currentToolDescription="Running the tests"
       />
     );
 

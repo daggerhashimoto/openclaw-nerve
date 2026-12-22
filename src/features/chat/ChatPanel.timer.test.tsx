@@ -94,7 +94,7 @@ describe('ChatPanel thinking elapsed timer', () => {
 
   it.each(['', '<p>Answer</p>'])('pauses tool time offscreen and catches up on return (stream %j)', (html) => {
     const activityLog = [
-      { id: 'read', toolName: 'read', description: 'Read', startedAt: NOW - 2000, phase: 'running' as const },
+      { id: 'read', toolName: 'read', description: 'Read', explanation: 'Reading a file', startedAt: NOW - 2000, phase: 'running' as const },
     ];
     const view = (visible: boolean) => (
       <ChatPanel
@@ -106,7 +106,7 @@ describe('ChatPanel thinking elapsed timer', () => {
         backEnabled={visible}
       />
     );
-    const toolTime = () => within(screen.getByRole('group', { name: 'Recent tool calls' }))
+    const toolTime = () => within(screen.getByRole('group', { name: 'Current tool call' }))
       .getByText(/^\d{2}:\d{2}$/).textContent;
     const { rerender } = render(view(true));
     expect(toolTime()).toBe('00:02');
@@ -130,6 +130,19 @@ describe('ChatPanel thinking elapsed timer', () => {
     } finally {
       visibility.mockRestore();
     }
+  });
+
+  it('holds the tool line in place when the first words arrive', () => {
+    const activityLog = [
+      { id: 'read', toolName: 'read', description: 'reading a.ts', explanation: 'Reading a.ts', startedAt: NOW, phase: 'running' as const },
+    ];
+    const view = (html: string) => (
+      <ChatPanel {...baseProps} stream={{ html }} isGenerating runStartedAt={NOW} activityLog={activityLog} />
+    );
+    const { rerender } = render(view(''));
+    const line = screen.getByRole('group', { name: 'Current tool call' });
+    rerender(view('<p>Answer</p>'));
+    expect(screen.getByRole('group', { name: 'Current tool call' })).toBe(line);
   });
 
   it('shows the elapsed duration immediately from runStartedAt without a 00:00 flash', () => {

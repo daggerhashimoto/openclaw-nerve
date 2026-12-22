@@ -27,7 +27,7 @@ const capture = {
 };
 
 const entry = (id: string, startedAt: number, phase: 'running' | 'completed' = 'running'): ActivityLogEntry => ({
-  id, toolName: 'exec', description: id, startedAt, phase,
+  id, toolName: 'exec', description: id, explanation: id, startedAt, phase,
 });
 
 describe('readRunReport', () => {
@@ -62,8 +62,11 @@ describe('readRunReport', () => {
 
 describe('activityFromRunEvents', () => {
   it('keeps the last six calls, as the live log does', () => {
-    const events = Array.from({ length: 8 }, (_, i) => event(i, T0 + i, 'tool', { phase: 'start', name: 'exec', toolCallId: `tc-${i}` }));
+    const events = Array.from({ length: 8 }, (_, i) => ['start', 'result'].map((phase, j) => (
+      event(2 * i + j, T0 + 2 * i + j, 'tool', { phase, name: 'exec', toolCallId: `tc-${i}` })))).flat();
     expect(activityFromRunEvents(events).map((e) => e.id)).toEqual(['tc-2', 'tc-3', 'tc-4', 'tc-5', 'tc-6', 'tc-7']);
+    // Eight at once are eight calls still out, so none is dropped.
+    expect(activityFromRunEvents(events.filter((e) => e.data.phase === 'start'))).toHaveLength(8);
   });
 
   it('skips events it cannot read', () => {
@@ -90,13 +93,15 @@ describe('mergeActivity', () => {
 });
 
 describe('a run with more calls than the log shows', () => {
-  it('is still using a tool when the call out has dropped off the shown six', () => {
+  it('is still using a tool, and still has it, when six later calls have ended', () => {
     const events = [
       ...Array.from({ length: 7 }, (_, i) => event(i, T0 + i, 'tool', { phase: 'start', name: 'exec', toolCallId: `tc-${i}` })),
       ...Array.from({ length: 6 }, (_, i) => event(10 + i, T0 + 100 + i, 'tool', { phase: 'result', name: 'exec', toolCallId: `tc-${i + 1}` })),
     ];
     const run = readRunReport({ messages: [], inFlightRun: { runId: 'run-1', text: 'Partial', startedAt: T0, events } }).run!;
-    expect(run.activity.map((e) => e.phase)).toEqual(Array(6).fill('completed'));
+    expect(run.activity.map((e) => [e.id, e.phase])).toEqual([
+      ['tc-0', 'running'], ...[2, 3, 4, 5, 6].map((i) => [`tc-${i}`, 'completed']),
+    ]);
     expect(stageOfRun(run)).toBe('tool_use');
   });
 });

@@ -1,4 +1,4 @@
-export { ActivityLog } from './ActivityLog';
+export { LiveToolLine } from './LiveToolLine';
 export { ChatHeader } from './ChatHeader';
 export { ToolGroupBlock } from './ToolGroupBlock';
 export { HeartbeatPulse } from './HeartbeatPulse';

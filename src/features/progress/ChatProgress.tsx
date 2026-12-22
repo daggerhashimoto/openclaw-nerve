@@ -38,7 +38,8 @@ function savingRun(choice: Choice, card: ProgressCard, { startedAt = 0, endedAt,
   if (updatedAt !== undefined) {
     if (startedAt > observedThrough) {
       if (updatedAt >= startedAt) return 'later';
-      if (updatedAt <= observedThrough) return 'same';
+      // A save from before the run that was active at the choice belongs to the run the card was from.
+      if (updatedAt <= observedThrough || startedAt === choice.startedAt) return 'same';
       // Another run may have come and gone while this page was closed.
       if (idleRevision === undefined) return 'unknown';
       return card.revision > idleRevision ? 'later' : 'same';
@@ -52,16 +53,16 @@ function savingRun(choice: Choice, card: ProgressCard, { startedAt = 0, endedAt,
 }
 
 function startsNewTask(choice: Choice, card: ProgressCard, run: ReturnType<typeof savingRun>) {
-  // Revisions only grow for one progress store. A lower one means the store was reset or replaced,
-  // so the dismissed card is gone and this one is new.
-  if (card.revision < choice.revision) return true;
-  if (card.revision === choice.revision) {
-    // A deleted and recreated session counts from one again and can reach the same revision.
-    return card.updatedAt !== undefined && choice.updatedAt !== undefined && card.updatedAt !== choice.updatedAt;
+  if (card.revision <= choice.revision) {
+    // Revisions only grow for one progress store. One that does not, in a later save, means the store was
+    // reset or replaced. In an earlier save, another tab chose on a card this one has not read yet.
+    const lower = card.revision < choice.revision;
+    if (card.updatedAt === undefined || choice.updatedAt === undefined) return lower;
+    return card.updatedAt > choice.updatedAt || (lower && card.updatedAt === choice.updatedAt);
   }
   if (!choice.plan || !card.steps.length) return run !== 'same';
   const plan = toPlan(card.steps);
-  return !(run === 'later' ? continuesPlan(choice.plan, plan) : sharesMostSteps(choice.plan, plan));
+  return !(run === 'same' ? sharesMostSteps(choice.plan, plan) : continuesPlan(choice.plan, plan));
 }
 
 type Update = { baseline: number } & (
@@ -137,8 +138,10 @@ export function ChatProgress({ active, session, agentId, runStartedAt, compact, 
   }, [setDismissals]);
   const choose = useCallback((next?: Choice) => {
     if (next?.mode === 'dismissed') {
-      const { revision, updatedAt, observedThrough, idleRevision, plan, cleared } = next;
-      changeDismissals(current => withDismissal(current, cardKey, { revision, updatedAt, observedThrough, idleRevision, plan, cleared }));
+      const { revision, updatedAt, observedThrough, startedAt, idleRevision, plan, cleared } = next;
+      changeDismissals(current => withDismissal(current, cardKey, {
+        revision, updatedAt, observedThrough, startedAt, idleRevision, plan, cleared,
+      }));
       edit(current => current.choice ? { ...current, choice: undefined } : current);
     } else {
       // Another tab may have dismissed a newer card since.
@@ -215,18 +218,22 @@ function SessionProgress(props: SessionProgressProps) {
   useEffect(() => {
     if (!choice || !card) return;
     // The dismissed task goes on, in its own run or a later one. Later plans are compared with its latest.
-    const goesOn = card.revision > choice.revision && (savedIn === 'later' || (!runEnded && choice.idleRevision === undefined));
+    // While that run may be over, only a save from before its end is known to be its own.
+    const beforeEnd = card.updatedAt !== undefined && card.updatedAt <= endedAt;
+    const goesOn = card.revision > choice.revision
+      && (savedIn !== 'same' || beforeEnd || (!runEnded && choice.idleRevision === undefined));
     if (newTask) onChoose(undefined);
     else if (choice.mode === 'dismissed' && goesOn) {
       onChoose({
-        mode: 'dismissed', revision: card.revision, updatedAt: card.updatedAt,
+        mode: 'dismissed', revision: card.revision, updatedAt: card.updatedAt, startedAt,
         observedThrough: Math.max(choice.observedThrough, card.updatedAt ?? Math.max(startedAt ?? 0, runStartedAt ?? 0)),
+        idleRevision: beforeEnd ? card.revision : undefined,
         plan: card.steps.length ? toPlan(card.steps) : choice.plan,
       });
-    } else if (!running && choice.idleRevision !== card.revision) {
+    } else if (!running && card.revision >= choice.revision && card.revision > (choice.idleRevision ?? 0)) {
       onChoose({ ...choice, idleRevision: card.revision });
     }
-  }, [choice, card, newTask, savedIn, running, runEnded, startedAt, runStartedAt, onChoose]);
+  }, [choice, card, newTask, savedIn, running, runEnded, startedAt, endedAt, runStartedAt, onChoose]);
 
   // Acceptance only queues a request. A newer saved revision confirms the response.
   const answered = update && update.status !== 'sending' && card && card.revision > update.baseline;
@@ -251,7 +258,7 @@ function SessionProgress(props: SessionProgressProps) {
   const mode = newTask ? undefined : choice?.mode;
   if (!card || !summary || finished || mode === 'dismissed') return stale ? <ProgressReadError reload={reload} /> : null;
   const choose = (mode: Choice['mode'], dismissed?: Pick<Choice, 'plan' | 'cleared'>) => onChoose({
-    mode, revision: card.revision, updatedAt,
+    mode, revision: card.revision, updatedAt, startedAt,
     observedThrough: fromOlderRun ? updatedAt : Math.max(updatedAt ?? 0, startedAt || runStartedAt || 0),
     ...dismissed,
   });

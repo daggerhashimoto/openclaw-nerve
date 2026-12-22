@@ -4,7 +4,7 @@ import {
 } from './dismissals';
 
 const dismissal: Dismissal = {
-  revision: 4, updatedAt: 150, observedThrough: 200, idleRevision: 5, plan: [{ text: 'fix', done: true }], cleared: true,
+  revision: 4, updatedAt: 150, observedThrough: 200, startedAt: 100, idleRevision: 5, plan: [{ text: 'fix', done: true }], cleared: true,
 };
 const save = (card: string, value = dismissal) => updateStoredDismissals(current => withDismissal(current, card, value));
 
@@ -40,7 +40,7 @@ describe('saved card dismissals', () => {
     localStorage.setItem(DISMISSALS_KEY, JSON.stringify({
       good: dismissal, none: null, zero: { ...dismissal, revision: 0 }, text: { ...dismissal, revision: '4' },
       unseen: { revision: 4 },
-      extra: { ...dismissal, updatedAt: 'now', idleRevision: -1, plan: [{ text: 'fix' }], cleared: 'yes', mode: 'open' },
+      extra: { ...dismissal, updatedAt: 'now', startedAt: null, idleRevision: -1, plan: [{ text: 'fix' }], cleared: 'yes', mode: 'open' },
     }));
     expect(readDismissals()).toEqual({ good: dismissal, extra: { revision: 4, observedThrough: 200 } });
   });

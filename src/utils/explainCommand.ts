@@ -29,8 +29,10 @@ const look = ranked(1);
 const change = ranked(2);
 /** Runs a script of the project or the agent's own. */
 const run = ranked(3);
-/** What the others are there for: tests, builds, commits, installs, restarts, anything sent out. */
+/** What the others are there for: tests, builds, commits, installs. */
 const main = ranked(4);
+/** Goes out into the world or takes something down: a push, a release, a message, a restart. */
+const reach = ranked(5);
 
 const TESTS = main('Running the tests');
 const BUILD = main('Building the project');
@@ -106,7 +108,7 @@ const SCRIPTS: Record<string, Step> = {
   test: TESTS, tests: TESTS, build: BUILD, lint: LINT, typecheck: TYPES, format: FORMAT, fmt: FORMAT,
   dev: APP, start: APP, serve: APP, preview: APP,
   clean: change('Cleaning up build files'),
-  deploy: main('Deploying the project'),
+  deploy: reach('Deploying the project'),
 };
 
 const SCRIPT_FILE = /^[^\s'"]+\.(?:py|[cm]?[jt]sx?|rb|php|pl|sh|bash)$/;
@@ -122,7 +124,7 @@ const PACKAGE_VERBS: Record<string, Step> = {
   install: INSTALL, i: INSTALL, ci: INSTALL, add: INSTALL, sync: INSTALL,
   uninstall: REMOVE, remove: REMOVE, rm: REMOVE, un: REMOVE, purge: REMOVE, autoremove: REMOVE,
   update: UPDATE, upgrade: UPDATE, up: UPDATE, 'dist-upgrade': UPDATE, 'full-upgrade': UPDATE,
-  publish: main('Publishing a package'),
+  publish: reach('Publishing a package'),
   list: PACKAGES, ls: PACKAGES, show: PACKAGES, view: PACKAGES, info: PACKAGES, search: PACKAGES,
   outdated: PACKAGES, why: PACKAGES, audit: PACKAGES, freeze: PACKAGES, policy: PACKAGES,
 };
@@ -173,11 +175,15 @@ const PYTHON_MODULES: Record<string, Step> = {
   'http.server': run('Starting a local web server'),
 };
 
+/** `-c`, `-e`, `-pe`: the next argument is the code itself. */
+const CODE_FLAG = /^-(?:[0-9a-z]{0,5}[ce]|-eval|-print)$/;
+
 /** Runs code from a file, or a few lines given on the spot. */
 const interpreter: Explain = (args, command) => {
   if (args.includes('--test')) return TESTS;
-  const at = args.findIndex((arg) => arg === '-m' || SCRIPT_FILE.test(arg));
-  if (at < 0) return look(SHORT_SCRIPT);
+  const at = args.findIndex((arg) => arg === '-m' || CODE_FLAG.test(arg) || SCRIPT_FILE.test(arg));
+  // Lines given on the spot may change anything. After a pipe they pick through what comes in.
+  if (at < 0 || CODE_FLAG.test(args[at])) return (command.serving ? look : change)(SHORT_SCRIPT);
   if (args[at] !== '-m') return explainScript(args[at]);
   const module = args[at + 1];
   return own(PYTHON_MODULES, module)
@@ -185,22 +191,44 @@ const interpreter: Explain = (args, command) => {
     ?? run(SHORT_SCRIPT);
 };
 
+/** Perl edits files in place with `-i`, as sed does. */
+const perl: Explain = (args, command) => {
+  if (!args.some((arg) => /^-[0-9lnpaw]*i/.test(arg))) return interpreter(args, command);
+  return change(`Editing ${filesLabel(operands(args.filter((_, i) => !CODE_FLAG.test(args[i - 1] ?? ''))))}`);
+};
+
 const shell: Explain = (args, command) => {
   const inline = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
   if (inline >= 0) return explainAll(args[inline + 1] ?? '');
   const [file] = operands(args);
   // `curl ... | bash` runs what comes in
-  return file ? run(`Running ${fileLabel(file)}`) : (command.serving ? run : look)(SHORT_SCRIPT);
+  return file ? run(`Running ${fileLabel(file)}`) : (command.serving ? run : change)(SHORT_SCRIPT);
 };
 
 // ─── Files ───
 
 /** Shows files. With `script`, the first operand says what to do with them (`sed -n 1,40p`). */
-function reads(valued = '', script = false): Explain {
+function reads(valued = '', script = false): (args: string[]) => Step | null {
   return (args) => {
     const scriptGiven = !script || has(args, '-e', '-f');
     const files = operands(args, valued).slice(scriptGiven ? 0 : 1).filter((file) => file !== '-' && !/^\w+=/.test(file));
     return files.length > 0 ? look(`Reading ${filesLabel(files)}`) : null;
+  };
+}
+
+const readsInput = reads('-k -t');
+/** Writes back to a file with `-o`, often the one it read. */
+const sort: Explain = (args) => {
+  const at = args.findIndex((arg) => /^(?:-[a-zA-Z]*o|--output)$/.test(arg));
+  return at < 0 ? readsInput(args) : change(`Writing ${filesLabel(args.slice(at + 1, at + 2))}`);
+};
+
+/** Shows one file; given a second, it writes that. */
+function converts(valued: string): Explain {
+  const show = reads(valued);
+  return (args) => {
+    const [, output] = operands(args, valued);
+    return output ? change(`Writing ${filesLabel([output])}`) : show(args);
   };
 }
 
@@ -239,6 +267,8 @@ const tar: Explain = (args) => {
 const HISTORY = look('Looking through the history');
 const LATEST = 'Getting the latest changes';
 const UNDO = change('Undoing changes');
+/** A path rather than a branch, which can hold dots and slashes too (`release/1.7.1`). */
+const FILE_PATH = /^\.\.?(?:\/|$)|\.(?:[cm]?[jt]sx?|json|md|css|html|py|rb|go|rs|java|kt|sh|ya?ml|toml|lock)$/;
 const REPOSITORY = look('Checking the repository');
 
 const GIT: Record<string, Step> = {
@@ -264,18 +294,19 @@ function explainGitVerb(verb: string, args: string[]): Step | null {
       return main(has(args, '--amend') ? 'Amending the last commit' : 'Committing changes');
     case 'push':
       if (has(args, '--dry-run', '-n')) return look('Checking what would be pushed');
-      if (has(args, '--delete', '-d') || words.some((word) => word.startsWith(':'))) return main('Deleting a remote branch');
-      return main(args.some((arg) => /^(?:-f|--force|\+)/.test(arg)) ? 'Force-pushing changes' : 'Pushing changes');
+      if (has(args, '--delete', '-d') || words.some((word) => word.startsWith(':'))) return reach('Deleting a remote branch');
+      return reach(args.some((arg) => /^(?:-f|--force|\+)/.test(arg)) ? 'Force-pushing changes' : 'Pushing changes');
     case 'branch':
       if (has(args, '-d', '-D', '--delete')) return change('Deleting a branch');
       if (has(args, '-m', '-M', '--move')) return change('Renaming a branch');
+      if (has(args, '-f', '--force')) return change('Moving a branch');
       return words.length === 0 || args.some((arg) => /^(?:-[alrv]|--(?:all|list|remotes|contains|merged|no-merged|format|sort))/.test(arg))
         ? look('Checking branches')
         : change('Creating a branch');
     case 'checkout':
     case 'switch':
       if (has(args, '-b', '-B', '-c', '-C', '--create', '--orphan')) return change('Creating a branch');
-      return has(args, '--', '-p') || (verb === 'checkout' && words.length > 1) ? UNDO : change('Switching branches');
+      return has(args, '--', '-p') || (verb === 'checkout' && (words.length > 1 || FILE_PATH.test(sub ?? ''))) ? UNDO : change('Switching branches');
     case 'restore':
       return has(args, '--staged', '-S') && !has(args, '--worktree', '-W') ? change('Unstaging changes') : UNDO;
     case 'reset':
@@ -326,23 +357,23 @@ const RELEASES = look('Checking releases');
 
 const GH: Record<string, Step> = {
   'pr view': PULLS, 'pr list': PULLS, 'pr diff': PULLS, 'pr status': PULLS, 'pr checks': RESULTS,
-  'pr create': main('Opening a pull request'), 'pr merge': main('Merging a pull request'),
-  'pr close': main('Closing a pull request'), 'pr reopen': main('Reopening a pull request'),
-  'pr edit': main('Editing a pull request'), 'pr ready': main('Marking a pull request as ready'),
-  'pr comment': main('Commenting on a pull request'), 'pr review': main('Reviewing a pull request'),
+  'pr create': reach('Opening a pull request'), 'pr merge': reach('Merging a pull request'),
+  'pr close': reach('Closing a pull request'), 'pr reopen': reach('Reopening a pull request'),
+  'pr edit': reach('Editing a pull request'), 'pr ready': reach('Marking a pull request as ready'),
+  'pr comment': reach('Commenting on a pull request'), 'pr review': reach('Reviewing a pull request'),
   'pr checkout': change('Switching branches'),
   'issue view': ISSUES, 'issue list': ISSUES, 'issue status': ISSUES,
-  'issue create': main('Opening an issue'), 'issue close': main('Closing an issue'),
-  'issue reopen': main('Reopening an issue'), 'issue edit': main('Editing an issue'),
-  'issue comment': main('Commenting on an issue'), 'issue delete': main('Deleting an issue'),
+  'issue create': reach('Opening an issue'), 'issue close': reach('Closing an issue'),
+  'issue reopen': reach('Reopening an issue'), 'issue edit': reach('Editing an issue'),
+  'issue comment': reach('Commenting on an issue'), 'issue delete': reach('Deleting an issue'),
   'run view': RESULTS, 'run list': RESULTS, 'run watch': look('Waiting for the tests on GitHub'),
-  'run rerun': main('Running the tests on GitHub again'), 'run cancel': main('Stopping a run on GitHub'),
-  'workflow run': main('Starting a run on GitHub'),
-  'release view': RELEASES, 'release list': RELEASES, 'release create': main('Publishing a release'),
-  'release edit': main('Editing a release'), 'release upload': main('Adding files to a release'),
-  'release delete': main('Deleting a release'),
+  'run rerun': reach('Running the tests on GitHub again'), 'run cancel': reach('Stopping a run on GitHub'),
+  'workflow run': reach('Starting a run on GitHub'),
+  'release view': RELEASES, 'release list': RELEASES, 'release create': reach('Publishing a release'),
+  'release edit': reach('Editing a release'), 'release upload': reach('Adding files to a release'),
+  'release delete': reach('Deleting a release'),
   'repo view': look('Looking at a repository'), 'repo clone': GIT.clone,
-  'repo create': main('Creating a repository'), 'repo delete': main('Deleting a repository'),
+  'repo create': reach('Creating a repository'), 'repo delete': reach('Deleting a repository'),
   'auth status': look('Checking GitHub'),
 };
 
@@ -353,7 +384,7 @@ const gh: Explain = (args) => {
     const sends = verb === 'graphql'
       ? args.some((arg) => /\bmutation\b/.test(arg))
       : requestMethod(args, /^(?:-[fF]|--(?:field|raw-field|input))/) !== 'GET';
-    return sends ? main('Changing something on GitHub') : look('Checking GitHub');
+    return sends ? reach('Changing something on GitHub') : look('Checking GitHub');
   }
   return own(GH, `${noun} ${verb}`) ?? change('Working with GitHub');
 };
@@ -373,7 +404,7 @@ function requestMethod(args: string[], carriesData: RegExp): string {
 function explainRequest(args: string[], method: string, saves: boolean): Step {
   const address = args.find((arg) => /^(?:https?:\/\/|localhost\b|127\.)/.test(arg));
   const host = hostLabel(address?.startsWith('http') ? address : address && `http://${address}`);
-  if (!/^(?:GET|HEAD|OPTIONS)$/.test(method)) return main(host ? `Sending a request to ${host}` : 'Sending a request');
+  if (!/^(?:GET|HEAD|OPTIONS)$/.test(method)) return reach(host ? `Sending a request to ${host}` : 'Sending a request');
   if (host === 'this machine') return look('Checking a service on this machine');
   if (saves) return change(host ? `Downloading from ${host}` : 'Downloading a file');
   return look(host ? `Fetching from ${host}` : 'Fetching a page');
@@ -388,8 +419,9 @@ const curl: Explain = (args) => {
 /** Saves what it gets, unless told to print it. */
 const wget: Explain = (args) => {
   const prints = args.some((arg, i) => /^-[a-zA-Z]*O-$/.test(arg) || (/^-[a-zA-Z]*O$/.test(arg) && args[i + 1] === '-'));
-  const named = args.find((arg) => arg.startsWith('--method='))?.slice('--method='.length).toUpperCase();
-  const method = named ?? (args.some((arg) => arg.startsWith('--post-')) ? 'POST' : 'GET');
+  const at = args.findIndex((arg) => /^--method(?:=|$)/.test(arg));
+  const named = at < 0 ? undefined : args[at].slice('--method='.length) || args[at + 1];
+  const method = named?.toUpperCase() ?? (args.some((arg) => arg.startsWith('--post-')) ? 'POST' : 'GET');
   return explainRequest(args, method, !prints && !args.includes('--spider'));
 };
 
@@ -405,7 +437,7 @@ function explainService(verb: string | undefined, unit: string | undefined): Ste
   const name = unit?.replace(/\.service$/, '');
   const service = name === undefined ? 'services' : /^[\w@.:-]+$/.test(name) ? name : 'a service';
   const action = own(UNIT_ACTIONS, verb);
-  if (action) return main(`${action} ${service}`);
+  if (action) return reach(`${action} ${service}`);
   return verb === undefined || /^(?:status|show|cat|is-|list-)/.test(verb) ? look(`Checking ${service}`) : change(`Working with ${service}`);
 }
 
@@ -414,12 +446,12 @@ const OPENCLAW = look('Checking OpenClaw');
 const openclaw: Explain = (args) => {
   const [noun, verb, name] = operands(args, '--params --timeout --token --url --profile');
   const settings = main('Changing OpenClaw settings');
-  if (noun === 'gateway' && verb === 'restart') return main('Restarting OpenClaw');
-  if (noun === 'gateway' && (verb === 'stop' || verb === 'start')) return main(verb === 'stop' ? 'Stopping OpenClaw' : 'Starting OpenClaw');
+  if (noun === 'gateway' && verb === 'restart') return reach('Restarting OpenClaw');
+  if (noun === 'gateway' && (verb === 'stop' || verb === 'start')) return reach(verb === 'stop' ? 'Stopping OpenClaw' : 'Starting OpenClaw');
   if (noun === 'config' && /^(?:set|unset|patch|apply)$/.test(verb ?? '')) return settings;
-  if (noun === 'update' && verb === undefined) return has(args, '--dry-run') ? OPENCLAW : main('Updating OpenClaw');
-  if (noun === 'doctor') return has(args, '--fix') ? main('Repairing OpenClaw') : OPENCLAW;
-  if (noun === 'message' && verb === 'send') return main('Sending a message');
+  if (noun === 'update' && verb === undefined) return has(args, '--dry-run') ? OPENCLAW : reach('Updating OpenClaw');
+  if (noun === 'doctor') return has(args, '--fix', '--repair') ? main('Repairing OpenClaw') : OPENCLAW;
+  if (noun === 'message' && verb === 'send') return reach('Sending a message');
   const asked = noun === 'gateway' && verb === 'call' ? name?.split('.').at(-1) : verb ?? noun;
   const reading = /^(?:list|status|get|show|info|history|search|logs|check|validate|health|preview|runs|usage|probe)$/;
   return asked === undefined || reading.test(asked) ? OPENCLAW : change('Working with OpenClaw');
@@ -466,7 +498,7 @@ const PROGRAMS: Record<string, Explain> = {
   apt: (args) => (operands(args)[0] === 'update' ? change('Checking for package updates') : explainPackages(operands(args))),
   cargo: toolchain('Cargo'), go: toolchain('Go'), deno: toolchain('Deno'),
   node: interpreter, tsx: interpreter, 'ts-node': interpreter, python: interpreter, python3: interpreter,
-  ruby: interpreter, php: interpreter, perl: interpreter,
+  ruby: interpreter, php: interpreter, perl,
   vitest: TESTS, jest: TESTS, mocha: TESTS, pytest: TESTS, unittest: TESTS,
   playwright: (args) => (args[0] === 'test' ? main('Running the browser tests') : args[0] === 'install' ? INSTALL : change('Running playwright')),
   tsc: TYPES, mypy: TYPES, pyright: TYPES,
@@ -478,8 +510,8 @@ const PROGRAMS: Record<string, Explain> = {
     const [target] = operands(args, '-C -f -j');
     return target === undefined ? BUILD : own(SCRIPTS, target) ?? run(/^[\w.-]+$/.test(target) ? `Running make ${target}` : 'Running make');
   },
-  cat: reads(), less: reads(), bat: reads(), nl: reads(), tac: reads(), strings: reads(), zcat: reads(), xxd: reads('-l -s -c'),
-  head: reads('-n -c'), tail: reads('-n -c'), sort: reads('-k -t'), uniq: reads(), cut: reads('-d -f -c -b'),
+  cat: reads(), less: reads(), bat: reads(), nl: reads(), tac: reads(), strings: reads(), zcat: reads(), xxd: converts('-l -s -c'),
+  head: reads('-n -c'), tail: reads('-n -c'), sort, uniq: converts('-f -s -w'), cut: reads('-d -f -c -b'),
   awk: reads('-F -v -f', true), jq: look('Going through some data'),
   grep: search, rg: search, egrep: search, fgrep: search, ag: search,
   rm: remove, rmdir: remove, unlink: remove, trash: remove, shred: remove,
@@ -505,7 +537,7 @@ const PROGRAMS: Record<string, Explain> = {
   psql: DATABASE, sqlite3: DATABASE, mysql: DATABASE,
   ffmpeg: main('Processing media'), ffprobe: look('Checking media'), ssh: change('Working on another machine'),
   crontab: (args) => (has(args, '-l') ? look('Checking scheduled jobs') : main('Changing scheduled jobs')),
-  reboot: main('Restarting the machine'), shutdown: main('Shutting down the machine'),
+  reboot: reach('Restarting the machine'), shutdown: reach('Shutting down the machine'),
 };
 /** The same programs under other names. */
 Object.assign(PROGRAMS, {

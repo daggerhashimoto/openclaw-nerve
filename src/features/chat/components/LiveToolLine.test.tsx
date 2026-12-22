@@ -104,12 +104,28 @@ describe('LiveToolLine', () => {
   it('counts what is out now while the text of an ended call is still up', () => {
     const { rerender } = render(<LiveToolLine entries={[call('a'), call('b'), call('c')]} />);
     pass(100);
+    rerender(<LiveToolLine entries={[call('a'), call('b'), ended('c')]} />);
+    expect(line()).toHaveTextContent('Reading c.ts+1 more');
     rerender(<LiveToolLine entries={[call('a'), ended('b'), ended('c')]} />);
-    expect(line()).toHaveTextContent('Reading c.ts+1 more');
+    expect(line()).toHaveTextContent('Reading c.ts');
+    expect(line()).not.toHaveTextContent('more');
     pass(899);
-    expect(line()).toHaveTextContent('Reading c.ts+1 more');
+    expect(line()).toHaveTextContent('Reading c.ts');
     pass(1);
     expect(line()).toHaveTextContent('Reading a.ts');
+    expect(line()).not.toHaveTextContent('more');
+  });
+
+  it('does not count the call it is about to show as one more', () => {
+    const { rerender } = render(<LiveToolLine entries={[call('a')]} />);
+    pass(200);
+    for (const next of [call('b'), call('b', { parentId: 'a' })]) {
+      rerender(<LiveToolLine entries={[next.parentId ? call('a') : ended('a', 200), next]} />);
+      expect(line()).toHaveTextContent('Reading a.ts');
+      expect(line()).not.toHaveTextContent('more');
+    }
+    pass(700);
+    expect(line()).toHaveTextContent('Reading b.ts');
     expect(line()).not.toHaveTextContent('more');
   });
 

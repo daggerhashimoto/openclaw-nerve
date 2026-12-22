@@ -1013,7 +1013,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (type === 'lifecycle_start') {
           // A newer run has begun, so a late final of the run that ended is obsolete.
           endedRunIdRef.current = null;
-          if (classified.runId) endedRunsRef.current.delete(classified.runId);
+          // The same run again, after a retry: it is no longer over.
+          if (classified.runId) {
+            endedRunsRef.current.delete(classified.runId);
+            const again = runsRef.current.get(classified.runId);
+            if (again) again.finalized = false;
+          }
           // A lifecycle-only turn has no chat_started to begin it; clear the
           // speech dedup set here so it can repeat the previous run's tts text.
           resetPlayedSounds();
@@ -1177,6 +1182,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         activeRunIdRef.current = runId;
         // Once a newer turn has begun, a late final of the run that ended is not this turn's.
         endedRunIdRef.current = null;
+        endedRunsRef.current.delete(runId);
         const startedAt = explicitStart
           ? runClocks.noteStartForFrame(classified.sessionKey, currentSk, Date.now(), runId)
           : observeRoomRunStart(currentSk, classified.sessionKey, runId);

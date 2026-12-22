@@ -13,6 +13,28 @@ describe('explainCommand', () => {
       ['git log -3 && git push', 'Pushing changes'],
       ['git status && terraform destroy', 'Running terraform'],
       ['if command -v node >/dev/null; then rm a.log b.log; fi', 'Deleting a.log and 1 more file'],
+      ["grep -n foo a.ts && python3 - <<'PY'\nopen('a.ts', 'w').write('')\nPY", 'Running a short script'],
+      ["git status --short; node - <<'JS'\nrmSync('x')\nJS", 'Running a short script'],
+      ['ls; python3 -c "import os; os.remove(1)" a.py', 'Running a short script'],
+      ["ls; bash <<'EOF'\nrm x\nEOF", 'Running a short script'],
+      ["rm -rf out && python3 - <<'PY'\nprint(1)\nPY", 'Deleting out'],
+      ['cat a.ts; perl -0pi -e "s/a/b/" src/a.ts', 'Editing a.ts'],
+      ["perl -i.bak -pe 's/a/b/' a.ts b.ts", 'Editing a.ts and 1 more file'],
+    ])('%j', (command, says) => {
+      expect(explainCommand(command)).toBe(says);
+    });
+  });
+
+  describe('says what goes out or comes down, whatever is built or tested before it', () => {
+    it.each([
+      ['git add -A && git commit -m x && git push', 'Pushing changes'],
+      ['npm test && git push --force', 'Force-pushing changes'],
+      ['npm run build && npm publish', 'Publishing a package'],
+      ['npm run build && sudo systemctl restart nerve', 'Restarting nerve'],
+      ['npm test; gh release delete v1', 'Deleting a release'],
+      ['git commit -m x; gh pr merge 5', 'Merging a pull request'],
+      ['npm ci && curl -X DELETE https://api.example.com/x', 'Sending a request to api.example.com'],
+      ['npm test && openclaw gateway stop', 'Stopping OpenClaw'],
     ])('%j', (command, says) => {
       expect(explainCommand(command)).toBe(says);
     });
@@ -56,6 +78,10 @@ describe('explainCommand', () => {
       ['git checkout main', 'Switching branches'],
       ['git checkout -b feat/x', 'Creating a branch'],
       ['git checkout -- src/a.ts', 'Undoing changes'],
+      ['git checkout .', 'Undoing changes'],
+      ['git checkout src/a.ts', 'Undoing changes'],
+      ['git checkout release/1.7.1', 'Switching branches'],
+      ['git branch -f main HEAD', 'Moving a branch'],
       ['git reset --hard origin/main', 'Throwing away changes'],
       ['git clean -fd', 'Deleting untracked files'],
       ['git clean -nd', 'Looking for stray files'],
@@ -130,6 +156,8 @@ describe('explainCommand', () => {
       ['python3 -m http.server', 'Starting a local web server'],
       ["python3 - <<'EOF'\nprint('git push')\nEOF", 'Running a short script'],
       ['node -e "1"', 'Running a short script'],
+      ['perl -ne "print" a.pl', 'Running a short script'],
+      ['python3 build.py -c conf', 'Running build.py'],
       ['node --version', 'Checking node'],
       ['./deploy.sh --now', 'Running deploy.sh'],
       ['./gradlew assembleDebug', 'Running gradlew'],
@@ -148,9 +176,15 @@ describe('explainCommand', () => {
       ['tail -n 40 app.log 2>/dev/null', 'Reading app.log'],
       ["awk -F: '{print $1/2}' a.csv", 'Reading a.csv'],
       ['cat a.ts > b.ts', 'Writing b.ts'],
+      ['sort -u a.txt', 'Reading a.txt'],
+      ['sort -uo a.txt a.txt', 'Writing a.txt'],
+      ['uniq -c a.txt', 'Reading a.txt'],
+      ['uniq a.txt b.txt', 'Writing b.txt'],
       ['rg -t ts foo', 'Searching the files for “foo”'],
       ['rg "^export (function|const)" src', 'Searching the files'],
       ['grep -rn "Bearer example-token" .', 'Searching the files'],
+      ['rg ghp_16C7e42F292c6912E7710c838347Ae178B4a', 'Searching the files'],
+      ['rg useProgressCard', 'Searching the files for “useProgressCard”'],
       ['rg --files', 'Listing files'],
       ['tar xzf a.tgz', 'Unpacking files'],
       ['tar -C out -czf a.tgz .', 'Packing files'],
@@ -177,6 +211,8 @@ describe('explainCommand', () => {
       ['curl -fsSLo a.zip https://example.com/a.zip', 'Downloading from example.com'],
       ['wget https://example.com/a.zip', 'Downloading from example.com'],
       ['wget -qO- https://example.com', 'Fetching from example.com'],
+      ['wget --method DELETE http://127.0.0.1:3080/item', 'Sending a request to this machine'],
+      ['wget --method=PUT https://example.com/x', 'Sending a request to example.com'],
       ['curl -XPOST https://api.example.com/x', 'Sending a request to api.example.com'],
       ["curl -s https://api.example.com/x -d '{}'", 'Sending a request to api.example.com'],
       ['curl -G -d q=1 https://api.example.com/x', 'Fetching from api.example.com'],
@@ -187,6 +223,7 @@ describe('explainCommand', () => {
       ['openclaw config set a.b 1 --strict-json', 'Changing OpenClaw settings'],
       ['openclaw update status', 'Checking OpenClaw'],
       ['openclaw update', 'Updating OpenClaw'],
+      ['openclaw doctor --repair', 'Repairing OpenClaw'],
       ['docker ps', 'Checking Docker'],
       ['docker system prune', 'Working with Docker'],
     ])('%j', (command, says) => {

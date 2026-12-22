@@ -320,14 +320,31 @@ describe('ChatContext with runs started outside Nerve (#334)', () => {
       expect(calls('chat.history').length).toBeGreaterThan(reads);
     });
 
-    it('follows a run that begins again under the same id', async () => {
+    const ends = agent('lifecycle', { phase: 'end', startedAt: NOW, endedAt: NOW + 500 });
+    const starts = agent('lifecycle', { phase: 'start', startedAt: NOW + 1_000 });
+    it.each([
+      ['after its end', ['agent', ends], ['agent', starts]],
+      ['after an error', ['chat', chat({ state: 'error', seq: 5, errorMessage: 'Overloaded' })], ['agent', starts]],
+      ['with a chat frame', ['agent', ends], ['chat', chat({ state: 'started', seq: 1 })]],
+    ] as const)('follows a run that begins again under the same id %s', async (_, over, again) => {
       const { emit, getChat } = await setup([earlier]);
       emit('agent', agent('lifecycle', { phase: 'start', startedAt: NOW }));
-      emit('agent', agent('lifecycle', { phase: 'end', startedAt: NOW, endedAt: NOW + 500 }));
+      emit(...over);
       await waitFor(() => expect(getChat().isGenerating).toBe(false));
-      emit('agent', agent('lifecycle', { phase: 'start', startedAt: NOW + 1_000 }));
+      emit(...again);
       emit('session.tool', start('tc-1', 'Read CI result'));
       await waitFor(() => expect(getChat().activityLog).toMatchObject([{ id: 'tc-1', phase: 'running' }]));
+    });
+
+    it('doubts a call that was out when frames went missing', async () => {
+      const { emit, getChat } = await setup([earlier]);
+      emit('agent', agent('lifecycle', { phase: 'start', startedAt: NOW }), 1);
+      emit('session.tool', start('tc-1', 'Read CI result'), 2);
+      await waitFor(() => expect(getChat().activityLog).toHaveLength(1));
+      expect(getChat().activityLog[0].unconfirmed).toBeUndefined();
+      emit('session.tool', start('tc-2', 'Read the log'), 9);
+      await waitFor(() => expect(getChat().activityLog).toHaveLength(2));
+      expect(getChat().activityLog.map((entry) => entry.unconfirmed)).toEqual([true, undefined]);
     });
   });
 

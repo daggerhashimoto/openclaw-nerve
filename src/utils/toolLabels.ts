@@ -34,8 +34,11 @@ export function hostLabel(url: string | undefined): string {
   }
 }
 
-/** A search as typed, when it reads as words; a pattern full of symbols does not, nor does a hidden secret. */
+/** Long, unbroken and with digits in it: more likely a key than a word. */
+const LIKE_A_KEY = /^(?=.*\d)(?=.*[a-z])[\w-]{20,}$/i;
+
+/** A search as typed, when it reads as words; a pattern full of symbols does not, nor does a key or a hidden secret. */
 export function readableTerm(term: string | undefined): string {
   const clean = redactSecrets(term?.trim() ?? '');
-  return /^[\p{L}\p{N}_ .,'/@#:-]{2,48}$/u.test(clean) && /\p{L}/u.test(clean) ? `“${clean}”` : '';
+  return !LIKE_A_KEY.test(clean) && /^[\p{L}\p{N}_ .,'/@#:-]{2,48}$/u.test(clean) && /\p{L}/u.test(clean) ? `“${clean}”` : '';
 }

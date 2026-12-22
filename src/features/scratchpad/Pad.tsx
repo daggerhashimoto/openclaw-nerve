@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { Plus, Search, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useBackHandler } from '@/hooks/useBackHandler';
+import { isModalDialogOpen } from '@/lib/modalDialog';
 import { NoteRow } from './NoteRow';
 import { notesStore, useNotes } from './notesStore';
 import { padRows } from './padRows';
@@ -97,7 +98,7 @@ function PadDock({ placement, callActive = false, onClose, onNewNote, returnFocu
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (callActive || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (isModalDialogOpen()) return;
       const target = event.target as Node | null;
       if (target !== document.body && !panelRef.current?.contains(target)) return;
       event.preventDefault();

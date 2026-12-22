@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, useEffect, type RefObject } from 'react';
 import type { ReplyMarker } from '@/features/sessions/replyMarkers';
+import { isModalDialogOpen } from '@/lib/modalDialog';
 import type { ChatMsg } from './types';
 import { messageKey } from './nightTurns';
 
@@ -15,7 +16,7 @@ export function useVisibleReply(root: RefObject<HTMLDivElement | null>, room: st
     let modal: MutationObserver | undefined;
     const check = () => {
       if (!active || document.visibilityState !== 'visible' || !target.isConnected || target.querySelector('[data-loading-reply]')) return;
-      if (document.querySelector(':is([role="dialog"], [role="alertdialog"])[aria-modal="true"], [role="dialog"][data-slot="dialog-content"], dialog[open]')) {
+      if (isModalDialogOpen()) {
         // A modal can close without moving focus or changing the reply's bounds.
         if (!modal) {
           modal = new MutationObserver(check);

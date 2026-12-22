@@ -4,6 +4,7 @@ import { taskReads } from '@/features/kanban/lib/boardReads';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { Bot, BookOpen, Command as CommandIcon, FileText, ListChecks, MessageSquare, MessagesSquare, Search } from 'lucide-react';
 import { Dialog, DialogPortal } from '@/components/ui/dialog';
+import { MODAL_DIALOG_SELECTOR } from '@/lib/modalDialog';
 import { filterCommands } from './commands';
 import type { Command } from './types';
 import { searchLoaded, type WorkspaceSearch } from './workspaceResults';
@@ -65,8 +66,6 @@ function pageResults(rows: Command[], limits: Record<string, number>, chosen: st
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])';
-const MODAL_DIALOG_SELECTOR =
-  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
 const INCOMING_CALL_SHEET_SELECTOR = '[data-testid="incoming-call-sheet"]';
 
 function getEnabledFocusables(root: HTMLElement): HTMLElement[] {

@@ -19,6 +19,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, BellOff, Loader2, Phone, PhoneOff } from 'lucide-react';
+import { isModalDialogOpen, MODAL_DIALOG_SELECTOR } from '@/lib/modalDialog';
 import { silenceNativeRing, useNativeRinging } from './nativeRing';
 import { localRingMs } from './ringWindow';
 import { createTonePlayer, RINGTONE, startRingVibration } from './tones';
@@ -32,14 +33,8 @@ export interface IncomingCallSheetProps {
   onDecline: () => void;
 }
 
-/**
- * Modal dialogs: those that announce `aria-modal`, and Radix dialogs, which trap
- * focus with focus events but do not set it, so they are matched by content slot.
- */
-const MODAL_DIALOG = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
-
 function insideModalDialog(node: EventTarget | null): boolean {
-  return node instanceof Element && node.closest(MODAL_DIALOG) !== null;
+  return node instanceof Element && node.closest(MODAL_DIALOG_SELECTOR) !== null;
 }
 
 export function IncomingCallSheet({ view, agentName, agentHue, onAnswer, onDecline }: IncomingCallSheetProps) {
@@ -132,7 +127,7 @@ export function IncomingCallSheet({ view, agentName, agentHue, onAnswer, onDecli
       const otherInSheet = other instanceof Node && root.contains(other);
       if (!(other instanceof Node) || otherInSheet) {
         // Within the sheet, or from/to nowhere: only an open dialog would pull focus back.
-        if (document.querySelector(MODAL_DIALOG)) event.stopPropagation();
+        if (isModalDialogOpen()) event.stopPropagation();
       } else if (insideModalDialog(other)) {
         event.stopPropagation();
       }

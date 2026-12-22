@@ -2084,6 +2084,24 @@ describe('App Escape and a running reply', () => {
     expect(escapeShortcut()).toMatchObject({ yieldToSurfaces: true });
   });
 
+  // The browser closes its own dialog on Escape only when no one took the key, and does not mark it.
+  it.each([
+    ["the browser's own dialog (the cron job form)", '<dialog open></dialog>'],
+    ['a dialog that does not mark the key', '<div role="dialog" aria-modal="true"></div>'],
+  ])('leaves Escape to %s, then takes it again', (_kind, html) => {
+    render(<App />);
+    const applies = () => escapeShortcut()?.when?.(new KeyboardEvent('keydown', { key: 'Escape' }));
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    document.body.appendChild(host);
+    try {
+      expect(applies()).toBe(false);
+    } finally {
+      host.remove();
+    }
+    expect(applies()).toBe(true);
+  });
+
   it('stops the reply from Chat, but not from Attention, which hides the chat', () => {
     render(<App />);
     act(() => escapeShortcut()?.handler());

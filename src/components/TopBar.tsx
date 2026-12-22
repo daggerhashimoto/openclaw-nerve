@@ -19,6 +19,7 @@ import type { TokenData, TokenRange } from "@/types";
 import { Pane } from "@/components/ui/Pane";
 import NerveLogo from "./NerveLogo";
 import { fleetWords, type FleetCounts, type PaneState } from "@/lib/paneState";
+import { isModalDialogOpen } from "@/lib/modalDialog";
 import { useBackHandler } from "@/hooks/useBackHandler";
 
 const TokenUsage = lazy(() =>
@@ -117,13 +118,6 @@ interface TopBarProps {
   /** Called when a dropdown panel becomes visible so deferred data can load on demand. */
   onPanelOpen?: (panel: Exclude<PanelId, null>) => void;
 }
-
-/**
- * A dialog that holds the page while it shows: Settings, a confirm, the call sheet, the task
- * drawer. Each is modal only while open (the task drawer drops `aria-modal` when closed).
- */
-const MODAL_DIALOG =
-  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
 
 const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
   live: "Agents working",
@@ -246,7 +240,7 @@ export function TopBar({
   useEffect(() => {
     if (!visiblePanel) return;
     function handleKey(e: KeyboardEvent) {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(MODAL_DIALOG)) return;
+      if (e.key !== "Escape" || e.defaultPrevented || isModalDialogOpen()) return;
       e.preventDefault();
       setActivePanel(null);
     }

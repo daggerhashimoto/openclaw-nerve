@@ -58,6 +58,7 @@ import { fleetCounts, fleetPane, isSessionLive, sessionPaneState } from '@/lib/p
 import { ChatProgress, ChatProgressProvider } from '@/features/progress/ChatProgress';
 import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
+import { isModalDialogOpen } from '@/lib/modalDialog';
 import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, isTopLevelAgentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
 import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/sessions/agentSwitch';
 import { buildAgentSidebarTree, flattenAllTreeNodes } from '@/features/sessions/sessionTree';
@@ -192,13 +193,6 @@ function nextOpenRequestNonce(): number {
 const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
 /** Recent file changes kept for the tree and the Config tab; each handles those it has not seen yet. */
 const MAX_RECENT_FILE_CHANGES = 500;
-const MODAL_DIALOG_SELECTOR =
-  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
-
-function isModalDialogOpen(): boolean {
-  return typeof document !== 'undefined' && Boolean(document.querySelector(MODAL_DIALOG_SELECTOR));
-}
-
 /** The chat panel with what changes on every streamed frame, read here so the shell does not render with it. */
 function LiveChatPanel(props: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue>) {
   const stream = useChatStream();
@@ -1466,8 +1460,10 @@ export default function App({ onLogout }: AppProps) {
     // is open, Escape belongs to that surface. Escape otherwise waits for the
     // page: a dialog, drawer, menu or field that closes on it marks the key
     // used and the shortcut stands down. These surfaces do not mark it, so
-    // leaving the key registered would also abort a reply behind them.
-    ...(voiceCallTarget || incomingRinging || missedPanelOpen ? [] : [{ key: 'Escape', handler: handleEscape, skipInEditor: true, yieldToSurfaces: true }]),
+    // leaving the key registered would also abort a reply behind them. The
+    // browser closes its own dialogs only when no one took the key, so while
+    // any dialog holds the page the shortcut does not take it either.
+    ...(voiceCallTarget || incomingRinging || missedPanelOpen ? [] : [{ key: 'Escape', when: () => !isModalDialogOpen(), handler: handleEscape, skipInEditor: true, yieldToSurfaces: true }]),
     // Cmd+Up/Down → previous/next main agent. With no other agent to open, the key moves the caret as usual.
     ...(viewMode === 'chat' ? [
       { key: 'ArrowUp', meta: true, when: (e: KeyboardEvent) => agentSwitchKeyApplies(e) && adjacentAgent(-1) !== null, handler: openPreviousAgent },

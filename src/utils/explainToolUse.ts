@@ -136,13 +136,18 @@ const ACTIONS: Record<string, { none?: string; other: string; [action: string]: 
     add: AUTOMATION_CHANGE, update: AUTOMATION_CHANGE, remove: AUTOMATION_CHANGE, bind: AUTOMATION_CHANGE,
     run: 'Running an automation', other: 'Working with automations',
   },
-  gateway: {
-    status: 'Checking OpenClaw', 'config.get': 'Checking OpenClaw', 'config.schema.lookup': 'Checking OpenClaw',
-    restart: 'Restarting OpenClaw', 'update.run': 'Updating OpenClaw', 'config.patch': 'Changing OpenClaw settings',
-    'config.apply': 'Changing OpenClaw settings', other: 'Working with OpenClaw',
-  },
   secrets: { list: 'Checking saved credentials', other: 'Working with saved credentials' },
 };
+
+/** The gateway tool's actions are named by area and verb, such as `config` and `patch`. */
+function explainGateway(action: string): string {
+  const parts = action.split('.');
+  const verb = parts.at(-1) ?? '';
+  if (/^(?:get|lookup|status)$/.test(verb)) return 'Checking OpenClaw';
+  if (verb === 'restart') return 'Restarting OpenClaw';
+  if (parts[0] === 'update' && verb === 'run') return 'Updating OpenClaw';
+  return parts[0] === 'config' && parts.length > 1 ? 'Changing OpenClaw settings' : 'Working with OpenClaw';
+}
 
 /** The same tools under the names other harnesses give them. */
 const ALIASES: Record<string, string> = {
@@ -244,6 +249,8 @@ export function explainToolUse(toolName: string, args?: Input | null): string {
       const job = firstPhrase(input, 'label', 'description', 'taskName');
       return job ? `Starting a helper: ${job}` : 'Starting a helper';
     }
+    case 'gateway':
+      return explainGateway(text(input.action));
     case 'write_stdin':
       return text(input.chars) ? TYPING : 'Waiting for a running command';
     case 'skill': {

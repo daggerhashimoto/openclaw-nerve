@@ -169,7 +169,11 @@ export interface ChatMessage {
     kind?: string;
     sourceSessionKey?: string;
     sourceTool?: string;
+    /** The sender's own short preview of a sessions_send message. */
+    sourceSummary?: string;
   };
+  /** On a message from another session: that session. `label` is set when it is an automation. */
+  senderSession?: { sessionKey?: string; agentId?: string; label?: string };
   /** On a cron or other automation result mirrored into the session. */
   openclawAutomation?: { kind?: string; jobId?: string; runId?: string };
   /** On a message the gateway mirrored into the transcript as a delivery (a message tool post). */

@@ -12,6 +12,7 @@
  */
 
 import { useState, useMemo, useCallback, useEffect } from 'react';
+import { agentMessageText } from './agentMessages';
 import type { ChatMsg } from './types';
 
 export interface MessageMatch {
@@ -48,6 +49,7 @@ export interface UseMessageSearchReturn {
  * which stays the call for copy, diffs and file previews.
  */
 function searchableTexts(msg: ChatMsg): string[] {
+  if (msg.agentMessage) return [agentMessageText(msg), msg.agentMessage.reply ?? ''];
   const texts = [msg.rawText];
   if (msg.toolResult !== undefined) texts.push(msg.toolResult);
   for (const entry of msg.toolGroup ?? []) {

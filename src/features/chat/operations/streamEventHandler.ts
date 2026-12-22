@@ -13,6 +13,7 @@ import type {
 } from '@/types';
 import type { ActivityLogEntry, ProcessingStage } from '@/contexts/ChatContext';
 import { extractText, describeToolUse } from '@/utils/helpers';
+import { receivedAgentMessage } from '@/features/chat/agentMessages';
 import { extractTTSMarkers } from '@/features/tts/useTTS';
 import { extractChartMarkers } from '@/features/charts/extractCharts';
 import type { ChartData } from '@/features/charts/extractCharts';
@@ -167,6 +168,8 @@ export interface CommittedRow {
   sessionKey?: string;
   /** Role of the committed row, when the gateway sent the row itself */
   role?: string;
+  /** Another agent's message, which a run answers as it does the operator's prompt. */
+  fromAgent?: true;
 }
 
 /**
@@ -180,8 +183,9 @@ export function classifyCommittedRow(event: GatewayEvent): CommittedRow | null {
   const sessionKey = typeof payload.sessionKey === 'string' ? payload.sessionKey : undefined;
 
   if (event.event === 'session.message') {
-    const role = (payload.message as { role?: unknown } | undefined)?.role;
-    return { sessionKey, role: typeof role === 'string' ? role : undefined };
+    const message = payload.message as ChatMessage | undefined;
+    const role = typeof message?.role === 'string' ? message.role : undefined;
+    return { sessionKey, role, ...(message && receivedAgentMessage(message) && { fromAgent: true }) };
   }
   if (event.event === 'sessions.changed' && payload.phase === 'message') {
     return { sessionKey };

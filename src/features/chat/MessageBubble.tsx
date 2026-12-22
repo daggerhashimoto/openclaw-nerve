@@ -14,6 +14,8 @@ import type { ChatMsg } from './types';
 import type { BeadLinkTarget } from '@/features/beads';
 import { QuestionSummary } from '@/features/questions/QuestionSummary';
 import { ShowMoreButton } from './components/ShowMoreButton';
+import { AgentMessageBubble, type PartyView } from './AgentMessageBubble';
+import { agentMessageText } from './agentMessages';
 
 // Lazy-load markdown renderer (includes highlight.js)
 const MarkdownRenderer = lazy(() => import('@/features/markdown/MarkdownRenderer').then(m => ({ default: m.MarkdownRenderer })));
@@ -42,6 +44,9 @@ interface MessageBubbleProps {
   agentName?: string;
   /** Identity hue of the agent family; tints the assistant's pane while it is off. */
   agentHue?: string;
+  /** On an agent-to-agent message: who wrote it, who it went to, and the other chat when it can be opened. */
+  agentEnds?: { from: PartyView; to: PartyView; openKey?: string };
+  onOpenSession?: (sessionKey: string) => void;
   onOpenWorkspacePath?: (path: string) => void | Promise<void>;
   pathLinkPrefixes?: string[];
   pathLinkAliases?: Record<string, string>;
@@ -71,7 +76,7 @@ const timeClass = 'shrink-0 font-mono text-[0.8rem] tabular text-muted-foregroun
 /** Matches a fenced code block marker in raw message text. */
 const CODE_FENCE = /`{3}/;
 
-function MessageBubbleInner({ msg, pinned, onPin, index, isCollapsed, isMemoryCollapsed, memoryKey, onToggleCollapse, onToggleMemory, searchQuery, isCurrentMatch, agentName, agentHue, onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId, onShowMore }: MessageBubbleProps) {
+function MessageBubbleInner({ msg, pinned, onPin, index, isCollapsed, isMemoryCollapsed, memoryKey, onToggleCollapse, onToggleMemory, searchQuery, isCurrentMatch, agentName, agentHue, agentEnds, onOpenSession, onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId, onShowMore }: MessageBubbleProps) {
   const isUser = msg.role === 'user';
   const isAssistant = msg.role === 'assistant';
   const isSystem = msg.role === 'system' || msg.role === 'event';
@@ -132,7 +137,7 @@ function MessageBubbleInner({ msg, pinned, onPin, index, isCollapsed, isMemoryCo
   }
 
   const { memories, content: cleanContent } = isUser ? extractMemories(msg.rawText) : { memories: null, content: msg.rawText };
-  const rawForDisplay = isUser && memories ? cleanContent : msg.rawText;
+  const rawForDisplay = isUser && memories ? cleanContent : agentMessageText(msg);
   const isVoiceMessage = isUser && (msg.isVoice || rawForDisplay.includes('[voice] '));
   // Strip [voice] tag and timestamp prefix like [Wed 2026-02-18 17:35 GMT+1]
   const displayContent = (() => {
@@ -294,7 +299,7 @@ function MessageBubbleInner({ msg, pinned, onPin, index, isCollapsed, isMemoryCo
         <Suspense fallback={<div data-loading-reply="" className="text-[0.8rem] text-muted-foreground">Loading</div>}>
           <MarkdownRenderer
             reviewedPreviews={isAssistant && !msg.intermediate && !msg.streaming && !msg.failed && !msg.pending}
-            content={displayContent} searchQuery={searchQuery} suppressImages={isAssistant} embedGoogleMaps onOpenWorkspacePath={onOpenWorkspacePath} pathLinkPrefixes={pathLinkPrefixes} pathLinkAliases={pathLinkAliases} onOpenBeadId={onOpenBeadId} />
+            content={displayContent} searchQuery={searchQuery} suppressImages={isAssistant || Boolean(msg.agentMessage)} embedGoogleMaps onOpenWorkspacePath={onOpenWorkspacePath} pathLinkPrefixes={pathLinkPrefixes} pathLinkAliases={pathLinkAliases} onOpenBeadId={onOpenBeadId} />
         </Suspense>
       )}
       {showMore}
@@ -330,6 +335,45 @@ function MessageBubbleInner({ msg, pinned, onPin, index, isCollapsed, isMemoryCo
       ))}
     </div>
   );
+
+  const content = (
+    <>
+      {images}
+      {body}
+      {msg.charts && msg.charts.length > 0 && (
+        <div className="w-full">
+          <Suspense fallback={<div data-loading-reply="" className="text-[0.8rem] text-muted-foreground">Loading chart</div>}>
+            {msg.charts.map((chart, ci) => (
+              <InlineChart key={ci} chart={chart} />
+            ))}
+          </Suspense>
+        </div>
+      )}
+      {attachments}
+      {msg.extractedImages && msg.extractedImages.length > 0 && (
+        <div className="mt-2 flex flex-col gap-2">
+          {msg.extractedImages.map((img, idx) => (
+            <ImageLightbox
+              key={idx}
+              src={img.url}
+              alt={img.alt || 'Agent image'}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+
+  if (msg.agentMessage && agentEnds) {
+    const { from, to, openKey } = agentEnds;
+    return (
+      <AgentMessageBubble msg={msg} from={from} to={to} isCollapsed={isCollapsed} onToggle={() => onToggleCollapse(index)}
+        onOpenChat={openKey && onOpenSession ? () => onOpenSession(openKey) : undefined}
+        pinned={pinned} onPin={onPin && (() => onPin(msg))} searchQuery={searchQuery} isCurrentMatch={isCurrentMatch}>
+        {content}
+      </AgentMessageBubble>
+    );
+  }
 
   // Header line: pane in the gutter, who, when, then the quiet extras; click to collapse or expand
   const header = (
@@ -418,29 +462,7 @@ function MessageBubbleInner({ msg, pinned, onPin, index, isCollapsed, isMemoryCo
           {header}
           {!isCollapsed && (
             <div className={`msg-content relative mt-0.5 ${isSystem ? 'text-[0.867rem]' : ''}`}>
-              {images}
-              {body}
-              {msg.charts && msg.charts.length > 0 && (
-                <div className="w-full">
-                  <Suspense fallback={<div data-loading-reply="" className="text-[0.8rem] text-muted-foreground">Loading chart</div>}>
-                    {msg.charts.map((chart, ci) => (
-                      <InlineChart key={ci} chart={chart} />
-                    ))}
-                  </Suspense>
-                </div>
-              )}
-              {attachments}
-              {msg.extractedImages && msg.extractedImages.length > 0 && (
-                <div className="mt-2 flex flex-col gap-2">
-                  {msg.extractedImages.map((img, idx) => (
-                    <ImageLightbox
-                      key={idx}
-                      src={img.url}
-                      alt={img.alt || 'Agent image'}
-                    />
-                  ))}
-                </div>
-              )}
+              {content}
             </div>
           )}
         </>
@@ -448,6 +470,8 @@ function MessageBubbleInner({ msg, pinned, onPin, index, isCollapsed, isMemoryCo
     </div>
   );
 }
+
+const sameParty = (a?: PartyView, b?: PartyView) => a?.name === b?.name && a?.hue === b?.hue && a?.chat === b?.chat;
 
 /**
  * Memoized MessageBubble to prevent unnecessary re-renders.
@@ -523,6 +547,10 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   // Agent name (rare change but must re-render when it does)
   if (prev.agentName !== next.agentName) return false;
   if (prev.agentHue !== next.agentHue) return false;
+  const [before, after] = [prev.msg.agentMessage, next.msg.agentMessage];
+  if (before?.summary !== after?.summary || before?.error !== after?.error || before?.reply !== after?.reply || before?.direction !== after?.direction) return false;
+  if (!sameParty(prev.agentEnds?.from, next.agentEnds?.from) || !sameParty(prev.agentEnds?.to, next.agentEnds?.to)) return false;
+  if (prev.agentEnds?.openKey !== next.agentEnds?.openKey || prev.onOpenSession !== next.onOpenSession) return false;
   if (prev.onOpenWorkspacePath !== next.onOpenWorkspacePath) return false;
   if (prev.pathLinkPrefixes !== next.pathLinkPrefixes) return false;
   if (prev.pathLinkAliases !== next.pathLinkAliases) return false;

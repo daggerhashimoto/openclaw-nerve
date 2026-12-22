@@ -39,7 +39,8 @@ import { StatusBar } from '@/components/StatusBar';
 const ConfirmDialog = lazy(() => import('@/components/ConfirmDialog').then(m => ({ default: m.ConfirmDialog })));
 import type { WorkspaceSearch } from '@/features/command-palette/workspaceResults';
 import type { ChatMsg } from '@/features/chat/types';
-import type { ChatPanelHandle } from '@/features/chat/ChatPanel';
+import type { ChatPanelHandle, DescribeParty } from '@/features/chat/ChatPanel';
+import { describeAgentParty } from '@/features/chat/agentMessages';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { ViewMode } from '@/features/command-palette/commands';
 import { ResizablePanels } from '@/components/ResizablePanels';
@@ -310,6 +311,13 @@ export default function App({ onLogout }: AppProps) {
       name: getAgentDisplayName(rootSession, agentId, agentName),
       hue: hueFor(agentId),
     };
+  }, [agentName, hueFor, sessions]);
+
+  // Both ends of an agent-to-agent message in the open chat.
+  const describeParty = useCallback<DescribeParty>((who) => {
+    const party = describeAgentParty(who, sessions, agentName);
+    const hue = party.agentId && shadeFor(hueFor(party.agentId), who.sessionKey && isSubagentSessionKey(who.sessionKey) ? 1 : 0);
+    return { ...party, hue };
   }, [agentName, hueFor, sessions]);
 
   const startCallForRequest = useCallback((request: CallRequest, mode: 'answer' | 'call-back') => {
@@ -1619,6 +1627,8 @@ export default function App({ onLogout }: AppProps) {
             agentName={chatRoomNames.agentName}
             sessionName={chatRoomNames.sessionName}
             agentHue={currentAgentHue}
+            describeParty={describeParty}
+            onOpenSession={switchSession}
             loadMore={loadMore}
             olderHistory={olderHistory}
             onRetryOlder={retryOlderHistory}

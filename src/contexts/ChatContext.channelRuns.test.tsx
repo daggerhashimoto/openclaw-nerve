@@ -242,6 +242,23 @@ describe('ChatContext with runs started outside Nerve (#334)', () => {
     expect(calls('chat.history').length).toBe(loads + 1);
   });
 
+  it.each([true, false])('shows another agent’s message while its run goes on, but not a row of that run (from another agent %s)', async fromAgent => {
+    const history: unknown[] = [earlier];
+    const { emit, getChat, settle } = await setup(history);
+    emit('agent', agent('lifecycle', { phase: 'start', startedAt: NOW }));
+
+    const row = {
+      ...reply, content: 'Please look at this',
+      ...(fromAgent && { provenance: { kind: 'inter_session', sourceSessionKey: 'agent:linus:main', sourceTool: 'sessions_send' } }),
+    };
+    history.push(row);
+    emit('session.message', committed(row));
+    await settle();
+
+    expect(getChat().isGenerating).toBe(true);
+    expect(getChat().messages.map((m) => m.rawText)).toEqual(fromAgent ? ['Earlier', 'Please look at this'] : ['Earlier']);
+  });
+
   it('reconciles when the gateway reports a transcript change without the row', async () => {
     const history: unknown[] = [earlier];
     const { emit, getChat } = await setup(history);

@@ -141,6 +141,25 @@ export function isMessageCollapsible(msg: ChatMsg): boolean {
   return isTool || isSystem;
 }
 
+/** A `sessions_send` message between two agents, as either chat shows it (see agentMessages). */
+export interface AgentMessage {
+  direction: 'received' | 'sent';
+  /** The other session: who sent it, or who it went to. */
+  sessionKey?: string;
+  agentId?: string;
+  /** The other session's name when the gateway or the call gives one (an automation, a labelled chat). */
+  sessionLabel?: string;
+  /** The sender's short preview. */
+  summary?: string;
+  /** On a sent message: its words. A received one holds them in rawText. */
+  text?: string;
+  /** Why a sent message did not arrive. With `unconfirmed` it may have. */
+  error?: string;
+  unconfirmed?: boolean;
+  /** An answer the call waited for. */
+  reply?: string;
+}
+
 /** A single tool entry within a grouped tool bubble */
 export interface ToolGroupEntry {
   html: string;
@@ -242,6 +261,8 @@ export interface ChatMsg {
    * message tool. It is never narration, whatever tool rows follow it.
    */
   delivered?: boolean;
+  /** A message between this chat's agent and another one. */
+  agentMessage?: AgentMessage;
   /** Extracted chart data for inline rendering */
   charts?: ChartData[];
   /** Extracted image URLs from agent messages (markdown, MEDIA:, bare URLs) */

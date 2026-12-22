@@ -28,6 +28,7 @@ import { extractImages } from '@/features/chat/extractImages';
 import { isClaudeCliImport, isImportedPromptCopy, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
 import { mediaAttachmentChips } from './inboundMedia';
 import { CUT_MARKER, isCutShort } from './oversizedRows';
+import { receivedAgentMessage, sentAgentMessage, withSendResult } from '@/features/chat/agentMessages';
 import type { MessageImage } from '@/features/chat/types';
 
 function toArray<T>(value: T | T[] | undefined): T[] {
@@ -617,7 +618,9 @@ function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
     : rawArgs;
   const name = toolDisplayName(block.name || 'unknown');
   const desc = describeToolUse(name, args) || name;
+  const agentMessage = sentAgentMessage(name, args);
   return {
+    ...(agentMessage && { agentMessage }),
     role: 'tool',
     html: renderMarkdown(desc),
     rawText: `**tool:** \`${name}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``,
@@ -681,6 +684,7 @@ function appendToolBlock(
   if (call && call.toolResult === undefined) {
     call.toolResult = text;
     if (failed) call.toolError = true;
+    if (call.agentMessage) call.agentMessage = withSendResult(call.agentMessage, text, failed);
     return;
   }
   if (options.keepUnansweredResults) {
@@ -1031,7 +1035,8 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
   };
 
   for (const msg of msgs) {
-    if (msg.role === 'tool' || msg.role === 'toolResult') {
+    // A message to another agent is a plate of its own, not one of the tools around it
+    if ((msg.role === 'tool' || msg.role === 'toolResult') && !msg.agentMessage) {
       toolBuffer.push(msg);
     } else {
       flushTools();
@@ -1248,7 +1253,7 @@ export function processTurns(turns: ChatMessage[][], options: { sessionKey?: str
     const splitOptions = { ...options, questions: new QuestionHistory(options.sessionKey) };
     const chatMsgs: ChatMsg[] = turn
       .filter(filterMessage)
-      .flatMap((message) => withDelivered(withRunTerminal(withSendKey(withSourceIds(withCutShort(splitToolCallMessage(message, splitOptions), message), message), message), message), message));
+      .flatMap((message) => withAgentMessage(withDelivered(withRunTerminal(withSendKey(withSourceIds(withCutShort(splitToolCallMessage(message, splitOptions), message), message), message), message), message), message));
     return tagIntermediateMessages(groupToolMessages(chatMsgs));
   });
 
@@ -1458,6 +1463,13 @@ function withRunTerminal(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
 function withDelivered(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   if (source.role !== 'assistant' || !(arrivesOnItsOwn(source) || isDeliveryMirror(source))) return parts;
   return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, delivered: true } : part));
+}
+
+/** The rows of a message another agent sent say who sent it. */
+function withAgentMessage(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
+  const agentMessage = receivedAgentMessage(source);
+  if (!agentMessage) return parts;
+  return parts.map((part) => ((part.role === 'assistant' || part.role === 'user') && !part.isThinking ? { ...part, agentMessage } : part));
 }
 
 /**

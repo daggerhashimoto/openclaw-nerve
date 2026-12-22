@@ -1975,8 +1975,10 @@ Reads a workspace file by key. For a local workspace, Nerve reads the file from 
 **Response:**
 
 ```json
-{ "ok": true, "content": "# SOUL.md\n\nYou are..." }
+{ "ok": true, "content": "# SOUL.md\n\nYou are...", "mtime": 1771355007542 }
 ```
+
+`mtime` is the version of the text. Send it as `expectedMtime` with [`PUT /api/files/write`](#put-apifileswrite) to save over that version and no later one, as the Config tab does. It is `null` when the gateway offered a text for a file that a local workspace does not have yet.
 
 When the content came from the gateway, the response also contains `"remoteWorkspace": true`. It also contains `"readOnly": true` when a save of the file cannot happen: the workspace is not on the Nerve host and the connected gateway lists its methods without `agents.files.set`. When the gateway cannot hand out the file at all, see [Not available on this gateway](#not-available-on-this-gateway).
 
@@ -1988,13 +1990,13 @@ A missing local `CHAT_PATH_LINKS.json` is recreated and returned instead of a 40
 |--------|------|-----------|
 | 400 | `{ "ok": false, "error": "Invalid agent id: <id>" }` | `agentId` fails the id rule (checked before the key) |
 | 400 | `{ "ok": false, "error": "Unknown file key" }` | `key` is not one of the valid keys |
-| 404 | `{ "ok": false, "error": "File not found" }` | The file was confirmed missing |
+| 404 | `{ "ok": false, "error": "File not found" }` | The file was confirmed missing. With `"remoteWorkspace": true` the gateway was the one asked |
 | 500, 502 | `{ "ok": false, "error": "Could not read the workspace file. Try again." }` | A local read failed (500) or the gateway read failed (502) |
 | 500 | `{ "ok": false, "error": "<message>" }` | The workspace could not be resolved for another reason |
 
 ### `PUT /api/workspace/:key`
 
-Writes content to a workspace file. The parent directory is created if needed. `CHAT_PATH_LINKS.json` is stored as sent; its content is not validated as JSON.
+Writes content to a workspace file, over whatever is there: it compares no version. To keep what somebody else wrote since you read the file, use [`PUT /api/files/write`](#put-apifileswrite). The parent directory is created if needed. `CHAT_PATH_LINKS.json` is stored as sent; its content is not validated as JSON.
 
 **Rate limit:** General (60/min)
 
@@ -2625,7 +2627,7 @@ When saving a file you opened, send its `agentId` and `source` on every write, i
 |-------|------|----------|-------------|
 | `path` | `string` | Yes | Relative file path within the selected workspace |
 | `content` | `string` | Yes | UTF-8 file contents. At most 1,048,576 characters |
-| `expectedMtime` | `number` | No | Modification time from the last read. Ignored unless it is a number |
+| `expectedMtime` | `number` or `null` | No | Modification time from the last read, or `null` when the read found no file: then a file made since is not overwritten (409). Anything else is ignored |
 | `source` | `string` | No | Send `gateway` if the read returned `remoteWorkspace: true`, otherwise `local`. Keep this value even when overwriting a conflict. |
 | `agentId` | `string` | No | Workspace agent id. Falls back to the `agentId` query parameter, then `main` |
 

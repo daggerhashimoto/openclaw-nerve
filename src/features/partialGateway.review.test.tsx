@@ -136,7 +136,7 @@ describe('Create session without the create methods (review thread 6)', () => {
 describe('a workspace file the gateway can read but not write (review thread 3)', () => {
   it('reports a typed 501 on save as unavailable, keeps the file, and sets no error', async () => {
     routes['/api/workspace/soul?'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
-    routes['/api/workspace/soul'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
+    routes['/api/files/write'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
     const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
     const { result } = renderHook(() => useWorkspaceFile('ops'));
     await act(async () => { await result.current.load('soul'); });
@@ -256,7 +256,7 @@ describe('incremental review: answers that hold for one connection only', () => 
 
   it('forgets a refused save on the next connection, keeping the file (thread 14)', async () => {
     routes['/api/workspace/soul?'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
-    routes['/api/workspace/soul'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
+    routes['/api/files/write'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
     const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
     const { result } = renderHook(() => useWorkspaceFile('ops'));
     await act(async () => { await result.current.load('soul'); });

@@ -121,10 +121,10 @@ describe('useWorkspaceFile', () => {
       const url = String(input);
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) as { agentId?: string } : {};
 
-      if (url === '/api/workspace/tools' && init?.method === 'PUT' && body.agentId === 'alpha') {
+      if (url === '/api/files/write' && init?.method === 'PUT' && body.agentId === 'alpha') {
         return alphaSave.promise;
       }
-      if (url === '/api/workspace/tools' && init?.method === 'PUT' && body.agentId === 'bravo') {
+      if (url === '/api/files/write' && init?.method === 'PUT' && body.agentId === 'bravo') {
         return bravoSave.promise;
       }
 
@@ -142,9 +142,9 @@ describe('useWorkspaceFile', () => {
     });
 
     await waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledWith('/api/workspace/tools', expect.objectContaining({
+      expect(globalThis.fetch).toHaveBeenCalledWith('/api/files/write', expect.objectContaining({
         method: 'PUT',
-        body: JSON.stringify({ content: 'alpha draft', agentId: 'alpha' }),
+        body: JSON.stringify({ path: 'TOOLS.md', content: 'alpha draft', agentId: 'alpha' }),
       }));
     });
 
@@ -156,9 +156,9 @@ describe('useWorkspaceFile', () => {
     });
 
     await waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledWith('/api/workspace/tools', expect.objectContaining({
+      expect(globalThis.fetch).toHaveBeenCalledWith('/api/files/write', expect.objectContaining({
         method: 'PUT',
-        body: JSON.stringify({ content: 'bravo draft', agentId: 'bravo' }),
+        body: JSON.stringify({ path: 'TOOLS.md', content: 'bravo draft', agentId: 'bravo' }),
       }));
     });
 
@@ -195,7 +195,7 @@ describe('useWorkspaceFile', () => {
     globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
 
-      if (url === '/api/workspace/tools' && init?.method === 'PUT') {
+      if (url === '/api/files/write' && init?.method === 'PUT') {
         return saveRequest.promise;
       }
       if (url === '/api/workspace/soul?agentId=alpha' && !init?.method) {
@@ -213,9 +213,9 @@ describe('useWorkspaceFile', () => {
     });
 
     await waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledWith('/api/workspace/tools', expect.objectContaining({
+      expect(globalThis.fetch).toHaveBeenCalledWith('/api/files/write', expect.objectContaining({
         method: 'PUT',
-        body: JSON.stringify({ content: 'draft tools', agentId: 'alpha' }),
+        body: JSON.stringify({ path: 'TOOLS.md', content: 'draft tools', agentId: 'alpha' }),
       }));
     });
 

@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The "Back to Desk" bar no longer sits above a chat opened from the Desk in Workbench Night. The Desk chip in the top bar and the phone's back button lead there
 - The agents list and the Desk say what an agent is doing in the same words as the chat: the label it gave its command, or what the command is for. They said "restarting server" for any command that changed folder and ran a Node script
 - Nerve reads usage only while the usage panel is open. Every open page used to ask for a 30-day report every minute, up to 15 seconds of work for the gateway each time. It now asks for OpenClaw's short report, which is ready in a few seconds, no longer says "Totals may be short" because time ran out, and includes what deleted sessions spent. Until a new report is in, the panel shows the last one and how old it is
+- The Config tab does not save over what the agent wrote. It saved your copy of SOUL.md, AGENTS.md and the others whole, so anything the agent added while you were editing was gone, and a draft from days ago could undo all of it. It now says when a file changed since you began your edit, saves nothing until you pick Keep mine or Reload, and asks before Cancel drops an edit
 
 ## [1.7.0] - 2026-12-19
 

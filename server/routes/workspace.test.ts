@@ -74,6 +74,19 @@ describe('workspace routes', () => {
     expect(json.content).toBe('research tools');
   });
 
+  it('names the version of what it read, also of a file it had to make first', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const filePath = path.join(mainWorkspace, 'TOOLS.md');
+    await fs.writeFile(filePath, 'main tools');
+    await fs.utimes(filePath, 1_700_000_000, 1_700_000_000);
+
+    const app = await buildApp();
+    expect(await (await app.request('/api/workspace/tools')).json()).toMatchObject({ content: 'main tools', mtime: 1_700_000_000_000 });
+
+    const made = await (await app.request('/api/workspace/chatPathLinks')).json() as { mtime: number };
+    expect(made.mtime).toBe(Math.floor((await fs.stat(path.join(mainWorkspace, 'CHAT_PATH_LINKS.json'))).mtimeMs));
+  });
+
   it('writes allowlisted files into the requested agent workspace', async () => {
     await fs.writeFile(path.join(mainWorkspace, 'SOUL.md'), 'main soul');
 
@@ -254,9 +267,7 @@ describe('workspace routes', () => {
 
       expect(res.status).toBe(200);
       const json = (await res.json()) as { ok: boolean; content: string; remoteWorkspace?: boolean };
-      expect(json.ok).toBe(true);
-      expect(json.content).toBe('# Remote Soul');
-      expect(json.remoteWorkspace).toBe(true);
+      expect(json).toEqual({ ok: true, content: '# Remote Soul', mtime: 1000, remoteWorkspace: true });
     });
 
     it('GET /api/workspace/:key returns 404 when gateway also has no file', async () => {
@@ -266,6 +277,8 @@ describe('workspace routes', () => {
       const res = await app.request('/api/workspace/soul');
 
       expect(res.status).toBe(404);
+      // So that a save knows to make it on the gateway, not on this host
+      expect(await res.json()).toEqual({ ok: false, error: 'File not found', remoteWorkspace: true });
     });
 
     it('PUT /api/workspace/:key falls back to gateway for remote workspace', async () => {

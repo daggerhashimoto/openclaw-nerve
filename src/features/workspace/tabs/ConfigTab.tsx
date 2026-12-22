@@ -4,10 +4,10 @@
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { RefreshCw, Pencil, CheckCircle, AlertCircle } from 'lucide-react';
+import { RefreshCw, Pencil, CheckCircle, AlertCircle, AlertTriangle } from 'lucide-react';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { WorkspaceEditorBar } from '@/features/workspace/WorkspaceEditorBar';
-import { useWorkspaceFile } from '../hooks/useWorkspaceFile';
+import { useWorkspaceFile, workspaceFileOwner } from '../hooks/useWorkspaceFile';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { forgetGatewayRouteAnswer, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
@@ -16,9 +16,9 @@ import type { FileTreeChangeEvent } from '@/features/file-browser';
 import type { InlineSelectOption } from '@/components/ui/InlineSelect';
 import { clearPersistedDraft, readPersistedDraft, writePersistedDraft } from '../persistedDrafts';
 import {
-  CONFIG_FILE_OPTIONS as FILE_OPTIONS,
   CONFIG_SELECT_MENU_CLASS,
   CONFIG_SELECT_TRIGGER_CLASS,
+  configFileName,
   configFileOptions,
   getInitialSelectedKey,
   rememberSelectedConfigFile,
@@ -26,9 +26,26 @@ import {
 
 const NO_VIEW_OPTIONS: InlineSelectOption[] = [];
 const NO_FILE_CHANGES: FileTreeChangeEvent[] = [];
+/** The buttons of the notice, the ones a file tab's notice has. */
+const NOTICE_BUTTON_CLASS =
+  'inline-flex min-h-11 shrink-0 items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[var(--row-unit)]';
 
 function getConfigDraftKind(fileKey: string): string {
   return `config-editor:${fileKey}`;
+}
+
+/** An open edit, as the editor and its stored draft hold it. */
+interface ConfigEdit {
+  text: string;
+  /** The file's text this edit was made from. A draft from a Nerve that did not store it has none. */
+  base?: string;
+}
+
+function readDraft(agentId: string, fileKey: string): ConfigEdit | null {
+  const stored = readPersistedDraft<Partial<ConfigEdit> | string>(getConfigDraftKind(fileKey), agentId);
+  if (typeof stored === 'string') return { text: stored };
+  if (typeof stored?.text !== 'string') return null;
+  return { text: stored.text, ...(typeof stored.base === 'string' ? { base: stored.base } : {}) };
 }
 
 function getBrowserPlatformSeed(): ChatPathLinksSeedContext['platform'] {
@@ -67,7 +84,7 @@ async function createSeededChatPathLinksTemplate(agentId: string): Promise<strin
 
 interface ConfigTabProps {
   agentId: string;
-  /** Recent file.changed events (SSE), oldest first. The shown file reloads when the agent changes it, unless an edit is open. */
+  /** Recent file.changed events (SSE), oldest first. The shown file is read again when the agent changes it; an open edit keeps its text. */
   fileChanges?: FileTreeChangeEvent[];
   /** Extra entries at the end of the file picker that switch the panel to another view. */
   viewOptions?: InlineSelectOption[];
@@ -83,25 +100,33 @@ export function ConfigTab({
   onViewChange,
 }: ConfigTabProps) {
   const [selectedKey, setSelectedKey] = useState(() => getInitialSelectedKey(agentId));
-  const { content, isLoading, error, exists, missing, load, save, unavailable, readOnly, readFailed, writeUnavailable } = useWorkspaceFile(agentId);
+  const owner = workspaceFileOwner(agentId, selectedKey);
+  const file = useWorkspaceFile(agentId);
+  const { error, exists, load, save, unavailable, readOnly, readFailed, writeUnavailable } = file;
+  // Between a switch and its load the hook still holds the file before
+  const loaded = file.owner === owner;
+  const content = loaded ? file.content : null;
+  const missing = loaded && file.missing === true;
+  const isLoading = file.isLoading || !loaded;
   // A file the server says cannot be saved, or whose save was refused, can be shown but not edited
   const writeAbsent = Boolean(writeUnavailable || readOnly || unavailable || readFailed);
-  const initialDraft = readPersistedDraft<string>(getConfigDraftKind(getInitialSelectedKey(agentId)), agentId);
-  const [editing, setEditing] = useState(() => initialDraft !== null);
-  const [editContent, setEditContent] = useState(() => initialDraft ?? '');
+  const [open, setOpen] = useState(() => ({ owner, edit: readDraft(agentId, selectedKey) }));
+  // Another agent or file: its own unfinished edit, or none
+  if (open.owner !== owner) setOpen({ owner, edit: readDraft(agentId, selectedKey) });
+  const edit = open.owner === owner ? open.edit : null;
+  const editing = edit !== null;
+  const setEdit = useCallback((next: ConfigEdit | null) => setOpen({ owner, edit: next }), [owner]);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'unavailable'; message: string } | null>(null);
-  const [pendingSwitchKey, setPendingSwitchKey] = useState<string | null>(null);
+  /** What to do once the operator agrees to lose the open edit. */
+  const [discardFor, setDiscardFor] = useState<{ switchTo: string } | 'cancel' | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // A mount loads the file anyway, so events already in hand are not replayed
   const lastHandledChangeRef = useRef(fileChanges.at(-1)?.sequence ?? 0);
-  // The shown file changed on disk while an edit or a request kept the reload back
+  // The shown file changed on disk while a request kept the reload back
   const pendingReloadRef = useRef(false);
 
   const draftKind = getConfigDraftKind(selectedKey);
-  const clearDraft = useCallback((fileKey = selectedKey) => {
-    clearPersistedDraft(getConfigDraftKind(fileKey), agentId);
-  }, [agentId, selectedKey]);
 
   // Clean up feedback timer on unmount
   useEffect(() => () => clearTimeout(feedbackTimer.current), []);
@@ -113,18 +138,6 @@ export function ConfigTab({
   useEffect(() => {
     rememberSelectedConfigFile(agentId, selectedKey);
   }, [agentId, selectedKey]);
-
-  useEffect(() => {
-    const storedDraft = readPersistedDraft<string>(draftKind, agentId);
-    if (storedDraft !== null) {
-      setEditContent(storedDraft);
-      setEditing(true);
-      return;
-    }
-
-    setEditContent('');
-    setEditing(false);
-  }, [agentId, draftKind]);
 
   // Load file when key changes. Reset editing by keying on selectedKey.
   const loadFile = useCallback(() => {
@@ -143,19 +156,20 @@ export function ConfigTab({
     loadFile();
   }, [loadFile]);
 
+  // Nothing typed yet, or the file now says what was typed: the edit goes on from what is on disk now.
+  if (edit && content !== null && edit.base !== content && (edit.text === edit.base || edit.text === content)) {
+    setEdit({ text: content, base: content });
+  }
+  // An open editor whose text is the file's own holds nothing to lose
+  const dirty = edit !== null && edit.text !== edit.base;
+  // The file is no longer what this edit was made from: the agent, or somebody else, wrote it since. A save
+  // would undo that, so it waits for a decision.
+  const overtaken = edit !== null && dirty && (missing || (content !== null && edit.base !== content));
+
   useEffect(() => {
-    if (!editing) {
-      clearDraft();
-      return;
-    }
-
-    if (!isLoading && content !== null && editContent === content) {
-      clearDraft();
-      return;
-    }
-
-    writePersistedDraft(draftKind, agentId, editContent);
-  }, [agentId, clearDraft, content, draftKind, editContent, editing, isLoading]);
+    if (edit && dirty) writePersistedDraft(draftKind, agentId, edit);
+    else clearPersistedDraft(draftKind, agentId);
+  }, [agentId, dirty, draftKind, edit]);
 
   const showFeedback = useCallback((type: 'success' | 'error' | 'unavailable', message: string) => {
     clearTimeout(feedbackTimer.current);
@@ -164,21 +178,32 @@ export function ConfigTab({
   }, []);
 
   const handleEdit = useCallback(() => {
-    const storedDraft = readPersistedDraft<string>(draftKind, agentId);
-    setEditContent(storedDraft ?? content ?? '');
-    setEditing(true);
+    if (content === null) return;
+    setEdit({ text: content, base: content });
     // Focus textarea after render
     setTimeout(() => textareaRef.current?.focus(), 50);
-  }, [agentId, content, draftKind]);
+  }, [content, setEdit]);
 
+  /** A save met a newer version, which is being read now. */
+  const [saveAgain, setSaveAgain] = useState(false);
+  // Saves over the version last read and no other: 'changed' brings the newer one, and with it the notice.
   const handleSave = useCallback(async () => {
-    const result = await save(selectedKey, editContent);
+    if (!edit) return;
+    const sent = edit.text;
+    let saved = sent;
+    const result = await save(selectedKey, sent, (text) => {
+      saved = text;
+      // Also when the tab is gone by now: a draft of what is on disk would come back as an unsaved edit
+      if (readDraft(agentId, selectedKey)?.text === sent) clearPersistedDraft(draftKind, agentId);
+    });
     if (result === 'saved') {
-      clearDraft();
       showFeedback('success', 'File saved');
-      setEditing(false);
+      // What was typed while the save ran is an edit of its own, on top of what was saved
+      setOpen((now) => (now.owner !== owner || !now.edit ? now
+        : { owner, edit: now.edit.text === sent ? null : { text: now.edit.text, base: saved } }));
       return;
     }
+    if (result === 'changed') setSaveAgain(true);
 
     if (result === 'error') {
       showFeedback('error', 'Failed to save');
@@ -187,12 +212,24 @@ export function ConfigTab({
     if (result === 'unavailable') {
       showFeedback('unavailable', 'Not available on this gateway. The file was not saved.');
     }
-  }, [clearDraft, selectedKey, editContent, save, showFeedback]);
+  }, [agentId, draftKind, edit, owner, selectedKey, save, showFeedback]);
+
+  // The file got a new version with the same text, so there is nothing to decide: save over that one.
+  useEffect(() => {
+    if (!saveAgain || isLoading) return;
+    setSaveAgain(false);
+    if (dirty && !overtaken && !error) void handleSave();
+  }, [dirty, error, handleSave, isLoading, overtaken, saveAgain]);
+
+  /** Drops the edit for what is on disk, and goes on from there. */
+  const handleReload = useCallback(() => {
+    setEdit(content === null ? null : { text: content, base: content });
+  }, [content, setEdit]);
 
   const handleCancel = useCallback(() => {
-    clearDraft();
-    setEditing(false);
-  }, [clearDraft]);
+    if (dirty) setDiscardFor('cancel');
+    else setEdit(null);
+  }, [dirty, setEdit]);
 
   // The picker holds the workspace files and, when the panel offers it, the Skills view
   const applySelection = useCallback((value: string) => {
@@ -201,22 +238,21 @@ export function ConfigTab({
       return;
     }
     setSelectedKey(value);
-    setEditing(false);
   }, [onViewChange, viewOptions]);
 
   const handleEditorKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      if (!isLoading && !writeAbsent) void handleSave();
+      if (!isLoading && !writeAbsent && !overtaken) void handleSave();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       // Escape closes a clean editor; with unsaved edits it leaves them in place for Cancel or Save.
-      if (!isLoading && content !== null && editContent === content) handleCancel();
+      if (!dirty) handleCancel();
     }
-  }, [content, editContent, handleCancel, handleSave, isLoading, writeAbsent]);
+  }, [dirty, handleCancel, handleSave, isLoading, overtaken, writeAbsent]);
 
   const handleCreate = useCallback(async () => {
-    const label = FILE_OPTIONS.find(f => f.key === selectedKey)?.label || selectedKey;
+    const label = configFileName(selectedKey);
     const template = selectedKey === 'chatPathLinks'
       ? await createSeededChatPathLinksTemplate(agentId)
       : `# ${label}\n\n`;
@@ -225,14 +261,14 @@ export function ConfigTab({
       showFeedback('success', 'File created');
     } else if (result === 'error') {
       showFeedback('error', 'Failed to create file');
+    } else if (result === 'changed') {
+      showFeedback('unavailable', `${label} has been created meanwhile. This is it.`);
     } else if (result === 'unavailable') {
       showFeedback('unavailable', 'Not available on this gateway. The file was not created.');
     }
   }, [agentId, selectedKey, save, showFeedback]);
 
-  const selectedLabel = FILE_OPTIONS.find(file => file.key === selectedKey)?.label || selectedKey;
-  // An open editor whose text equals the loaded file holds nothing to lose
-  const dirty = editing && (isLoading || content === null || editContent !== content);
+  const selectedLabel = configFileName(selectedKey);
 
   // Warn before unload only while the editor holds changes (issue #9)
   useEffect(() => {
@@ -244,8 +280,8 @@ export function ConfigTab({
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
 
-  // The agent rewrote the file on disk: show it. A change to the shown file is remembered, and the
-  // file reloads once no edit is open and no request is running, so Edit never seeds from an old copy.
+  // The agent rewrote the file on disk: read it. A change to the shown file is remembered, and the file
+  // is read once no request is running, so Edit never seeds from an old copy. An open edit keeps its text.
   // Each event is handled once, every one of those that land together; a later event for another file cannot
   // cancel the remembered reload.
   useEffect(() => {
@@ -256,9 +292,9 @@ export function ConfigTab({
         pendingReloadRef.current = true;
       }
     }
-    if (!pendingReloadRef.current || editing || isLoading) return;
+    if (!pendingReloadRef.current || isLoading) return;
     loadFile();
-  }, [agentId, editing, isLoading, fileChanges, loadFile, selectedLabel]);
+  }, [agentId, isLoading, fileChanges, loadFile, selectedLabel]);
 
   return (
     <div className="h-full flex flex-col min-h-0">
@@ -270,7 +306,7 @@ export function ConfigTab({
             onChange={(value) => {
               if (value === selectedKey) return;
               if (dirty) {
-                setPendingSwitchKey(value);
+                setDiscardFor({ switchTo: value });
                 return;
               }
               applySelection(value);
@@ -329,6 +365,26 @@ export function ConfigTab({
         </div>
       )}
 
+      {overtaken && (
+        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 text-[0.8rem] text-foreground">
+          <AlertTriangle size={14} className="shrink-0 text-destructive" aria-hidden="true" />
+          <span className="min-w-0 flex-1 basis-40">
+            <span className="font-medium">{selectedLabel}</span>{' '}
+            {missing ? 'was deleted' : edit?.base === undefined ? 'may have changed' : 'changed'} on disk since you began this edit.
+          </span>
+          <span className="flex gap-1.5">
+            <button type="button" className={NOTICE_BUTTON_CLASS} disabled={isLoading || writeAbsent}
+              title="Save your version over the one on disk" onClick={() => void handleSave()}>
+              Keep mine
+            </button>
+            <button type="button" className={NOTICE_BUTTON_CLASS} disabled={isLoading}
+              title="Replace your edits with the version on disk" onClick={handleReload}>
+              {missing ? 'Discard' : 'Reload'}
+            </button>
+          </span>
+        </div>
+      )}
+
       <div className="ws-scroll flex-1 overflow-y-auto">
         {isLoading && !editing && !exists && !error && !unavailable && (
           <LoadingStatus label={`Loading ${selectedLabel}`} />
@@ -341,7 +397,7 @@ export function ConfigTab({
               onClick={handleCreate}
               className="cockpit-toolbar-button mt-2 cursor-pointer"
             >
-              Create {FILE_OPTIONS.find(file => file.key === selectedKey)?.label}
+              Create {selectedLabel}
             </button>
           </div>
         )}
@@ -355,15 +411,15 @@ export function ConfigTab({
           </pre>
         )}
 
-        {editing && (
+        {edit && (
           /* The editor is an operator window: Plate ground that warms while the operator types,
              a pane in its status line, and the same footer as the memory editor */
           <div className="nerve-window-frame flex h-full flex-col">
             <div className="nerve-window flex min-h-0 flex-1 flex-col">
               <textarea
                 ref={textareaRef}
-                value={editContent}
-                onChange={e => setEditContent(e.target.value)}
+                value={edit.text}
+                onChange={e => setEdit({ ...edit, text: e.target.value })}
                 onKeyDown={handleEditorKeyDown}
                 className="w-full flex-1 resize-none whitespace-pre-wrap break-words border-0 bg-transparent px-3 py-2 font-mono text-[0.867rem] leading-relaxed text-foreground outline-none [overflow-wrap:anywhere]"
                 spellCheck={false}
@@ -374,7 +430,7 @@ export function ConfigTab({
             <WorkspaceEditorBar
               dirty={dirty}
               label={selectedLabel}
-              saveDisabled={isLoading || writeAbsent}
+              saveDisabled={isLoading || writeAbsent || overtaken}
               onCancel={handleCancel}
               onSave={handleSave}
             />
@@ -383,19 +439,18 @@ export function ConfigTab({
       </div>
 
       <ConfirmDialog
-        open={pendingSwitchKey !== null}
+        open={discardFor !== null}
         title="Unsaved changes"
-        message="You have unsaved changes. Discard and switch files?"
+        message={discardFor === 'cancel' ? 'You have unsaved changes. Discard them?' : 'You have unsaved changes. Discard and switch files?'}
         confirmLabel="Discard"
-        cancelLabel="Cancel"
+        cancelLabel={discardFor === 'cancel' ? 'Keep editing' : 'Cancel'}
         onConfirm={() => {
-          clearDraft();
-          if (pendingSwitchKey) {
-            applySelection(pendingSwitchKey);
-          }
-          setPendingSwitchKey(null);
+          setEdit(null);
+          clearPersistedDraft(draftKind, agentId);
+          if (discardFor !== null && discardFor !== 'cancel') applySelection(discardFor.switchTo);
+          setDiscardFor(null);
         }}
-        onCancel={() => setPendingSwitchKey(null)}
+        onCancel={() => setDiscardFor(null)}
         variant="danger"
       />
     </div>

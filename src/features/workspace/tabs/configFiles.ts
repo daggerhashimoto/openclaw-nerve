@@ -17,6 +17,11 @@ export const CONFIG_FILE_OPTIONS = [
   { key: 'chatPathLinks', label: 'CHAT_PATH_LINKS.json' },
 ];
 
+/** The file behind a picker entry, as it is named in the workspace. */
+export function configFileName(key: string): string {
+  return CONFIG_FILE_OPTIONS.find(file => file.key === key)?.label ?? key;
+}
+
 export const DEFAULT_CONFIG_KEY = 'soul';
 
 /** The Skills view sits at the end of the same picker as the files. */

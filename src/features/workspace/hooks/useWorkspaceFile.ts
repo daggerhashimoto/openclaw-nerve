@@ -1,13 +1,20 @@
 /**
- * useWorkspaceFile: read/write a single workspace file by key.
+ * useWorkspaceFile: read a single workspace file by key, and save it over the version that was read.
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { fetchGatewayRoute, gatewayRouteEpochNow, useGatewayRouteEpoch, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
+import { configFileName } from '../tabs/configFiles';
 
 interface WorkspaceFileState {
+  /** The agent and file all of this is about, as `workspaceFileOwner` names them; null before the first load. */
+  owner: string | null;
   content: string | null;
+  /** The version shown: null when there is no file behind it, undefined when the server named none. */
+  mtime?: number | null;
+  /** Where the read found the file, or looked for it. */
+  source?: 'local' | 'gateway';
   isLoading: boolean;
   error: string | null;
   exists: boolean;
@@ -21,10 +28,18 @@ interface WorkspaceFileState {
   writeUnavailable?: boolean;
 }
 
-/** `unavailable`: the gateway takes no write of this file; the draft is kept and nothing changed. */
-export type WorkspaceFileSaveResult = 'saved' | 'stale' | 'error' | 'unavailable';
+/**
+ * `changed`: somebody else wrote the file since it was read. Nothing was saved, and the file is being read again.
+ * `unavailable`: the gateway takes no write of this file; the draft is kept and nothing changed.
+ */
+export type WorkspaceFileSaveResult = 'saved' | 'stale' | 'changed' | 'error' | 'unavailable';
+
+export function workspaceFileOwner(agentId: string, key: string): string {
+  return `${agentId}|${key}`;
+}
 
 const INITIAL_STATE: WorkspaceFileState = {
+  owner: null,
   content: null,
   isLoading: false,
   error: null,
@@ -76,21 +91,24 @@ export function useWorkspaceFile(agentId: string) {
     const params = new URLSearchParams({ agentId: requestAgentId });
 
     // A refresh can keep the current file. A new selection must never show its predecessor.
-    setState(s => ({ ...(switchingFile ? INITIAL_STATE : s), isLoading: true, missing: false, error: null }));
+    const owner = workspaceFileOwner(requestAgentId, key);
+    setState(s => ({ ...(switchingFile ? INITIAL_STATE : s), owner, isLoading: true, missing: false, error: null }));
     try {
       const res = await fetchGatewayRoute(`/api/workspace/${key}?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(requestAgentId));
       if (controller.signal.aborted || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
         return;
       }
 
-      const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; code?: string; readOnly?: boolean } | null;
+      const data = await res.json().catch(() => null) as {
+        ok?: boolean; content?: string; mtime?: number | null; remoteWorkspace?: boolean; error?: string; code?: string; readOnly?: boolean;
+      } | null;
       if (controller.signal.aborted || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return;
       if (res.status === 404 && data?.ok === false && data.code === 'UNSUPPORTED_FILE') {
-        setState({ ...INITIAL_STATE, error: data.error || 'This gateway does not support this file.' });
+        setState({ ...INITIAL_STATE, owner, error: data.error || 'This gateway does not support this file.' });
         return;
       }
       if (res.status === 404 && data?.ok === false && data.error === 'File not found') {
-        setState({ content: null, isLoading: false, error: null, exists: false, missing: true });
+        setState({ ...INITIAL_STATE, owner, missing: true, mtime: null, ...(data.remoteWorkspace ? { source: 'gateway' } : {}) });
         return;
       }
 
@@ -101,13 +119,15 @@ export function useWorkspaceFile(agentId: string) {
         return;
       }
       if (isGatewayUnsupported(data)) {
-        setState({ content: null, isLoading: false, error: null, exists: false, unavailable: true });
+        setState({ ...INITIAL_STATE, owner, unavailable: true });
         return;
       }
       if (!res.ok || !data?.ok || typeof data.content !== 'string') throw new Error(data?.error || 'Failed to load');
 
       setState(s => ({
-        content: data.content ?? '', isLoading: false, error: null, exists: true,
+        owner, content: data.content ?? '', mtime: data.mtime, isLoading: false, error: null, exists: true,
+        // A template the gateway offers for a file a local workspace lacks has no version and no place yet
+        ...(data.mtime === null ? {} : { source: data.remoteWorkspace ? 'gateway' : 'local' }),
         ...(data.readOnly === true ? { readOnly: true } : {}),
         ...(s.writeUnavailable ? { writeUnavailable: true } : {}),
       }));
@@ -146,19 +166,24 @@ export function useWorkspaceFile(agentId: string) {
     void (recheck.reread ? load(key) : recheckReadOnly(key));
   }, [recheck, load, recheckReadOnly]);
 
-  const save = useCallback(async (key: string, content: string): Promise<WorkspaceFileSaveResult> => {
+  const { mtime, source } = state;
+  /**
+   * Writes `content` over the version shown, and over no other. `onWritten` hears the text now on disk
+   * as soon as the write is done, also when the tab has moved on and the result is 'stale'.
+   */
+  const save = useCallback(async (key: string, content: string, onWritten?: (saved: string) => void): Promise<WorkspaceFileSaveResult> => {
     const requestAgentId = agentId;
     const requestVersion = ++requestVersionRef.current;
     const requestConnection = gatewayRouteEpochNow();
 
     setState(s => ({ ...s, isLoading: true, error: null }));
     try {
-      const res = await fetch(`/api/workspace/${key}`, {
+      const res = await fetch('/api/files/write', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content, agentId: requestAgentId }),
+        body: JSON.stringify({ path: configFileName(key), content, expectedMtime: mtime, source, agentId: requestAgentId }),
       });
-      const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; error?: string; mtime?: number; content?: string; remoteWorkspace?: boolean } | null;
       if (isGatewayUnsupported(data)) {
         if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return 'stale';
         // Not saved either way; but a refusal from an earlier connection does not hold on this one
@@ -166,13 +191,24 @@ export function useWorkspaceFile(agentId: string) {
         setState(s => ({ ...s, isLoading: false, ...(sameConnection ? { writeUnavailable: true } : {}) }));
         return 'unavailable';
       }
+      if (res.status === 409) {
+        if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return 'stale';
+        void load(key);
+        return 'changed';
+      }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to save');
+      // Hermes writes a memory file down in its own form
+      const saved = data.content ?? content;
+      onWritten?.(saved);
 
       if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
         return 'stale';
       }
 
-      setState({ content, isLoading: false, error: null, exists: true });
+      setState({
+        ...INITIAL_STATE, owner: workspaceFileOwner(requestAgentId, key), exists: true,
+        content: saved, mtime: data.mtime, source: data.remoteWorkspace ? 'gateway' : 'local',
+      });
       return 'saved';
     } catch (err) {
       if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
@@ -181,7 +217,7 @@ export function useWorkspaceFile(agentId: string) {
       setState(s => ({ ...s, isLoading: false, error: (err as Error).message }));
       return 'error';
     }
-  }, [agentId]);
+  }, [agentId, load, mtime, source]);
 
   return { ...state, load, save };
 }

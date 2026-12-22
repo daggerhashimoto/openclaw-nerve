@@ -65,19 +65,20 @@ describe('workspace routes on a partial gateway', () => {
     const app = await mount(['agents.files.set']);
     const res = await app.request('/api/workspace/soul');
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, content: 'soul', remoteWorkspace: true, readOnly: true });
+    expect(await res.json()).toEqual({ ok: true, content: 'soul', mtime: 1, remoteWorkspace: true, readOnly: true });
   });
 
   it('does not when the save goes to this host (a local workspace missing the file)', async () => {
     const app = await mount(['agents.files.set'], { localWorkspace: true });
     const res = await app.request('/api/workspace/soul');
-    expect(await res.json()).toEqual({ ok: true, content: 'soul', remoteWorkspace: true });
+    // No version either: the text is the gateway's, and this host has no such file yet
+    expect(await res.json()).toEqual({ ok: true, content: 'soul', mtime: null, remoteWorkspace: true });
   });
 
   it('answers as before when nothing is known', async () => {
     const app = await mount(null);
     const res = await app.request('/api/workspace/soul');
-    expect(await res.json()).toEqual({ ok: true, content: 'soul', remoteWorkspace: true });
+    expect(await res.json()).toEqual({ ok: true, content: 'soul', mtime: 1, remoteWorkspace: true });
   });
 
   it('still offers to create a missing local file if the gateway cannot supply a template', async () => {

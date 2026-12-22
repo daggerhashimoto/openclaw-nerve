@@ -819,11 +819,12 @@ describe('file-browser routes', () => {
         return file;
       });
       const read = async () => (await app.request('/api/files/read?path=SOUL.md')).json();
-      const write = (content: string, expectedMtime?: number) => app.request('/api/files/write', {
+      const write = (content: string, expectedMtime?: number | null) => app.request('/api/files/write', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: 'SOUL.md', content, expectedMtime, source: 'gateway', agentId: 'main' }),
       });
       expect(await read()).toMatchObject({ remoteWorkspace: true, mtime: 23 });
+      expect((await write('a new file', null)).status).toBe(409);
       expect((await write('one', 23)).status).toBe(200);
       expect((await write('stale', 23)).status).toBe(409);
       expect((await write('mine')).status).toBe(200);
@@ -926,6 +927,21 @@ describe('file-browser routes', () => {
         body: JSON.stringify({ path: 'conflict.md', content: 'updated', expectedMtime: 1 }),
       });
       expect(res.status).toBe(409);
+    });
+
+    it('makes a file the caller found missing, and not over one that was made since', async () => {
+      const app = await buildApp();
+      const create = (content: string) => app.request('/api/files/write', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'SOUL.md', content, expectedMtime: null }),
+      });
+
+      expect((await create('first')).status).toBe(200);
+      const second = await create('second');
+      expect(second.status).toBe(409);
+      expect(await second.json()).toMatchObject({ ok: false, error: 'File was created since you looked for it' });
+      expect(await fs.readFile(path.join(tmpDir, 'SOUL.md'), 'utf-8')).toBe('first');
     });
 
     it('answers 409 instead of recreating a file that was deleted since it was loaded', async () => {

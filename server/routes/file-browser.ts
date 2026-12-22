@@ -816,7 +816,7 @@ app.get('/api/files/read', async (c) => {
 // ── PUT /api/files/write ─────────────────────────────────────────────
 
 app.put('/api/files/write', async (c) => {
-  let body: { path?: string; content?: string; expectedMtime?: number; agentId?: string; source?: 'local' | 'gateway' };
+  let body: { path?: string; content?: string; expectedMtime?: number | null; agentId?: string; source?: 'local' | 'gateway' };
   try {
     body = await c.req.json();
   } catch {
@@ -824,6 +824,8 @@ app.put('/api/files/write', async (c) => {
   }
 
   const { path: filePath, content, expectedMtime } = body;
+  // The version the caller read, or null when there was no file. Without either nothing is compared.
+  const compare = typeof expectedMtime === 'number' || expectedMtime === null;
 
   if (!filePath || typeof filePath !== 'string') {
     return c.json({ ok: false, error: 'Missing path' }, 400);
@@ -851,7 +853,7 @@ app.put('/api/files/write', async (c) => {
   const localNow = await isWorkspaceLocal(workspace.workspaceRoot);
   // Older clients did not send a source. If the directory has disappeared
   // since their read, never redirect that local save to an unrelated gateway.
-  const unknownSource = !body.source && !localNow && !config.workspaceRemote && expectedMtime !== undefined;
+  const unknownSource = !body.source && !localNow && !config.workspaceRemote && typeof expectedMtime === 'number';
   if (unknownSource || (body.source && (body.source === 'local') !== localNow)) {
     return c.json({ ok: false, error: 'Workspace location changed. Copy your edits and reopen the file before saving.' }, 412);
   }
@@ -868,23 +870,25 @@ app.put('/api/files/write', async (c) => {
       return c.json({ ok: false, error: 'Cannot write binary files' }, 415);
     }
 
-    // Conflict detection: check mtime if expectedMtime provided
-    if (typeof expectedMtime === 'number') {
-      let currentMtime: number;
+    // Conflict detection
+    if (compare) {
+      let currentMtime: number | null = null;
       try {
         currentMtime = Math.floor((await fs.stat(resolved)).mtimeMs);
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
           return c.json({ ok: false, error: 'Could not check the file before saving.' }, 500);
         }
-        // The caller loaded this file and it is gone now (deleted or moved away). Saving would quietly
-        // recreate it, so ask first. A save that means to recreate it sends no expectedMtime.
+      }
+      // The caller loaded this file and it is gone now (deleted or moved away). Saving would quietly
+      // recreate it, so ask first. A save that means to recreate it sends no expectedMtime, or null.
+      if (currentMtime === null && expectedMtime !== null) {
         return c.json({ ok: false, error: 'File was deleted since you loaded it' }, 409);
       }
       if (currentMtime !== expectedMtime) {
         return c.json({
           ok: false,
-          error: 'File was modified since you loaded it',
+          error: expectedMtime === null ? 'File was created since you looked for it' : 'File was modified since you loaded it',
           currentMtime,
         }, 409);
       }
@@ -921,12 +925,12 @@ app.put('/api/files/write', async (c) => {
 
   try {
     let expectedHash: string | undefined;
-    if (typeof expectedMtime === 'number') {
+    if (compare) {
       const current = await gatewayFilesGet(workspace.agentId, basename);
-      if (!current || current.updatedAtMs !== expectedMtime) {
+      if ((current ? current.updatedAtMs : null) !== expectedMtime) {
         return c.json({ ok: false, error: 'Gateway file changed since you loaded it', currentMtime: current?.updatedAtMs }, 409);
       }
-      expectedHash = current.hash;
+      expectedHash = current?.hash;
     }
     const written = await gatewayFilesSet(workspace.agentId, basename, content, expectedHash);
     const saved = await gatewayFilesGet(workspace.agentId, basename);

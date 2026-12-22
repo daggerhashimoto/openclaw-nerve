@@ -195,7 +195,7 @@ describe('a workspace file', () => {
   it('does not let a refusal from an earlier connection stop saves on this one (review thread 5)', async () => {
     let release!: () => void;
     routes['/api/workspace/soul?'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
-    routes['/api/workspace/soul'] = () => new Promise<Response>((resolve) => {
+    routes['/api/files/write'] = () => new Promise<Response>((resolve) => {
       release = () => resolve(Response.json({ remoteWorkspace: true, ...UNSUPPORTED }, { status: 501 }));
     });
     const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');

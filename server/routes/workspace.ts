@@ -48,6 +48,13 @@ function handleAgentWorkspaceError(c: Context, err: unknown) {
   return c.json({ ok: false, error: message }, 500);
 }
 
+/** A file's text and its version, which `PUT /api/files/write` takes back as `expectedMtime`. */
+async function readVersion(filePath: string): Promise<{ content: string; mtime: number }> {
+  // The time first: text that lands between the two reads then has an older version, and a save asks again.
+  const { mtimeMs } = await fs.stat(filePath);
+  return { content: await fs.readFile(filePath, 'utf8'), mtime: Math.floor(mtimeMs) };
+}
+
 app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
   let workspace: { agentId: string; workspaceRoot: string };
   try {
@@ -65,8 +72,7 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
 
   if (workspaceIsLocal) {
     try {
-      const content = await fs.readFile(filePath, 'utf8');
-      return c.json({ ok: true, content });
+      return c.json({ ok: true, ...await readVersion(filePath) });
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 500);
@@ -85,12 +91,12 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
           await writeTextAtomically(filePath, content, true);
           invalidateWorkspaceDetectCache(workspace.workspaceRoot);
           console.warn(`[workspace] Missing ${filename}; regenerated local default template at ${filePath}`);
-          return c.json({ ok: true, content });
+          return c.json({ ok: true, ...await readVersion(filePath) });
         } catch (writeErr) {
           if ((writeErr as NodeJS.ErrnoException).code === 'EEXIST') {
             // Another read or an operator created the file after our first check.
             try {
-              return c.json({ ok: true, content: await fs.readFile(filePath, 'utf8') });
+              return c.json({ ok: true, ...await readVersion(filePath) });
             } catch {
               return c.json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 500);
             }
@@ -117,7 +123,9 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
     ]) : await read;
     if (file) {
       const readOnly = !workspaceIsLocal && await gatewayLacks('agents.files.set');
-      return c.json({ ok: true, content: file.content, remoteWorkspace: true, ...(readOnly ? { readOnly: true } : {}) });
+      // The gateway's template for a file a local workspace does not have yet is no version of it.
+      const mtime = workspaceIsLocal ? null : file.updatedAtMs;
+      return c.json({ ok: true, content: file.content, mtime, remoteWorkspace: true, ...(readOnly ? { readOnly: true } : {}) });
     }
   } catch (err) {
     if (workspaceIsLocal) return c.json({ ok: false, error: 'File not found' }, 404);
@@ -134,7 +142,7 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
     clearTimeout(deadline);
   }
 
-  return c.json({ ok: false, error: 'File not found' }, 404);
+  return c.json({ ok: false, error: 'File not found', ...(workspaceIsLocal ? {} : { remoteWorkspace: true }) }, 404);
 });
 
 app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {

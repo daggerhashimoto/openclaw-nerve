@@ -272,6 +272,8 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   // Listings completed by clicks and file events while the initial tree is being restored.
   const duringRestoreRef = useRef<Map<string, TreeEntry[]> | null>(null);
   const expandedPathsRef = useRef(expandedPaths);
+  /** Counts what is selected or asked to be, so a reveal that takes long does not replace a newer choice. */
+  const selectionRef = useRef(0);
   agentIdRef.current = scopedAgentId;
   expandedPathsRef.current = expandedPaths;
 
@@ -431,8 +433,9 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
    * Lists a directory that has no loaded children and puts the listing in the tree. Folders that were open
    * inside it before it was cleared (a refresh drops the subtree of a closed folder, but the open state of the
    * folders inside it is remembered) are listed too, so they do not come back open and empty.
+   * False when the directory itself could not be listed.
    */
-  const loadDirectory = useCallback(async (dirPath: string, requestAgentId: string) => {
+  const loadDirectory = useCallback(async (dirPath: string, requestAgentId: string): Promise<boolean> => {
     const reloadVersion = requestVersionRef.current;
     const isCurrent = () => (
       mountedRef.current && agentIdRef.current === requestAgentId && requestVersionRef.current === reloadVersion
@@ -462,7 +465,8 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
       return children;
     };
 
-    let level = await listDirectory(dirPath);
+    const listing = await listDirectory(dirPath);
+    let level = listing;
     // A folder is listed before the ones inside it, one depth at a time. Only folders that are open and sit
     // inside a listed one are reached, so one the user closed stays unloaded, and so does everything under it.
     while (level?.length && isCurrent()) {
@@ -471,8 +475,9 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
       const listings = await mapWithConcurrency(open, RESTORE_EXPANSION_CONCURRENCY, async (entry) => (
         isCurrent() ? await listDirectory(entry.path) : null
       ));
-      level = listings.flatMap((listing) => listing ?? []);
+      level = listings.flatMap((entries) => entries ?? []);
     }
+    return listing !== null;
   }, [fetchChildren]);
 
   const toggleDirectory = useCallback(async (dirPath: string) => {
@@ -495,6 +500,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   }, [expandedPaths, loadDirectory]);
 
   const selectFile = useCallback((filePath: string, targetAgentId = scopedAgentId) => {
+    selectionRef.current += 1;
     const requestAgentId = normalizeAgentId(targetAgentId);
     if (agentIdRef.current !== requestAgentId) {
       saveSelectedPath(requestAgentId, filePath);
@@ -628,48 +634,55 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   }, [loadDirectory, refreshDirectory, scopedAgentId]);
 
   const ensureDirectoryLoaded = useCallback(async (dirPath: string, requestAgentId = agentIdRef.current) => {
+    // The index follows the rendered tree. It does not know a folder whose parent was listed a moment ago, or any
+    // folder while the tree is still loading, and those need a listing the most.
     const entry = entryIndexRef.current.get(dirPath);
-    if (entry?.type !== 'directory') return;
-    if (entry.children !== null && entry.children !== undefined) return;
+    if (entry && (entry.type !== 'directory' || entry.children)) return true;
 
-    await loadDirectory(dirPath, requestAgentId);
+    return loadDirectory(dirPath, requestAgentId);
   }, [loadDirectory]);
 
+  /**
+   * Opens the folders on the way to a path and, for a file or when asked to, selects it.
+   * False when a folder could not be listed.
+   */
   const revealPath = useCallback(async (
     targetPath: string,
     kind: 'file' | 'directory',
     targetAgentId = scopedAgentId,
-  ) => {
+    { select = kind === 'file' }: { select?: boolean } = {},
+  ): Promise<boolean> => {
     const requestAgentId = normalizeAgentId(targetAgentId);
     if (agentIdRef.current !== requestAgentId) {
-      if (kind === 'file') {
+      if (select) {
         saveSelectedPath(requestAgentId, targetPath);
       }
-      return;
+      return true;
     }
 
     const normalized = targetPath.replace(/^\.\//, '').replace(/^\/+|\/+$/g, '');
-    if (!normalized) return;
+    if (!normalized) return true;
 
     const segments = normalized.split('/').filter(Boolean);
     const ancestors = kind === 'directory'
       ? segments.map((_, index) => segments.slice(0, index + 1).join('/'))
       : segments.slice(0, -1).map((_, index) => segments.slice(0, index + 1).join('/'));
 
+    if (select) selectionRef.current += 1;
+    const selection = selectionRef.current;
+    let listed = true;
     for (const dirPath of ancestors) {
-      setExpandedPaths((prev) => {
-        if (prev.has(dirPath)) return prev;
-        const next = new Set(prev);
-        next.add(dirPath);
-        return next;
-      });
-      await ensureDirectoryLoaded(dirPath, requestAgentId);
+      if (agentIdRef.current !== requestAgentId) break;
+      const open = (prev: Set<string>) => (prev.has(dirPath) ? prev : new Set(prev).add(dirPath));
+      // The ref is read when a listing lands, and only catches up with the state on the next render.
+      expandedPathsRef.current = open(expandedPathsRef.current);
+      setExpandedPaths(open);
+      listed = await ensureDirectoryLoaded(dirPath, requestAgentId) && listed;
     }
 
-    if (kind === 'file') {
-      setSelectedPathState(normalized);
-    }
-  }, [ensureDirectoryLoaded, scopedAgentId]);
+    if (select && selectionRef.current === selection) selectFile(normalized, requestAgentId);
+    return listed;
+  }, [ensureDirectoryLoaded, scopedAgentId, selectFile]);
 
   return {
     entries: visibleEntries,

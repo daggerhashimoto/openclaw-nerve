@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Opening a link to a file that sits several folders down shows it in the workspace tree. Only the first folder on the way was read, so the next one looked open and empty
 - Tool calls show live in the open chat when Nerve did not start the run itself: after a background task finishes, when another agent sends a message, or in a second tab. OpenClaw sends those as `session.tool`, which Nerve ignored, so they appeared late and only as "running command". A call that is still running also stays on the live line, however many calls start and end after it.
 - The task progress card above the chat goes away once every step is complete and the run has ended, and a finished card no longer comes back when the page loads. Closing a card with X now lasts for that task: this browser remembers it across reloads and later runs, for as long as the agent keeps working through the same plan. When the card's run has ended and you have write access, X also clears the card from OpenClaw, so your other devices stop showing it. Unfinished, paused and note-only cards stay until you close them. A card with a new plan shows again, and so does a note without steps that a later run saves
 

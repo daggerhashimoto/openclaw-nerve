@@ -194,6 +194,22 @@ describe('TopBar', () => {
       expect(second.defaultPrevented).toBe(true);
     });
 
+    it("leaves the key to the browser's own dialog, which the cron job form opens from inside the panel", () => {
+      const launcher = renderOpenPanel();
+      const dialog = document.createElement('dialog');
+      dialog.setAttribute('open', '');
+      document.body.appendChild(dialog);
+      removers.push(() => dialog.remove());
+
+      // Not marked used: the browser closes its dialog only then.
+      expect(pressEscape().defaultPrevented).toBe(false);
+      expect(launcher).toHaveAttribute('aria-expanded', 'true');
+
+      dialog.remove();
+      pressEscape();
+      expect(launcher).toHaveAttribute('aria-expanded', 'false');
+    });
+
     it('is not held by a closed task drawer, which stays mounted as a dialog that is not modal', () => {
       const launcher = renderOpenPanel();
       // The attributes TaskDetailDrawer carries while closed

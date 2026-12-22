@@ -386,7 +386,18 @@ describe('InputBar with a Gateway that takes files', () => {
 
       const nativeDialogEvent = paste({ kind: 'file', file: fileOf('dialog.png', 'image/png', 900) });
       expect(nativeDialogEvent.defaultPrevented).toBe(false);
+
+      rerender(
+        <>
+          <InputBar onSend={vi.fn()} isGenerating={false} />
+          <div role="dialog" data-slot="dialog-content">Radix dialog, which does not say aria-modal</div>
+        </>,
+      );
+
+      const radixDialogEvent = paste({ kind: 'file', file: fileOf('radix.png', 'image/png', 900) });
+      expect(radixDialogEvent.defaultPrevented).toBe(false);
       await Promise.resolve();
+      expect(screen.queryByText('radix.png')).not.toBeInTheDocument();
       expect(screen.queryByText('modal.png')).not.toBeInTheDocument();
       expect(screen.queryByText('dialog.png')).not.toBeInTheDocument();
     });

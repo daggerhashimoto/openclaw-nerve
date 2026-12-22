@@ -8,6 +8,7 @@ import { InstallAppRow } from '@/pwa/InstallAppRow';
 import { NotificationsSettings } from '@/push/NotificationsRow';
 import { HostTab } from '@/features/system/HostTab';
 import { useBackHandler } from '@/hooks/useBackHandler';
+import { MODAL_DIALOG_SELECTOR } from '@/lib/modalDialog';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 
@@ -56,8 +57,6 @@ type SettingsCategory = 'advanced' | 'audio' | 'appearance' | 'app' | 'host';
 type LegacySettingsCategory = SettingsCategory | 'audio-input' | 'voice-output';
 
 const SETTINGS_CATEGORY_KEY = 'nerve:settings-category';
-const MODAL_DIALOG_SELECTOR =
-  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
 const INCOMING_CALL_SHEET_SELECTOR = '[data-testid="incoming-call-sheet"]';
 
 function normalizeSavedCategory(value: string | null): SettingsCategory | null {

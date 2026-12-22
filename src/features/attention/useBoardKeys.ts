@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useRef } from 'react';
+import { isModalDialogOpen } from '@/lib/modalDialog';
 import type { AttentionSegment } from './attentionSegment';
 import type { ItemCommand } from './triage';
 
@@ -40,15 +41,8 @@ const ITEM_KEYS: Record<string, ItemCommand> = {
   h: 'later',
 };
 
-const MODAL_OVERLAY =
-  '[role="dialog"][aria-modal="true"], [role="alertdialog"]:not([aria-modal="false"]), [role="dialog"][data-slot="dialog-content"], dialog[open]';
-
 function hasExternalOverlay(): boolean {
-  if (typeof document === 'undefined') return false;
-  return Boolean(
-    document.querySelector(MODAL_OVERLAY) ||
-    document.querySelector('[role="menu"]'),
-  );
+  return isModalDialogOpen() || (typeof document !== 'undefined' && document.querySelector('[role="menu"]') !== null);
 }
 
 /** True when a modal dialog, popover menu, or the shortcuts panel is open over the board. */

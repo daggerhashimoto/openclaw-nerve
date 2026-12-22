@@ -453,11 +453,14 @@ describe('scratchpad', () => {
       expect(composer()).toHaveFocus();
     });
 
-    it('leaves Escape to a modal dialog above the dock even when focus is on document.body', async () => {
+    it.each([
+      ['a modal dialog', <div role="dialog" aria-modal="true" aria-label="Settings" />],
+      ["the browser's own dialog", <dialog open />],
+    ])('leaves Escape to %s above the dock even when focus is on document.body', async (_kind, dialog) => {
       render(
         <>
           <Shell />
-          <div role="dialog" aria-modal="true" aria-label="Settings" />
+          {dialog}
         </>,
       );
       const pad = await openPad();

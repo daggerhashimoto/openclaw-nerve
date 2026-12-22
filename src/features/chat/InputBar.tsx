@@ -17,6 +17,7 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 import { MAX_ATTACHMENTS } from '@/lib/constants';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
 import type { GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
+import { MODAL_DIALOG_SELECTOR } from '@/lib/modalDialog';
 import { clearComposerDrafts, composerDraftFor, revokeAttachmentPreview, type StagedAttachment } from './composerDrafts';
 import { UNKNOWN_DELIVERY, type ComposerQuestion } from './types';
 import type {
@@ -382,7 +383,7 @@ function isElementVisible(el: HTMLElement | null): boolean {
 }
 
 function hasOpenModalDialog(): boolean {
-  const dialogs = document.querySelectorAll('[aria-modal="true"], dialog[open]');
+  const dialogs = document.querySelectorAll(MODAL_DIALOG_SELECTOR);
   for (const dialog of dialogs) {
     if (dialog instanceof HTMLElement && isElementVisible(dialog)) return true;
   }

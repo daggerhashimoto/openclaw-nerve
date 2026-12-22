@@ -16,6 +16,8 @@ export interface Dismissal {
   /** When the dismissed revision was saved. Tells it from a new card that reached the same revision. */
   updatedAt?: number;
   observedThrough: number;
+  /** Start of the run that was active, or the last one, when the card was closed. */
+  startedAt?: number;
   idleRevision?: number;
   /** The dismissed plan. A note-only card has none. */
   plan?: PlanStep[];
@@ -32,11 +34,12 @@ const isPlan = (value: unknown): value is PlanStep[] => Array.isArray(value) && 
 
 function parseDismissal(value: unknown): Dismissal | null {
   if (!value || typeof value !== 'object') return null;
-  const { revision, updatedAt, observedThrough, idleRevision, plan, cleared } = value as Record<string, unknown>;
+  const { revision, updatedAt, observedThrough, startedAt, idleRevision, plan, cleared } = value as Record<string, unknown>;
   if (!isRevision(revision) || !isTime(observedThrough)) return null;
   return {
     revision, observedThrough,
     ...(isTime(updatedAt) && { updatedAt }),
+    ...(isTime(startedAt) && { startedAt }),
     ...(isRevision(idleRevision) && { idleRevision }),
     ...(isPlan(plan) && { plan: plan.map(({ text, done }) => ({ text, done })) }),
     ...(cleared === true && { cleared }),

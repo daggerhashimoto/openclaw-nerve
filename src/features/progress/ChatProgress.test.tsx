@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayEvent, Session } from '@/types';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 import { ChatProgress, ChatProgressProvider } from './ChatProgress';
-import { DISMISSALS_KEY, readDismissals, updateStoredDismissals, withDismissal } from './dismissals';
+import { DISMISSALS_KEY, readDismissals, updateStoredDismissals, withDismissal, type Dismissal } from './dismissals';
 import { SessionInfoPanel } from '@/features/sessions/SessionInfoPanel';
 
 const listeners = new Set<(event: GatewayEvent) => void>();
@@ -766,6 +766,7 @@ describe('finished and dismissed cards', () => {
 
   it.each([
     ['another plan', card(6, 310, '>design build')],
+    ['a plan with some of the same steps', card(6, 310, '>design check')],
     ['a note', note(6, 310)],
   ])('shows %s saved by a run that came and went while the page was closed', async (_, next) => {
     saved = card(3, 150);
@@ -871,6 +872,53 @@ describe('finished and dismissed cards', () => {
     expect(readDismissals()).toHaveProperty([key, 'revision'], 3);
     other.close();
     await open(second);
+    expect(region()).toBeNull();
+  });
+
+  describe('a tab that has not read the newest card', () => {
+    const dismissed = { revision: 4, updatedAt: 140, observedThrough: 140, startedAt: 100, plan: [{ text: 'check', done: false }] };
+    /** Another tab writes, and the browser tells this one. */
+    function fromOtherTab(dismissal: Dismissal) {
+      updateStoredDismissals(current => withDismissal(current, key, dismissal));
+      act(() => { window.dispatchEvent(new StorageEvent('storage', { key: DISMISSALS_KEY })); });
+    }
+
+    it.each([[first, {}], [ran, idle]])('keeps the dismissal of a card it has yet to read (%o)', async (row, props) => {
+      saved = card(3, 110);
+      const page = await open(row, props);
+      fromOtherTab(dismissed);
+      expect(region()).toBeNull();
+      expect(readDismissals()).toHaveProperty([key, 'revision'], 4);
+      await save(card(4, 140));
+      expect(region()).toBeNull();
+      page.close();
+      await open(row, props);
+      expect(region()).toBeNull();
+    });
+
+    it('does not take back what a tab that is ahead has seen of the ended run', async () => {
+      saved = card(3, 110);
+      await open(ran, idle);
+      const write = vi.spyOn(Storage.prototype, 'setItem');
+      fromOtherTab({ ...dismissed, idleRevision: 4 });
+      fromOtherTab({ ...dismissed, revision: 3, updatedAt: 110, idleRevision: 4 });
+      expect(readDismissals()).toHaveProperty([key, 'idleRevision'], 4);
+      expect(write).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('knows the plan as the dismissed run left it, even if this page did not follow it', async () => {
+    saved = card(1, 110, '+fix >check report');
+    const page = await open(first);
+    await dismiss();
+    await page.show({ key: 'agent:other:main' }, idle);
+    saved = card(4, 190, '+fix +check >publish announce');
+    await page.show(ran, idle);
+    expect(region()).toBeNull();
+    await page.show(second);
+    await save(card(5, 310, '+fix +check +publish >announce'));
+    expect(region()).toBeNull();
+    await save(card(6, 320, '+fix +check +publish +announce >report'));
     expect(region()).toBeNull();
   });
 

@@ -34,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A review dismissed on the Desk stays dismissed when someone adds a note or a label to its card or moves it within the column. It comes back with a new result, or when the card returns to review. "Ready" now counts from when the card came to review, not from its last edit. A card that is in review during this update can come back once more, on its next edit
 - A chat whose last run failed is on the Desk after a reload, on your phone and the next morning. Before, only the tab that saw it fail listed it, and every failed chat or subagent left at 04:00. Now a failure stays for seven days, or until you mark it seen or the chat's next run ends well. A run that timed out also shows red in the agents list at once, not only after a reload
 - The Desk no longer calls a job failing when its checks have gone well since: a job that looks every few minutes and seldom runs stayed red for days after one check timed out. A one-time job that failed is listed under Failing, for seven days or until you mark it seen. It counted as done, because the gateway switches such a job off after its run
+- A review on the Desk shows what the agent reported when it wrote a note on the card instead of a result: the first sentence on the closed row, and the note with its author and time when you open it. The pull request it names shows too. Before, there was only the title and Approve. On a phone the first card now shows that sentence without opening Details
 
 ## [1.7.0] - 2026-12-19
 

@@ -88,6 +88,11 @@ function ago(ts: number, now: number): string {
   return age === 'now' ? 'just now' : `${age} ago`;
 }
 
+/** The line over a note shown as evidence: "Note from Linus · 5h ago". */
+export function noteLine(author: string, at: number, now: number): string {
+  return `Note from ${author} · ${ago(at, now)}`;
+}
+
 /** What the all-clear says it checked: tasks, proposals, crons and chats, less any that are off. */
 export function checkedWords(brief: AttentionBrief): string {
   const checked = (['tasks', 'proposals', 'crons', 'asks'] as const).filter((source) => stateOf(brief, source) !== 'off');

@@ -189,6 +189,7 @@ function sameAttentionRowProps(prev: AttentionRowProps, next: AttentionRowProps)
     prev.view.reason !== next.view.reason ||
     prev.view.ownerName !== next.view.ownerName ||
     prev.view.hue !== next.view.hue ||
+    prev.view.note !== next.view.note ||
     prev.view.isNew !== next.view.isNew
   ) {
     return false;
@@ -501,7 +502,7 @@ export const AttentionRow = memo(function AttentionRow({
           )}
           {item.kind === 'approval' && <CommandBlock item={item} />}
           <ItemDetail item={item} full />
-          <Evidence item={item} compact={compact} onOpen={onOpen} />
+          <Evidence item={item} note={view.note} compact={compact} onOpen={onOpen} />
           <WhatHappened summary={summary} awaiting={summaryAwaited} />
           <ActionStrip
             state={state}

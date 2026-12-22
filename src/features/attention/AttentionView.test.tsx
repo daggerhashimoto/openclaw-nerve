@@ -631,6 +631,69 @@ describe('AttentionView', () => {
     expect(within(start).queryByText('No evidence attached')).toBeNull();
   });
 
+  describe('a review whose agent reported in a note', () => {
+    const NOTE = [
+      '## Ready for review',
+      '',
+      'The retry waits **twice as long** each time. Opened [PR #460](https://github.com/acme/app/pull/460).',
+      '',
+      ...Array.from({ length: 12 }, (_, i) => `- Point ${i + 1}`),
+    ].join('\n');
+    const noted = (overrides: Partial<KanbanTask> = {}) => task({
+      result: undefined, resultAt: undefined, run: undefined, reviewAt: NOW - HOUR, assignee: undefined,
+      feedback: [
+        { at: NOW - 3 * HOUR, by: 'agent:forge', note: 'Started on it.' },
+        { at: NOW - 2 * HOUR, by: 'agent:kim', note: NOTE },
+        { at: NOW - 90 * MINUTE, by: 'operator', note: 'Mind the logs.' },
+      ],
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    });
+
+    it('shows it on the plate as Markdown, under who wrote it and when, held to six lines until Show all', async () => {
+      setSources({ tasks: [noted()] });
+      renderView();
+      const evidence = within(screen.getByRole('region', { name: 'Start here' })).getByTestId('attention-evidence');
+      expect(evidence).toHaveTextContent('Note from Kim · 2h ago');
+      expect(await within(evidence).findByRole('heading', { name: 'Ready for review' })).toBeInTheDocument();
+      expect(within(evidence).getByText('twice as long').tagName).toBe('STRONG');
+      expect(evidence).not.toHaveTextContent(/Started on it|Mind the logs/);
+
+      const body = evidence.querySelector('.msg-body')!;
+      expect(body).toHaveAttribute('data-clamped');
+      expect(body.className).toContain('overflow-hidden');
+      fireEvent.click(within(evidence).getByRole('button', { name: 'Show all' }));
+      expect(body).not.toHaveAttribute('data-clamped');
+      expect(body.className).not.toContain('overflow-hidden');
+      expect(within(evidence).getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+    });
+
+    it('shows its first sentence in plain words on a closed row, and the note once it opens', () => {
+      setSources({ tasks: [task(), noted({ id: 't2', title: 'Second review' })] });
+      renderView();
+      const row = itemOf('Second review');
+      expect(within(row).getByTestId('attention-row-text')).toHaveTextContent(/^The retry waits twice as long each time\.$/);
+      expect(row).toHaveTextContent('PR #460');
+      expect(row).not.toHaveTextContent('Note from');
+      fireEvent.click(within(row).getByTestId('attention-row'));
+      expect(within(row).getByTestId('attention-evidence')).toHaveTextContent('Note from Kim · 2h ago');
+    });
+
+    it('on a phone keeps that sentence on the lead card while Details is closed', () => {
+      setSources({ tasks: [noted(), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE, reviewAt: NOW - 20 * MINUTE })] });
+      renderView({ compact: true });
+      const lead = screen.getByRole('region', { name: 'Start here' });
+      expect(within(lead).getByTestId('attention-lead-line')).toHaveTextContent(/^The retry waits twice as long each time\.$/);
+      expect(within(lead).queryByTestId('attention-evidence')).toBeNull();
+      fireEvent.click(within(lead).getByRole('button', { name: 'Details' }));
+      expect(within(lead).queryByTestId('attention-lead-line')).toBeNull();
+      expect(within(lead).getByTestId('attention-evidence')).toHaveTextContent('Note from Kim · 2h ago');
+    });
+  });
+
   it('action tiers: one warm button on the plate, outline main actions on rows, muted text for the rest', () => {
     setSources({
       tasks: [task(), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE }), failedTask()],

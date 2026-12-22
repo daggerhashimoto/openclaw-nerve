@@ -76,6 +76,7 @@ import {
   headlineFor,
   kindWord,
   NOT_CONNECTED,
+  noteLine,
   reasonFor,
 } from './briefCopy';
 import { FAILURE_WINDOW_MS, FIRST_RUN_WINDOW_MS, sourcesAllLive } from './buildAttention';
@@ -1180,44 +1181,32 @@ const AttentionViewInner = memo(function AttentionViewInner({
   const privateDraft = Boolean(draftOwner?.privateFor && draftOwner.privateFor !== askPromptId);
   const questionBusy = Boolean(askPromptId && questions?.state.submitting[askPromptId]);
 
+  const baseViewOf = useCallback((item: AttentionItem): Omit<ItemView, 'isNew'> => {
+    const nameOf = (agentId: string) => {
+      const known = agentNames.get(agentId);
+      return known && !isPlaceholderIdentityName(known) ? known : agentId;
+    };
+    const { note } = item.detail;
+    return {
+      reason: reasonFor(item, now),
+      ownerName: item.ownerId ? nameOf(item.ownerId) : undefined,
+      hue: item.ownerId ? hueFor(item.ownerId) : undefined,
+      ...(note ? { note: noteLine(nameOf(note.by), note.at, now) } : {}),
+    };
+  }, [agentNames, hueFor, now]);
   const baseViewByKey = useMemo(() => {
     const map = new Map<string, Omit<ItemView, 'isNew'>>();
     for (const list of [brief.decide, brief.blocked, brief.finished, brief.seen.blocked, brief.seen.finished]) {
       for (const item of list) {
-        if (map.has(item.key)) continue;
-        const knownName = item.ownerId ? agentNames.get(item.ownerId) : undefined;
-        const ownerName = item.ownerId
-          ? knownName && !isPlaceholderIdentityName(knownName)
-            ? knownName
-            : item.ownerId
-          : undefined;
-        map.set(item.key, {
-          reason: reasonFor(item, now),
-          ownerName,
-          hue: item.ownerId ? hueFor(item.ownerId) : undefined,
-        });
+        if (!map.has(item.key)) map.set(item.key, baseViewOf(item));
       }
     }
     return map;
-  }, [brief, agentNames, hueFor, now]);
-  const viewOf = (item: AttentionItem, newKeys?: ReadonlySet<string>): ItemView => {
-    const base = baseViewByKey.get(item.key);
-    if (base) {
-      return { ...base, isNew: !hideNew && Boolean(newKeys?.has(item.key)) };
-    }
-    const knownName = item.ownerId ? agentNames.get(item.ownerId) : undefined;
-    const ownerName = item.ownerId
-      ? knownName && !isPlaceholderIdentityName(knownName)
-        ? knownName
-        : item.ownerId
-      : undefined;
-    return {
-      reason: reasonFor(item, now),
-      ownerName,
-      hue: item.ownerId ? hueFor(item.ownerId) : undefined,
-      isNew: !hideNew && Boolean(newKeys?.has(item.key)),
-    };
-  };
+  }, [brief, baseViewOf]);
+  const viewOf = (item: AttentionItem, newKeys?: ReadonlySet<string>): ItemView => ({
+    ...(baseViewByKey.get(item.key) ?? baseViewOf(item)),
+    isNew: !hideNew && Boolean(newKeys?.has(item.key)),
+  });
 
   const [announcement, setAnnouncement] = useState('');
   const announce = useCallback((text: string) => setAnnouncement((prev) => nextAnnouncement(prev, text)), []);

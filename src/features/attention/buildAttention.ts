@@ -12,7 +12,7 @@ import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isSubagentSes
 import { lastRunEnd, runStart } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
 import type { CronRunEntry } from './today/buildDay';
-import { cronLatestState, isChatSession, prMentions, startOfWorkingDay } from './today/buildDay';
+import { cronLatestState, isChatSession, newestNote, prMentions, startOfWorkingDay } from './today/buildDay';
 import type { ExecApproval } from './execApprovals';
 import { sessionDisplayName, taskOfSession } from './sessionNames';
 import { isSessionWorking } from './buildAgents';
@@ -191,6 +191,10 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
     };
 
     if (task.status === 'review') {
+      // A run that Nerve starts fills the result. An agent that moves its own card reports in a note.
+      const result = task.result?.trim() || undefined;
+      const note = result ? undefined : newestNote(task, true);
+      const evidence = result ?? note?.note.trim();
       items.push({
         ...base,
         key: `tasks:${task.id}:review`,
@@ -199,8 +203,9 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
         updatedAt: task.reviewAt ?? task.resultAt ?? run?.endedAt ?? task.updatedAt,
         detail: {
           result: task.result,
-          evidence: task.result?.trim() || undefined,
-          measure: measureOf(task.result),
+          evidence,
+          ...(note ? { note: { by: agentIdOf(note.by) ?? note.by, at: note.at } } : {}),
+          measure: measureOf(evidence),
           runStatus: run?.status,
           runEndedAt: run?.endedAt,
           error: run?.status === 'aborted' ? run.error : undefined,

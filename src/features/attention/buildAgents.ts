@@ -9,7 +9,7 @@
  */
 
 import { getSessionAgentId, getTopLevelAgentSessions, isPlaceholderIdentityName } from '@/features/sessions/sessionKeys';
-import { isGranularLive, isSessionLive } from '@/lib/paneState';
+import { isSessionLive, runStart } from '@/lib/paneState';
 import { getSessionKey, type GranularAgentState, type Session } from '@/types';
 import { channelName, channelOf } from './sessionNames';
 import type { AttentionBrief, AttentionItem, OpenTarget } from './types';
@@ -145,7 +145,7 @@ export function buildAgents(input: AgentsInput): AgentLine[] {
       activities.push({
         rank: 2,
         words: channel ? `replying on ${channelName(channel)}` : 'in main chat',
-        since: granular && isGranularLive(granular) ? granular.since : root.startedAt ?? granular?.since,
+        since: runStart(root) ?? granular?.since,
         sessionKey,
       });
     }

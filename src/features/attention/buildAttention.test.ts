@@ -466,6 +466,29 @@ describe('buildAttention', () => {
     expect(brief.progress[0].title).toBe('Renew the certificates');
   });
 
+  describe('how long a session has been at work', () => {
+    const KEY = 'agent:kim:subagent:abc';
+    // The live status moves with every step: a tool call that began a moment ago.
+    const step = { [KEY]: { status: 'THINKING' as const, toolName: 'exec', since: NOW - 5_000 } };
+
+    it('is the start of its run, not of the step it is on', () => {
+      const brief = buildAttention(input({
+        sessions: [session({ key: KEY, status: 'running', hasActiveRun: true, startedAt: NOW - HOUR })],
+        agentStatus: step,
+      }));
+      expect(brief.progress[0].updatedAt).toBe(NOW - HOUR);
+    });
+
+    it('is not the start of the run before, which the row still holds until it is read again', () => {
+      // The gateway clears the end when a run starts, so a row with a start and a later end is the last run's.
+      const before = session({ key: KEY, status: 'done', startedAt: NOW - 3 * HOUR, endedAt: NOW - 2 * HOUR });
+      expect(buildAttention(input({ sessions: [before], agentStatus: step })).progress[0].updatedAt).toBe(NOW - 5_000);
+      // Waiting for its turn: running by the gateway's word, but its start is not written yet.
+      const queued = { ...before, status: 'running', hasActiveRun: true, updatedAt: NOW - 1_000 };
+      expect(buildAttention(input({ sessions: [queued] })).progress[0].updatedAt).toBe(NOW - 1_000);
+    });
+  });
+
   describe('a running cron', () => {
     const KEY = 'agent:linus:cron:job-1';
     // What the gateway lists mid-run: no start of its own, and an updatedAt from ten days ago.
@@ -479,6 +502,12 @@ describe('buildAttention', () => {
       }));
       expect(brief.progress[0].updatedAt).toBe(NOW - 7_000);
       expect(brief.progress[0].detail.startUnknown).toBeUndefined();
+      // The run before ended ahead of that time, so it does not speak against it.
+      const after = buildAttention(input({
+        sessions: [{ ...reused, endedAt: NOW - 26 * 60_000 }],
+        crons: [{ ...job, nextRun: new Date(NOW - 7_000).toISOString() }],
+      }));
+      expect(after.progress[0].updatedAt).toBe(NOW - 7_000);
     });
 
     it('takes its own start when the gateway gives one', () => {

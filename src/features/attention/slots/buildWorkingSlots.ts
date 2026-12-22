@@ -18,7 +18,7 @@ import {
   isCronSessionKey,
   isPlaceholderIdentityName,
 } from '@/features/sessions/sessionKeys';
-import { isGranularLive, isSessionLive } from '@/lib/paneState';
+import { isSessionLive, runStart } from '@/lib/paneState';
 import { getSessionKey, type GranularAgentState, type Session } from '@/types';
 import { channelName, channelOf } from '../sessionNames';
 import { firstSentence } from '../today/buildDay';
@@ -216,7 +216,8 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
         kind: 'chat',
         state: 'live',
         title: ch ? `Replying on ${channelName(ch)}` : 'Main chat',
-        since: granular && isGranularLive(granular) ? granular.since : root.startedAt ?? granular?.since,
+        // The live status is timed by its current step, so it stands in only while the row has no start.
+        since: runStart(root) ?? granular?.since,
         open: roomOpen,
         sessionKey: rootKey,
         gist: slotGist(rootKey, summaries),

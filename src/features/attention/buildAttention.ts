@@ -9,6 +9,7 @@ import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
 import { cronTitle } from '@/features/workspace/cronTitle';
 import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
+import { runStart } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
 import type { CronRunEntry } from './today/buildDay';
 import { prMentions, sessionEnd, startOfWorkingDay } from './today/buildDay';
@@ -145,9 +146,8 @@ function cronRunDue(key: string, crons: CronJob[], now: number): number | undefi
  * holding the run before (its start and end, or its due time), while a new run is already live.
  */
 function cronRunSince(session: Session, key: string, input: AttentionInput, liveSince: number | undefined): number | undefined {
-  const ended = session.endedAt;
-  const ofThisRun = (at: number | undefined) => (at !== undefined && (ended === undefined || ended < at) ? at : undefined);
-  return ofThisRun(session.startedAt) ?? ofThisRun(cronRunDue(key, input.crons, input.now)) ?? liveSince;
+  const due = cronRunDue(key, input.crons, input.now);
+  return runStart(session) ?? runStart({ startedAt: due, endedAt: session.endedAt }) ?? liveSince;
 }
 
 function contributes(status: SourceStatus): boolean {
@@ -511,9 +511,10 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
         key: `sessions:${key}:session-running`,
         kind: 'session-running',
         section: 'progress',
+        // The live status is timed by its current step, so it stands in only while the row has no start.
         updatedAt: cron
           ? cronSince ?? input.now
-          : granular?.since ?? session.startedAt ?? sessionActivity(session) ?? input.now,
+          : runStart(session) ?? granular?.since ?? sessionActivity(session) ?? input.now,
         detail: { sessionKey: key, ...(cron && cronSince === undefined ? { startUnknown: true } : {}) },
       });
     }

@@ -43,6 +43,7 @@ import {
   extractFinalMessage,
   extractFinalMessages,
   deriveProcessingStage,
+  asAgentFrame,
   describeToolResult,
   isActiveAgentState,
   getOrCreateRunState,
@@ -83,7 +84,10 @@ export type ProcessingStage = 'thinking' | 'tool_use' | 'streaming' | null;
 export interface ActivityLogEntry {
   id: string;
   toolName: string;
+  /** The call itself, as the tool rows name it (`reading src/App.tsx`). */
   description: string;
+  /** What the call is for, in plain words, for the live line (`Reading App.tsx`). */
+  explanation: string;
   startedAt: number;
   completedAt?: number;
   phase: 'running' | 'completed';
@@ -852,7 +856,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       scheduleHistoryRefresh();
     };
 
-    return subscribe((msg: GatewayEvent) => {
+    return subscribe((frame: GatewayEvent) => {
+      const msg = asAgentFrame(frame);
       let recoveryTriggeredThisEvent = false;
       const triggerRecoveryOnce = (reason: RecoveryReason) => {
         if (recoveryTriggeredThisEvent) return;
@@ -929,6 +934,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const resetRoom = classified.runId && resetRunsRef.current.get(classified.runId);
       if (resetRoom && isFrameOfRoom(room, resetRoom)) return;
       if (!isFrameOfRoom(classified.sessionKey, currentSk)) {
+        // Tool frames of every watched session arrive; only the open room shows them.
+        if (frame.event === 'session.tool') return;
         // The unread mark can be clicked before history catches up. Only keep
         // completed assistant replies, without changing the open chat or playing TTS.
         if (room && classified.type === 'chat_final' && classified.chatPayload) {

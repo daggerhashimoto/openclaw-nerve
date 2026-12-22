@@ -10,8 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Messages between agents have their own look in chat. A message another agent sent sits on a neutral plate headed with both names in their colours, such as Linus → Kim, instead of appearing under the chat's own agent, and a message this chat's agent sent looks the same instead of hiding among the tool calls. A long one starts folded to the sender's summary, Open Linus's chat takes you to the other side while that chat exists, and a sent message says when it was not delivered, when that is unknown, or when no answer came back. Subagent reports and automation results look as before
 
+### Changed
+
+- While an agent works, the chat shows one line that changes with what it is doing, in plain words with a light moving across them, instead of a stack of tool calls. It uses the label the agent wrote for a command when there is one, and otherwise says what the call is for ("Reading ChatPanel.tsx", "Running the tests"). Calls that run at the same time are counted ("+3 more"), and the call itself is in the tooltip. The chat header uses the same words.
+
 ### Fixed
 
+- Tool calls show live in the open chat when Nerve did not start the run itself: after a background task finishes, when another agent sends a message, or in a second tab. OpenClaw sends those as `session.tool`, which Nerve ignored, so they appeared late and only as "running command". A call that is still running also stays on the live line, however many calls start and end after it.
 - The task progress card above the chat goes away once every step is complete and the run has ended, and a finished card no longer comes back when the page loads. Closing a card with X now lasts for that task: this browser remembers it across reloads and later runs, for as long as the agent keeps working through the same plan. When the card's run has ended and you have write access, X also clears the card from OpenClaw, so your other devices stop showing it. Unfinished, paused and note-only cards stay until you close them. A card with a new plan shows again, and so does a note without steps that a later run saves
 
 ## [1.7.0] - 2026-12-19

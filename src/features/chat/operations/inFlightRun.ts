@@ -8,7 +8,7 @@
  */
 import type { ActivityLogEntry, ProcessingStage } from '@/contexts/ChatContext';
 import type { AgentToolStreamData, ChatHistoryResponse } from '@/types';
-import { appendActivityEntry, buildActivityLogEntry, describeToolResult } from './streamEventHandler';
+import { ACTIVITY_KEPT, appendActivityEntry, buildActivityLogEntry, describeToolResult, trimActivity } from './streamEventHandler';
 
 export interface InFlightRun {
   runId: string;
@@ -16,9 +16,9 @@ export interface InFlightRun {
   text: string;
   /** When the run started, by the gateway's clock */
   startedAt: number | null;
-  /** The run's tool calls so far, the last six as the log shows them */
+  /** The run's tool calls as the log keeps them: the last six, and any older one still out */
   activity: ActivityLogEntry[];
-  /** A tool call is still out, also one older than the six shown */
+  /** A tool call is still out */
   toolRunning: boolean;
 }
 
@@ -61,16 +61,13 @@ function parseInFlightRun(value: unknown): InFlightRun | null {
     runId: snapshot.runId,
     text: typeof snapshot.text === 'string' ? snapshot.text : '',
     startedAt: typeof snapshot.startedAt === 'number' && Number.isFinite(snapshot.startedAt) ? snapshot.startedAt : null,
-    activity: calls.slice(-ACTIVITY_SHOWN),
+    activity: trimActivity(calls),
     toolRunning: calls.some((entry) => entry.phase === 'running'),
   };
 }
 
-/** As many calls as the live activity log keeps. */
-const ACTIVITY_SHOWN = 6;
-
 /** The tool calls in a run's progress events, as the activity log shows them, timed by the events. */
-export function activityFromRunEvents(events: unknown[], maxEntries = ACTIVITY_SHOWN): ActivityLogEntry[] {
+export function activityFromRunEvents(events: unknown[], maxEntries = ACTIVITY_KEPT): ActivityLogEntry[] {
   let log: ActivityLogEntry[] = [];
   for (const value of events) {
     if (!value || typeof value !== 'object') continue;
@@ -84,9 +81,9 @@ export function activityFromRunEvents(events: unknown[], maxEntries = ACTIVITY_S
     }
     const id = event.data.toolCallId;
     if (event.data.phase !== 'result' || !id) continue;
-    const description = describeToolResult(event.data);
+    const words = describeToolResult(event.data);
     log = log.map((e) => (e.id === id
-      ? { ...e, ...(description ? { description } : {}), phase: 'completed' as const, completedAt: at }
+      ? { ...e, ...words, phase: 'completed' as const, completedAt: at }
       : e));
   }
   return log;
@@ -102,7 +99,7 @@ export function mergeActivity(
   live: ActivityLogEntry[],
   restored: ActivityLogEntry[],
   completedLive: ReadonlyMap<string, number> = new Map(),
-  maxEntries = 6,
+  maxEntries = ACTIVITY_KEPT,
 ): ActivityLogEntry[] {
   const byId = new Map<string, ActivityLogEntry>();
   for (const entry of restored) byId.set(entry.id, entry);
@@ -120,7 +117,7 @@ export function mergeActivity(
         : entry;
     })
     .sort((a, b) => a.startedAt - b.startedAt);
-  return merged.length > maxEntries ? merged.slice(-maxEntries) : merged;
+  return trimActivity(merged, maxEntries);
 }
 
 /** The stage a restored run is in: a tool call still out, reply text coming, or neither yet. */

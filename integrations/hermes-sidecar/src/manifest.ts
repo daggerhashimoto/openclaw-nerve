@@ -166,6 +166,7 @@ export const EVENTS: readonly EventEntry[] = [
   { kind: 'event', name: 'plugin.approval.requested', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no plugin approval queue' },
   { kind: 'event', name: 'plugin.approval.resolved', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no plugin approval queue' },
   { kind: 'event', name: 'progressCard.changed', status: 'unsupported', owner: 'v1-out', reason: 'Hermes does not publish native progress cards' },
+  { kind: 'event', name: 'session.tool', status: 'unsupported', owner: 'v1-out', reason: 'Every client that may read sessions already gets a run\'s tool frames as `agent`' },
   { kind: 'event', name: 'presence', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },
 ];
 

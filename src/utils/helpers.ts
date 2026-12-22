@@ -200,7 +200,7 @@ function sanitizePath(path: string): string {
   return str;
 }
 
-function redactSecrets(cmd: string): string {
+export function redactSecrets(cmd: string): string {
   // Redact common secret patterns in exec commands
   let safe = cmd;
   // Redact -H "Authorization: ..." or -H 'Authorization: ...'
@@ -234,7 +234,7 @@ function withProject(desc: string, project: string | null): string {
 // ─── Reading shell commands ───
 
 /** The command a call ran, from a string or an argument list such as `['bash', '-lc', 'cat x']`. */
-function commandText(p: Record<string, unknown>): string {
+export function commandText(p: Record<string, unknown>): string {
   const raw = p.command ?? p.cmd;
   if (Array.isArray(raw)) {
     const parts = raw.map(String);
@@ -245,7 +245,7 @@ function commandText(p: Record<string, unknown>): string {
 }
 
 /** `bash -lc '...'` (sh or zsh, any path) only wraps the command; the one inside is what ran. */
-function unwrapShell(cmd: string): string {
+export function unwrapShell(cmd: string): string {
   const m = cmd.match(/^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+(['"])([\s\S]*)\1\s*$/);
   if (!m) {
     // Unquoted: `bash -lc pwd`
@@ -256,8 +256,8 @@ function unwrapShell(cmd: string): string {
   return inner.trim();
 }
 
-/** The pipeline, `&&`, `||` and `;` segments of a command, split outside quotes. */
-function commandSegments(cmd: string): string[] {
+/** The pipeline, `&&`, `||` and `;` segments of a command, and its lines when asked, split outside quotes. */
+export function commandSegments(cmd: string, splitLines = false): string[] {
   const segments: string[] = [];
   let current = '';
   let quote: string | null = null;
@@ -270,7 +270,7 @@ function commandSegments(cmd: string): string[] {
       continue;
     }
     if (ch === "'" || ch === '"') { quote = ch; current += ch; continue; }
-    if (ch === '|' || ch === ';' || (ch === '&' && cmd[i + 1] === '&')) {
+    if (ch === '|' || ch === ';' || (splitLines && ch === '\n') || (ch === '&' && cmd[i + 1] === '&')) {
       segments.push(current.trim());
       current = '';
       if ((ch === '&' || ch === '|') && cmd[i + 1] === ch) i++;
@@ -283,10 +283,10 @@ function commandSegments(cmd: string): string[] {
 }
 
 /** A segment split into words, with quotes removed (enough to find a pattern, a path or a URL). */
-function shellWords(segment: string): string[] {
+export function shellWords(segment: string): string[] {
   const words: string[] = [];
   for (const m of segment.matchAll(/'([^']*)'|"((?:[^"\\]|\\.)*)"|(\S+)/g)) {
-    words.push(m[1] ?? (m[2] !== undefined ? m[2].replace(/\\(.)/g, '$1') : m[3]));
+    words.push(m[1] ?? (m[2] !== undefined ? m[2].replace(/\\(["\\$`])/g, '$1') : m[3]));
   }
   return words;
 }

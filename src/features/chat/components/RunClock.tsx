@@ -35,10 +35,16 @@ export function RunClock({ start, visible, children }: {
   );
 }
 
-export function RunTime({ fallback = 0, startedAt }: { fallback?: number; startedAt?: number }) {
+export function RunTime({ fallback = 0, startedAt, after = 0 }: {
+  fallback?: number;
+  startedAt?: number;
+  /** Say nothing before this many milliseconds. */
+  after?: number;
+}) {
   const clock = useContext(Clock);
   const elapsedMs = clock && startedAt !== undefined ? clock.now - startedAt : clock?.elapsedMs;
-  return <>{formatClock(elapsedMs ?? fallback)}</>;
+  const shownMs = elapsedMs ?? fallback;
+  return shownMs < after ? null : <>{formatClock(shownMs)}</>;
 }
 
 export function RunSilence({ lastEvent }: { lastEvent: number }) {

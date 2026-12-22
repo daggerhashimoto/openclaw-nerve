@@ -47,7 +47,7 @@ import { RunClock } from './components/RunClock';
 import { InputBar, type InputBarHandle } from './InputBar';
 import { SearchBar } from './SearchBar';
 import { useMessageSearch, holdsQuery } from './useMessageSearch';
-import { ActivityLog, ChatHeader, ProcessingIndicator, ScrollToBottomButton, StreamingMessage, ToolGroupBlock, toolStackClass } from './components';
+import { ChatHeader, LiveToolLine, ProcessingIndicator, ScrollToBottomButton, StreamingMessage, ToolGroupBlock, toolStackClass } from './components';
 import { isBlankAssistantRow, isMessageCollapsible, type AgentMessage } from './types';
 import { isLongAgentMessage, type AgentParty } from './agentMessages';
 import type { ChatMsg, ComposerQuestion, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
@@ -1008,8 +1008,6 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
             <ProcessingIndicator
               stage={processingStage}
               lastEventTimestamp={lastEventTimestamp}
-              currentToolDescription={currentToolDescription}
-              activityLog={activityLog}
               isRecovering={Boolean(stream.isRecovering)}
               recoveryReason={stream.recoveryReason}
               agentName={agentName}
@@ -1017,17 +1015,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
             />
           )}
 
-          {/* Streaming message with condensed activity log */}
           {isGenerating && stream.html && (
-            <>
-              <StreamingMessage html={stream.html} agentName={agentName} agentHue={agentHue} />
-              {activityLog.length > 0 && (
-                <div className="pb-2 pt-1">
-                  <ActivityLog entries={activityLog} />
-                </div>
-              )}
-            </>
+            <StreamingMessage html={stream.html} agentName={agentName} agentHue={agentHue} />
           )}
+
+          {/* One place for both, so the line holds still when the first words arrive above it */}
+          {isGenerating && activityLog.length > 0 && <LiveToolLine key={roomKey} entries={activityLog} />}
         </div>
         </div>
 

@@ -248,13 +248,12 @@ export function ChatHeader({
           <Pane state={isGenerating ? 'live' : 'off'} hue={agentHue} />
           {isGenerating ? (
             <>
-              <span className="shrink-0 text-live-text">
-                {runStateLabel(processingStage)}{showToolDescription ? ':' : ''}
-              </span>
-              {showToolDescription && (
-                <span className="w-0 min-w-0 flex-1 truncate font-mono text-foreground" title={currentToolDescription ?? undefined}>
+              {showToolDescription ? (
+                <span className="w-0 min-w-0 flex-1 truncate text-live-text" title={currentToolDescription ?? undefined}>
                   {currentToolDescription}
                 </span>
+              ) : (
+                <span className="shrink-0 text-live-text">{runStateLabel(processingStage)}</span>
               )}
               <span className="ml-auto shrink-0 font-mono tabular text-live-text"><RunTime fallback={elapsedMs} /></span>
               {canStop && <button

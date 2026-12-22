@@ -1103,6 +1103,55 @@ html[data-theme="light"] .attention-board .text-destructive {
     display: none;
   }
 }
+/* Live tool line (LiveToolLine): what the agent is doing, on one line that changes in place. A band
+   of light crosses the words every 2.4s while a call is out, and each new text rises in once. */
+.live-tool-text {
+  animation: live-tool-in 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+.live-tool-shimmer {
+  color: transparent;
+  background: linear-gradient(
+    100deg,
+    var(--color-muted-foreground) 42%,
+    var(--color-foreground) 50%,
+    var(--color-muted-foreground) 58%
+  ) 100% 0 / 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: live-tool-in 160ms cubic-bezier(0.2, 0, 0, 1), live-tool-shimmer 2.4s linear infinite;
+}
+@keyframes live-tool-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@keyframes live-tool-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+/* Still words, in the plain reading colour, wherever a moving light is unwanted or cannot show. */
+html[data-performance="on"] .live-tool-text {
+  animation: none;
+}
+html[data-performance="on"] .live-tool-shimmer {
+  color: var(--color-foreground);
+  background: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-tool-text {
+    animation: none;
+  }
+  .live-tool-shimmer {
+    color: var(--color-foreground);
+    background: none;
+  }
+}
+@media (forced-colors: active) {
+  .live-tool-shimmer {
+    color: CanvasText;
+    background: none;
+    animation: none;
+  }
+}
+
 /* Summary shimmer (SummaryShimmer): the lines a summary will fill while a model writes it. Quiet
    bars in the text's own line height, so the text lands without moving anything, lit by a soft
    band of light that crosses them every 2s. Each placeholder joins one clock (--shimmer-phase),

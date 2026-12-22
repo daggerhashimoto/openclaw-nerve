@@ -371,7 +371,11 @@ describe('ChatContext realtime handling (protocol v4)', () => {
       meta: 'for "OpenClaw gateway release notes"', result: { status: 'completed', query: 'OpenClaw gateway release notes' },
     }));
     await waitFor(() => expect(getChat().activityLog).toMatchObject([
-      { description: 'searching: OpenClaw gateway release notes', phase: 'completed' },
+      {
+        description: 'searching: OpenClaw gateway release notes',
+        explanation: 'Searching the web for “OpenClaw gateway release notes”',
+        phase: 'completed',
+      },
     ]));
   });
 

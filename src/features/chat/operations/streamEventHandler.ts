@@ -14,6 +14,7 @@ import type {
 import type { ActivityLogEntry, ProcessingStage } from '@/contexts/ChatContext';
 import { extractText, describeToolUse } from '@/utils/helpers';
 import { receivedAgentMessage } from '@/features/chat/agentMessages';
+import { explainToolUse } from '@/utils/explainToolUse';
 import { extractTTSMarkers } from '@/features/tts/useTTS';
 import { extractChartMarkers } from '@/features/charts/extractCharts';
 import type { ChartData } from '@/features/charts/extractCharts';
@@ -64,6 +65,15 @@ export interface ClassifiedEvent {
   agentPayload?: AgentEventPayload;
   /** Chat payload (when source === 'chat') */
   chatPayload?: ChatEventPayload;
+}
+
+/**
+ * The gateway sends a run's tool frames as `agent` to the connection that started the run, and the
+ * same payload as `session.tool` to the others watching its sessions: a second tab, or every tab
+ * when a finished background task or another agent's message started it. Read those as agent frames.
+ */
+export function asAgentFrame(event: GatewayEvent): GatewayEvent {
+  return event.event === 'session.tool' ? { ...event, event: 'agent' } : event;
 }
 
 /**
@@ -315,6 +325,8 @@ export function extractFinalMessage(chatPayload: ChatEventPayload): FinalMessage
 
 // ─── Activity log helpers ──────────────────────────────────────────────────────
 
+type ToolWords = Pick<ActivityLogEntry, 'description' | 'explanation'>;
+
 /**
  * Build an ActivityLogEntry from an agent tool-start event.
  * Returns null if the event data is insufficient.
@@ -329,49 +341,70 @@ export function buildActivityLogEntry(agentPayload: AgentEventPayload): Activity
     id: data.toolCallId,
     toolName: data.name,
     description: desc,
+    explanation: explainToolUse(data.name, data.args),
     startedAt: Date.now(),
     phase: 'running',
   };
 }
 
 /**
- * A better description from a tool result, when the result says what the start
+ * Better words from a tool result, when the result says what the start
  * could not. Codex reports a web search before it knows the query, so its
  * start reads "searching the web" and only the result names the query.
  */
-export function describeToolResult(data: AgentToolStreamData | undefined): string | null {
+export function describeToolResult(data: AgentToolStreamData | undefined): ToolWords | null {
   if (!data || data.name !== 'web_search' || !data.result || typeof data.result !== 'object') return null;
   const { query, queries, action, url, pattern } = data.result as Record<string, unknown>;
   if (!query && !queries && !url && !pattern) return null;
-  return describeToolUse('web_search', { query, queries, action, url, pattern });
+  const args = { query, queries, action, url, pattern };
+  const description = describeToolUse('web_search', args);
+  return description ? { description, explanation: explainToolUse('web_search', args) } : null;
 }
 
 /**
  * Mark a tool as completed in the activity log (returns a new array), taking
- * the result's description when it has a better one.
+ * the result's words when it has better ones.
  */
 export function markToolCompleted(
   log: ActivityLogEntry[],
   toolCallId: string,
-  description?: string | null,
+  words?: ToolWords | null,
 ): ActivityLogEntry[] {
   return log.map(e =>
     e.id === toolCallId
-      ? { ...e, ...(description ? { description } : {}), phase: 'completed' as const, completedAt: Date.now() }
+      ? { ...e, ...words, phase: 'completed' as const, completedAt: Date.now() }
       : e,
   );
 }
 
+/** As many calls as the live activity log keeps, unless more than that are still out. */
+export const ACTIVITY_KEPT = 6;
+/** The most calls kept as still out, in case their results never arrive. */
+const RUNNING_KEPT = 24;
+
 /**
- * Append a new entry to the activity log, capping at maxEntries.
+ * The latest calls, dropping finished ones first. A call still out stays however old it is: the
+ * live line counts those, and goes back to one when a later call ends.
+ */
+export function trimActivity(log: ActivityLogEntry[], maxEntries = ACTIVITY_KEPT): ActivityLogEntry[] {
+  const surplus = log.length - maxEntries;
+  if (surplus <= 0) return log;
+  const dropped = new Set(log.filter((entry) => entry.phase === 'completed').slice(0, surplus));
+  return log.filter((entry) => !dropped.has(entry)).slice(-Math.max(maxEntries, RUNNING_KEPT));
+}
+
+/**
+ * Append a new entry to the activity log, trimmed to maxEntries. A call reported started again
+ * (its arguments arrived late) replaces its entry and keeps its clock.
  */
 export function appendActivityEntry(
   log: ActivityLogEntry[],
   entry: ActivityLogEntry,
-  maxEntries = 6,
+  maxEntries = ACTIVITY_KEPT,
 ): ActivityLogEntry[] {
-  const next = [...log, entry];
-  return next.length > maxEntries ? next.slice(-maxEntries) : next;
+  const before = log.find((e) => e.id === entry.id);
+  const others = before ? log.filter((e) => e !== before) : log;
+  return trimActivity([...others, before ? { ...entry, startedAt: before.startedAt } : entry], maxEntries);
 }
 
 // ─── Processing stage derivation ───────────────────────────────────────────────

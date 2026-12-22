@@ -1,16 +1,13 @@
 import { nameHueStyle } from '@/lib/agentColors';
-import type { ProcessingStage, ActivityLogEntry } from '@/contexts/ChatContext';
+import type { ProcessingStage } from '@/contexts/ChatContext';
 import { Pane } from '@/components/ui/Pane';
 import { ThinkingDots } from './ThinkingDots';
-import { ActivityLog } from './ActivityLog';
 import { RunSilence, RunTime } from './RunClock';
 
 interface ProcessingIndicatorProps {
   stage?: ProcessingStage;
   elapsedMs?: number;
   lastEventTimestamp: number;
-  currentToolDescription: string | null;
-  activityLog: ActivityLogEntry[];
   isRecovering?: boolean;
   recoveryReason?: string | null;
   /** Agent display name for the header line. */
@@ -25,25 +22,19 @@ interface ProcessingIndicatorProps {
  *
  * - Header line: live pane, agent name, run state ("Thinking", "Running",
  *   "Writing") and the elapsed clock
- * - The current tool description when no running tool row already shows it
- * - Recent tool calls as a stack of tool rows
  * - Recovery and stale notes as plain muted text
+ *
+ * What the agent is doing follows on its own line (LiveToolLine).
  */
 export function ProcessingIndicator({
   stage,
   elapsedMs,
   lastEventTimestamp,
-  currentToolDescription,
-  activityLog,
   isRecovering = false,
   recoveryReason = null,
   agentName = 'Agent',
   agentHue,
 }: ProcessingIndicatorProps) {
-  // The running tool row already names the tool; only repeat it when no row does.
-  const hasRunningRow = activityLog.some((entry) => entry.phase === 'running');
-  const descriptionText = !hasRunningRow ? currentToolDescription : null;
-
   return (
     <div className="relative flex flex-col gap-1.5 pb-1 pl-6 pt-2" aria-label={`${agentName} is working`} role="group">
       <div className="flex min-h-[var(--row-unit)] items-center gap-2 text-[0.867rem]">
@@ -52,14 +43,6 @@ export function ProcessingIndicator({
         <ThinkingDots stage={stage} />
         <span className="shrink-0 font-mono text-[0.8rem] tabular text-live-text"><RunTime fallback={elapsedMs} /></span>
       </div>
-
-      {descriptionText && (
-        <div className="break-all font-mono text-[0.8rem] text-muted-foreground">
-          {descriptionText}
-        </div>
-      )}
-
-      {activityLog.length > 0 && <ActivityLog entries={activityLog} />}
 
       {isRecovering && (
         <div className="text-[0.8rem] text-muted-foreground">

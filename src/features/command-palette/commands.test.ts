@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Session } from '@/types';
-import { createCommands, createSessionCommands, filterCommands } from './commands';
+import { createCommands, createModelCommands, createSessionCommands, filterCommands } from './commands';
 
 function makeSession(key: string, extra: Partial<Session> = {}): Session {
   return { sessionKey: key, ...extra };
@@ -239,5 +239,23 @@ describe('createCommands view commands', () => {
     expect(today?.category).toBe('navigation');
     today!.action();
     expect(onOpenToday).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('models commands', () => {
+  it('goes to the Models view only where it is offered', () => {
+    const onSetViewMode = vi.fn();
+    const find = (canShowModels: boolean) => createCommands({ ...noopActions(), onSetViewMode, canShowModels }).find((c) => c.id === 'open-models');
+    expect(find(false)).toBeUndefined();
+    find(true)?.action();
+    expect(onSetViewMode).toHaveBeenCalledWith('models');
+  });
+
+  it('sets one agent\'s model by its name', () => {
+    const onOpenModels = vi.fn();
+    const [kim] = createModelCommands([{ id: 'main', name: 'Kim' }], onOpenModels);
+    expect(kim.label).toBe('Set model and effort: Kim');
+    kim.action();
+    expect(onOpenModels).toHaveBeenCalledWith('main');
   });
 });

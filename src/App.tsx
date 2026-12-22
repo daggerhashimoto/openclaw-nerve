@@ -58,12 +58,12 @@ import { fleetCounts, fleetPane, isSessionLive, sessionPaneState } from '@/lib/p
 import { ChatProgress, ChatProgressProvider } from '@/features/progress/ChatProgress';
 import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
-import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
+import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, isTopLevelAgentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
 import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/sessions/agentSwitch';
 import { buildAgentSidebarTree, flattenAllTreeNodes } from '@/features/sessions/sessionTree';
 import { pruneHiddenRows, useHiddenRows } from '@/features/sessions/hiddenRows';
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
-import { createAgentSwitchCommands, createCommands, createSessionCommands } from '@/features/command-palette/commands';
+import { createAgentSwitchCommands, createCommands, createModelCommands, createSessionCommands } from '@/features/command-palette/commands';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig, type ChatPathLinksConfig } from '@/features/chat/chatPathLinks';
 import { fileTabId, tabFilePath } from '@/features/file-browser/fileTabId';
@@ -77,6 +77,7 @@ import { jumpAttention } from '@/features/attention/attentionSegment';
 import { consumeIntroFlag } from '@/features/attention/attentionStorage';
 import { getInitialViewMode } from '@/features/attention/initialViewMode';
 import type { TabId } from '@/features/workspace/WorkspaceTabs';
+import type { OpenSettingsRequest } from '@/features/models/types';
 import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/features/beads';
 import { isRawAssetFile } from '@/features/file-browser/utils/fileTypes';
 import { buildAgentRootSessionKey, getAgentDisplayName, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
@@ -123,6 +124,7 @@ const SpawnAgentDialog = lazy(() => import('@/features/sessions/SpawnAgentDialog
 const IncomingCallSheet = lazy(() => import('@/features/calls/IncomingCallSheet').then(m => ({ default: m.IncomingCallSheet })));
 const QuestionDock = lazy(() => import('@/features/questions/QuestionDock').then(m => ({ default: m.QuestionDock })));
 const KanbanPanel = lazy(() => import('@/features/kanban/KanbanPanel').then(m => ({ default: m.KanbanPanel })));
+const ModelsView = lazy(() => import('@/features/models/ModelsView').then(m => ({ default: m.ModelsView })));
 const VoiceCallOverlay = lazy(() => import('@/features/voice-call/VoiceCallOverlay').then(m => ({ default: m.VoiceCallOverlay })));
 
 interface AppProps {
@@ -163,7 +165,7 @@ function saveViewMode(mode: ViewMode): void {
 }
 
 /** Read the entry view without removing the link until the layout effect runs. */
-function readInitialViewMode(canShowKanban: boolean): ViewMode {
+function readInitialViewMode(canShowKanban: boolean, canShowModels: boolean): ViewMode {
   const introFresh = consumeIntroFlag();
   const linked = directView(parseAppDeepLink(window.location.search, window.location.pathname));
   if (linked) return linked;
@@ -174,7 +176,7 @@ function readInitialViewMode(canShowKanban: boolean): ViewMode {
   } catch {
     // ignore storage errors
   }
-  return getInitialViewMode(canShowKanban, { saved, introFresh });
+  return getInitialViewMode(canShowKanban, { saved, introFresh }, canShowModels);
 }
 
 /**
@@ -373,6 +375,7 @@ export default function App({ onLogout }: AppProps) {
     panelRatio, setPanelRatio,
     theme, setTheme, setFont,
     kanbanVisible,
+    modelsVisible,
     commandPaletteButtonVisible,
     performanceMode,
     showSystemResources,
@@ -565,8 +568,8 @@ export default function App({ onLogout }: AppProps) {
     setFileTreeResyncRequest((request) => request + 1);
   }, [resyncOpenFiles]);
 
-  // View mode state (attention | chat | kanban), persisted to localStorage
-  const [viewMode, setViewModeRaw] = useState<ViewMode>(() => readInitialViewMode(kanbanVisible));
+  // View mode state (attention | chat | kanban | models), persisted to localStorage
+  const [viewMode, setViewModeRaw] = useState<ViewMode>(() => readInitialViewMode(kanbanVisible, modelsVisible));
   useLayoutEffect(() => cancelLink, [cancelLink, workspaceAgentId, viewMode, night]);
   // On a cold Chat opening, off-screen reads and sound downloads compete with
   // the gateway handshake and first messages. Never pause them on later switches.
@@ -591,6 +594,15 @@ export default function App({ onLogout }: AppProps) {
   const [paletteMounted, setPaletteMounted] = useState(false);
   const [topBarDashboardNeeded, setTopBarDashboardNeeded] = useState(false);
   if (viewMode === 'chat' && !chatMounted) setChatMounted(true);
+  // Models stays mounted once shown, so changes nobody saved yet survive a visit elsewhere
+  const [modelsMounted, setModelsMounted] = useState(() => viewMode === 'models');
+  if (viewMode === 'models' && !modelsMounted) setModelsMounted(true);
+  const [unsavedModels, setUnsavedModels] = useState(0);
+  const [modelsRequest, setModelsRequest] = useState<OpenSettingsRequest | null>(null);
+  // The view reads and writes the gateway's config: one that lists its methods without them has none to offer
+  const modelsAbsent = useGatewayLacks('config.get', 'config.patch', 'models.list', 'sessions.describe');
+  const canShowModels = modelsVisible && !modelsAbsent;
+  const showsModels = viewMode === 'models' && canShowModels;
   if (paletteOpen && !paletteMounted) setPaletteMounted(true);
   const handleTopBarPanelOpen = useCallback((panel: 'usage' | 'sessions' | 'workspace') => {
     if (panel === 'usage' || panel === 'workspace') setTopBarDashboardNeeded(true);
@@ -682,7 +694,7 @@ export default function App({ onLogout }: AppProps) {
   const [openBeads, setOpenBeads] = useState<OpenBeadTab[]>([]);
   const setViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
     const force = options.force === true;
-    const nextMode = mode === 'kanban' && !kanbanVisible && !force ? 'chat' : mode;
+    const nextMode = (mode === 'kanban' && !kanbanVisible && !force) || (mode === 'models' && !canShowModels) ? 'chat' : mode;
     const applyMode = () => {
       setViewModeRaw(nextMode);
       if (nextMode === 'attention') setAttentionMounted(true);
@@ -698,13 +710,13 @@ export default function App({ onLogout }: AppProps) {
       applyMode();
     }
 
-    // Full-area views (Attention, Tasks) close the compact file drawer
+    // Full-area views (Attention, Tasks, Models) close the compact file drawer
     if (nextMode !== 'chat' && isCompactLayout) {
       setFileBrowserCollapsed(true);
     }
 
     saveViewMode(nextMode);
-  }, [isCompactLayout, kanbanVisible, performanceMode, setFileBrowserCollapsed]);
+  }, [canShowModels, isCompactLayout, kanbanVisible, performanceMode, setFileBrowserCollapsed]);
   /** A view the operator chose directly (a view chip or the palette): the trip from the brief is over. */
   const chooseViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
     setTaskVisit(null);
@@ -840,6 +852,11 @@ export default function App({ onLogout }: AppProps) {
     if (kanbanVisible || forcedKanbanView || viewMode !== 'kanban') return;
     setViewMode('chat');
   }, [forcedKanbanView, kanbanVisible, setViewMode, viewMode]);
+
+  // Models leaves with its chip: hidden in Settings, or a new connection to a gateway without it
+  useEffect(() => {
+    if (viewMode === 'models' && !canShowModels) setViewMode('chat');
+  }, [canShowModels, setViewMode, viewMode]);
 
   const openBeadId = useCallback((target: BeadLinkTarget) => {
     const normalizedBeadId = target.beadId.trim();
@@ -1041,6 +1058,7 @@ export default function App({ onLogout }: AppProps) {
       onOpenToday: openToday,
       onCreateTask: openCreateTask,
       canShowKanban: kanbanVisible,
+      canShowModels,
     });
     if (!spawnAbsent && !resetAbsent) return all;
     return all.filter((cmd) => {
@@ -1050,7 +1068,7 @@ export default function App({ onLogout }: AppProps) {
     });
   }, [openSpawnDialog, handleReset, toggleSound, handleAbort, intervention?.canStop, openConnectionSettings, openSettings, openSearch,
     setTheme, setFont, setTtsProvider, handleToggleWakeWord,
-    refreshSessions, refreshMemories, chooseViewMode, openToday, openCreateTask, kanbanVisible, spawnAbsent, resetAbsent]);
+    refreshSessions, refreshMemories, chooseViewMode, openToday, openCreateTask, kanbanVisible, canShowModels, spawnAbsent, resetAbsent]);
 
   // Keyboard shortcut handlers with useCallback
   const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
@@ -1281,6 +1299,17 @@ export default function App({ onLogout }: AppProps) {
     }
   }, [isCompactLayout, setViewMode]);
 
+  // Rows of the Sessions list keep the function they were first given, so this one never changes.
+  const openModelsRef = useRef<(open: { agentId: string } | { cronId: string }) => void>(() => {});
+  useEffect(() => {
+    openModelsRef.current = (open) => {
+      setModelsRequest({ ...open, nonce: nextOpenRequestNonce() });
+      chooseViewMode('models');
+    };
+  }, [chooseViewMode]);
+  const openAgentModels = useCallback((agentId: string) => openModelsRef.current({ agentId }), []);
+  const openCronModels = useCallback((cronId: string) => openModelsRef.current({ cronId }), []);
+
   const handleAttentionOpen = useCallback((target: OpenTarget) => {
     switch (target.type) {
       case 'task':
@@ -1452,9 +1481,19 @@ export default function App({ onLogout }: AppProps) {
     [offerAgentSwitch, openPreviousAgent, openNextAgent],
   );
 
+  const modelCommands = useMemo(() => {
+    if (!canShowModels) return [];
+    const agents = sessions.flatMap((session) => {
+      const key = getSessionKey(session);
+      const id = isTopLevelAgentSessionKey(key) ? getRootAgentId(key) : null;
+      return id ? [{ id, name: getAgentDisplayName(session, id, agentName) }] : [];
+    });
+    return createModelCommands(agents, openAgentModels);
+  }, [agentName, canShowModels, openAgentModels, sessions]);
+
   const commands = useMemo(
-    () => [...staticCommands, ...scratchpad.commands, ...agentSwitchCommands, ...sessionCommands],
-    [staticCommands, scratchpad.commands, agentSwitchCommands, sessionCommands],
+    () => [...staticCommands, ...scratchpad.commands, ...agentSwitchCommands, ...modelCommands, ...sessionCommands],
+    [staticCommands, scratchpad.commands, agentSwitchCommands, modelCommands, sessionCommands],
   );
 
   const workspaceSearch = useMemo<WorkspaceSearch | undefined>(() => {
@@ -1729,6 +1768,7 @@ export default function App({ onLogout }: AppProps) {
               onSpawn={handleSpawnSession}
               onRename={renameSession}
               onAbort={intervention?.canStop ? handleAbort : undefined}
+              onOpenModels={canShowModels ? openAgentModels : undefined}
               isLoading={sessionsLoading}
               agentName={agentName}
             />
@@ -1748,6 +1788,7 @@ export default function App({ onLogout }: AppProps) {
               remoteWorkspace={remoteWorkspace}
               onOpenBoard={() => setViewMode('kanban')}
               onOpenTask={openTaskInBoard}
+              onOpenCronModels={canShowModels ? openCronModels : undefined}
               focusRequest={workspaceFocusRequest}
               fileChanges={fileChanges}
             />
@@ -1757,7 +1798,7 @@ export default function App({ onLogout }: AppProps) {
     </div>
   );
 
-  // Picking a session closes the dropdown, so the room just picked is not left under it
+  // What opens another room from a dropdown closes it, so the room is not left under it
   const compactSessionsPanel = (closePanel: () => void) => (
     <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
       <PanelErrorBoundary name="Sessions">
@@ -1782,6 +1823,10 @@ export default function App({ onLogout }: AppProps) {
           onSpawn={handleSpawnSession}
           onRename={renameSession}
           onAbort={intervention?.canStop ? handleAbort : undefined}
+          onOpenModels={canShowModels ? (agentId) => {
+            closePanel();
+            openAgentModels(agentId);
+          } : undefined}
           isLoading={sessionsLoading}
           agentName={agentName}
           compact
@@ -1790,7 +1835,7 @@ export default function App({ onLogout }: AppProps) {
     </Suspense>
   );
 
-  const compactWorkspacePanel = (
+  const compactWorkspacePanel = (closePanel: () => void) => (
     <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
       <PanelErrorBoundary name="Workspace">
         <WorkspacePanel
@@ -1804,6 +1849,10 @@ export default function App({ onLogout }: AppProps) {
           compact
           onOpenBoard={() => setViewMode('kanban')}
           onOpenTask={openTaskInBoard}
+          onOpenCronModels={canShowModels ? (cronId) => {
+            closePanel();
+            openCronModels(cronId);
+          } : undefined}
           focusRequest={workspaceFocusRequest}
           fileChanges={fileChanges}
         />
@@ -1811,7 +1860,7 @@ export default function App({ onLogout }: AppProps) {
     </Suspense>
   );
 
-  // Attention and Tasks take the whole main area: no file column, chat or side panels
+  // Attention, Tasks and Models take the whole main area: no file column, chat or side panels
   const fullAreaView = viewMode !== 'chat';
   const showTopBar = !isCompactLayout || !isMobileTopBarHidden || fullAreaView;
   const showCompactFileBrowser = isCompactLayout && !fullAreaView && !fileBrowserCollapsed;
@@ -1959,6 +2008,8 @@ export default function App({ onLogout }: AppProps) {
             viewMode={viewMode}
             onViewModeChange={chooseViewMode}
             showKanbanView={kanbanVisible}
+            showModelsView={canShowModels}
+            unsavedModels={unsavedModels}
             performanceMode={performanceMode}
             activity={shellActivity}
             fleet={shellFleet}
@@ -2147,6 +2198,22 @@ export default function App({ onLogout }: AppProps) {
                   onInitialProposalConsumed={() => setPendingProposalId(null)}
                   createTaskRequest={pendingCreateTask}
                   onCreateTaskRequestConsumed={() => setPendingCreateTask(null)}
+                />
+              </Suspense>
+            </PanelErrorBoundary>
+          </div>
+        )}
+        {/* Models stays mounted after its first showing, also while Settings hides it: it holds changes nobody saved yet */}
+        {modelsMounted && !modelsAbsent && (
+          <div className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${showsModels ? '' : ' hidden'}`}>
+            <PanelErrorBoundary name="Models">
+              <Suspense fallback={<LoadingStatus label="Loading models" fill />}>
+                <ModelsView
+                  active={showsModels}
+                  request={modelsRequest}
+                  onOpenChat={handleSessionChange}
+                  onOpenCron={openCronsTab}
+                  onUnsaved={setUnsavedModels}
                 />
               </Suspense>
             </PanelErrorBoundary>

@@ -87,14 +87,18 @@ interface TopBarProps {
    * can close the dropdown instead of leaving it over the chat.
    */
   sessionsPanel?: ReactNode | ((closePanel: () => void) => ReactNode);
-  /** Renderable Workspace panel content (compact mode). */
-  workspacePanel?: ReactNode;
-  /** Current view mode (attention, chat or kanban). */
+  /** Renderable Workspace panel content (compact mode); a function gets `closePanel` too. */
+  workspacePanel?: ReactNode | ((closePanel: () => void) => ReactNode);
+  /** Current view mode (attention, chat, kanban or models). */
   viewMode?: ViewMode;
   /** Callback to change the view mode. */
   onViewModeChange?: (mode: ViewMode) => void;
   /** Whether the Tasks/Kanban view toggle should be shown. */
   showKanbanView?: boolean;
+  /** Whether the Models view toggle should be shown. */
+  showModelsView?: boolean;
+  /** Model changes nobody saved yet: the Models chip lights while another view is open. */
+  unsavedModels?: number;
   /**
    * Freeze non-essential animated chrome for lower idle repaint cost.
    * The bar no longer carries animated chrome, so this is accepted and ignored.
@@ -145,6 +149,8 @@ export function TopBar({
   viewMode = "chat",
   onViewModeChange,
   showKanbanView = true,
+  showModelsView = false,
+  unsavedModels = 0,
   activity = "off",
   fleet,
   openPanelRequest,
@@ -324,6 +330,20 @@ export function TopBar({
                 Tasks
               </button>
             )}
+            {showModelsView && (
+              <button
+                onClick={() => onViewModeChange("models")}
+                title={unsavedModels > 0 && viewMode !== "models" ? "Models view, with changes not saved" : "Models view"}
+                aria-label={unsavedModels > 0 && viewMode !== "models" ? "Switch to models view, changes not saved" : "Switch to models view"}
+                aria-pressed={viewMode === "models"}
+                data-active={viewMode === "models"}
+                style={viewMode === "models" ? { viewTransitionName: "seg-active" } : undefined}
+                className="shell-chip flex-1 sm:flex-none"
+              >
+                Models
+                {unsavedModels > 0 && viewMode !== "models" && <Pane size="sm" state="operator" />}
+              </button>
+            )}
           </div>
         )}
         {phoneAction && <div className="order-3 sm:hidden">{phoneAction}</div>}
@@ -411,7 +431,8 @@ export function TopBar({
             )}
             {visiblePanel === "sessions" &&
               (typeof sessionsPanel === "function" ? sessionsPanel(closePanel) : sessionsPanel)}
-            {visiblePanel === "workspace" && workspacePanel}
+            {visiblePanel === "workspace" &&
+              (typeof workspacePanel === "function" ? workspacePanel(closePanel) : workspacePanel)}
           </Suspense>
         </div>
       </div>

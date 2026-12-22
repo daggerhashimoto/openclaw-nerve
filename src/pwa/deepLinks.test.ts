@@ -23,6 +23,7 @@ describe('app deep links', () => {
     expect(parseAppDeepLink('?task=kb-123')).toMatchObject({ taskId: 'kb-123' });
     expect(parseAppDeepLink('?proposal=p-9')).toMatchObject({ proposalId: 'p-9' });
     expect(parseAppDeepLink('?view=tasks')).toMatchObject({ view: 'kanban' });
+    expect(parseAppDeepLink('?view=models')).toMatchObject({ view: 'models' });
     expect(parseAppDeepLink('?view=board')).toMatchObject({ view: 'kanban' });
     // Every declared alias stays valid, in any case and with surrounding spaces.
     expect(parseAppDeepLink('?view=task')).toMatchObject({ view: 'kanban' });
@@ -53,6 +54,7 @@ describe('app deep links', () => {
     expect(parseAppDeepLink('', '/desk')).toMatchObject({ view: 'attention' });
     expect(parseAppDeepLink('', '/attention')).toMatchObject({ view: 'attention' });
     expect(parseAppDeepLink('', '/tasks')).toMatchObject({ view: 'kanban' });
+    expect(parseAppDeepLink('', '/models')).toMatchObject({ view: 'models' });
     expect(parseAppDeepLink('', '/kanban')).toMatchObject({ view: 'kanban' });
     expect(parseAppDeepLink('', '/session/agent%3Amain%3Amain')).toMatchObject({
       sessionKey: 'agent:main:main',

@@ -8,7 +8,7 @@ import { MetaSwap } from '@/components/ui/MetaSwap';
 import { MorphPane } from '@/components/ui/MorphPane';
 import { paneActivity, paneActivityLabel, paneStateLabel, sessionPaneState, type PaneState } from '@/lib/paneState';
 import { getStatusMeta } from './statusUtils';
-import { ChevronRight, ChevronDown, EllipsisVertical, MailCheck, Palette, PenLine, Pin, PinOff, Square, Trash2 } from 'lucide-react';
+import { ChevronRight, ChevronDown, EllipsisVertical, MailCheck, Palette, PenLine, Pin, PinOff, SlidersHorizontal, Square, Trash2 } from 'lucide-react';
 import { SessionInfoPanel } from './SessionInfoPanel';
 import { AGENT_HUES } from '@/lib/agentColors';
 
@@ -63,6 +63,8 @@ interface SessionNodeProps {
   deleteLabel?: string;
   onStartRename?: (key: string, label: string) => void;
   onTogglePin?: (key: string) => void;
+  /** Opens the agent's models and efforts; offered on root rows. */
+  onOpenModels?: (agentId: string) => void;
   onAbort?: (key: string) => void;
   onRenameChange: (value: string) => void;
   onRenameCommit: () => void;
@@ -109,6 +111,7 @@ function arePropsEqual(prev: SessionNodeProps, next: SessionNodeProps): boolean 
     // Rename, Pin, Delete, and Abort are offered by handler presence, so a handler coming or going must re-render
     Boolean(prev.onStartRename) === Boolean(next.onStartRename) &&
     Boolean(prev.onTogglePin) === Boolean(next.onTogglePin) &&
+    Boolean(prev.onOpenModels) === Boolean(next.onOpenModels) &&
     Boolean(prev.onDelete) === Boolean(next.onDelete) &&
     Boolean(prev.onAbort) === Boolean(next.onAbort)
   );
@@ -146,6 +149,7 @@ export const SessionNode = memo(function SessionNode({
   deleteLabel = 'Delete session',
   onStartRename,
   onTogglePin,
+  onOpenModels,
   onAbort,
   onRenameChange,
   onRenameCommit,
@@ -214,7 +218,8 @@ export const SessionNode = memo(function SessionNode({
   const hasColorAction = Boolean(isRootAgent && agentId && onPickColor);
   // Pins live in this browser, so every row can be pinned.
   const hasPinAction = Boolean(onTogglePin);
-  const hasActions = hasAbortAction || hasRenameAction || hasDeleteAction || hasColorAction || hasPinAction || (night && isUnread && onMarkRead);
+  const hasModelsAction = Boolean(isRootAgent && agentId && onOpenModels);
+  const hasActions = hasAbortAction || hasRenameAction || hasDeleteAction || hasColorAction || hasPinAction || hasModelsAction || (night && isUnread && onMarkRead);
 
   // Agent colour: a strip of the seven identity hues, opened from a root row's actions
   const [hueOpen, setHueOpen] = useState(false);
@@ -285,6 +290,22 @@ export const SessionNode = memo(function SessionNode({
       className={GHOST_ACTION}
     >
       <Palette size={14} aria-hidden="true" />
+    </button>
+  );
+
+  const modelsButton = hasModelsAction && (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        setActionsOpen(false);
+        if (agentId) onOpenModels?.(agentId);
+      }}
+      title="Model and effort"
+      aria-label="Model and effort"
+      className={GHOST_ACTION}
+    >
+      <SlidersHorizontal size={14} aria-hidden="true" />
     </button>
   );
 
@@ -565,6 +586,7 @@ export const SessionNode = memo(function SessionNode({
                   </button>
                 )}
                 {readAction}
+                {modelsButton}
                 {colorButton}
                 {hasPinAction && (
                   <button
@@ -630,6 +652,7 @@ export const SessionNode = memo(function SessionNode({
             </button>
           )}
           {readAction}
+          {modelsButton}
           {colorButton}
           {hasPinAction && (
             <button

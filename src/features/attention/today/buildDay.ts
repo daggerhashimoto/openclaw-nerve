@@ -22,6 +22,7 @@ import type { KanbanTask, TaskActor } from '@/features/kanban/types';
 import type { CronRunEntry } from '@/features/workspace/cronReceipts';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
+import { cronTitle } from '@/features/workspace/cronTitle';
 import {
   getSessionAgentId,
   inferParentSessionKey,
@@ -660,7 +661,7 @@ export function buildDay(input: DayInput): Day {
         nextRun: isoToMs(job.nextRun),
         error: lastFailure?.error ?? (isFailing ? latest.error : undefined),
       };
-      const title = job.name || job.label || job.id;
+      const title = cronTitle(job);
       const base = {
         kind: 'cron' as const,
         title,

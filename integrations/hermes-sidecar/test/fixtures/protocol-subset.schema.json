@@ -144,14 +144,6 @@
    "since": "<=2026.7",
    "scope": "operator.read"
   },
-  "agents.create": {
-   "since": "<=2026.7",
-   "scope": "operator.admin"
-  },
-  "agents.delete": {
-   "since": "<=2026.7",
-   "scope": "operator.admin"
-  },
   "agents.files.list": {
    "since": "<=2026.7",
    "scope": "operator.read"
@@ -161,6 +153,18 @@
    "scope": "operator.read"
   },
   "agents.files.set": {
+   "since": "<=2026.7",
+   "scope": "operator.admin"
+  },
+  "skills.status": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "agents.create": {
+   "since": "<=2026.7",
+   "scope": "operator.admin"
+  },
+  "agents.delete": {
    "since": "<=2026.7",
    "scope": "operator.admin"
   },
@@ -191,6 +195,26 @@
   "plugin.approval.resolve": {
    "since": "<=2026.7",
    "scope": "operator.approvals"
+  },
+  "config.get": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "config.patch": {
+   "since": "<=2026.7",
+   "scope": "operator.admin"
+  },
+  "config.schema.lookup": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "cron.get": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "models.authStatus": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
   },
   "progressCard.get": {
    "since": "2026.8",
@@ -255,10 +279,6 @@
   "gateway.restart.request": {
    "since": "<=2026.7",
    "scope": "operator.admin"
-  },
-  "skills.status": {
-   "since": "<=2026.7",
-   "scope": "operator.read"
   },
   "tools.invoke": {
    "since": "<=2026.7",

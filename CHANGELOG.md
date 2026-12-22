@@ -8,11 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Models: a fourth view, beside Tasks, with every model and effort in the fleet on one page. It lists everyone's defaults, each agent's default, main chat and subagents, and every cron that runs an agent, with what follows a default shown dim, and beside them which models are in use and by whom. Select one setting, a whole agent, a column or everything on a model, pick another model or effort, and save it all at once; nothing is written before Save, a default marks what it carries along, and a save can be undone. The Crons tab now shows each job's model and effort and opens them there, as do an agent's row and the command palette. Hide it with Show models in Settings, Appearance.
 - Find files in the workspace panel. A search icon in its header opens a search bar above the tree, and typing part of a name lists every file and folder in the workspace that matches, best match first, each with the folder it is in. Enter or a click opens a file and shows where it is in the tree, and a folder opens in the tree. More words narrow the list down, and a path copied from a chat works too. It searches names, not what is inside the files, and includes hidden files only while the tree shows them
 - Messages between agents have their own look in chat. A message another agent sent sits on a neutral plate headed with both names in their colours, such as Linus → Kim, instead of appearing under the chat's own agent, and a message this chat's agent sent looks the same instead of hiding among the tool calls. A long one starts folded to the sender's summary, Open Linus's chat takes you to the other side while that chat exists, and a sent message says when it was not delivered, when that is unknown, or when no answer came back. Subagent reports and automation results look as before
 
 ### Changed
 
+- Crons go by the name OpenClaw keeps for people (`displayName`) wherever Nerve shows them, when they have one: the Crons tab, the Desk and Models. A cron that runs a command or a script says Script instead of Private session.
 - While an agent works, the chat shows one line that changes with what it is doing, in plain words with a light moving across them, instead of a stack of tool calls. It uses the label the agent wrote for a command when there is one, and otherwise says what the call is for ("Reading ChatPanel.tsx", "Running the tests"). Calls that run at the same time are counted ("+3 more"), and the call itself is in the tooltip. The chat header uses the same words.
 
 ### Fixed

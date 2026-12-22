@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { Monitor, Eye, Type, ALargeSmall, Code2, Columns3, Command, Gauge, Cpu } from 'lucide-react';
+import { Monitor, Eye, Type, ALargeSmall, Code2, Columns3, Command, Gauge, Cpu, SlidersHorizontal } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { NightAppearance } from './NightAppearance';
@@ -51,6 +51,8 @@ export function AppearanceSettings() {
     toggleCommandPaletteButtonVisible,
     kanbanVisible,
     toggleKanbanVisible,
+    modelsVisible,
+    toggleModelsVisible,
     performanceMode,
     togglePerformanceMode,
     showSystemResources,
@@ -252,6 +254,22 @@ export function AppearanceSettings() {
           checked={kanbanVisible}
           onCheckedChange={toggleKanbanVisible}
           aria-label="Toggle workspace kanban visibility"
+        />
+      </div>
+
+      {/* Models view visibility */}
+      <div className="settings-row items-start justify-between">
+        <div className="flex items-center gap-3">
+          <SlidersHorizontal size={14} className="text-muted-foreground" aria-hidden="true" />
+          <div className="flex flex-col">
+            <span className="text-[0.867rem] font-medium text-foreground" id="models-visible-label">Show models</span>
+            <span className="text-[0.8rem] text-muted-foreground">Every model and effort in one view, beside Tasks.</span>
+          </div>
+        </div>
+        <Switch
+          checked={modelsVisible}
+          onCheckedChange={toggleModelsVisible}
+          aria-labelledby="models-visible-label"
         />
       </div>
 

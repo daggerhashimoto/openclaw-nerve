@@ -253,12 +253,12 @@ describe('TopBar', () => {
     });
   });
 
-  it('closes the Sessions dropdown once a session is picked from it', () => {
+  it.each(['sessions', 'workspace'] as const)('closes the %s dropdown once another room is opened from it', (panel) => {
     renderTopBar({
       mobilePanelButtonsVisible: true,
-      sessionsPanel: (closePanel) => <button onClick={closePanel}>Pick room</button>,
+      [`${panel}Panel`]: (closePanel: () => void) => <button onClick={closePanel}>Pick room</button>,
     });
-    const launcher = screen.getByRole('button', { name: /toggle sessions panel/i });
+    const launcher = screen.getByRole('button', { name: `Toggle ${panel} panel` });
     fireEvent.click(launcher);
     expect(launcher).toHaveAttribute('aria-expanded', 'true');
 
@@ -370,5 +370,23 @@ describe('TopBar', () => {
     expect(usageLabel).toBeTruthy();
     expect(usageLabel!.className).not.toContain("sm:inline");
     expect(usageLabel!.className).toContain("lg:inline");
+  });
+
+  it('offers the Models view when asked to, and marks changes that wait there while another view is open', () => {
+    const onViewModeChange = vi.fn();
+    const { unmount } = render(<TopBar onSettings={() => {}} tokenData={null} viewMode="chat" onViewModeChange={onViewModeChange} />);
+    expect(screen.queryByRole('button', { name: 'Switch to models view' })).not.toBeInTheDocument();
+    unmount();
+
+    const bar = (viewMode: 'chat' | 'models', unsavedModels: number) => (
+      <TopBar onSettings={() => {}} tokenData={null} viewMode={viewMode} onViewModeChange={onViewModeChange} showModelsView unsavedModels={unsavedModels} />
+    );
+    const { rerender } = render(bar('chat', 0));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to models view' }));
+    expect(onViewModeChange).toHaveBeenCalledWith('models');
+    rerender(bar('chat', 2));
+    expect(screen.getByRole('button', { name: 'Switch to models view, changes not saved' })).toBeInTheDocument();
+    rerender(bar('models', 2));
+    expect(screen.getByRole('button', { name: 'Switch to models view' })).toBeInTheDocument();
   });
 });

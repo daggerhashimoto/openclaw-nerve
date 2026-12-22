@@ -164,6 +164,8 @@ interface WorkspacePanelProps {
   onOpenBoard?: () => void;
   /** Open a specific task in the full board view. */
   onOpenTask?: (taskId: string) => void;
+  /** Open a cron's model and effort in the Models view. */
+  onOpenCronModels?: (cronId: string) => void;
   /** Switch to a tab from outside (and, for crons, focus one row). Each new `nonce` is applied once. */
   focusRequest?: { tab: TabId; cronId?: string; memory?: { agent: string; item: Memory }; nonce: number } | null;
   /** Recent file.changed events (SSE), oldest first; the Config tab reloads its file when that file changes. */
@@ -181,6 +183,7 @@ export function WorkspacePanel({
   compact = false,
   onOpenBoard,
   onOpenTask,
+  onOpenCronModels,
   focusRequest,
   fileChanges,
 }: WorkspacePanelProps) {
@@ -291,7 +294,7 @@ export function WorkspacePanel({
         </div>
         <div className={activeTab === 'crons' ? 'h-full' : 'hidden'} hidden={activeTab !== 'crons'} role="tabpanel" id="workspace-tabpanel-crons" aria-labelledby="workspace-tab-crons">
           {visitedTabs.has('crons') && (
-            <CronsTab crons={crons} focusCronId={focusCronId} focusNonce={focusNonce} />
+            <CronsTab crons={crons} focusCronId={focusCronId} focusNonce={focusNonce} onOpenModels={onOpenCronModels} />
           )}
         </div>
         <div className={activeTab === 'config' ? 'h-full' : 'hidden'} hidden={activeTab !== 'config'} role="tabpanel" id="workspace-tabpanel-config" aria-labelledby="workspace-tab-config">

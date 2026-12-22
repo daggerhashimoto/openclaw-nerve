@@ -265,3 +265,19 @@ describe('SessionList rename and delete on channel sessions', () => {
     expect(rowActions('Telegram DM')).toEqual({ rename: false, delete: false });
   });
 });
+
+describe('SessionList model and effort', () => {
+  it('is offered on an agent\'s own row only, and only when there is somewhere to open it', () => {
+    const onOpenModels = vi.fn();
+    const sessions = [OPS_ROOT, { sessionKey: 'agent:ops:subagent:worker', label: 'Worker' }];
+    const list = (open?: (agentId: string) => void) => (
+      <SessionList sessions={sessions} currentSession="agent:ops:main" busyState={{}} onSelect={() => {}} onRefresh={() => {}} onOpenModels={open} />
+    );
+    const { rerender } = render(list(onOpenModels));
+    expect(within(rowFor('Worker')).queryByRole('button', { name: 'Model and effort' })).not.toBeInTheDocument();
+    fireEvent.click(within(rowFor(OPS_ROOT.label ?? '')).getByRole('button', { name: 'Model and effort' }));
+    expect(onOpenModels).toHaveBeenCalledWith('ops');
+    rerender(list());
+    expect(screen.queryByRole('button', { name: 'Model and effort' })).not.toBeInTheDocument();
+  });
+});

@@ -27,6 +27,8 @@ export interface CronJob {
   id: string;
   name?: string;
   label?: string;
+  /** The name for people that OpenClaw keeps beside the job's own; only for showing, an edit changes `name`. */
+  displayName?: string;
   enabled: boolean;
   // Schedule (normalized)
   scheduleKind: 'every' | 'cron' | 'at';
@@ -37,6 +39,8 @@ export interface CronJob {
   at?: string;
   // Payload
   payloadKind: 'agentTurn' | 'systemEvent';
+  /** The job runs an agent, so it has a model. False for a chat event and for a command or a script. */
+  runsAgent?: boolean;
   message?: string;
   model?: string;
   thinking?: string;
@@ -107,6 +111,7 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     id: (j.id || j.jobId || '') as string,
     name: (j.name || j.label || '') as string,
     label: (j.label || j.name || '') as string,
+    ...(typeof j.displayName === 'string' && j.displayName.trim() ? { displayName: j.displayName.trim() } : {}),
     enabled: (j.enabled as boolean) ?? true,
     // Schedule
     scheduleKind: scheduleKind as CronJob['scheduleKind'],
@@ -117,6 +122,7 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     at: sched.at as string | undefined,
     // Payload
     payloadKind: (payload.kind as string) === 'systemEvent' ? 'systemEvent' : 'agentTurn',
+    runsAgent: payload.kind === undefined || payload.kind === 'agentTurn',
     message: (payload.message || payload.text || '') as string,
     model: payload.model as string | undefined,
     thinking: typeof payload.thinking === 'string' && payload.thinking.trim().length > 0 ? payload.thinking : undefined,

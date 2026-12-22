@@ -1398,6 +1398,73 @@ HTTP fallback for **model changes** when the frontend cannot apply `sessions.pat
 | 501 | Thinking-only change (`Thinking level changes are only supported via WebSocket RPC`) |
 | 502 | The model change failed (`Model change failed: <reason>`) |
 
+### `GET /api/model-settings`
+
+Every model and effort an operator can set, for the Models view: everyone's defaults, each agent's default, main chat and subagents, and the crons that run an agent. Nothing else from the config, no prompt and no account leaves the server.
+
+**Rate Limit:** General (60/min)
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "everyone": { "main": { "model": "anthropic/claude-opus-5-6", "effort": "high" }, "sub": { "model": null, "effort": null } },
+  "agents": [
+    {
+      "id": "main",
+      "name": "Kim",
+      "main": { "model": null, "effort": "xhigh" },
+      "sub": { "model": null, "effort": null },
+      "chat": { "key": "agent:main:main", "model": "anthropic/claude-sonnet-5-6", "effort": null },
+      "modelEfforts": {}
+    }
+  ],
+  "crons": [
+    { "id": "…", "name": "Daily brief", "agentId": "main", "model": null, "effort": "low", "enabled": true, "running": false, "lastStatus": "ok", "schedule": { "kind": "cron", "expr": "0 9 * * *", "tz": "Europe/Istanbul" }, "nextRunAtMs": 1797922800000 }
+  ],
+  "otherCrons": 2,
+  "models": [{ "id": "anthropic/claude-opus-5-6", "label": "opus", "name": "Claude Opus 5.6", "runtime": { "id": "claude-cli", "label": "Claude Code" }, "levels": ["low", "medium", "high"], "agents": ["main"] }],
+  "modelEfforts": { "anthropic/claude-haiku-5-5": "low" },
+  "settled": true,
+  "partial": false
+}
+```
+
+- `model` and `effort` are what that place sets itself; `null` follows its default. An agent's default follows everyone's, its main chat follows the agent's, its subagents follow everyone's subagents and then the chat that starts them. A cron takes the model of its agent's subagents before the agent's default, and its effort from the agent's default. That is OpenClaw's own order.
+- `chat` is `null` for an agent without a main chat, and `crons` is `null` on a gateway without `cron.list`. `otherCrons` counts the active crons that run no agent.
+- `models[].agents` is there only when not every agent can use the model. `models[].thinkingDefault` is the model's own default effort; it is left out while the config sets one, because the gateway then reports that instead. `modelEfforts` are efforts the config sets for single models (`models.<ref>.params.thinking`), which come before everyone's default effort.
+- `settled: false` means the gateway is still finding models or Nerve is reading a newer catalog: ask again in a few seconds.
+- `partial: true` means the gateway held config values back because Nerve's connection has no admin access.
+
+A gateway without `config.get`, `models.list` or `sessions.describe` gets the typed `gateway_unsupported` body.
+
+### `POST /api/model-settings`
+
+Save a list of changes. Each says what the page showed (`from`) and what the place should become (`to`), so nothing somebody else set meanwhile is overwritten, and each gets its own answer: one that fails does not stop the others.
+
+**Request Body:**
+
+```json
+{
+  "changes": [
+    { "target": { "kind": "main", "agentId": null }, "from": { "model": "anthropic/claude-opus-5-6", "effort": "high" }, "to": { "model": "anthropic/claude-sonnet-5-6", "effort": "high" } },
+    { "target": { "kind": "cron", "id": "…" }, "from": { "model": null, "effort": "low" }, "to": { "model": null, "effort": null } }
+  ]
+}
+```
+
+`target` is `{ "kind": "main" | "sub", "agentId": string | null }` (`null` is everyone), `{ "kind": "chat", "agentId": string }` or `{ "kind": "cron", "id": string }`. A model is a `provider/model` ref without an account: the account a place is pinned to (`model@profile`) is kept while it serves the new model.
+
+**Response:** `{ "ok": true, "results": [...] }`, one per change in the order sent: `{ "ok": true, "note"?: string, "now"?: { "model", "effort" } }`, or `{ "ok": false, "code": "changed" | "refused" | "failed", "error": string }`.
+
+- `now`: what the place holds when that is not word for word what was asked for. The gateway stores a chat's pick of its agent's default model as following it. Use it as `from` to undo the change.
+- `changed`: the place no longer held `from`. Read again and decide again.
+- `refused`: the agent cannot use the model, the model does not offer the effort, or the gateway would have to restart for the change.
+- `failed`: the gateway's own error. What the gateway shows afterwards decides, so a write whose answer was lost still counts as saved.
+
+All config changes of one request go out as one `config.patch`, which OpenClaw takes a few seconds over. Crons (`cron.update`) are saved beside it, except one whose effort has to fit a model it follows: like the main chats (`sessions.patch`), it waits until the config is in force. A place that goes back to the model it had before its last save here gets back exactly what it held, its account included. Without `config.patch` on the gateway the answer is **501**.
+
 ### `POST /api/gateway/restart`
 
 Restarts the OpenClaw gateway service with `openclaw gateway restart` (15-second timeout), then waits 2 seconds and checks `openclaw gateway status` up to 8 times, 1 second apart, until it reports `Runtime: running` and the gateway port accepts a TCP connection.
@@ -4335,7 +4402,7 @@ A gateway lists the methods it takes in its connect reply. When a route needs a 
 `missing` names what is not there: a gateway method, `tool:<name>` (only from a gateway that lists its methods without `tools.invoke`, that is, one with no tools at all), or `openclaw-cli`. Tell this answer apart by `code`, not by the status, because the status depends on the request:
 
 - **200** for a read the page makes on its own: `GET /api/crons`, `GET /api/crons/:id/runs`, `GET /api/gateway/models`, `GET /api/tokens`, `GET /api/workspace/:key`, `GET /api/skills`, `POST /api/attention/summaries` and `POST /api/attention/day-summary`. "This gateway does not offer that" is a complete answer to a read, and a browser logs every non-2xx response as a console error.
-- **501** for a request that carries out something the operator asked for: cron changes and runs, `POST /api/gateway/session-patch`, `POST /api/gateway/restart`, `PUT /api/workspace/:key`, `POST /api/memories`, `POST /api/kanban/tasks/:id/execute` and the voice-call routes. The action did not happen, and a client must not read that as success.
+- **501** for a request that carries out something the operator asked for: cron changes and runs, `POST /api/gateway/session-patch`, `POST /api/model-settings`, `POST /api/gateway/restart`, `PUT /api/workspace/:key`, `POST /api/memories`, `POST /api/kanban/tasks/:id/execute` and the voice-call routes. The action did not happen, and a client must not read that as success.
 - `GET /api/sessions/media` also answers **501**, though the page reads it on its own: a 200 from it is image bytes.
 
 A gateway that lists every method Nerve uses, `tools.invoke` included (current OpenClaw does), or sends no list (an older OpenClaw), never gets this answer. On such a gateway a tool it does not offer for a session is an ordinary failure, as it always was.

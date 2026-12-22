@@ -6,7 +6,7 @@ import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
 import { getRootAgentId, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 
-export type ViewMode = 'attention' | 'chat' | 'kanban';
+export type ViewMode = 'attention' | 'chat' | 'kanban' | 'models';
 
 export interface CommandActions {
   onNewSession: () => void;
@@ -25,6 +25,8 @@ export interface CommandActions {
   onSetViewMode?: (mode: ViewMode) => void;
   /** Opens the Attention view on its Today digest. */
   onOpenToday?: () => void;
+  /** Whether the Models view is there to go to. */
+  canShowModels?: boolean;
   /** Opens Tasks with its create task dialog open. Without it the palette offers no Create task. */
   onCreateTask?: () => void;
   canShowKanban?: boolean;
@@ -182,6 +184,13 @@ export function createCommands(actions: CommandActions): Command[] {
         keywords: ['chat', 'conversation', 'view'],
       },
     ] : []),
+    ...(actions.onSetViewMode && actions.canShowModels ? [{
+      id: 'open-models',
+      label: 'Open models view',
+      action: () => actions.onSetViewMode!('models'),
+      category: 'navigation' as const,
+      keywords: ['models', 'effort', 'thinking', 'default model', 'subagents', 'crons', 'view'],
+    }] : []),
     // Kanban commands
     ...(actions.onSetViewMode && actions.canShowKanban !== false ? [
       {
@@ -251,6 +260,17 @@ export function createSessionCommands(
       isActive: sessionKey === currentSessionKey,
     };
   });
+}
+
+/** One command per agent to change what it runs on: its settings in the Models view. */
+export function createModelCommands(agents: ReadonlyArray<{ id: string; name: string }>, onOpenModels: (agentId: string) => void): Command[] {
+  return agents.map(({ id, name }) => ({
+    id: `models-${id}`,
+    label: `Set model and effort: ${name}`,
+    action: () => onOpenModels(id),
+    category: 'navigation' as const,
+    keywords: ['model', 'effort', 'thinking', name, id],
+  }));
 }
 
 /** Previous agent and Next agent, which Cmd+Up and Cmd+Down also run. */

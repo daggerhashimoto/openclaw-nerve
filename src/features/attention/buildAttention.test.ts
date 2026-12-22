@@ -324,13 +324,69 @@ describe('buildAttention', () => {
     expect(all(done)).toHaveLength(0);
   });
 
-  it('a main chat that failed before the working day began is not listed', () => {
-    const mainKey = 'agent:kim:main';
-    const brief = buildAttention(input({
-      sessions: [session({ key: mainKey })],
-      agentStatus: { [mainKey]: { status: 'ERROR', since: NOW - 3 * DAY } },
-    }));
-    expect(all(brief)).toHaveLength(0);
+  describe('a failed run the gateway recorded, read by a page that did not see it', () => {
+    /** The row a reload reads: the run's end and its error, and no live status. */
+    const failed = (key: string, endedAt: number, overrides: Partial<Session> = {}) => session({
+      key, label: undefined, status: 'failed', startedAt: endedAt - 60_000, endedAt, updatedAt: endedAt, lastRunError: 'Out of credits', ...overrides,
+    });
+    const MAIN = 'agent:kim:main';
+
+    it('is listed for a main chat, a channel chat and a subagent alike', () => {
+      const keys = [MAIN, 'agent:kim:telegram:direct:9', 'agent:kim:subagent:abc'];
+      const brief = buildAttention(input({ sessions: keys.map((key) => failed(key, NOW - HOUR)) }));
+      expect(brief.blocked.map((item) => [item.kind, item.detail.sessionKey, item.updatedAt, item.detail.error])).toEqual(
+        [...keys].sort().map((key) => ['session-failed', key, NOW - HOUR, 'Out of credits']),
+      );
+      expect(brief.allClear).toBe(false);
+    });
+
+    it('stays through the night, for seven days or until it is marked seen', () => {
+      const listed = (age: number, seen = new Set<string>()) => buildAttention(input({ sessions: [failed(MAIN, NOW - age)], seen }));
+      const [item] = listed(3 * DAY).blocked;
+      expect(item).toMatchObject({ kind: 'session-failed', updatedAt: NOW - 3 * DAY });
+      expect(listed(8 * DAY).blocked).toEqual([]);
+      const marked = listed(3 * DAY, new Set([item.key]));
+      expect(marked.blocked).toEqual([]);
+      expect(marked.seen.blocked.map((seen) => seen.key)).toEqual([item.key]);
+    });
+
+    it('goes when the chat works or has finished a run since, and a stop is not a failure', () => {
+      const kinds = (row: Session) => buildAttention(input({ sessions: [row] })).blocked.map((item) => item.kind);
+      expect(kinds(failed(MAIN, NOW - HOUR, { status: 'running', hasActiveRun: true, startedAt: NOW - 60_000, endedAt: undefined }))).toEqual([]);
+      expect(kinds(failed(MAIN, NOW - HOUR, { status: 'done' }))).toEqual([]);
+      expect(kinds(failed(MAIN, NOW - HOUR, { status: 'killed' }))).toEqual([]);
+      expect(kinds(failed(MAIN, NOW - HOUR, { abortedLastRun: true }))).toEqual([]);
+      expect(kinds(failed(MAIN, NOW - HOUR, { status: 'timeout' }))).toEqual(['session-failed']);
+    });
+
+    it('is not told twice for a cron, whose job lists it, nor for a summary run', () => {
+      const rows = ['agent:kim:cron:c1', 'agent:kim:cron:c1:run:7', 'agent:kim:explicit:model-run-1'].map((key) => failed(key, NOW - HOUR));
+      expect(buildAttention(input({ sessions: rows })).blocked).toEqual([]);
+      // Seen live it is listed, until the working day ends.
+      const live = (since: number) => buildAttention(input({
+        sessions: [session({ key: 'agent:kim:cron:c1:run:7' })],
+        agentStatus: { 'agent:kim:cron:c1:run:7': { status: 'ERROR', since } },
+      })).blocked.length;
+      expect([live(NOW - 60_000), live(NOW - 2 * DAY)]).toEqual([1, 0]);
+    });
+
+    it('of a subagent that was sent more work is a new one, although its row keeps the first start', () => {
+      const key = 'agent:kim:subagent:abc';
+      const row = (endedAt: number) => failed(key, endedAt, { startedAt: NOW - 9 * HOUR });
+      const [first] = buildAttention(input({ sessions: [row(NOW - 8 * HOUR)] })).blocked;
+      const again = buildAttention(input({ sessions: [row(NOW - HOUR)], seen: new Set([first.key]) }));
+      expect(again.blocked.map((item) => item.updatedAt)).toEqual([NOW - HOUR]);
+    });
+
+    it('a message turned down before its run began is a new failure, not the one already seen', () => {
+      // The gateway records no run for it, so the row still tells of the run before.
+      const row = failed(MAIN, NOW - 5 * HOUR, { status: 'done', lastRunError: undefined });
+      const seen = new Set([`sessions:${MAIN}:session-failed:${row.startedAt}`]);
+      const brief = buildAttention(input({
+        sessions: [row], seen, agentStatus: { [MAIN]: { status: 'ERROR', since: NOW - 60_000 } },
+      }));
+      expect(brief.blocked.map((item) => item.updatedAt)).toEqual([NOW - 60_000]);
+    });
   });
 
   it('errored subagent session is a live-only blocked item', () => {

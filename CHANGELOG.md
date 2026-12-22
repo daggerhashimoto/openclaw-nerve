@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Desk keeps waiting for an agent that is busy with a long command, and shows its answer when it comes. After 90 seconds without a word it said the agent could not reply, although the agent was still at work, and the answer never showed. A question answered under Needs you disappeared the same way
 - Working on the Desk says how long each run has been going. It counted from the current step, so a run of an hour read "just now" after every tool call
 - A review dismissed on the Desk stays dismissed when someone adds a note or a label to its card or moves it within the column. It comes back with a new result, or when the card returns to review. "Ready" now counts from when the card came to review, not from its last edit. A card that is in review during this update can come back once more, on its next edit
+- A chat whose last run failed is on the Desk after a reload, on your phone and the next morning. Before, only the tab that saw it fail listed it, and every failed chat or subagent left at 04:00. Now a failure stays for seven days, or until you mark it seen or the chat's next run ends well. A run that timed out also shows red in the agents list at once, not only after a reload
 
 ## [1.7.0] - 2026-12-19
 

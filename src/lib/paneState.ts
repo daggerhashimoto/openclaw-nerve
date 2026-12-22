@@ -61,7 +61,9 @@ function isTerminalSessionStatus(session: Session): boolean {
 
 function isFailedSessionStatus(session: Session): boolean {
   const status = normalizedSessionStatus(session);
-  return status !== undefined && FAILED_SESSION_STATUSES.has(status) && session.abortedLastRun !== true;
+  return status !== undefined && FAILED_SESSION_STATUSES.has(status) && session.abortedLastRun !== true
+    // The gateway keeps this one to itself, for example because another run answers in its place.
+    && session.suppressErrorNotice !== true;
 }
 
 /** Running test shared by the agents column, the status strip and the brand pane. */
@@ -109,6 +111,51 @@ export function runStart(session: Pick<Session, 'startedAt' | 'endedAt'>): numbe
   return startedAt !== undefined && (endedAt === undefined || endedAt < startedAt) ? startedAt : undefined;
 }
 
+/** The live error and the recorded end of one run come from two clocks, this page's and the gateway's. */
+const CLOCK_LEEWAY_MS = 60_000;
+
+/** How the last run of a session ended. */
+export interface RunEnd {
+  /** The end the gateway recorded, or when this page saw it. */
+  at?: number;
+  /** When that run began, if its row says. */
+  startedAt?: number;
+  /** done, failed, timeout, killed or interrupted. */
+  status: string;
+  /**
+   * The run failed or timed out. A run stopped or interrupted is finished, whatever error text it
+   * left: OpenClaw itself reads those as stopped, and the operator's own Stop must never come back
+   * as a failure.
+   */
+  failed: boolean;
+}
+
+/**
+ * The one reading of how a session's last run ended, shared by the Desk, Today, the agents column
+ * and the status bar. Null while it works, or when nothing says it ended.
+ *
+ * What the gateway recorded decides, so a page that loads afterwards says the same as one that
+ * watched. A failure only this page saw counts beside a record of success, or none, or of an earlier
+ * end: a message turned down before its run began leaves the record of the run before it.
+ */
+export function lastRunEnd(
+  session: Session,
+  busyState?: Record<string, boolean>,
+  agentStatus?: Record<string, GranularAgentState>,
+): RunEnd | null {
+  if (isSessionLive(session, busyState, agentStatus)) return null;
+  const seen = agentStatus?.[getSessionKey(session)];
+  const status = isTerminalSessionStatus(session) ? normalizedSessionStatus(session) : undefined;
+  const later = seen !== undefined && session.endedAt !== undefined && seen.since > session.endedAt + CLOCK_LEEWAY_MS;
+  if (seen?.status === 'ERROR' && (status === undefined || status === 'done' || later)) {
+    return { at: seen.since, startedAt: runStart(session), status: 'failed', failed: true };
+  }
+  if (status !== undefined) {
+    return { at: session.endedAt ?? session.updatedAt, startedAt: session.startedAt, status, failed: isFailedSessionStatus(session) };
+  }
+  return seen?.status === 'DONE' ? { at: seen.since, startedAt: runStart(session), status: 'done', failed: false } : null;
+}
+
 interface FleetActivityInput {
   sessions: readonly Session[];
   busyState?: Record<string, boolean>;
@@ -127,19 +174,18 @@ type SessionFlags = Pick<FleetActivityInput, 'busyState' | 'unreadSessions' | 'a
 
 /**
  * One session's pane as the fleet sees it. When the gateway has reported a
- * granular status for the session it is authoritative, as on the session rows:
- * ERROR is red, DONE and IDLE are not running even while the session snapshot
- * still says so, and only live work lights the pane. Without one, the session's
- * own running flags decide. Unread work waits on the operator.
+ * granular status for the session it decides what runs, as on the session rows:
+ * DONE and IDLE are not running even while the session snapshot still says so,
+ * and only live work lights the pane. Without one, the session's own running
+ * flags decide. A last run that failed is red ({@link lastRunEnd}). Unread work
+ * waits on the operator.
  */
 export function sessionPaneState(session: Session, { busyState, unreadSessions, agentStatus, awaitingSessions }: SessionFlags): PaneState {
   const key = getSessionKey(session);
-  const granular = agentStatus?.[key];
-  const failed = granular ? granular.status === 'ERROR' : isFailedSessionStatus(session);
   return paneStateFor({
     running: isSessionLive(session, busyState, agentStatus),
     unread: Boolean(unreadSessions?.[key]),
-    error: failed,
+    error: lastRunEnd(session, busyState, agentStatus)?.failed,
     awaiting: Boolean(awaitingSessions?.[key]),
   });
 }

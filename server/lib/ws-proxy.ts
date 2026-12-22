@@ -99,7 +99,7 @@ const LEGACY_LIST_PREFIX = 'nerve.sessions.v1:';
 const SESSION_FIELDS = Object.keys({
   sessionKey: true, key: true, id: true, label: true, identityName: true,
   state: true, agentState: true, busy: true, processing: true, status: true,
-  lastActivity: true, updatedAt: true, abortedLastRun: true,
+  lastActivity: true, updatedAt: true, abortedLastRun: true, suppressErrorNotice: true,
   model: true, thinking: true, thinkingLevel: true, thinkingLevels: true,
   thinkingOptions: true, thinkingDefault: true, modelProvider: true, modelInherited: true,
   agentRuntime: true, modelSelectionLocked: true, runtimeSelectionLocked: true,

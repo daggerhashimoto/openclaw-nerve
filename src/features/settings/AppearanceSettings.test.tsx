@@ -19,6 +19,8 @@ vi.mock('@/contexts/SettingsContext', () => ({
     toggleCommandPaletteButtonVisible: vi.fn(),
     kanbanVisible: true,
     toggleKanbanVisible: vi.fn(),
+    modelsVisible: true,
+    toggleModelsVisible: vi.fn(),
     performanceMode,
     togglePerformanceMode: mockTogglePerformanceMode,
     showSystemResources,

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CronsTab } from './CronsTab';
 import { normalizeCronJob, type CronJob } from '../hooks/useCrons';
+import { learnModels } from '@/lib/knownModels';
 
 const mockUseCrons = vi.fn(() => ({
   jobs: [] as CronJob[],
@@ -221,5 +222,27 @@ describe('CronsTab', () => {
     rerender(<CronsTab crons={mockUseCrons()} focusCronId="cron-2" focusNonce={2} />);
     await waitFor(() => expect(row).toHaveAttribute('aria-expanded', 'true'));
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows what a job runs on and opens it in the Models view', () => {
+    learnModels([{ id: 'anthropic/claude-haiku-5-5', label: 'haiku', name: 'Claude Haiku 5.5', levels: ['low', 'high'] }]);
+    const jobs = [
+      normalizeCronJob({ id: 'one', name: 'price-watch', displayName: 'Price watcher', payload: { kind: 'agentTurn', model: 'anthropic/claude-haiku-5-5@anthropic:default', thinking: 'low' } }),
+      normalizeCronJob({ id: 'two', name: 'plain', payload: { kind: 'agentTurn' } }),
+      normalizeCronJob({ id: 'three', name: 'backup', payload: { kind: 'command' } }),
+      normalizeCronJob({ id: 'four', name: 'reminder', payload: { kind: 'systemEvent', text: 'x' } }),
+    ];
+    const onOpenModels = vi.fn();
+    const { rerender } = render(<CronsTab crons={{ ...mockUseCrons(), jobs }} onOpenModels={onOpenModels} />);
+    expect(screen.getByText('Price watcher')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Price watcher runs on Claude Haiku 5.5, low. Change' }));
+    expect(onOpenModels).toHaveBeenCalledWith('one');
+    expect(screen.getByRole('button', { name: 'plain runs on Default model. Change' })).toBeInTheDocument();
+    expect(screen.getByText('Script')).toBeInTheDocument();
+    expect(screen.getByText('Main thread event')).toBeInTheDocument();
+    // Without the Models view the model still shows, as text.
+    rerender(<CronsTab crons={{ ...mockUseCrons(), jobs }} />);
+    expect(screen.queryByRole('button', { name: 'Price watcher runs on Claude Haiku 5.5, low. Change' })).not.toBeInTheDocument();
+    expect(screen.getByText('Claude Haiku 5.5')).toBeInTheDocument();
   });
 });

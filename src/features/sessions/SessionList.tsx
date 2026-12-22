@@ -58,6 +58,8 @@ interface SessionListProps {
   onSpawn?: (opts: SpawnSessionOpts) => Promise<void | boolean>;
   onRename?: (sessionKey: string, label: string) => Promise<void>;
   onAbort?: (sessionKey: string) => Promise<void>;
+  /** Opens an agent's models and efforts. */
+  onOpenModels?: (agentId: string) => void;
   isLoading?: boolean;
   agentName?: string;
   /** Render in compact dropdown mode (chat-first topbar panel). */
@@ -141,7 +143,7 @@ function findAncestorKeys(nodes: TreeNode[], targetKey: string): string[] {
 }
 
 /** Sidebar list of agent sessions with tree structure and context menus. */
-export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, night = false, replyMarkers, onMarkRead, nextUnread, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
+export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, night = false, replyMarkers, onMarkRead, nextUnread, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp, onAbort, onOpenModels, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
   // An action whose gateway method is known to be absent is not offered: the row loses that control.
   // A new session is a top-level agent (agents.create) or a subagent (see useSubagentSpawnAbsent).
   const deleteAbsent = useGatewayLacks('sessions.delete');
@@ -550,6 +552,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               deleteLabel={isRemovableAgent ? 'Remove agent' : undefined}
               onStartRename={onRename ? startRename : undefined}
               onTogglePin={togglePin}
+              onOpenModels={onOpenModels}
               onAbort={isActive && onAbort ? handleAbortSession : undefined}
               onRenameChange={handleRenameChange}
               onRenameCommit={commitRename}

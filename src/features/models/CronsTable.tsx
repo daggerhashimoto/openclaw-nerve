@@ -1,0 +1,96 @@
+import { memo, useState } from 'react';
+import { Pane } from '@/components/ui/Pane';
+import { nameHueStyle } from '@/lib/agentColors';
+import { isFailedCronStatus } from '@/features/workspace/cronStatus';
+import { useBoard } from './board';
+import { PlacePane, PlaceValues } from './places';
+import { scheduleWords } from './schedule';
+import { isActive, settingWords, type Setting } from './settings';
+import { usePlaceButton } from './usePlaceButton';
+
+/** The rows of this table come after any an agents table can have, for the arrow keys. */
+const FIRST_ROW = 1000;
+
+function CronRow({ setting, row }: { setting: Setting; row: number }) {
+  const button = usePlaceButton(setting);
+  const { nameOf } = useBoard();
+  const { cron } = setting;
+  if (!cron) return null;
+  const failed = cron.enabled && isFailedCronStatus(cron.lastStatus ?? undefined);
+  return (
+    <button {...button} className="models-cron" data-paused={!cron.enabled} data-row={row} data-column={0}>
+      <span className="models-cron-name">
+        <PlacePane setting={setting} plain />
+        <span className="truncate">{settingWords(setting, nameOf)}</span>
+        {/* Where there is no room for when it runs, what matters of it stays with the name. */}
+        {!cron.enabled && <span className="models-cron-flag">paused</span>}
+        {failed && <span className="models-cron-flag text-destructive">last run failed</span>}
+      </span>
+      <span className="models-cron-when">
+        {cron.enabled ? scheduleWords(cron.schedule, cron.nextRunAtMs) : 'paused'}
+        {failed && <span className="text-destructive">{cron.schedule ? ' · ' : ''}last run failed</span>}
+      </span>
+      <span className="models-cron-values"><PlaceValues setting={setting} /></span>
+    </button>
+  );
+}
+
+/** Every cron that runs an agent, under the agent it runs, on the columns of the agents above. */
+export const CronsTable = memo(function CronsTable({ shows, finding }: { shows: (setting: Setting) => boolean; finding: boolean }) {
+  const { board, drafts, picked, nameOf, hueOf, pick } = useBoard();
+  const [showsPaused, setShowsPaused] = useState(false);
+  if (board.view.crons === null) return null;
+
+  const crons = [...board.settings.values()].filter((setting) => setting.kind === 'cron' && shows(setting));
+  const active = crons.filter(isActive);
+  const paused = crons.filter((setting) => !isActive(setting));
+  if (finding && crons.length === 0) return null;
+  // A search looks through paused crons too: they are what it may be about.
+  const wanted = paused.some(({ key }) => picked.has(key) || drafts.has(key));
+  const rows = finding || showsPaused || wanted ? [...active, ...paused] : active;
+  const { otherCrons } = board.view;
+
+  return (
+    <section className="models-table models-crons" aria-label="Crons">
+      <div className="models-head">
+        <h2>Crons <span className="font-mono tabular">{active.length}</span></h2>
+        <span />
+        <span className="models-column models-cron-when">Runs</span>
+        <span className="models-column">Model and effort</span>
+      </div>
+      {rows.length === 0 && <p className="models-foot">No active cron runs an agent.</p>}
+      {rows.map((setting, index) => {
+        const before = rows[index - 1];
+        const leads = !before || before.agentId !== setting.agentId || isActive(before) !== isActive(setting);
+        const id = setting.agentId ?? '';
+        const family = active.filter((other) => other.agentId === id).map((other) => other.key);
+        return (
+          <div className="models-row" data-leads={leads && index > 0} key={setting.key}>
+            {leads ? (
+              <button
+                type="button"
+                className="models-who"
+                title={`Select ${nameOf(id)}’s crons`}
+                onClick={() => pick(isActive(setting) ? family : [setting.key], { who: nameOf(id), what: family.length === 1 ? '1 cron' : `${family.length} crons`, agentId: id })}
+              >
+                <Pane state="off" hue={hueOf(id)} />
+                <span className="name-hued truncate font-display font-semibold" style={nameHueStyle(hueOf(id))}>{nameOf(id)}</span>
+              </button>
+            ) : <span className="models-who" />}
+            <CronRow setting={setting} row={FIRST_ROW + index} />
+          </div>
+        );
+      })}
+      {!finding && (paused.length > 0 || otherCrons > 0) && (
+        <p className="models-foot">
+          {paused.length > 0 && (
+            <button type="button" className="models-text" aria-expanded={showsPaused} onClick={() => setShowsPaused((shown) => !shown)}>
+              {showsPaused ? 'Hide paused' : `${paused.length} paused`}
+            </button>
+          )}
+          {otherCrons > 0 && <span>{otherCrons} more {otherCrons === 1 ? 'runs' : 'run'} no agent and {otherCrons === 1 ? 'has' : 'have'} no model.</span>}
+        </p>
+      )}
+    </section>
+  );
+});

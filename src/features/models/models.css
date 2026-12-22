@@ -1,0 +1,814 @@
+/* The Models view: every model and effort in the fleet on one ruled sheet. The agents and the crons
+   share one grid, so their columns stand under each other; the models stand at the end of it. How
+   much room there is comes from the view's own width (data-width), because the notes pad can stand
+   beside it: `wide` has the setter beside the tables, `drawer` lets it in over the end of the room,
+   `phone` stacks the tables and brings it up from the bottom. */
+.models-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  --models-who: 7.2rem;
+}
+.models-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  container: models / inline-size;
+}
+.models-sheet {
+  max-width: 84rem;
+  margin: 0 auto;
+  padding: 0 20px 28px;
+}
+
+/* ── Head ── */
+.models-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 3.4rem;
+}
+.models-title-words {
+  min-width: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--color-border);
+  font-size: 0.8rem;
+}
+.models-title-words:not(.text-destructive) {
+  color: var(--color-muted-foreground);
+}
+.models-title > :is(.models-text, .models-field) {
+  margin-left: auto;
+}
+.models-title > .models-text + .models-field {
+  margin-left: 0;
+}
+.models-title > .models-field {
+  width: 15rem;
+}
+.models-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 2.133rem;
+  padding: 0 10px;
+  border: 1px solid var(--color-input);
+  border-radius: 3px;
+  background: var(--color-background);
+  color: var(--color-muted-foreground);
+  font-size: 0.867rem;
+  transition: border-color var(--switch-duration) var(--switch-ease);
+}
+.models-field:focus-within {
+  border-color: var(--color-ring);
+  outline: 1px solid var(--color-ring);
+}
+.models-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--color-foreground);
+}
+.models-field input::placeholder {
+  color: var(--color-muted-foreground);
+  opacity: 1;
+}
+.models-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.models-field > svg {
+  flex: none;
+}
+
+/* ── Columns ── */
+.models-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.models-view[data-width="wide"] .models-columns {
+  grid-template-columns: minmax(0, 1fr) 23.5rem;
+  gap: 28px;
+}
+.models-view[data-width="wide"] .models-side {
+  position: sticky;
+  top: 0;
+  align-self: start;
+}
+
+.models-head {
+  display: grid;
+  align-items: end;
+  min-height: var(--row-unit);
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+.models-head h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+/* Workbench sets its section titles in the face of its names, as the Desk's do. */
+html[data-world="workbench"] .models-head h2 {
+  font-family: var(--font-display);
+  letter-spacing: normal;
+}
+.models-head h2 > span {
+  margin-left: 6px;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--color-muted-foreground);
+}
+
+/* ── The tables ── */
+.models-table + .models-table {
+  margin-top: 28px;
+}
+.models-table > :is(.models-head, .models-row) {
+  display: grid;
+  grid-template-columns: var(--models-who) repeat(2, minmax(0, 1fr)) minmax(0, 1.1fr);
+  column-gap: 2px;
+}
+.models-column {
+  padding: 0 10px;
+  border-radius: 3px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  text-align: left;
+  color: var(--color-muted-foreground);
+  transition: color var(--switch-duration) var(--switch-ease);
+}
+.models-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 6px 0 2px;
+  border-radius: 3px;
+  font-size: 0.933rem;
+  text-align: left;
+  transition: background-color var(--switch-duration) var(--switch-ease);
+}
+.models-who > strong {
+  font-weight: 600;
+}
+
+/* A place: what it runs on over how hard it thinks. Raised under the pointer or while its model is,
+   framed while picked, on the operator's plate while its change is not saved. */
+.models-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 2.933rem;
+  padding: 3px 10px;
+  border-radius: 3px;
+  text-align: left;
+}
+.models-cell,
+.models-cron,
+.models-used-row,
+.models-option,
+.models-fold,
+.models-step {
+  transition:
+    background-color var(--switch-duration) var(--switch-ease),
+    box-shadow var(--switch-duration) var(--switch-ease),
+    color var(--switch-duration) var(--switch-ease);
+}
+/* Only with a real pointer: a finger leaves its hover behind, which would look like something picked. */
+@media (hover: hover) {
+  :where(button):is(.models-who, .models-cell, .models-cron, .models-fold):hover,
+  :is(.models-used-row, .models-option):hover:not(:disabled) {
+    background: var(--color-raised);
+  }
+  :where(button).models-column:hover,
+  .models-text:hover:not(:disabled) {
+    color: var(--color-foreground);
+  }
+  .models-step:hover {
+    background: var(--color-raised);
+    color: var(--color-foreground);
+  }
+  .models-save:hover:not(:disabled) {
+    filter: brightness(1.05);
+  }
+}
+:is(.models-cell, .models-cron)[data-hot="true"] {
+  background: var(--color-raised);
+}
+:is(.models-cell, .models-cron)[data-picked="true"] {
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 55%, var(--color-border));
+}
+:is(.models-cell, .models-cron)[data-drafted="true"] {
+  background: var(--color-message-user);
+  /* Muted text is tinted toward the foreground on the warm plate, as on every operator plate. */
+  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
+}
+:is(.models-cell, .models-cron)[data-drafted="true"]:not([data-picked="true"]) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 14%, var(--color-border));
+}
+.models-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.867rem;
+  line-height: 1.4;
+  letter-spacing: normal;
+  color: var(--color-foreground);
+}
+.models-effort {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--color-foreground);
+}
+:is(.models-model, .models-effort)[data-follows="true"] {
+  color: var(--color-muted-foreground);
+}
+:is(.models-model, .models-effort)[data-moves="true"] {
+  color: var(--color-operator-text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+/* A cron is one place across three columns: its name, when it runs, and its two values on one line. */
+.models-row[data-leads="true"] {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--color-border);
+}
+.models-cron {
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: var(--row-unit);
+  border-radius: 3px;
+  font-size: 0.867rem;
+  text-align: left;
+}
+.models-cron > span {
+  min-width: 0;
+  padding: 0 10px;
+}
+.models-cron-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.models-cron[data-paused="true"] .models-cron-name {
+  color: var(--color-muted-foreground);
+}
+.models-cron-when {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+}
+.models-cron-flag {
+  display: none;
+  flex: none;
+  font-size: 0.8rem;
+}
+.models-cron-values {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.models-cron-values > .models-model {
+  flex: 1;
+  font-size: 0.8rem;
+}
+.models-cron-values > .models-effort {
+  flex: none;
+  width: 5.4rem;
+}
+.models-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 8px 10px 0 calc(var(--models-who) + 12px);
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+}
+.models-text {
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--color-muted-foreground) 50%, transparent);
+  text-underline-offset: 0.25em;
+  transition: color var(--switch-duration) var(--switch-ease);
+}
+
+/* ── The models ── */
+.models-used {
+  display: grid;
+  gap: 2px;
+}
+.models-view:not([data-width="wide"]) .models-side > section > .models-used {
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: 2px 12px;
+}
+.models-used-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px 8px;
+  border-radius: 3px;
+  text-align: left;
+  cursor: pointer;
+}
+.models-used-row:disabled {
+  cursor: default;
+}
+.models-used-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+}
+.models-used-line > .models-model {
+  line-height: 1.5;
+}
+.models-used-harness {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.models-panes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-height: calc(0.733rem + 4px);
+  padding-top: 4px;
+}
+.models-panes > span {
+  display: inline-flex;
+}
+.models-panes > [data-hot="true"] {
+  outline: 1px solid var(--color-foreground);
+  outline-offset: 1px;
+}
+
+/* ── The setter ── */
+.models-setter {
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--color-plate);
+  box-shadow: var(--plate-shadow);
+}
+.models-setter-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 2.4rem;
+  padding: 6px 6px 0 14px;
+}
+.models-setter-head h2 {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 0.933rem;
+  font-weight: 400;
+}
+.models-setter-head h2 > :first-child {
+  font-size: 1.067rem;
+  letter-spacing: normal;
+}
+.models-note {
+  padding: 0 14px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.models-note:not(.text-operator-text) {
+  color: var(--color-muted-foreground);
+}
+.models-no-steps {
+  padding-block: 12px;
+}
+
+/* Effort is a flight of steps: as many blocks as it is high, filled up to the one in force. */
+.models-steps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: 10px 8px 2px;
+}
+.models-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 5.6rem;
+  padding-bottom: 4px;
+  border-radius: 3px;
+  font-size: 0.733rem;
+  line-height: 1.2;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+}
+.models-step:has(:checked) {
+  font-weight: 700;
+  color: var(--color-foreground);
+}
+.models-stack {
+  display: grid;
+  gap: 2px;
+  width: min(26px, 70%);
+}
+.models-stack > i {
+  height: 5px;
+  background: var(--color-pane-edge);
+  transition: background-color var(--switch-duration) var(--switch-ease);
+}
+.models-step[data-up="true"] i {
+  background: var(--color-foreground);
+}
+.models-setter[data-follows="true"] .models-step[data-up="true"] i {
+  background: var(--color-muted-foreground);
+}
+.models-setter[data-drafted="true"] .models-step[data-up="true"] i {
+  background: var(--color-operator);
+}
+/* On paper the operator's light is too pale to tell filled blocks from empty ones; its text tone is not. */
+html[data-theme="light"] .models-setter[data-drafted="true"] .models-step[data-up="true"] i {
+  background: var(--color-operator-text);
+}
+.models-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 4px 14px 10px;
+}
+.models-picker {
+  padding: 8px 4px 6px;
+  border-top: 1px solid var(--color-border);
+}
+.models-picker > .models-field {
+  margin: 8px 8px 6px;
+}
+:is(.models-used-row, .models-option):has(:checked) {
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.models-setter[data-drafted="true"] :is(.models-used-row, .models-option):has(:checked) {
+  background: var(--color-message-user);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 45%, var(--color-border));
+  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
+}
+:is(.models-step, .models-used-row, .models-option):has(:focus-visible) {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -1px;
+}
+.models-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--row-unit);
+  padding: 0 10px;
+  border-radius: 3px;
+  font-size: 0.867rem;
+  text-align: left;
+}
+.models-fold > svg {
+  flex: none;
+  color: var(--color-muted-foreground);
+  transition: transform var(--switch-duration) var(--switch-ease);
+}
+.models-fold[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.models-fold > span {
+  margin-left: auto;
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+}
+.models-option {
+  display: flex;
+  align-items: center;
+  min-height: var(--row-unit);
+  padding: 0 10px 0 32px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.models-option > .models-model {
+  font-size: 0.8rem;
+}
+
+/* ── Save, where Send stands in a chat ── */
+.models-bar {
+  flex: none;
+  width: min(84rem - 40px, 100% - 28px);
+  margin: 0 auto 14px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--color-message-user);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 55%, var(--color-border));
+  animation: models-bar-in 220ms var(--arrive-ease);
+  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
+}
+.models-bar[data-settled="true"] {
+  background: var(--color-plate);
+  box-shadow: var(--plate-shadow);
+}
+@keyframes models-bar-in {
+  from { opacity: 0; transform: translateY(10px); }
+}
+.models-bar-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 2.933rem;
+  padding: 6px 8px 6px 14px;
+}
+.models-bar-words {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+  font-size: 0.867rem;
+}
+.models-bar-words > strong {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.models-bar-words > span {
+  font-size: 0.8rem;
+}
+.models-bar-words > span:not(.text-destructive) {
+  color: var(--color-muted-foreground);
+}
+/* Red text is tinted toward the foreground on the warm plate, where the theme's red alone is too dark to read. */
+.models-bar:not([data-settled="true"]) .text-destructive {
+  color: color-mix(in srgb, var(--color-destructive) 75%, var(--color-foreground));
+}
+.models-save {
+  display: inline-flex;
+  align-items: center;
+  height: 2rem;
+  padding: 0 0.875rem;
+  border-radius: 3px;
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  font-size: 0.867rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: filter var(--switch-duration) var(--switch-ease);
+}
+.models-save:disabled,
+.models-text:disabled {
+  opacity: 0.5;
+}
+.models-review {
+  max-height: 13rem;
+  overflow-y: auto;
+  padding: 4px 8px 4px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-operator) 14%, var(--color-border));
+}
+.models-review > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--row-unit);
+}
+.models-review-words {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  min-width: 0;
+  font-size: 0.867rem;
+}
+.models-review-words > .font-mono {
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+}
+.models-review-words b {
+  font-weight: 400;
+  color: var(--color-foreground);
+}
+.models-review-words > .text-destructive {
+  font-size: 0.8rem;
+}
+
+/* ── The setter over the room ── */
+.models-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  background: color-mix(in srgb, var(--color-background) 60%, transparent);
+  animation: fade-in 160ms var(--switch-ease);
+}
+.models-over {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: min(23.5rem, 100%);
+  background: var(--color-card);
+  box-shadow: var(--float-shadow);
+  animation: models-over-in 240ms var(--arrive-ease);
+}
+@keyframes models-over-in {
+  from { opacity: 0; transform: translateX(24px); }
+}
+.models-over > .models-setter {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.models-over > .models-bar {
+  width: auto;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-operator) 30%, var(--color-border));
+  animation: none;
+}
+/* The place being changed is named right above, so the bar only says that it is not saved. */
+.models-over .models-bar-words > span:not(.text-destructive) {
+  display: none;
+}
+
+/* ── Quiet states ── */
+.models-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 56px 12px;
+  text-align: center;
+  font-size: 0.867rem;
+}
+.models-loading {
+  display: grid;
+  gap: 2px;
+}
+.models-loading > span[aria-hidden] {
+  height: 0.6rem;
+  margin: calc((2.933rem - 0.6rem) / 2) 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+}
+
+/* ── Less room ── */
+.models-view[data-width="drawer"] {
+  --models-who: 6.2rem;
+}
+.models-view[data-width="drawer"] .models-crons > :is(.models-head, .models-row) {
+  grid-template-columns: var(--models-who) minmax(0, 1fr) 15.5rem;
+}
+.models-view[data-width="drawer"] .models-cron-when {
+  display: none;
+}
+.models-view:not([data-width="wide"]) .models-cron-flag {
+  display: inline;
+}
+@container models (min-width: 800px) {
+  .models-view[data-width="drawer"] .models-crons > :is(.models-head, .models-row) {
+    grid-template-columns: var(--models-who) minmax(0, 1fr) 16rem 15.5rem;
+  }
+  .models-view[data-width="drawer"] .models-cron-when {
+    display: block;
+  }
+  .models-view[data-width="drawer"] .models-cron-flag {
+    display: none;
+  }
+}
+
+.models-view[data-width="phone"] .models-sheet {
+  padding: 0 12px 24px;
+}
+.models-view[data-width="phone"] .models-title {
+  padding: 10px 0 12px;
+}
+.models-view[data-width="phone"] .models-title-words:not(.text-destructive) {
+  display: none;
+}
+.models-view[data-width="phone"] .models-title > .models-field {
+  width: 100%;
+}
+.models-view[data-width="phone"] .models-field {
+  height: 2.933rem;
+  font-size: 16px;
+}
+.models-view[data-width="phone"] .models-table > :is(.models-head, .models-row) {
+  display: block;
+}
+.models-view[data-width="phone"] .models-head > .models-column,
+.models-view[data-width="phone"] .models-who:empty,
+.models-view[data-width="phone"] .models-cron-when {
+  display: none;
+}
+.models-view[data-width="phone"] .models-table:not(.models-crons) > .models-row {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.models-view[data-width="phone"] .models-who {
+  width: 100%;
+  min-height: 2.933rem;
+  font-size: 1.067rem;
+}
+.models-view[data-width="phone"] .models-cell {
+  display: grid;
+  grid-template-columns: 5.6rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0 8px;
+}
+.models-view[data-width="phone"] .models-cell-none {
+  display: none;
+}
+.models-view[data-width="phone"] .models-cell::before {
+  content: attr(data-label);
+  font-size: 0.8rem;
+  color: var(--color-muted-foreground);
+}
+.models-view[data-width="phone"] .models-cell > .models-effort {
+  width: 5.4rem;
+}
+.models-view[data-width="phone"] .models-cron {
+  display: block;
+  width: 100%;
+  min-height: 3.4rem;
+  padding: 6px 0;
+}
+.models-view[data-width="phone"] .models-cron > span {
+  padding: 0 8px;
+}
+.models-view[data-width="phone"] .models-cron-name {
+  font-size: 0.933rem;
+}
+.models-view[data-width="phone"] .models-cron > .models-cron-values {
+  padding-left: 24px;
+}
+.models-view[data-width="phone"] .models-foot {
+  padding-left: 8px;
+}
+.models-view[data-width="phone"] :is(.models-text, .models-foot > span) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.933rem;
+}
+.models-view[data-width="phone"] :is(.models-fold, .models-option) {
+  min-height: 2.933rem;
+}
+.models-view[data-width="phone"] .models-over {
+  inset: auto 0 0 0;
+  width: auto;
+  max-height: 90%;
+  border-radius: 4px 4px 0 0;
+  animation-name: models-sheet-in;
+}
+@keyframes models-sheet-in {
+  from { transform: translateY(40%); }
+}
+.models-view[data-width="phone"] .models-step {
+  height: 6rem;
+}
+.models-view[data-width="phone"] .models-bar-line > [data-slot="button"] {
+  height: 2.933rem;
+}
+.models-view[data-width="phone"] .models-save {
+  height: 2.933rem;
+  padding: 0 1.2rem;
+}
+.models-view[data-width="phone"] .cockpit-kbd {
+  display: none;
+}
+.models-view[data-width="phone"] .models-bar {
+  width: auto;
+  margin: 0 8px 8px;
+}
+.models-view[data-width="phone"] .models-over > .models-bar {
+  margin: 0;
+}

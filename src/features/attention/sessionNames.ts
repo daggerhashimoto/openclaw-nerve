@@ -143,7 +143,7 @@ export function sessionDisplayName(key: string, sources: NameSources): string {
   if (isCronSessionKey(key) || isCronRunSessionKey(key)) {
     const jobId = key.split(':')[3];
     const job = sources.crons?.find((candidate) => candidate.id === jobId || candidate.sessionKey === key);
-    const jobName = job?.name?.trim() || job?.label?.trim();
+    const jobName = job && (job.displayName?.trim() || job.name?.trim() || job.label?.trim());
     if (jobName) return jobName;
   }
 

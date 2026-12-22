@@ -1,14 +1,14 @@
 /**
  * Entry links for the installed app (and any browser tab):
  *
- *   /?view=desk|chat|tasks   (attention, the Desk's former name, still works)
+ *   /?view=desk|chat|tasks|models   (attention, the Desk's former name, still works)
  *   /?session=<sessionKey>
  *   /?task=<taskId>
  *   /?proposal=<proposalId>
  *
  * and the same targets as extensionless paths the server already serves the shell for:
  *
- *   /desk, /chat, /tasks   (and /attention)
+ *   /desk, /chat, /tasks, /models   (and /attention)
  *   /session/<sessionKey>
  *   /task/<taskId>
  *
@@ -38,6 +38,7 @@ const VIEW_BY_PARAM: Record<string, ViewMode> = {
   task: 'kanban',
   kanban: 'kanban',
   board: 'kanban',
+  models: 'models',
 };
 
 function clean(value: string | null | undefined): string | null {
@@ -68,7 +69,7 @@ export function parseAppDeepLink(search: string, pathname = '/'): AppDeepLink | 
     const segment = /^\/([^/]+)(?:\/(.+))?$/.exec(path);
     if (segment) {
       const [, head, rest] = segment;
-      if (head === 'desk' || head === 'attention' || head === 'chat' || head === 'tasks' || head === 'kanban') {
+      if (head === 'desk' || head === 'attention' || head === 'chat' || head === 'tasks' || head === 'kanban' || head === 'models') {
         link.view = viewFor(head);
       } else if (head === 'session' && rest) {
         try {

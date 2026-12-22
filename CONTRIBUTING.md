@@ -82,7 +82,7 @@ openclaw-nerve/
 ├── src/                    # Frontend (React 19 + TypeScript + Tailwind CSS v4)
 │   ├── features/           # One directory per product surface:
 │   │                       #   attention, auth, beads, calls, charts, chat, command-palette,
-│   │                       #   connect, dashboard, file-browser, kanban, markdown, memory,
+│   │                       #   connect, dashboard, file-browser, kanban, markdown, memory, models,
 │   │                       #   questions, scratchpad, sessions, settings, system, tts, voice, voice-call,
 │   │                       #   workspace
 │   ├── components/         # App chrome and shared UI (ui/ holds primitives)

@@ -22,6 +22,11 @@ describe('getInitialViewMode', () => {
     expect(getInitialViewMode(false, { saved: 'kanban', introFresh: false })).toBe('chat');
   });
 
+  it('keeps a saved Models view, and falls back to chat when it is hidden', () => {
+    expect(getInitialViewMode(true, { saved: 'models', introFresh: false })).toBe('models');
+    expect(getInitialViewMode(true, { saved: 'models', introFresh: false }, false)).toBe('chat');
+  });
+
   it('falls back to attention for an unknown saved value', () => {
     expect(getInitialViewMode(true, { saved: 'board', introFresh: false })).toBe('attention');
   });

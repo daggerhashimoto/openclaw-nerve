@@ -7,6 +7,7 @@ import type { KanbanTask, TaskActor, TaskPriority } from '@/features/kanban/type
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
+import { cronTitle } from '@/features/workspace/cronTitle';
 import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 import { getSessionKey, type Session } from '@/types';
 import type { CronRunEntry } from './today/buildDay';
@@ -348,7 +349,7 @@ function cronItems(
     const base = {
       source: 'crons' as const,
       sourceId: job.id,
-      title: job.name || job.label || job.id,
+      title: cronTitle(job),
       // The agent the job runs as owns its failures, so they light that agent's row.
       ...((job.effectiveAgentId ?? job.agentId) ? { ownerId: job.effectiveAgentId ?? job.agentId } : {}),
       priority: 'normal' as const,

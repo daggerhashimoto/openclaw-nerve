@@ -371,4 +371,22 @@ describe('TopBar', () => {
     expect(usageLabel!.className).not.toContain("sm:inline");
     expect(usageLabel!.className).toContain("lg:inline");
   });
+
+  it('offers the Models view when asked to, and marks changes that wait there while another view is open', () => {
+    const onViewModeChange = vi.fn();
+    const { unmount } = render(<TopBar onSettings={() => {}} tokenData={null} viewMode="chat" onViewModeChange={onViewModeChange} />);
+    expect(screen.queryByRole('button', { name: 'Switch to models view' })).not.toBeInTheDocument();
+    unmount();
+
+    const bar = (viewMode: 'chat' | 'models', unsavedModels: number) => (
+      <TopBar onSettings={() => {}} tokenData={null} viewMode={viewMode} onViewModeChange={onViewModeChange} showModelsView unsavedModels={unsavedModels} />
+    );
+    const { rerender } = render(bar('chat', 0));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to models view' }));
+    expect(onViewModeChange).toHaveBeenCalledWith('models');
+    rerender(bar('chat', 2));
+    expect(screen.getByRole('button', { name: 'Switch to models view, changes not saved' })).toBeInTheDocument();
+    rerender(bar('models', 2));
+    expect(screen.getByRole('button', { name: 'Switch to models view' })).toBeInTheDocument();
+  });
 });

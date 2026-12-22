@@ -37,6 +37,7 @@ import versionRoutes from './routes/version.js';
 import channelsRoutes from './routes/channels.js';
 import versionCheckRoutes from './routes/version-check.js';
 import gatewayRoutes from './routes/gateway.js';
+import modelSettingsRoutes from './routes/model-settings.js';
 import connectDefaultsRoutes from './routes/connect-defaults.js';
 import workspaceRoutes from './routes/workspace.js';
 import cronsRoutes from './routes/crons.js';
@@ -99,7 +100,7 @@ const routes = [
   healthRoutes, authRoutes, canvasRoutes, ttsRoutes, transcribeRoutes,
   tokensRoutes, memoriesRoutes, eventsRoutes, serverInfoRoutes, systemResourcesRoutes,
   codexLimitsRoutes, claudeCodeLimitsRoutes, versionRoutes, versionCheckRoutes,
-  gatewayRoutes, connectDefaultsRoutes,
+  gatewayRoutes, modelSettingsRoutes, connectDefaultsRoutes,
   workspaceRoutes, cronsRoutes, sessionsRoutes, chatMediaRoutes, chatAttachmentRoutes, skillsRoutes, filesRoutes, apiKeysRoutes,
   voicePhrasesRoutes, fileBrowserRoutes, uploadConfigRoutes, uploadReferenceRoutes, channelsRoutes, kanbanRoutes, beadsRoutes,
   attentionRoutes,

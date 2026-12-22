@@ -27,6 +27,7 @@ const MODELS_URL = '/api/gateway/models';
 const SESSION_PATCH_URL = '/api/gateway/session-patch';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
+import { learnModels } from '@/lib/knownModels';
 import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
 import {
   canUseNativePermissions,
@@ -572,6 +573,7 @@ export function useModelEffort(): UseModelEffortReturn {
             return;
           }
           newestApplied = request;
+          learnModels(result.models.map(({ thinkingLevels, ...model }) => ({ ...model, levels: thinkingLevels?.map((level) => level.id) })));
           if (result.unsupported) for (const timer of timers) clearTimeout(timer);
           // A follow-up answer that changed nothing keeps the list as it is, so nothing that depends
           // on it runs again.

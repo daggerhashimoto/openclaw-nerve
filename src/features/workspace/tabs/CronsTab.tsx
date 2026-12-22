@@ -17,6 +17,11 @@ import { Pane } from '@/components/ui/Pane';
 import { paneStateLabel, type PaneState } from '@/lib/paneState';
 import { CronReceiptFacts } from '../CronReceiptFacts';
 import { isFailedCronStatus, isOkCronStatus } from '../cronStatus';
+import { cronTitle } from '../cronTitle';
+import { EffortBars } from '@/features/models/EffortBars';
+import { useKnownModel } from '@/lib/knownModels';
+import { modelDisplay, modelRefDisplay } from '@/lib/modelLabels';
+import { splitModelPin } from '@/lib/modelRef';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 
@@ -104,7 +109,37 @@ function fullTime(ts?: string): string | undefined {
 const menuItemClass =
   'flex min-h-[var(--row-unit)] w-full items-center gap-2 px-2.5 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised max-sm:min-h-11';
 
-function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdit, onFetchRuns }: {
+/** What a job's agent runs on, and the way to change it. A job that sets no model takes its agent's. */
+function CronModel({ job, onOpen }: { job: CronJob; onOpen?: (id: string) => void }) {
+  const ref = splitModelPin(job.model).model || null;
+  const known = useKnownModel(ref);
+  const name = ref === null ? 'Default model' : (known ? modelDisplay(known) : modelRefDisplay(ref)).name;
+  const words = (
+    <>
+      <span className={ref === null ? 'truncate' : 'truncate font-mono text-foreground'}>{name}</span>
+      {job.thinking && (
+        <span className="flex shrink-0 items-center gap-1.5 text-foreground">
+          <EffortBars effort={job.thinking} levels={known?.levels} />
+          {job.thinking}
+        </span>
+      )}
+    </>
+  );
+  if (!onOpen) return <span className="flex min-w-0 items-center gap-2.5">{words}</span>;
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(job.id)}
+      title="Change model and effort"
+      aria-label={`${cronTitle(job)} runs on ${[name, job.thinking].filter(Boolean).join(', ')}. Change`}
+      className="job-model -mx-1 flex min-w-0 cursor-pointer items-center gap-2.5 rounded-[3px] px-1 text-left transition-colors duration-[120ms] hover:bg-accent max-sm:min-h-11"
+    >
+      {words}
+    </button>
+  );
+}
+
+function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdit, onFetchRuns, onOpenModels }: {
   job: CronRowJob;
   starting: boolean;
   /** Only the requested job can claim a pending jump from the Desk. */
@@ -114,6 +149,7 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
   onDelete: (id: string) => void;
   onEdit: (job: CronJob) => void;
   onFetchRuns: (id: string, onCoverage?: (note: string) => void) => Promise<CronRun[]>;
+  onOpenModels?: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [coverage, setCoverage] = useState('');
@@ -196,10 +232,9 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
     }
   }, [confirmingDelete, job.id, onDelete]);
 
-  const name = job.name || job.label || job.id;
+  const name = cronTitle(job);
   const lastOk = isOkCronStatus(job.lastStatus);
   const broken = job.enabled && isFailedCronStatus(job.lastStatus);
-  const executionLabel = job.payloadKind === 'agentTurn' ? 'Private session' : 'Main thread event';
   const paneState: PaneState = running ? 'live' : broken ? 'error' : 'off';
   const schedule = humanSchedule(job);
   const outcome = lastOk ? 'Completed'
@@ -328,7 +363,9 @@ function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdi
           {!job.enabled && <span>Paused</span>}
         </div>
         <div className="flex min-w-0 items-center justify-between gap-3">
-          <span className="min-w-0 truncate">{executionLabel}</span>
+          {job.runsAgent === false
+            ? <span className="min-w-0 truncate">{job.payloadKind === 'systemEvent' ? 'Main thread event' : 'Script'}</span>
+            : <CronModel job={job} onOpen={onOpenModels} />}
           <span className="job-last shrink-0 font-mono tabular" title={fullTime(job.lastRun)}>
             {job.lastRun ? (
               <>
@@ -400,10 +437,12 @@ interface CronsTabProps {
   focusCronId?: string | null;
   /** Changes with each request, so asking for the same cron again expands and scrolls to it again. */
   focusNonce?: number;
+  /** Opens a cron's model and effort in the Models view. */
+  onOpenModels?: (cronId: string) => void;
 }
 
 /** Workspace tab listing cron jobs with create/edit/delete/toggle controls. */
-export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProps) {
+export function CronsTab({ crons, focusCronId = null, focusNonce, onOpenModels }: CronsTabProps) {
   const { jobs, isLoading, error, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob, unavailable } = crons;
   const { refreshSessions } = useSessionContext();
   const canAdd = !useGatewayLacks('cron.add');
@@ -424,7 +463,7 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
   const search = filter.nonce === focusNonce ? filter.text : '';
   const query = search.trim().toLowerCase();
   const visibleJobs = useMemo(() => query
-    ? jobs.filter(job => [job.name || job.label || job.id, humanSchedule(job), job.effectiveAgentId]
+    ? jobs.filter(job => [cronTitle(job), job.name, humanSchedule(job), job.effectiveAgentId]
         .some(value => value?.toLowerCase().includes(query)))
     : jobs, [jobs, query]);
 
@@ -559,6 +598,7 @@ export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProp
             onDelete={deleteJob}
             onEdit={handleEdit}
             onFetchRuns={fetchRuns}
+            onOpenModels={onOpenModels}
           />
         );
         })}

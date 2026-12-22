@@ -196,6 +196,10 @@
    "since": "2026.8",
    "scope": "operator.read"
   },
+  "progressCard.put": {
+   "since": "2026.8",
+   "scope": "operator.write"
+  },
   "progressCard.refresh": {
    "since": "2026.9",
    "scope": "operator.write"

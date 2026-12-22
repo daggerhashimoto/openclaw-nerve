@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- The task progress card above the chat goes away once every step is complete and the run has ended, and a finished card no longer comes back when the page loads. Closing a card with X now lasts: this browser remembers it across reloads, and when the card's run has ended and you have write access, X also clears the card from OpenClaw, so your other devices stop showing it. Unfinished, paused and note-only cards stay until you close them, and the next task still shows its own card
+
 ## [1.7.0] - 2026-12-19
 
 ### Highlights

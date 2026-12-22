@@ -10,6 +10,8 @@ type EventHandler = (msg: GatewayEvent) => void;
 interface GatewayContextValue {
   connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
   connectionEpoch: number;
+  /** Moves when what is kept of the gateway must go at once; a dropped line leaves it alone. See useWebSocket. */
+  viewerEpoch?: number;
   interventionAccess?: ReturnType<typeof useWebSocket>['interventionAccess'];
   nativeAttention?: ReturnType<typeof useWebSocket>['nativeAttention'];
   connect: (url: string, token: string) => Promise<void>;
@@ -65,7 +67,7 @@ function saveConfig(url: string, token: string) {
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connectionEpoch, interventionAccess, nativeAttention, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null, isPollDeferred = neverDeferred } = useWebSocket();
+  const { connectionState, connectionEpoch, viewerEpoch = 0, interventionAccess, nativeAttention, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null, isPollDeferred = neverDeferred } = useWebSocket();
   const [statusModel, setStatusModel] = useState('--');
   const [statusThinking, setStatusThinking] = useState('');
   const [sessionModel, setSessionModel] = useState('--');
@@ -108,8 +110,12 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     setSessionThinking(normalizeThinking(primary?.thinkingLevel) || normalizeThinking(primary?.thinking));
   }, []);
 
-  // Discard both sources together when changing connections.
-  if (connectionState !== 'connected' && (model !== '--' || thinking !== '--')) {
+  // Discard both sources together when the gateway or the viewer may be another one. A dropped line
+  // keeps them until the next answer: the model and effort on screen must not blink with it.
+  const viewer = connectionState === 'connected' || connectionState === 'reconnecting' ? viewerEpoch : null;
+  const [modelsOf, setModelsOf] = useState(viewer);
+  if (modelsOf !== viewer) {
+    setModelsOf(viewer);
     setStatusModel('--');
     setStatusThinking('');
     setSessionModel('--');
@@ -155,6 +161,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   const value = useMemo<GatewayContextValue>(() => ({
     connectionState,
     connectionEpoch,
+    viewerEpoch,
     nativeAttention,
     interventionAccess,
     connect,
@@ -172,7 +179,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     isVisibleRef,
     subscribe,
   }), [
-    connectionState, connectionEpoch, interventionAccess, nativeAttention, connect, disconnect, retryNow, rpc, connectError,
+    connectionState, connectionEpoch, viewerEpoch, interventionAccess, nativeAttention, connect, disconnect, retryNow, rpc, connectError,
     reconnectAttempt, attachmentPolicy, methods, model, thinking, reportSessions, isPollDeferred, subscribe,
     // isVisibleRef is a stable ref — no need to track
   ]);

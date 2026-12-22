@@ -21,7 +21,7 @@ import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { replyExcerpt } from '@/features/sessions/replyMarkers';
 import { useSessionContext } from './SessionContext';
 import { useSettings } from './SettingsContext';
-import { getSessionKey, type ChatEventPayload, type GatewayEvent } from '@/types';
+import { getSessionKey, type ChatEventPayload, type GatewayEvent, type Session } from '@/types';
 import {
   getRootAgentSessionKey,
   isRootChildSession,
@@ -66,6 +66,7 @@ import {
 import { systemNotice } from '@/features/chat/types';
 import { reconcileComposerDelivery } from '@/features/chat/composerDrafts';
 import { chatErrorText } from '@/features/chat/operations/chatError';
+import { SESSIONS_STALE_MESSAGE } from '@/features/sessions/staleSessions';
 import { isSessionLive } from '@/lib/paneState';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RunReport, RunState } from '@/features/chat/operations';
@@ -172,12 +173,17 @@ function showsRunGoing(classified: NonNullable<ReturnType<typeof classifyStreamE
 /** What the socket rejects a request with when it went out and its answer was lost (see useWebSocket). */
 const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected', 'Timeout']);
 const MAX_RESET_RUNS = 128;
+const NO_SESSIONS: Session[] = [];
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const gateway = useGateway();
   const { connectionState, rpc, subscribe, connectionEpoch, interventionAccess } = gateway;
-  const { currentSession, sessions, roster, finishOpeningHistory, noteReply, replyMarkers, markSessionRead, resetRunsRef: sessionResets } = useSessionContext();
+  const { currentSession, sessions: listedSessions, sessionsStale = false, roster, finishOpeningHistory, noteReply, replyMarkers, markSessionRead, resetRunsRef: sessionResets } = useSessionContext();
   const { soundEnabled, speak } = useSettings();
+
+  // This context acts on rows and takes run facts from them; it draws none. A row kept over a dropped
+  // line may be out of date or another viewer's, so here there is no row until the new list is in.
+  const sessions = sessionsStale ? NO_SESSIONS : listedSessions;
 
   // ─── Shared state ─────────────────────────────────────────────────────────
   const [isGenerating, setIsGenerating] = useState(false);
@@ -193,6 +199,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const soundEnabledRef = useRef(soundEnabled);
   const speakRef = useRef(speak);
   const connectionStateRef = useRef(connectionState);
+  const sessionsStaleRef = useRef(sessionsStale);
 
   // Before paint: a Reset answer that lands right after a new list must not meet the old one.
   useLayoutEffect(() => {
@@ -202,7 +209,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     soundEnabledRef.current = soundEnabled;
     speakRef.current = speak;
     connectionStateRef.current = connectionState;
-  }, [currentSession, sessions, isGenerating, soundEnabled, speak, connectionState]);
+    sessionsStaleRef.current = sessionsStale;
+  }, [currentSession, sessions, isGenerating, soundEnabled, speak, connectionState, sessionsStale]);
 
   // ─── Run state management ─────────────────────────────────────────────────
   const runsRef = useRef<Map<string, RunState>>(new Map());
@@ -317,7 +325,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     Boolean(runsRef.current.get(id)?.finalized) || heartbeatRuns.isHeartbeat(id), [heartbeatRuns]);
   const session = sessions.find(row => getSessionKey(row) === currentSession);
   const { historyRpc, intervention, track, stop: handleAbort, clear: clearIntervention } =
-    useIntervention(gateway, currentSession, session, selectedRun, isGenerating, unavailableRun, roster);
+    useIntervention(gateway, currentSession, session, selectedRun, isGenerating && !sessionsStale, unavailableRun, roster);
   const msgHook = useChatMessages({
     rpc: historyRpc,
     currentSessionRef,
@@ -1679,6 +1687,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const running = runClocks.get(resetSession)?.runId;
     if (running) ids.add(running);
     try {
+      if (sessionsStaleRef.current) throw new Error(SESSIONS_STALE_MESSAGE);
       if ((guarded && !target?.id?.trim()) || (target && target.id !== session?.sessionId)) {
         throw new Error('Conversation changed. Refresh and confirm again.');
       }

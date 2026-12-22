@@ -1023,6 +1023,24 @@ it.each([false, true])('does not show an empty state beside native attention (co
   expect(summariesMock.mock.calls.at(-1)?.[0].sessionKeys).not.toContain(FLEET[0].key);
 });
 
+it.each([false, true])('counts the same over a dropped line, until the new list is in (compact=%s)', compact => {
+  const rows = [{ ...FLEET[0], agentStatus: { note: 'Choose the rollout', attention: 'hand', expiresAt: NOW + MINUTE } }, ...FLEET.slice(1)];
+  const list = { sessions: rows, sessionsLoading: false, agentStatus: {}, busyState: {} };
+  sessionMock.mockReturnValue({ ...list, sessionsReady: true } as never);
+  const { rerender } = renderSwitchboard(compact);
+  const heading = () => screen.getByRole('heading', { level: 1 }).textContent;
+  const before = heading();
+  expect(before).toMatch(/1 waiting/);
+  for (const connectionState of ['reconnecting', 'connected']) {
+    gatewayMock.mockReturnValue({ connectionState, rpc: vi.fn(async () => ({})) });
+    sessionMock.mockReturnValue({ ...list, sessionsReady: false, sessionsStale: true, sessionsUpdatedAt: NOW } as never);
+    rerender(<AttentionView active compact={compact} kanbanEnabled onOpen={vi.fn()} />);
+    expect(heading()).toBe(before);
+    expect(screen.getByText('Choose the rollout')).toBeInTheDocument();
+    expect(screen.queryByText(/Can’t load agents/)).toBeNull();
+  }
+});
+
 it('reaches a raised flag with the board keys and opens its chat', () => {
   sessionMock.mockReturnValue({
     sessions: [{ ...FLEET[0], agentStatus: { note: 'Choose the rollout', attention: 'hand', expiresAt: NOW + MINUTE } }],

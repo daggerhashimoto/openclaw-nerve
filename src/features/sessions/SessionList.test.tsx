@@ -23,6 +23,28 @@ function renderSessionList(props: Partial<React.ComponentProps<typeof SessionLis
   );
 }
 
+describe('SessionList over a dropped line', () => {
+  it('does not take what a subagent wrote while the line was down for work going on now', () => {
+    const sub = (totalTokens: number): Session => ({
+      sessionKey: 'agent:main:subagent:one', parentSessionKey: 'agent:main:main', label: 'Audit', totalTokens, status: 'done', hasActiveRun: false,
+    });
+    const main: Session = { sessionKey: 'agent:main:main', label: 'Main' };
+    const list = (rows: Session[], isStale: boolean) => (
+      <SessionList sessions={rows} isStale={isStale} currentSession="agent:main:subagent:one" busyState={{}} onSelect={() => {}} onRefresh={() => {}} />
+    );
+    const { container, rerender } = render(list([main, sub(10_000)], false));
+    const before = sub(10_000);
+    rerender(list([main, before], true));
+    // The first list of the new connection: it grew, and it ended.
+    rerender(list([main, sub(90_000)], false));
+    expect(screen.getByText('Audit')).toBeInTheDocument();
+    expect(container.querySelector('.pane[data-state="live"]')).toBeNull();
+    // Growth between two lists of one connection still shows as work.
+    rerender(list([main, sub(150_000)], false));
+    expect(container.querySelector('.pane[data-state="live"]')).not.toBeNull();
+  });
+});
+
 describe('SessionList empty state', () => {
   it('shows the empty state when all sessions are filtered out of the agent sidebar', () => {
     const sessions: Session[] = [

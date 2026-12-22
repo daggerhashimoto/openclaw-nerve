@@ -14,6 +14,7 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
+import { SESSIONS_STALE_MESSAGE } from '@/features/sessions/staleSessions';
 import { getSessionKey } from '@/types';
 import { getSessionType } from '@/features/sessions/sessionTree';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
@@ -306,7 +307,7 @@ interface PendingNativePermissions {
 /** Hook to manage the model reasoning effort level selection. */
 export function useModelEffort(): UseModelEffortReturn {
   const { rpc, connectionState, model, thinking } = useGateway();
-  const { currentSession, sessions, updateSession, refreshSessions, setCurrentSession } = useSessionContext();
+  const { currentSession, sessions, sessionsStale, updateSession, refreshSessions, setCurrentSession } = useSessionContext();
 
   const [gatewayModels, setGatewayModels] = useState<GatewayModelInfo[] | null>(null);
   const [uiError, setUiError] = useState<string | null>(null);
@@ -686,7 +687,7 @@ export function useModelEffort(): UseModelEffortReturn {
   const modelChangeUnavailable = patchAbsent && httpPatchUnsupported;
   // A chat that starts on another model needs sessions.create; without it no such chat is offered.
   const createAbsent = useGatewayLacks('sessions.create');
-  const controlsDisabled = connectionState !== 'connected' || !currentSession;
+  const controlsDisabled = connectionState !== 'connected' || !currentSession || Boolean(sessionsStale);
 
   // Model change strategy:
   // 1. Try WS RPC sessions.patch (fast, direct)
@@ -933,6 +934,7 @@ export function useModelEffort(): UseModelEffortReturn {
       }
     }
     try {
+      if (sessionsStale) throw new Error(SESSIONS_STALE_MESSAGE);
       await rpc('sessions.patch', nativePermissionsPatch(sessionKey, pickedModel, restriction));
       recordPickedModel(sessionKey, pickedModel);
       void refreshSessions();
@@ -955,7 +957,7 @@ export function useModelEffort(): UseModelEffortReturn {
       modelLockUntilRef.current = 0;
       setUiError(`Couldn't change this chat's execution permissions: ${(err as Error).message || 'Unknown error'}`);
     }
-  }, [pendingNativePermissions, rpc, recordPickedModel, refreshSessions, selectedModel]);
+  }, [pendingNativePermissions, sessionsStale, rpc, recordPickedModel, refreshSessions, selectedModel]);
 
   const declineNativePermissions = useCallback(() => {
     const pending = pendingNativePermissions;
@@ -978,6 +980,7 @@ export function useModelEffort(): UseModelEffortReturn {
     const parentSessionKey = `agent:${agentId}:main`;
     const requestedKey = `agent:${agentId}:subagent:${newChildSessionId()}`;
     try {
+      if (sessionsStale) throw new Error(SESSIONS_STALE_MESSAGE);
       const created = await withNativeModelDiscovery(
         () => rpc('sessions.create', { key: requestedKey, parentSessionKey, model: offer.model }),
         {
@@ -996,7 +999,7 @@ export function useModelEffort(): UseModelEffortReturn {
       setUiError(`New chat on ${offer.name}: ${(err as Error).message || 'Unknown error'}`);
       setNewChatOffer(offer);
     }
-  }, [newChatOffer, currentSession, rpc, refreshSessions, setCurrentSession]);
+  }, [newChatOffer, currentSession, sessionsStale, rpc, refreshSessions, setCurrentSession]);
 
   const nativePermissionsPrompt = useMemo<NativePermissionsPrompt | null>(() => {
     if (!pendingNativePermissions) return null;

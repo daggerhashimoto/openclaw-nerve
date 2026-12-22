@@ -261,9 +261,11 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
         }
         continue;
       }
-      // Quiet time counts from this run's start, and only while session activity can be observed.
+      // Quiet time counts from this run's start, and only while session activity can be observed: over a
+      // dropped line it stands as it was when the line went.
       const activity = Math.max(run.startedAt, sessionActivity(sessionsByKey.get(linkedKey ?? '')) ?? task.updatedAt);
-      const quiet = sources.sessions.state === 'live' && now - activity > GONE_QUIET_MS;
+      const observedAt = sources.sessions.state === 'live' ? now : sources.sessions.checkedAt;
+      const quiet = observedAt !== undefined && observedAt - activity > GONE_QUIET_MS;
       items.push({
         ...base,
         // Each run is its own item, as for failed and finished runs: a Stop confirmed for one run

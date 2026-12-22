@@ -331,18 +331,25 @@ export interface ChatRoomNames {
  * label names the peer, the room or the job, never the agent. Its replies belong to the agent
  * family, named as the family's root row names it, and its label becomes the session name. A
  * session whose key names no agent belongs to the family its explicit parent chain leads to.
+ *
+ * A chat the list has no row for still belongs to the agent in its key: it goes by that agent's name in
+ * `knownNames`, else by its id. Only the main agent's own chat takes `mainAgentName`.
  */
-export function getChatRoomNames(sessionKey: string, sessions: Session[], mainAgentName = 'Agent'): ChatRoomNames {
+export function getChatRoomNames(
+  sessionKey: string, sessions: Session[], mainAgentName = 'Agent', knownNames: Readonly<Record<string, string>> = {},
+): ChatRoomNames {
   const session = sessions.find((candidate) => getSessionKey(candidate) === sessionKey);
   const ownLabel = session ? getSessionDisplayLabel(session, mainAgentName) : undefined;
   const agentId = resolveAgentFamilyId(sessionKey, sessions);
 
   if (!agentId || isTopLevelAgentSessionKey(sessionKey) || isSubagentSessionKey(sessionKey)) {
-    return { agentId, agentName: ownLabel ?? mainAgentName };
+    if (ownLabel || !agentId || sessionKey === 'agent:main:main') return { agentId, agentName: ownLabel ?? mainAgentName };
+    return { agentId, agentName: getSessionDisplayLabel({ sessionKey, identityName: knownNames[agentId] }, mainAgentName) };
   }
 
   const rootKey = `agent:${agentId}:main`;
-  const root = sessions.find((candidate) => getSessionKey(candidate) === rootKey) ?? { sessionKey: rootKey };
+  const root = sessions.find((candidate) => getSessionKey(candidate) === rootKey)
+    ?? { sessionKey: rootKey, identityName: knownNames[agentId] };
   const names: ChatRoomNames = { agentId, agentName: getSessionDisplayLabel(root, mainAgentName) };
   if (ownLabel) names.sessionName = ownLabel;
   return names;

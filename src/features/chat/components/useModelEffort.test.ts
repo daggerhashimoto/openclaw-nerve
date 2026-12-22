@@ -134,6 +134,22 @@ describe('useModelEffort', () => {
     ]);
   });
 
+  it('shows the model of a row kept over a dropped line and changes nothing until it is listed again', async () => {
+    const rpc = vi.fn();
+    const row = { key: 'agent:main:main', model: 'openrouter/xiaomi/mimo-v2-pro' };
+    mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model: '--', thinking: '--' });
+    mockUseSessionContext.mockReturnValue({ currentSession: 'agent:main:main', sessions: [row], sessionsStale: true, updateSession: vi.fn() });
+    const { result } = renderHook(() => useModelEffort());
+    await waitFor(() => expect(result.current.modelOptions.length).toBeGreaterThan(1));
+    expect(result.current.selectedModel).toBe('openrouter/xiaomi/mimo-v2-pro');
+    expect(result.current.controlsDisabled).toBe(true);
+    await act(async () => {
+      await result.current.handleModelChange('zai/glm-4.7');
+      await result.current.handleEffortChange('high');
+    });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it('keeps inherited effort selected while displaying the effective default value', async () => {
     mockUseGateway.mockReturnValue({
       rpc: vi.fn(),

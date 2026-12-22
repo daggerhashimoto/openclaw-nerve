@@ -7,6 +7,16 @@ export function changesAccess(payload: unknown): boolean {
     /access|member|sharing|permission|reset|delete|owner/i.test(typeof change?.reason === 'string' ? change.reason : '');
 }
 
+/**
+ * Who a connection is for and what it may do, from the gateway's hello. Two connections of one viewer
+ * give the same key: what differs between them (connection id, device token, times) is left out.
+ */
+export function readViewerKey(payload: unknown): string {
+  const auth = (payload as { auth?: Record<string, unknown> } | null)?.auth;
+  const scopes = Array.isArray(auth?.scopes) ? [...auth.scopes].sort() : [];
+  return JSON.stringify([auth?.method, auth?.role, scopes, auth?.sessionCap, auth?.profileActivityViewerId]);
+}
+
 /** New queue/process rights are viewer-only. A trusted relay retains existing reply Stop. */
 export interface InterventionAccess {
   guarded: boolean;

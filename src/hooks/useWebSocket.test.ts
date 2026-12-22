@@ -885,6 +885,74 @@ describe('useWebSocket', () => {
       expect(hook.result.current.nativeAttention).toBeNull();
     });
 
+    describe('whether what the page keeps is still this viewer\'s', () => {
+      const auth = { method: 'token', role: 'operator', scopes: ['operator.read', 'operator.write'], profileActivityViewerId: 'p1', deviceToken: 'one' };
+      const answer = async (ws: MockWebSocket, reply: Record<string, unknown>) => {
+        act(() => ws.simulateMessage({ type: 'event', event: 'connect.challenge', payload: { nonce: 'n' } }));
+        act(() => ws.simulateMessage({ type: 'res', id: getConnectRequest(ws)?.id, ...reply }));
+      };
+      async function connectAs() {
+        const sockets = trackSockets();
+        const hook = renderHook(() => useWebSocket());
+        act(() => { hook.result.current.connect('ws://localhost:8080', 'test-token').catch(() => {}); });
+        await settle();
+        await answer(sockets[0], { ok: true, payload: { auth } });
+        const drop = async () => {
+          await loseSocket(sockets);
+          act(() => hook.result.current.retryNow());
+          await settle();
+          return sockets.at(-1)!;
+        };
+        return { hook, drop, epoch: () => hook.result.current.viewerEpoch };
+      }
+
+      it('is, after a drop and a new connection of the same viewer', async () => {
+        const { hook, drop, epoch } = await connectAs();
+        const before = epoch();
+        const socket = await drop();
+        expect(epoch()).toBe(before);
+        await answer(socket, { ok: true, payload: { auth: { ...auth, scopes: [...auth.scopes].reverse(), deviceToken: 'two' } } });
+        expect(hook.result.current.connectionState).toBe('connected');
+        expect(epoch()).toBe(before);
+      });
+
+      it.each([
+        ['fewer rights', { ...auth, scopes: ['operator.read'] }],
+        ['another profile', { ...auth, profileActivityViewerId: 'p2' }],
+        ['a lower session cap', { ...auth, sessionCap: 'view' }],
+      ])('is not, when the line comes back with %s', async (_name, next) => {
+        const { drop, epoch } = await connectAs();
+        const before = epoch();
+        await answer(await drop(), { ok: true, payload: { auth: next } });
+        expect(epoch()).toBeGreaterThan(before);
+      });
+
+      it('is not, when the gateway refuses the reconnect, but is while the gateway only starts up', async () => {
+        const { hook, drop, epoch } = await connectAs();
+        const before = epoch();
+        await answer(await drop(), { ok: false, error: {
+          code: 'UNAVAILABLE', message: 'gateway starting; retry shortly', retryable: true, retryAfterMs: 500, details: { reason: 'startup-sidecars' },
+        } });
+        expect(epoch()).toBe(before);
+        act(() => hook.result.current.retryNow());
+        await settle();
+        const socket = await drop();
+        await answer(socket, { ok: false, error: { code: 'INVALID_REQUEST', message: 'unauthorized', details: { code: 'AUTH_TOKEN_MISMATCH' } } });
+        expect(hook.result.current.connectionState).toBe('reconnecting');
+        expect(epoch()).toBeGreaterThan(before);
+      });
+
+      it('is not, once the operator connects anew or disconnects', async () => {
+        const { hook, epoch } = await connectAs();
+        const before = epoch();
+        act(() => { hook.result.current.connect('ws://localhost:9090', 'test-token').catch(() => {}); });
+        const after = epoch();
+        expect(after).toBeGreaterThan(before);
+        act(() => hook.result.current.disconnect());
+        expect(epoch()).toBeGreaterThan(after);
+      });
+    });
+
     it('opts only session lists into the relay projection and accepts full replies after reconnect', async () => {
       const sockets = trackSockets();
       const { result } = await connectHook(sockets);

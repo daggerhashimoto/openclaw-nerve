@@ -62,9 +62,9 @@ function hostLabel(url: unknown): string {
   }
 }
 
-/** A search as typed, when it reads as words; a pattern full of symbols does not. */
+/** A search as typed, when it reads as words; a pattern full of symbols does not, nor does a hidden secret. */
 function readableTerm(term: string | undefined): string {
-  const clean = term?.trim() ?? '';
+  const clean = redactSecrets(term?.trim() ?? '');
   return /^[\p{L}\p{N}_ .,'/@#:-]{2,48}$/u.test(clean) && /\p{L}/u.test(clean) ? `“${clean}”` : '';
 }
 
@@ -325,7 +325,9 @@ function explainStep(words: string[]): Step | null {
     return step(host ? `Fetching from ${host}` : 'Fetching a page');
   }
   if (program === 'systemctl' || program === 'service') {
-    const [verb, unit] = args.filter((arg) => !arg.startsWith('-'));
+    const [one, two] = args.filter((arg) => !arg.startsWith('-'));
+    // `systemctl stop nginx`, but `service nginx stop`
+    const [verb, unit] = program === 'service' ? [two, one] : [one, two];
     const service = unit ? unit.replace(/\.service$/, '') : 'services';
     if (verb === 'restart' || verb === 'reload') return mainStep(`Restarting ${service}`);
     if (verb === 'start') return mainStep(`Starting ${service}`);

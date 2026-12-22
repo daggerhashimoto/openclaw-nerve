@@ -101,6 +101,37 @@ describe('LiveToolLine', () => {
     expect(line()).not.toHaveTextContent('more');
   });
 
+  it('counts what is out now while the text of an ended call is still up', () => {
+    const { rerender } = render(<LiveToolLine entries={[call('a'), call('b'), call('c')]} />);
+    pass(100);
+    rerender(<LiveToolLine entries={[call('a'), ended('b'), ended('c')]} />);
+    expect(line()).toHaveTextContent('Reading c.ts+1 more');
+    pass(600);
+    expect(line()).toHaveTextContent('Reading a.ts');
+    expect(line()).not.toHaveTextContent('more');
+  });
+
+  it('ends on the call that ended last, not the one that started last', () => {
+    const { rerender } = render(<LiveToolLine entries={[call('slow'), ended('quick', 1000)]} />);
+    pass(4000);
+    rerender(<LiveToolLine entries={[ended('slow', 4000), ended('quick', 1000)]} />);
+    pass(900);
+    expect(line()).toHaveAttribute('data-state', 'off');
+    expect(line()).toHaveTextContent('Reading slow.ts4.0s');
+  });
+
+  it('tells screen readers each new text, from one place, and leaves the clock out', () => {
+    const { rerender } = render(<RunClock start={NOW} visible><LiveToolLine entries={[call('a')]} /></RunClock>);
+    pass(3000);
+    const spoken = screen.getByText('Reading a.ts').parentElement!;
+    expect(spoken).toHaveAttribute('aria-live', 'polite');
+    expect(spoken).toHaveTextContent(/^Reading a\.ts$/);
+    expect(line()).toHaveAttribute('aria-live', 'off');
+    rerender(<RunClock start={NOW} visible><LiveToolLine entries={[ended('a'), call('b')]} /></RunClock>);
+    pass(0);
+    expect(screen.getByText('Reading b.ts').parentElement).toBe(spoken);
+  });
+
   it('names a call that is still out after a newer one ended', () => {
     render(<LiveToolLine entries={[call('slow'), ended('quick')]} />);
     expect(line()).toHaveTextContent('Reading slow.ts');

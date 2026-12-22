@@ -16,15 +16,17 @@ const TOOLTIP_LIMIT = 300;
 interface Line {
   entry: ActivityLogEntry;
   running: boolean;
-  /** Other calls out at the same time. */
-  others: number;
 }
 
-/** The newest call still out, or the last one that ended. */
+/** The newest call still out, or the one that ended last. */
 function currentLine(entries: ActivityLogEntry[]): Line | null {
-  const running = entries.filter((entry) => entry.phase === 'running');
-  const entry = running.at(-1) ?? entries.at(-1);
-  return entry ? { entry, running: running.length > 0, others: Math.max(0, running.length - 1) } : null;
+  const out = entries.filter((entry) => entry.phase === 'running').at(-1);
+  if (out) return { entry: out, running: true };
+  const ended = entries.reduce<ActivityLogEntry | null>(
+    (last, entry) => ((entry.completedAt ?? 0) >= (last?.completedAt ?? 0) ? entry : last),
+    null,
+  );
+  return ended && { entry: ended, running: false };
 }
 
 /**
@@ -37,11 +39,8 @@ function useSteadyLine(due: Line | null): Line | null {
   const latest = useRef(due);
   const dueId = due?.entry.id;
   const dueRunning = due?.running;
-  const dueOthers = due?.others;
   const shownId = shown?.entry.id;
-  const shownRunning = shown?.running;
-  const shownOthers = shown?.others;
-  const upToDate = dueId === shownId && dueRunning === shownRunning;
+  const upToDate = dueId === shownId && dueRunning === shown?.running;
 
   useEffect(() => {
     latest.current = due;
@@ -52,30 +51,30 @@ function useSteadyLine(due: Line | null): Line | null {
   }, [shownId]);
 
   useEffect(() => {
-    if (upToDate && dueOthers === shownOthers) return;
+    if (upToDate) return;
     const held = Date.now() - shownAt.current;
-    const sameCall = upToDate || (dueRunning && dueId === shownId);
-    const wait = sameCall ? 0 : Math.max(dueRunning ? 0 : LINGER_MS, HOLD_MS - held);
+    const outAgain = dueRunning && dueId === shownId;
+    const wait = outAgain ? 0 : Math.max(dueRunning ? 0 : LINGER_MS, HOLD_MS - held);
     const timer = setTimeout(() => setShown(latest.current), wait);
     return () => clearTimeout(timer);
-  }, [dueId, dueRunning, dueOthers, shownId, shownOthers, upToDate]);
+  }, [dueId, dueRunning, shownId, upToDate]);
 
-  if (due && upToDate) return due;
-  // Held over with nothing out any more: the light may linger, the count may not.
-  return shown && !dueRunning ? { ...shown, others: 0 } : shown;
+  return upToDate ? due : shown;
 }
 
 /**
  * What the agent is doing right now, on one line that changes as it works. Lit, with a light
  * crossing the words and the call's own clock, while a call is out; dark and still, with how long
  * it took, once the last one ends. The call itself is in the tooltip, and the transcript keeps
- * every call as a tool row.
+ * every call as a tool row. Screen readers hear each new text, not the clock.
  */
 export function LiveToolLine({ entries }: { entries: ActivityLogEntry[] }) {
   const line = useSteadyLine(currentLine(entries));
   if (!line) return null;
 
-  const { entry, running, others } = line;
+  const { entry, running } = line;
+  // What is out now, also while the text of a call that just ended is still up.
+  const others = entries.filter((other) => other.phase === 'running' && other.id !== entry.id).length;
   const raw = entry.description.length > TOOLTIP_LIMIT ? `${entry.description.slice(0, TOOLTIP_LIMIT)}…` : entry.description;
   const took = entry.completedAt ? formatDuration(entry.completedAt - entry.startedAt) : null;
 
@@ -88,12 +87,14 @@ export function LiveToolLine({ entries }: { entries: ActivityLogEntry[] }) {
       data-state={running ? 'live' : 'off'}
     >
       <Pane state={running ? 'live' : 'off'} size="sm" />
-      <span
-        key={entry.id}
-        className={`live-tool-text min-w-0 truncate ${running ? 'live-tool-shimmer' : 'text-muted-foreground'}`}
-        title={raw}
-      >
-        {entry.explanation}
+      <span className="min-w-0" aria-live="polite" aria-atomic="true">
+        <span
+          key={entry.id}
+          className={`live-tool-text block truncate ${running ? 'live-tool-shimmer' : 'text-muted-foreground'}`}
+          title={raw}
+        >
+          {entry.explanation}
+        </span>
       </span>
       {running && others > 0 && <span className="shrink-0 text-muted-foreground">+{others} more</span>}
       <span className={`shrink-0 font-mono text-[0.8rem] tabular ${running ? 'text-live-text' : 'text-muted-foreground'}`}>

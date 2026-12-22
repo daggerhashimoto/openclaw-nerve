@@ -2071,11 +2071,10 @@ export default function App({ onLogout }: AppProps) {
         </PanelErrorBoundary>
       )}
       
-      {night && (returningFromRun || (cameFromAttention && viewMode !== 'attention')) && (
+      {/* Only for a run's chat: the view chips do not lead back to its task. They do lead back to the Desk. */}
+      {returningFromRun && (
         <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 text-[0.867rem]">
-          <button type="button" className="shell-chip max-sm:min-h-11" onClick={returningFromRun ? backToTask : backToAttention}>
-            {returningFromRun ? '← Back to task' : '← Back to Desk'}
-          </button>
+          <button type="button" className="shell-chip max-sm:min-h-11" onClick={backToTask}>← Back to task</button>
         </div>
       )}
       <main id="main-content" tabIndex={-1} className="nerve-shell-main flex-1 flex overflow-hidden min-h-0 outline-none">

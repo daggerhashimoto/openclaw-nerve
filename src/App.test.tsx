@@ -2443,7 +2443,8 @@ describe('App Desk landing', () => {
     expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
   });
 
-  it('opens a session from the brief on the Chat tab, and back returns to the Desk', async () => {
+  it.each(['workbench-night', 'ayu-dark'])('opens a session from the brief on the Chat tab, and back returns to the Desk (%s)', async (theme) => {
+    localStorage.setItem('oc-theme', theme);
     setActiveFileTab.mockClear();
     const { pressBack } = renderWithBack();
 
@@ -2456,7 +2457,7 @@ describe('App Desk landing', () => {
     // The brief stays mounted, only hidden
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'false');
     // The view chips above the chat are the way back; there is no separate bar to say so
-    expect(screen.queryByText('Back to Desk')).not.toBeInTheDocument();
+    expect(screen.queryByText(/back to desk/i)).not.toBeInTheDocument();
 
     pressBack();
 
@@ -2609,6 +2610,25 @@ describe('App entry links', () => {
     await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:run');
+  });
+
+  it("offers the way back to the task above its run's chat", async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    settingsContext.kanbanVisible = true;
+    window.history.replaceState(null, '', '/task/kb-123');
+    const view = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open run chat' }));
+    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+    const chatBefore = sessionContext.currentSession;
+    sessionContext.currentSession = 'agent:alpha:subagent:run';
+    try {
+      view.rerender(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: /back to task/i }));
+      expect(await screen.findByTestId('kanban-panel')).toHaveAttribute('data-initial-task-id', 'kb-123');
+      expect(screen.queryByRole('button', { name: /back to task/i })).not.toBeInTheDocument();
+    } finally {
+      sessionContext.currentSession = chatBefore;
+    }
   });
 
   it('cold-starts a task link into the board and selects the task when no view is named', async () => {

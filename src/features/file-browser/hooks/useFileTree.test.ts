@@ -2194,6 +2194,154 @@ describe('useFileTree', () => {
       });
     });
 
+    describe('revealing a path', () => {
+      const deepListings = () => new Map<string, TreeEntry[]>([
+        ['', [dir('docs'), file('notes.md')]],
+        ['docs', [dir('docs/guides'), file('docs/api.md')]],
+        ['docs/guides', [dir('docs/guides/setup')]],
+        ['docs/guides/setup', [file('docs/guides/setup/linux.md')]],
+      ]);
+      const deepFile = 'docs/guides/setup/linux.md';
+
+      it('lists every folder on the way to it, not only the first', async () => {
+        serveListings(deepListings());
+        const { result } = renderHook(() => useFileTree());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        await act(async () => {
+          await result.current.revealPath(deepFile, 'file');
+        });
+        expect(childPaths(result.current.entries, 'docs')).toEqual(['docs/guides', 'docs/api.md']);
+        expect(childPaths(result.current.entries, 'docs/guides')).toEqual(['docs/guides/setup']);
+        expect(childPaths(result.current.entries, 'docs/guides/setup')).toEqual([deepFile]);
+        expect(result.current.selectedPath).toBe(deepFile);
+
+        // What is there already is not listed again.
+        vi.mocked(fetch).mockClear();
+        await act(async () => {
+          expect(await result.current.revealPath(deepFile, 'file')).toBe(true);
+        });
+        expect(fetch).not.toHaveBeenCalled();
+      });
+
+      it('says when a folder on the way could not be listed', async () => {
+        const listings = deepListings();
+        listings.delete('docs/guides');
+        serveListings(listings);
+        const { result } = renderHook(() => useFileTree());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        await act(async () => {
+          expect(await result.current.revealPath('docs/guides', 'directory')).toBe(false);
+        });
+      });
+
+      it('lists what a folder holds when the folder itself is revealed', async () => {
+        serveListings(deepListings());
+        const { result } = renderHook(() => useFileTree());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        await act(async () => {
+          await result.current.revealPath('docs/guides/setup', 'directory');
+        });
+        expect(childPaths(result.current.entries, 'docs/guides/setup')).toEqual([deepFile]);
+      });
+
+      it('shows it when it is asked for while the tree is still loading, as when a phone opens the panel', async () => {
+        const listings = deepListings();
+        serveListings(listings);
+        const serve = vi.mocked(fetch).getMockImplementation()!;
+        const root = createDeferred<void>();
+        vi.mocked(fetch).mockImplementation(async (input, init) => {
+          if (!getRequestUrl(input).searchParams.get('path')) await root.promise;
+          return serve(input, init);
+        });
+        const { result } = renderHook(() => useFileTree());
+        await act(async () => {
+          await result.current.revealPath(deepFile, 'file');
+        });
+        expect(result.current.loading).toBe(true);
+        await act(async () => {
+          root.resolve();
+        });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        expect(childPaths(result.current.entries, 'docs/guides/setup')).toEqual([deepFile]);
+        expect(result.current.selectedPath).toBe(deepFile);
+      });
+
+      it('selects a folder only when asked to, and never over a newer choice', async () => {
+        const listings = deepListings();
+        serveListings(listings);
+        const serve = vi.mocked(fetch).getMockImplementation()!;
+        const { result } = renderHook(() => useFileTree());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        await act(async () => {
+          await result.current.revealPath('docs', 'directory');
+        });
+        expect(result.current.selectedPath).toBeFalsy();
+        await act(async () => {
+          await result.current.revealPath('docs', 'directory', 'main', { select: true });
+        });
+        expect(result.current.selectedPath).toBe('docs');
+
+        const guides = createDeferred<void>();
+        vi.mocked(fetch).mockImplementation(async (input, init) => {
+          if (getRequestUrl(input).searchParams.get('path') === 'docs/guides') await guides.promise;
+          return serve(input, init);
+        });
+        let slow!: Promise<boolean>;
+        act(() => {
+          slow = result.current.revealPath('docs/guides', 'directory', 'main', { select: true });
+        });
+        act(() => result.current.selectFile('notes.md'));
+        await act(async () => {
+          guides.resolve();
+          await slow;
+        });
+        expect(childPaths(result.current.entries, 'docs/guides')).toEqual(['docs/guides/setup']);
+        expect(result.current.selectedPath).toBe('notes.md');
+      });
+
+      // The deep file takes longer to get to, so one of these ends in the other order than it began.
+      it.each([[deepFile, 'docs/api.md'], ['docs/api.md', deepFile]])('asked for %s and then %s, ends on the second', async (first, second) => {
+        serveListings(deepListings());
+        const { result } = renderHook(() => useFileTree());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        await act(async () => {
+          await Promise.all([result.current.revealPath(first, 'file'), result.current.revealPath(second, 'file')]);
+        });
+        expect(result.current.selectedPath).toBe(second);
+      });
+
+      it('leaves the tree of another agent alone when the agent changes on the way', async () => {
+        const { store, mock } = createLocalStorageMock();
+        vi.stubGlobal('localStorage', mock);
+        serveListings(deepListings());
+        const serve = vi.mocked(fetch).getMockImplementation()!;
+        const { result, rerender } = renderHook(({ agent }) => useFileTree(agent), { initialProps: { agent: 'main' } });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        const docs = createDeferred<void>();
+        vi.mocked(fetch).mockImplementation(async (input, init) => {
+          const { searchParams } = getRequestUrl(input);
+          if (searchParams.get('agentId') === 'main' && searchParams.get('path') === 'docs') await docs.promise;
+          return serve(input, init);
+        });
+        let revealed!: Promise<boolean>;
+        act(() => {
+          revealed = result.current.revealPath(deepFile, 'file');
+        });
+        rerender({ agent: 'research' });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        await act(async () => {
+          docs.resolve();
+          await revealed;
+        });
+        expect(result.current.selectedPath).toBeNull();
+        expect([...result.current.expandedPaths]).toEqual([]);
+        // The agent it was asked for finds the file selected on the next visit.
+        expect(store.get(getWorkspaceStorageKey('file-tree-selected', 'main'))).toBe(deepFile);
+      });
+    });
+
     describe('a folder that is closed', () => {
       const listing = (entries: TreeEntry[]) => ({
         ok: true,

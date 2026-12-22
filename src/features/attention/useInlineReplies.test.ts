@@ -228,6 +228,50 @@ describe('createInlineReplies', () => {
     expect(store.isBusy(MAIN)).toBe(false);
   });
 
+  it('keeps waiting through a long command, which sends no frame, and shows the answer that comes after it', async () => {
+    // What the gateway answers inside the tool call: the prompt and the call so far, and the run going
+    const inTheCall = embeddedTranscript().slice(0, 3);
+    let runId = '';
+    const gateway = fakeGateway(undefined, async () => ({
+      messages: inTheCall,
+      sessionInfo: { hasActiveRun: true, activeRunIds: [runId], status: 'running' },
+      inFlightRun: { runId, text: '', startedAt: 0 },
+    }));
+    const store = createInlineReplies(gateway);
+    await sendAndAck(store, MAIN, 'Run the tests');
+    runId = runIdOf(gateway.rpc);
+    gateway.emit('agent', { sessionKey: MAIN, runId, stream: 'tool', data: { phase: 'start', name: 'exec', toolCallId: 't1' } });
+
+    // Each time the clock runs out the gateway still has the run going
+    await runClock(REPLY_TIMEOUT_MS * 3);
+    expect(gateway.rpc.mock.calls.filter(([method]) => method === 'chat.history')).toHaveLength(3);
+    expect(store.get(MAIN)).toMatchObject({ status: 'working', error: null });
+    expect(store.isBusy(MAIN)).toBe(true);
+
+    gateway.emit('agent', { sessionKey: MAIN, runId, stream: 'tool', data: { phase: 'result', name: 'exec', toolCallId: 't1' } });
+    gateway.emit('chat', { sessionKey: MAIN, runId, state: 'delta', seq: 5, deltaText: 'All tests ' });
+    expect(store.get(MAIN)).toMatchObject({ status: 'working', text: 'All tests' });
+    gateway.emit('chat', { sessionKey: MAIN, runId, state: 'final', seq: 6, message: 'All tests passed.' });
+    expect(store.get(MAIN)).toMatchObject({ status: 'done', text: 'All tests passed.', error: null });
+  });
+
+  it('gives a quiet run up once the gateway reports it over without a reply', async () => {
+    let active = true;
+    const gateway = fakeGateway(undefined, async () => ({
+      messages: [],
+      sessionInfo: { hasActiveRun: active, activeRunIds: active ? ['some-run'] : [] },
+    }));
+    const store = createInlineReplies(gateway);
+    await sendAndAck(store, MAIN, 'Run the tests');
+
+    await runClock(REPLY_TIMEOUT_MS);
+    expect(store.get(MAIN)?.status).toBe('working');
+    active = false;
+    await runClock(REPLY_TIMEOUT_MS);
+    expect(store.get(MAIN)).toMatchObject({ status: 'error', error: TIMEOUT_MESSAGE });
+    expect(gateway.handlers.size).toBe(0);
+  });
+
   it('follows the active run when the send is steered into it', async () => {
     let resolveAck: (value: unknown) => void = () => {};
     const gateway = fakeGateway(() => new Promise((resolve) => { resolveAck = resolve; }));

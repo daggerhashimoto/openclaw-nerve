@@ -12,6 +12,7 @@ import { UNDO_WINDOW_MS } from './deferredActions';
 import { publishBackgroundFleet, resetBoardFleet, useBoardFleet } from './boardFleet';
 import { fleetWords, type FleetCounts } from '@/lib/paneState';
 import { startOfWorkingDay } from './today/buildDay';
+import { REPLY_TIMEOUT_MS, TIMEOUT_MESSAGE } from './useInlineReplies';
 
 // Midday in most zones, so the 04:00 working day never splits the fixtures.
 const NOW = Date.UTC(2026, 10, 27, 14, 22);
@@ -2299,6 +2300,27 @@ describe('agent questions and evidence', () => {
         expect(screen.queryByText(QUESTION)).toBeNull();
       });
     }
+
+    it('stays in sight while the agent runs a long command, and shows the answer that comes after it', async () => {
+      const { runId, chats, rerenderWith } = await replyFromPlate(false);
+      rpc.mockImplementation(async (method, params) => (method === 'chat.history'
+        ? { messages: [], sessionInfo: { hasActiveRun: true, activeRunIds: [runId] } }
+        : started(method, params)));
+      chats(true, NOW);
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Asked about the notes.', lastSpeaker: 'operator', lastAt: NOW, judged: true } }));
+      // The next frame starts the reply's clock under the test's own timers.
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: NOW });
+      emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'delta', seq: 1, deltaText: 'Checking the draft.' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(REPLY_TIMEOUT_MS + 1_000); });
+      rerenderWith({});
+      expect(rpc.mock.calls.some(([method]) => method === 'chat.history')).toBe(true);
+      const row = expectAnsweredRow();
+      expect(within(row).getByTestId('inline-reply')).toHaveTextContent('Writing');
+      expect(within(row).queryByText(TIMEOUT_MESSAGE)).toBeNull();
+
+      emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'final', seq: 2, message: 'Posted them to the channel.' });
+      expect(within(within(expectAnsweredRow()).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
+    });
 
     it('a reply that could not be sent leaves the question waiting on the plate, with the error under it', async () => {
       rpc.mockImplementation(async (method, params) => {

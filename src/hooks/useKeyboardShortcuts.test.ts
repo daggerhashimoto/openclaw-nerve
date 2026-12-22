@@ -190,6 +190,22 @@ describe('useKeyboardShortcuts', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it('leaves every key to an input method while a word is being composed', () => {
+    const handler = vi.fn();
+    renderHook(() => useKeyboardShortcuts([
+      { key: 'Escape', handler, yieldToSurfaces: true },
+      { key: 'k', meta: true, handler },
+    ]));
+    const composing = (key: string, init: KeyboardEventInit = {}) => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, isComposing: true, ...init }));
+    };
+    composing('Escape');
+    composing('k', { metaKey: true });
+    expect(handler).not.toHaveBeenCalled();
+    fireKey({ key: 'Escape', target: document.body });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves Escape to a surface that owns it, such as the question dock', () => {
     const handler = vi.fn();
     renderHook(() => useKeyboardShortcuts([{ key: 'Escape', handler, skipInEditor: true }]));

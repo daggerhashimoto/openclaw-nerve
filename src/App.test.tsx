@@ -300,8 +300,11 @@ vi.mock('@/features/command-palette/commands', () => ({
   },
 }));
 
-const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileChanges, onUserSelect }: {
+const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileChanges, onUserSelect, onOpenFile, revealRequest, onRevealHandled }: {
   onUserSelect?: () => void;
+  onOpenFile: (path: string, options?: { reveal?: boolean }) => void;
+  revealRequest?: { id: number; path: string; kind: string; agentId: string } | null;
+  onRevealHandled?: (id: number) => void;
   onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => void | Promise<void>;
   addToChatEnabled?: boolean;
   resyncRequest?: number;
@@ -315,6 +318,11 @@ const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileC
     ) : <div data-testid="file-tree-panel-disabled">Add to chat disabled</div>}
     <span data-testid="file-tree-resync-request">{resyncRequest}</span>
     <button type="button" onClick={onUserSelect}>Select folder</button>
+    <button type="button" onClick={() => onOpenFile('tree.md')}>Open from the tree</button>
+    <button type="button" onClick={() => onOpenFile('docs/found.md', { reveal: true })}>Open from the search</button>
+    <button type="button" onClick={() => onRevealHandled?.(revealRequest!.id)}>Reveal handled</button>
+    <button type="button" onClick={() => onRevealHandled?.(revealRequest!.id - 1)}>Older reveal handled</button>
+    <span data-testid="file-tree-reveal">{revealRequest ? `${revealRequest.kind} ${revealRequest.path} ${revealRequest.agentId}` : ''}</span>
     <span data-testid="file-tree-changes">{(fileChanges ?? []).map((change) => change.path).join(',')}</span>
   </>
 );
@@ -1579,6 +1587,47 @@ describe('App kanban visibility gating', () => {
     fireEvent.click(await screen.findByTestId('chatbox-command-trigger'));
 
     expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
+  });
+
+  it('asks the tree to show a file opened from its search, and only that one', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open from the tree' }));
+    expect(openFileSpy).toHaveBeenLastCalledWith('tree.md');
+    expect(screen.getByTestId('file-tree-reveal')).toBeEmptyDOMElement();
+    fireEvent.click(screen.getByRole('button', { name: 'Open from the search' }));
+    expect(openFileSpy).toHaveBeenLastCalledWith('docs/found.md');
+    expect(screen.getByTestId('file-tree-reveal')).toHaveTextContent('file docs/found.md alpha');
+    // Once the tree has it, it is gone: a phone mounts the panel anew every time it opens, and would jump back.
+    fireEvent.click(screen.getByRole('button', { name: 'Older reveal handled' }));
+    expect(screen.getByTestId('file-tree-reveal')).not.toBeEmptyDOMElement();
+    fireEvent.click(screen.getByRole('button', { name: 'Reveal handled' }));
+    expect(screen.getByTestId('file-tree-reveal')).toBeEmptyDOMElement();
+  });
+
+  it('still shows it on a phone, where opening the file closes the panel first', async () => {
+    localStorage.setItem('oc-theme', 'workbench-night');
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 900px)',
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+    render(<App />);
+    const swipeOpen = () => act(async () => {
+      const shell = screen.getByTestId('app-shell');
+      fireEvent.pointerDown(shell, { pointerType: 'touch', pointerId: 11, clientX: 8, clientY: 120 });
+      fireEvent.pointerMove(shell, { pointerType: 'touch', pointerId: 11, clientX: 92, clientY: 126 });
+      fireEvent.pointerUp(shell, { pointerType: 'touch', pointerId: 11, clientX: 92, clientY: 126 });
+    });
+    await swipeOpen();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open from the search' }));
+    expect(openFileSpy).toHaveBeenLastCalledWith('docs/found.md');
+    expect(screen.queryByTestId('file-tree-reveal')).toBeNull();
+    await swipeOpen();
+    expect(await screen.findByTestId('file-tree-reveal')).toHaveTextContent('file docs/found.md alpha');
   });
 
   it('opens the compact file browser from a left-edge touch swipe', async () => {

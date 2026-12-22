@@ -97,7 +97,7 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 | **Agent fleet** | Run multiple agents from one control plane, each with its own workspace, subagents, memory, identity, soul, and skills |
 | **Scratchpad** | Press ⌘J (Ctrl+J) in any view to write or dictate a note. Notes sync live across your devices, and one written offline is sent when Nerve is back |
 | **Interaction** | Streaming chat, markdown, syntax highlighting, diff views, image paste, file previews, voice input, TTS, live transcription preview |
-| **Workspace** | Per-agent file browser, tabbed editor, memory editing, config editing, skills browser |
+| **Workspace** | Per-agent file browser with search, tabbed editor, memory editing, config editing, skills browser |
 | **Operations** | Session tree, subagents, cron scheduling, kanban task board, review flow, proposal inbox, model overrides |
 | **Observability** | Token usage, cost tracking, context meter, Claude Code and Codex plan limits |
 | **Polish** | Command palette, responsive UI, four themes, font family and 10px to 24px font size controls, mobile-safe input sizing, hot-reloadable settings, updater with rollback |

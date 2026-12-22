@@ -122,6 +122,128 @@ describe('file-browser routes', () => {
     });
   });
 
+  describe('GET /api/files/search', () => {
+    type Answer = { ok: boolean; scope: string; total: number; truncated: boolean; results: Array<{ path: string }> };
+
+    async function search(app: Hono, query: string): Promise<string[]> {
+      const response = await app.request(`/api/files/search?${query}`);
+      expect(response.status).toBe(200);
+      return ((await response.json()) as Answer).results.map((result) => result.path);
+    }
+
+    it('finds names anywhere in the agent\'s workspace and never reads file contents', async () => {
+      await fs.mkdir(path.join(researchWorkspace, 'one/two'), { recursive: true });
+      for (const name of ['one/two/notes.txt', 'one/notes.png', '.notes', '.env', 'debug.log']) {
+        await fs.writeFile(path.join(researchWorkspace, name), 'never served');
+      }
+      await fs.writeFile(path.join(tmpDir, 'main-notes.md'), 'another agent');
+      const app = await buildApp();
+      const read = vi.spyOn(fs, 'readFile');
+      const response = await app.request('/api/files/search?agentId=research&q=NOTES');
+      expect(response.headers.get('Cache-Control')).toContain('no-store');
+      expect(await response.json()).toEqual({
+        ok: true,
+        scope: 'workspace',
+        total: 2,
+        truncated: false,
+        results: [
+          { path: 'one/notes.png', type: 'file', binary: true, matches: [[4, 9]] },
+          { path: 'one/two/notes.txt', type: 'file', matches: [[8, 13]] },
+        ],
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(await search(app, 'agentId=research&q=notes&showHidden=true')).toEqual(['one/notes.png', 'one/two/notes.txt', '.notes']);
+      expect(await search(app, 'q=notes')).toEqual(['main-notes.md']);
+    });
+
+    it('needs a search text of a sane length and a valid agent', async () => {
+      const app = await buildApp();
+      expect((await app.request('/api/files/search')).status).toBe(400);
+      expect((await app.request('/api/files/search?q=%20%20')).status).toBe(400);
+      expect((await app.request(`/api/files/search?q=${'a'.repeat(1_000)}`)).status).toBe(200);
+      expect((await app.request(`/api/files/search?q=${'a'.repeat(1_001)}`)).status).toBe(400);
+      expect((await app.request('/api/files/search?q=a&agentId=../invalid')).status).toBe(400);
+    });
+
+    it('finds a path pasted from a chat or a terminal', async () => {
+      await fs.mkdir(path.join(tmpDir, 'My Docs/api'), { recursive: true });
+      await fs.writeFile(path.join(tmpDir, 'My Docs/api/files.md'), '');
+      const app = await buildApp();
+      for (const pasted of [
+        `${tmpDir}/My Docs/api/files.md`, '~/.openclaw/workspace/My Docs/api/files.md', '/workspace/My Docs/api/files.md',
+        'My Docs/api/files.md', './My Docs/api/files.md', '  /workspace/My Docs/api/files.md  ',
+        '`My Docs/api/files.md`', '"/workspace/My Docs/api/files.md"', 'api/files.md:12', "'api/files.md:12:5'",
+      ]) {
+        expect(await search(app, `q=${encodeURIComponent(pasted)}`), pasted).toEqual(['My Docs/api/files.md']);
+      }
+      expect(await search(app, `q=${encodeURIComponent('/home/someone/else/files.md')}`)).toEqual([]);
+      expect(await search(app, `q=${encodeURIComponent('/workspace')}`)).toEqual([]);
+    });
+
+    it('sees every change made through Nerve at once, and other changes on a fresh search', async () => {
+      await fs.writeFile(path.join(tmpDir, 'plan.md'), '');
+      await fs.mkdir(path.join(tmpDir, 'archive'));
+      const app = await buildApp();
+      const change = async (method: string, endpoint: string, body: Record<string, unknown>) => {
+        const response = await app.request(`/api/files/${endpoint}`, {
+          method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        expect(response.status).toBe(200);
+        return await response.json() as { to: string };
+      };
+      expect(await search(app, 'q=plan')).toEqual(['plan.md']);
+      await change('PUT', 'write', { path: 'plan-2.md', content: 'new' });
+      expect(await search(app, 'q=plan')).toEqual(['plan.md', 'plan-2.md']);
+      await change('POST', 'rename', { path: 'plan-2.md', newName: 'plan-b.md' });
+      expect(await search(app, 'q=plan')).toEqual(['plan.md', 'plan-b.md']);
+      await change('POST', 'move', { sourcePath: 'plan-b.md', targetDirPath: 'archive' });
+      expect(await search(app, 'q=plan')).toEqual(['plan.md', 'archive/plan-b.md']);
+      const trashed = await change('POST', 'trash', { path: 'plan.md' });
+      expect(await search(app, 'q=plan')).toEqual(['archive/plan-b.md']);
+      await change('POST', 'restore', { path: trashed.to });
+      expect(await search(app, 'q=plan')).toEqual(['plan.md', 'archive/plan-b.md']);
+
+      await fs.writeFile(path.join(tmpDir, 'plan-c.md'), 'written by an agent');
+      expect(await search(app, 'q=plan')).toEqual(['plan.md', 'archive/plan-b.md']);
+      expect(await search(app, 'q=plan&fresh=true')).toEqual(['plan.md', 'plan-c.md', 'archive/plan-b.md']);
+
+      // A change that fails may have been made in part, so it counts too.
+      await fs.rm(path.join(tmpDir, 'plan-c.md'));
+      const failed = await app.request('/api/files/rename', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: 'gone.md', newName: 'x.md' }),
+      });
+      expect(failed.ok).toBe(false);
+      expect(await search(app, 'q=plan')).toEqual(['plan.md', 'archive/plan-b.md']);
+    });
+
+    it('sees a permanent delete in a custom root', async () => {
+      await fs.writeFile(path.join(tmpDir, 'plan.md'), '');
+      const app = await buildApp({ fileBrowserRoot: tmpDir });
+      expect(await search(app, 'q=plan')).toEqual(['plan.md']);
+      await app.request('/api/files/trash', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: 'plan.md' }),
+      });
+      expect(await search(app, 'q=plan')).toEqual([]);
+    });
+
+    it('searches the names the gateway lists for a remote workspace', async () => {
+      const app = await buildApp({ remote: true, gatewayFilesListResult: [
+        { name: 'SOUL.md' }, { name: 'SOUL-old.md', missing: true }, { name: '.soul' }, { name: 'AGENTS.md' },
+      ] });
+      expect(await (await app.request('/api/files/search?q=soul')).json()).toEqual({
+        ok: true, scope: 'top-level', total: 1, truncated: false, results: [{ path: 'SOUL.md', type: 'file', matches: [[0, 4]] }],
+      });
+      expect(await search(app, 'q=soul&showHidden=true')).toEqual(['SOUL.md', '.soul']);
+      expect(await search(app, `q=${encodeURIComponent('/workspace/SOUL.md')}`)).toEqual(['SOUL.md']);
+      const gateway = await import('../lib/gateway-rpc.js');
+      expect(gateway.gatewayFilesGet).not.toHaveBeenCalled();
+      vi.mocked(gateway.gatewayFilesList).mockRejectedValueOnce(new Error('private details'));
+      const denied = await app.request('/api/files/search?q=soul');
+      expect(denied.status).toBe(503);
+      expect(await denied.text()).not.toContain('private details');
+    });
+  });
+
   describe('GET /api/files/tree', () => {
     it('lists directory entries at root', async () => {
       await fs.writeFile(path.join(tmpDir, 'test.md'), '# Test');

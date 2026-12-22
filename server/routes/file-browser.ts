@@ -10,6 +10,7 @@
  * restore) return 501 for remote workspaces.
  *
  * GET  /api/files/paths — Bounded workspace paths for the command palette
+ * GET  /api/files/search — Find files and folders by name in the whole workspace
  * GET  /api/files/tree  — List directory entries (lazy, depth-limited)
  * GET  /api/files/read  — Read a text file's content
  * PUT  /api/files/write — Write/update a text file
@@ -28,8 +29,10 @@ import {
   resolveWorkspacePathForRoot,
   isExcluded,
   isBinary,
+  shouldIncludeDirent,
   MAX_FILE_SIZE,
 } from '../lib/file-utils.js';
+import { forgetWorkspaceNames, searchFileNames, searchWorkspaceFiles } from '../lib/file-search.js';
 import { writeTextAtomicallyAllowCreate } from '../lib/files.js';
 import { config } from '../lib/config.js';
 import {
@@ -45,6 +48,12 @@ import { gatewayFilesList, gatewayFilesGet, gatewayFilesSet } from '../lib/gatew
 import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 
 const app = new Hono();
+
+// Whatever a request here changes, also one that fails half way, the next search sees.
+app.on(['POST', 'PUT'], '/api/files/*', async (_c, next) => {
+  await next();
+  forgetWorkspaceNames();
+});
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -154,27 +163,6 @@ async function mapWithConcurrency<T, R>(
 
   await Promise.all(workers);
   return results;
-}
-
-function shouldIncludeDirent(item: Dirent, basePath: string, showHidden: boolean): boolean {
-  // Only files and directories materialize as TreeEntry rows. Symlinks,
-  // sockets, FIFOs, and block/char devices are never emitted, so dropping
-  // them here keeps totalEntries + pageItems consumption + the dirs/files
-  // split in agreement (see listDirectoryPage's nextCursor invariant).
-  if (!item.isFile() && !item.isDirectory()) return false;
-
-  if (isExcluded(item.name)) return false;
-
-  const inTrash = basePath === '.trash' || basePath.startsWith('.trash/');
-  if (inTrash) {
-    return item.name !== '.index.json';
-  }
-
-  if (!showHidden && item.name.startsWith('.') && item.name !== '.nerveignore' && item.name !== '.trash') {
-    return false;
-  }
-
-  return !(config.fileBrowserRoot && item.name === '.trash');
 }
 
 async function listDirectoryPage(
@@ -450,6 +438,56 @@ app.get('/api/files/paths', async c => {
       ok: true, scope: 'top-level', paths: paths.slice(0, limit),
       truncated: files.length > 5000 || paths.length > limit,
     });
+  } catch {
+    return c.json({ ok: false, error: 'File names unavailable' }, 503);
+  }
+});
+
+// ── GET /api/files/search ────────────────────────────────────────────
+
+const MAX_SEARCH_TEXT_LENGTH = 1_000;
+
+/**
+ * A path pasted from a chat or a terminal is searched as a path from the workspace root, whichever way it was
+ * written: absolute, from ~, as /workspace/... or ./, in quotes or backticks, or with a line number at its end.
+ * The slash before it stays, so it still reads as a path.
+ */
+function toSearchText(pasted: string, workspaceRoots: string[]): string {
+  const input = pasted
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/(\.\w+)(?::\d+){1,2}$/, '$1')
+    .replace(/^\.\//, '/');
+  const home = `${config.home}/`;
+  const prefixes = workspaceRoots.flatMap((root) => (
+    root.startsWith(home) ? [root, `~/${root.slice(home.length)}`] : [root]
+  ));
+  const prefix = [...prefixes, '/workspace'].find((candidate) => input.startsWith(`${candidate}/`));
+  return prefix ? input.slice(prefix.length) : input;
+}
+
+app.get('/api/files/search', async (c) => {
+  c.header('Cache-Control', 'private, no-store');
+  const query = c.req.query('q')?.trim();
+  if (!query) return c.json({ ok: false, error: 'Missing search text' }, 400);
+  if (query.length > MAX_SEARCH_TEXT_LENGTH) return c.json({ ok: false, error: 'Search text is too long' }, 400);
+
+  let workspace: ScopedWorkspace;
+  try {
+    workspace = resolveScopedWorkspace(c.req.query('agentId'));
+  } catch (err) {
+    return handleAgentWorkspaceError(c, err);
+  }
+
+  const root = workspace.workspaceRoot;
+  const showHidden = c.req.query('showHidden') === 'true';
+  try {
+    const text = toSearchText(query, await getWorkspaceLookupRoots(root));
+    if (await isWorkspaceLocal(root)) {
+      if (c.req.query('fresh') === 'true') forgetWorkspaceNames();
+      return c.json({ ok: true, scope: 'workspace', ...await searchWorkspaceFiles(root, text, showHidden) });
+    }
+    const names = gatewayFilesToTree(await gatewayFilesList(workspace.agentId), showHidden);
+    return c.json({ ok: true, scope: 'top-level', ...searchFileNames(names, text), truncated: false });
   } catch {
     return c.json({ ok: false, error: 'File names unavailable' }, 503);
   }

@@ -9,6 +9,7 @@
 
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
 import { config } from './config.js';
 
 // ── Exclusion rules ──────────────────────────────────────────────────
@@ -67,6 +68,28 @@ export function isExcluded(name: string): boolean {
 /** Check if a file extension indicates binary content. */
 export function isBinary(name: string): boolean {
   return BINARY_EXTENSIONS.has(path.extname(name).toLowerCase());
+}
+
+/** Whether the file tree shows an entry of the folder `basePath` (relative to the workspace root, '' for the root). */
+export function shouldIncludeDirent(item: Dirent, basePath: string, showHidden: boolean): boolean {
+  // Only files and directories materialize as TreeEntry rows. Symlinks,
+  // sockets, FIFOs, and block/char devices are never emitted, so dropping
+  // them here keeps totalEntries + pageItems consumption + the dirs/files
+  // split in agreement (see listDirectoryPage's nextCursor invariant).
+  if (!item.isFile() && !item.isDirectory()) return false;
+
+  if (isExcluded(item.name)) return false;
+
+  const inTrash = basePath === '.trash' || basePath.startsWith('.trash/');
+  if (inTrash) {
+    return item.name !== '.index.json';
+  }
+
+  if (!showHidden && item.name.startsWith('.') && item.name !== '.nerveignore' && item.name !== '.trash') {
+    return false;
+  }
+
+  return !(config.fileBrowserRoot && item.name === '.trash');
 }
 
 // ── Workspace root ───────────────────────────────────────────────────

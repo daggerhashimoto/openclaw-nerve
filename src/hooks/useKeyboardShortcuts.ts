@@ -40,7 +40,8 @@ export function useKeyboardShortcuts(shortcuts: ShortcutConfig[]) {
 
   const handleKeyDown = useCallback((e: KeyboardEvent, afterPage: boolean) => {
     if (afterPage && e.defaultPrevented) return;
-    if (typeof e.key !== 'string') return;
+    // An input method has these keys: Escape drops a suggestion there, and must not stop a reply.
+    if (typeof e.key !== 'string' || e.isComposing) return;
     const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes(
       (e.target as HTMLElement)?.tagName
     ) || (e.target as HTMLElement)?.isContentEditable;

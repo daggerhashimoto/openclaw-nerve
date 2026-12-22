@@ -115,8 +115,8 @@ interface TopBarProps {
   extraActions?: ReactNode;
   /** A control at the end of the view chips' row on a phone, where the first row has no room left. */
   phoneAction?: ReactNode;
-  /** Called when a dropdown panel becomes visible so deferred data can load on demand. */
-  onPanelOpen?: (panel: Exclude<PanelId, null>) => void;
+  /** Told which dropdown panel shows, and null when none does, so its data is read only while it is on screen. */
+  onPanelChange?: (panel: PanelId) => void;
 }
 
 const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
@@ -150,7 +150,7 @@ export function TopBar({
   openPanelRequest,
   extraActions,
   phoneAction,
-  onPanelOpen,
+  onPanelChange,
 }: TopBarProps) {
   const [activePanel, setActivePanel] = useState<PanelId>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -192,8 +192,8 @@ export function TopBar({
   }, [activePanel, isPanelAvailable]);
 
   useEffect(() => {
-    if (visiblePanel) onPanelOpen?.(visiblePanel);
-  }, [visiblePanel, onPanelOpen]);
+    onPanelChange?.(visiblePanel);
+  }, [visiblePanel, onPanelChange]);
 
   // Android hardware back closes an open dropdown panel before it changes the view.
   useBackHandler(visiblePanel !== null, () => setActivePanel(null));

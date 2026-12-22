@@ -345,6 +345,16 @@ describe('TopBar', () => {
     expect(screen.getByRole('button', { name: /toggle workspace panel/i })).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('tells which panel shows, and when none does, so usage is read only while it is on screen', () => {
+    const onPanelChange = vi.fn();
+    renderTopBar({ onPanelChange });
+    const usage = screen.getByRole('button', { name: /toggle usage panel/i });
+    fireEvent.click(usage);
+    expect(onPanelChange).toHaveBeenLastCalledWith('usage');
+    fireEvent.click(usage);
+    expect(onPanelChange).toHaveBeenLastCalledWith(null);
+  });
+
   it('carries no spend figure on the usage button, since an API-price estimate says nothing about plan use', () => {
     const { unmount } = renderTopBar({
       tokenData: { totalCost: 3.5, subscriptionEstimate: 293.21, range: '7d', entries: [] },

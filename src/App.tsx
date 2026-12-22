@@ -598,18 +598,21 @@ export default function App({ onLogout }: AppProps) {
   const canShowModels = modelsVisible && !modelsAbsent;
   const showsModels = viewMode === 'models' && canShowModels;
   if (paletteOpen && !paletteMounted) setPaletteMounted(true);
-  const handleTopBarPanelOpen = useCallback((panel: 'usage' | 'sessions' | 'workspace') => {
-    if (panel === 'usage' || panel === 'workspace') setTopBarDashboardNeeded(true);
+  const [usageOpen, setUsageOpen] = useState(false);
+  const handleTopBarPanelChange = useCallback((panel: 'usage' | 'sessions' | 'workspace' | null) => {
+    setUsageOpen(panel === 'usage');
+    if (panel === 'workspace') setTopBarDashboardNeeded(true);
   }, []);
 
   // Dashboard data (extracted hook) — single SSE connection handles all events.
-  // On compact Desk boot, memories/workspace/tokens are off-screen until Chat or a TopBar drawer opens.
+  // On compact Desk boot, memories and workspace are off-screen until Chat or the workspace drawer opens.
   const { memories, memoriesLoading, memoriesFailed, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onServerEvent: handleServerEvent,
     onReconnect: onServerReconnect,
     enabled: !isCompactLayout || chatMounted || topBarDashboardNeeded,
+    usageOpen,
   });
 
   // UI state
@@ -2025,7 +2028,7 @@ export default function App({ onLogout }: AppProps) {
               </>
             }
             openPanelRequest={topBarPanelRequest}
-            onPanelOpen={handleTopBarPanelOpen}
+            onPanelChange={handleTopBarPanelChange}
           />
         </div>
       )}

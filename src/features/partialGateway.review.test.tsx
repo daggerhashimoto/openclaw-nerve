@@ -211,7 +211,7 @@ describe('usage reads that answer out of order (review thread 9)', () => {
       return Response.json({ entries: [], totalCost: 1.5, source: 'gateway', range: '30d' });
     };
     const { useDashboardData } = await import('@/hooks/useDashboardData');
-    const { result } = renderHook(() => useDashboardData({ agentId: 'ops' }));
+    const { result } = renderHook(() => useDashboardData({ agentId: 'ops', usageOpen: true }));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
     let older!: Promise<void>;

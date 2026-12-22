@@ -122,8 +122,8 @@ function readoutClass(percent: number): string {
 
 // ── Plan limits ──────────────────────────────────────────────────────
 
-/** A reading older than this means the last refreshes failed and the figures are held over. */
-const LIMITS_STALE_MS = 150_000;
+/** A reading older than this is held over: refreshes failed, or the panel was closed since. */
+const HELD_OVER_MS = 150_000;
 
 interface LimitRowProps {
   label: string;
@@ -174,7 +174,7 @@ function PlanLimits({ name, limits, lastChecked, now }: PlanLimitsProps) {
   const windows = limits.available ? limits.windows ?? [] : [];
   const plan = limits.plan ? planName(limits.plan) : null;
   // The Default Chrome Rule: a fresh reading carries no checked time; a held-over one says how old it is.
-  const stale = limits.available && lastChecked !== null && now - lastChecked > LIMITS_STALE_MS;
+  const stale = limits.available && lastChecked !== null && now - lastChecked > HELD_OVER_MS;
 
   return (
     <section aria-label={`${name} plan limits`} className="py-1">
@@ -373,6 +373,11 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
   const totalErrors = data?.totalErrors ?? 0;
   const planEstimate = data?.subscriptionEstimate ?? 0;
   const note = data ? incompleteNote(data) : null;
+  const now = useNow(10_000);
+  // The panel opens with the last report while a new one is read. An old one says its age where a fresh
+  // one names its range; the switch below shows the range either way.
+  const readAt = data?.updatedAt;
+  const covers = readAt !== undefined && now - readAt > HELD_OVER_MS ? `read ${formatTimeAgo(readAt, now)}` : rangePhrase(data?.range);
   // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
   const showTotal = !totalUnreadable(data);
   // The gateway offers no usage report: the panel says so once, and shows no spend or ranges.
@@ -387,7 +392,7 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
         {data && showTotal && !unavailable && (
           <span className="ml-auto text-[0.867rem]">
             <span className="font-mono tabular text-foreground">{fmtDollars(totalCost)}</span>
-            <span className="text-muted-foreground"> est. spend, {rangePhrase(data.range)}</span>
+            <span className="text-muted-foreground"> est. spend, {covers}</span>
           </span>
         )}
       </div>

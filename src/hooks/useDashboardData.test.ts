@@ -163,7 +163,7 @@ describe('useDashboardData', () => {
       calls.push(String(url));
       return Response.json(String(url).startsWith('/api/memories') ? [] : {});
     });
-    renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    renderHook(() => useDashboardData({ agentId: 'alpha', usageOpen: true }));
     act(() => { sseHandler?.({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: 0 }); });
     expect(calls).toHaveLength(0);
     visibility.mockReturnValue('visible');
@@ -229,7 +229,7 @@ describe('useDashboardData', () => {
   it('keeps usage live but defers scoped reads, including event refreshes, until there is an agent', async () => {
     gatewayState = 'connected';
     globalThis.fetch = vi.fn(async () => jsonResponse([])) as typeof fetch;
-    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId }), { initialProps: '' });
+    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId, usageOpen: true }), { initialProps: '' });
 
     await act(async () => {
       sseHandler?.({ event: 'memory.changed', data: {} });
@@ -341,6 +341,47 @@ describe('useDashboardData', () => {
     expect(onFileChanged).toHaveBeenCalledWith('memory/2026-03-19.md', 'alpha');
   });
 
+  it('reads usage only while its panel shows: as it opens, every minute, and not once it is closed', async () => {
+    const reads: string[] = [];
+    let cost = 0;
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (!url.startsWith('/api/tokens?')) return jsonResponse(url.startsWith('/api/memories') ? [] : {});
+      reads.push(url);
+      cost += 1;
+      return jsonResponse({ range: '30d', totalCost: cost });
+    }) as typeof globalThis.fetch;
+    vi.useFakeTimers();
+    try {
+      const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      const { result, rerender } = renderHook(
+        (usageOpen: boolean) => useDashboardData({ agentId: 'alpha', usageOpen }),
+        { initialProps: false },
+      );
+      await pass(5 * 60_000);
+      expect(reads).toHaveLength(0);
+
+      rerender(true);
+      await pass(0);
+      expect(reads).toHaveLength(1);
+      expect(result.current.tokenData?.totalCost).toBe(1);
+      await pass(60_000);
+      expect(reads).toHaveLength(2);
+
+      rerender(false);
+      await pass(5 * 60_000);
+      expect(reads).toHaveLength(2);
+      // Kept for the next time the panel opens, which shows it at once and reads again.
+      expect(result.current.tokenData?.totalCost).toBe(2);
+      rerender(true);
+      expect(result.current.tokenData?.totalCost).toBe(2);
+      await pass(0);
+      expect(result.current.tokenData?.totalCost).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('leaves spend to its own poll: a finished reply or a usage event does not fetch it again', async () => {
     gatewayState = 'connected';
     globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
@@ -349,7 +390,7 @@ describe('useDashboardData', () => {
       return jsonResponse({ ok: true, files: [], remoteWorkspace: false, totalCost: 1 });
     }) as typeof globalThis.fetch;
 
-    renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    renderHook(() => useDashboardData({ agentId: 'alpha', usageOpen: true }));
     await waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/tokens\?/), expect.any(Object));
       expect(gatewayHandler).toBeDefined();
@@ -411,7 +452,7 @@ describe('useDashboardData', () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }) as typeof globalThis.fetch;
 
-    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha', usageOpen: true }));
     expect(result.current.tokenRange).toBe('30d');
 
     await waitFor(() => {
@@ -450,7 +491,7 @@ describe('useDashboardData', () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }) as typeof globalThis.fetch;
 
-    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha', usageOpen: true }));
     await waitFor(() => expect(result.current.tokenData?.totalCost).toBe(30));
     const fetched = tokenCalls.mock.calls.length;
 
@@ -482,7 +523,7 @@ describe('useDashboardData', () => {
     }) as typeof globalThis.fetch;
 
     try {
-      const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+      const { result } = renderHook(() => useDashboardData({ agentId: 'alpha', usageOpen: true }));
       await waitFor(() => expect(tokenUrls.length).toBeGreaterThanOrEqual(1));
       expect(tokenUrls[0]).toContain('tz=America%2FNew_York');
 

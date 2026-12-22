@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Escape closes the cron job form. It stopped the reply running in the chat behind it and left the form open, and on a small screen it closed the whole workspace panel. The shortcuts for the command palette, the file panel and chat search wait while the form is open too, and a picture pasted over any dialog no longer lands in the message behind it
 - The "Back to Desk" bar no longer sits above a chat opened from the Desk in Workbench Night. The Desk chip in the top bar and the phone's back button lead there
 - The agents list and the Desk say what an agent is doing in the same words as the chat: the label it gave its command, or what the command is for. They said "restarting server" for any command that changed folder and ran a Node script
+- Nerve reads usage only while the usage panel is open. Every open page used to ask for a 30-day report every minute, up to 15 seconds of work for the gateway each time. It now asks for OpenClaw's short report, which is ready in a few seconds, no longer says "Totals may be short" because time ran out, and includes what deleted sessions spent. Until a new report is in, the panel shows the last one and how old it is
 
 ## [1.7.0] - 2026-12-19
 

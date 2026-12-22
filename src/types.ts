@@ -5,8 +5,20 @@ export type { Session } from './session';
 export type AgentStatusKind = 'IDLE' | 'THINKING' | 'STREAMING' | 'DONE' | 'ERROR';
 
 /** Fine-grained agent state including current tool activity. */
+/** The gateway waits before it asks a failing model provider again. */
+export interface RunRetry {
+  /** The gateway's sentence, as it was when the wait began. */
+  message: string;
+  /** When it tries again, by the gateway's clock. */
+  retryAt?: number;
+  /** Put together here from the numbers of a chat frame, not the gateway's own words. */
+  rebuilt?: true;
+}
+
 export interface GranularAgentState {
   status: AgentStatusKind;
+  /** The run is waiting to ask its model again, until the next real frame. */
+  retry?: RunRetry;
   toolName?: string;
   toolDescription?: string;
   /**
@@ -328,6 +340,8 @@ export interface ChatEventPayload {
   replace?: boolean;
   /** Protocol v4: progress phase on `status` frames */
   phase?: string;
+  /** On a `status` frame: the model provider failed, and the gateway will ask it again. */
+  retry?: { attempt?: number; maxAttempts?: number; reason?: string; retryAt?: number };
   error?: string;
   errorMessage?: string;
   stopReason?: string;

@@ -50,7 +50,8 @@ export function seededRunStatus(res: ChatHistoryResponse | null | undefined, now
   return {
     runId: run?.runId ?? null,
     status: {
-      status: run?.text && calls.length === 0 ? 'STREAMING' : 'THINKING',
+      status: run?.text && calls.length === 0 && !run.retry ? 'STREAMING' : 'THINKING',
+      ...(run?.retry ? { retry: run.retry } : {}),
       ...toolSeq,
       since: at(lastCall ?? run?.startedAt),
     },

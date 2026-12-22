@@ -5,6 +5,7 @@ import { replyIndex, type ReplyMarker } from '@/features/sessions/replyMarkers';
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle, type ReactNode } from 'react';
 import type { ProcessingStage, ActivityLogEntry, ChatStreamState } from '@/contexts/ChatContext';
+import type { RunRetry } from '@/types';
 import { ToolCallBlock } from './ToolCallBlock';
 import { MessageBubble } from './MessageBubble';
 import { dayKey, dayLabel, extractMemories } from './utils';
@@ -44,6 +45,7 @@ import type { Intervention } from './useIntervention';
 import { InputQueue, ProcessList } from './InterventionControls';
 import { LiveHorizon } from './LiveHorizon';
 import { RunClock } from './components/RunClock';
+import { RetryTurn, type FailedTurn } from './components/RetryTurn';
 import { InputBar, type InputBarHandle } from './InputBar';
 import { SearchBar } from './SearchBar';
 import { useMessageSearch, holdsQuery } from './useMessageSearch';
@@ -65,6 +67,8 @@ interface ChatPanelProps {
   stream: ChatStreamState;
   processingStage?: ProcessingStage;
   lastEventTimestamp?: number;
+  retry?: RunRetry | null;
+  failedTurn?: FailedTurn | null;
   /** When the run on screen started (epoch ms); the clock counts from it */
   runStartedAt?: number | null;
   currentToolDescription?: string | null;
@@ -204,7 +208,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   messages, night = false, replyMarker, onReadReply,
   onSend, onAbort, intervention, isGenerating, stream,
   processingStage,
-  lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
+  lastEventTimestamp = 0, retry, failedTurn, runStartedAt = null, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, searchTarget, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
   describeParty, onOpenSession, loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, rowsAbove = NO_ROWS, onReadOlder, onShowRowsFrom, onShowFullMessage, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
@@ -938,6 +942,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         agentHue={agentHue}
         processingStage={processingStage}
         currentToolDescription={currentToolDescription}
+        retry={retry}
         onToggleFileBrowser={onToggleFileBrowser}
         isFileBrowserCollapsed={isFileBrowserCollapsed}
         onToggleMobileTopBar={onToggleMobileTopBar}
@@ -1003,11 +1008,14 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
 
           {transcript}
 
+          {failedTurn && <RetryTurn key={`${roomKey}:${failedTurn.key}`} turn={failedTurn} />}
+
           {/* Processing indicator: visible while generating, persists during streaming */}
           {isGenerating && !stream.html && (
             <ProcessingIndicator
               stage={processingStage}
               lastEventTimestamp={lastEventTimestamp}
+              retry={retry}
               isRecovering={Boolean(stream.isRecovering)}
               recoveryReason={stream.recoveryReason}
               agentName={agentName}
@@ -1016,7 +1024,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           )}
 
           {isGenerating && stream.html && (
-            <StreamingMessage html={stream.html} agentName={agentName} agentHue={agentHue} />
+            <StreamingMessage html={stream.html} lastEventTimestamp={lastEventTimestamp} retry={retry} agentName={agentName} agentHue={agentHue} />
           )}
 
           {/* One place for both, so the line holds still when the first words arrive above it */}

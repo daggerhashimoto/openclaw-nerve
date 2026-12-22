@@ -218,7 +218,7 @@ export default function App({ onLogout }: AppProps) {
   // Chat state
   const {
     messages, isGenerating, runStartedAt, lastHeartbeatAt,
-    handleSend, handleAbort, handleReset, intervention,
+    handleSend, handleAbort, handleReset, intervention, failedTurn,
     loadMore, hasMore, olderHistory, retryOlderHistory, rowsAbove, readOlderHistory, showRowsFrom, showFullMessage, dismissReloadedHistory, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChatState();
@@ -1665,6 +1665,7 @@ export default function App({ onLogout }: AppProps) {
             question={composerQuestion}
             onAbort={handleAbort}
             intervention={intervention}
+            failedTurn={failedTurn}
             isGenerating={isGenerating}
             runStartedAt={runStartedAt}
             onWakeWordState={handleWakeWordState}

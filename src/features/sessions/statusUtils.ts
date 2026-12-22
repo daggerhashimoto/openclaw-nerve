@@ -1,4 +1,5 @@
 import type { GranularAgentState } from '@/types';
+import { latestRetry } from '@/lib/runRetry';
 import { isGranularLive, paneActivity, paneStateFor, type PaneState } from '@/lib/paneState';
 
 export { isGranularLive, paneActivity };
@@ -21,14 +22,16 @@ export function nextGranularState(
     ? 0
     : existing.toolSeq ?? 0;
   const toolSeq = terminal ? undefined : incoming.toolName ? carried + 1 : carried;
+  const retry = incoming.retry && latestRetry(existing?.retry, incoming.retry);
   if (
     existing
     && existing.status === incoming.status
+    && existing.retry === retry
     && existing.toolName === incoming.toolName
     && existing.toolDescription === incoming.toolDescription
     && (existing.toolSeq ?? 0) === (toolSeq ?? 0)
   ) return null;
-  const next: GranularAgentState = { ...incoming };
+  const next: GranularAgentState = { ...incoming, ...(retry ? { retry } : {}) };
   if (toolSeq) next.toolSeq = toolSeq;
   else delete next.toolSeq;
   return next;
@@ -77,6 +80,7 @@ export interface StatusMeta {
 }
 
 export function getStatusMeta(state: GranularAgentState): StatusMeta {
+  if (state.retry) return { text: state.retry.message };
   if (state.toolName) return { name: state.toolName, text: state.toolDescription ?? '' };
   return { text: state.status.toLowerCase() };
 }

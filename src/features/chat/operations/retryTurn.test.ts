@@ -1,0 +1,52 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ChatMsg, UploadAttachmentDescriptor } from '@/features/chat/types';
+import { systemNotice } from '@/features/chat/types';
+import { canSendAgain, filesToSendAgain, type SentPrompt } from './retryTurn';
+
+const row = (role: ChatMsg['role'], rawText: string, more: Partial<ChatMsg> = {}): ChatMsg => ({ role, html: rawText, rawText, timestamp: new Date(1), ...more });
+const mine = row('user', 'Read this', { tempId: 'k1' });
+const sent: SentPrompt = { key: 'k1', text: 'Read this', failed: true };
+const notice = systemNotice('Error: overloaded');
+
+describe('canSendAgain', () => {
+  it('knows the message this tab sent, live and as history records it', () => {
+    expect(canSendAgain([row('user', 'first'), mine, notice], sent)).toBe(true);
+    expect(canSendAgain([row('user', 'Read this', { idempotencyKey: 'k1:user' }), notice], sent)).toBe(true);
+    // What its run wrote before it failed is its own.
+    expect(canSendAgain([mine, row('assistant', 'I began with', { terminalRunId: 'k1' }), notice], sent)).toBe(true);
+  });
+
+  it('takes nothing on trust from the transcript', () => {
+    // A key alone does not say whose words these are: a channel's and another agent's have one too.
+    expect(canSendAgain([row('user', 'from a group chat', { idempotencyKey: 'x:user' }), notice], undefined)).toBe(false);
+    expect(canSendAgain([row('user', 'from a group chat', { idempotencyKey: 'x:user' }), notice], sent)).toBe(false);
+  });
+
+  it('is over when its run did not fail, or the chat has gone on', () => {
+    expect(canSendAgain([mine, notice], { ...sent, failed: undefined })).toBe(false);
+    expect(canSendAgain([mine, notice, row('user', 'Never mind', { tempId: 'k2' })], sent)).toBe(false);
+    expect(canSendAgain([mine, notice, row('assistant', 'Morning brief.', { terminalRunId: 'cron-7' })], sent)).toBe(false);
+    expect(canSendAgain([notice], sent)).toBe(false);
+  });
+});
+
+describe('filesToSendAgain', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const reference: UploadAttachmentDescriptor = {
+    id: 'r', origin: 'server_path', mode: 'file_reference', name: 'plan.md', mimeType: 'text/markdown', sizeBytes: 3,
+    reference: { kind: 'local_path', path: '/work/plan.md' }, policy: { forwardToSubagents: false },
+  };
+  const uploadPayload = { descriptors: [reference], manifest: { enabled: true, exposeInlineBase64ToAgent: false, allowSubagentForwarding: false } };
+
+  it('sends a path again, unless the file behind it is gone', async () => {
+    const answer = (status: number) => { const mock = vi.fn<(url: string) => Promise<Response>>(async () => new Response(null, { status })); vi.stubGlobal('fetch', mock); return mock; };
+    const fetchMock = answer(200);
+    expect(await filesToSendAgain({ ...sent, uploadPayload }, 'ben')).toMatchObject({ missing: [], uploadPayload: { descriptors: [reference] } });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/files/resolve?path=%2Fwork%2Fplan.md&agentId=ben');
+    // A remote workspace cannot say: the path is the same as before.
+    answer(501);
+    expect((await filesToSendAgain({ ...sent, uploadPayload }, 'ben')).missing).toEqual([]);
+    answer(404);
+    expect(await filesToSendAgain({ ...sent, uploadPayload }, 'ben')).toEqual({ missing: ['plan.md'], uploadPayload: undefined });
+  });
+});

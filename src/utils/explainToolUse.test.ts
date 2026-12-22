@@ -23,6 +23,15 @@ describe('explainToolUse', () => {
     expect(sh('x', { title: 'a'.repeat(400) }).length).toBe(140);
   });
 
+  it('keeps secrets off the line without losing the commands around them', () => {
+    const says = (command: string) => explainToolUse('exec', { command });
+    expect(says('ls; PASSWORD="$(cat p)"; rm -rf x')).toBe('Deleting x');
+    expect(says('curl "https://x.com/?auth=$A" -X DELETE')).toBe('Sending a request to x.com');
+    for (const command of ['rg "token=abc123" .', 'rm token=abc123', 'cat ./password=abc123', 'curl -H "Authorization: Bearer abc123" https://me:abc123@x.com/token=abc123']) {
+      expect(says(command)).not.toContain('abc123');
+    }
+  });
+
   it('reads argument lists', () => {
     expect(sh(['bash', '-lc', 'git push'])).toBe('Pushing changes');
     expect(sh('bash -lc "git status && git push"')).toBe('Pushing changes');

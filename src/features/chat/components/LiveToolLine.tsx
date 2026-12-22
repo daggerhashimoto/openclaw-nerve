@@ -89,9 +89,10 @@ export function LiveToolLine({ entries }: { entries: ActivityLogEntry[] }) {
   const entry = useSteadyCall(entries, due);
   if (!entry) return null;
 
-  // What else is out now. A script and the call it is making are one thing.
-  const out = entries.filter((other) => other.phase === 'running' && other.id !== entry.id);
-  const others = out.filter((other) => other.id !== entry.parentId && !out.some((child) => child.parentId === other.id)).length;
+  // What else is out now: all but the call whose words are up, or about to be while those of an ended
+  // one still hold. A script and the call it is making are one thing.
+  const out = entries.filter((call) => call.phase === 'running');
+  const others = Math.max(0, out.filter((call) => !out.some((child) => child.parentId === call.id)).length - 1);
   const raw = entry.description.length > TOOLTIP_LIMIT ? `${entry.description.slice(0, TOOLTIP_LIMIT)}…` : entry.description;
 
   return (

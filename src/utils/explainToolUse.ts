@@ -46,9 +46,10 @@ function withTerm(says: string, value: unknown): string {
 function explainExec(input: Input): string {
   const label = firstPhrase(input, 'title', 'description');
   if (label) return capitalized(label);
-  const command = redactSecrets(commandText(input).trim());
+  const command = commandText(input).trim();
   if (!command && text(input.input)) return 'Running a short script';
-  return explainCommand(command) ?? 'Running a command';
+  // Last, not first: hiding a secret in the command can take a quote along, and with it the next command
+  return redactSecrets(explainCommand(command) ?? 'Running a command');
 }
 
 function explainPatch(input: Input): string {

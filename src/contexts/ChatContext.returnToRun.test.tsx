@@ -933,11 +933,12 @@ describe('ChatContext when coming back to a room mid-run', () => {
     const [readStart, readResult, , execStart] = IN_FLIGHT.events;
     const execResult = runEvent(8, STARTED + 60_500, { phase: 'result', name: 'exec', toolCallId: 't2' });
 
-    async function away(events: Array<ReturnType<typeof runEvent>>) {
+    async function away(events: Array<ReturnType<typeof runEvent>>, before?: (t: Awaited<ReturnType<typeof setup>>) => void) {
       const t = await setup(MAIN);
       t.emit('agent', t.agentFrame('lifecycle', { phase: 'start', startedAt: STARTED }));
       t.emit('agent', t.agentFrame('tool', { phase: 'start', name: 'exec', toolCallId: 't2', args: { title: 'Run the full suite' } }));
       await waitFor(() => expect(t.getChat().activityLog).toMatchObject([{ id: 't2', phase: 'running' }]));
+      before?.(t);
       t.rerenderWith({ connectionState: 'reconnecting' });
       vi.setSystemTime(NOW + 30_000);
       t.rooms[MAIN].sessionInfo = { hasActiveRun: true };
@@ -958,6 +959,20 @@ describe('ChatContext when coming back to a room mid-run', () => {
     it('is not shown running again when the gateway no longer knows it', async () => {
       const forgotten = await away(later(12));
       expect(forgotten.call()).toBeUndefined();
+    });
+
+    it('is over when the gateway only holds its result', async () => {
+      const over = await away([execResult, ...later(2)]);
+      expect(over.call()).toMatchObject({ phase: 'completed' });
+      expect(over.getChat().currentToolDescription).toBeNull();
+    });
+
+    it('is running when its id was used before, by a call that ended', async () => {
+      const reused = await away([execStart, execResult, { ...execStart, seq: 9 }], (t) => {
+        t.emit('agent', t.agentFrame('tool', { phase: 'result', name: 'exec', toolCallId: 't2', result: {} }));
+        t.emit('agent', t.agentFrame('tool', { phase: 'start', name: 'exec', toolCallId: 't2', args: { title: 'Run it again' } }));
+      });
+      expect(reused.call()).toMatchObject({ phase: 'running', explanation: 'Run it again' });
     });
 
     it('stays on, in its own words, when it is still running', async () => {

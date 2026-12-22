@@ -1818,6 +1818,95 @@ describe('default path and legacy migration', () => {
   });
 });
 
+describe('reviewAt', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Moves the clock on by a minute, so a new stamp can be told from the old one. */
+  const later = () => vi.setSystemTime(Date.now() + 60_000);
+
+  async function inReview() {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 22, 9) });
+    const task = await createSampleTask({ title: 'Check the retry', status: 'in-progress' });
+    expect(task.reviewAt).toBeUndefined();
+    later();
+    const review = await store.updateTask(task.id, task.version, { status: 'review' });
+    expect(review.reviewAt).toBe(Date.now());
+    return review;
+  }
+
+  it('is not moved by a note, a label, a drag in the column or an applied proposal', async () => {
+    const review = await inReview();
+    later();
+    const noted = await store.updateTask(review.id, review.version, { feedback: [{ at: Date.now(), by: 'agent:kim', note: 'Tests pass.' }] });
+    later();
+    const labelled = await store.updateTask(noted.id, noted.version, { labels: ['urgent'] });
+    later();
+    const dragged = await store.reorderTask(labelled.id, labelled.version, 'review', 0);
+    later();
+    const proposal = await store.createProposal({ type: 'update', payload: { id: dragged.id, priority: 'high' }, proposedBy: 'agent:kim' });
+    const { task: proposed } = await store.approveProposal(proposal.id);
+    expect([noted, labelled, dragged, proposed!].map((task) => task.reviewAt)).toEqual(Array(4).fill(review.reviewAt));
+  });
+
+  it('is stamped again by a new result, not by the same one sent again', async () => {
+    const review = await inReview();
+    later();
+    const reported = await store.updateTask(review.id, review.version, { result: 'Opened PR 12.' });
+    const reportedAt = Date.now();
+    expect(reported.reviewAt).toBe(reportedAt);
+    later();
+    const again = await store.updateTask(reported.id, reported.version, { result: 'Opened PR 12.', labels: ['ci'] });
+    expect(again.reviewAt).toBe(reportedAt);
+    const cleared = await store.updateTask(again.id, again.version, { result: undefined });
+    expect(cleared.reviewAt).toBe(reportedAt);
+  });
+
+  it('is dropped on every way out of review, and new when the task comes back', async () => {
+    const review = await inReview();
+    later();
+    const back = await store.rejectTask(review.id, 'Add a test.');
+    expect(back.reviewAt).toBeUndefined();
+    later();
+    const returned = await store.reorderTask(back.id, back.version, 'review', 0);
+    expect(returned.reviewAt).toBe(Date.now());
+    const moved = await store.updateTask(returned.id, returned.version, { status: 'todo' });
+    expect(moved.reviewAt).toBeUndefined();
+    const third = await store.updateTask(moved.id, moved.version, { status: 'review' });
+    expect((await store.approveTask(third.id)).reviewAt).toBeUndefined();
+  });
+
+  it('is stamped when a run ends well and on a task created straight into review', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 22, 9) });
+    const task = await createSampleTask({ title: 'Run me', status: 'todo' });
+    const running = await store.executeTask(task.id, {});
+    later();
+    const finished = await store.completeRun(task.id, running.run!.sessionKey, 'Done.');
+    expect(finished).toMatchObject({ status: 'review', reviewAt: Date.now() });
+
+    expect((await createSampleTask({ title: 'Look at this', status: 'review' })).reviewAt).toBe(Date.now());
+    const proposal = await store.createProposal({ type: 'create', payload: { title: 'And this', status: 'review' }, proposedBy: 'agent:kim' });
+    expect((await store.approveProposal(proposal.id)).task!.reviewAt).toBe(Date.now());
+  });
+
+  it('gives a card in review from before this time was kept the time it was shown as ready at', async () => {
+    const review = await inReview();
+    const legacy = async (fields: Record<string, unknown>) => {
+      const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const row = data.tasks.find((candidate: { id: string }) => candidate.id === review.id);
+      delete row.reviewAt;
+      Object.assign(row, fields);
+      fs.writeFileSync(filePath, JSON.stringify(data));
+      later();
+      return store.updateTask(review.id, row.version, { labels: ['x'] });
+    };
+    const first = await legacy({ updatedAt: 1_000 });
+    expect(first.reviewAt).toBe(1_000);
+    later();
+    expect((await store.updateTask(first.id, first.version, { labels: ['y'] })).reviewAt).toBe(1_000);
+    expect((await legacy({ resultAt: 500, updatedAt: 1_000 })).reviewAt).toBe(500);
+  });
+});
+
 describe('completedAt', () => {
   it('is stamped when a task enters done and cleared when it leaves', async () => {
     const task = await createSampleTask({ title: 'Finish', status: 'todo' });

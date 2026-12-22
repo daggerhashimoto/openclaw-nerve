@@ -145,6 +145,20 @@ export function stampCompletion(task: { status: TaskStatus; completedAt?: number
 }
 
 /**
+ * Keeps `reviewAt` in step with a change to a task: stamped when it enters review and when it gets
+ * a new result there, dropped when it leaves. A note, a label or a new place in the column is not
+ * something new to review. `before` is the task as it was.
+ *
+ * A task that was in review before this time was kept has none. Its first edit gives it the time it
+ * was shown as ready at until then, so later edits no longer make it look new.
+ */
+export function stampReview(task: KanbanTask, before: KanbanTask, now: number): void {
+  if (task.status !== 'review') delete task.reviewAt;
+  else if (before.status !== 'review' || (task.result?.trim() && task.result !== before.result)) task.reviewAt = now;
+  else task.reviewAt ??= before.resultAt ?? before.run?.endedAt ?? before.updatedAt;
+}
+
+/**
  * A card that lands outside in-progress with its run still running would sit in its new column as
  * live work for good, because nothing polls it there. That includes a card already stuck that way,
  * which clears on its next move. End the run as aborted, the way abortTask does. The route stops
@@ -178,6 +192,8 @@ export interface KanbanTask {
   resultAt?: number;
   /** When the task last moved into done; cleared when it leaves. Reorders do not touch it. */
   completedAt?: number;
+  /** When the task last entered review or got a new result there; cleared when it leaves. Other edits do not touch it. */
+  reviewAt?: number;
   model?: string;
   thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'adaptive' | 'max' | 'ultra';
   dueAt?: number;
@@ -792,6 +808,7 @@ export class KanbanStore {
         status: targetStatus,
         // A card made straight into done was finished now, so Today can place it.
         ...(targetStatus === 'done' ? { completedAt: now } : {}),
+        ...(targetStatus === 'review' ? { reviewAt: now } : {}),
         priority: input.priority ?? data.config.defaults.priority,
         createdBy: input.createdBy,
         createdAt: now,
@@ -904,6 +921,7 @@ export class KanbanStore {
         updated.columnOrder = maxOrder + 1;
       }
       stampCompletion(updated, task.status, now);
+      stampReview(updated, task, now);
       abortRunOnLeave(updated, task.status, now);
 
       data.tasks[idx] = updated;
@@ -985,9 +1003,11 @@ export class KanbanStore {
       }
 
       // Update the moved task
+      const before = { ...task };
       const previousStatus = task.status;
       task.status = targetStatus;
       stampCompletion(task, previousStatus, now);
+      stampReview(task, before, now);
       abortRunOnLeave(task, previousStatus, now);
       task.columnOrder = clampedIndex;
       task.updatedAt = now;
@@ -1193,6 +1213,7 @@ export class KanbanStore {
       const now = Date.now();
       task.status = 'done';
       task.completedAt = now;
+      delete task.reviewAt;
 
       if (note) {
         task.feedback.push({
@@ -1242,6 +1263,7 @@ export class KanbanStore {
 
       const now = Date.now();
       task.status = 'todo';
+      delete task.reviewAt;
 
       const sentBack = typeof task.result === 'string' ? task.result.trim() : undefined;
       task.feedback.push({
@@ -1421,6 +1443,7 @@ export class KanbanStore {
         task.run.status = 'done';
         delete task.run.error;
         task.status = 'review';
+        task.reviewAt = now;
         if (result) {
           task.result = result;
           task.resultAt = now;
@@ -1643,6 +1666,7 @@ export class KanbanStore {
       description,
       status: targetStatus,
       ...(targetStatus === 'done' ? { completedAt: now } : {}),
+      ...(targetStatus === 'review' ? { reviewAt: now } : {}),
       priority,
       createdBy: proposedBy,
       createdAt: now,
@@ -1720,6 +1744,7 @@ export class KanbanStore {
 
     const updated: KanbanTask = { ...task, ...patch, updatedAt: now, version: task.version + 1 } as KanbanTask;
     stampCompletion(updated, task.status, now);
+    stampReview(updated, task, now);
     abortRunOnLeave(updated, task.status, now);
     data.tasks[idx] = updated;
     return updated;

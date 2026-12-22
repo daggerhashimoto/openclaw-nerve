@@ -71,6 +71,8 @@ export interface AttentionItemDetail {
   ask?: string;
   /** A chat ask from a chat other than the agent's main one: that chat in words. */
   chatName?: string;
+  /** When the review came up: its task entered review, or got the result it shows. */
+  reviewAt?: number;
   /** Approve and Retry send the task version this card shows. */
   version?: number;
   /** A finished worker with an unavailable result. Retry must read this run, never launch another. */

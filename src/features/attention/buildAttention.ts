@@ -196,7 +196,7 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
         key: `tasks:${task.id}:review`,
         kind: 'review',
         section: 'decide',
-        updatedAt: task.resultAt ?? run?.endedAt ?? task.updatedAt,
+        updatedAt: task.reviewAt ?? task.resultAt ?? run?.endedAt ?? task.updatedAt,
         detail: {
           result: task.result,
           evidence: task.result?.trim() || undefined,
@@ -206,6 +206,7 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
           error: run?.status === 'aborted' ? run.error : undefined,
           sessionKey: linkedKey,
           links: taskLinks(task),
+          reviewAt: task.reviewAt,
           version: task.version,
         },
       });

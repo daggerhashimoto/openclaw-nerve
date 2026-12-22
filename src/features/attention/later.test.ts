@@ -73,6 +73,15 @@ describe('Dismiss', () => {
     expect(dismissKeyOf(item({ detail: { version: 5 } }))).toBe('tasks:t1:review:v5');
   });
 
+  it('ties a review to when it came up, not to the task version, once the server says when', () => {
+    const shown = item({ detail: { version: 4, reviewAt: 1_000 } });
+    const noted = item({ detail: { version: 5, reviewAt: 1_000 } });
+    const nextResult = item({ detail: { version: 6, reviewAt: 2_000 } });
+    expect(dismissKeyOf(shown)).toBe('tasks:t1:review:at1000');
+    expect(dismissKeyOf(noted)).toBe(dismissKeyOf(shown));
+    expect(dismissKeyOf(nextResult)).not.toBe(dismissKeyOf(shown));
+  });
+
   it('reads as dismissed, apart from a Later that waits for a change', () => {
     const dismissed: LaterEntry = { ...dismissRequest(ask), parkedAt: at(28, 9) };
     const parked: LaterEntry = { key: 'k', wake: 'change', stamp: at(28, 9), parkedAt: at(28, 9) };

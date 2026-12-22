@@ -73,6 +73,11 @@ describe('describeToolUse for the Codex harness', () => {
       expect(describeToolUse('exec', { command: 'rg -e TODO -g "*.ts"' })).toBe('searching files: TODO');
     });
 
+    it('does not take a script run in another folder for a server restart', () => {
+      expect(describeToolUse('exec', { command: 'cd /srv/app && node scripts/report.mjs' })).toBe('exec: node scripts/report.mjs');
+      expect(describeToolUse('exec', { command: 'cd /srv/app && node --version' })).toBe('exec: node --version');
+    });
+
     it('names what a find looks for', () => {
       expect(describeToolUse('exec', { command: 'find . -name "*.test.ts" -type f' })).toBe('finding files: *.test.ts');
     });

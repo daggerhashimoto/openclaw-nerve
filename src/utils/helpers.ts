@@ -436,7 +436,6 @@ export function describeToolUse(toolName: string, input: Record<string, unknown>
       if (/^(curl|wget)\s/.test(short)) return describeShellSegment(shellWords(short)) || 'fetching URL';
       if (cmd.includes('pkill') || cmd.includes('kill ')) return 'stopping process';
       if (cmd.includes('git ')) return withProject('git ' + cmd.replace(/.*git\s+/, '').split(/\s/)[0], project);
-      if (cmd.startsWith('cd ') && cmd.includes('node ')) return 'restarting server';
       if (cmd.includes('npm run build')) return withProject('building', project);
       if (cmd.includes('npm run lint')) return withProject('linting', project);
       if (cmd.includes('npm run ')) {

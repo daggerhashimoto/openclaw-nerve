@@ -1023,6 +1023,18 @@ it.each([false, true])('does not show an empty state beside native attention (co
   expect(summariesMock.mock.calls.at(-1)?.[0].sessionKeys).not.toContain(FLEET[0].key);
 });
 
+it.each([false, true])('says in a working slot that its model fails, in the gateway’s words (compact=%s)', compact => {
+  const message = 'Provider temporarily unavailable. Retrying in 90s (6/8).';
+  const key = FLEET[0].key!;
+  sessionMock.mockReturnValue({
+    sessions: FLEET, sessionsLoading: false, busyState: { [key]: true },
+    agentStatus: { [key]: { status: 'THINKING', since: NOW, retry: { message, retryAt: Date.now() + 30_000 } } },
+  } as never);
+  renderSwitchboard(compact);
+  const slot = screen.getAllByTestId('working-slot').find(item => item.textContent?.includes('Retrying'))!;
+  expect(slot).toHaveTextContent('Provider temporarily unavailable. Retrying in 30s (6/8).');
+});
+
 it.each([false, true])('counts the same over a dropped line, until the new list is in (compact=%s)', compact => {
   const rows = [{ ...FLEET[0], agentStatus: { note: 'Choose the rollout', attention: 'hand', expiresAt: NOW + MINUTE } }, ...FLEET.slice(1)];
   const list = { sessions: rows, sessionsLoading: false, agentStatus: {}, busyState: {} };

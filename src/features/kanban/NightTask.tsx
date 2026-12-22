@@ -3,6 +3,7 @@ import { useSessionContext } from '@/contexts/SessionContext';
 import { nameHueStyle } from '@/lib/agentColors';
 import { isGranularLive } from '@/lib/paneState';
 import { getStatusMeta } from '@/features/sessions/statusUtils';
+import { RunRetryText } from '@/features/sessions/RunRetryText';
 import { assigneeName, priorityWord, RUN_WORD, RUN_WORD_CLASS } from './tone';
 import type { KanbanTask, TaskRunLink } from './types';
 
@@ -10,6 +11,7 @@ function LiveStep({ run }: { run: TaskRunLink }) {
   const { agentStatus } = useSessionContext();
   const state = (run.childSessionKey && agentStatus[run.childSessionKey]) || agentStatus[run.sessionKey];
   if (!state || !isGranularLive(state)) return null;
+  if (state.retry) return <RunRetryText retry={state.retry} short className="night-task-step" />;
   const meta = getStatusMeta(state);
   const summary = [meta.name, meta.text].filter(Boolean).join(' · ');
   return <span className="night-task-step" title={summary}>{summary}</span>;

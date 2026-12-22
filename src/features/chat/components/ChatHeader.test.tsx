@@ -38,6 +38,15 @@ describe('ChatHeader', () => {
     vi.clearAllMocks();
   });
 
+  it('says what the gateway says while it waits to ask a failing model again', () => {
+    vi.mocked(useModelEffort).mockReturnValue(defaultMockHook);
+    const retry = { message: 'Provider temporarily unavailable. Retrying in 90s (6/8).', retryAt: Date.now() + 30_000 };
+    render(<ChatHeader onAbort={mockOnAbort} isGenerating processingStage="thinking" retry={retry} agentName="Jen (main)" />);
+    const state = screen.getByTestId('chat-run-state');
+    expect(state).toHaveTextContent('Provider temporarily unavailable. Retrying in 30s (6/8).');
+    expect(state).not.toHaveTextContent('Thinking');
+  });
+
   it('renders the session header with the agent name and model selectors', () => {
     const mockUseModelEffort = vi.mocked(useModelEffort);
     mockUseModelEffort.mockReturnValue(defaultMockHook);

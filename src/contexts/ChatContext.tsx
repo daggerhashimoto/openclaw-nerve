@@ -21,9 +21,10 @@ import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { replyExcerpt } from '@/features/sessions/replyMarkers';
 import { useSessionContext } from './SessionContext';
 import { useSettings } from './SettingsContext';
-import { getSessionKey, type ChatEventPayload, type GatewayEvent, type Session } from '@/types';
+import { getSessionKey, type ChatEventPayload, type GatewayEvent, type RunRetry, type Session } from '@/types';
 import {
   getRootAgentSessionKey,
+  getSessionAgentId,
   isRootChildSession,
   isFrameOfRoom,
   isSubagentSessionKey,
@@ -35,6 +36,8 @@ import {
   sendChatMessage,
   historyRecordsSend,
   rowsHoldSendReply,
+  canSendAgain,
+  filesToSendAgain,
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
@@ -69,7 +72,9 @@ import { chatErrorText } from '@/features/chat/operations/chatError';
 import { SESSIONS_STALE_MESSAGE } from '@/features/sessions/staleSessions';
 import { isSessionLive } from '@/lib/paneState';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
-import type { RecoveryReason, RunReport, RunState } from '@/features/chat/operations';
+import type { RecoveryReason, RetryResult, RunReport, RunState, SentPrompt } from '@/features/chat/operations';
+import { writable } from '@/features/chat/intervention';
+import { carriesNoText, latestRetry, readRunRetry } from '@/lib/runRetry';
 
 import { useChatMessages, markLiveFinal, mergeFinalMessages, patchThinkingDuration, HISTORY_LIMIT } from '@/hooks/useChatMessages';
 import type { OlderHistoryStatus } from '@/hooks/useChatMessages';
@@ -111,7 +116,10 @@ interface ChatContextValue {
   isGenerating: boolean;
   stream: ChatStreamState;
   processingStage: ProcessingStage;
+  /** When the run on screen last said anything itself; 0 before it did. */
   lastEventTimestamp: number;
+  /** The run waits to ask a failing model again, until its next real frame. */
+  retry?: RunRetry | null;
   /** When the run on screen started (epoch ms) while generating; else null */
   runStartedAt: number | null;
   lastHeartbeatAt: number | null;
@@ -144,6 +152,13 @@ interface ChatContextValue {
   dismissReloadedHistory: () => void;
   /** True once the current room's history has been fetched, so an empty room can say so */
   historyLoaded: boolean;
+  /**
+   * The message this tab sent last here failed and can be sent again as a new turn (see `canSendAgain`).
+   * Null while anything runs, after a Stop, and while the gateway takes no message. `send` answers with
+   * the names of the files that can no longer be had, and then nothing went out; `withoutMissing` sends
+   * what is left. `refused` is what the gateway said to the last try.
+   */
+  failedTurn?: { key: string; refused?: string; send: (withoutMissing?: boolean) => Promise<RetryResult> } | null;
   /** Reset confirmation dialog state — rendered by the consumer, not the provider */
   showResetConfirm: boolean;
   confirmReset: () => Promise<void>;
@@ -151,7 +166,7 @@ interface ChatContextValue {
 }
 
 /** The fields that change with each frame of the run on screen, held apart so the shell does not render with them. */
-type ChatStreamFields = 'stream' | 'processingStage' | 'lastEventTimestamp' | 'activityLog' | 'currentToolDescription';
+type ChatStreamFields = 'stream' | 'processingStage' | 'lastEventTimestamp' | 'retry' | 'activityLog' | 'currentToolDescription';
 export type ChatStreamValue = Pick<ChatContextValue, ChatStreamFields>;
 type ChatStateValue = Omit<ChatContextValue, ChatStreamFields>;
 
@@ -174,10 +189,12 @@ function showsRunGoing(classified: NonNullable<ReturnType<typeof classifyStreamE
 const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected', 'Timeout']);
 const MAX_RESET_RUNS = 128;
 const NO_SESSIONS: Session[] = [];
+/** Rooms whose last message is kept with its files, for a turn that fails. */
+const MAX_SENT_KEPT = 8;
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const gateway = useGateway();
-  const { connectionState, rpc, subscribe, connectionEpoch, interventionAccess } = gateway;
+  const { connectionState, rpc, subscribe, connectionEpoch, viewerEpoch, interventionAccess } = gateway;
   const { currentSession, sessions: listedSessions, sessionsStale = false, roster, finishOpeningHistory, noteReply, replyMarkers, markSessionRead, resetRunsRef: sessionResets } = useSessionContext();
   const { soundEnabled, speak } = useSettings();
 
@@ -260,6 +277,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (runId === restoredLiveIdRef.current && restoredRunIdRef.current) ended.add(restoredRunIdRef.current);
     while (ended.size > 16) ended.delete(ended.values().next().value as string);
   }, []);
+  // The last message sent from this tab in each room, with its files, until its run ends well.
+  const sentRef = useRef(new Map<string, SentPrompt>());
+  /** A run ended. One that ends well settles its own message, and any that had failed before it: the chat went on. */
+  const noteSentEnd = useCallback((room: string, runId: string, well: boolean) => {
+    const sent = sentRef.current.get(room);
+    if (!sent) return;
+    if (well && (sent.key === runId || sent.failed)) sentRef.current.delete(room);
+    else if (!well && sent.key === runId) sentRef.current.set(room, { ...sent, failed: true });
+  }, []);
   const voiceSendSeqRef = useRef(0);
   const voiceRunRef = useRef<{ runId: string } | null>(null);
   const lastGatewaySeqRef = useRef<number | null>(null);
@@ -324,7 +350,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     endedRunsRef.current.has(id) || endedRunIdRef.current === id ||
     Boolean(runsRef.current.get(id)?.finalized) || heartbeatRuns.isHeartbeat(id), [heartbeatRuns]);
   const session = sessions.find(row => getSessionKey(row) === currentSession);
-  const { historyRpc, intervention, track, stop: handleAbort, clear: clearIntervention } =
+  const { historyRpc, intervention, track, stop: stopRun, clear: clearIntervention } =
     useIntervention(gateway, currentSession, session, selectedRun, isGenerating && !sessionsStale, unavailableRun, roster);
   const msgHook = useChatMessages({
     rpc: historyRpc,
@@ -378,6 +404,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setStream,
     setProcessingStage,
     setLastEventTimestamp,
+    setLastFrameAt,
+    setRetry,
     setActivityLog,
     addActivityEntry,
     completeActivityEntry,
@@ -390,6 +418,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     resetThinking,
     resetStreamState,
   } = streamHook;
+  // Whether the run on screen has sent a frame here, and what the last read of a run that has not said of it.
+  const heardRunRef = useRef(false);
+  const readProgressRef = useRef('');
   const {
     playCompletionPing,
     scheduleCompletionPing,
@@ -454,6 +485,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     // An older read must not report over a run this one put back on screen.
     if (!isGeneratingRef.current) runEpochRef.current += 1;
+    // A run no frame reaches here is heard of only through reads: one that brings something new is its last
+    // word, and one that says the same again is not.
+    const progress = snapshot ? [snapshot.runId, snapshot.text.length, snapshot.activity.length, snapshot.ended.size].join() : '';
+    if (!isGeneratingRef.current || (!heardRunRef.current && progress !== readProgressRef.current)) setLastFrameAt(Date.now());
+    readProgressRef.current = progress;
+    // The snapshot drops a wait once anything followed it, but it can be older than a wait shown live.
+    if (snapshot) setRetry(shown => snapshot.retry ? latestRetry(shown, snapshot.retry) : shown?.retryAt !== undefined && shown.retryAt > Date.now() ? shown : null);
     setIsGenerating(true);
     // Arms the stall watchdog, so a run no frame reaches is still read again.
     setLastEventTimestamp(Date.now());
@@ -528,7 +566,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       startThinking(snapshot.runId, startedAt);
       restoredThinkingRef.current = snapshot.runId;
     }
-  }, [getGeneration, heartbeatRuns, noteRunEnded, setLastEventTimestamp, setProcessingStage, setActivityLog, scheduleStreamingUpdate, startThinking, resetThinking, clearStreamBuffer, runClocks, observeRoomRunStart]);
+  }, [getGeneration, heartbeatRuns, noteRunEnded, setLastEventTimestamp, setLastFrameAt, setRetry, setProcessingStage, setActivityLog, scheduleStreamingUpdate, startThinking, resetThinking, clearStreamBuffer, runClocks, observeRoomRunStart]);
   useEffect(() => {
     runReadTokenRef.current = getGeneration;
     runReportRef.current = restoreRun;
@@ -573,6 +611,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // is kept under the snapshot's id, which its end frames may not name.
   useEffect(() => {
     if (isGenerating) return;
+    heardRunRef.current = false;
+    readProgressRef.current = '';
+    setLastFrameAt(0);
+    setRetry(null);
     setRunStartedAt(null);
     completedToolsRef.current.clear();
     restoredStageRef.current = null;
@@ -580,7 +622,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     restoredRunIdRef.current = null;
     restoredLiveIdRef.current = null;
     clearStreamBuffer();
-  }, [isGenerating, clearStreamBuffer]);
+  }, [isGenerating, clearStreamBuffer, setLastFrameAt, setRetry]);
 
   // ─── Reset transient state on session switch ──────────────────────────────
   useEffect(() => {
@@ -762,6 +804,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       runClocks.clearAll();
     }
   }, [connectionState, forgetRooms, runClocks, resetRunsRef]);
+  // The operator's words and files stay in this tab only while it is the same viewer's.
+  const viewer = connectionState === 'connected' || connectionState === 'reconnecting' ? viewerEpoch : null;
+  useEffect(() => () => { sentRef.current.clear(); }, [viewer]);
 
   // ─── Subscribe to the open session ────────────────────────────────────────
   // The gateway sends a run started outside the Control UI (a Telegram or
@@ -953,6 +998,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const resetRoom = classified.runId && resetRunsRef.current.get(classified.runId);
       if (resetRoom && isFrameOfRoom(room, resetRoom)) return;
       if (!isFrameOfRoom(classified.sessionKey, currentSk)) {
+        if (room && classified.runId && (classified.type === 'chat_final' || classified.type === 'chat_error')) {
+          for (const key of roomKeysForFrame(room)) noteSentEnd(key, classified.runId, classified.type === 'chat_final');
+        }
         // The unread mark can be clicked before history catches up. Only keep
         // completed assistant replies, without changing the open chat or playing TTS.
         if (room && classified.type === 'chat_final' && classified.chatPayload) {
@@ -1004,6 +1052,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
 
       const { type } = classified;
+      const retrying = readRunRetry(msg);
+      const noText = carriesNoText(msg);
+      // Everything a run sends is a sign of life, except an empty text frame: the gateway clears its
+      // preview with one while the model has said nothing. The same frame does not end a wait.
+      if (!noText && !(classified.runId && unavailableRun(classified.runId))) {
+        heardRunRef.current = true;
+        setLastFrameAt(Date.now());
+        setRetry(shown => (retrying ? latestRetry(shown, retrying) : null));
+      }
       // A frame of a run still going means something is running now, whatever an
       // earlier read said. Ignored frames, idle agent states and terminal frames
       // (which settle their run themselves) say nothing about that.
@@ -1109,8 +1166,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           setProcessingStage(prev => prev ?? 'thinking');
         }
 
+        if (type === 'run_retry') {
+          setProcessingStage('thinking');
+          setLastEventTimestamp(Date.now());
+          return;
+        }
+
         if (type === 'assistant_stream') {
-          setProcessingStage('streaming');
+          if (!noText) setProcessingStage('streaming');
           setLastEventTimestamp(Date.now());
           return;
         }
@@ -1221,6 +1284,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // A run emits several status frames; only one that arrives before any
         // text starts the turn, so a late one cannot wipe a live buffer.
         if (!run.finalized && !run.turnStarted) beginTurn(false);
+        else if (!run.finalized && retrying) setProcessingStage('thinking');
         return;
       }
 
@@ -1239,7 +1303,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
         run.turnStarted = true;
 
-        captureThinkingDuration();
+        if (!noText) captureThinkingDuration();
 
         const delta = extractStreamDelta(cp, run.bufferRaw);
         if (delta) {
@@ -1259,7 +1323,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             return;
           }
           scheduleStreamingUpdate(runId, run.bufferText);
-          setProcessingStage('streaming');
+          if (!noText) setProcessingStage('streaming');
+          // The words were taken back: nothing is being written.
+          else setProcessingStage(prev => (prev === null || (prev === 'streaming' && !run.bufferRaw) ? 'thinking' : prev));
         }
         return;
       }
@@ -1274,6 +1340,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           return;
         }
 
+        noteSentEnd(currentSk, runId, true);
         const endedJustBefore = endedRunIdRef.current === runId;
         if (endedJustBefore) endedRunIdRef.current = null;
         const isActiveRun = activeRunBefore !== null
@@ -1393,6 +1460,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // transcript row at all. Keep the reason on screen as a system line (its "Error:" opening
         // lights the pane red) instead of letting it vanish with the run.
         const errorText = chatErrorText(cp);
+        noteSentEnd(currentSk, runId, false);
         if (errorText && !noticedErrorRunsRef.current.has(runId)) {
           noticedErrorRunsRef.current.add(runId);
           while (noticedErrorRunsRef.current.size > 64) {
@@ -1469,10 +1537,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     observeRoomRunStart,
     scheduleHistoryRefresh,
     recordHeartbeat,
+    noteSentEnd,
+    setLastFrameAt,
+    setRetry,
   ]);
 
   // ─── Send message ─────────────────────────────────────────────────────────
-  const handleSend = useCallback(async (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload): Promise<SendResult> => {
+  // `quiet`: a refused send leaves no "Not sent" copy in the transcript, because its message is not in
+  // the composer and the caller offers it again.
+  const sendPrompt = useCallback(async (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload, quiet = false): Promise<SendResult> => {
     // Before the session list has answered no chat is open, and the gateway refuses a send without
     // one: the message stays with the operator and nothing goes into the transcript.
     if (!currentSessionRef.current) return { ok: false, error: 'No chat is open yet. Send it again in a moment.' };
@@ -1499,7 +1572,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.setAllMessages(prev => [...prev, userMsg]);
     msgHook.setMessages((prev: ChatMsg[]) => [...prev, userMsg]);
     setIsGenerating(true);
+    sentRef.current.delete(sendSession);
+    sentRef.current.set(sendSession, { key: tempId, text, images, uploadPayload });
+    if (sentRef.current.size > MAX_SENT_KEPT) sentRef.current.delete(sentRef.current.keys().next().value as string);
     if (!runOnScreen) {
+      setLastFrameAt(Date.now());
+      setRetry(null);
       const startedAt = runClocks.noteSend(sendSession);
       setRunStartedAt(startedAt);
       setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
@@ -1636,7 +1714,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       // The message went out and its answer was lost: the gateway may have taken it.
       const unconfirmed = UNCONFIRMED_SEND_ERRORS.has(errMsg);
-      if (sendSession === currentSessionRef.current) {
+      if (quiet && !unconfirmed && sendSession === currentSessionRef.current) {
+        const others = (m: ChatMsg) => m.tempId !== tempId;
+        msgHook.setAllMessages(prev => prev.filter(others));
+        msgHook.setMessages((prev: ChatMsg[]) => prev.filter(others));
+      } else if (sendSession === currentSessionRef.current) {
         const failMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: !unconfirmed, unconfirmed } : m;
         msgHook.setAllMessages(prev => prev.map(failMsg));
         msgHook.setMessages((prev: ChatMsg[]) => prev.map(failMsg));
@@ -1658,9 +1740,54 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
       return unconfirmed ? { ok: false, error: errMsg, unconfirmed: true, sendKey: idempotencyKey } : { ok: false, error: errMsg };
     }
-  }, [rpc, track, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking, runClocks, readTail, stageRead, restoreRun, recordHistoryHeartbeat, getGeneration, scheduleHistoryRefresh, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
+  }, [rpc, track, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, setLastFrameAt, setRetry, startThinking, runClocks, readTail, stageRead, restoreRun, recordHistoryHeartbeat, getGeneration, scheduleHistoryRefresh, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
+
+  const handleSend = useCallback((text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => (
+    sendPrompt(text, images, uploadPayload)
+  ), [sendPrompt]);
 
   // ─── Abort / Reset ────────────────────────────────────────────────────────
+  const canStop = intervention?.canStop === true;
+  const handleAbort = useCallback(async () => {
+    // A run that ends in an error after a Stop did not fail the operator: nothing is offered for it.
+    if (canStop) sentRef.current.delete(currentSessionRef.current);
+    await stopRun();
+  }, [canStop, stopRun]);
+
+  // ─── Send a failed turn again ─────────────────────────────────────────────
+  const idle = !isGenerating && connectionState === 'connected' && !sessionsStale
+    && !(session && (isSessionLive(session) || !writable(session)))
+    // A queued message still runs; one that was withdrawn does not.
+    && !intervention?.rows.some(row => row.state !== 'cancelled' && row.state !== 'revoked');
+  // `sentRef` changes with the frames that change the messages, and with a refusal.
+  const [refusals, setRefusals] = useState(0);
+  const sendAgain = useCallback(async (key: string, withoutMissing = false): Promise<RetryResult> => {
+    const room = currentSessionRef.current;
+    /** The message, while it is still the one to send: something may run by now, or another chat be open. */
+    const current = () => {
+      const sent = sentRef.current.get(room);
+      return room === currentSessionRef.current && !isGeneratingRef.current && sent?.key === key && canSendAgain(getAllMessages(), sent) ? sent : null;
+    };
+    const sent = current();
+    if (!sent) return { ok: false, error: 'The chat has moved on.' };
+    const { uploadPayload, missing } = await filesToSendAgain(sent, getSessionAgentId(room));
+    const rest = Boolean(sent.text.trim() || sent.images?.length || uploadPayload);
+    if (missing.length && !(withoutMissing && rest)) return { ok: false, missing, rest };
+    if (!current()) return { ok: false, error: 'The chat has moved on.' };
+    const result = await sendPrompt(sent.text, sent.images, uploadPayload, true);
+    if (result.ok || result.unconfirmed) return { ok: true };
+    // Not taken: the message waits as before, with its files and the reason.
+    sentRef.current.set(room, { ...sent, refused: result.error });
+    setRefusals(count => count + 1);
+    return { ok: false, error: result.error };
+  }, [getAllMessages, sendPrompt]);
+  const failedTurn = useMemo(() => {
+    void refusals;
+    const sent = sentRef.current.get(currentSession);
+    return idle && canSendAgain(msgHook.messages, sent)
+      ? { key: sent.key, refused: sent.refused, send: (withoutMissing?: boolean) => sendAgain(sent.key, withoutMissing) } : null;
+  }, [idle, msgHook.messages, currentSession, sendAgain, refusals]);
+
   const resetTarget = useRef<{ key: string; id?: string; epoch: number } | null>(null);
   const guarded = (interventionAccess?.guarded ?? Boolean(session?.sessionId)) || Array.isArray(session?.activeRunIds);
   const handleReset = useCallback(() => {
@@ -1706,6 +1833,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       for (const id of ids) resetRuns.set(id, resetSession);
       while (resetRuns.size > MAX_RESET_RUNS) resetRuns.delete(resetRuns.keys().next().value as string);
       if (!replaced || ids.has(runClocks.get(resetSession)?.runId ?? '')) runClocks.clear(resetSession);
+      sentRef.current.delete(resetSession);
       // Evict cached room and oversized-row state for the reset session even if the user switched rooms.
       msgHook.discardHistory(resetSession);
       // The old conversation's replies go with it, also those still owed a marker.
@@ -1789,10 +1917,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const streamValue = useMemo<ChatStreamValue>(() => ({
     stream: streamHook.stream,
     processingStage: streamHook.processingStage,
-    lastEventTimestamp,
+    lastEventTimestamp: streamHook.lastFrameAt,
+    retry: streamHook.retry,
     activityLog: streamHook.activityLog,
     currentToolDescription: streamHook.currentToolDescription,
-  }), [streamHook.stream, streamHook.processingStage, lastEventTimestamp, streamHook.activityLog, streamHook.currentToolDescription]);
+  }), [streamHook.stream, streamHook.processingStage, streamHook.lastFrameAt, streamHook.retry, streamHook.activityLog, streamHook.currentToolDescription]);
 
   const value = useMemo<ChatStateValue>(() => ({
     messages: msgHook.messages,
@@ -1803,6 +1932,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     handleAbort,
     handleReset,
     intervention,
+    failedTurn,
     loadHistory: loadHistory,
     prefetchHistory: msgHook.prefetchHistory,
     loadMore: msgHook.loadMore,
@@ -1827,6 +1957,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     handleAbort,
     handleReset,
     intervention,
+    failedTurn,
     loadHistory,
     msgHook.prefetchHistory,
     msgHook.loadMore,

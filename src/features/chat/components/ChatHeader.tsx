@@ -1,6 +1,8 @@
 import { nameHueStyle } from '@/lib/agentColors';
 import { ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, Phone, RotateCcw, Square } from 'lucide-react';
 import type { ProcessingStage } from '@/contexts/ChatContext';
+import type { RunRetry } from '@/types';
+import { RunRetryText } from '@/features/sessions/RunRetryText';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Pane } from '@/components/ui/Pane';
@@ -25,6 +27,8 @@ interface ChatHeaderProps {
   processingStage?: ProcessingStage;
   /** Description of the tool currently running, if any. */
   currentToolDescription?: string | null;
+  /** The run waits to ask a failing model again: said in place of the run state. */
+  retry?: RunRetry | null;
   /** Elapsed time of the current run in milliseconds. */
   elapsedMs?: number;
   /** File explorer toggle button shown on smaller layouts. */
@@ -67,6 +71,7 @@ export function ChatHeader({
   agentHue,
   processingStage = null,
   currentToolDescription = null,
+  retry,
   elapsedMs = 0,
   onToggleFileBrowser,
   isFileBrowserCollapsed = true,
@@ -248,7 +253,9 @@ export function ChatHeader({
           <Pane state={isGenerating ? 'live' : 'off'} hue={agentHue} />
           {isGenerating ? (
             <>
-              {showToolDescription ? (
+              {retry ? (
+                <RunRetryText retry={retry} className="w-0 min-w-0 flex-1 truncate text-live-text" />
+              ) : showToolDescription ? (
                 <span className="w-0 min-w-0 flex-1 truncate text-live-text" title={currentToolDescription ?? undefined}>
                   {currentToolDescription}
                 </span>

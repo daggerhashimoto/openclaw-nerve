@@ -26,6 +26,7 @@ import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
+import { carriesNoText, readRunRetry } from '@/lib/runRetry';
 import { gatewayLacks } from '@/lib/gatewayPolicy';
 import { isGatewayBusy, isGatewayRefusal } from '@/lib/gatewayRequestError';
 import { timeoutSignal } from '@/features/auth/connectDefaults';
@@ -1451,6 +1452,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           ? (msg.payload || {}) as AgentEventPayload
           : (msg.payload || {}) as ChatEventPayload;
 
+        // A failing model provider: the run waits, and the row says so until its next real frame. The
+        // gateway clears its preview with an empty text frame before it asks again, which is no writing.
+        const retry = readRunRetry(msg);
+        const noText = carriesNoText(msg);
+        if (retry) {
+          setGranularStatus(sk, { status: 'THINKING', retry, since: Date.now() });
+        } else if (!noText) {
+          setAgentStatus(prev => {
+            if (!prev[sk]?.retry) return prev;
+            const rest = { ...prev[sk] };
+            delete rest.retry;
+            return { ...prev, [sk]: rest };
+          });
+        }
+
         // Handle lifecycle events from CLI agents (Codex, Claude Code CLI)
         if (evt === 'agent') {
           const ap = typedPayload as AgentEventPayload;
@@ -1493,7 +1509,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             } else if (ap.data.phase === 'result') {
               setGranularStatus(sk, { status: 'THINKING', since: Date.now() });
             }
-          } else if (ap.stream === 'assistant') {
+          } else if (ap.stream === 'assistant' && !noText) {
             setGranularStatus(sk, { status: 'STREAMING', since: Date.now() });
           }
         }
@@ -1510,7 +1526,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             if (!night && isTopLevelAgentSessionKey(sk)) {
               markSessionUnread(sk);
             }
-          } else if (state === 'delta') {
+          } else if (state === 'delta' && !noText) {
             setGranularStatus(sk, { status: 'STREAMING', since: Date.now() });
             countStreamedText(sk, cp);
           } else if (state === 'final') {

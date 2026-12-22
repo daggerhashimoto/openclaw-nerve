@@ -18,6 +18,7 @@ import { explainToolUse } from '@/utils/explainToolUse';
 import { extractTTSMarkers } from '@/features/tts/useTTS';
 import { extractChartMarkers } from '@/features/charts/extractCharts';
 import type { ChartData } from '@/features/charts/extractCharts';
+import { readRunRetry } from '@/lib/runRetry';
 
 // ─── Agent states that indicate active processing ──────────────────────────────
 const ACTIVE_STATES = new Set([
@@ -41,6 +42,7 @@ export type StreamEventType =
   | 'agent_tool_result'
   | 'tool_item_end'
   | 'agent_state'
+  | 'run_retry'
   | 'chat_started'
   | 'chat_status'
   | 'chat_delta'
@@ -136,6 +138,9 @@ export function classifyStreamEvent(event: GatewayEvent): ClassifiedEvent | null
       }
       return { ...base, type: 'ignore' };
     }
+
+    // The model provider failed and the gateway waits before it asks again
+    if (readRunRetry(event)) return { ...base, type: 'run_retry' };
 
     // Agent state changes (thinking, tool_use, etc.)
     const agentState = ap.state || ap.agentState;

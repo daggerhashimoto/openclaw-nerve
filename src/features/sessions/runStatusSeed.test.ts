@@ -76,4 +76,11 @@ describe('seededRunStatus', () => {
     const res = history('', call(1, NOW + 5_000, 'tc-1', 'exec', { command: 'ls' }));
     expect(seededRunStatus(res, NOW)?.status.since).toBe(NOW);
   });
+
+  it('starts from the wait of a run whose model provider fails, and only when it is the last thing said', () => {
+    const retrying = { stream: 'run_status', ts: NOW, data: { phase: 'retrying', message: 'Provider temporarily unavailable. Retrying in 40s (5/8).', retryAt: NOW + 40_000 } };
+    const seed = (events: unknown[], text = '') => seededRunStatus({ messages: [], sessionInfo: { hasActiveRun: true }, inFlightRun: { runId: 'r', text, startedAt: NOW, events } } as never, NOW)?.status;
+    expect(seed([retrying], 'Half a sen')).toMatchObject({ status: 'THINKING', retry: { message: retrying.data.message, retryAt: NOW + 40_000 } });
+    expect(seed([retrying, { stream: 'run_status', ts: NOW, data: { phase: 'starting_model' } }])?.retry).toBeUndefined();
+  });
 });

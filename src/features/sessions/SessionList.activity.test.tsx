@@ -34,6 +34,19 @@ const metaLines = (container: HTMLElement) => Array.from(container.querySelector
 describe('SessionList live rows', () => {
   afterEach(() => { vi.useRealTimers(); });
 
+  it.each([false, true])('says that a row waits for its model, with the time left (night=%s)', (night) => {
+    const key = MAIN.sessionKey!;
+    const retry = { message: 'Provider temporarily unavailable. Retrying in 90s (6/8).', retryAt: Date.now() + 30_000 };
+    const props = { night, busyState: { [key]: true }, agentStatus: { [key]: at({ status: 'THINKING', retry }) } };
+    const { container, update } = renderList(props);
+    // A narrow row keeps the part with the time; the whole sentence is in its title and its pane's name.
+    expect(screen.getByText('Retrying in 30s (6/8).')).toBeInTheDocument();
+    expect(screen.getAllByTitle(retry.message).length).toBeGreaterThan(0);
+    expect(screen.getByRole('img', { name: retry.message })).toHaveAttribute('data-state', 'live');
+    update({ agentStatus: { [key]: at({ status: 'THINKING' }) } });
+    expect(container).not.toHaveTextContent('Retrying');
+  });
+
   it('shows a thinking row as a turning square named Thinking', () => {
     const { container } = renderList({
       busyState: { [MAIN.sessionKey!]: true },

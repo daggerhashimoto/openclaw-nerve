@@ -8,6 +8,7 @@ import { MetaSwap } from '@/components/ui/MetaSwap';
 import { MorphPane } from '@/components/ui/MorphPane';
 import { paneActivity, paneActivityLabel, paneStateLabel, sessionPaneState, type PaneState } from '@/lib/paneState';
 import { getStatusMeta } from './statusUtils';
+import { RunRetryText } from './RunRetryText';
 import { ChevronRight, ChevronDown, EllipsisVertical, MailCheck, Palette, PenLine, Pin, PinOff, SlidersHorizontal, Square, Trash2 } from 'lucide-react';
 import { SessionInfoPanel } from './SessionInfoPanel';
 import { AGENT_HUES } from '@/lib/agentColors';
@@ -378,6 +379,7 @@ export const SessionNode = memo(function SessionNode({
       : isCronRun
         ? 'cron run'
         : session.model?.split('/').pop();
+  const retry = isLive && !(isCron || isCronRun) ? granularStatus?.retry : undefined;
   const liveMeta = isLive && granularStatus && !(isCron || isCronRun) ? getStatusMeta(granularStatus) : null;
   const progress = liveMeta?.name
     ? [liveMeta.name, liveMeta.text].filter(Boolean).join(' · ')
@@ -459,7 +461,7 @@ export const SessionNode = memo(function SessionNode({
             tokens={activityTokens}
             hue={hue}
             label={isLive
-              ? paneActivityLabel(activity, granularStatus?.toolName)
+              ? retry?.message ?? paneActivityLabel(activity, granularStatus?.toolName)
               : paneState === 'off' ? paneStateLabel(paneState) : undefined}
           />
           <input
@@ -506,7 +508,7 @@ export const SessionNode = memo(function SessionNode({
             tokens={activityTokens}
             hue={hue}
             label={isLive
-              ? paneActivityLabel(activity, granularStatus?.toolName)
+              ? retry?.message ?? paneActivityLabel(activity, granularStatus?.toolName)
               : paneState === 'off' ? paneStateLabel(paneState) : undefined}
           />
 
@@ -521,7 +523,9 @@ export const SessionNode = memo(function SessionNode({
                 {label}
               </span>
               {night && hasChildren && <small className="night-family-count" title={childCount + ' direct children'}>{childCount}</small>}
-              {meta && (
+              {retry && !detail ? (
+                <RunRetryText retry={retry} short className={cn('min-w-0 shrink-[3] truncate text-[0.8rem]', isActive ? 'text-foreground/85' : 'text-muted-foreground')} />
+              ) : meta && (
                 <MetaSwap
                   name={meta.name}
                   text={meta.text}
@@ -544,7 +548,9 @@ export const SessionNode = memo(function SessionNode({
                 </span>
               )}
             </span>
-            {detail && <span className="night-preview" data-live={isLive} title={detail}>{detail}</span>}
+            {detail && (retry
+              ? <span className="night-preview" data-live={isLive}><RunRetryText retry={retry} short /></span>
+              : <span className="night-preview" data-live={isLive} title={detail}>{detail}</span>)}
           </SessionInfoPanel>
 
           {/* Right-aligned state: live work shows its token count, unread waits on you, otherwise idle */}

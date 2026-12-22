@@ -11,7 +11,7 @@ import {
   markToolCompleted,
   appendActivityEntry,
 } from '@/features/chat/operations';
-import type { AgentEventPayload } from '@/types';
+import type { AgentEventPayload, RunRetry } from '@/types';
 import type { ProcessingStage, ActivityLogEntry, ChatStreamState } from '@/contexts/ChatContext';
 
 // ─── Internal types ─────────────────────────────────────────────────────────────
@@ -29,6 +29,10 @@ export function useChatStreaming() {
   const [stream, setStream] = useState<ChatStreamState>({ html: '', isRecovering: false, recoveryReason: null });
   const [processingStage, setProcessingStage] = useState<ProcessingStage>(null);
   const [lastEventTimestamp, setLastEventTimestamp] = useState<number>(0);
+  // The last word of the run itself. The time above also moves when a read finds the run still going,
+  // to arm the watchdog, so it cannot say how long the model has been silent.
+  const [lastFrameAt, setLastFrameAt] = useState<number>(0);
+  const [retry, setRetry] = useState<RunRetry | null>(null);
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
 
   // Thinking duration tracking (gateway doesn't stream thinking content)
@@ -166,6 +170,8 @@ export function useChatStreaming() {
   const resetStreamState = useCallback(() => {
     setStream({ html: '', isRecovering: false, recoveryReason: null });
     setProcessingStage(null);
+    setLastFrameAt(0);
+    setRetry(null);
     setActivityLog([]);
     setLastEventTimestamp(0);
     clearScheduledStreamFlush();
@@ -187,6 +193,10 @@ export function useChatStreaming() {
     setProcessingStage,
     lastEventTimestamp,
     setLastEventTimestamp,
+    lastFrameAt,
+    setLastFrameAt,
+    retry,
+    setRetry,
     activityLog,
     setActivityLog,
     currentToolDescription,
@@ -213,6 +223,8 @@ export function useChatStreaming() {
     stream,
     processingStage,
     lastEventTimestamp,
+    lastFrameAt,
+    retry,
     activityLog,
     currentToolDescription,
     setStream,

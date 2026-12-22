@@ -10,6 +10,7 @@ import { replyIndex } from '@/features/sessions/replyMarkers';
 import type { ChatMsg } from '@/features/chat/types';
 import { sessionPaneState } from '@/lib/paneState';
 import { fleetCounts } from '@/lib/paneState';
+import { failingRun } from '@/test/fixtures/failingRun';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from '@/features/sessions/pinnedSessions';
 
@@ -4156,6 +4157,41 @@ describe('SessionContext', () => {
       emit(DESIGNER, { state: 'delta', replace: true, deltaText: 'x'.repeat(1_000 * 4 + 200) });
       expect(rows()).toBe('0|9000 1050|3000');
     });
+  });
+
+  it('says of a run in another room that its model fails, until its next real frame', async () => {
+    const KEY = 'agent:reviewer:main';
+    let status: ReturnType<typeof useSessionContext>['agentStatus'][string] | undefined;
+    const seen: Array<string | undefined> = [];
+    function Probe() {
+      const { agentStatus } = useSessionContext();
+      useEffect(() => { status = agentStatus[KEY]; seen.push(status?.status); }, [agentStatus]);
+      return null;
+    }
+    render(<SessionProvider><Probe /></SessionProvider>);
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 }));
+    const emit = (...frames: GatewayEvent[]) => act(() => { for (const frame of frames) subscribedHandler?.(frame); });
+    const run = failingRun(KEY, 'chat-run', 'gateway-run');
+    emit(...run.attempt());
+    expect(status).toMatchObject({ status: 'THINKING' });
+    for (const n of [1, 2]) {
+      emit(...run.wait(n, 6_000));
+      const retry = { message: `Provider temporarily unavailable. Retrying in 6s (${n}/8).` };
+      expect(status?.retry).toMatchObject(retry);
+      emit(run.clear());
+      expect(status?.retry).toMatchObject(retry);
+      // The new attempt says so in a status frame first; that is a real one.
+      emit(run.attempt()[0]);
+      expect(status?.retry).toBeUndefined();
+      emit(...run.attempt());
+    }
+    expect(new Set(seen)).toEqual(new Set([undefined, 'THINKING']));
+    emit(...run.wait(3, 6_000), ...run.write('Here'));
+    expect(status).toMatchObject({ status: 'STREAMING' });
+    expect(status?.retry).toBeUndefined();
+    emit(...run.wait(4, 6_000), ...run.fail('It is down'));
+    expect(status).toMatchObject({ status: 'ERROR' });
+    expect(status?.retry).toBeUndefined();
   });
 
   it('drops the granular statuses held across a reconnect once the refreshed snapshot decides', async () => {

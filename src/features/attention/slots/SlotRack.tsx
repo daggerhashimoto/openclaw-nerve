@@ -17,6 +17,7 @@ import { MetaSwap, type MetaParts } from '@/components/ui/MetaSwap';
 import { MorphPane } from '@/components/ui/MorphPane';
 import { Pane } from '@/components/ui/Pane';
 import { getStatusMeta } from '@/features/sessions/statusUtils';
+import { RunRetryText } from '@/features/sessions/RunRetryText';
 import { nameHueStyle } from '@/lib/agentColors';
 import { timeAgo } from '@/lib/formatting';
 import { paneActivity, paneActivityLabel } from '@/lib/paneState';
@@ -129,7 +130,7 @@ function SlotMark({
       toolSeq={live.status.toolSeq}
       tokens={live.tokens}
       hue={hue}
-      label={paneActivityLabel(act, live.status.toolName)}
+      label={live.status.retry?.message ?? paneActivityLabel(act, live.status.toolName)}
     />
   );
 }
@@ -218,6 +219,7 @@ function SlotCell({
   const age = elapsedLabel(slot.since, now);
   const quietFor = slot.quietSince !== undefined ? timeAgo(slot.quietSince, now) : null;
   const tool = slot.state === 'live' && live ? cleanToolParts(live.status) : null;
+  const retry = slot.state === 'live' ? live?.status.retry : undefined;
   const sublineText = !tool ? slot.gist : undefined;
   const stale = actions.night && actions.connected === false;
 
@@ -279,6 +281,8 @@ function SlotCell({
       <div className="flex min-w-0 items-baseline justify-between gap-2 pl-[1.45rem] text-[0.8rem] text-muted-foreground">
         {stale ? (
           <span className="min-w-0 truncate">Disconnected · last known activity</span>
+        ) : retry ? (
+          <RunRetryText retry={retry} className="min-w-0 flex-1 truncate" />
         ) : tool ? (
           <MetaSwap
             name={tool.name}
@@ -729,7 +733,9 @@ function PhoneSlotLead({
       <SlotProgress slot={slot} />
       {tool && (
         <div className="flex min-w-0 items-center gap-2">
-          <MetaSwap name={tool.name} text={tool.text} className="min-w-0 flex-1 truncate font-mono text-[0.8rem] text-foreground" />
+          {live?.status.retry
+            ? <RunRetryText retry={live.status.retry} className="min-w-0 flex-1 text-[0.8rem] text-foreground" />
+            : <MetaSwap name={tool.name} text={tool.text} className="min-w-0 flex-1 truncate font-mono text-[0.8rem] text-foreground" />}
         </div>
       )}
     </div>

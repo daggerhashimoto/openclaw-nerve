@@ -7,7 +7,8 @@
  * room opened mid-run has no other word of what happened before it opened.
  */
 import type { ActivityLogEntry, ProcessingStage } from '@/contexts/ChatContext';
-import type { AgentToolStreamData, ChatHistoryResponse } from '@/types';
+import type { AgentToolStreamData, ChatHistoryResponse, RunRetry } from '@/types';
+import { readRetryStatus } from '@/lib/runRetry';
 import { ACTIVITY_KEPT, appendActivityEntry, buildActivityLogEntry, describeToolResult, trimActivity } from './streamEventHandler';
 
 export interface InFlightRun {
@@ -22,6 +23,8 @@ export interface InFlightRun {
   ended: ReadonlyMap<string, number>;
   /** A tool call is still out */
   toolRunning: boolean;
+  /** The run waits to ask a failing model again */
+  retry: RunRetry | null;
 }
 
 /**
@@ -67,6 +70,7 @@ function parseInFlightRun(value: unknown): InFlightRun | null {
     activity: calls,
     ended: endedCalls(events),
     toolRunning: calls.some((entry) => entry.phase === 'running'),
+    retry: readRetryStatus(events.filter((event) => (event as { stream?: unknown } | null)?.stream === 'run_status').at(-1)?.data),
   };
 }
 
@@ -150,5 +154,6 @@ export function mergeActivity(
 /** The stage a restored run is in: a tool call still out, reply text coming, or neither yet. */
 export function stageOfRun(run: InFlightRun): ProcessingStage {
   if (run.toolRunning) return 'tool_use';
+  if (run.retry) return 'thinking';
   return run.text ? 'streaming' : 'thinking';
 }

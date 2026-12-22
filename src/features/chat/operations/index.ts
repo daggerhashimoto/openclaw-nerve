@@ -9,6 +9,8 @@ export {
 } from './loadHistory';
 export { buildUserMessage, sendChatMessage } from './sendMessage';
 export type { ChatSendAck, ChatSendStatus } from './sendMessage';
+export { canSendAgain, filesToSendAgain } from './retryTurn';
+export type { RetryResult, SentPrompt } from './retryTurn';
 export {
   classifyCommittedRow,
   classifyStreamEvent,

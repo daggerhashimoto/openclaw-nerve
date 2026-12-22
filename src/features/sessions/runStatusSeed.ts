@@ -40,7 +40,7 @@ export function seededRunStatus(res: ChatHistoryResponse | null | undefined, now
       status: {
         status: 'THINKING',
         toolName: out.toolName,
-        ...(out.description && out.description !== out.toolName ? { toolDescription: out.description } : {}),
+        toolDescription: out.explanation,
         ...toolSeq,
         since: at(out.startedAt),
       },

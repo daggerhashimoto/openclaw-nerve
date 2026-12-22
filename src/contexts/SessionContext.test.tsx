@@ -3656,18 +3656,18 @@ describe('SessionContext', () => {
     expect(state()).toBe('THINKING|-|0|-');
 
     toolStart('src/a.ts');
-    expect(state()).toBe('THINKING|read|1|reading src/a.ts');
+    expect(state()).toBe('THINKING|read|1|Reading a.ts');
     toolResult();
     expect(state()).toBe('THINKING|-|1|-');
 
     // The same tool again, with the same arguments: a new call, not a repeat
     toolStart('src/a.ts');
-    expect(state()).toBe('THINKING|read|2|reading src/a.ts');
+    expect(state()).toBe('THINKING|read|2|Reading a.ts');
     // Two starts with no result between, and the second one's description
     toolStart('src/b.ts');
-    expect(state()).toBe('THINKING|read|3|reading src/b.ts');
+    expect(state()).toBe('THINKING|read|3|Reading b.ts');
     toolStart('src/b.ts');
-    expect(state()).toBe('THINKING|read|4|reading src/b.ts');
+    expect(state()).toBe('THINKING|read|4|Reading b.ts');
 
     // Text after the call keeps the count; the same text again changes nothing
     emit('chat', { sessionKey: KEY, runId: 'run-1', state: 'delta', deltaText: 'Done' });
@@ -3679,7 +3679,14 @@ describe('SessionContext', () => {
     emit('chat', { sessionKey: KEY, runId: 'run-2', state: 'started' });
     expect(state()).toBe('THINKING|-|0|-');
     toolStart('src/c.ts');
-    expect(state()).toBe('THINKING|read|1|reading src/c.ts');
+    expect(state()).toBe('THINKING|read|1|Reading c.ts');
+
+    // A command is told in the words of the chat's live line: what it is for, or the agent's own label
+    const exec = (args: Record<string, unknown>) => emit('agent', { ...run, runId: 'run-2', stream: 'tool', data: { phase: 'start', name: 'exec', args } });
+    exec({ command: 'cd /srv/app && node scripts/report.mjs' });
+    expect(state()).toBe('THINKING|exec|2|Running report.mjs');
+    exec({ command: 'cd /srv/app && node scripts/report.mjs', title: 'Read the task board' });
+    expect(state()).toBe('THINKING|exec|3|Read the task board');
   });
 
   it('adds up the text an agent writes as tokens, reported about twice a second, and starts over with each run', async () => {

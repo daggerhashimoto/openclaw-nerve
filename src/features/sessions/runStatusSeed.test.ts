@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { describeToolUse } from '@/utils/helpers';
 import { seededRunStatus } from './runStatusSeed';
 
 const T0 = 1_795_995_389_831;
@@ -34,7 +33,7 @@ describe('seededRunStatus', () => {
       status: {
         status: 'THINKING',
         toolName: 'exec',
-        toolDescription: describeToolUse('exec', { command: 'sleep 25' }),
+        toolDescription: 'Waiting',
         toolSeq: 2,
         since: T0 + 2_000,
       },

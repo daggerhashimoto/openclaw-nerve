@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The task progress card above the chat goes away once every step is complete and the run has ended, and a finished card no longer comes back when the page loads. Closing a card with X now lasts for that task: this browser remembers it across reloads and later runs, for as long as the agent keeps working through the same plan. When the card's run has ended and you have write access, X also clears the card from OpenClaw, so your other devices stop showing it. Unfinished, paused and note-only cards stay until you close them. A card with a new plan shows again, and so does a note without steps that a later run saves
 - Escape closes the cron job form. It stopped the reply running in the chat behind it and left the form open, and on a small screen it closed the whole workspace panel. The shortcuts for the command palette, the file panel and chat search wait while the form is open too, and a picture pasted over any dialog no longer lands in the message behind it
 - The "Back to Desk" bar no longer sits above a chat opened from the Desk in Workbench Night. The Desk chip in the top bar and the phone's back button lead there
+- The agents list and the Desk say what an agent is doing in the same words as the chat: the label it gave its command, or what the command is for. They said "restarting server" for any command that changed folder and ran a Node script
 
 ## [1.7.0] - 2026-12-19
 

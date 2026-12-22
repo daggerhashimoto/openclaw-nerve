@@ -91,7 +91,7 @@ export class ModelsStore {
     drafts: NO_DRAFTS, failures: new Map(), saving: false, receipt: null,
   };
   private readonly listeners = new Set<() => void>();
-  private reading: Promise<void> | null = null;
+  private reading: Promise<boolean> | null = null;
   /** Counts the saves, so a read can tell that one ended after it began. */
   private saves = 0;
   /** When the settings were last read in this page's life; 0 before that. */
@@ -113,20 +113,20 @@ export class ModelsStore {
     return this.state.view && buildBoard(this.state.view);
   }
 
-  /** Read the settings from the gateway. A read already on its way answers for this one too. */
-  readonly load = (options: { again?: boolean } = {}): Promise<void> => {
+  /** Read the settings from the gateway; true when they came. A read already on its way answers for this one too. */
+  readonly load = (options: { again?: boolean } = {}): Promise<boolean> => {
     if (options.again) forgetGatewayRouteAnswer(MODEL_SETTINGS_URL);
     this.reading ??= this.read().finally(() => { this.reading = null; });
     return this.reading;
   };
 
   /** Read what is there now: a read already on its way may have been asked too early, so it does not count. */
-  readonly reload = async (): Promise<void> => {
+  readonly reload = async (): Promise<boolean> => {
     await this.reading;
-    await this.load();
+    return this.load();
   };
 
-  private async read(): Promise<void> {
+  private async read(): Promise<boolean> {
     const { saves } = this;
     /** What was read while a save was on its way can be from before it. The read after the save counts. */
     const isStale = () => this.state.saving || saves !== this.saves;
@@ -136,19 +136,21 @@ export class ModelsStore {
       const body = await res.json().catch(() => null) as (ModelSettingsView & { ok: boolean; error?: string }) | null;
       if (isGatewayUnsupported(body)) {
         this.set({ loading: false, unavailable: true, error: null });
-        return;
+        return false;
       }
       if (isStale()) {
         this.set({ loading: false });
-        return;
+        return false;
       }
       if (!res.ok || !body?.ok) throw new Error(body?.error || `Nerve answered ${res.status}.`);
       this.readAt = Date.now();
       remember(body);
       learnModels(body.models);
       this.arrive(body);
+      return true;
     } catch (err) {
       this.set({ loading: false, error: reasonOf(err) });
+      return false;
     }
   }
 

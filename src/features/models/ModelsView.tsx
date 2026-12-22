@@ -152,6 +152,8 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [pickedAs, setPickedAs] = useState<PickedAs | null>(null);
   const [moved, setMoved] = useState<MovedEffort | null>(null);
+  /** The last request that is dealt with. */
+  const [appliedRequest, setAppliedRequest] = useState<number | null>(null);
   const [hot, setHotKeys] = useState<ReadonlySet<string>>(NOTHING_HOT);
   const setHot = useCallback((keys: readonly string[]) => setHotKeys(keys.length > 0 ? new Set(keys) : NOTHING_HOT), []);
   const [query, setQuery] = useState('');
@@ -172,6 +174,8 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     const add = withModifier || isCollecting;
     if (add) setCollects(true);
     setMoved(null);
+    // A request still waiting for its place must not take over from what is picked by hand.
+    if (request) setAppliedRequest(request.nonce);
     // What was under the pointer can be gone with what is picked, and then never says that it left.
     setHotKeys(NOTHING_HOT);
     setPickedAs(add ? null : as);
@@ -185,7 +189,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
       }
       return next;
     });
-  }, [isCollecting]);
+  }, [isCollecting, request]);
 
   /** When what had the focus is gone, give it to the setter if that is open, else to where it was in the room. */
   const returnFocus = useCallback(() => {
@@ -214,7 +218,6 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     (setter?.querySelector<HTMLElement>('input:checked') ?? setter?.querySelector<HTMLElement>('input, button'))?.focus({ preventScroll: true });
   }, [isOpen, isOver, picked]);
 
-  const [appliedRequest, setAppliedRequest] = useState<number | null>(null);
   /** A request whose place was still not there after a read made for it. */
   const [lostRequest, setLostRequest] = useState<number | null>(null);
   let searchedRequest: number | null = null;
@@ -240,7 +243,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   useEffect(() => {
     if (searchedRequest === null) return;
     let isWanted = true;
-    void store.reload().then(() => { if (isWanted) setLostRequest(searchedRequest); });
+    void store.reload().then((isRead) => { if (isWanted && isRead) setLostRequest(searchedRequest); });
     return () => { isWanted = false; };
   }, [searchedRequest, store]);
   const scrolledTo = useRef<number | null>(null);

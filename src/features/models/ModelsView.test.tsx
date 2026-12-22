@@ -122,11 +122,10 @@ describe('ModelsView', () => {
     fireEvent.click(place('Kim, Default: Claude Opus 5.6, xhigh'), { ctrlKey: true });
     await userEvent.click(setter().getByRole('radio', { name: 'low' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save 2' }));
-    expect(await screen.findByText(/The other one is saved\./)).toBeInTheDocument();
-    expect(screen.getByText('Saved with a note.')).toBeInTheDocument();
+    expect(await screen.findByText('The other one is saved. Saved with a note.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(saves[1].map(({ target }) => target)).toEqual([{ kind: 'main', agentId: 'main' }]);
-    expect(await screen.findByText(/The other one is put back\./)).toBeInTheDocument();
+    expect(await screen.findByText(/^The other one is put back\./)).toBeInTheDocument();
     expect(screen.getByText('Not saved')).toBeInTheDocument();
     expect(screen.getByText('Kim, Pulse: It cannot run on that.')).toBeInTheDocument();
   });
@@ -193,6 +192,34 @@ describe('ModelsView', () => {
     rerender(<ModelsView {...props} request={{ nonce: 8, cronId: 'gone' }} />);
     await waitFor(() => expect(screen.queryByRole('region', { name: /, / })).not.toBeInTheDocument());
     expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 1);
+  });
+
+  it('goes on looking for it when the gateway cannot be read, unless something else is picked by hand', async () => {
+    const { state } = serve(fleet());
+    const { rerender } = await show();
+    const withNew = fleet((view) => { view.crons!.push({ ...view.crons![0], id: 'new', name: 'Brand new' }); });
+    const ask = async (nonce: number) => {
+      state.view = { status: 502, body: { ok: false, error: 'Gateway connection closed' } };
+      rerender(<ModelsView {...props} request={{ nonce, cronId: 'new' }} />);
+      await screen.findByRole('alert');
+    };
+    await ask(7);
+    state.view = withNew;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('region', { name: 'Kim, Brand new' })).toBeInTheDocument();
+
+    state.view = fleet();
+    vi.setSystemTime(Date.now() + 60_000);
+    rerender(<ModelsView {...props} active={false} />);
+    rerender(<ModelsView {...props} />);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Kim, Brand new/ })).not.toBeInTheDocument());
+    await ask(8);
+    await userEvent.click(place(/^Gizmo, Default/));
+    state.view = withNew;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: /^Kim, Brand new/ })).toHaveAttribute('aria-pressed', 'false');
+    expect(place(/^Gizmo, Default/)).toHaveAttribute('aria-pressed', 'true');
+    vi.useRealTimers();
   });
 
   it('selects an agent\'s paused crons as what they are', async () => {

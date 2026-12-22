@@ -654,8 +654,8 @@ html[data-theme="light"] .models-setter[data-drafted="true"] .models-step[data-u
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-operator) 30%, var(--color-border));
   animation: none;
 }
-/* The place being changed is named right above, so the bar only says that it is not saved. */
-.models-over .models-bar-words > span:not(.text-destructive) {
+/* The place being changed is named right above, so the bar only says that it is not saved, why not and what else was. */
+.models-over .models-bar-words > span:not(.text-destructive, .models-bar-rest) {
   display: none;
 }
 

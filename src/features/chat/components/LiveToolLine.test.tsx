@@ -106,7 +106,9 @@ describe('LiveToolLine', () => {
     pass(100);
     rerender(<LiveToolLine entries={[call('a'), ended('b'), ended('c')]} />);
     expect(line()).toHaveTextContent('Reading c.ts+1 more');
-    pass(600);
+    pass(899);
+    expect(line()).toHaveTextContent('Reading c.ts+1 more');
+    pass(1);
     expect(line()).toHaveTextContent('Reading a.ts');
     expect(line()).not.toHaveTextContent('more');
   });
@@ -141,6 +143,58 @@ describe('LiveToolLine', () => {
   it('shortens a long script in the tooltip', () => {
     render(<LiveToolLine entries={[call('a', { description: 'x'.repeat(5000) })]} />);
     expect(screen.getByText('Reading a.ts').title).toHaveLength(301);
+  });
+
+  it('keeps moving through a burst of calls too short to be seen running', () => {
+    const calls = Array.from({ length: 20 }, (_, i) => call(`c${i}`, {
+      phase: 'completed', startedAt: NOW + 1000 + i * 400, completedAt: NOW + 1001 + i * 400,
+    }));
+    const { rerender } = render(<LiveToolLine entries={[call('first')]} />);
+    pass(1000);
+    const seen = new Set<string>();
+    calls.forEach((_, i) => {
+      rerender(<LiveToolLine entries={[ended('first', 1000), ...calls.slice(0, i + 1)].slice(-6)} />);
+      pass(400);
+      seen.add(line().textContent ?? '');
+      expect(line()).toHaveAttribute('data-state', 'live');
+    });
+    expect(seen.size).toBeGreaterThan(8);
+    pass(900);
+    expect(line()).toHaveTextContent('Reading c19.ts0.0s');
+    expect(line()).toHaveAttribute('data-state', 'off');
+  });
+
+  it('goes straight to the next call instead of flashing the script around it', () => {
+    const script = call('script', { explanation: 'Running a short script' });
+    const inner = (id: string, over: Partial<ActivityLogEntry> = {}) => call(id, { parentId: 'script', ...over });
+    const { rerender } = render(<LiveToolLine entries={[script, inner('a')]} />);
+    expect(line()).toHaveTextContent('Reading a.ts');
+    expect(line()).not.toHaveTextContent('more');
+    pass(2000);
+    rerender(<LiveToolLine entries={[script, inner('a', { phase: 'completed', completedAt: NOW + 2000 })]} />);
+    pass(300);
+    expect(line()).toHaveTextContent('Reading a.ts');
+    rerender(<LiveToolLine entries={[script, inner('a', { phase: 'completed', completedAt: NOW + 2000 }), inner('b')]} />);
+    pass(0);
+    expect(line()).toHaveTextContent('Reading b.ts');
+    expect(line()).not.toHaveTextContent('more');
+  });
+
+  it('counts the calls a script makes, not the script', () => {
+    render(<LiveToolLine entries={[call('script'), call('a', { parentId: 'script' }), call('b', { parentId: 'script' })]} />);
+    expect(line()).toHaveTextContent('Reading b.ts+1 more');
+  });
+
+  it('stops the clock when the call ends, not when the light goes out', () => {
+    const at = (entries: ActivityLogEntry[]) => <RunClock start={NOW} visible><LiveToolLine entries={entries} /></RunClock>;
+    const { rerender } = render(at([call('a')]));
+    pass(3900);
+    rerender(at([ended('a', 3900)]));
+    pass(800);
+    expect(line()).toHaveAttribute('data-state', 'live');
+    expect(line()).toHaveTextContent('Reading a.ts00:03');
+    pass(100);
+    expect(line()).toHaveTextContent('Reading a.ts3.9s');
   });
 
   it('starts its clock at two seconds', () => {

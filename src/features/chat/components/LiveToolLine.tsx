@@ -1,46 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ActivityLogEntry } from '@/contexts/ChatContext';
 import { Pane } from '@/components/ui/Pane';
-import { formatDuration } from '../utils';
+import { formatClock, formatDuration } from '../utils';
 import { RunTime } from './RunClock';
 
 /** The least time one text stays up, so a burst of quick calls can still be read. */
 const HOLD_MS = 700;
-/** How long the line stays lit after a call ends: the next one usually starts within it. */
+/** How long to wait for a next call, which usually starts within it, before going dark or back to an older one. */
 const LINGER_MS = 900;
 /** A call shorter than this shows no clock, so quick ones do not flash 00:00. */
 const CLOCK_AFTER_MS = 2000;
 /** A script can run to pages; the tooltip shows its start. */
 const TOOLTIP_LIMIT = 300;
 
-interface Line {
-  entry: ActivityLogEntry;
-  running: boolean;
-}
-
 /** The newest call still out, or the one that ended last. */
-function currentLine(entries: ActivityLogEntry[]): Line | null {
-  const out = entries.filter((entry) => entry.phase === 'running').at(-1);
-  if (out) return { entry: out, running: true };
-  const ended = entries.reduce<ActivityLogEntry | null>(
-    (last, entry) => ((entry.completedAt ?? 0) >= (last?.completedAt ?? 0) ? entry : last),
-    null,
-  );
-  return ended && { entry: ended, running: false };
+function currentCall(entries: ActivityLogEntry[]): ActivityLogEntry | null {
+  return entries.filter((entry) => entry.phase === 'running').at(-1)
+    ?? entries.reduce<ActivityLogEntry | null>(
+      (last, entry) => ((entry.completedAt ?? 0) >= (last?.completedAt ?? 0) ? entry : last),
+      null,
+    );
 }
 
 /**
- * The line to show for the line that is due: each text stays up for HOLD_MS, a burst skips to its
- * latest call, and the light stays on through the short gap between two calls.
+ * The call whose words are up. Each text stays for HOLD_MS, and a burst skips to its latest call.
+ * Going back to an older call that is still out waits a little longer: the next one often comes first.
  */
-function useSteadyLine(due: Line | null): Line | null {
+function useSteadyCall(entries: ActivityLogEntry[], due: ActivityLogEntry | null): ActivityLogEntry | null {
   const [shown, setShown] = useState(due);
   const shownAt = useRef(0);
   const latest = useRef(due);
-  const dueId = due?.entry.id;
-  const dueRunning = due?.running;
-  const shownId = shown?.entry.id;
-  const upToDate = dueId === shownId && dueRunning === shown?.running;
+  const dueId = due?.id;
+  const shownId = shown?.id;
+  const position = (id: string | undefined) => entries.findIndex((entry) => entry.id === id);
+  const goesBack = position(dueId) < position(shownId);
 
   useEffect(() => {
     latest.current = due;
@@ -51,15 +44,37 @@ function useSteadyLine(due: Line | null): Line | null {
   }, [shownId]);
 
   useEffect(() => {
-    if (upToDate) return;
-    const held = Date.now() - shownAt.current;
-    const outAgain = dueRunning && dueId === shownId;
-    const wait = outAgain ? 0 : Math.max(dueRunning ? 0 : LINGER_MS, HOLD_MS - held);
+    if (dueId === shownId) return;
+    const wait = Math.max(goesBack ? LINGER_MS : 0, HOLD_MS - (Date.now() - shownAt.current));
     const timer = setTimeout(() => setShown(latest.current), wait);
     return () => clearTimeout(timer);
-  }, [dueId, dueRunning, shownId, upToDate]);
+  }, [dueId, shownId, goesBack]);
 
-  return upToDate ? due : shown;
+  // As the log has it now: it may have ended since its words went up
+  return entries.find((entry) => entry.id === shownId) ?? shown;
+}
+
+/** Lit while a call is out, and for LINGER_MS after each one ends, so it does not blink between two. */
+function useLight(due: ActivityLogEntry | null): boolean {
+  const running = due?.phase === 'running';
+  const ended = `${due?.id} ${due?.completedAt}`;
+  const [settled, setSettled] = useState(running ? '' : ended);
+
+  useEffect(() => {
+    if (running || settled === ended) return;
+    const timer = setTimeout(() => setSettled(ended), LINGER_MS);
+    return () => clearTimeout(timer);
+  }, [running, settled, ended]);
+
+  return running || settled !== ended;
+}
+
+/** A running call's clock, or how long an ended one took; its clock stands still while the light is on. */
+function CallTime({ entry, lit }: { entry: ActivityLogEntry; lit: boolean }) {
+  if (entry.phase === 'running') return <RunTime startedAt={entry.startedAt} after={CLOCK_AFTER_MS} />;
+  const took = Math.max(0, (entry.completedAt ?? entry.startedAt) - entry.startedAt);
+  if (!lit) return <>{formatDuration(took)}</>;
+  return took < CLOCK_AFTER_MS ? null : <>{formatClock(took)}</>;
 }
 
 /**
@@ -69,14 +84,15 @@ function useSteadyLine(due: Line | null): Line | null {
  * every call as a tool row. Screen readers hear each new text, not the clock.
  */
 export function LiveToolLine({ entries }: { entries: ActivityLogEntry[] }) {
-  const line = useSteadyLine(currentLine(entries));
-  if (!line) return null;
+  const due = currentCall(entries);
+  const lit = useLight(due);
+  const entry = useSteadyCall(entries, due);
+  if (!entry) return null;
 
-  const { entry, running } = line;
-  // What is out now, also while the text of a call that just ended is still up.
-  const others = entries.filter((other) => other.phase === 'running' && other.id !== entry.id).length;
+  // What else is out now. A script and the call it is making are one thing.
+  const out = entries.filter((other) => other.phase === 'running' && other.id !== entry.id);
+  const others = out.filter((other) => other.id !== entry.parentId && !out.some((child) => child.parentId === other.id)).length;
   const raw = entry.description.length > TOOLTIP_LIMIT ? `${entry.description.slice(0, TOOLTIP_LIMIT)}…` : entry.description;
-  const took = entry.completedAt ? formatDuration(entry.completedAt - entry.startedAt) : null;
 
   return (
     <div
@@ -84,21 +100,21 @@ export function LiveToolLine({ entries }: { entries: ActivityLogEntry[] }) {
       role="group"
       aria-label="Current tool call"
       aria-live="off"
-      data-state={running ? 'live' : 'off'}
+      data-state={lit ? 'live' : 'off'}
     >
-      <Pane state={running ? 'live' : 'off'} size="sm" />
+      <Pane state={lit ? 'live' : 'off'} size="sm" />
       <span className="min-w-0" aria-live="polite" aria-atomic="true">
         <span
           key={entry.id}
-          className={`live-tool-text block truncate ${running ? 'live-tool-shimmer' : 'text-muted-foreground'}`}
+          className={`live-tool-text block truncate ${lit ? 'live-tool-shimmer' : 'text-muted-foreground'}`}
           title={raw}
         >
           {entry.explanation}
         </span>
       </span>
-      {running && others > 0 && <span className="shrink-0 text-muted-foreground">+{others} more</span>}
-      <span className={`shrink-0 font-mono text-[0.8rem] tabular ${running ? 'text-live-text' : 'text-muted-foreground'}`}>
-        {running && entry.phase === 'running' ? <RunTime startedAt={entry.startedAt} after={CLOCK_AFTER_MS} /> : took}
+      {others > 0 && <span className="shrink-0 text-muted-foreground">+{others} more</span>}
+      <span className={`shrink-0 font-mono text-[0.8rem] tabular ${lit ? 'text-live-text' : 'text-muted-foreground'}`}>
+        <CallTime entry={entry} lit={lit} />
       </span>
     </div>
   );

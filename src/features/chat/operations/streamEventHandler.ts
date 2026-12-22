@@ -344,6 +344,7 @@ export function buildActivityLogEntry(agentPayload: AgentEventPayload): Activity
     explanation: explainToolUse(data.name, data.args),
     startedAt: Date.now(),
     phase: 'running',
+    ...(data.parentToolCallId && { parentId: data.parentToolCallId }),
   };
 }
 
@@ -377,6 +378,16 @@ export function markToolCompleted(
   );
 }
 
+/**
+ * After lost frames (a dropped connection, a gap): any call still out may have ended meanwhile. Until
+ * a snapshot lists it, it is trimmed like a finished one, so it cannot stay on the line for good.
+ */
+export function doubtRunning(log: ActivityLogEntry[]): ActivityLogEntry[] {
+  return log.some((entry) => entry.phase === 'running' && !entry.unconfirmed)
+    ? log.map((entry) => (entry.phase === 'running' ? { ...entry, unconfirmed: true } : entry))
+    : log;
+}
+
 /** As many calls as the live activity log keeps, unless more than that are still out. */
 export const ACTIVITY_KEPT = 6;
 /** The most calls kept as still out, in case their results never arrive. */
@@ -389,13 +400,13 @@ const RUNNING_KEPT = 24;
 export function trimActivity(log: ActivityLogEntry[], maxEntries = ACTIVITY_KEPT): ActivityLogEntry[] {
   const surplus = log.length - maxEntries;
   if (surplus <= 0) return log;
-  const dropped = new Set(log.filter((entry) => entry.phase === 'completed').slice(0, surplus));
+  const dropped = new Set(log.filter((entry) => entry.phase === 'completed' || entry.unconfirmed).slice(0, surplus));
   return log.filter((entry) => !dropped.has(entry)).slice(-Math.max(maxEntries, RUNNING_KEPT));
 }
 
 /**
- * Append a new entry to the activity log, trimmed to maxEntries. A call reported started again
- * (its arguments arrived late) replaces its entry and keeps its clock.
+ * Append a new entry to the activity log, trimmed to maxEntries. A running call reported started
+ * again (its arguments arrived late) replaces its entry and keeps its clock.
  */
 export function appendActivityEntry(
   log: ActivityLogEntry[],
@@ -404,7 +415,7 @@ export function appendActivityEntry(
 ): ActivityLogEntry[] {
   const before = log.find((e) => e.id === entry.id);
   const others = before ? log.filter((e) => e !== before) : log;
-  return trimActivity([...others, before ? { ...entry, startedAt: before.startedAt } : entry], maxEntries);
+  return trimActivity([...others, before?.phase === 'running' ? { ...entry, startedAt: before.startedAt } : entry], maxEntries);
 }
 
 // ─── Processing stage derivation ───────────────────────────────────────────────

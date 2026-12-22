@@ -536,6 +536,16 @@ describe('appendActivityEntry', () => {
     expect(kept.at(-1)?.id).toBe('99');
   });
 
+  it('drops a call in doubt like a finished one', () => {
+    const log = [{ ...call(0, 'running'), unconfirmed: true as const }, call(1, 'running'), ...[2, 3, 4, 5].map((i) => call(i, 'completed'))];
+    expect(ids(appendActivityEntry(log, call(7, 'running'), 6))).toEqual(['1', '2', '3', '4', '5', '7']);
+  });
+
+  it('gives a finished id that is used again a new clock', () => {
+    const again = { ...call(1, 'running'), startedAt: 50 };
+    expect(appendActivityEntry([call(1, 'completed')], again)).toEqual([again]);
+  });
+
   it('replaces a call reported started again and keeps its clock', () => {
     const again = { ...call(1, 'running'), explanation: 'Read CI result', startedAt: 50 };
     expect(appendActivityEntry([call(1, 'running'), call(2, 'running')], again)).toEqual([

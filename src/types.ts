@@ -350,6 +350,8 @@ export interface AgentEventPayload {
 export interface AgentToolStreamData {
   phase: 'start' | 'result';
   toolCallId?: string;
+  /** The call that made this one: a script the agent wrote calls tools of its own. */
+  parentToolCallId?: string;
   name?: string;
   args?: Record<string, unknown>;
   /** On a result: what the tool reported, e.g. a web search's `query` (Codex knows it only then). */

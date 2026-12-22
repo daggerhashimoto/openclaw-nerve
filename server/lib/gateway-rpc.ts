@@ -92,9 +92,12 @@ export class GatewayRpcResponseError extends Error {
   readonly fileConflict: boolean;
   readonly retryable?: boolean;
   readonly retryAfterMs?: number;
+  /** The gateway's own name for the refusal, for example CRON_JOB_CHANGED. Its words can change, this does not. */
+  readonly reason?: string;
 
-  constructor(message: string, retry?: { retryable?: boolean; retryAfterMs?: number; details?: { type?: string } }) {
+  constructor(message: string, retry?: { retryable?: boolean; retryAfterMs?: number; details?: { type?: string; code?: string } }) {
     super(message);
+    if (typeof retry?.details?.code === 'string') this.reason = retry.details.code;
     this.fileConflict = retry?.details?.type === 'agent_file_conflict';
     this.name = 'GatewayRpcResponseError';
     if (typeof retry?.retryable === 'boolean') this.retryable = retry.retryable;

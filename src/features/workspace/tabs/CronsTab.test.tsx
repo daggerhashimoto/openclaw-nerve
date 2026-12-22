@@ -231,6 +231,7 @@ describe('CronsTab', () => {
       normalizeCronJob({ id: 'two', name: 'plain', payload: { kind: 'agentTurn' } }),
       normalizeCronJob({ id: 'three', name: 'backup', payload: { kind: 'command' } }),
       normalizeCronJob({ id: 'four', name: 'reminder', payload: { kind: 'systemEvent', text: 'x' } }),
+      normalizeCronJob({ id: 'five', name: 'counter', payload: { kind: 'script', script: 'return 1' } }),
     ];
     const onOpenModels = vi.fn();
     const { rerender } = render(<CronsTab crons={{ ...mockUseCrons(), jobs }} onOpenModels={onOpenModels} />);
@@ -238,6 +239,7 @@ describe('CronsTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Price watcher runs on Claude Haiku 5.5, low. Change' }));
     expect(onOpenModels).toHaveBeenCalledWith('one');
     expect(screen.getByRole('button', { name: 'plain runs on Default model. Change' })).toBeInTheDocument();
+    expect(screen.getByText('Command')).toBeInTheDocument();
     expect(screen.getByText('Script')).toBeInTheDocument();
     expect(screen.getByText('Main thread event')).toBeInTheDocument();
     // Without the Models view the model still shows, as text.

@@ -36,6 +36,17 @@ describe('normalizeCronJob', () => {
     expect(job.message).toBe('Reminder');
   });
 
+  it('keeps what Nerve cannot edit, so the dialog can tell and leave it alone', () => {
+    expect(normalizeCronJob({
+      id: 'cron-9', configRevision: 'r1', sessionTarget: 'session:diary', schedule: { kind: 'on-exit' },
+      payload: { kind: 'command', argv: ['node', 'check.mjs'] }, delivery: { mode: 'announce', target: 'owner' },
+    })).toMatchObject({
+      configRevision: 'r1', sessionTarget: 'session:diary', scheduleKind: 'on-exit', payloadKind: 'command', command: 'node check.mjs',
+      delivery: { mode: 'announce', target: 'owner' },
+    });
+    expect(normalizeCronJob({ id: 'cron-10', payload: { kind: 'script', script: 'return 1' } })).toMatchObject({ payloadKind: 'script', command: 'return 1' });
+  });
+
   it('leaves legacy jobs without a session key unassigned', () => {
     const job = normalizeCronJob({
       id: 'cron-2',
@@ -504,6 +515,45 @@ describe('useCrons refreshing', () => {
 
     expect(result.current.jobs).toEqual([]);
     expect(result.current.error).toBeNull();
+  });
+
+  describe('saving a job', () => {
+    const answer = (status: number, body: unknown) => fetchMock.mockImplementationOnce(async () => ({ ok: status < 400, status, json: async () => body }));
+
+    it('sends a change with the revision it was made from', async () => {
+      const { result } = renderHook(() => useCrons());
+      await advance(0);
+      answer(200, { ok: true });
+      let saved: unknown;
+      await act(async () => { saved = await result.current.updateJob('job/1', { name: 'Mine' }, 'r1'); });
+      expect(saved).toEqual({ ok: true });
+      const [url, init] = fetchMock.mock.calls.find(([, options]) => options?.method === 'PATCH')!;
+      expect(url).toBe('/api/crons/job%2F1');
+      expect(JSON.parse(String(init?.body))).toEqual({ patch: { name: 'Mine' }, expectedConfigRevision: 'r1' });
+    });
+
+    it('hands back the job as it is now when somebody changed it, without an error banner', async () => {
+      const { result } = renderHook(() => useCrons());
+      await advance(0);
+      answer(409, { ok: false, error: 'changed', job: { ...rawJob(), name: 'Theirs', configRevision: 'r2' } });
+      let saved: unknown;
+      await act(async () => { saved = await result.current.updateJob('job-1', { name: 'Mine' }, 'r1'); });
+      expect(saved).toMatchObject({ ok: false, error: 'changed', latest: { name: 'Theirs', configRevision: 'r2' } });
+      expect(result.current.error).toBeNull();
+    });
+
+    it('says why a save was refused', async () => {
+      const { result } = renderHook(() => useCrons());
+      await advance(0);
+      let saved: unknown;
+      answer(502, { ok: false, error: 'bad time zone' });
+      await act(async () => { saved = await result.current.updateJob('job-1', { name: 'Mine' }); });
+      expect(saved).toEqual({ ok: false, error: 'bad time zone' });
+      answer(502, { ok: false, error: 'no such agent' });
+      await act(async () => { saved = await result.current.addJob({ name: 'New' }); });
+      expect(saved).toEqual({ ok: false, error: 'no such agent' });
+      expect(result.current.error).toBe('no such agent');
+    });
   });
 
   it('propagates listPartial when the gateway reports partial or hasMore', async () => {

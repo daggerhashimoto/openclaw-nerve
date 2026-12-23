@@ -33,7 +33,7 @@ import {
   MAX_FILE_SIZE,
 } from '../lib/file-utils.js';
 import { forgetWorkspaceNames, searchFileNames, searchWorkspaceFiles } from '../lib/file-search.js';
-import { writeTextAtomicallyAllowCreate } from '../lib/files.js';
+import { findSaveConflict, saveTextVersioned } from '../lib/files.js';
 import { config } from '../lib/config.js';
 import {
   FileOpError,
@@ -870,40 +870,14 @@ app.put('/api/files/write', async (c) => {
       return c.json({ ok: false, error: 'Cannot write binary files' }, 415);
     }
 
-    // Conflict detection
-    if (compare) {
-      let currentMtime: number | null = null;
-      try {
-        currentMtime = Math.floor((await fs.stat(resolved)).mtimeMs);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-          return c.json({ ok: false, error: 'Could not check the file before saving.' }, 500);
-        }
-      }
-      // The caller loaded this file and it is gone now (deleted or moved away). Saving would quietly
-      // recreate it, so ask first. A save that means to recreate it sends no expectedMtime, or null.
-      if (currentMtime === null && expectedMtime !== null) {
-        return c.json({ ok: false, error: 'File was deleted since you loaded it' }, 409);
-      }
-      if (currentMtime !== expectedMtime) {
-        return c.json({
-          ok: false,
-          error: expectedMtime === null ? 'File was created since you looked for it' : 'File was modified since you loaded it',
-          currentMtime,
-        }, 409);
-      }
-    }
-
-    // Ensure parent directory exists and write atomically
     try {
-      await fs.mkdir(path.dirname(resolved), { recursive: true });
-      await writeTextAtomicallyAllowCreate(resolved, content);
+      const saved = await saveTextVersioned(resolved, content, compare ? expectedMtime : undefined);
+      if (!saved.ok) {
+        const { status, ...answer } = saved;
+        return c.json(answer, status);
+      }
       invalidateWorkspaceDetectCache(workspace.workspaceRoot);
-      const stat = await fs.stat(resolved);
-      return c.json({
-        ok: true,
-        mtime: Math.floor(stat.mtimeMs),
-      });
+      return c.json({ ok: true, mtime: saved.mtime });
     } catch {
       return c.json({ ok: false, error: 'Failed to write file' }, 500);
     }
@@ -927,7 +901,7 @@ app.put('/api/files/write', async (c) => {
     let expectedHash: string | undefined;
     if (compare) {
       const current = await gatewayFilesGet(workspace.agentId, basename);
-      if ((current ? current.updatedAtMs : null) !== expectedMtime) {
+      if (findSaveConflict(expectedMtime, current ? current.updatedAtMs : null)) {
         return c.json({ ok: false, error: 'Gateway file changed since you loaded it', currentMtime: current?.updatedAtMs }, 409);
       }
       expectedHash = current?.hash;

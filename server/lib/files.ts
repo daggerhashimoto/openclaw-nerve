@@ -7,7 +7,9 @@
  */
 
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { createMutex } from './mutex.js';
 
 /**
  * Read a text file. Returns `fallback` on any error.
@@ -76,4 +78,64 @@ export async function writeTextAtomicallyAllowCreate(filePath: string, content: 
   } finally {
     await fs.unlink(temp).catch(() => {});
   }
+}
+
+/** Why a save does not go through: the file is no longer the version the caller read. */
+export interface SaveConflict {
+  error: string;
+  /** The version there is now. Left out when the file is gone. */
+  currentMtime?: number;
+}
+
+export const FILE_CHANGED_ERROR = 'File was modified since you loaded it';
+
+/**
+ * Compares the version a caller read with the one there is now. `null` stands for "no file" on
+ * either side. Returns null when the save may go ahead.
+ */
+export function findSaveConflict(expectedMtime: number | null, currentMtime: number | null): SaveConflict | null {
+  if (currentMtime === expectedMtime) return null;
+  // The caller loaded this file and it is gone now (deleted or moved away). Saving would quietly
+  // recreate it, so ask first. A save that means to recreate it names no version, or null.
+  if (currentMtime === null) return { error: 'File was deleted since you loaded it' };
+  return {
+    error: expectedMtime === null ? 'File was created since you looked for it' : FILE_CHANGED_ERROR,
+    currentMtime,
+  };
+}
+
+export type VersionedSave =
+  | { ok: true; mtime: number }
+  | ({ ok: false; status: 409 | 500 } & SaveConflict);
+
+// Two windows that save the same version at the same moment would both pass the check, and the later
+// write would drop the earlier one. One save at a time, whichever route it comes through.
+const saveInTurn = createMutex();
+
+/**
+ * Save a text file over the version the caller read, and return the new version.
+ *
+ * `expectedMtime` is that version (`Math.floor(mtimeMs)`), or null when there was no file. When the
+ * file is another version by now, nothing is written. Without it the file is created or overwritten.
+ * Missing parent folders are created. A failed write throws.
+ */
+export async function saveTextVersioned(filePath: string, content: string, expectedMtime?: number | null): Promise<VersionedSave> {
+  return saveInTurn(async () => {
+    if (expectedMtime !== undefined) {
+      let currentMtime: number | null = null;
+      try {
+        currentMtime = Math.floor((await fs.stat(filePath)).mtimeMs);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          return { ok: false, status: 500, error: 'Could not check the file before saving.' };
+        }
+      }
+      const conflict = findSaveConflict(expectedMtime, currentMtime);
+      if (conflict) return { ok: false, status: 409, ...conflict };
+    }
+
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await writeTextAtomicallyAllowCreate(filePath, content);
+    return { ok: true, mtime: Math.floor((await fs.stat(filePath)).mtimeMs) };
+  });
 }

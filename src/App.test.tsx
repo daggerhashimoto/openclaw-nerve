@@ -1877,7 +1877,7 @@ describe('App kanban visibility gating', () => {
 });
 
 describe('App names the agent, not the session, in the open room', () => {
-  const TELEGRAM_DM = 'agent:main:telegram:direct:469914749';
+  const TELEGRAM_DM = 'agent:main:telegram:direct:100200300';
   const DISCORD_CHANNEL = 'agent:ops:discord:channel:1488657713385701408';
   const harnessSessions = sessionContext.sessions;
   const harnessAgentName = sessionContext.agentName;
@@ -1893,7 +1893,7 @@ describe('App names the agent, not the session, in the open room', () => {
     sessionContext.agentName = 'Jen';
     sessionContext.sessions = [
       { key: 'agent:main:main' },
-      { key: TELEGRAM_DM, label: 'Shaun (@shaunfi) id:469914749', displayName: 'Shaun (@shaunfi) id:469914749' },
+      { key: TELEGRAM_DM, label: 'Shaun (@shaunfi) id:100200300', displayName: 'Shaun (@shaunfi) id:100200300' },
       { key: 'agent:main:subagent:abc', label: 'Release notes' },
       { key: 'agent:ops:main', identityName: 'Varys' },
       { key: DISCORD_CHANNEL, displayName: '#releases' },
@@ -1931,7 +1931,7 @@ describe('App names the agent, not the session, in the open room', () => {
 
     expect(await roomNames()).toEqual({
       agentName: 'Jen (main)',
-      sessionName: 'Shaun (@shaunfi) id:469914749',
+      sessionName: 'Shaun (@shaunfi) id:100200300',
       agentHue: AGENT_HUES[0].hex,
     });
   });

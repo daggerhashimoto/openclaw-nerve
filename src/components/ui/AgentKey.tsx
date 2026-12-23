@@ -91,10 +91,14 @@ export function PersonKey({ who, state = 'off', size = 28, decorative = false, c
 interface AgentKeyButtonProps extends KeyLook, Omit<ComponentProps<'button'>, 'name' | 'children'> {
   /** Is it the picked filter? Leave it out for a key that only acts, such as one that opens a chat. */
   picked?: boolean;
+  /** One of a radio group instead of a filter that is pressed. */
+  radio?: boolean;
+  /** What stands in place of the letters under the pointer and the focus, for a key that acts: a play mark. */
+  act?: ReactNode;
 }
 
 /** An agent key that is pressed: a filter in a panel's bar, or a way to that agent. Keys stand 4 apart. */
-export function AgentKeyButton({ picked, className, type, name, letters, state, size, agentId, title, ...props }: AgentKeyButtonProps) {
+export function AgentKeyButton({ picked, radio = false, act, className, type, name, letters, state, size, agentId, title, ...props }: AgentKeyButtonProps) {
   const { shown, attributes } = lookOf({ name, letters, state, size, agentId });
   return (
     <button
@@ -102,11 +106,16 @@ export function AgentKeyButton({ picked, className, type, name, letters, state, 
       className={cn('agent-key reach', className)}
       {...attributes}
       aria-label={`${name}${DOES[state ?? 'off']}`}
-      aria-pressed={picked}
+      {...(radio ? { role: 'radio', 'aria-checked': picked ?? false } : { 'aria-pressed': picked })}
       title={title ?? name}
       {...props}
     >
-      {shown}
+      {act ? (
+        <>
+          <span className="agent-key-letters">{shown}</span>
+          <span className="agent-key-act" aria-hidden="true">{act}</span>
+        </>
+      ) : shown}
     </button>
   );
 }

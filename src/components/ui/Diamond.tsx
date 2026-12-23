@@ -3,9 +3,10 @@ import { cn } from '@/lib/utils';
 /**
  * done: grey. now: blue, and it pulses. needs: orange. failed: red. next: hollow, still to come.
  * stopped: hollow, somebody stopped it. steered: light, a message put into a running reply.
+ * nothing: hollow, nothing came of it: the result stayed where it was.
  * picked: the pale blue of the open tab. mark: a list mark.
  */
-export type DiamondState = 'done' | 'now' | 'needs' | 'failed' | 'next' | 'stopped' | 'steered' | 'picked' | 'mark';
+export type DiamondState = 'done' | 'now' | 'needs' | 'failed' | 'next' | 'stopped' | 'steered' | 'nothing' | 'picked' | 'mark';
 
 interface DiamondProps {
   state?: DiamondState;

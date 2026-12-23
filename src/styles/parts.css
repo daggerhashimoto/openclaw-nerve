@@ -338,14 +338,14 @@ html[data-theme="light"] {
     cursor: pointer;
   }
   /* In a row of keys that filter, the ones not picked step back */
-  button.agent-key[aria-pressed="false"][data-state="off"] {
+  button.agent-key:is([aria-pressed="false"], [aria-checked="false"])[data-state="off"] {
     color: var(--color-muted-foreground);
   }
-  button.agent-key:hover:not([aria-pressed="true"]) {
+  button.agent-key:hover:not([aria-pressed="true"], [aria-checked="true"]) {
     border-color: var(--color-edge);
     color: var(--color-heading);
   }
-  .agent-key:is([data-picked], [aria-pressed="true"]) {
+  .agent-key:is([data-picked], [aria-pressed="true"], [aria-checked="true"]) {
     border-color: var(--color-live);
     background-color: var(--color-live);
     box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
@@ -359,6 +359,17 @@ html[data-theme="light"] {
     border-style: dashed;
     background: transparent;
     box-shadow: none;
+  }
+  /* A key that acts shows what it does under the pointer and the focus, solid as what is pressed */
+  .agent-key-act {
+    display: none;
+  }
+  .agent-key-act svg {
+    display: block;
+    width: calc(13 * var(--u));
+    height: calc(13 * var(--u));
+    margin-inline-start: calc(1 * var(--u));
+    fill: currentColor;
   }
   .agent-key[data-dashed] {
     border-style: dashed;
@@ -430,7 +441,7 @@ html[data-theme="light"] {
   .diamond[data-state="mark"] {
     background-color: var(--color-edge);
   }
-  .diamond:is([data-state="next"], [data-state="stopped"]) {
+  .diamond:is([data-state="next"], [data-state="stopped"], [data-state="nothing"]) {
     border: 1px solid var(--color-edge);
     background-color: var(--color-pane-off);
   }
@@ -525,7 +536,7 @@ html[data-theme="light"] {
   .step-line > .diamond {
     position: relative;
   }
-  .step-line > .diamond:is([data-state="next"], [data-state="stopped"]) {
+  .step-line > .diamond:is([data-state="next"], [data-state="stopped"], [data-state="nothing"]) {
     background-color: var(--color-background);
   }
 

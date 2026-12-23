@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { Diamond, type DiamondState } from './Diamond';
 
-export type StepState = Extract<DiamondState, 'done' | 'now' | 'needs' | 'failed' | 'next' | 'stopped' | 'steered'>;
+export type StepState = Extract<DiamondState, 'done' | 'now' | 'needs' | 'failed' | 'next' | 'stopped' | 'steered' | 'nothing'>;
 
 /** What a step's color says, for people who cannot see it. A finished step needs no word. */
 const SPOKEN: Record<StepState, string> = {
@@ -13,6 +13,7 @@ const SPOKEN: Record<StepState, string> = {
   next: 'Still to come: ',
   stopped: 'Stopped: ',
   steered: '',
+  nothing: '',
 };
 
 /** The words of a step take their color from its state. */
@@ -24,6 +25,7 @@ const INK: Record<StepState, string> = {
   next: 'text-muted-foreground',
   stopped: 'text-muted-foreground',
   steered: 'text-heading',
+  nothing: 'text-foreground',
 };
 
 interface StepsProps {

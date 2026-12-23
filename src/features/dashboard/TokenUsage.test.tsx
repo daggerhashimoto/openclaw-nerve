@@ -87,13 +87,13 @@ describe('TokenUsage', () => {
     render(<TokenUsage data={null} />);
     expect(screen.getByText('Usage')).toBeInTheDocument();
     expect(screen.getByText('Loading usage')).toBeInTheDocument();
-    expect(screen.queryByText(/est\. spend/)).toBeNull();
+    expect(screen.queryByText(/OpenClaw estimates/)).toBeNull();
   });
 
   it('puts the billed spend and its range in the header, labelled as an estimate', () => {
     render(<TokenUsage data={data} />);
     expect(screen.getByText('$3.50')).toBeInTheDocument();
-    expect(screen.getByText(/est\. spend, last 30 days/)).toBeInTheDocument();
+    expect(screen.getByText(/OpenClaw estimates it, last 30 days/)).toBeInTheDocument();
   });
 
   it('shows a provider on a plan with tokens, not dollars, and keeps its estimate out of the total', () => {
@@ -105,7 +105,7 @@ describe('TokenUsage', () => {
 
     // The estimate is said once, outside the total, as an API-price figure that is not billed.
     expect(screen.getByText(/would have cost about/)).toHaveTextContent('$293.21');
-    expect(screen.getByText(/not billed/)).toBeInTheDocument();
+    expect(screen.getByText(/Nobody bills it/)).toBeInTheDocument();
   });
 
   it('shows the API-price estimate and the unpriced messages in a plan provider\'s detail', () => {
@@ -129,7 +129,7 @@ describe('TokenUsage', () => {
     expect(screen.queryByRole('meter')).toBeNull();
   });
 
-  it('marks a provider with errors with a red pane (the transcript scan counts them per provider)', () => {
+  it('marks a provider with errors with a red lamp (the transcript scan counts them per provider)', () => {
     const files: TokenData = {
       ...data,
       source: 'files',
@@ -138,7 +138,7 @@ describe('TokenUsage', () => {
     };
     render(<TokenUsage data={files} />);
     const row = screen.getByRole('button', { name: 'Anthropic, $2.50, 3 errors' });
-    expect(row.querySelector('.pane')).toHaveAttribute('data-state', 'error');
+    expect(row.querySelector('.lamp')).toHaveAttribute('data-state', 'error');
     fireEvent.click(row);
     expect(screen.getByText('Errors').nextElementSibling).toHaveTextContent('3');
     expect(screen.getByText('Per message').nextElementSibling).toHaveTextContent('$0.0081');
@@ -164,10 +164,10 @@ describe('TokenUsage', () => {
     expect(screen.getByText('84%')).toHaveClass('text-operator-text');
     expect(screen.getByText('high')).toHaveClass('text-operator-text');
     expect(screen.getByText('12%')).toHaveClass('text-foreground');
-    expect(screen.getByText('resets in 2h')).toBeInTheDocument();
+    expect(screen.getByText(/^resets (tomorrow )?at \d\d:\d\d$/)).toBeInTheDocument();
     expect(screen.getAllByText(/^resets/)).toHaveLength(2);
     // A fresh reading carries no checked time.
-    expect(screen.queryByText(/last reading|checked/)).toBeNull();
+    expect(screen.queryByText(/^read /)).toBeNull();
 
     // The limits come before the usage rows in the panel.
     const firstRow = screen.getByRole('button', { name: 'Claude Code, on a plan, 382.8M tokens' });
@@ -196,9 +196,9 @@ describe('TokenUsage', () => {
     const sections = screen.getAllByRole('region');
     expect(sections.map((s) => s.getAttribute('aria-label'))).toEqual(['Claude plan limits', 'OpenAI plan limits']);
     expect(sections[0]).toHaveTextContent('Max (20x)');
-    expect(screen.getByText('limit reached')).toHaveClass('text-destructive');
-    expect(screen.getByText('resets in 40m')).toBeInTheDocument();
-    expect(screen.getByText('critical')).toHaveClass('text-destructive');
+    expect(screen.getByText('used up')).toHaveClass('text-red-text');
+    expect(screen.getByText(/^resets at \d\d:\d\d, in 40 minutes$/)).toBeInTheDocument();
+    expect(screen.getByText('nearly used up')).toHaveClass('text-red-text');
     expect(screen.getByRole('meter', { name: 'Sonnet used' })).toHaveAttribute('aria-valuenow', '3');
   });
 
@@ -215,21 +215,21 @@ describe('TokenUsage', () => {
     limits.codexLastChecked = Date.now();
     render(<TokenUsage data={data} />);
     expect(screen.getByText('resetting now')).toBeInTheDocument();
-    expect(screen.getByText('reset time passed')).toBeInTheDocument();
+    expect(screen.getByText('should have reset by now')).toBeInTheDocument();
   });
 
   it('says how old the last report is while a new one is read, and its range once it is in', () => {
     const { rerender } = render(<TokenUsage data={{ ...data, updatedAt: Date.now() - 3 * 3_600_000 }} />);
-    expect(screen.getByText(/est\. spend, read 3h ago/)).toBeInTheDocument();
+    expect(screen.getByText(/OpenClaw estimates it, read (yesterday )?at \d\d:\d\d$/)).toBeInTheDocument();
     rerender(<TokenUsage data={{ ...data, updatedAt: Date.now() }} />);
-    expect(screen.getByText(/est\. spend, last 30 days/)).toBeInTheDocument();
+    expect(screen.getByText(/OpenClaw estimates it, last 30 days/)).toBeInTheDocument();
   });
 
   it('says how old a held-over reading is', () => {
     limits.claudeLimits = { available: true, source: 'gateway', plan: null, windows: [{ label: '5h', used_percent: 10, left_percent: 90, resets_at_epoch: null }] };
     limits.claudeLastChecked = Date.now() - 5 * 60_000;
     render(<TokenUsage data={data} />);
-    expect(screen.getByText('last reading 5m ago')).toHaveClass('text-operator-text');
+    expect(screen.getByText(/^read at \d\d:\d\d, 5 minutes ago$/)).toBeInTheDocument();
   });
 
   it('says why plan limits are unavailable when a source failed, and leaves out a plan with no source', () => {
@@ -252,7 +252,7 @@ describe('TokenUsage', () => {
 
   it('says it is checking while the limits load', () => {
     render(<TokenUsage data={data} />);
-    expect(screen.getByText('Checking plan limits')).toBeInTheDocument();
+    expect(screen.getByText('Reading the limits of your plans')).toBeInTheDocument();
   });
 
   it('sums the fleet in the footer, with the error count, and names an empty range', () => {
@@ -263,7 +263,7 @@ describe('TokenUsage', () => {
     unmount();
 
     render(<TokenUsage data={{ entries: [], range: '7d' }} />);
-    expect(screen.getByText('No usage recorded in this range.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing was used in this time.')).toBeInTheDocument();
   });
 
   it('shows the plan windows in a range with no usage', () => {
@@ -286,7 +286,7 @@ describe('TokenUsage', () => {
     limits.claudeLastChecked = Date.now();
     render(<TokenUsage data={{ entries: [], range: 'today', totalCost: 0 }} />);
 
-    expect(screen.getByText('No usage recorded in this range.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing was used in this time.')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'OpenAI plan limits' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Claude plan limits' })).toBeInTheDocument();
     expect(screen.getAllByRole('meter', { name: '5 hour window used' })).toHaveLength(2);
@@ -295,50 +295,50 @@ describe('TokenUsage', () => {
 
   it('marks totals incomplete while OpenClaw refreshes and when messages have no price', () => {
     const { rerender } = render(<TokenUsage data={{ ...data, incomplete: true, cacheStatus: 'refreshing' }} />);
-    expect(screen.getByText(/Totals may be short: OpenClaw is still refreshing its usage cache\./)).toBeInTheDocument();
+    expect(screen.getByText(/The totals may be too low: OpenClaw is still counting\./)).toBeInTheDocument();
 
     rerender(<TokenUsage data={{ ...data, incomplete: true, cacheStatus: 'fresh', missingCostEntries: 46 }} />);
     expect(screen.getByText(/46 messages have no price and count as \$0\./)).toBeInTheDocument();
 
     rerender(<TokenUsage data={{ ...data, incomplete: true, cacheStatus: 'refreshing', missingCostEntries: 1 }} />);
-    expect(screen.getByText(/refreshing its usage cache; 1 message has no price/)).toBeInTheDocument();
+    expect(screen.getByText(/still counting and 1 message has no price and counts as \$0\./)).toBeInTheDocument();
 
     rerender(<TokenUsage data={data} />);
-    expect(screen.queryByText(/Totals may be short/)).toBeNull();
+    expect(screen.queryByText(/totals may be too low/)).toBeNull();
   });
 
   it('says what went wrong instead of an empty panel, and keeps a stale reading marked', () => {
     const { rerender } = render(<TokenUsage data={{ source: 'gateway', range: '30d', entries: [], totalCost: 0, error: 'Gateway connection not ready' }} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('Usage could not be read: Gateway connection not ready');
-    expect(screen.queryByText('No usage recorded in this range.')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('The usage could not be read: Gateway connection not ready.');
+    expect(screen.queryByText('Nothing was used in this time.')).toBeNull();
     // The failed read has no earlier one to show, so its empty total must not print as $0.00 spent.
     expect(screen.queryByText('$0.00')).toBeNull();
-    expect(screen.queryByText(/est\. spend/)).toBeNull();
+    expect(screen.queryByText(/OpenClaw estimates/)).toBeNull();
 
     rerender(<TokenUsage data={{ ...data, stale: true, error: 'Gateway RPC timeout' }} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('Showing the last reading. Usage could not be read: Gateway RPC timeout');
+    expect(screen.getByRole('alert')).toHaveTextContent('The usage could not be read: Gateway RPC timeout. These are the numbers of the last reading.');
     expect(screen.getByRole('button', { name: 'OpenRouter, $2.50' })).toBeInTheDocument();
     // A stale reading keeps its total, marked by the alert above it.
     expect(screen.getByText('$3.50')).toBeInTheDocument();
-    expect(screen.getByText(/est\. spend, last 30 days/)).toBeInTheDocument();
+    expect(screen.getByText(/OpenClaw estimates it, last 30 days/)).toBeInTheDocument();
   });
 
   it('offers Today, 7 days and 30 days, with the current one pressed', () => {
     const onRangeChange = vi.fn();
     render(<TokenUsage data={data} range="30d" onRangeChange={onRangeChange} />);
-    expect(screen.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    expect(screen.getByRole('radio', { name: '30 days' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: '7 days' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'Today' }));
     expect(onRangeChange).toHaveBeenCalledWith('today');
   });
 
   it('leaves the range switch out when there is no range to change, as with the transcript scan', () => {
     const { rerender } = render(<TokenUsage data={data} />);
-    expect(screen.queryByRole('group', { name: 'Date range' })).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'Date range' })).toBeNull();
 
     rerender(<TokenUsage data={{ ...data, source: 'files', range: 'all' }} onRangeChange={vi.fn()} />);
-    expect(screen.queryByRole('group', { name: 'Date range' })).toBeNull();
-    expect(screen.getByText(/est\. spend, all time/)).toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Date range' })).toBeNull();
+    expect(screen.getByText(/OpenClaw estimates it, all time/)).toBeInTheDocument();
   });
 
   it('carries no emoji, glyph icons or tracked capitals', () => {

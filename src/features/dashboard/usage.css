@@ -1,0 +1,127 @@
+/* Usage, in a window under the top bar: the limits of the plans first, then what was used and by whom. */
+@layer components {
+  .usage {
+    --usage-side: calc(16 * var(--u));
+
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    container: usage / inline-size;
+  }
+  .usage-head {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 calc(16 * var(--u));
+    padding: calc(12 * var(--u)) var(--usage-side) calc(10 * var(--u));
+    border-bottom: 1px solid var(--color-border);
+  }
+  .usage-plans {
+    flex: none;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .usage-plan {
+    padding: calc(10 * var(--u)) var(--usage-side) calc(12 * var(--u));
+  }
+  .usage-plan + .usage-plan {
+    border-top: 1px solid var(--color-border);
+  }
+  .usage-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 calc(10 * var(--u));
+    min-width: 0;
+  }
+  .usage-line > * {
+    white-space: nowrap;
+  }
+  .usage-limit {
+    padding-top: calc(6 * var(--u));
+  }
+  .usage-limit > .meter {
+    margin-top: calc(3 * var(--u));
+  }
+  .usage-ranges {
+    /* A field on a raised ground: its small words lean toward the ink, so they stay readable */
+    --color-muted-foreground: color-mix(in srgb, var(--muted-foreground) 85%, var(--color-foreground));
+
+    flex: none;
+    padding: calc(12 * var(--u)) var(--usage-side) calc(8 * var(--u));
+  }
+  .usage-note {
+    flex: none;
+    padding: calc(8 * var(--u)) var(--usage-side);
+  }
+  .usage-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding-block: calc(4 * var(--u));
+    overflow-y: auto;
+    scrollbar-gutter: auto;
+  }
+  .usage-row {
+    display: flex;
+    align-items: center;
+    gap: calc(10 * var(--u));
+    width: 100%;
+    min-height: calc(32 * var(--u));
+    padding-inline: var(--usage-side);
+    text-align: start;
+    cursor: pointer;
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .usage-row:hover {
+    --color-muted-foreground: color-mix(in srgb, var(--muted-foreground) 65%, var(--color-foreground));
+    background-color: var(--color-hover);
+  }
+  .usage-row > svg {
+    flex: none;
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+    color: var(--color-muted-foreground);
+    transition: rotate var(--motion-state) var(--motion-ease);
+  }
+  .usage-row[aria-expanded='true'] > svg {
+    rotate: 90deg;
+  }
+  .usage-details {
+    padding: 0 var(--usage-side) calc(10 * var(--u)) calc(38 * var(--u));
+  }
+  .usage-details > dl {
+    display: grid;
+    grid-template-columns: calc(110 * var(--u)) minmax(0, 1fr);
+    column-gap: calc(12 * var(--u));
+  }
+  .usage-foot {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 calc(16 * var(--u));
+    min-height: calc(32 * var(--u));
+    padding: calc(4 * var(--u)) var(--usage-side);
+    border-top: 1px solid var(--color-border);
+  }
+  @container usage (width < 20rem) {
+    /* Large text on a small screen: the list keeps two rows, and the whole window scrolls */
+    .usage-list {
+      min-height: 5.3333rem;
+    }
+    .usage-ranges > .choice {
+      display: flex;
+    }
+    .usage-ranges .choice-part {
+      flex: 1 1 auto;
+      padding-inline: calc(4 * var(--u));
+    }
+  }
+  @media (pointer: coarse) {
+    .usage-row {
+      min-height: 44px;
+    }
+  }
+}

@@ -721,6 +721,15 @@ export default function App({ onLogout }: AppProps) {
     setViewMode('kanban');
   }, [kanbanVisible, taskVisit, setViewMode]);
 
+  // A way back belongs to one visit of the chat it was opened with. Once another chat is open it is
+  // over, also when the first is picked by hand again later.
+  const [lastChat, setLastChat] = useState(currentSession);
+  if (lastChat !== currentSession) {
+    setLastChat(currentSession);
+    if (deskChat === lastChat) setDeskChat(null);
+    if (taskVisit?.session === lastChat) setTaskVisit(null);
+  }
+
   // One way back beside the views, to where the open chat was opened from. It goes with that chat.
   const deskChatOpen = viewMode === 'chat' && deskChat !== null && deskChat === currentSession;
   const back = useMemo(() => (

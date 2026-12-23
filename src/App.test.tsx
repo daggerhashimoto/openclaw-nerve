@@ -2478,7 +2478,7 @@ describe('App Desk landing', () => {
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
   });
 
-  it('offers Back to Desk beside the chat opened from there, and not beside another one', async () => {
+  it('offers Back to Desk beside the chat opened from there, until another one is open', async () => {
     const chatBefore = sessionContext.currentSession;
     const view = render(<App />);
     try {
@@ -2492,6 +2492,21 @@ describe('App Desk landing', () => {
       view.rerender(<App />);
       expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
 
+      // Picked by hand later, it was not opened from the Desk
+      sessionContext.currentSession = 'agent:alpha:main';
+      view.rerender(<App />);
+      expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
+    } finally {
+      sessionContext.currentSession = chatBefore;
+    }
+  });
+
+  it('goes back to the Desk from the chat that was opened there', async () => {
+    const chatBefore = sessionContext.currentSession;
+    const view = render(<App />);
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Open attention session' }));
+      await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
       sessionContext.currentSession = 'agent:alpha:main';
       view.rerender(<App />);
       fireEvent.click(screen.getByRole('button', { name: 'Back to Desk' }));

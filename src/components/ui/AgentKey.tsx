@@ -1,4 +1,5 @@
 import type { ComponentProps, CSSProperties, ReactNode } from 'react';
+import { User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { agentKeyColor } from '@/lib/agentKeys';
 import type { PaneState } from '@/lib/paneState';
@@ -58,6 +59,31 @@ export function AgentKey({ picked, decorative = false, className, ...look }: Age
         : { role: 'img', 'aria-label': `${look.name}${DOES[look.state ?? 'off']}`, title: look.name })}
     >
       {shown}
+    </span>
+  );
+}
+
+interface PersonKeyProps {
+  /** you: the operator, drawn as a person. nobody: an empty place, dashed. */
+  who: 'you' | 'nobody';
+  state?: PaneState;
+  size?: AgentKeySize;
+  decorative?: boolean;
+  className?: string;
+}
+
+/** The key of a task that no agent has: yours, or nobody's yet. */
+export function PersonKey({ who, state = 'off', size = 28, decorative = false, className }: PersonKeyProps) {
+  const name = who === 'you' ? 'You' : 'Nobody';
+  return (
+    <span
+      className={cn('agent-key', className)}
+      data-state={state}
+      data-size={size}
+      data-person={who}
+      {...(decorative ? { 'aria-hidden': true } : { role: 'img', 'aria-label': `${name}${DOES[state]}`, title: name })}
+    >
+      {who === 'you' && <User aria-hidden="true" />}
     </span>
   );
 }

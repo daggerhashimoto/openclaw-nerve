@@ -351,6 +351,15 @@ html[data-theme="light"] {
     box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
     color: var(--color-primary-foreground);
   }
+  .agent-key[data-person] svg {
+    width: calc(13 * var(--u));
+    height: calc(13 * var(--u));
+  }
+  .agent-key[data-person="nobody"] {
+    border-style: dashed;
+    background: transparent;
+    box-shadow: none;
+  }
   .agent-key[data-dashed] {
     border-style: dashed;
     border-color: var(--color-edge);
@@ -925,6 +934,10 @@ html[data-theme="light"] {
     color: inherit;
     outline: none;
     width: calc(var(--setting-length, 4) * 1ch);
+  }
+  .setting-text::placeholder {
+    color: var(--color-muted-foreground);
+    opacity: 1;
   }
   @supports (field-sizing: content) {
     .setting-text {

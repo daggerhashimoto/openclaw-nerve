@@ -21,6 +21,12 @@ interface SentenceSettingProps {
   typed?: boolean;
   /** Up and Down while typing: a time moves by 15 minutes, a number by 1. Without it they open the menu. */
   onStep?: (direction: 1 | -1) => void;
+  /** What stands there while nothing is typed. */
+  placeholder?: string;
+  /** Typing is over: Enter, or the focus went elsewhere. For a word that is saved when it is done. */
+  onDone?: () => void;
+  /** Escape while typing. The key is used up, so nothing around the word closes. */
+  onCancel?: () => void;
   /** What the word reads as, when that is not the label of the picked option. */
   display?: string;
   invalid?: boolean;
@@ -41,6 +47,9 @@ export function SentenceSetting({
   onChange,
   typed = false,
   onStep,
+  placeholder,
+  onDone,
+  onCancel,
   display,
   invalid = false,
   disabled = false,
@@ -80,6 +89,19 @@ export function SentenceSetting({
   }
 
   function step(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Enter' && onDone) {
+      event.preventDefault();
+      // The blur that follows says that typing is over
+      event.currentTarget.blur();
+      return;
+    }
+    if (event.key === 'Escape' && onCancel) {
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+      return;
+    }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     if (onStep && !event.altKey) {
       event.preventDefault();
@@ -95,7 +117,7 @@ export function SentenceSetting({
       <input
         type="text"
         className="setting-text"
-        style={{ '--setting-length': Math.max(1, value.length) } as CSSProperties}
+        style={{ '--setting-length': Math.max(1, (value || placeholder || '').length) } as CSSProperties}
         aria-label={label}
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
@@ -103,6 +125,8 @@ export function SentenceSetting({
         spellCheck={false}
         disabled={disabled}
         value={value}
+        placeholder={placeholder}
+        onBlur={onDone}
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={step}

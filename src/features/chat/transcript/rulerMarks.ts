@@ -1,5 +1,7 @@
 /** What stands on the ruler: a tick per turn, and shorter marks that hint at how long each turn is. */
 
+import { firstVisibleIndex } from '../scrollAnchor';
+
 export interface RulerTurn {
   key: string;
   /** Height on the page in design pixels; estimated for a turn that is not on it. */
@@ -35,4 +37,22 @@ export function rulerTicks(turns: readonly RulerTurn[], here: number, room: numb
   const left = Math.max(0, room - shown.length * TICK_HIGH);
   const share = marks * MARK_HIGH <= left ? 1 : left / (marks * MARK_HIGH);
   return share === 1 ? shown : shown.map((tick) => ({ ...tick, marks: Math.floor(tick.marks * share) }));
+}
+
+/** Whoever goes to a turn finds it at the top of the view, give or take a rounded pixel. */
+const AT_TOP = 2;
+
+/**
+ * The turn that is being read: the first that begins in the upper third of the view, or else the one that
+ * reaches into it from above. At the end of the chat it is the last.
+ */
+export function turnInView(
+  places: readonly { key: string; top: number }[],
+  { scrollTop, clientHeight, scrollHeight }: { scrollTop: number; clientHeight: number; scrollHeight: number },
+): string | null {
+  if (places.length === 0) return null;
+  if (scrollHeight - scrollTop - clientHeight < 40) return places[places.length - 1].key;
+  const next = firstVisibleIndex(places.length, (i) => places[i].top, scrollTop - AT_TOP);
+  if (next >= 0 && places[next].top <= scrollTop + Math.min(scrollTop, clientHeight / 3)) return places[next].key;
+  return places[Math.max(0, (next < 0 ? places.length : next) - 1)].key;
 }

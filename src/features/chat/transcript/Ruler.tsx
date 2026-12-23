@@ -1,8 +1,7 @@
 import { memo, useLayoutEffect, useState, type RefObject } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { ToolButton } from '@/components/ui/ToolButton';
-import { firstVisibleIndex } from '../scrollAnchor';
-import { rulerTicks, type RulerTurn } from './rulerMarks';
+import { rulerTicks, turnInView, type RulerTurn } from './rulerMarks';
 import { turnTitle, type Turn } from './turns';
 
 const TITLE_LENGTH = 90;
@@ -81,15 +80,6 @@ function useMeasured(scroller: RefObject<HTMLDivElement | null>, turns: readonly
     if (!el) return;
     let frame = 0;
     let places: { key: string; top: number }[] = [];
-    const turnAtLine = (): string | null => {
-      const { scrollTop, clientHeight, scrollHeight } = el;
-      if (places.length === 0) return null;
-      if (scrollHeight - scrollTop - clientHeight < 40) return places[places.length - 1].key;
-      const line = scrollTop + Math.min(scrollTop, clientHeight / 3);
-      // The first turn that begins below the line; the one before it is being read
-      const below = firstVisibleIndex(places.length, (i) => places[i].top, line);
-      return places[Math.max(0, (below < 0 ? places.length : below) - 1)].key;
-    };
     const measure = () => {
       frame = 0;
       const unit = parseFloat(getComputedStyle(document.documentElement).fontSize) / 15 || 1;
@@ -102,7 +92,7 @@ function useMeasured(scroller: RefObject<HTMLDivElement | null>, turns: readonly
           return { key, top: own.top + top - box.top + el.scrollTop };
         });
       });
-      const here = turnAtLine();
+      const here = turnInView(places, el);
       const room = Math.max(0, Math.floor(box.height / unit) - 48);
       setMeasured((before) => (before.here === here && before.room === room && before.heights.size === heights.size
         && [...heights].every(([key, height]) => Math.abs((before.heights.get(key) ?? -99) - height) < 26) ? before : { heights, here, room }));
@@ -112,7 +102,7 @@ function useMeasured(scroller: RefObject<HTMLDivElement | null>, turns: readonly
     const look = () => {
       timer ??= setTimeout(() => {
         timer = undefined;
-        const here = turnAtLine();
+        const here = turnInView(places, el);
         setMeasured((before) => (before.here === here ? before : { ...before, here }));
       }, FOLLOW_MS);
     };

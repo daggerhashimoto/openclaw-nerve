@@ -36,6 +36,21 @@ function setup(options: { list?: unknown[]; resolve?: (params: Record<string, un
 }
 
 describe('useQuestions', () => {
+  it('says whether the open questions were read since the line came up', async () => {
+    const { hook, initialProps: props } = setup({ list: [lifestyleRecord()] });
+    const initialProps = { ...props, connectionEpoch: 1 };
+    hook.rerender(initialProps);
+    expect(hook.result.current.listed).toBe(false);
+    await waitFor(() => expect(hook.result.current.listed).toBe(true));
+    expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1);
+    // The line hangs and is back on the same connection: what was let go is not known until the next answer
+    hook.rerender({ ...initialProps, connectionState: 'reconnecting' });
+    expect(hook.result.current.listed).toBe(false);
+    hook.rerender({ ...initialProps, connectionState: 'connected' });
+    expect(hook.result.current.listed).toBe(false);
+    await waitFor(() => expect(hook.result.current.listed).toBe(true));
+  });
+
   it('recovers pending questions with question.list on connect', async () => {
     const { hook, calls } = setup({ list: [lifestyleRecord()] });
     await waitFor(() => expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1));

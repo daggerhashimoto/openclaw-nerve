@@ -153,6 +153,7 @@ function BackgroundReading({ kanbanEnabled }: Omit<BoardFleetReaderProps, 'activ
     connected &&
     !sessionsLoading &&
     native.ready &&
+    questions?.listed !== false &&
     answeredSince(polled.tasks, since) &&
     answeredSince(polled.proposals, since) &&
     answeredSince(polled.crons, since) &&

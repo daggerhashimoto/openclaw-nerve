@@ -199,7 +199,9 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
 
   const listAbsent = useGatewayLacks('question.list');
   const [listedOver, setListedOver] = useState<number | undefined>(undefined);
-  const listed = listAbsent || listedOver === connectionEpoch;
+  // A line that hung comes back on the same connection, and what the store let go of is not known until the next answer
+  if (connectionState !== 'connected' && listedOver !== undefined) setListedOver(undefined);
+  const listed = listAbsent || (connectionState === 'connected' && listedOver === connectionEpoch);
   useEffect(() => {
     if (connectionState !== 'connected' || listAbsent) return;
     let current = true;

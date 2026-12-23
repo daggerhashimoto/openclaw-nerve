@@ -1,0 +1,265 @@
+/*
+ * What a task's page has beyond the shared parts of a panel page (workspace/panel/panel.css): its
+ * title and text that are changed in place, its links, and its facts.
+ */
+@layer components {
+  .task-waits {
+    padding: calc(26 * var(--u)) var(--panel-side) calc(28 * var(--u));
+  }
+  .task-note {
+    padding: 0 var(--panel-side) calc(18 * var(--u));
+  }
+  .task-title {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid transparent;
+    border-radius: 0;
+    background: none;
+    outline: none;
+    resize: none;
+    field-sizing: content;
+    transition: border-color var(--motion-touch) var(--motion-ease);
+  }
+  .task-title:hover {
+    border-bottom-color: var(--color-edge);
+  }
+  .task-title:focus {
+    border-bottom-color: var(--color-info);
+  }
+
+  /* === Asked: read, then changed where it stands, without moving a letter === */
+  .asked-line {
+    position: relative;
+    padding: calc(4 * var(--u)) calc(36 * var(--u)) calc(4 * var(--u)) 0;
+    line-height: calc(22 * var(--u));
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+    cursor: text;
+  }
+  .asked-line::before {
+    content: '';
+    position: absolute;
+    inset: calc(-4 * var(--u)) calc(-12 * var(--u));
+    border-radius: calc(4 * var(--u));
+    pointer-events: none;
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .asked-line:is(:hover, :focus-within)::before {
+    background-color: var(--color-hover);
+  }
+  .asked-line > * {
+    position: relative;
+  }
+  .asked-line :is(p, li) {
+    line-height: calc(22 * var(--u));
+  }
+  .asked-pen {
+    position: absolute;
+    top: 0;
+    right: calc(-6 * var(--u));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(28 * var(--u));
+    height: calc(28 * var(--u));
+    padding: 0;
+    border: 0;
+    border-radius: calc(4 * var(--u));
+    background: none;
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+    opacity: 0;
+  }
+  .asked-line > .asked-pen {
+    position: absolute;
+  }
+  .asked-pen svg {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+  }
+  .asked-line:hover .asked-pen,
+  .asked-pen:focus-visible {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .asked-pen {
+      opacity: 1;
+    }
+  }
+  .asked-edit {
+    margin: calc(-5 * var(--u)) calc(-13 * var(--u)) 0;
+    padding: calc(8 * var(--u)) calc(12 * var(--u)) 0;
+    border: 1px solid var(--color-info);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-plate);
+    box-shadow:
+      inset 0 1px 0 0 var(--color-plate-glint),
+      inset 0 -2px 0 0 var(--color-live),
+      var(--shadow-box);
+  }
+  .asked-box {
+    display: block;
+    width: 100%;
+    min-height: calc(44 * var(--u));
+    max-height: calc(440 * var(--u));
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: var(--font-sans);
+    font-size: calc(14 * var(--u));
+    line-height: calc(22 * var(--u));
+    letter-spacing: var(--track-text);
+    color: var(--color-heading);
+    outline: none;
+    resize: none;
+    field-sizing: content;
+  }
+  .asked-box::placeholder {
+    color: var(--color-muted-foreground);
+    opacity: 1;
+  }
+  .asked-theirs {
+    margin: calc(8 * var(--u)) 0 0;
+    padding-inline-start: calc(12 * var(--u));
+    border-inline-start: 1px solid var(--color-edge);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .your-call {
+    min-height: calc(78 * var(--u));
+    max-height: calc(286 * var(--u));
+    resize: none;
+    field-sizing: content;
+  }
+
+  /* === Links === */
+  .task-link-list {
+    margin: calc(-7 * var(--u)) 0 calc(8 * var(--u));
+  }
+  .task-link-list[data-last] {
+    margin-bottom: calc(-8 * var(--u));
+  }
+  .task-link {
+    display: flex;
+    align-items: center;
+    gap: calc(10 * var(--u));
+    min-height: calc(40 * var(--u));
+  }
+  .task-link + .task-link {
+    border-top: 1px solid var(--color-border);
+  }
+  .task-link-open {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: calc(12 * var(--u));
+    min-width: 0;
+    min-height: calc(40 * var(--u));
+    padding: 0;
+    border: 0;
+    border-radius: calc(4 * var(--u));
+    background: none;
+    color: var(--color-foreground);
+    text-align: start;
+    cursor: pointer;
+    transition: color var(--motion-touch) var(--motion-ease);
+  }
+  .task-link-open:is(:hover, :focus-visible) {
+    color: var(--color-heading);
+  }
+  .task-link-open:disabled {
+    color: var(--color-muted-foreground);
+    cursor: default;
+  }
+  .task-find {
+    margin-bottom: calc(12 * var(--u));
+    overflow: hidden;
+    border: 1px solid var(--color-input);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-plate);
+  }
+  .task-find:focus-within {
+    border-color: var(--color-info);
+  }
+  .task-find > .field {
+    border: 0;
+    border-bottom: 1px solid var(--color-border);
+    border-radius: 0;
+    background: none;
+  }
+  .task-find-row {
+    display: flex;
+    align-items: center;
+    gap: calc(14 * var(--u));
+    width: 100%;
+    min-height: calc(34 * var(--u));
+    padding: 0 calc(10 * var(--u));
+    border: 0;
+    background: none;
+    color: var(--color-foreground);
+    text-align: start;
+    cursor: pointer;
+  }
+  .task-find-row:is(:hover, :focus-visible) {
+    background-color: var(--color-hover);
+  }
+
+  /* === Facts === */
+  .task-facts {
+    margin: 0;
+  }
+  .task-fact {
+    display: flex;
+    align-items: baseline;
+    gap: calc(16 * var(--u));
+    padding: calc(4 * var(--u)) 0;
+  }
+  .task-fact > dt {
+    flex: 0 0 calc(104 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .task-fact > dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 calc(14 * var(--u));
+    min-width: 0;
+    margin: 0;
+    color: var(--color-heading);
+  }
+  @media (pointer: coarse) {
+    .task-link,
+    .task-link-open,
+    .task-find-row {
+      min-height: 44px;
+    }
+  }
+}
+/* Markdown takes the type of the part it stands in. Unlayered, as the rules it answers are. */
+.task-text .markdown-content {
+  font-size: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+.task-text .markdown-content > * {
+  margin-block: 0;
+}
+.task-text .markdown-content > * + * {
+  margin-top: calc(14 * var(--u));
+}
+.task-text .markdown-content :is(ul, ol) {
+  padding-inline-start: calc(20 * var(--u));
+}
+.task-text .markdown-content ul {
+  list-style: disc;
+}
+.task-text .markdown-content ol {
+  list-style: decimal;
+}
+.task-text .markdown-content li + li {
+  margin-top: calc(6 * var(--u));
+}

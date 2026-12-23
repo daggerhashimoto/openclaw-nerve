@@ -34,7 +34,6 @@ function headerProps(props: Partial<React.ComponentProps<typeof KanbanHeader>> =
   return {
     filters: { q: '', priority: [], assignee: '', labels: [] },
     onFiltersChange: vi.fn(),
-    statusCounts: {},
     onCreateTask: vi.fn(),
     proposals,
     pendingProposalCount: proposals.length,
@@ -73,7 +72,7 @@ describe('KanbanHeader', () => {
   it('distinguishes a failed proposal request from an empty inbox', () => {
     const retry = vi.fn();
     renderHeader({ proposalError: 'HTTP 503', proposals: [], pendingProposalCount: 0, onRetryProposals: retry });
-    fireEvent.click(screen.getByRole('button', { name: 'Agent proposals unavailable' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Proposals from agents, could not be read' }));
     expect(screen.getByRole('alert')).toHaveTextContent('HTTP 503');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(retry).toHaveBeenCalledTimes(1);
@@ -131,7 +130,7 @@ describe('KanbanHeader', () => {
     expect(navigator.handlerCount()).toBe(0);
 
     // Reopening starts clean: the deep-link highlight is gone, but the board is still here.
-    fireEvent.click(screen.getByRole('button', { name: /Agent proposals/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Proposals from agents/ }));
     expect(screen.getByText('Alpha proposal')).toBeInTheDocument();
     expect(screen.getByText('Bravo proposal').closest('[data-highlighted]')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Tasks' })).toBeInTheDocument();

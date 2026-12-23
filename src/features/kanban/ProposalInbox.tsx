@@ -1,25 +1,10 @@
-import { memo, useState, useEffect, useRef } from 'react';
-import { Check, X } from 'lucide-react';
-import { Pane } from '@/components/ui/Pane';
+import { memo, useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Lamp } from '@/components/ui/Lamp';
+import { formatDayClock } from '@/lib/timeWords';
 import type { KanbanProposal } from './hooks/useProposals';
-
-/* Relative timestamp (ticks every 30s for live updates) */
-function RelativeTime({ ts }: { ts: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
-  const diff = Math.max(0, now - ts);
-  const secs = Math.floor(diff / 1000);
-  let label: string;
-  if (secs < 60) label = 'just now';
-  else if (secs < 3600) label = `${Math.floor(secs / 60)}m ago`;
-  else if (secs < 86400) label = `${Math.floor(secs / 3600)}h ago`;
-  else label = `${Math.floor(secs / 86400)}d ago`;
-
-  return <span className="font-mono tabular">{label}</span>;
-}
+import { useNow } from './hooks/useNow';
+import { getTaskPriority, priorityWord } from './tone';
 
 /* One changed field's new value as plain text */
 function formatValue(value: unknown): string {
@@ -30,182 +15,126 @@ function formatValue(value: unknown): string {
   return String(value);
 }
 
-/* Summary: the title in Reading White, then what the proposal is in one muted line. An update
-   names its task (the id when the board does not hold it) and lists each field with its new value. */
-function ProposalSummary({
-  proposal,
-  taskTitles,
-}: {
-  proposal: KanbanProposal;
-  taskTitles: Record<string, string>;
-}) {
+const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
+const listOf = (value: unknown) => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []);
+
+/** What is proposed: a new task by its title, or a change by the task's title and each field with its new value. */
+function ProposalWords({ proposal, taskTitles }: { proposal: KanbanProposal; taskTitles: Record<string, string> }) {
   const { type, payload } = proposal;
+  const now = useNow();
+  const when = <span className="type-mono">{formatDayClock(proposal.proposedAt, now)}</span>;
   if (type === 'create') {
-    const title = (payload.title as string) || 'Untitled';
-    const priority = payload.priority as string | undefined;
-    const labels = payload.labels as string[] | undefined;
-    const parts = ['New task', priority, labels?.join(', ')].filter(Boolean);
+    const priority = priorityWord(textOf(payload.priority)) && `${getTaskPriority(textOf(payload.priority))} priority`;
+    const words = ['New task', priority, listOf(payload.labels).join(', ')].filter(Boolean).join(', ');
     return (
-      <div className="min-w-0">
-        <p className="truncate text-[0.867rem] text-foreground">{title}</p>
-        <p className="flex flex-wrap gap-x-2 text-[0.8rem] text-muted-foreground">
-          {parts.map((part, i) => <span key={i} className="truncate">{part}</span>)}
-          <RelativeTime ts={proposal.proposedAt} />
-        </p>
-      </div>
+      <>
+        <p className="type-card [overflow-wrap:anywhere]">{textOf(payload.title) || 'Untitled'}</p>
+        <p className="type-small">{words} {when}</p>
+      </>
     );
   }
-
-  // Update proposal
-  const taskId = (payload.id as string) || '???';
-  const taskTitle = taskTitles[taskId];
+  const id = textOf(payload.id) || 'unknown';
+  const title = taskTitles[id];
   const changes = Object.entries(payload).filter(([key]) => key !== 'id');
   return (
-    <div className="min-w-0">
-      <p className="truncate text-[0.867rem] text-foreground" title={taskTitle ?? taskId}>
-        {taskTitle ?? <span className="font-mono text-[0.8rem]">{taskId}</span>}
-      </p>
-      <p className="flex flex-wrap gap-x-2 text-[0.8rem] text-muted-foreground">
-        <span>Update</span>
-        <RelativeTime ts={proposal.proposedAt} />
-      </p>
-      {changes.length === 0 ? (
-        <p className="text-[0.8rem] text-muted-foreground">no fields</p>
-      ) : (
-        changes.map(([key, value]) => {
-          const text = formatValue(value);
-          return (
-            <p key={key} title={text} className="line-clamp-3 break-words text-[0.8rem] text-muted-foreground">
-              <span className="font-mono">{key}:</span> {text}
-            </p>
-          );
-        })
-      )}
-    </div>
+    <>
+      <p className="type-card [overflow-wrap:anywhere]" title={title ?? id}>{title ?? <span className="type-mono">{id}</span>}</p>
+      <p className="type-small">{changes.length === 0 ? 'A change without fields' : 'Change'} {when}</p>
+      {changes.map(([key, value]) => {
+        const text = formatValue(value);
+        return (
+          <p key={key} title={text} className="type-small line-clamp-3 [overflow-wrap:anywhere]">
+            <span className="type-mono">{key}:</span> <span className="text-foreground">{text}</span>
+          </p>
+        );
+      })}
+    </>
   );
 }
 
-/* Single proposal row: a cantaloupe pane (it waits on you), the summary, Approve and Reject */
-function ProposalRow({
-  proposal,
-  highlighted,
-  taskTitles,
-  onApprove,
-  onReject,
-}: {
+function ProposalRow({ proposal, highlighted, taskTitles, onApprove, onReject }: {
   proposal: KanbanProposal;
   highlighted: boolean;
   taskTitles: Record<string, string>;
   onApprove: (id: string) => void | Promise<void>;
   onReject: (id: string) => void | Promise<void>;
 }) {
-  const [acting, setActing] = useState(false);
+  const [acting, setActing] = useState<'approve' | 'reject' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const rowRef = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLLIElement>(null);
 
-  /* A proposal opened from outside the inbox scrolls into view once, when its row appears */
+  /* A proposal opened from outside the inbox comes into view once, when its row appears */
   useEffect(() => {
-    if (highlighted) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+    if (highlighted) row.current?.scrollIntoView?.({ block: 'nearest' });
   }, [highlighted]);
 
   /* The server's reason for a failed answer stays on the row, so the buttons never fail silently */
-  const answer = async (action: (id: string) => void | Promise<void>) => {
-    setActing(true);
+  const answer = async (how: 'approve' | 'reject', action: (id: string) => void | Promise<void>) => {
+    if (acting) return;
+    setActing(how);
     setError(null);
     try {
       await action(proposal.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The proposal could not be answered.');
     } finally {
-      setActing(false);
+      setActing(null);
     }
   };
 
   return (
-    <div
-      ref={rowRef}
-      data-highlighted={highlighted ? 'true' : undefined}
-      className={`flex items-start gap-2 border-b border-border py-2 pl-3 pr-1 last:border-b-0 ${
-        highlighted ? 'ring-1 ring-inset ring-operator/60' : ''
-      }`}
-    >
-      <Pane state="operator" size="sm" label="Waiting on you" className="mt-[5px]" />
-      <div className="min-w-0 flex-1">
-        <ProposalSummary proposal={proposal} taskTitles={taskTitles} />
-        {error && (
-          <p role="alert" className="m-0 break-words font-mono text-[0.8rem] text-destructive">
-            {error}
-          </p>
-        )}
+    <li ref={row} className="proposal" data-highlighted={highlighted ? 'true' : undefined}>
+      <div className="min-w-0">
+        <ProposalWords proposal={proposal} taskTitles={taskTitles} />
+        {error && <p role="alert" className="type-small text-red-text [overflow-wrap:anywhere]">{error}</p>}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5">
-        <button
-          type="button"
-          onClick={() => answer(onApprove)}
-          disabled={acting}
-          title="Approve"
-          aria-label="Approve proposal"
-          className="shell-chip disabled:opacity-50"
-        >
-          <Check size={14} />
-          <span className="hidden sm:inline">Approve</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => answer(onReject)}
-          disabled={acting}
-          title="Reject"
-          aria-label="Reject proposal"
-          className="shell-chip hover:text-destructive disabled:opacity-50"
-        >
-          <X size={14} />
-          <span className="hidden sm:inline">Reject</span>
-        </button>
+      <div className="flex gap-[0.5333rem]">
+        <Button size="row" aria-label="Approve proposal" title="Approve" busy={acting === 'approve'} onClick={() => void answer('approve', onApprove)}>Approve</Button>
+        <Button size="row" variant="quiet" aria-label="Reject proposal" title="Reject" busy={acting === 'reject'} onClick={() => void answer('reject', onReject)}>Reject</Button>
       </div>
-    </div>
+    </li>
   );
 }
 
 const NO_TITLES: Record<string, string> = {};
 
-/* Main inbox panel */
 interface ProposalInboxProps {
   proposals: KanbanProposal[];
   onApprove: (id: string) => void | Promise<void>;
   onReject: (id: string) => void | Promise<void>;
-  /** The proposal to mark and scroll to, when the inbox was opened for one. */
+  /** The proposal to mark and go to, when the inbox was opened for one. */
   highlightId?: string | null;
-  /** Task titles by id, so an update proposal can name the task it changes. */
+  /** Task titles by id, so a change can name the task it is for. */
   taskTitles?: Record<string, string>;
 }
 
-export const ProposalInbox = memo(function ProposalInbox({
-  proposals,
-  onApprove,
-  onReject,
-  highlightId = null,
-  taskTitles = NO_TITLES,
-}: ProposalInboxProps) {
-  if (proposals.length === 0) {
-    return (
-      <div className="px-3 py-6 text-center text-[0.8rem] text-muted-foreground">
-        No proposals waiting.
-      </div>
-    );
-  }
-
+/** What agents would like to add or change, each with Approve and Reject. */
+export const ProposalInbox = memo(function ProposalInbox({ proposals, onApprove, onReject, highlightId = null, taskTitles = NO_TITLES }: ProposalInboxProps) {
+  if (proposals.length === 0) return <p className="type-small px-[1.0667rem] py-[1.2rem]">No proposals waiting.</p>;
   return (
-    <div className="max-h-[320px] overflow-y-auto">
-      {proposals.map((p) => (
+    <ul className="proposals">
+      {proposals.map((proposal) => (
         <ProposalRow
-          key={p.id}
-          proposal={p}
-          highlighted={p.id === highlightId}
+          key={proposal.id}
+          proposal={proposal}
+          highlighted={proposal.id === highlightId}
           taskTitles={taskTitles}
           onApprove={onApprove}
           onReject={onReject}
         />
       ))}
-    </div>
+    </ul>
   );
 });
+
+/** The lamp and the count on the button that opens the inbox. */
+export function ProposalCount({ count, failed }: { count: number; failed: boolean }) {
+  if (failed) return <Lamp state="error" />;
+  if (count === 0) return null;
+  return (
+    <>
+      <Lamp state="operator" />
+      <span className="type-mono text-operator-text">{count}</span>
+    </>
+  );
+}

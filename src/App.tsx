@@ -2154,9 +2154,8 @@ export default function App({ onLogout }: AppProps) {
               <Suspense fallback={<LoadingStatus label="Loading tasks" fill />}>
                 <KanbanPanel
                   initialTaskId={pendingTaskId}
-                  night={night}
-                  initialFilters={night ? taskVisit?.filters : undefined}
-                  onOpenRun={night ? openTaskRun : undefined}
+                  initialFilters={taskVisit?.filters}
+                  onOpenRun={openTaskRun}
                   onInitialTaskConsumed={() => setPendingTaskId(null)}
                   initialProposalId={pendingProposalId}
                   onInitialProposalConsumed={() => setPendingProposalId(null)}

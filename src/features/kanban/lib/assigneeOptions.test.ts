@@ -1,126 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import type { Session } from '@/types';
-import {
-  buildAssigneeOptions,
-  buildAssigneeOptionsForEdit,
-} from './assigneeOptions';
+import type { KnownAgent } from '@/features/sessions/useAgents';
+import { buildAssigneeOptions } from './assigneeOptions';
 
-function session(sessionKey: string, extra: Partial<Session> = {}): Session {
-  return { sessionKey, ...extra };
-}
+const agent = (id: string, name: string): KnownAgent => ({ id, name, letters: name[0] });
+const NOBODY = { value: '', label: 'Nobody' };
+const YOU = { value: 'operator', label: 'You' };
+const reviewer = agent('reviewer', 'Rita');
+const root = agent('main', 'Nerve');
 
-describe('assigneeOptions', () => {
-  it('puts Unassigned and Operator before alphabetized top-level agent roots', () => {
-    const sessions = [
-      session('agent:main:main'),
-      session('agent:reviewer:main', { label: 'Reviewer' }),
-      session('agent:designer:main', { displayName: 'Alpha Agent' }),
-    ];
-
-    expect(buildAssigneeOptions(sessions, 'Nerve')).toEqual([
-      { value: '', label: 'Unassigned' },
-      { value: 'operator', label: 'Operator' },
-      { value: 'agent:designer', label: 'designer' },
-      { value: 'agent:reviewer', label: 'Reviewer' },
+describe('who a task can be given to', () => {
+  it('is nobody, the agents by name, and you', () => {
+    expect(buildAssigneeOptions([root, reviewer, agent('designer', 'Ada')])).toEqual([
+      NOBODY, { value: 'agent:designer', label: 'Ada' }, { value: 'agent:reviewer', label: 'Rita' }, YOU,
     ]);
   });
 
-  it('maps assignable options to canonical values only', () => {
-    const sessions = [
-      session('agent:main:main'),
-      session('agent:builder:main', { label: 'Builder' }),
-    ];
-
-    expect(buildAssigneeOptions(sessions, 'Nerve').map((option) => option.value)).toEqual([
-      '',
-      'operator',
-      'agent:builder',
-    ]);
+  it('leaves out the agent the board refuses', () => {
+    expect(buildAssigneeOptions([root]).map((option) => option.value)).toEqual(['', 'operator']);
   });
 
-  it('uses identity-backed labels for hydrated root agents', () => {
-    const sessions = [
-      session('agent:main:main'),
-      session('agent:designer:main', { identityName: 'Designer Prime' }),
-    ];
-
-    expect(buildAssigneeOptions(sessions, 'Nerve')).toEqual([
-      { value: '', label: 'Unassigned' },
-      { value: 'operator', label: 'Operator' },
-      { value: 'agent:designer', label: 'Designer Prime (designer)' },
-    ]);
+  it('tells two agents of the same name apart', () => {
+    expect(buildAssigneeOptions([agent('one', 'Ada'), agent('two', 'Ada')]).map((option) => option.label)).toEqual(['Nobody', 'Ada (one)', 'Ada (two)', 'You']);
   });
 
-  it('ignores non-top-level sessions', () => {
-    const sessions = [
-      session('agent:main:main'),
-      session('agent:builder:main', { label: 'Builder' }),
-      session('agent:builder:subagent:child', { label: 'Builder child' }),
-      session('agent:builder:cron:daily', { label: 'Daily cron' }),
-      session('agent:builder:telegram:direct:123', { displayName: 'Telegram DM' }),
-    ];
-
-    expect(buildAssigneeOptions(sessions, 'Nerve')).toEqual([
-      { value: '', label: 'Unassigned' },
-      { value: 'operator', label: 'Operator' },
-      { value: 'agent:builder', label: 'Builder' },
-    ]);
+  it('keeps an agent that is gone as the current one, but not to pick', () => {
+    expect(buildAssigneeOptions([reviewer], 'agent:design-reviewer-2').at(-1)).toEqual({ value: 'agent:design-reviewer-2', label: 'Agent design reviewer 2 (inactive)', disabled: true });
   });
 
-  it('appends a disabled stale-current option in edit mode when the current value is missing from active roots', () => {
-    const sessions = [
-      session('agent:main:main'),
-      session('agent:reviewer:main', { label: 'Reviewer' }),
-    ];
-
-    expect(buildAssigneeOptionsForEdit(sessions, 'agent:design-reviewer-2', 'Nerve')).toEqual([
-      { value: '', label: 'Unassigned' },
-      { value: 'operator', label: 'Operator' },
-      { value: 'agent:reviewer', label: 'Reviewer' },
-      { value: 'agent:design-reviewer-2', label: 'Agent design reviewer 2 (inactive)', disabled: true },
-    ]);
+  it('adds nobody twice, and nothing for a blank value', () => {
+    const plain = [NOBODY, { value: 'agent:reviewer', label: 'Rita' }, YOU];
+    for (const current of ['', '   ', null, undefined, ' agent:reviewer ', 'operator']) expect(buildAssigneeOptions([reviewer], current)).toEqual(plain);
   });
 
-  it('returns no stale option for blank or null current values', () => {
-    const sessions = [
-      session('agent:main:main'),
-      session('agent:reviewer:main', { label: 'Reviewer' }),
-    ];
-
-    const expected = [
-      { value: '', label: 'Unassigned' },
-      { value: 'operator', label: 'Operator' },
-      { value: 'agent:reviewer', label: 'Reviewer' },
-    ];
-
-    expect(buildAssigneeOptionsForEdit(sessions, '')).toEqual(expected);
-    expect(buildAssigneeOptionsForEdit(sessions, '   ')).toEqual(expected);
-    expect(buildAssigneeOptionsForEdit(sessions, null)).toEqual(expected);
-    expect(buildAssigneeOptionsForEdit(sessions, undefined)).toEqual(expected);
-  });
-
-  it('does not duplicate the current value when it is already present', () => {
-    const sessions = [
-      session('agent:main:main'),
-      session('agent:reviewer:main', { label: 'Reviewer' }),
-    ];
-
-    expect(buildAssigneeOptionsForEdit(sessions, ' agent:reviewer ')).toEqual([
-      { value: '', label: 'Unassigned' },
-      { value: 'operator', label: 'Operator' },
-      { value: 'agent:reviewer', label: 'Reviewer' },
-    ]);
-  });
-
-  it('humanizes fallback stale labels for legacy values when possible', () => {
-    const sessions = [
-      session('agent:main:main'),
-    ];
-
-    expect(buildAssigneeOptionsForEdit(sessions, 'legacy_assignee:qa-bot_2')).toEqual([
-      { value: '', label: 'Unassigned' },
-      { value: 'operator', label: 'Operator' },
-      { value: 'legacy_assignee:qa-bot_2', label: 'Legacy assignee qa bot 2 (inactive)', disabled: true },
-    ]);
+  it('reads an older value as words when it can', () => {
+    expect(buildAssigneeOptions([], 'legacy_assignee:qa-bot_2').at(-1)?.label).toBe('Legacy assignee qa bot 2 (inactive)');
   });
 });

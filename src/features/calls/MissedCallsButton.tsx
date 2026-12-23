@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Phone, PhoneMissed, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { formatCallTime } from './format';
@@ -109,47 +110,40 @@ export function MissedCallsButton({
           className="fixed inset-x-2 top-14 z-50 surface-float sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-3 sm:w-[22rem]"
           data-testid="missed-calls-panel"
         >
-          <div className="border-b border-border px-3 py-2 text-[0.733rem] uppercase tracking-wide text-muted-foreground">
-            Missed calls
-          </div>
+          <h2 className="type-card border-b border-border px-[1.0667rem] py-[0.6667rem]">Missed calls</h2>
           <ul className="max-h-[60vh] overflow-y-auto">
             {missed.map((request) => {
               const identity = describeAgent(request);
               return (
-                <li key={request.id} className="flex items-start gap-2 border-b border-border px-3 py-2 last:border-b-0">
-                  <PhoneMissed size={14} className="mt-1 shrink-0 text-destructive" aria-hidden="true" />
+                <li key={request.id} className="flex items-start gap-[0.5333rem] border-b border-border py-[0.6667rem] pl-[1.0667rem] pr-[0.5333rem] last:border-b-0">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
-                      <span className="truncate text-sm font-semibold" style={{ color: identity.hue }}>{identity.name}</span>
-                      <span className="shrink-0 text-[0.733rem] text-muted-foreground">
+                      <span className="type-card truncate">{identity.name}</span>
+                      <span className="type-small shrink-0">
                         {formatCallTime(request.createdAt, now())}
                         {request.urgency === 'critical' ? ' · critical' : ''}
                       </span>
                     </div>
-                    <p className="line-clamp-2 break-words text-[0.867rem] text-muted-foreground">{request.reason}</p>
+                    <p className="type-small line-clamp-2 break-words">{request.reason}</p>
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    size="small"
                     onClick={() => {
                       setOpen(false);
                       onCallBack(request);
                     }}
-                    className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-border px-2.5 text-[0.8rem] hover:bg-raised"
                     aria-label={`Call ${identity.name} back`}
                     data-testid="missed-call-back"
                   >
-                    <Phone size={12} aria-hidden="true" />
+                    <Phone aria-hidden="true" />
                     Call back
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDismiss(request.id)}
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-raised hover:text-foreground"
-                    aria-label={`Remove missed call from ${identity.name}`}
+                  </Button>
+                  <ToolButton
+                    icon={X}
+                    label={`Remove missed call from ${identity.name}`}
                     title="Remove"
-                  >
-                    <X size={14} />
-                  </button>
+                    onClick={() => onDismiss(request.id)}
+                  />
                 </li>
               );
             })}

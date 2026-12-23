@@ -35,7 +35,7 @@ const LIVE_WORK = '.turn-work[data-live]';
 const FOLDING_WORK = '.work-steps[data-folding]';
 
 interface ReadingAnchor extends ScrollAnchor {
-  /** The answer under the work that is under way, where it is in view: what is read once that work folds away. */
+  /** The answer under the work that is under way or folds, where it is in view: what is read once that work is gone. */
   answer?: AnchorRow;
   /** The work the first row in view belongs to, for when its rows go away. */
   work?: AnchorRow;
@@ -164,7 +164,9 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
     const anchor: ReadingAnchor | null = anchorOf(block < 0 ? rows : [{ key: `${rows[0].key}\n${block}`, top: topOf(blocks[block]) }, ...rows]);
     const work = nodes[first].closest<HTMLElement>('.turn-work');
     if (anchor && work) anchor.work = { key: work.dataset.work ?? '', top: Math.max(0, topOf(work)) };
-    const live = contentRef.current?.querySelector<HTMLElement>(LIVE_WORK);
+    const live = contentRef.current?.querySelector<HTMLElement>(LIVE_WORK)
+      // Folding can take more than one frame
+      ?? contentRef.current?.querySelector(FOLDING_WORK)?.closest<HTMLElement>('.turn-work');
     if (anchor && live && live.getBoundingClientRect().bottom > edge) {
       const after = nodes.slice(first).find((node) => live.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING && !live.contains(node));
       const top = after ? topOf(after) : el.clientHeight;

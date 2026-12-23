@@ -1,10 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Lamp } from '@/components/ui/Lamp';
 import { WordButton } from '@/components/ui/WordButton';
-import { MarkdownRenderer } from '@/features/markdown/MarkdownRenderer';
 import type { PaneState } from '@/lib/paneState';
 import { daysFrom, formatClock, formatDuration } from '@/lib/timeWords';
 import { cn } from '@/lib/utils';
+import { loadMarkdown, preloadMarkdown } from '../config/loadMarkdown';
 import type { CronRunEntry } from '../cronReceipts';
 import type { StartedRun } from '../hooks/useCrons';
 import { PanelPart } from '../panel';
@@ -14,6 +14,9 @@ import { RunBars } from './RunBars';
 import { CHART_FROM, CHART_RUNS } from './runChart';
 import { RunSteps } from './RunSteps';
 import type { CronHistory } from './useCronHistory';
+
+// The side panel starts without it: a run's text is read long after
+const MarkdownRenderer = lazy(loadMarkdown);
 
 /** How many runs show at first, and how many more a press adds. */
 const FIRST_RUNS = 8;
@@ -49,6 +52,7 @@ export function CronRuns({ history, context, started, now, zone, onOpenChat }: C
   const { runs, known, note, unavailable } = history;
   const [picked, setPicked] = useState<string | null>();
   const [most, setMost] = useState(FIRST_RUNS);
+  useEffect(preloadMarkdown, []);
 
   const newest = runs[0];
   // The newest one is open by itself when it failed, or when there is hardly anything else to see
@@ -135,7 +139,11 @@ function OpenedRun({ run, context, onOpenChat }: { run: CronRunEntry; context: S
   return (
     <div className="cron-run-more">
       <RunSteps run={run} context={context} />
-      {text && <div className="cron-run-text type-reading"><MarkdownRenderer content={text} suppressImages /></div>}
+      {text && (
+        <div className="cron-run-text type-reading">
+          <Suspense fallback={<p className="whitespace-pre-wrap">{text}</p>}><MarkdownRenderer content={text} suppressImages /></Suspense>
+        </div>
+      )}
       {sessionKey && onOpenChat && <p className="mt-[0.6667rem]"><WordButton tone="info" onClick={() => onOpenChat(sessionKey)}>Open this run in the chat</WordButton></p>}
     </div>
   );

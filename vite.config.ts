@@ -105,11 +105,13 @@ export default defineConfig({
             return 'react-vendor';
           }
 
-          // Markdown rendering (heavy with highlight.js)
+          // Colors for code: diffs and files need them without the Markdown renderer
+          if (normalized.includes('/node_modules/highlight.js/')) return 'highlight';
+
+          // Markdown rendering
           if (
             normalized.includes('/node_modules/react-markdown/') ||
-            normalized.includes('/node_modules/remark-gfm/') ||
-            normalized.includes('/node_modules/highlight.js/')
+            normalized.includes('/node_modules/remark-gfm/')
           ) {
             return 'markdown';
           }

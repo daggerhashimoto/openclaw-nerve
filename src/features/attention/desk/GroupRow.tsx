@@ -11,6 +11,8 @@ import { RowFrame, RowKey } from './RowFrame';
 
 interface GroupRowProps {
   fold: Fold;
+  /** How many of it still wait: one that was answered on its own stands among them until it leaves. */
+  open: number;
   /** Every command in it is in view. Always so for what holds no commands. */
   inSight: boolean;
   onToggle: () => void;
@@ -25,12 +27,11 @@ interface GroupRowProps {
  * Three or more things of one kind from one agent, as one row: "Forge has 6 tasks to review", with
  * Approve 6. It opens to a row for each. Commands can be allowed together only while each of them is in view.
  */
-export function GroupRow({ fold, inSight, onToggle, onReveal, onAll, children }: GroupRowProps) {
+export function GroupRow({ fold, open: count, inSight, onToggle, onReveal, onAll, children }: GroupRowProps) {
   const { person } = useDeskEnv();
   const open = useExpandedKey(fold.key, false);
   const hints = useHints(fold.key);
   const agent = person(fold.agentId);
-  const count = fold.items.length;
   const showsAll = onAll && (fold.kind !== 'approval' || (open && inSight));
   useItemCommands(fold.key, (command) => {
     if (command === 'toggle') {

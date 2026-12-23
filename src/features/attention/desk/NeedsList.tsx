@@ -92,7 +92,8 @@ export function NeedsList(props: NeedsListProps) {
           <GroupRow
             key={key}
             fold={fold}
-            inSight={fold.items.every(inSight)}
+            open={fold.items.filter(({ key: one }) => !pendingOf(one)).length}
+            inSight={fold.items.every((item) => pendingOf(item.key) || inSight(item))}
             onToggle={() => toggleKey(key)}
             onReveal={() => revealKeys(fold.items.filter((item) => !inSight(item)).map((item) => item.key))}
             onAll={approveAll(fold)}

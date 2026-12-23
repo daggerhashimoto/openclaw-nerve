@@ -31,7 +31,7 @@ describe('HostReadout', () => {
   it('reads CPU, RAM and Disk in one line', () => {
     render(<HostReadout onOpen={vi.fn()} />);
     const button = screen.getByRole('button', { name: /System resources/ });
-    expect(button).toHaveTextContent('CPU 23%·RAM 61%·Disk 48%');
+    expect(button).toHaveTextContent('CPU 23%RAM 61%Disk 48%');
   });
 
   it('asks only for the three numbers, slowly, and slower under performance mode', () => {
@@ -53,7 +53,7 @@ describe('HostReadout', () => {
     setSummary({ sampledAt: 1, cpuPercent: 10, memoryPercent: 88, disk: { mount: '/', percent: 97.2 } });
     render(<HostReadout onOpen={vi.fn()} />);
     const button = screen.getByRole('button', { name: /System resources/ });
-    expect(button).toHaveTextContent('CPU 10%·RAM 88% high·Disk 97% critical');
+    expect(button).toHaveTextContent('CPU 10%RAM 88% highDisk 97% critical');
     expect(button.querySelector('.text-operator-text')).toHaveTextContent('RAM 88% high');
     expect(button.querySelector('.text-destructive')).toHaveTextContent('Disk 97% critical');
     expect(button).toHaveAttribute('aria-label', expect.stringContaining('memory 88 percent, high'));
@@ -66,7 +66,7 @@ describe('HostReadout', () => {
     render(<HostReadout onOpen={onOpen} />);
     const button = screen.getByRole('button', { name: /last reading, update failed/ });
 
-    expect(button).toHaveTextContent('CPU 10%·RAM 88% high·Disk 48%');
+    expect(button).toHaveTextContent('CPU 10%RAM 88% highDisk 48%');
     expect(button).toHaveClass('opacity-70');
     expect(button.querySelector('.text-operator-text')).toBeNull();
     expect(button).toHaveAttribute('title', expect.stringContaining('Last reading, update failed.'));

@@ -1,11 +1,13 @@
 import { nameHueStyle } from '@/lib/agentColors';
-import { ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, Phone, RotateCcw, Square } from 'lucide-react';
+import { ChevronDown, ChevronUp, PanelLeft, PanelLeftClose, PanelLeftOpen, Phone, RotateCcw, Square } from 'lucide-react';
 import type { ProcessingStage } from '@/contexts/ChatContext';
 import type { RunRetry } from '@/types';
 import { RunRetryText } from '@/features/sessions/RunRetryText';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { InlineSelect } from '@/components/ui/InlineSelect';
+import { RuleNode } from '@/components/ui/Diamond';
 import { Pane } from '@/components/ui/Pane';
+import { ToolButton } from '@/components/ui/ToolButton';
 import { runStateLabel } from '../utils';
 import { RunTime } from './RunClock';
 import { useModelEffort } from './useModelEffort';
@@ -123,18 +125,20 @@ export function ChatHeader({
       )
       : selectedModelParts?.name ?? selectedModelLabel;
 
+  // Beside its neighbours the header is as high as theirs, so one line runs across all columns
+  const inColumn = !onToggleMobileTopBar;
   const showToolDescription = isGenerating && processingStage === 'tool_use' && Boolean(currentToolDescription);
 
   return (
     <div
-      className={`nerve-chat-header @container shrink-0 border-b border-border py-0 pl-2 pr-1 max-sm:py-1 sm:pl-3 ${agentHue ? 'room-hued' : ''}`}
+      className={`nerve-chat-header relative shrink-0 ${inColumn ? 'column-head pl-[1.6rem] pr-[1.0667rem]' : '@container border-b border-border py-0 pl-2 pr-1 max-sm:py-1 sm:pl-3'} ${agentHue ? 'room-hued' : ''}`}
       style={agentHue ? ({ '--room-hue': agentHue } as React.CSSProperties) : undefined}
     >
       {/* The header is the query container; this row follows its width, not the viewport's, so a
           narrow centre column on a desktop gets the same treatment as a phone. */}
-      <div className="flex min-h-[var(--row-unit)] items-center gap-x-2 gap-y-1.5 overflow-x-auto whitespace-nowrap @max-[40rem]:flex-wrap @max-[40rem]:overflow-x-visible">
+      <div className={`flex min-h-[var(--row-unit)] items-center gap-x-2 gap-y-1.5 overflow-x-auto whitespace-nowrap ${inColumn ? 'min-w-0 flex-1' : '@max-[40rem]:flex-wrap @max-[40rem]:overflow-x-visible'}`}>
         {/* Identity and chrome toggles: on narrow headers this sits on the first row beside Call and Reset. */}
-        <div className="flex min-w-0 flex-initial items-center gap-1.5 @max-[40rem]:flex-1 @max-[40rem]:basis-0">
+        <div className={`flex items-center gap-1.5 ${inColumn ? 'min-w-[8rem] shrink' : 'min-w-0 flex-initial @max-[40rem]:flex-1 @max-[40rem]:basis-0'}`}>
           {/* Mobile chrome controls: separate side-by-side 44px targets so neither button is crushed. */}
           {onToggleMobileTopBar ? (
             <div className="flex shrink-0 items-center gap-1">
@@ -149,25 +153,25 @@ export function ChatHeader({
               </button>
               <button
                 type="button"
+                data-files-tool
                 onClick={onToggleFileBrowser}
                 disabled={!onToggleFileBrowser}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[3px] border border-border bg-card text-muted-foreground transition-colors duration-[120ms] hover:bg-raised hover:text-foreground disabled:pointer-events-none disabled:opacity-35 sm:min-h-[1.467rem] sm:min-w-[1.467rem]"
-                title={`${isFileBrowserCollapsed ? 'Open' : 'Close'} file explorer (Ctrl+B)`}
-                aria-label={`${isFileBrowserCollapsed ? 'Open' : 'Close'} file explorer`}
+                title={`${isFileBrowserCollapsed ? 'Show' : 'Hide'} files (Ctrl+B)`}
+                aria-label={`${isFileBrowserCollapsed ? 'Show' : 'Hide'} files`}
               >
                 {isFileBrowserCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
               </button>
             </div>
           ) : onToggleFileBrowser && (
-            <button
-              type="button"
+            <ToolButton
+              icon={PanelLeft}
+              label="Show files"
+              title="Show files (Ctrl+B)"
+              className="mr-[0.2667rem]"
+              data-files-tool
               onClick={onToggleFileBrowser}
-              className="shell-icon-button shrink-0 max-sm:min-h-[44px] max-sm:min-w-[44px]"
-              title="Open file explorer (Ctrl+B)"
-              aria-label="Open file explorer"
-            >
-              <PanelLeftOpen size={16} />
-            </button>
+            />
           )}
 
           <span className={`nerve-nameplate min-w-0 max-w-[7rem] shrink truncate @max-[40rem]:max-w-none @max-[40rem]:shrink text-foreground sm:max-w-[16rem] ${agentHue ? 'name-hued' : ''}`} style={nameHueStyle(agentHue)} title={agentName}>
@@ -187,7 +191,7 @@ export function ChatHeader({
         </div>
 
         {/* Model and Effort controls: inline on wide headers, dedicated wrapped row on narrow/mobile headers so they stay legible at 15px and 20px font scaling. */}
-        <div className="flex min-w-0 shrink-0 items-center gap-1.5 @max-[40rem]:order-2 @max-[40rem]:w-full @max-[40rem]:basis-full">
+        <div className="flex min-w-0 shrink items-center gap-1.5 @max-[40rem]:order-2 @max-[40rem]:w-full @max-[40rem]:basis-full">
           <div className="min-w-0 @max-[40rem]:flex-1">
             <InlineSelect
               value={selectedModel}
@@ -319,6 +323,7 @@ export function ChatHeader({
         onCancel={declineNativePermissions}
         variant="danger"
       />
+      <RuleNode className="center-node under-strip top-[calc(100%-0.5px)]" />
     </div>
   );
 }

@@ -52,24 +52,18 @@ describe('ContextMeter', () => {
     expect(screen.getByText('61% of 200k')).toBeInTheDocument();
   });
 
-  it('switches the fill to the operator colour near the limit and destructive when nearly full', () => {
-    const { container, rerender } = render(<ContextMeter used={50000} limit={100000} />);
-    const fill = () => Array.from(container.querySelectorAll('div')).find(d => d.style.width);
-    expect(fill()).toHaveClass('bg-live');
+  it('fills the line in blue, in orange from 75% and in red from 90%', () => {
+    const { container, rerender } = render(<ContextMeter used={74000} limit={100000} />);
+    const fill = () => container.querySelector('.context-line > span');
+    expect(fill()).toHaveClass('bg-info');
+    expect(fill()).toHaveStyle({ width: '74%' });
 
-    rerender(<ContextMeter used={85000} limit={100000} />);
+    rerender(<ContextMeter used={75000} limit={100000} />);
     expect(fill()).toHaveClass('bg-operator');
+    expect(screen.getByRole('meter').title).toContain('Approaching the context limit');
 
-    rerender(<ContextMeter used={97000} limit={100000} />);
-    expect(fill()).toHaveClass('bg-destructive');
-  });
-
-  it('progress bar width reflects usage', () => {
-    const { container } = render(<ContextMeter used={50000} limit={100000} />);
-    // The inner div with style.width should be ~50%
-    const bars = container.querySelectorAll('div');
-    const styledBar = Array.from(bars).find(d => d.style.width);
-    expect(styledBar).toBeTruthy();
-    expect(styledBar?.style.width).toBe('50%');
+    rerender(<ContextMeter used={90000} limit={100000} />);
+    expect(fill()).toHaveClass('bg-red');
+    expect(screen.getByRole('meter').title).toContain('Nearly full');
   });
 });

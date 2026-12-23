@@ -3,6 +3,7 @@
 @import "./styles/type.css";
 @import "./styles/motion.css";
 @import "./styles/parts.css";
+@import "./styles/frame.css";
 @import "./styles/until-rebuilt.css";
 /* Note: highlight.js theme is applied dynamically by applyTheme() in src/lib/themes.ts */
 
@@ -18,6 +19,7 @@
  *   styles/type.css     the type table, one class per name
  *   styles/motion.css   times, and the rules for reduced motion and performance mode
  *   styles/parts.css    the small parts, surfaces and paper
+ *   styles/frame.css    the top bar, the columns with their rules, the status bar
  */
 
 /* Static (non-themeable) tokens */
@@ -38,7 +40,6 @@
   html {
     background: var(--color-background);
     color-scheme: dark;
-    scrollbar-gutter: stable both-edges;
     font-size: var(--font-size-base);
   }
   html[data-theme="light"] {
@@ -354,11 +355,6 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 [data-booted="true"] .boot-panel {
   opacity: 1;
 }
-
-/* Retired chrome kept as no-ops so stale class names cannot reintroduce it */
-.scan-lines::before,
-.scan-lines::after { content: none; }
-.tab-glow { box-shadow: none; }
 
 /* === Shell === */
 @layer components {
@@ -726,25 +722,13 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 /* Wordmark: the lowercase "nerve" lockup in IBM Plex Mono, identical in every
    theme and to nerve.zone and the docs (DESIGN.md, typography `wordmark`). Self-hosted under its own family
    name (SIL Open Font License, public/fonts/ibm-plex-mono/LICENSE.md) so it never
-   collides with the Plex Mono loaded for code. The lamp beside it is the whole fleet in one:
-   blue while any agent works, orange when work waits on the operator, dark when nothing does. */
+   collides with the Plex Mono loaded for code. Its look is in styles/frame.css. */
 @font-face {
   font-family: 'Nerve Wordmark';
   src: url('/fonts/ibm-plex-mono/IBMPlexMono-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
-}
-.nerve-wordmark {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-family: 'Nerve Wordmark', 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  font-size: 1.333rem;
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  line-height: 1;
-  color: var(--color-foreground);
 }
 .nerve-brand-pane {
   width: 0.8rem;
@@ -1186,9 +1170,6 @@ html[data-theme="light"] .nerve-horizon {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-.panel-header .panel-diamond {
-  display: none;
 }
 }
 
@@ -2103,21 +2084,12 @@ html[data-theme="light"] .nerve-horizon {
   animation: composer-handoff var(--motion-tab) var(--motion-ease);
 }
 
-/* Chat and Tasks switch as a view transition: the lifted chip slides across its track and the
-   room cross-fades underneath. Reduced motion turns both off (see the media block above). */
+/* The views switch as a view transition: the diamond slides to the open tab and the room
+   cross-fades underneath. styles/motion.css turns both off for reduced motion. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 160ms;
-  animation-timing-function: var(--switch-ease);
-}
-::view-transition-group(seg-active) {
-  animation-duration: 220ms;
-  animation-timing-function: var(--arrive-ease);
-}
-::view-transition-old(seg-active),
-::view-transition-new(seg-active) {
-  animation: none;
-  mix-blend-mode: normal;
+  animation-duration: var(--motion-fold);
+  animation-timing-function: var(--motion-ease);
 }
 
 /* Side-column editors: a plate that takes a blue line while the operator writes in it */
@@ -2280,8 +2252,4 @@ html[data-theme="light"] .nerve-horizon {
 }
 html[data-performance="on"] .nerve-shell {
   background-image: none;
-}
-
-html:has(> body > dialog[data-canvas]:modal) {
-  scrollbar-gutter: auto;
 }

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ArrowLeft,
   BarChart3,
   Settings,
   Users,
@@ -16,9 +17,12 @@ import {
 } from "lucide-react";
 import type { ViewMode } from "@/features/command-palette/commands";
 import type { TokenData, TokenRange } from "@/types";
-import { Pane } from "@/components/ui/Pane";
-import NerveLogo from "./NerveLogo";
-import { fleetWords, type FleetCounts, type PaneState } from "@/lib/paneState";
+import { Diamond } from "@/components/ui/Diamond";
+import { Lamp } from "@/components/ui/Lamp";
+import { ToolButton } from "@/components/ui/ToolButton";
+import { FleetCounts } from "./FleetCounts";
+import { Wordmark } from "./Wordmark";
+import type { FleetCounts as Counts } from "@/lib/paneState";
 import { isModalDialogOpen } from "@/lib/modalDialog";
 import { useBackHandler } from "@/hooks/useBackHandler";
 
@@ -43,12 +47,12 @@ type PanelConfig = {
 
 const PANEL_CONFIG: Record<Exclude<PanelId, null> | "default", PanelConfig> = {
   sessions: {
-    boxClass: "w-[440px] max-w-[calc(100vw-1.067rem)]",
+    boxClass: "w-[29.333rem] max-w-[calc(100vw-1.067rem)]",
     heightClass: "max-h-[70dvh] opacity-100",
     contentClass: "max-h-[65dvh] overflow-y-auto",
   },
   workspace: {
-    boxClass: "w-[600px] max-w-[calc(100vw-1.067rem)]",
+    boxClass: "w-[40rem] max-w-[calc(100vw-1.067rem)]",
     heightClass: "max-h-[75dvh] opacity-100",
     contentClass: "h-[70dvh] max-h-[70dvh] overflow-hidden",
   },
@@ -56,14 +60,14 @@ const PANEL_CONFIG: Record<Exclude<PanelId, null> | "default", PanelConfig> = {
   // limits hold still and only its provider rows scroll. On a screen too short
   // for that (the panel stops shrinking there), this wrapper scrolls it whole.
   usage: {
-    boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[min(520px,75dvh)] opacity-100",
-    contentClass: "flex max-h-[min(520px,75dvh)] flex-col overflow-y-auto",
+    boxClass: "w-[32rem] max-w-[calc(100vw-1.067rem)]",
+    heightClass: "max-h-[min(34.667rem,75dvh)] opacity-100",
+    contentClass: "flex max-h-[min(34.667rem,75dvh)] flex-col overflow-y-auto",
   },
   default: {
-    boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[400px] opacity-100",
-    contentClass: "max-h-[400px] overflow-y-auto",
+    boxClass: "w-[32rem] max-w-[calc(100vw-1.067rem)]",
+    heightClass: "max-h-[26.667rem] opacity-100",
+    contentClass: "max-h-[26.667rem] overflow-y-auto",
   },
 };
 
@@ -100,15 +104,14 @@ interface TopBarProps {
   showModelsView?: boolean;
   /** Model changes nobody saved yet: the Models chip lights while another view is open. */
   unsavedModels?: number;
-  /**
-   * Freeze non-essential animated chrome for lower idle repaint cost.
-   * The bar no longer carries animated chrome, so this is accepted and ignored.
-   */
-  performanceMode?: boolean;
-  /** The fleet in one pane beside the wordmark: live, waiting on you, or off. */
-  activity?: PaneState;
-  /** The fleet in numbers, printed in words beside the wordmark. */
-  fleet?: FleetCounts;
+  /** What waits, failed and works. Left out until something has been counted. */
+  fleet?: Counts;
+  /** What the list of agents is narrowed to by a press on a count. */
+  only?: "failed" | "working" | null;
+  /** A press on a count: the list of agents shows only these, or every one again. */
+  onShowOnly?: (kind: "failed" | "working") => void;
+  /** The way back to where the open chat was opened from. */
+  back?: { label: string; onClick: () => void } | null;
   /** Open a compact-layout panel from outside. Each new `nonce` opens it once, as a tap on its launcher would. */
   openPanelRequest?: { panel: "workspace"; nonce: number } | null;
   /** Extra controls placed before Settings (for example, missed calls). */
@@ -119,18 +122,20 @@ interface TopBarProps {
   onPanelChange?: (panel: PanelId) => void;
 }
 
-const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
-  live: "Agents working",
-  operator: "Waiting on you",
-  error: "An agent failed",
-  off: undefined,
-};
+/** The views in their order. `mode` is what the app calls them. */
+const VIEWS = [
+  { mode: "attention", name: "Desk" },
+  { mode: "chat", name: "Chat" },
+  { mode: "kanban", name: "Tasks" },
+  { mode: "models", name: "Models" },
+] as const satisfies readonly { mode: ViewMode; name: string }[];
 
 /**
  * Top navigation bar for the Nerve cockpit.
  *
- * Displays the Nerve wordmark, and provides toggle buttons for the
- * Token Usage and (in compact mode) Sessions + Workspace panels.
+ * From the left: the mark, the views with a diamond under the open one, the three counts of the
+ * whole fleet, and after a short rule the tools. Its lower rule is drawn by the columns below it,
+ * so the nodes of those columns can stand on it.
  */
 export function TopBar({
   onSettings,
@@ -145,8 +150,10 @@ export function TopBar({
   showKanbanView = true,
   showModelsView = false,
   unsavedModels = 0,
-  activity = "off",
   fleet,
+  only = null,
+  onShowOnly,
+  back,
   openPanelRequest,
   extraActions,
   phoneAction,
@@ -259,148 +266,119 @@ export function TopBar({
     : "max-h-0 opacity-0 pointer-events-none";
   const panelContentClass = panelConfig.contentClass;
 
-  const buttonBase = "shell-icon-button shrink-0 px-2 max-[371px]:gap-0.5 max-[371px]:px-1.5";
+  const showOnly = (kind: "failed" | "working") => {
+    onShowOnly?.(kind);
+    // Without a column for the agents, their list opens from the bar
+    if (mobilePanelButtonsVisible && sessionsPanel) setActivePanel("sessions");
+  };
+
+  const views = VIEWS.filter(({ mode }) => (
+    (mode !== "kanban" || showKanbanView) && (mode !== "models" || showModelsView)
+  ));
 
   return (
-    <div className="relative z-40 shrink-0">
-      <header className="flex min-h-[2.933rem] flex-wrap items-center gap-x-1.5 border-b border-border bg-background pl-4 pr-2 max-[371px]:pl-3 max-[371px]:pr-1 sm:h-[2.933rem] sm:flex-nowrap">
-        <span className="nerve-wordmark mr-2 shrink-0">
+    <div className="top-bar">
+      <header className="top-bar-row">
+        <button
+          type="button"
+          className="top-bar-mark"
+          aria-label="Nerve, open the Desk"
+          onClick={() => onViewModeChange?.("attention")}
+        >
           {/* The mark fires while any agent works and rests otherwise */}
-          <NerveLogo size={24} static={activity !== "live"} />
-          <span>nerve</span>
-          {/* The fleet in one pane: blue while any agent works, cantaloupe when work waits on you */}
-          <Pane
-            state={activity}
-            className="nerve-brand-pane"
-            label={BRAND_PANE_LABEL[activity]}
-          />
-        </span>
-        {/* The fleet in words: red when a run stands failed, Cantaloupe when anything waits on you, the live
-            tone only when work runs and nothing waits, quiet when all is idle */}
-        {fleet && (fleet.total > 0 || fleet.failed > 0 || fleet.waiting > 0 || fleet.running > 0) && (
-          <span
-            className={`nerve-fleet-words mr-3 hidden min-w-0 truncate md:inline-block ${fleet.failed > 0 ? "text-destructive" : fleet.waiting > 0 ? "text-operator-text" : fleet.running > 0 ? "text-live-text" : ""}`}
-            title={fleetWords(fleet)}
-            data-testid="fleet-words"
-          >
-            {fleetWords(fleet)}
-          </span>
-        )}
-        {/* View mode toggle */}
+          <Wordmark still={!fleet || fleet.running === 0} />
+        </button>
         {onViewModeChange && (
-          <div className={`seg-track order-3 flex shrink-0 items-center sm:order-none sm:w-auto ${phoneAction ? "w-[calc(100%-50px)]" : "w-full"}`}>
-            <button
-              onClick={() => onViewModeChange("attention")}
-              title="Desk view"
-              aria-label="Switch to desk view"
-              aria-pressed={viewMode === "attention"}
-              data-active={viewMode === "attention"}
-              style={viewMode === "attention" ? { viewTransitionName: "seg-active" } : undefined}
-              className="shell-chip flex-1 sm:flex-none"
-            >
-              Desk
-            </button>
-            <button
-              onClick={() => onViewModeChange("chat")}
-              title="Chat view"
-              aria-label="Switch to chat view"
-              aria-pressed={viewMode === "chat"}
-              data-active={viewMode === "chat"}
-              style={viewMode === "chat" ? { viewTransitionName: "seg-active" } : undefined}
-              className="shell-chip flex-1 sm:flex-none"
-            >
-              Chat
-            </button>
-            {showKanbanView && (
-              <button
-                onClick={() => onViewModeChange("kanban")}
-                title="Tasks view"
-                aria-label="Switch to tasks view"
-                aria-pressed={viewMode === "kanban"}
-                data-active={viewMode === "kanban"}
-                style={viewMode === "kanban" ? { viewTransitionName: "seg-active" } : undefined}
-                className="shell-chip flex-1 sm:flex-none"
-              >
-                Tasks
-              </button>
-            )}
-            {showModelsView && (
-              <button
-                onClick={() => onViewModeChange("models")}
-                title={unsavedModels > 0 && viewMode !== "models" ? "Models view, with changes not saved" : "Models view"}
-                aria-label={unsavedModels > 0 && viewMode !== "models" ? "Switch to models view, changes not saved" : "Switch to models view"}
-                aria-pressed={viewMode === "models"}
-                data-active={viewMode === "models"}
-                style={viewMode === "models" ? { viewTransitionName: "seg-active" } : undefined}
-                className="shell-chip flex-1 sm:flex-none"
-              >
-                Models
-                {unsavedModels > 0 && viewMode !== "models" && <Pane size="sm" state="operator" />}
-              </button>
-            )}
-          </div>
+          <nav aria-label="Views" className="top-bar-views">
+            {views.map(({ mode, name }) => {
+              const open = viewMode === mode;
+              const unsaved = mode === "models" && unsavedModels > 0 && !open;
+              const action = `Switch to ${name.toLowerCase()} view`;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  className="view-tab"
+                  onClick={() => onViewModeChange(mode)}
+                  title={unsaved ? `${name} view, with changes not saved` : `${name} view`}
+                  aria-label={unsaved ? `${action}, changes not saved` : action}
+                  aria-pressed={open}
+                  aria-current={open ? "page" : undefined}
+                  data-active={open}
+                >
+                  {name}
+                  {unsaved && <Lamp state="operator" />}
+                  {open && <Diamond state="picked" className="view-mark" />}
+                </button>
+              );
+            })}
+            {phoneAction && <span className="top-bar-phone-action">{phoneAction}</span>}
+          </nav>
         )}
-        {phoneAction && <div className="order-3 sm:hidden">{phoneAction}</div>}
-        <div ref={buttonsRef} className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1 overflow-x-auto max-[371px]:gap-0.5 sm:max-w-none sm:overflow-visible md:shrink-0">
+        {back && (
+          <ToolButton
+            icon={ArrowLeft}
+            label={back.label}
+            title={back.label}
+            word={<span className="top-bar-word">{back.label}</span>}
+            className="top-bar-back"
+            onClick={back.onClick}
+          />
+        )}
+        {fleet && (
+          <FleetCounts
+            fleet={fleet}
+            only={only}
+            onWaiting={() => onViewModeChange?.("attention")}
+            onShowOnly={showOnly}
+          />
+        )}
+        <div ref={buttonsRef} className="top-bar-tools">
           {/* Compact layout launchers (chat-first mode) */}
           {mobilePanelButtonsVisible && sessionsPanel && (
-            <button
-              onClick={() => togglePanel("sessions")}
+            <ToolButton
+              icon={Users}
+              label="Toggle sessions panel"
               title="Sessions"
-              aria-label="Toggle sessions panel"
               aria-expanded={visiblePanel === "sessions"}
               aria-haspopup="true"
               aria-controls="topbar-panel"
-              data-active={visiblePanel === "sessions"}
-              className={`${buttonBase} px-0 lg:px-2`}
-            >
-              <Users size={14} aria-hidden="true" />
-              <span className="hidden lg:inline">Sessions</span>
-            </button>
+              onClick={() => togglePanel("sessions")}
+            />
           )}
-
           {mobilePanelButtonsVisible && workspacePanel && (
-            <button
-              onClick={() => togglePanel("workspace")}
+            <ToolButton
+              icon={Brain}
+              label="Toggle workspace panel"
               title="Workspace"
-              aria-label="Toggle workspace panel"
               aria-expanded={visiblePanel === "workspace"}
               aria-haspopup="true"
               aria-controls="topbar-panel"
-              data-active={visiblePanel === "workspace"}
-              className={`${buttonBase} px-0 lg:px-2`}
-            >
-              <Brain size={14} aria-hidden="true" />
-              <span className="hidden lg:inline">Workspace</span>
-            </button>
+              onClick={() => togglePanel("workspace")}
+            />
           )}
-
-          {/* Usage button */}
-          <button
-            onClick={() => togglePanel("usage")}
-            title="Usage and plan limits"
-            aria-label="Toggle usage panel"
-            aria-expanded={visiblePanel === "usage"}
-            aria-haspopup="true"
-            aria-controls="topbar-panel"
-            data-active={visiblePanel === "usage"}
-            className={`${buttonBase} gap-2 px-0 lg:px-2.5`}
-          >
-            <BarChart3 size={14} aria-hidden="true" className="lg:hidden" />
-            <span className="hidden text-[0.867rem] font-normal text-muted-foreground lg:inline">Usage</span>
-          </button>
 
           {extraActions}
 
-          {/* Settings button */}
-          <button
-            onClick={onSettings}
+          <ToolButton
+            icon={BarChart3}
+            label="Toggle usage panel"
+            title="Usage and plan limits"
+            word={<span className="top-bar-word">Usage</span>}
+            className="top-bar-worded"
+            aria-expanded={visiblePanel === "usage"}
+            aria-haspopup="true"
+            aria-controls="topbar-panel"
+            onClick={() => togglePanel("usage")}
+          />
+
+          <ToolButton
+            icon={Settings}
+            label="Open settings"
             title="Settings"
-            aria-label="Open settings"
-            className="shell-icon-button shrink-0 px-0"
-          >
-            <Settings size={16} aria-hidden="true" />
-          </button>
+            className="top-bar-settings"
+            onClick={onSettings}
+          />
         </div>
       </header>
 
@@ -411,13 +389,12 @@ export function TopBar({
         role="region"
         aria-label={visiblePanel ? `${visiblePanel} panel` : undefined}
         hidden={!visiblePanel}
-        className={`absolute right-2 mt-1 overflow-hidden rounded-[3px] border border-border bg-popover nerve-menu-shadow ${panelBoxClass} ${panelHeightClass}`}
-        style={{ top: "100%" }}
+        className={`surface-float absolute right-2 top-full mt-2 overflow-hidden ${panelBoxClass} ${panelHeightClass}`}
       >
         <div className={panelContentClass}>
           <Suspense
             fallback={
-              <div className="p-3 text-[0.8rem] text-muted-foreground">Loading…</div>
+              <div className="type-small p-[0.8rem]">Loading…</div>
             }
           >
             {visiblePanel === "usage" && (

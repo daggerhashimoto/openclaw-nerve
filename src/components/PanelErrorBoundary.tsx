@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
 
 interface PanelErrorBoundaryProps {
   children: ReactNode;
@@ -36,19 +37,14 @@ export class PanelErrorBoundary extends Component<PanelErrorBoundaryProps, Panel
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex flex-col items-center justify-center gap-2 p-4 text-center h-full min-h-[80px]">
-          <p className="text-[0.867rem] text-foreground">
+        <div className="flex h-full min-h-[5.3333rem] flex-1 flex-col items-center justify-center gap-[0.8rem] p-[1.0667rem] text-center">
+          <p className="type-title">
             {this.props.name ? `${this.props.name} crashed` : 'Something went wrong'}
           </p>
-          <pre className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-2 font-mono text-[0.8rem] text-destructive">
+          <pre className="type-mono max-w-full truncate text-red-text">
             {this.state.error?.message}
           </pre>
-          <button
-            onClick={this.handleRetry}
-            className="h-7 rounded-[3px] border border-border px-2.5 text-[0.8rem] max-sm:h-11 max-sm:px-4 font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-          >
-            Retry
-          </button>
+          <Button size="row" onClick={this.handleRetry}>Retry</Button>
         </div>
       );
     }

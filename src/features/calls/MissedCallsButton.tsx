@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Phone, PhoneMissed, X } from 'lucide-react';
+import { ToolButton } from '@/components/ui/ToolButton';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { formatCallTime } from './format';
 import type { CallRequest } from './types';
@@ -84,34 +85,28 @@ export function MissedCallsButton({
 
   return (
     <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        onClick={toggle}
+      <ToolButton
+        icon={PhoneMissed}
+        label={unseenMissed > 0 ? `Missed calls, ${unseenMissed} new` : 'Missed calls'}
         title="Missed calls"
-        aria-label={unseenMissed > 0 ? `Missed calls, ${unseenMissed} new` : 'Missed calls'}
+        word={
+          <>
+            <span className="top-bar-word">Missed</span>
+            {unseenMissed > 0 && <span className="font-mono text-red-text" data-testid="missed-calls-badge">{unseenMissed}</span>}
+          </>
+        }
+        className={unseenMissed > 0 ? '[&>svg]:text-red-text' : undefined}
+        onClick={toggle}
         aria-expanded={visible}
         aria-haspopup="true"
-        data-active={visible}
-        className="shell-icon-button relative px-2"
         data-testid="missed-calls-button"
-      >
-        <PhoneMissed size={14} aria-hidden="true" className={unseenMissed > 0 ? 'text-destructive' : undefined} />
-        <span className="hidden sm:inline">Missed</span>
-        {unseenMissed > 0 ? (
-          <span
-            className="inline-flex min-w-4 items-center justify-center rounded-[2px] bg-destructive px-1 font-mono text-[0.733rem] leading-4 tabular text-white"
-            data-testid="missed-calls-badge"
-          >
-            {unseenMissed}
-          </span>
-        ) : null}
-      </button>
+      />
 
       {visible ? (
         <div
           role="dialog"
           aria-label="Missed calls"
-          className="fixed inset-x-2 top-14 z-50 rounded-[3px] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-[22rem] border border-border bg-popover text-popover-foreground nerve-menu-shadow"
+          className="fixed inset-x-2 top-14 z-50 surface-float sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-3 sm:w-[22rem]"
           data-testid="missed-calls-panel"
         >
           <div className="border-b border-border px-3 py-2 text-[0.733rem] uppercase tracking-wide text-muted-foreground">

@@ -5,10 +5,6 @@ import type { ComponentProps } from 'react';
 import { StatusBar } from './StatusBar';
 import { resetSystemResourcesStore } from '@/features/system/systemResourcesStore';
 
-vi.mock('@/contexts/GatewayContext', () => ({
-  useGateway: () => ({}),
-}));
-
 vi.mock('./UpdateBadge', () => ({
   UpdateBadge: () => <span data-testid="update-badge" />,
 }));
@@ -17,7 +13,6 @@ function renderStatusBar(props: Partial<ComponentProps<typeof StatusBar>> = {}) 
   return render(
     <StatusBar
       connectionState="connected"
-      sessionCount={2}
       {...props}
     />,
   );
@@ -44,53 +39,20 @@ describe('StatusBar', () => {
   it('reports the connection state in words', () => {
     const { rerender } = renderStatusBar();
     expect(screen.getByRole('status')).toHaveTextContent('Connected');
-    expect(screen.getByRole('status').querySelector('.pane')).toBeNull();
+    expect(screen.getByRole('status').querySelector('.lamp')).toBeNull();
 
-    rerender(<StatusBar connectionState="reconnecting" sessionCount={2} />);
+    rerender(<StatusBar connectionState="reconnecting" />);
     expect(screen.getByRole('status')).toHaveTextContent('Reconnecting');
-    expect(screen.getByRole('status').querySelector('.pane')).toHaveAttribute('data-state', 'operator');
+    expect(screen.getByRole('status').querySelector('.lamp')).toHaveAttribute('data-state', 'operator');
 
-    rerender(<StatusBar connectionState="disconnected" sessionCount={2} />);
+    rerender(<StatusBar connectionState="disconnected" />);
     expect(screen.getByRole('status')).toHaveTextContent('Disconnected');
-    expect(screen.getByRole('status').querySelector('.pane')).toHaveAttribute('data-state', 'error');
+    expect(screen.getByRole('status').querySelector('.lamp')).toHaveAttribute('data-state', 'error');
   });
 
-  it('falls back to the bare session count without session details', () => {
-    const { container } = renderStatusBar();
-
-    expect(screen.getByTitle('2 sessions')).toBeInTheDocument();
-    expect(container.querySelector('.pane-strip')).toBeNull();
-  });
-
-  it('names what is running and waiting without drawing a strip of its own', () => {
-    const sessions = [
-      { sessionKey: 'agent:main:main' },
-      { sessionKey: 'agent:main:subagent:scan' },
-      { sessionKey: 'agent:patch:main' },
-      { sessionKey: 'agent:auto:cron:nightly' },
-      { key: 'agent:review:main', status: 'running' },
-    ];
-    const { container } = renderStatusBar({
-      sessionCount: sessions.length,
-      sessions,
-      busyState: { 'agent:main:main': true },
-      unreadSessions: { 'agent:patch:main': true },
-    });
-
-    expect(container.querySelector('.pane-strip')).toBeNull();
-    expect(screen.getByTitle('5 sessions: 1 unread, 2 running')).toBeInTheDocument();
-  });
-
-  it('omits zero clauses from the session summary', () => {
-    renderStatusBar({
-      sessionCount: 1,
-      sessions: [{ sessionKey: 'agent:main:main' }],
-      busyState: {},
-      unreadSessions: { 'agent:main:main': true },
-    });
-
-    expect(screen.getByTitle('1 session: 1 unread')).toBeInTheDocument();
-    expect(screen.queryByText(/running/)).not.toBeInTheDocument();
+  it('counts no agents and no chats: the top bar has them', () => {
+    const { container } = renderStatusBar({ contextTokens: 48_000, contextLimit: 200_000 });
+    expect(container.textContent).toBe('ConnectedContext24% of 200kv1.5.3');
   });
 
   it('hides unknown context but exposes a reported zero to screen readers', () => {
@@ -110,71 +72,22 @@ describe('StatusBar', () => {
     expect(screen.getByText('61% of 200k')).toBeInTheDocument();
   });
 
-  it('shows the open session heartbeat and ages it every minute', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-11-24T20:00:00Z'));
-
-    const lastHeartbeatAt = new Date('2026-11-24T19:40:00Z').getTime();
-    renderStatusBar({ lastHeartbeatAt });
-
-    const heartbeat = screen.getByText('last heartbeat 20m ago');
-    expect(heartbeat).toBeInTheDocument();
-    expect(heartbeat).toHaveAttribute('title', new Date(lastHeartbeatAt).toLocaleString());
-
-    act(() => {
-      vi.advanceTimersByTime(60_000);
-    });
-
-    expect(screen.getByText('last heartbeat 21m ago')).toBeInTheDocument();
-  });
-
-  it('ages the heartbeat in performance mode', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-11-24T20:00:00Z'));
-
-    renderStatusBar({
-      lastHeartbeatAt: new Date('2026-11-24T19:40:00Z').getTime(),
-      performanceMode: true,
-    });
-
-    expect(screen.getByText('last heartbeat 20m ago')).toBeInTheDocument();
-
-    act(() => {
-      vi.advanceTimersByTime(60_000);
-    });
-
-    expect(screen.getByText('last heartbeat 21m ago')).toBeInTheDocument();
-  });
-
-  it('hides the heartbeat item below the sm breakpoint', () => {
-    renderStatusBar({ lastHeartbeatAt: Date.now() });
-
-    expect(screen.getByText(/last heartbeat/)).toHaveClass('hidden', 'shrink-0', 'sm:inline-flex');
-  });
-
-  it('keeps the heartbeat out of the live region inside its own separator wrapper', () => {
-    renderStatusBar({ lastHeartbeatAt: Date.now() - 5_000 });
-
-    const heartbeat = screen.getByText(/last heartbeat/);
-    const separator = heartbeat.querySelector('[aria-hidden="true"]');
-    expect(separator).not.toBeNull();
-    expect(separator).toHaveClass('h-3.5', 'w-px');
-    expect(heartbeat.closest('[aria-live]')).toBeNull();
-  });
-
-  it('shows just now for a fresh heartbeat', () => {
+  it('keeps the last heartbeat in the tooltip of the connection, and ages it every minute', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-24T20:00:00Z'));
 
     renderStatusBar({ lastHeartbeatAt: Date.now() - 5_000 });
+    const connection = screen.getByRole('status');
+    expect(connection).toHaveTextContent(/^Connected$/);
+    expect(connection.title).toMatch(/^Last heartbeat just now, /);
 
-    expect(screen.getByText('last heartbeat just now')).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(180_000); });
+    expect(connection.title).toMatch(/^Last heartbeat 3m ago, /);
   });
 
-  it('hides the heartbeat label when the open session has none', () => {
+  it('has no tooltip when the open chat never sent a heartbeat', () => {
     renderStatusBar();
-
-    expect(screen.queryByText(/last heartbeat/)).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).not.toHaveAttribute('title');
   });
 
   it('hides the heartbeat label for a non-finite timestamp without starting a timer', () => {
@@ -182,7 +95,7 @@ describe('StatusBar', () => {
 
     renderStatusBar({ lastHeartbeatAt: Number.NaN });
 
-    expect(screen.queryByText(/last heartbeat/)).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).not.toHaveAttribute('title');
     expect(setIntervalSpy).not.toHaveBeenCalled();
   });
 
@@ -196,33 +109,6 @@ describe('StatusBar', () => {
 
     expect(intervalId).toBeDefined();
     expect(clearIntervalSpy).toHaveBeenCalledWith(intervalId);
-  });
-
-  it('excludes ask_user-blocked awaitingSessions from running and unread counts (F15)', () => {
-    const sessions = [
-      { key: 'agent:kim:main', hasActiveRun: true },
-      { key: 'agent:linus:main', hasActiveRun: true },
-    ];
-    const { unmount } = renderStatusBar({
-      sessionCount: 2,
-      sessions,
-      busyState: {},
-      unreadSessions: {},
-      agentStatus: {},
-      awaitingSessions: new Set(['agent:kim:main']),
-    });
-    expect(screen.getByTitle(/2 sessions/)).toHaveAttribute('title', '2 sessions: 1 running');
-    unmount();
-
-    renderStatusBar({
-      sessionCount: 2,
-      sessions,
-      busyState: {},
-      unreadSessions: {},
-      agentStatus: {},
-      awaitingSessions: { 'agent:kim:main': true },
-    });
-    expect(screen.getByTitle(/2 sessions/)).toHaveAttribute('title', '2 sessions: 1 running');
   });
 
   describe('host readout', () => {
@@ -253,9 +139,9 @@ describe('StatusBar', () => {
       renderStatusBar({ showResources: true, onOpenResources });
 
       const readout = await screen.findByRole('button', { name: /System resources/ });
-      expect(readout).toHaveTextContent('CPU 23%·RAM 61%·Disk 48%');
+      expect(readout).toHaveTextContent('CPU 23%RAM 61%Disk 48%');
       expect(fetchMock).toHaveBeenCalledWith('/api/system/resources?view=summary', expect.anything());
-      expect(readout.parentElement).toHaveClass('hidden', 'sm:inline-flex');
+      expect(readout).toHaveClass('max-sm:hidden');
 
       fireEvent.click(readout);
       expect(onOpenResources).toHaveBeenCalledTimes(1);

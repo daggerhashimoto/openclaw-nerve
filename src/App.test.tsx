@@ -1,6 +1,8 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, forwardRef, useImperativeHandle, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { publishBackgroundFleet, resetBoardFleet } from '@/features/attention/boardFleet';
+import { resetSidePanelState, useSidePanelState } from '@/features/workspace/sidePanelState';
 import App from './App';
 import { demoTiming } from './features/canvas/catalog';
 import { PreviewAction } from './features/canvas/PreviewAction';
@@ -191,6 +193,8 @@ vi.mock('@/contexts/ChatContext', () => ({
     handleReset: vi.fn(),
     loadMore: vi.fn(),
     hasMore: false,
+    rowsAbove: [],
+    olderHistory: { state: 'idle', canRead: false },
     showResetConfirm: false,
     confirmReset: vi.fn(),
     cancelReset: vi.fn(),
@@ -383,7 +387,13 @@ vi.mock('@/components/TopBar', () => ({
     workspacePanel,
     showModelsView,
     unsavedModels,
+    back,
+    only,
+    onShowOnly,
   }: {
+    back?: { label: string; onClick: () => void } | null;
+    only?: 'failed' | 'working' | null;
+    onShowOnly?: (kind: 'failed' | 'working') => void;
     showKanbanView?: boolean;
     viewMode?: string;
     onSettings?: () => void;
@@ -406,6 +416,8 @@ vi.mock('@/components/TopBar', () => ({
         <button type="button" onClick={() => onSettings?.()}>Open settings</button>
         {extraActions}
         <button type="button" onClick={() => onViewModeChange?.('chat')}>Chat chip</button>
+        {back && <button type="button" onClick={back.onClick}>{back.label}</button>}
+        <button type="button" data-testid="show-failed" aria-pressed={only === 'failed'} onClick={() => onShowOnly?.('failed')}>Failed count</button>
         <button type="button" onClick={() => onViewModeChange?.('attention')}>Attention chip</button>
         {showModelsView && <button type="button" onClick={() => onViewModeChange?.('models')}>Models chip, {unsavedModels} not saved</button>}
         {mobilePanelButtonsVisible && workspaceOpen && typeof workspacePanel === 'function' && (
@@ -978,8 +990,7 @@ describe('App closing a file tab with unsaved edits', () => {
     dirtyStateByAgent.bravo = false;
   });
 
-  it('reveals a picked session over an open Night editor without closing its draft', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
+  it('reveals a picked session over an open editor without closing its draft', async () => {
     render(<App />);
     act(() => paletteSessionSelect.current?.('agent:alpha:subagent:abc'));
     await waitFor(() => expect(setActiveFileTab).toHaveBeenCalledWith('chat'));
@@ -987,8 +998,7 @@ describe('App closing a file tab with unsaved edits', () => {
     expect(closeFileSpy).not.toHaveBeenCalled();
   });
 
-  it('ignores a late Night link after the user selects a folder', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
+  it('ignores a late link after the user selects a folder', async () => {
     let finish!: (response: Response) => void;
     const response = new Promise<Response>(resolve => { finish = resolve; });
     render(<App />);
@@ -1001,8 +1011,7 @@ describe('App closing a file tab with unsaved edits', () => {
     expect(openFileSpy).not.toHaveBeenCalled();
   });
 
-  it('keeps the most recent link when an earlier Night file lookup arrives late', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
+  it('keeps the most recent link when an earlier file lookup arrives late', async () => {
     let finish!: (response: Response) => void;
     const response = new Promise<Response>(resolve => { finish = resolve; });
     render(<App />);
@@ -1282,7 +1291,6 @@ describe('App workspace switch guard', () => {
   });
 
   it('waits for the destination workspace before selecting Chat after Save and switch', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
     const view = render(<App />);
     setActiveFileTab.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Select Bravo' }));
@@ -1634,7 +1642,6 @@ describe('App kanban visibility gating', () => {
   });
 
   it('still shows it on a phone, where opening the file closes the panel first', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -2444,8 +2451,7 @@ describe('App Desk landing', () => {
     expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
   });
 
-  it.each(['workbench-night', 'ayu-dark'])('opens a session from the brief on the Chat tab, and back returns to the Desk (%s)', async (theme) => {
-    localStorage.setItem('oc-theme', theme);
+  it('opens a session from the brief on the Chat tab, and back returns to the Desk', async () => {
     setActiveFileTab.mockClear();
     const { pressBack } = renderWithBack();
 
@@ -2457,12 +2463,34 @@ describe('App Desk landing', () => {
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
     // The brief stays mounted, only hidden
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'false');
-    // The view chips above the chat are the way back; there is no separate bar to say so
-    expect(screen.queryByText(/back to desk/i)).not.toBeInTheDocument();
 
     pressBack();
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+  });
+
+  it('offers Back to Desk beside the chat opened from there, and not beside another one', async () => {
+    const chatBefore = sessionContext.currentSession;
+    const view = render(<App />);
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Open attention session' }));
+      await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+      sessionContext.currentSession = 'agent:alpha:main';
+      view.rerender(<App />);
+      expect(screen.getByRole('button', { name: 'Back to Desk' })).toBeInTheDocument();
+
+      sessionContext.currentSession = 'agent:alpha:subagent:abc';
+      view.rerender(<App />);
+      expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
+
+      sessionContext.currentSession = 'agent:alpha:main';
+      view.rerender(<App />);
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Desk' }));
+      expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+      expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
+    } finally {
+      sessionContext.currentSession = chatBefore;
+    }
   });
 
   it('shows the view chips when a session opens from the brief on a phone with a hidden top bar', async () => {
@@ -2602,7 +2630,6 @@ describe('App entry links', () => {
   });
 
   it('reveals a linked task run over an editor even with the Tasks chip hidden', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
     window.history.replaceState(null, '', '/task/kb-123');
     render(<App />);
     const run = await screen.findByRole('button', { name: 'Open run chat' });
@@ -2614,7 +2641,6 @@ describe('App entry links', () => {
   });
 
   it("offers the way back to the task above its run's chat", async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
     settingsContext.kanbanVisible = true;
     window.history.replaceState(null, '', '/task/kb-123');
     const view = render(<App />);
@@ -2974,20 +3000,14 @@ describe('App connectivity banners', () => {
     });
   });
 
-  it('places the offline notice below the top bar and collapses offset when mobile top bar is hidden', async () => {
+  it('floats the offline notice under the top bar, so nothing in the frame moves', async () => {
     onlineStatus.value = false;
     render(<App />);
 
     const banner = screen.getByText(/Offline\. The gateway is unreachable/).closest('[role="status"]');
     expect(banner).not.toBeNull();
-    expect(banner?.className).toContain('var(--topbar-height,2.933rem)');
-    expect(banner?.className).toContain('var(--topbar-height,5.933rem)');
-
-    const hideBtn = await screen.findByRole('button', { name: 'Hide header controls' });
-    fireEvent.click(hideBtn);
-
-    const hiddenBanner = screen.getByText(/Offline\. The gateway is unreachable/).closest('[role="status"]');
-    expect(hiddenBanner?.className).toContain('top-[calc(env(safe-area-inset-top,0px)+0.5rem)]');
+    expect(banner).toHaveClass('frame-message');
+    expect(screen.getByRole('main')).not.toContainElement(banner as HTMLElement);
   });
 });
 
@@ -3279,7 +3299,7 @@ describe('App 1.7.0 shell hardening', () => {
     expect(lastShortcuts().some((shortcut) => shortcut.key === 'b' && shortcut.meta)).toBe(false);
   });
 
-  it('cancels stale openWorkspacePath resolves outside workbench-night theme', async () => {
+  it('cancels stale openWorkspacePath resolves', async () => {
     let resolveFirst!: (value: Response) => void;
     let resolveSecond!: (value: Response) => void;
     let callIndex = 0;
@@ -3342,5 +3362,110 @@ describe('App 1.7.0 shell hardening', () => {
       expect(updatedIds).toContain('new-session');
       expect(updatedIds).toContain('reset');
     });
+  });
+});
+
+describe('App frame', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetSidePanelState();
+    seedChatLanding();
+    mockViewport(false);
+  });
+  afterEach(() => {
+    localStorage.clear();
+    resetSidePanelState();
+  });
+
+  /** A window `width` wide, for every media query about its width. */
+  function windowOf(width: number) {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: (query: string) => ({
+        matches: width <= Number(/max-width: ([\d.]+)px/.exec(query)?.[1] ?? -1),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
+    });
+  }
+  const filesColumn = () => document.querySelector('.files-column');
+  const sidePanelNow = () => renderHook(() => useSidePanelState()).result.current;
+
+  it('puts Files away beside an open panel, and Ctrl+B brings them back', async () => {
+    windowOf(1440);
+    render(<App />);
+    await act(async () => {});
+    expect(filesColumn()).not.toHaveAttribute('data-away');
+    expect(screen.getByRole('main')).toHaveAttribute('data-files-beside');
+
+    const { openTab } = sidePanelNow();
+    act(() => openTab('crons'));
+    expect(filesColumn()).toHaveAttribute('data-away');
+    expect(screen.getByRole('main')).not.toHaveAttribute('data-files-beside');
+
+    const shortcuts = vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] as ShortcutConfig[];
+    act(() => shortcuts.find((shortcut) => shortcut.key === 'b' && shortcut.meta)?.handler());
+    expect(filesColumn()).not.toHaveAttribute('data-away');
+    // The choice for a wide window is untouched
+    expect(localStorage.getItem('nerve-file-tree-collapsed')).toBeNull();
+  });
+
+  it('closes Files with Escape where they lie over the chat, before a reply is stopped', async () => {
+    windowOf(1000);
+    chatRun.isGenerating = true;
+    chatRun.handleAbort.mockClear();
+    const press = (key: string) => {
+      const shortcuts = vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] as ShortcutConfig[];
+      act(() => shortcuts.find((shortcut) => shortcut.key === key)?.handler());
+    };
+    try {
+      render(<App />);
+      await act(async () => {});
+      press('b');
+      expect(filesColumn()).toHaveAttribute('data-over');
+      expect(filesColumn()).not.toHaveAttribute('data-away');
+      press('Escape');
+      expect(filesColumn()).toHaveAttribute('data-away');
+      expect(chatRun.handleAbort).not.toHaveBeenCalled();
+    } finally {
+      chatRun.isGenerating = false;
+    }
+  });
+
+  it('takes the chat and Files out of sight while the panel has the whole window', async () => {
+    windowOf(1920);
+    render(<App />);
+    await act(async () => {});
+    const { openTab, setWhole } = sidePanelNow();
+    act(() => {
+      openTab('memory');
+      setWhole(true);
+    });
+    expect(filesColumn()).toHaveAttribute('hidden');
+  });
+
+  it('shows only the failed chats from a count, everything on the second press, and keeps them when it leads back from another view', async () => {
+    render(<App />);
+    await act(async () => {});
+    const count = screen.getByTestId('show-failed');
+    // Something has to have failed, or the list goes back to showing everything
+    act(() => publishBackgroundFleet({ total: 3, running: 0, waiting: 0, failed: 1 }));
+
+    fireEvent.click(count);
+    expect(count).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(count);
+    expect(count).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(count);
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(count).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(count);
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+    expect(count).toHaveAttribute('aria-pressed', 'true');
+
+    act(() => publishBackgroundFleet({ total: 3, running: 0, waiting: 0, failed: 0 }));
+    expect(count).toHaveAttribute('aria-pressed', 'false');
+    act(() => resetBoardFleet());
   });
 });

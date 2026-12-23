@@ -10,7 +10,7 @@ import type { ThreadSummary } from './useAttentionSummaries';
 import { AttentionView } from './AttentionView';
 import { UNDO_WINDOW_MS } from './deferredActions';
 import { publishBackgroundFleet, resetBoardFleet, useBoardFleet } from './boardFleet';
-import { fleetWords, type FleetCounts } from '@/lib/paneState';
+import type { FleetCounts } from '@/lib/paneState';
 import { startOfWorkingDay } from './today/buildDay';
 import { REPLY_TIMEOUT_MS, TIMEOUT_MESSAGE } from './useInlineReplies';
 
@@ -2617,12 +2617,11 @@ describe('agent questions and evidence', () => {
     const { rerender } = render(<><AttentionView active compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 failing · 1 waiting on you');
     expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
-    expect(fleetWords(seen.at(-1)!)).toBe('1 failing, 1 waiting on you');
     // Off screen its last counts stand until the background reader has read the board again.
     rerender(<><AttentionView active={false} compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
     expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
     act(() => publishBackgroundFleet({ total: 3, running: 0, waiting: 0, failed: 1 }));
-    expect(fleetWords(seen.at(-1)!)).toBe('1 failing');
+    expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 0, failed: 1 });
     act(() => resetBoardFleet());
   });
 });

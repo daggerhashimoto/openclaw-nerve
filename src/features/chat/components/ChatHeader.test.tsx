@@ -178,10 +178,10 @@ describe('ChatHeader', () => {
       />
     );
 
-    const expandButton = screen.getByRole('button', { name: /open file explorer/i });
+    const expandButton = screen.getByRole('button', { name: /show files/i });
     expect(expandButton).toBeInTheDocument();
-    expect(expandButton).toHaveAttribute('aria-label', 'Open file explorer');
-    expect(expandButton).toHaveAttribute('title', 'Open file explorer (Ctrl+B)');
+    expect(expandButton).toHaveAttribute('aria-label', 'Show files');
+    expect(expandButton).toHaveAttribute('title', 'Show files (Ctrl+B)');
   });
 
   it('shows the stacked mobile chrome control when top bar toggle is provided', () => {
@@ -201,7 +201,7 @@ describe('ChatHeader', () => {
     );
 
     expect(screen.getByRole('button', { name: /hide header controls/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /open file explorer/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /show files/i })).toBeInTheDocument();
   });
 
   it('does not show the expand button when not provided', () => {
@@ -216,7 +216,7 @@ describe('ChatHeader', () => {
       />
     );
 
-    expect(screen.queryByRole('button', { name: /open file explorer/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /show files/i })).not.toBeInTheDocument();
   });
 
   it('calls onToggleFileBrowser when expand button is clicked', () => {
@@ -232,7 +232,7 @@ describe('ChatHeader', () => {
       />
     );
 
-    const expandButton = screen.getByRole('button', { name: /open file explorer/i });
+    const expandButton = screen.getByRole('button', { name: /show files/i });
     fireEvent.click(expandButton);
 
     expect(mockOnToggleFileBrowser).toHaveBeenCalledTimes(1);
@@ -255,7 +255,7 @@ describe('ChatHeader', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /show header controls/i }));
-    fireEvent.click(screen.getByRole('button', { name: /open file explorer/i }));
+    fireEvent.click(screen.getByRole('button', { name: /show files/i }));
 
     expect(mockOnToggleMobileTopBar).toHaveBeenCalledTimes(1);
     expect(mockOnToggleFileBrowser).toHaveBeenCalledTimes(1);
@@ -602,7 +602,7 @@ describe('ChatHeader', () => {
       );
 
       const hideBtn = screen.getByRole('button', { name: /hide header controls/i });
-      const explorerBtn = screen.getByRole('button', { name: /open file explorer/i });
+      const explorerBtn = screen.getByRole('button', { name: /show files/i });
       expect(hideBtn).toHaveClass('min-h-[44px]', 'min-w-[44px]');
       expect(explorerBtn).toHaveClass('min-h-[44px]', 'min-w-[44px]');
       expect(hideBtn.parentElement).not.toHaveClass('flex-col');

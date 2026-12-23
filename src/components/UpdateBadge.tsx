@@ -6,7 +6,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { Pane } from '@/components/ui/Pane';
+import { Lamp } from '@/components/ui/Lamp';
 
 interface VersionCheck {
   current: string;
@@ -68,11 +68,11 @@ export function UpdateBadge() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex h-5 cursor-pointer items-center gap-1.5 rounded-[3px] px-1.5 text-[0.8rem] text-foreground transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+        className="reach focus-inside inline-flex cursor-pointer items-center gap-[0.5333rem] rounded-[0.2667rem] px-[0.2667rem] text-foreground hover:text-heading"
         title={`Update available: v${versionInfo.latest}`}
         aria-label={`Update available: version ${versionInfo.latest}. Click for instructions.`}
       >
-        <Pane state="operator" size="sm" />
+        <Lamp state="operator" />
         <span>Update</span>
       </button>
 
@@ -81,26 +81,26 @@ export function UpdateBadge() {
           <DialogHeader>
             <DialogTitle>Update available</DialogTitle>
             <DialogDescription>
-              Nerve <span className="font-mono font-semibold text-foreground">v{versionInfo.latest}</span> is
+              Nerve <span className="font-mono text-heading">v{versionInfo.latest}</span> is
               available. You're running <span className="font-mono text-muted-foreground">v{versionInfo.current}</span>.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 pt-2">
             <div>
-              <p className="mb-1 text-[0.8rem] text-muted-foreground">Project directory</p>
-              <pre className="rounded-[3px] border border-border bg-background px-3 py-2 font-mono text-[0.8rem] text-muted-foreground select-all whitespace-pre-wrap break-all">
+              <p className="type-small mb-1">Project directory</p>
+              <pre className="surface-code px-[0.9333rem] py-[0.6667rem] select-all whitespace-pre-wrap break-all">
                 {versionInfo.projectDir}
               </pre>
             </div>
             <div>
-              <p className="mb-2 text-[0.867rem] text-muted-foreground">
+              <p className="type-small mb-2">
                 Copy and paste this into your OpenClaw session or terminal:
               </p>
-              <pre className="rounded-[3px] border border-border bg-background px-3 py-2 font-mono text-[0.867rem] text-foreground select-all whitespace-pre-wrap break-all">
+              <pre className="surface-code px-[0.9333rem] py-[0.6667rem] select-all whitespace-pre-wrap break-all">
                 {updateCommand}
               </pre>
             </div>
-            <div className="space-y-1 text-[0.8rem] text-muted-foreground">
+            <div className="type-small space-y-1">
               {unit ? (
                 <>
                   <p>
@@ -117,8 +117,8 @@ export function UpdateBadge() {
               )}
             </div>
             <div>
-              <p className="mb-1 text-[0.8rem] text-muted-foreground">Other options:</p>
-              <pre className="rounded-[3px] border border-border bg-background px-3 py-2 font-mono text-[0.8rem] text-muted-foreground whitespace-pre-wrap">
+              <p className="type-small mb-1">Other options:</p>
+              <pre className="surface-code px-[0.9333rem] py-[0.6667rem] whitespace-pre-wrap">
 {`# Preview first
 ${dryRunCommand}
 

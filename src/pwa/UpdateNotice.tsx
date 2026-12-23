@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { WordButton } from '@/components/ui/WordButton';
 import {
   applyServiceWorkerUpdate,
   getServiceWorkerStatus,
@@ -31,16 +32,10 @@ export function UpdateNotice({ status: statusOverride, onReload }: UpdateNoticeP
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-auto fixed bottom-4 left-1/2 z-[100] flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-3 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow"
+      className="toast surface-float type-text pointer-events-auto fixed bottom-[calc(env(safe-area-inset-bottom,0px)+53rem/15)] left-1/2 z-[100] w-max max-w-[calc(100vw-1.0667rem)] -translate-x-1/2 text-heading"
     >
-      <span className="min-w-0 leading-5">A new version of Nerve is available.</span>
-      <button
-        type="button"
-        onClick={onReload ?? applyServiceWorkerUpdate}
-        className="shell-chip shrink-0"
-      >
-        Reload
-      </button>
+      <span className="min-w-0">A new version of Nerve is available.</span>
+      <WordButton tone="info" onClick={onReload ?? applyServiceWorkerUpdate}>Reload</WordButton>
     </div>,
     document.body,
   );

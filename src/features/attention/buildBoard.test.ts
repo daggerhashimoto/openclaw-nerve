@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
-import { sessionCounts, sessionPaneState } from '@/lib/paneState';
+import { sessionPaneState } from '@/lib/paneState';
 import type { Session } from '@/types';
 import { answeringAsks, ASK_WINDOW_MS, askChatKeys, asksRead, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
@@ -651,7 +651,7 @@ describe('buildBoard: a failed run is a failure everywhere', () => {
     const sessions = [main, FAILED_RUN];
     const board = buildBoard(input({ sessions }));
     expect(board.lanes.failing.map((item) => item.detail.sessionKey)).toEqual([LINUS.key, FAILED_RUN.key]);
-    expect(board.counts.failing).toBe(sessionCounts({ sessions }).failed);
+    expect(board.counts.failing).toBe(sessions.filter((session) => sessionPaneState(session, {}) === 'error').length);
     expect(sessions.map((session) => sessionPaneState(session, {}))).toEqual(['error', 'error']);
     expect(board.chats.get(LINUS.key)?.lane).toBe('failing');
     // Nothing of it goes to the day's work: what failed is not done.

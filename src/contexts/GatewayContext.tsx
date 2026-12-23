@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- hooks and helpers intentionally co-located with provider */
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
+import { useHangingLine } from '@/hooks/useHangingLine';
 import { useWebSocket, type RpcOptions } from '@/hooks/useWebSocket';
 import { gatewayLacks, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import { getSessionKey, type GatewayEvent, type Session } from '@/types';
@@ -8,11 +9,15 @@ import { isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 type EventHandler = (msg: GatewayEvent) => void;
 
 interface GatewayContextValue {
+  /**
+   * The one word on the connection, for the whole app. A line that hangs, open but silent, reads as
+   * `reconnecting` from the moment it is noticed, before the socket itself gives up (useHangingLine).
+   */
   connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
   connectionEpoch: number;
   /** Moves when what is kept of the gateway must go at once; a dropped line leaves it alone. See useWebSocket. */
   viewerEpoch?: number;
-  /** When the gateway was last heard, while an accepted connection is gone; else null. See useWebSocket. */
+  /** When the gateway was last heard, while an accepted connection is gone or hangs; else null. See useWebSocket. */
   lostAt?: number | null;
   /** When the last frame came. It moves without a render: read it when it is needed. */
   heardAt?: () => number | null;
@@ -20,7 +25,7 @@ interface GatewayContextValue {
   nativeAttention?: ReturnType<typeof useWebSocket>['nativeAttention'];
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
-  /** Reconnect now instead of when the backoff ends. Does nothing unless the socket is reconnecting. */
+  /** Reconnect now instead of when the backoff ends, or look again at a line that hangs. Else does nothing. */
   retryNow: () => void;
   rpc: (method: string, params?: Record<string, unknown>, options?: RpcOptions) => Promise<unknown>;
   connectError: string;
@@ -42,6 +47,7 @@ interface GatewayContextValue {
 const GatewayContext = createContext<GatewayContextValue | null>(null);
 
 const neverDeferred = () => false;
+const neverHeard = () => null;
 
 function normalizeThinking(level: unknown): string {
   const clean = typeof level === 'string' ? level.trim().toLowerCase() : '';
@@ -71,7 +77,15 @@ function saveConfig(url: string, token: string) {
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connectionEpoch, viewerEpoch = 0, lostAt = null, heardAt, interventionAccess, nativeAttention, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null, isPollDeferred = neverDeferred } = useWebSocket();
+  const { connectionState: socketState, connectionEpoch, viewerEpoch = 0, lostAt: closedAt = null, heardAt, interventionAccess, nativeAttention, connect: wsConnect, disconnect, retryNow: reconnectNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null, isPollDeferred = neverDeferred } = useWebSocket();
+  const { since: hangingSince, look } = useHangingLine(socketState === 'connected', heardAt ?? neverHeard);
+  const hangs = hangingSince !== null;
+  const connectionState = hangs ? 'reconnecting' : socketState;
+  const lostAt = closedAt ?? hangingSince;
+  const retryNow = useCallback(() => {
+    if (hangs) look();
+    else reconnectNow();
+  }, [hangs, look, reconnectNow]);
   const [statusModel, setStatusModel] = useState('--');
   const [statusThinking, setStatusThinking] = useState('');
   const [sessionModel, setSessionModel] = useState('--');

@@ -146,17 +146,18 @@
     gap: calc(18 * var(--u));
     padding: calc(14 * var(--u)) var(--desk-side-right);
   }
-  /* The last crossing lies on the edge of the view, so it hangs on the frame and not in what scrolls */
+  /* The last crossing lies on the edge of the view, so it hangs on the frame and not in what scrolls. The
+     columns are as wide as --desk-grid, which a scrollbar makes narrower than the frame. */
   .desk-foot-node {
     position: absolute;
     bottom: 0;
-    left: calc((100% - 1px) * 7 / 12 + 0.5px);
+    left: calc((var(--desk-grid, 100%) - 1px) * 7 / 12 + 0.5px);
     width: 0;
     height: 0;
     transition: left var(--motion-columns) var(--motion-ease);
   }
   .desk-frame[data-chat] .desk-foot-node {
-    left: calc((100% - 1px) / 2 + 0.5px);
+    left: calc((var(--desk-grid, 100%) - 1px) / 2 + 0.5px);
   }
 
   /* === New === */

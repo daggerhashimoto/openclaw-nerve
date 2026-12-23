@@ -47,6 +47,8 @@ export function DeskBoard(props: DeskBoardProps) {
   const inLeft = pointed === 'left';
   const shown = useHeldRows(rows, inLeft, epoch);
   const headRef = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
 
   // The chat is as high as what is in view of the page below the head, which changes as the page scrolls
   useLayoutEffect(() => {
@@ -64,12 +66,21 @@ export function DeskBoard(props: DeskBoardProps) {
     };
   }, [chat, rootRef]);
 
+  // The node at the foot stands on the rule between the columns, and those are narrower where the page has a scrollbar
+  useLayoutEffect(() => {
+    const within = grid.current;
+    if (!within || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => frame.current?.style.setProperty('--desk-grid', `${within.clientWidth}px`));
+    observer.observe(within);
+    return () => observer.disconnect();
+  }, []);
+
   const empty = shown.length === 0;
   return (
-    <div className="desk-frame" data-chat={chat ? '' : undefined}>
+    <div ref={frame} className="desk-frame" data-chat={chat ? '' : undefined}>
       <div ref={rootRef} className="desk" data-chat={chat ? '' : undefined} data-testid="attention-desk" onPointerDown={usedPointer}>
         <div ref={headRef}><DeskHead {...head}><SourceNotes {...notes} /></DeskHead></div>
-        <div className="desk-grid" {...area}>
+        <div ref={grid} className="desk-grid" {...area}>
           <section aria-labelledby="attention-needs-you" data-column="left" className="desk-left desk-row-1 relative">
             <h2 id="attention-needs-you" tabIndex={-1} className="sr-only">Needs you</h2>
             <NewPill arrivals={arrivals} showNew={showNew} />

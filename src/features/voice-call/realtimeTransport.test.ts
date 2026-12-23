@@ -295,7 +295,7 @@ describe('opening context', () => {
       (transport as unknown as { peer: unknown }).peer = fakePeer;
       (transport as unknown as { handleConnectionState: (s: string) => void }).handleConnectionState('disconnected');
 
-      expect(callbacks.onNotice).toHaveBeenCalledWith('Connection interrupted, reconnecting…');
+      expect(callbacks.onNotice).toHaveBeenCalledWith('The connection was interrupted. Reconnecting.');
       expect(callbacks.onFatal).not.toHaveBeenCalled();
 
       vi.advanceTimersByTime(10_000);

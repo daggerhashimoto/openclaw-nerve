@@ -169,13 +169,13 @@ describe('Gateway restart control (gateway.restart.request)', () => {
   it.each(cases)('is offered when the gateway %s', async (_label, methods) => {
     act(() => publishGatewayMethods(methods));
     await renderSettings();
-    expect(screen.getByText('Gateway service')).toBeInTheDocument();
+    expect(screen.getByText('Restart the gateway')).toBeInTheDocument();
   });
 
   it('is hidden when the gateway lists no gateway.restart.request', async () => {
     act(() => publishGatewayMethods(ALL_BUT('gateway.restart.request')));
     await renderSettings();
-    expect(screen.queryByText('Gateway service')).not.toBeInTheDocument();
+    expect(screen.queryByText('Restart the gateway')).not.toBeInTheDocument();
   });
 });
 
@@ -209,14 +209,14 @@ describe('Usage panel (the 501 from /api/tokens)', () => {
     render(<TokenUsage data={{ entries: [], totalCost: 0, source: 'gateway', range: '30d', code: 'gateway_unsupported', error: 'Not available on this gateway.' }} onRangeChange={() => {}} />);
     expect(screen.getByText('Not available on this gateway')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.queryByText(/est\. spend/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('group', { name: 'Date range' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/OpenClaw estimates/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Date range' })).not.toBeInTheDocument();
   });
 
   it('shows usage as before otherwise', async () => {
     const { TokenUsage } = await import('@/features/dashboard/TokenUsage');
     render(<TokenUsage data={{ entries: [], totalCost: 0, source: 'gateway', range: '30d' }} onRangeChange={() => {}} />);
     expect(screen.queryByText('Not available on this gateway')).not.toBeInTheDocument();
-    expect(screen.getByRole('group', { name: 'Date range' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Date range' })).toBeInTheDocument();
   });
 });

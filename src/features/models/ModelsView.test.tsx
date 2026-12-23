@@ -266,7 +266,7 @@ describe('ModelsView', () => {
     serve({ status: 502, body: { ok: false, error: 'Gateway connection closed' } });
     render(<ModelsView {...props} />);
     expect(place(/^Kim, Default/)).toBeInTheDocument();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not refresh. Gateway connection closed');
+    expect(await screen.findByRole('alert')).toHaveTextContent('These settings did not refresh. Gateway connection closed');
   });
 
   it('says why there is nothing to show', async () => {

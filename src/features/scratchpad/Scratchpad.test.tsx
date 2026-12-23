@@ -308,13 +308,13 @@ describe('scratchpad', () => {
       const archive = within(pad).getByRole('button', { name: 'Archive' });
       archive.focus();
       fireEvent.click(archive);
-      expect(within(pad).getByText('No notes match.')).toBeInTheDocument();
+      expect(within(pad).getByText('No note matches')).toBeInTheDocument();
       fireEvent.change(within(pad).getByRole('searchbox'), { target: { value: '' } });
       fireEvent.click(within(pad).getByRole('radio', { name: 'Archived' }));
       const archivedAt = () => server.notes.find((note) => note.text === 'Old')?.archivedAt;
       await waitFor(() => expect(archivedAt()).toEqual(expect.any(Number)));
       fireEvent.click(within(pad).getByRole('button', { name: 'Restore' }));
-      expect(within(pad).getByText('Nothing archived.')).toBeInTheDocument();
+      expect(within(pad).getByText('Nothing is archived')).toBeInTheDocument();
       await waitFor(() => expect(archivedAt()).toBeNull());
     });
 
@@ -336,7 +336,7 @@ describe('scratchpad', () => {
       render(<Shell />);
       const pad = await openPad();
       const action = (name: string) => within(pad).findByRole('button', { name });
-      fireEvent.click(await action('Archived'));
+      fireEvent.click(within(pad).getByRole('radio', { name: 'Archived' }));
       fireEvent.click(await action('Delete'));
       act(() => notesStore.handleServerEvent(server.change({ ...note, text: 'Newer', version: 2 })));
       expect(within(pad).getByText('Newer')).toBeInTheDocument();

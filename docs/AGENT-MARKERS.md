@@ -127,7 +127,7 @@ The marker must start with `[chart:{` and contain valid JSON that ends with `}]`
 | `line` | Lightweight Charts | `data.labels` plus `data.values`, or `data.series` | Custom series |
 | `area` | Lightweight Charts | `data.labels` plus `data.values`, or `data.series` | Custom series with a translucent fill |
 | `candle` | Lightweight Charts | `data.labels` plus `data.candles` (`open`, `high`, `low`, `close` per label) | Custom candlestick data |
-| `bar` | Recharts | `data.labels` plus `data.values`, or `data.series` for grouped bars | Category comparisons |
+| `bar` | `BarFigure` (plain DOM) | `data.labels` plus `data.values`, or `data.series` for grouped bars | Category comparisons |
 | `pie` | Recharts | `data.labels` plus `data.values` | Proportions |
 
 `series` is an array of `{"name": "...", "values": [...]}`. Labels pair with values by position. A `pie` chart with `series` instead of `values` uses the first series. A `candle` chart with no `candles` builds approximate candles from `values`.
@@ -492,6 +492,9 @@ Markdown works in here.
 
 Fenced code blocks with a language get copy and save-to-file buttons. JavaScript, TypeScript, Python, Bash, JSON, CSS, HTML, XML, Markdown, YAML, SQL, diff, Rust and Go (and their usual short names) are coloured with `highlight.js` (output sanitised); any other language, including `text`, `console`, `output` and `log`, is shown as plain text and never guessed. The language is read as the leading letters, digits and underscores of the fence's tag, so a tag such as `javascript-output` is read as `javascript` and coloured as JavaScript. `remark-gfm` adds tables (wrapped so wide ones scroll), task lists, strikethrough, footnotes and bare-URL autolinks. Headings get stable ids, so `[text](#heading-id)` scrolls inside the message (and footnote links likewise); in chat the page address does not change, so another reply with the same heading or footnote is never scrolled to. In a document the address gets the `#heading-id`, and the document opens at that heading. A fence with the language `math` is shown as LaTeX source, and one with the language `flow` is a diagram.
 
+A `diff` or `patch` fence is drawn as the changes of each file it names: the path and how many lines came and went in the head, the lines under it. It reads what `git diff` prints and also the short form, `--- a/<path>`, `+++ b/<path>` and the changed lines without `@@` headings. A fence without an added or removed line stays a code block.
+
 ### Implementation
 
+- `src/features/chat/patch.ts` (`parsePatch`) and `DiffBlock` in `src/features/chat/DiffView.tsx` for `diff` fences.
 - `src/features/markdown/MarkdownRenderer.tsx` (`CodeBlock`, `remarkStableHeadingIds`) and `src/features/markdown/CodeBlockActions.tsx`.

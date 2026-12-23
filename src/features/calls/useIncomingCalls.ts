@@ -67,7 +67,7 @@ export function endedNotice(request: CallRequest, answeredHere: boolean): string
     case 'declined':
       return answeredHere ? 'Declined' : 'Declined on another device';
     case 'answered':
-      return answeredHere ? 'Connecting…' : 'Answered on another device';
+      return answeredHere ? 'Connecting' : 'Answered on another device';
     case 'expired':
       return 'Call expired';
     default:

@@ -5,15 +5,19 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Phone, PhoneMissed, X } from 'lucide-react';
+import './calls.css';
+import { AgentKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { useBackHandler } from '@/hooks/useBackHandler';
-import { formatCallTime } from './format';
+import { isModalDialogOpen } from '@/lib/modalDialog';
+import { timeInWords } from '@/lib/timeWords';
 import type { CallRequest } from './types';
 
 export interface AgentIdentity {
   name: string;
-  hue: string;
+  /** What stands on its key. */
+  letters?: string;
 }
 
 export interface MissedCallsButtonProps {
@@ -49,8 +53,12 @@ export function MissedCallsButton({
     const onPointerDown = (event: MouseEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    // Used up here, so nothing behind the panel closes on the same key; the focus goes back to its button.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape' || event.defaultPrevented || isModalDialogOpen()) return;
+      event.preventDefault();
+      setOpen(false);
+      rootRef.current?.querySelector('button')?.focus();
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -104,46 +112,36 @@ export function MissedCallsButton({
       />
 
       {visible ? (
-        <div
-          role="dialog"
-          aria-label="Missed calls"
-          className="fixed inset-x-2 top-14 z-50 surface-float sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-3 sm:w-[22rem]"
-          data-testid="missed-calls-panel"
-        >
-          <h2 className="type-card border-b border-border px-[1.0667rem] py-[0.6667rem]">Missed calls</h2>
-          <ul className="max-h-[60vh] overflow-y-auto">
+        <div role="dialog" aria-label="Missed calls" data-owns-escape="" className="missed-calls surface-float" data-testid="missed-calls-panel">
+          <h2 className="type-title">Missed calls</h2>
+          <ul>
             {missed.map((request) => {
-              const identity = describeAgent(request);
+              const { name, letters } = describeAgent(request);
               return (
-                <li key={request.id} className="flex items-start gap-[0.5333rem] border-b border-border py-[0.6667rem] pl-[1.0667rem] pr-[0.5333rem] last:border-b-0">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
-                      <span className="type-card truncate">{identity.name}</span>
-                      <span className="type-small shrink-0">
-                        {formatCallTime(request.createdAt, now())}
-                        {request.urgency === 'critical' ? ' · critical' : ''}
-                      </span>
-                    </div>
-                    <p className="type-small line-clamp-2 break-words">{request.reason}</p>
+                <li key={request.id}>
+                  <AgentKey name={name} letters={letters} decorative />
+                  <div className="min-w-0">
+                    <p className="type-card truncate">{name}</p>
+                    <p className="type-small">
+                      Called {timeInWords(request.createdAt, now())}{request.urgency === 'critical' && <span className="text-operator-text">, critical</span>}
+                    </p>
+                    <p className="type-text mt-[0.2667rem] line-clamp-3 break-words">{request.reason}</p>
                   </div>
-                  <Button
-                    size="small"
-                    onClick={() => {
-                      setOpen(false);
-                      onCallBack(request);
-                    }}
-                    aria-label={`Call ${identity.name} back`}
-                    data-testid="missed-call-back"
-                  >
-                    <Phone aria-hidden="true" />
-                    Call back
-                  </Button>
-                  <ToolButton
-                    icon={X}
-                    label={`Remove missed call from ${identity.name}`}
-                    title="Remove"
-                    onClick={() => onDismiss(request.id)}
-                  />
+                  <div className="missed-call-acts">
+                    <Button
+                      size="row"
+                      onClick={() => {
+                        setOpen(false);
+                        onCallBack(request);
+                      }}
+                      aria-label={`Call ${name} back`}
+                      data-testid="missed-call-back"
+                    >
+                      <Phone aria-hidden="true" />
+                      Call back
+                    </Button>
+                    <ToolButton icon={X} label={`Remove missed call from ${name}`} title="Remove" onClick={() => onDismiss(request.id)} />
+                  </div>
                 </li>
               );
             })}

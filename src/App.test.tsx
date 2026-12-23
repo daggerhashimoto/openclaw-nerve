@@ -1090,7 +1090,7 @@ describe('App closing a file tab with unsaved edits', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
 
-    expect(await screen.findByRole('alertdialog', { name: 'Unsaved changes' })).toHaveTextContent('shared.md has unsaved changes');
+    expect(await screen.findByRole('alertdialog', { name: 'This file is not saved' })).toHaveTextContent('shared.md has unsaved changes');
     expect(closeFileSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -1120,7 +1120,7 @@ describe('App closing a file tab with unsaved edits', () => {
 
     expect(saveFileByAgent.alpha).toHaveBeenCalledWith('shared.md');
     expect(closeFileSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Saving...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 
     await act(async () => { finishSave({ ok: true }); });
 
@@ -1302,7 +1302,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select Alpha Subagent' }));
 
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
-    expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument();
+    expect(screen.queryByText('Some files are not saved')).not.toBeInTheDocument();
   });
 
   it('waits for the destination workspace before selecting Chat after Save and switch', async () => {
@@ -1323,7 +1323,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select Bravo' }));
 
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
-    expect(await screen.findByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(await screen.findByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
 
@@ -1356,7 +1356,7 @@ describe('App workspace switch guard', () => {
     act(() => rowSelect('agent:bravo:main'));
 
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
   });
 
   it('does not ask over edits that were saved after a row was last drawn', () => {
@@ -1368,7 +1368,7 @@ describe('App workspace switch guard', () => {
     act(() => rowSelect('agent:bravo:main'));
 
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
-    expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument();
+    expect(screen.queryByText('Some files are not saved')).not.toBeInTheDocument();
   });
 
   it('lets the user cancel a guarded switch without mutating anything', () => {
@@ -1417,7 +1417,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove alpha' }));
 
     expect(sessionContext.removeAgent).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
 
@@ -1453,7 +1453,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove alpha' }));
 
     expect(sessionContext.removeAgent).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard and switch' }));
 
@@ -1499,7 +1499,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove bravo' }));
 
     await waitFor(() => expect(sessionContext.removeAgent).toHaveBeenCalledWith('bravo', { deleteFiles: false }));
-    expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument();
+    expect(screen.queryByText('Some files are not saved')).not.toBeInTheDocument();
   });
 
   it('guards root-agent creation until the user confirms the switch', async () => {
@@ -1508,7 +1508,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Spawn Root Charlie' }));
 
     expect(sessionContext.spawnSession).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard and switch' }));
 
@@ -1530,7 +1530,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Spawn Bravo Subagent' }));
 
     expect(sessionContext.spawnSession).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
 
@@ -2555,11 +2555,11 @@ describe('App Desk landing', () => {
     const view = render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention other agent' }));
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Some files are not saved')).not.toBeInTheDocument());
 
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
     expect(setActiveFileTab).not.toHaveBeenCalled();

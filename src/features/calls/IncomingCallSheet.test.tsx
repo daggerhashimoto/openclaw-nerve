@@ -80,7 +80,7 @@ describe('IncomingCallSheet', () => {
     rerender(view({ pending: 'answer' }));
     expect(player.stop).toHaveBeenCalledTimes(1);
     expect(stopVibration).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('incoming-call-status')).toHaveTextContent('Answering…');
+    expect(screen.getByTestId('incoming-call-status')).toHaveTextContent('Answering');
     expect(screen.getByTestId('incoming-call-answer')).toBeDisabled();
     expect(screen.getByTestId('incoming-call-decline')).toBeDisabled();
   });
@@ -364,8 +364,7 @@ describe('IncomingCallSheet', () => {
 
   it('marks a critical call', () => {
     renderSheet(view({}, { urgency: 'critical' }));
-    expect(screen.getByTestId('incoming-call-status')).toHaveTextContent('Urgent call');
-    expect(screen.getByText('Critical')).toBeInTheDocument();
+    expect(screen.getByTestId('incoming-call-status')).toHaveTextContent('Critical call');
   });
 
   it('stops ringing on unmount', () => {

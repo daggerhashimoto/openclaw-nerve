@@ -93,6 +93,7 @@ import { buildAgentRootSessionKey, getAgentDisplayName, getSessionDisplayLabel }
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
 import { getListedWorkspaceAgentId, getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
 import type { VoiceCallTarget } from '@/features/voice-call/useVoiceCall';
+import { useAgents } from '@/features/sessions/useAgents';
 import { MissedCallsButton, type AgentIdentity } from '@/features/calls/MissedCallsButton';
 import { useIncomingCalls } from '@/features/calls/useIncomingCalls';
 import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls/opening';
@@ -289,6 +290,9 @@ export default function App({ onLogout }: AppProps) {
   const currentRootIds = useMemo(() => (currentRootAgentId ? [currentRootAgentId] : []), [currentRootAgentId]);
   const { hueFor } = useAgentHues(currentRootIds);
 
+  const knownAgents = useAgents();
+  const lettersOf = useCallback((agentId: string) => knownAgents.find(({ id }) => id === agentId)?.letters, [knownAgents]);
+
   // A call targets the agent's own main session, so speech, transcripts and
   // consult work land in the same conversation the agent uses everywhere else.
   const [voiceCallTarget, setVoiceCallTarget] = useState<VoiceCallTarget | null>(null);
@@ -305,21 +309,21 @@ export default function App({ onLogout }: AppProps) {
       sessionKey: rootKey,
       agentId: currentRootAgentId,
       agentName: callName,
-      agentHue: hueFor(currentRootAgentId),
+      agentLetters: lettersOf(currentRootAgentId),
     });
-  }, [agentName, chatRoomNames.agentName, currentRootAgentId, hueFor, sessions]);
+  }, [agentName, chatRoomNames.agentName, currentRootAgentId, lettersOf, sessions]);
   const closeVoiceCall = useCallback(() => setVoiceCallTarget(null), []);
 
   // ── Agent → operator calls ──
-  // Name and hue for any agent that calls, from its main session when known.
+  // Name and key letters for any agent that calls, from its main session when known.
   const describeCallingAgent = useCallback((agentId: string): AgentIdentity => {
     const rootKey = `agent:${agentId}:main`;
     const rootSession = sessions.find((session) => getSessionKey(session) === rootKey);
     return {
       name: getAgentDisplayName(rootSession, agentId, agentName),
-      hue: hueFor(agentId),
+      letters: lettersOf(agentId),
     };
-  }, [agentName, hueFor, sessions]);
+  }, [agentName, lettersOf, sessions]);
 
   // Both ends of an agent-to-agent message in the open chat.
   const describeParty = useCallback<DescribeParty>((who) => describeAgentParty(who, sessions, agentName), [agentName, sessions]);
@@ -335,7 +339,7 @@ export default function App({ onLogout }: AppProps) {
       sessionKey: request.sessionKey,
       agentId: request.agentId,
       agentName: identity.name,
-      agentHue: identity.hue,
+      agentLetters: identity.letters,
       direction: mode === 'answer' ? 'incoming' : 'outgoing',
       openingContext: mode === 'answer'
         ? buildIncomingCallOpening(request.reason)
@@ -2227,8 +2231,8 @@ export default function App({ onLogout }: AppProps) {
         <Suspense fallback={null}>
         <ConfirmDialog
           open={showResetConfirm}
-          title="Reset session"
-          message="This will start fresh and clear all context."
+          title="Reset this chat?"
+          message="The agent starts fresh here, and the context of this chat is cleared."
           confirmLabel="Reset"
           cancelLabel="Cancel"
           onConfirm={confirmReset}
@@ -2243,8 +2247,8 @@ export default function App({ onLogout }: AppProps) {
         <Suspense fallback={null}>
         <ConfirmDialog
           open={showGatewayRestartConfirm}
-          title="Restart OpenClaw gateway"
-          message="This will briefly interrupt gateway connectivity. Continue?"
+          title="Restart the OpenClaw gateway?"
+          message="The connection is gone for a moment, and Nerve comes back by itself."
           confirmLabel="Restart"
           cancelLabel="Cancel"
           onConfirm={confirmGatewayRestart}
@@ -2260,11 +2264,11 @@ export default function App({ onLogout }: AppProps) {
         <Suspense fallback={null}>
         <ConfirmDialog
           open={pendingTabClose !== undefined}
-          title="Unsaved changes"
+          title="This file is not saved"
           message={tabClose?.phase === 'failed'
             ? `Could not save ${pendingTabClose?.name ?? 'this file'}. Try again, or discard its changes.`
             : `${pendingTabClose?.name ?? 'This file'} has unsaved changes. Save them before closing it?`}
-          confirmLabel={tabCloseSaving ? 'Saving...' : 'Save'}
+          confirmLabel="Save"
           alternateLabel="Discard"
           cancelLabel="Cancel"
           onConfirm={handleSaveTabClose}
@@ -2306,7 +2310,7 @@ export default function App({ onLogout }: AppProps) {
           key={incomingCall.request.id}
           view={incomingCall}
           agentName={incomingCaller.name}
-          agentHue={incomingCaller.hue}
+          agentLetters={incomingCaller.letters}
           onAnswer={() => { void incomingCalls.answer(incomingCall.request.id); }}
           onDecline={() => { void incomingCalls.decline(incomingCall.request.id); }}
         />

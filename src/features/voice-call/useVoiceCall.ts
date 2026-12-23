@@ -27,7 +27,8 @@ export interface VoiceCallTarget {
   sessionKey: string;
   agentId: string;
   agentName: string;
-  agentHue?: string;
+  /** What stands on the agent's key. */
+  agentLetters?: string;
   /**
    * `outgoing` (default): the operator dialled, so the call rings back while it
    * connects. `incoming`: the operator answered an agent's call request.

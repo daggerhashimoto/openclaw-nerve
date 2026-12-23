@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSlotGroup, WorkingSlot, WorkingSlotsBoard } from '../slots/buildWorkingSlots';
-import { doingWords, placeInPlan, runsOf, stepsOfPlan, whoWords } from './runWords';
+import { contextWords, doingWords, placeInPlan, runsOf, stepsOfPlan, whoWords } from './runWords';
 
 const slot = (key: string, over: Partial<WorkingSlot> = {}): WorkingSlot => ({ key, kind: 'task', state: 'live', title: key, open: null, rank: 1, ...over });
 const group = (name: string, slots: WorkingSlot[], contextPct: number | null = null): AgentSlotGroup => ({ key: name, name, agentId: name, roomOpen: null, contextPct, slots });
@@ -27,6 +27,16 @@ describe('what is said of a run', () => {
     expect(run('task', 62)).toBe('Forge, task');
     expect(run('chat', null)).toBe('Forge');
     expect(run('subagent', 91)).toBe('Forge, subagent · main chat 91% full');
+  });
+
+  it('has the same number at hand before that, and never twice', () => {
+    const run = (pct: number | null) => {
+      const one = group('Forge', [slot('a')], pct);
+      return contextWords({ key: 'a', slot: one.slots[0], group: one });
+    };
+    expect(run(62)).toBe('Main chat 62% full');
+    expect(run(91)).toBeUndefined();
+    expect(run(null)).toBeUndefined();
   });
 
   it('is what it does now: the call itself, the tool, or that it thinks or writes', () => {

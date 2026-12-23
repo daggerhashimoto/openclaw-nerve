@@ -30,6 +30,11 @@ const KIND: Record<WorkingSlot['kind'], string | null> = { task: 'task', subagen
 /** Close to its end a chat's memory is worth a word: the agent will soon have to start over. */
 const CONTEXT_FROM = 85;
 
+/** "Main chat 48% full", for the tooltip and for screen readers as long as the line itself does not say it. */
+export function contextWords({ group: { contextPct } }: DeskRun): string | undefined {
+  return contextPct === null || contextPct >= CONTEXT_FROM ? undefined : `Main chat ${contextPct}% full`;
+}
+
 /** "Forge, task", and how full its main chat is once that matters. */
 export function whoWords({ slot, group }: DeskRun): string {
   return [

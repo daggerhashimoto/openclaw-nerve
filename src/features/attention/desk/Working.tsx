@@ -24,7 +24,7 @@ import { useDeskEnv } from './deskEnv';
 import { useHeldHeights, useHeldRows } from './heldRows';
 import { ActionButton, ActionError, StopConfirm } from './ItemButtons';
 import { LineRow, RowKey } from './RowFrame';
-import { doingWords, placeInPlan, runsOf, stepsOfPlan, whoWords, type DeskRun } from './runWords';
+import { contextWords, doingWords, placeInPlan, runsOf, stepsOfPlan, whoWords, type DeskRun } from './runWords';
 import { SaidRow } from './SaidRow';
 import { ShowChat } from './ShowChat';
 
@@ -91,6 +91,7 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
   const state: ItemActionsState = { ...own, itemKey: navKey };
   const agent = person(slot.agentId) ?? { name: group.name, letters: group.name.slice(0, 1) };
   const quiet = slot.state === 'quiet';
+  const context = contextWords(run);
 
   useItemCommands(navKey, (command) => {
     if (command === 'stop') return Boolean(slot.stopItem) && runItemCommand('stop', { state, open: true });
@@ -127,7 +128,7 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
         <RowKey person={agent} state={quiet ? 'operator' : 'live'} />
         <span className="desk-run-words">
           <span className="type-title desk-run-title" title={slot.title}>{slot.title}</span>
-          <span className="type-small">{whoWords(run)}</span>
+          <span className="type-small" title={context}>{whoWords(run)}{context && <span className="sr-only">, {context.toLowerCase()}</span>}</span>
         </span>
         <span className="desk-run-clock"><RunClockText slot={slot} now={now} /></span>
       </button>

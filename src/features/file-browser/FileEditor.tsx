@@ -14,6 +14,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { search, searchKeymap } from '@codemirror/search';
 import { bracketMatching, foldGutter } from '@codemirror/language';
 import { Lamp } from '@/components/ui/Lamp';
+import { textChanges } from '@/features/workspace/editor/textChanges';
 import { nerveTheme, nerveHighlighting } from './editorTheme';
 import { getLanguageExtension, resolveLanguageExtensionKey, shouldWrap } from './utils/languageMap';
 import { TextFileProblem } from './FileProblem';
@@ -113,14 +114,24 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     });
   }, [file.locked]);
 
+  // Both changes put together, or edits that came back with Undo. What was typed last can be ahead of `content`,
+  // so the text alone does not say that it is another one.
+  const taken = useRef(file.contentSet);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || taken.current === file.contentSet) return;
+    taken.current = file.contentSet;
+    view.dispatch({ changes: textChanges(view.state.doc.toString(), latest.current.file.content.replace(/\r\n/g, '\n')) });
+  }, [file.contentSet]);
+
   // Sync content from external changes (e.g., file reload from disk)
   useEffect(() => {
     const view = viewRef.current;
     if (!view || file.loading || file.error) return;
 
     const currentDoc = view.state.doc.toString();
-    // Only replace if content differs AND it's a reload (savedContent changed)
-    if (file.savedContent !== currentDoc && file.savedContent === file.content) {
+    // Only replace if content differs AND it's a reload (savedContent changed). The editor has plain line ends.
+    if (file.savedContent.replace(/\r\n/g, '\n') !== currentDoc && file.savedContent === file.content) {
       view.dispatch({
         changes: {
           from: 0,

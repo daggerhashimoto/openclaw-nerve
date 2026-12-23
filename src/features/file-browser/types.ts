@@ -29,8 +29,8 @@ export interface OpenFile {
   source?: 'local' | 'gateway';
   dirty: boolean;
   locked: boolean;
-  /** Mtime from last load/save (for conflict detection). */
-  mtime: number;
+  /** Mtime from last load/save (for conflict detection). Null when there is no such file any more. */
+  mtime: number | null;
   /** Loading state (initial fetch). */
   loading: boolean;
   /** Error message if fetch failed. */
@@ -39,8 +39,22 @@ export interface OpenFile {
   errorStatus?: number;
   /** The file changed on disk while this tab had unsaved edits, which were kept, or a save of them met a newer version. */
   changedOnDisk?: boolean;
+  /** Counts what was noticed on disk meanwhile, so the notice reads the newest version. */
+  diskChanges?: number;
+  /** It was a save that met the newer version. */
+  changedAtSave?: boolean;
+  /** Counts how often `content` was set by something else than the tab's own editor, which then takes it over. */
+  contentSet?: number;
   /** Why the last save the operator asked for failed (not a conflict). The edits stay; the next edit or save clears it. */
   saveError?: string;
   /** Version counter for raw asset viewers (images, PDFs, video, audio) to trigger remount. */
   viewerVersion?: number;
+}
+
+/** What stands on disk while a tab holds unsaved edits of an older version. */
+export interface DiskVersion {
+  /** Empty when the file is gone. */
+  content: string;
+  mtime: number | null;
+  source?: OpenFile['source'];
 }

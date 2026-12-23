@@ -63,6 +63,29 @@ describe('FileEditor while highlighting is loading', () => {
   });
 });
 
+describe('FileEditor with a text from elsewhere', () => {
+  const file = { ...failedFile, name: 'notes.md', path: 'notes.md', content: 'one\ntwo\n', savedContent: 'one\ntwo\n', error: undefined };
+  const props = { onContentChange: vi.fn(), onSave: vi.fn(), onRetry: vi.fn() };
+  const text = () => EditorView.findFromDOM(screen.getByRole('textbox'))!.state.doc.toString();
+
+  it('takes over both changes put together, and does not go back to a text it was ahead of', () => {
+    const { rerender } = render(<FileEditor {...props} file={file} />);
+    act(() => { EditorView.findFromDOM(screen.getByRole('textbox'))!.dispatch({ changes: { from: 8, insert: 'three\n' } }); });
+    // The state of the tab can be a keystroke behind
+    rerender(<FileEditor {...props} file={{ ...file, content: 'one\ntwo\nthre', dirty: true }} />);
+    expect(text()).toBe('one\ntwo\nthree\n');
+    rerender(<FileEditor {...props} file={{ ...file, content: 'ONE\ntwo\nthree\n', savedContent: 'ONE\ntwo\n', dirty: true, contentSet: 1 }} />);
+    expect(text()).toBe('ONE\ntwo\nthree\n');
+  });
+
+  it('does not take a Windows file for a changed one', () => {
+    props.onContentChange.mockClear();
+    render(<FileEditor {...props} file={{ ...file, content: 'one\r\ntwo\r\n', savedContent: 'one\r\ntwo\r\n' }} />);
+    expect(text()).toBe('one\ntwo\n');
+    expect(props.onContentChange).not.toHaveBeenCalled();
+  });
+});
+
 describe('FileEditor error state', () => {
   it('offers Retry for a read that failed', () => {
     const onRetry = vi.fn();

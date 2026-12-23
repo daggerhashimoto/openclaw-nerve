@@ -450,7 +450,7 @@ export default function App({ onLogout }: AppProps) {
   const {
     openFiles, activeTab, setActiveTab: selectTab,
     openFile: openTab, closeFile, updateContent, saveFile, reloadFile, resyncOpenFiles,
-    handleFileChanged, ignorePathChange, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
+    handleFileChanged, ignorePathChange, dismissDiskChange, goOnFromDisk, remapOpenPaths, closeOpenPathsByPrefix,
     hasDirtyFiles, hasAnyDirtyFiles = hasDirtyFiles, tabLimitDialog, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
 
@@ -521,11 +521,6 @@ export default function App({ onLogout }: AppProps) {
   // useOpenFiles), so nothing to show here.
   const handleSaveFile = useCallback((filePath: string) => {
     void saveFile(filePath, { reportFailure: true });
-  }, [saveFile]);
-
-  // Keep mine on that notice: the tab's edits replace the version on disk.
-  const handleOverwriteFile = useCallback((filePath: string) => {
-    void saveFile(filePath, { overwrite: true, reportFailure: true });
   }, [saveFile]);
 
   // The tree and the Config tab each pick what is theirs; the tab can show another agent's files.
@@ -1634,7 +1629,8 @@ export default function App({ onLogout }: AppProps) {
       onContentChange={updateContent}
       onSaveFile={handleSaveFile}
       onReloadFile={reloadFile}
-      onOverwriteFile={handleOverwriteFile}
+      onGoOnFromDisk={goOnFromDisk}
+      workingAgent={workspaceAgentRunning ? workspaceAgentName : null}
       onDismissDiskChange={dismissDiskChange}
       onRetryFile={reloadFile}
       onOpenWorkspacePath={openWorkspacePath}

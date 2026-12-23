@@ -32,6 +32,7 @@ const connection = vi.hoisted(() => ({
   retryNow: vi.fn(),
   restartOptions: undefined as { onRestarted?: () => void } | undefined,
 }));
+const goOnFromDisk = vi.hoisted(() => vi.fn());
 const chatRun = vi.hoisted(() => ({ isGenerating: false, handleAbort: vi.fn() }));
 vi.mock('@/hooks/useOnlineStatus', () => ({
   useOnlineStatus: () => onlineStatus.value,
@@ -92,8 +93,8 @@ const {
   };
 
   const saveFileByAgent = {
-    alpha: vi.fn<[string, { overwrite?: boolean }?], Promise<SaveResult>>(),
-    bravo: vi.fn<[string, { overwrite?: boolean }?], Promise<SaveResult>>(),
+    alpha: vi.fn<[string, { reportFailure?: boolean }?], Promise<SaveResult>>(),
+    bravo: vi.fn<[string, { reportFailure?: boolean }?], Promise<SaveResult>>(),
   };
   const saveAllDirtyFilesByAgent = {
     alpha: vi.fn<[], Promise<SaveAllResult>>(),
@@ -131,6 +132,7 @@ const {
     reloadFile: vi.fn(),
     resyncOpenFiles,
     handleFileChanged: vi.fn(),
+    goOnFromDisk,
     remapOpenPaths: vi.fn(),
     closeOpenPathsByPrefix: vi.fn(),
     hasDirtyFiles: dirtyStateByAgent[agentId] ?? false,
@@ -332,12 +334,12 @@ const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileC
   </>
 );
 
-const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOpenWorkspacePath, onOverwriteFile, chatPanel, openBeads, onOpenBeadId, visible }: {
+const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOpenWorkspacePath, onGoOnFromDisk, chatPanel, openBeads, onOpenBeadId, visible }: {
   workspaceAgentId: string;
   onOpenWorkspacePath: (path: string) => Promise<void>;
   onSaveFile: (path: string) => void;
   onCloseTab: (id: string) => void;
-  onOverwriteFile?: (path: string) => void;
+  onGoOnFromDisk?: (path: string, disk: { content: string; mtime: number }) => void;
   chatPanel?: ReactNode;
   openBeads?: Array<{ id: string; beadId: string }>;
   onOpenBeadId?: (target: { beadId: string }) => void;
@@ -349,7 +351,7 @@ const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOpe
     <button type="button" onClick={() => void onOpenWorkspacePath('notes.md')}>Follow file link</button>
     <button type="button" onClick={() => onSaveFile('shared.md')}>Save shared.md</button>
     <button type="button" onClick={() => onCloseTab('shared.md')}>Close shared.md</button>
-    <button type="button" onClick={() => onOverwriteFile?.('shared.md')}>Keep mine shared.md</button>
+    <button type="button" onClick={() => onGoOnFromDisk?.('shared.md', { content: 'theirs', mtime: 7 })}>Keep mine shared.md</button>
     <button type="button" onClick={() => onOpenBeadId?.({ beadId: 'nerve-fms2' })}>Open bead viewer</button>
     <div data-testid="open-beads">{(openBeads ?? []).map((bead) => bead.beadId).join(',')}</div>
   </div>
@@ -958,7 +960,7 @@ describe('App file workspace scoping', () => {
   });
 
   // The conflict notice itself lives on the tab (TabbedContentArea and useOpenFiles tests); here only the wiring.
-  it('saves over the disk version only when the operator picks Keep mine', async () => {
+  it('goes on from the disk version when the operator picks Keep mine, and saves only when asked', async () => {
     saveFileByAgent.alpha.mockResolvedValue({ ok: false, conflict: true });
     saveFileByAgent.bravo.mockResolvedValue({ ok: true });
 
@@ -969,8 +971,8 @@ describe('App file workspace scoping', () => {
     expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md', { reportFailure: true });
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep mine shared.md' }));
-    await waitFor(() => expect(saveFileByAgent.alpha).toHaveBeenCalledTimes(2));
-    expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md', { overwrite: true, reportFailure: true });
+    expect(goOnFromDisk).toHaveBeenCalledWith('shared.md', { content: 'theirs', mtime: 7 });
+    expect(saveFileByAgent.alpha).toHaveBeenCalledTimes(1);
     expect(saveFileByAgent.bravo).not.toHaveBeenCalled();
   });
 });

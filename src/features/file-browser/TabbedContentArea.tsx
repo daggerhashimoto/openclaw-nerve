@@ -12,16 +12,19 @@ import { type ReactNode, lazy, Suspense, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Lamp } from '@/components/ui/Lamp';
+import { Toast } from '@/components/ui/Toast';
 import { ToolButton } from '@/components/ui/ToolButton';
+import { useToast } from '@/hooks/useToast';
 import { fileTabId } from './fileTabId';
 import { EditorTabBar } from './EditorTabBar';
+import { FileChangeNotice } from './FileChangeNotice';
 import { OpenFileBar } from './OpenFileBar';
 import { ImageViewer } from './ImageViewer';
 import { MarkdownDocumentView } from './MarkdownDocumentView';
 import { MediaViewer } from './MediaViewer';
 import { PdfViewer } from './PdfViewer';
 import { isAudioFile, isImageFile, isMarkdownFile, isPdfFile, isVideoFile } from './utils/fileTypes';
-import type { OpenFile } from './types';
+import type { DiskVersion, OpenFile } from './types';
 import { BeadViewerTab, type BeadLinkTarget, type OpenBeadTab } from '@/features/beads';
 
 // Lazy-load CodeMirror editor: keeps it out of the initial bundle
@@ -43,9 +46,11 @@ interface TabbedContentAreaProps {
   onSaveFile: (path: string) => void;
   onRetryFile: (path: string) => void;
   onReloadFile?: (path: string) => void;
-  /** Saves the tab's edits over the version on disk. */
-  onOverwriteFile?: (path: string) => void;
-  /** Hides a tab's notice (changed on disk, or a failed save), keeping its edits. */
+  /** Goes on from the version on disk: with `content` in the tab, or with the edits that are in it. */
+  onGoOnFromDisk?: (path: string, disk: DiskVersion, content?: string) => void;
+  /** The agent whose workspace this is, while it works: the notice about a change names it. */
+  workingAgent?: string | null;
+  /** Hides a tab's notice about a failed save, keeping its edits. */
   onDismissDiskChange?: (path: string) => void;
   onOpenWorkspacePath?: (path: string, basePath?: string) => void | Promise<void>;
   onOpenBeadId?: (target: BeadLinkTarget) => void;
@@ -68,7 +73,8 @@ export function TabbedContentArea({
   onSaveFile,
   onRetryFile,
   onReloadFile,
-  onOverwriteFile,
+  onGoOnFromDisk,
+  workingAgent,
   onDismissDiskChange,
   onOpenWorkspacePath,
   onOpenBeadId,
@@ -96,7 +102,7 @@ export function TabbedContentArea({
   if (comparison && !comparing) setComparison(null);
   const hasOpenTabs = openFiles.length > 0 || openBeads.length > 0;
   // The tab on screen changed on disk under unsaved edits, or a save of it met a newer version. The notice
-  // belongs to that tab: it names the file, stays until the operator acts, and acts on that file alone.
+  // belongs to that tab: it stays until somebody chose, and acts on that file alone.
   const conflictFile = openFiles.find((file) => fileTabId(file.path) === activeTab && file.changedOnDisk);
   // A save of the tab on screen failed for another reason (Nerve restarting, a dropped link, a file too large).
   // The edits stay in the tab; the conflict notice, when there is one, comes first. A tab with nothing unsaved
@@ -104,6 +110,17 @@ export function TabbedContentArea({
   const saveFailedFile = conflictFile
     ? undefined
     : openFiles.find((file) => fileTabId(file.path) === activeTab && file.dirty && file.saveError);
+
+  const toast = useToast();
+  /** Lets go of the tab's edits for the version on disk, and offers them back. */
+  const takeNew = (path: string) => {
+    const before = openFiles.find((file) => file.path === path);
+    onReloadFile?.(path);
+    if (!before) return;
+    const { content, savedContent, mtime, source } = before;
+    // The older version comes back with them, so the next save meets the newer one again
+    toast.show({ text: 'This is the version on disk.', undo: () => onGoOnFromDisk?.(path, { content: savedContent, mtime, source }, content) });
+  };
 
   return (
     <div className="h-full flex flex-col min-h-0 min-w-0">
@@ -125,6 +142,20 @@ export function TabbedContentArea({
           onFolder={onRevealFolder}
           slot={setBarSlot}
         />
+      )}
+
+      {conflictFile && onGoOnFromDisk && onReloadFile && (
+        <div className="editor-notice">
+          <FileChangeNotice
+            key={workspaceAgentId + ':' + conflictFile.path}
+            file={conflictFile}
+            agentId={workspaceAgentId}
+            by={workingAgent}
+            onGoOn={onGoOnFromDisk}
+            onTakeNew={takeNew}
+            onSave={onSaveFile}
+          />
+        </div>
       )}
 
       {/* Content area */}
@@ -231,27 +262,6 @@ export function TabbedContentArea({
           </div>
         ))}
 
-        {/* Conflict notice: keep the tab's edits (save over the disk) or take the disk version */}
-        {conflictFile && (
-          <div role="status" className="file-notice surface-float type-text">
-            <Lamp state="error" />
-            <span className="min-w-0 break-words" title={conflictFile.path}>
-              <strong>{conflictFile.name}</strong> changed on disk.
-            </span>
-            {onOverwriteFile && (
-              <Button size="small" title="Save your version over the one on disk" onClick={() => onOverwriteFile(conflictFile.path)}>
-                Keep mine
-              </Button>
-            )}
-            {onReloadFile && (
-              <Button size="small" title="Replace your edits with the version on disk" onClick={() => onReloadFile(conflictFile.path)}>
-                Reload
-              </Button>
-            )}
-            <ToolButton icon={X} label="Dismiss" onClick={() => onDismissDiskChange?.(conflictFile.path)} />
-          </div>
-        )}
-
         {/* Save failure notice: the edits are still in the tab, so the save can be tried again */}
         {saveFailedFile && (
           <div role="alert" className="file-notice surface-float type-text">
@@ -265,6 +275,7 @@ export function TabbedContentArea({
             <ToolButton icon={X} label="Dismiss" onClick={() => onDismissDiskChange?.(saveFailedFile.path)} />
           </div>
         )}
+        <Toast control={toast} />
       </div>
     </div>
   );

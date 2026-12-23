@@ -110,9 +110,10 @@ describe('useOpenFiles', () => {
     rerender('ops');
     await waitFor(() => expect(result.current.openFiles[0]?.dirty).toBe(true));
     await act(async () => { await result.current.saveAllDirtyFiles(); });
-    await act(async () => { await result.current.saveFile('SOUL.md', { overwrite: true }); });
+    act(() => result.current.goOnFromDisk('SOUL.md', { content: 'theirs', mtime: 24, source: 'gateway' }));
+    await act(async () => { await result.current.saveFile('SOUL.md'); });
     const target = { agentId: 'ops', source: 'gateway', path: 'SOUL.md', content: 'mine' };
-    expect(writes).toEqual([{ ...target, expectedMtime: 23 }, target]);
+    expect(writes).toEqual([{ ...target, expectedMtime: 23 }, { ...target, expectedMtime: 24 }]);
     expect(result.current.hasAnyDirtyFiles).toBe(false);
   });
 
@@ -3043,15 +3044,20 @@ describe('useOpenFiles', () => {
     expect(plainSave).toEqual({ ok: false, conflict: true });
     expect(result.current.openFiles[0]).toMatchObject({ dirty: true, mtime: 1, changedOnDisk: true });
 
+    // Keep mine closes the notice and writes nothing yet; the next save goes over the version it was about
+    act(() => { result.current.goOnFromDisk('notes.md', { content: 'agent version', mtime: 7 }); });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'mine', savedContent: 'agent version', dirty: true, mtime: 7, changedOnDisk: false });
+    expect(writes).toHaveLength(1);
+
     let overwrite!: { ok: boolean; conflict?: boolean };
     await act(async () => {
-      overwrite = await result.current.saveFile('notes.md', { overwrite: true });
+      overwrite = await result.current.saveFile('notes.md');
     });
 
     expect(overwrite).toEqual({ ok: true });
     expect(writes).toEqual([
       { content: 'mine', expectedMtime: 1 },
-      { content: 'mine', expectedMtime: undefined },
+      { content: 'mine', expectedMtime: 7 },
     ]);
     expect(result.current.openFiles[0]).toMatchObject({
       content: 'mine',
@@ -3061,6 +3067,33 @@ describe('useOpenFiles', () => {
       changedOnDisk: false,
     });
     expect(result.current.hasDirtyFiles).toBe(false);
+  });
+
+  it('keeps the line ends of a Windows file, and does not call it changed when it opens', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+    vi.mocked(fetch).mockResolvedValue(createJsonResponse({ ok: true, content: 'one\r\ntwo\r\n', mtime: 1 }));
+    const { result } = renderHook(() => useOpenFiles('main'));
+    await act(async () => { await result.current.openFile('notes.md'); });
+    // An editor hands its text back with plain line ends
+    act(() => { result.current.updateContent('notes.md', 'one\ntwo\n'); });
+    expect(result.current.openFiles[0].dirty).toBe(false);
+    act(() => { result.current.updateContent('notes.md', 'one\n2\n'); });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'one\r\n2\r\n', dirty: true });
+  });
+
+  it('counts every change it notices under unsaved edits, and goes on with both changes in the tab', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+    vi.mocked(fetch).mockResolvedValue(createJsonResponse({ ok: true, content: 'one\ntwo\n', mtime: 1 }));
+    const { result } = renderHook(() => useOpenFiles('main'));
+    await act(async () => { await result.current.openFile('notes.md'); });
+    act(() => { result.current.updateContent('notes.md', 'one\n2\n'); });
+    act(() => { result.current.handleFileChanged('notes.md', 'main'); });
+    act(() => { result.current.handleFileChanged('notes.md', 'main'); });
+    expect(result.current.openFiles[0]).toMatchObject({ changedOnDisk: true, diskChanges: 2, changedAtSave: false });
+    act(() => { result.current.goOnFromDisk('notes.md', { content: '1\ntwo\n', mtime: 3 }, '1\n2\n'); });
+    expect(result.current.openFiles[0]).toMatchObject({ content: '1\n2\n', savedContent: '1\ntwo\n', mtime: 3, dirty: true, changedOnDisk: false });
   });
 
   it('takes the disk version on an explicit reload of a flagged tab', async () => {
@@ -3909,7 +3942,10 @@ describe('useOpenFiles', () => {
 
       let overwrite!: Promise<{ ok: boolean; conflict?: boolean }>;
       act(() => {
-        overwrite = hook.result.current.saveFile('draft.md', { overwrite: true });
+        hook.result.current.goOnFromDisk('draft.md', { content: 'main original', mtime: 11 });
+      });
+      act(() => {
+        overwrite = hook.result.current.saveFile('draft.md');
       });
       act(() => {
         hook.result.current.updateContent('draft.md', 'mine, then more');

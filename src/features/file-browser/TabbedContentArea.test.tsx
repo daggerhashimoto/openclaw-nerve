@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FileChangeNoticeProps } from './FileChangeNotice';
 import { TabbedContentArea } from './TabbedContentArea';
 import type { OpenFile } from './types';
 
@@ -30,6 +31,17 @@ vi.mock('./MediaViewer', () => ({
     mediaViewerSpy(props);
     return <div data-testid="media-viewer">{props.file.path}</div>;
   },
+}));
+
+vi.mock('./FileChangeNotice', () => ({
+  FileChangeNotice: ({ file, agentId, by, onGoOn, onTakeNew, onSave }: FileChangeNoticeProps) => (
+    <div role="alert" data-agent={agentId} data-by={by ?? ''}>
+      {file.path} has a newer version
+      <button type="button" onClick={() => onGoOn(file.path, { content: '# Theirs', mtime: 7 })}>Keep mine</button>
+      <button type="button" onClick={() => onTakeNew(file.path)}>Take the new version</button>
+      <button type="button" onClick={() => onSave(file.path)}>Save again</button>
+    </div>
+  ),
 }));
 
 vi.mock('./FileEditor', () => ({
@@ -146,12 +158,12 @@ describe('Workbench Night editor', () => {
   it('retains conflict recovery while comparing and never reuses a comparison in another agent', async () => {
     const dirty = { ...file, dirty: true, changedOnDisk: true, content: '# Local' };
     const reload = vi.fn();
-    const { rerender } = render(<TabbedContentArea {...props} onReloadFile={reload} onOverwriteFile={vi.fn()} openFiles={[dirty]} />);
+    const { rerender } = render(<TabbedContentArea {...props} onReloadFile={reload} onGoOnFromDisk={vi.fn()} openFiles={[dirty]} />);
     fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
     expect(await screen.findByText('# Local')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Keep mine' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Reload', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Take the new version' }));
     expect(reload).toHaveBeenCalledWith(file.path);
     rerender(<TabbedContentArea {...props} workspaceAgentId="other" openFiles={[{ ...dirty, content: '# Other' }]} />);
     expect(screen.queryByText('# Local')).toBeNull();
@@ -332,103 +344,53 @@ describe('TabbedContentArea', () => {
     });
   });
 
-  describe('the conflict notice', () => {
+  describe('the notice about a newer version', () => {
     const conflicted: OpenFile = { ...file, content: '# Mine', dirty: true, changedOnDisk: true };
-    const otherConflicted: OpenFile = {
-      ...file,
-      path: 'docs/other.md',
-      name: 'other.md',
-      content: '# Other, mine',
-      dirty: true,
-      changedOnDisk: true,
-    };
+    const otherConflicted: OpenFile = { ...conflicted, path: 'docs/other.md', name: 'other.md', content: '# Other, mine' };
     const clean: OpenFile = { ...file, path: 'docs/clean.md', name: 'clean.md' };
+    const handlers = { onGoOnFromDisk: vi.fn(), onReloadFile: vi.fn(), onSaveFile: vi.fn() };
+    const area = (activeTab: string, openFiles: OpenFile[], workingAgent: string | null = null) => (
+      <TabbedContentArea
+        activeTab={activeTab}
+        openFiles={openFiles}
+        workspaceAgentId="agent-1"
+        onSelectTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        onContentChange={vi.fn()}
+        onRetryFile={vi.fn()}
+        chatPanel={<div>chat</div>}
+        workingAgent={workingAgent}
+        {...handlers}
+      />
+    );
+    beforeEach(() => { vi.clearAllMocks(); });
 
-    function renderArea(
-      activeTab: string,
-      openFiles: OpenFile[],
-      handlers: {
-        onOverwriteFile?: (path: string) => void;
-        onReloadFile?: (path: string) => void;
-        onDismissDiskChange?: (path: string) => void;
-      } = {},
-    ) {
-      return (
-        <TabbedContentArea
-          activeTab={activeTab}
-          openFiles={openFiles}
-          workspaceAgentId="agent-1"
-          onSelectTab={vi.fn()}
-          onCloseTab={vi.fn()}
-          onContentChange={vi.fn()}
-          onSaveFile={vi.fn()}
-          onRetryFile={vi.fn()}
-          chatPanel={<div>chat</div>}
-          {...handlers}
-        />
-      );
-    }
-
-    it('lets the operator keep their edits or take the disk version when the open file changed on disk', () => {
-      const onOverwriteFile = vi.fn();
-      const onReloadFile = vi.fn();
-      const onDismissDiskChange = vi.fn();
-      const handlers = { onOverwriteFile, onReloadFile, onDismissDiskChange };
-
-      const { rerender } = render(renderArea('chat', [conflicted], handlers));
-      expect(screen.queryByText(/^changed on disk\.$/)).not.toBeInTheDocument();
-
-      rerender(renderArea('docs/guide.md', [conflicted], handlers));
-      expect(screen.getByText(/^changed on disk\.$/)).toBeInTheDocument();
-
-      fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
-      expect(onOverwriteFile).toHaveBeenCalledWith('docs/guide.md');
-      expect(onReloadFile).not.toHaveBeenCalled();
-
-      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
-      expect(onReloadFile).toHaveBeenCalledWith('docs/guide.md');
-
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-      expect(onDismissDiskChange).toHaveBeenCalledWith('docs/guide.md');
+    it('stands with the tab it is about, and with no other', () => {
+      const { rerender } = render(area('chat', [conflicted, clean]));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      rerender(area('docs/clean.md', [conflicted, clean]));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      rerender(area('docs/guide.md', [conflicted, clean], 'Atlas'));
+      expect(screen.getByRole('alert')).toHaveTextContent('docs/guide.md has a newer version');
+      expect(screen.getByRole('alert')).toHaveAttribute('data-agent', 'agent-1');
+      expect(screen.getByRole('alert')).toHaveAttribute('data-by', 'Atlas');
     });
 
-    it('names the file it is about, and offers nothing while another tab is showing', () => {
-      const onOverwriteFile = vi.fn();
-      const handlers = { onOverwriteFile };
-
-      const { rerender } = render(renderArea('docs/guide.md', [conflicted, clean], handlers));
-      expect(screen.getByText(/^changed on disk\.$/).closest('[role="status"]')).toHaveTextContent('guide.md changed on disk.');
-
-      rerender(renderArea('docs/clean.md', [conflicted, clean], handlers));
-      expect(screen.queryByText(/^changed on disk\.$/)).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Keep mine' })).not.toBeInTheDocument();
-      expect(onOverwriteFile).not.toHaveBeenCalled();
-
-      rerender(renderArea('docs/guide.md', [conflicted, clean], handlers));
+    it('acts on the file that is showing when two tabs have one', () => {
+      render(area('docs/other.md', [conflicted, otherConflicted]));
       fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
-      expect(onOverwriteFile).toHaveBeenCalledTimes(1);
-      expect(onOverwriteFile).toHaveBeenCalledWith('docs/guide.md');
+      expect(handlers.onGoOnFromDisk.mock.calls).toEqual([['docs/other.md', { content: '# Theirs', mtime: 7 }]]);
+      fireEvent.click(screen.getByRole('button', { name: 'Save again' }));
+      expect(handlers.onSaveFile.mock.calls).toEqual([['docs/other.md']]);
+      fireEvent.click(screen.getByRole('button', { name: 'Take the new version' }));
+      expect(handlers.onReloadFile.mock.calls).toEqual([['docs/other.md']]);
     });
 
-    it('acts on the file that is showing when two tabs are in conflict', () => {
-      const onOverwriteFile = vi.fn();
-      const onReloadFile = vi.fn();
-      const onDismissDiskChange = vi.fn();
-      const handlers = { onOverwriteFile, onReloadFile, onDismissDiskChange };
-
-      render(renderArea('docs/other.md', [conflicted, otherConflicted], handlers));
-      expect(screen.getByText(/^changed on disk\.$/).closest('[role="status"]')).toHaveTextContent('other.md changed on disk.');
-
-      fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-
-      expect(onOverwriteFile).toHaveBeenCalledWith('docs/other.md');
-      expect(onReloadFile).toHaveBeenCalledWith('docs/other.md');
-      expect(onDismissDiskChange).toHaveBeenCalledWith('docs/other.md');
-      for (const handler of [onOverwriteFile, onReloadFile, onDismissDiskChange]) {
-        expect(handler).not.toHaveBeenCalledWith('docs/guide.md');
-      }
+    it('gives the edits back with Undo, as edits of the version they were made from', () => {
+      render(area('docs/guide.md', [{ ...conflicted, mtime: 3, source: 'local' }]));
+      fireEvent.click(screen.getByRole('button', { name: 'Take the new version' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      expect(handlers.onGoOnFromDisk).toHaveBeenCalledWith('docs/guide.md', { content: '# Guide', mtime: 3, source: 'local' }, '# Mine');
     });
   });
 });

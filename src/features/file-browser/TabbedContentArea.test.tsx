@@ -376,10 +376,10 @@ describe('TabbedContentArea', () => {
       const handlers = { onOverwriteFile, onReloadFile, onDismissDiskChange };
 
       const { rerender } = render(renderArea('chat', [conflicted], handlers));
-      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^changed on disk\.$/)).not.toBeInTheDocument();
 
       rerender(renderArea('docs/guide.md', [conflicted], handlers));
-      expect(screen.getByRole('status')).toBeInTheDocument();
+      expect(screen.getByText(/^changed on disk\.$/)).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
       expect(onOverwriteFile).toHaveBeenCalledWith('docs/guide.md');
@@ -400,7 +400,7 @@ describe('TabbedContentArea', () => {
       expect(screen.getByText(/^changed on disk\.$/).closest('[role="status"]')).toHaveTextContent('guide.md changed on disk.');
 
       rerender(renderArea('docs/clean.md', [conflicted, clean], handlers));
-      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^changed on disk\.$/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Keep mine' })).not.toBeInTheDocument();
       expect(onOverwriteFile).not.toHaveBeenCalled();
 

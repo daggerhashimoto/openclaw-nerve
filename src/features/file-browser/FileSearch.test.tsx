@@ -183,7 +183,7 @@ describe('file search in the workspace panel', () => {
     const { container } = render(<FileTreePanel {...props()} />);
     fireEvent.click(toggle());
     await searchFor('read', answer([file('read.md')]));
-    const scroller = container.querySelector('.absolute.inset-0')!;
+    const scroller = container.querySelector('.file-results')!;
     scroller.scrollTop = 50;
     fireEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
     await pause();
@@ -508,15 +508,15 @@ describe('file search in the workspace panel', () => {
       const { container } = render(<FileTreePanel {...props()} />);
       fireEvent.click(toggle());
       await searchFor('a', payload);
-      expect(container.querySelector('.absolute.inset-0')).toHaveTextContent(text);
-      expect(container.querySelector('.absolute.inset-0 > div:last-child')?.textContent).toBe(text);
+      expect(container.querySelector('.file-results')).toHaveTextContent(text);
+      expect(container.querySelector('.file-results > div:last-child')?.textContent).toBe(text);
     });
 
     it('says nothing when the list is everything', async () => {
       const { container } = render(<FileTreePanel {...props()} />);
       fireEvent.click(toggle());
       await searchFor('a', answer([file('a.md')]));
-      expect(container.querySelector('.absolute.inset-0')?.textContent).toBe('a.md');
+      expect(container.querySelector('.file-results')?.textContent).toBe('a.md');
     });
   });
 

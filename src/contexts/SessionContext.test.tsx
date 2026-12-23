@@ -3218,7 +3218,6 @@ describe('SessionContext', () => {
       } : {});
       const hook = renderHook(() => useSessionContext(), { wrapper: SessionProvider });
       result = hook.result;
-      rerender = hook.rerender;
       await waitFor(() => expect(result.current.currentSession).toBe('agent:main:main'));
     });
 

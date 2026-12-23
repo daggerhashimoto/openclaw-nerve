@@ -60,7 +60,6 @@ import { parseAppDeepLink, takeAppDeepLink, type AppDeepLink } from '@/pwa/deepL
 import { fleetCounts, isSessionLive, sessionPaneState } from '@/lib/paneState';
 import { SessionPlanProvider, SessionPlanSource } from '@/features/progress/SessionPlan';
 import { useBoardFleet } from '@/features/attention/boardFleet';
-import { useAgentHues } from '@/lib/agentColors';
 import { isModalDialogOpen } from '@/lib/modalDialog';
 import { getChatRoomNames, getRootAgentId, getSessionAgentId, getTopLevelAgentSessions, isTopLevelAgentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
 import { agentKeyLetters } from '@/lib/agentKeys';
@@ -287,9 +286,6 @@ export default function App({ onLogout }: AppProps) {
     [currentSession, sessions, agentName, identityNames],
   );
   const currentRootAgentId = chatRoomNames.agentId;
-  const currentRootIds = useMemo(() => (currentRootAgentId ? [currentRootAgentId] : []), [currentRootAgentId]);
-  const { hueFor } = useAgentHues(currentRootIds);
-
   const knownAgents = useAgents();
   const lettersOf = useCallback((agentId: string) => knownAgents.find(({ id }) => id === agentId)?.letters, [knownAgents]);
 

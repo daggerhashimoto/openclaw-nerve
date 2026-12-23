@@ -34,13 +34,14 @@ interface ApprovalNeedProps {
   /** Decides on the command, when it is one. */
   command: CommandControl | null;
   onDecide: (decision: ApprovalDecision) => void;
+  disabled: boolean;
   place: Place;
   reloadPlugins: () => void;
   onLeave: () => void;
 }
 
 /** A command or a plugin that waits for an OK, at the top of the box. */
-export function ApprovalNeed({ agent, waiting, command, onDecide, place, reloadPlugins, onLeave }: ApprovalNeedProps) {
+export function ApprovalNeed({ agent, waiting, command, onDecide, disabled, place, reloadPlugins, onLeave }: ApprovalNeedProps) {
   if (waiting.kind === 'plugin') return <PluginNeed agent={agent} plugin={waiting.plugin} place={place} reload={reloadPlugins} onLeave={onLeave} />;
   const title = `${agent.name} wants to run a command`;
   return (
@@ -54,7 +55,7 @@ export function ApprovalNeed({ agent, waiting, command, onDecide, place, reloadP
       aside={<><TimeLeft until={waiting.command.expiresAt} /><WaitingArrows {...place} what="command" /></>}
     >
       <Request key={waiting.id} onLeave={onLeave}>
-        <CommandOk approval={waiting.command} busy={command?.busy} error={command?.error} onDecide={onDecide} />
+        <CommandOk approval={waiting.command} busy={command?.busy} disabled={disabled} error={command?.error} onDecide={onDecide} />
       </Request>
     </NeedFrame>
   );

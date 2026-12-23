@@ -14,6 +14,8 @@ interface CommandOkProps {
   /** Allow once, Always allow and Deny all come here. The caller sends them, at once or after an Undo. */
   onDecide: (decision: ApprovalDecision) => void;
   busy?: boolean;
+  /** Nothing can be decided now, such as while the line is down. */
+  disabled?: boolean;
   error?: string | null;
   /** Allow once is the one blue button. False where something else is. */
   main?: boolean;
@@ -24,7 +26,7 @@ interface CommandOkProps {
 const LOCKED = 'Scroll to the end of the command first';
 
 /** The whole command, what is known of it, and the answers the gateway takes. Give it the approval's id as its key. */
-export function CommandOk({ approval, onDecide, busy = false, error, main = true, children }: CommandOkProps) {
+export function CommandOk({ approval, onDecide, busy = false, disabled = false, error, main = true, children }: CommandOkProps) {
   const [seen, setSeen] = useState<string | null>(null);
   const { command, warning, decisions } = approval;
   const onEnd = useCallback(() => setSeen(command), [command]);
@@ -45,15 +47,15 @@ export function CommandOk({ approval, onDecide, busy = false, error, main = true
           {error && <p role="alert" className="type-small text-red-text">The command still waits: {error}</p>}
         </div>
         <div className="ok-buttons">
-          {decisions.includes('deny') && <Button disabled={busy} onClick={() => onDecide('deny')}>Deny</Button>}
+          {decisions.includes('deny') && <Button disabled={busy || disabled} onClick={() => onDecide('deny')}>Deny</Button>}
           {decisions.includes('allow-once') && (
             <span className="ok-allow">
-              <Button variant={variant} busy={busy} aria-disabled={locked || undefined} title={locked ? LOCKED : undefined} onClick={() => onDecide('allow-once')}>
+              <Button variant={variant} busy={busy} disabled={disabled} aria-disabled={locked || undefined} title={locked ? LOCKED : undefined} onClick={() => onDecide('allow-once')}>
                 Allow once
               </Button>
               {decisions.includes('allow-always') && (
                 <Menu>
-                  <MenuTrigger disabled={busy || locked}>
+                  <MenuTrigger disabled={busy || disabled || locked}>
                     <Button variant={variant} aria-label="More ways to allow it" title={locked ? LOCKED : 'More ways to allow it'} className="ok-more"><ChevronDown aria-hidden="true" /></Button>
                   </MenuTrigger>
                   <MenuContent align="end" side="top"><MenuItem onSelect={() => onDecide('allow-always')}>Always allow</MenuItem></MenuContent>

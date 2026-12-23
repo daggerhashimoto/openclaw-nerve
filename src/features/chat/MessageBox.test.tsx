@@ -463,6 +463,13 @@ describe('a command that needs an OK', () => {
     expect(screen.queryByRole('button', { name: 'More ways to allow it' })).toBeNull();
   });
 
+  it('stays in sight while the line is down, and takes no answer', async () => {
+    await show(ok({}, { disconnected: true }));
+    expect(screen.getByLabelText('Command')).toHaveTextContent('npm run deploy');
+    expect(button('Allow once')).toBeDisabled();
+    expect(button('Deny')).toBeDisabled();
+  });
+
   it('offers Send and no Stop while the run waits for the answer', async () => {
     await show({ ...ok(), isGenerating: true, intervention: running() });
     expect(screen.queryByRole('button', { name: 'Stop this reply' })).toBeNull();

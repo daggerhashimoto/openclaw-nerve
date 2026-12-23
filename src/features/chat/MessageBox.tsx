@@ -147,6 +147,7 @@ export const MessageBox = memo(function MessageBox({
             waiting={waiting}
             command={command}
             onDecide={(decision) => { void decide(decision); }}
+            disabled={disconnected}
             place={{ at: place, count: approvals.length, show: (to) => setPickedApproval(approvals[to]?.id) }}
             reloadPlugins={needs.reloadPlugins}
             onLeave={focusField}

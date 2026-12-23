@@ -28,7 +28,7 @@ import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { readLastLook } from './attentionStorage';
 import { backgroundFleet } from './backgroundFleet';
-import { publishBackgroundFleet, useBoardFleet } from './boardFleet';
+import { publishBackgroundFleet, useBoardFleet, useFleetThings, type FleetThings } from './boardFleet';
 import { useCarriedAsks } from './carriedAsks';
 import { useExecApprovals } from './execApprovals';
 import type { AttentionSources, SourceStatus } from './types';
@@ -145,6 +145,8 @@ function BackgroundReading({ kanbanEnabled }: Omit<BoardFleetReaderProps, 'activ
   // had just counted. For a while its failure can only add to those counts, not lower them.
   const standing = useBoardFleet();
   const [deskCounts] = useState(standing);
+  const standingThings = useFleetThings();
+  const [deskThings] = useState(standingThings);
   const failing = [polled.tasks, polled.proposals, polled.crons, approvals.status, later.status, seenStatus]
     .some((status) => status?.state === 'error');
   const floor = failing && clock - since < ERROR_GRACE_MS ? deskCounts : null;
@@ -222,12 +224,17 @@ function BackgroundReading({ kanbanEnabled }: Omit<BoardFleetReaderProps, 'activ
         Math.max(counts.failed, floor?.failed ?? 0),
       ].join(':')
     : '';
+  // Where the Desk's number still stands, what it counted stands with it
+  const things = counts ? JSON.stringify({
+    failed: floor && floor.failed > counts.failed ? deskThings?.failed ?? [] : counts.things.failed,
+    working: floor && floor.running > counts.running ? deskThings?.working ?? [] : counts.things.working,
+  } satisfies FleetThings) : '';
   const unread = [polled.tasks, polled.proposals, polled.crons, approvals.status].some((status) => status?.state === 'error');
   useEffect(() => {
     if (!id) return;
     const [total, running, waiting, failed] = id.split(':').map(Number);
-    publishBackgroundFleet({ total, running, waiting, failed, ...(unread ? { known: 'failed' as const } : {}) });
-  }, [id, unread]);
+    publishBackgroundFleet({ total, running, waiting, failed, ...(unread ? { known: 'failed' as const } : {}) }, JSON.parse(things) as FleetThings);
+  }, [id, unread, things]);
   const aside = counts?.aside;
   useEffect(() => { if (aside) publishSignals({ aside }); }, [aside]);
 

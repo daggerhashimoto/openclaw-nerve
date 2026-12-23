@@ -1731,6 +1731,14 @@ export default function App({ onLogout }: AppProps) {
         closePanel();
         openAgentModels(agentId);
       } : openAgentModels}
+      onOpenCron={closePanel ? (id) => {
+        closePanel();
+        openCronsTab(id);
+      } : openCronsTab}
+      onOpenTask={closePanel ? (id) => {
+        closePanel();
+        openTaskInBoard(id);
+      } : openTaskInBoard}
       isReady={sessionsReady}
       loadError={sessionsError ? sessionsErrorReason || 'Failed to load agents' : null}
       isStale={sessionsStale}

@@ -109,13 +109,15 @@ function keyIn(lane: 'failing' | 'waiting', overrides: Partial<BackgroundFleetIn
 
 describe('backgroundFleet', () => {
   it('counts nothing on a quiet board, and every agent', () => {
-    expect(backgroundFleet(input())).toEqual({ total: 3, running: 0, waiting: 0, failed: 0, aside: { tasks: [], proposals: [], sessions: [] } });
+    expect(backgroundFleet(input())).toEqual({ total: 3, running: 0, waiting: 0, failed: 0, things: { failed: [], working: [] }, aside: { tasks: [], proposals: [], sessions: [] } });
   });
 
   it('counts a failing cron, a review, an approval and an ask_user question', () => {
     const counts = backgroundFleet(input({ crons: [failingCron], tasks: [review()], approvals: [approval], prompts: [prompt()] }));
     expect(counts.failed).toBe(1);
     expect(counts.waiting).toBe(3);
+    // What the number counts goes along, for the list that a press on it opens
+    expect(counts.things.failed).toMatchObject([{ cronId: failingCron.id, open: { type: 'cron', id: failingCron.id } }]);
   });
 
   it('leaves out a failure marked seen', () => {

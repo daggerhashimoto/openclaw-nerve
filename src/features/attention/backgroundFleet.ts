@@ -17,6 +17,7 @@ import type { QuestionPrompt } from '@/features/questions/questionModel';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { FleetCounts } from '@/lib/paneState';
 import { getSessionKey, type GranularAgentState, type Session } from '@/types';
+import { fleetThings, type FleetThings } from './boardFleet';
 import { askChatKeys, buildBoard } from './buildBoard';
 import { standingAsks, type CarriedAsk } from './carriedAsks';
 import type { ExecApproval } from './execApprovals';
@@ -60,6 +61,8 @@ function agentNamesOf(sessions: readonly Session[]): Map<string, string> {
 
 /** The counts, and what was set aside and is in none of them. */
 export interface BackgroundFleet extends FleetCounts {
+  /** What failed and what works, one by one. */
+  things: FleetThings;
   aside: Aside;
 }
 
@@ -114,6 +117,7 @@ export function backgroundFleet(input: BackgroundFleetInput): BackgroundFleet {
     running: slots.slotCount,
     waiting: questions.length + decisions.length + flags.length,
     failed: board.lanes.failing.length,
+    things: fleetThings(board.lanes.failing, slots),
     aside: asideOf([
       ...board.later.map(({ item }) => item),
       ...parked.map(({ id, sessionKey }) => ({ source: 'asks', sourceId: id, detail: { sessionKey } })),

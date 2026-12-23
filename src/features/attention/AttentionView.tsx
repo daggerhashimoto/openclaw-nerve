@@ -31,7 +31,7 @@ import { getSessionKey, type Session } from '@/types';
 import { commandInSight } from './approvalCommand';
 import { placeArrivals } from './arrivals';
 import { useAttentionJump, useAttentionSegment, type AttentionSegment } from './attentionSegment';
-import { publishBoardFleet } from './boardFleet';
+import { fleetThings, publishBoardFleet, type FleetThings } from './boardFleet';
 import { checkedAt, failingItems, kindWord, NOT_CONNECTED, noteLine, reasonFor } from './briefCopy';
 import { FAILURE_WINDOW_MS, FIRST_RUN_WINDOW_MS, sourcesAllLive } from './buildAttention';
 import { answeringAsks, askChatKeys, asksRead, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
@@ -981,7 +981,10 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
   const waitingCount = plugins.length + flags.length + openQuestions.length
     + listed.filter((item) => item.section === 'decide' && item.kind !== 'ask' && free(item)).length
     + decisionOrder.items.filter((item) => item.kind === 'ask' && !isHidden(item) && free(item) && !board.answered.has(item.key)).length;
-  const failingCount = failingItems(failingOrder.items).filter((item) => !isHidden(item) && free(item)).length;
+  const failingNow = failingItems(failingOrder.items).filter((item) => !isHidden(item) && free(item));
+  const failingCount = failingNow.length;
+  // What the numbers count goes along with them, for the list that a press on one opens
+  const things = JSON.stringify(fleetThings(failingNow, slotsBoard));
   const states = Object.values(boardSources).map((status) => status?.state);
   const known = states.includes('loading') ? 'loading' : states.includes('error') || native.failed ? 'failed' : undefined;
   const fleet = [Math.max(board.counts.agents, slotsBoard.agentCount + slotsBoard.idle.length), slotsBoard.slotCount, waitingCount, failingCount, known ?? ''].join(':');
@@ -991,8 +994,8 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
   useEffect(() => {
     if (!active || !native.ready || !everConnected) return;
     const [total, running, waits, failed, how] = fleet.split(':');
-    publishBoardFleet({ total: Number(total), running: Number(running), waiting: Number(waits), failed: Number(failed), ...(how ? { known: how as 'loading' | 'failed' } : {}) });
-  }, [active, fleet, native.ready, everConnected]);
+    publishBoardFleet({ total: Number(total), running: Number(running), waiting: Number(waits), failed: Number(failed), ...(how ? { known: how as 'loading' | 'failed' } : {}) }, JSON.parse(things) as FleetThings);
+  }, [active, fleet, things, native.ready, everConnected]);
   useEffect(() => (active ? () => publishBoardFleet(null) : undefined), [active]);
   const aside = useMemo(() => asideOf(parked.map(({ item }) => item)), [parked]);
   useEffect(() => { if (active) publishSignals({ aside }); }, [active, aside]);

@@ -8,6 +8,7 @@ import { DEFAULT_CONTEXT_LIMIT } from '@/lib/constants';
 import { useKnownModel } from '@/lib/knownModels';
 import { shortModelName } from '@/lib/modelLabels';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useFleetThings, type FleetThing } from '@/features/attention/boardFleet';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { PanelLead, PanelScroll } from '@/features/workspace/panel/PanelParts';
 import { useChanges, usePanel, usePanelLoad } from '@/features/workspace/panel/panelContext';
@@ -19,7 +20,9 @@ import { buildAgentSidebarTree, buildSessionTree, defaultSessionExpanded, flatte
 import { isSessionLive, lastRunEnd, runStart } from '@/lib/paneState';
 import { getAgentDisplayName, getRootAgentId, getSessionDisplayLabel, isTopLevelAgentSessionKey } from './sessionKeys';
 import type { ReplyMarker } from './replyMarkers';
+import { fleetRows, type FleetRows } from './fleetRows';
 import { onlyThese } from './onlyThese';
+import { ThingRow } from './ThingRow';
 import { QuickQuestion } from './QuickQuestion';
 import { quickQuestions } from './quickAnswer';
 import { foldedNote, rowNote, type RowNote } from './rowNote';
@@ -75,6 +78,9 @@ interface SessionListProps {
   onAbort?: (sessionKey: string) => Promise<void>;
   /** Opens an agent's models and efforts. */
   onOpenModels?: (agentId: string) => void;
+  /** Open what a count counts and what has no chat in the list. */
+  onOpenCron?: (cronId: string) => void;
+  onOpenTask?: (taskId: string) => void;
   /** The gateway has answered with a list, even an empty one. */
   isReady?: boolean;
   /** Why the last read of the list failed. */
@@ -187,7 +193,7 @@ function findAncestorKeys(nodes: TreeNode[], targetKey: string): string[] {
 export function SessionList({
   sessions, currentSession, busyState, agentStatus, currentRunStartedAt, streamedTokens, unreadSessions, replyMarkers, onMarkRead, nextUnread, awaitingSessions,
   onSelect, onPrefetch, onRetry, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp,
-  onAbort, onOpenModels, isReady = true, loadError, isStale = false, agentName = 'Agent', compact = false,
+  onAbort, onOpenModels, onOpenCron, onOpenTask, isReady = true, loadError, isStale = false, agentName = 'Agent', compact = false,
 }: SessionListProps) {
   const { lost } = usePanel();
   const cut = lost.since !== null;
@@ -397,6 +403,13 @@ export function SessionList({
     return next;
   }, [activeAncestorKeys, expandedState, largeBranches]);
 
+  /** Where a thing without a row of its own opens: its cron, its task, or its chat. */
+  const opens = ({ open }: FleetThing): (() => void) | undefined => {
+    if (open?.type === 'cron' && onOpenCron) return () => onOpenCron(open.id);
+    if (open?.type === 'task' && onOpenTask) return () => onOpenTask(open.id);
+    return open?.type === 'session' ? () => onSelect(open.key) : undefined;
+  };
+
   // What each chat has to say. Without a connection every note stands as it was when the line went.
   const signals = usePanelSignals();
   const listed = useMemo(() => new Set(sessions.map(getSessionKey)), [sessions]);
@@ -428,10 +441,16 @@ export function SessionList({
   }, [sessions, agentStatus, busyState, unreadSessions, awaitingSessions, approvals, reviews, growingSessions, currentSession, currentRunStartedAt]);
   const { notes, working } = useKept(live, cut);
 
-  const filtered = useMemo(
-    () => (only ? onlyThese(visibleTree, (key) => notes.get(key)?.kind === (only === 'failed' ? 'failed' : 'works')) : null),
-    [only, visibleTree, notes],
-  );
+  // The things the count counts, all of them and nothing else. Until the board was read the top bar
+  // counts agents, and the list shows the chats of those: one that failed counts as failed only.
+  const things = useFleetThings();
+  const filtered = useMemo<FleetRows | null>(() => {
+    if (!only) return null;
+    const says = (key: string) => notes.get(key)?.kind === (only === 'failed' ? 'failed' : 'works');
+    if (things) return fleetRows(tree, things[only], says);
+    const failedAgents = new Set([...notes].flatMap(([key, note]) => (note?.kind === 'failed' ? [getRootAgentId(key)] : [])));
+    return { ...onlyThese(tree, (key) => says(key) && (only === 'failed' || !failedAgents.has(getRootAgentId(key)))), after: new Map(), rest: [] };
+  }, [only, things, tree, notes]);
   const rows = useMemo(
     () => filtered?.rows ?? flattenTree(visibleTree, effectiveExpandedState),
     [filtered, visibleTree, effectiveExpandedState],
@@ -510,6 +529,18 @@ export function SessionList({
     void onAbortRef.current?.(key);
   }, []);
 
+  // The button goes with what it undoes, so the open chat's row takes the focus
+  const showedAll = useRef(false);
+  const showAll = useCallback(() => {
+    showedAll.current = true;
+    showEverything();
+  }, []);
+  useLayoutEffect(() => {
+    if (only || !showedAll.current) return;
+    showedAll.current = false;
+    focusRow(currentSession);
+  }, [only, focusRow, currentSession]);
+
   // Up and Down go from row to row, Left and Right fold and unfold
   const handleKeys = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(event.target instanceof HTMLElement)) return;
@@ -549,7 +580,7 @@ export function SessionList({
                 ? `Only what ${only === 'failed' ? 'failed' : 'is working'}`
                 : only === 'failed' ? 'Nothing failed' : 'Nobody is working'}
             </span>
-            <span className="type-small"><WordButton onClick={showEverything}>Show all</WordButton></span>
+            <span className="type-small"><WordButton onClick={showAll}>Show all</WordButton></span>
           </div>
         )}
         {rows.map((node, index) => {
@@ -610,6 +641,9 @@ export function SessionList({
                 onRenameCancel={cancelRename}
                 menu={menu}
               />
+              {only && filtered?.after.get(sessionKey)?.map((thing) => (
+                <ThingRow key={thing.key} thing={thing} kind={only} onOpen={opens(thing)} />
+              ))}
               {prompt && questions && (
                 <QuickQuestion
                   prompt={prompt}
@@ -621,6 +655,12 @@ export function SessionList({
             </Fragment>
           );
         })}
+        {only && filtered && filtered.rest.length > 0 && (
+          <>
+            {rows.length > 0 && <div className="agents-rule" />}
+            {filtered.rest.map((thing) => <ThingRow key={thing.key} thing={thing} kind={only} onOpen={opens(thing)} />)}
+          </>
+        )}
         {load.readable && !filtered && (
           <>
             {rows.length > 0 && <div className="agents-rule" />}

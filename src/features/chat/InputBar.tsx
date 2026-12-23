@@ -25,6 +25,7 @@ import { SlashMenu } from './box/SlashMenu';
 import { filterSlashCommands, getSlashCommandQuery, slashTokenEnd, type SlashCommandOption } from './box/slashCommands';
 import { hasResolvableLocalPath, markGatewayFiles } from './box/staging';
 import { useAttachments } from './box/useAttachments';
+import { useLeftAnswers } from './box/useLeftAnswers';
 import { useVoiceDraft } from './box/useVoiceDraft';
 import { clearComposerDrafts, composerDraftFor, type StagedAttachment } from './composerDrafts';
 import { fileMimeType } from './gatewayAttachments';
@@ -89,6 +90,7 @@ export function InputBar({
     sending: isPreparingInline, staging: stagingUploadCount,
   } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { setAttachments: setStagedAttachments, setError: setAttachmentError } = draft;
+  useLeftAnswers(currentSession);
   const isStagingAttachments = stagingUploadCount > 0;
   const online = useOnlineStatus();
   const [offlineSendBlocked, setOfflineSendBlocked] = useState(false);
@@ -765,7 +767,7 @@ export function InputBar({
           <span className="box-voice">
             <Lamp state="operator" />
             <span className="text-operator-text">Recording</span>
-            <span className="type-small box-voice-hint">{voice.touch ? 'Tap the microphone to send' : 'Left Shift sends it, twice discards it'}</span>
+            <span className="type-small box-voice-hint">{voice.touch ? 'Tap the microphone to send' : 'Left Shift sends it, twice in a row discards it'}</span>
             <ToolButton icon={X} label="Cancel voice recording" onClick={voice.discardRecording} />
           </span>
         ) : voiceState === 'transcribing' ? (
@@ -787,7 +789,8 @@ export function InputBar({
               onClick={better.start}
             />
           )}
-          {menus}
+          {/* While voice records, its words need the room and nothing else is changed */}
+          {!isRecording && menus}
           {running && empty && !preparing && !question && !undecided && !isRecording ? running : mainButton}
         </div>
       </div>

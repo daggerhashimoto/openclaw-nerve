@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => ({ sessions: [], agentName: 'Ada', currentSession: 'agent:ada:main' }) }));
 vi.mock('@/contexts/SettingsContext', () => ({ useSettings: () => ({ sttInputMode: 'browser', sttProvider: 'browser' }) }));
-vi.mock('@/contexts/GatewayContext', async (original) => ({ ...await original<object>(), useGateway: () => mocks.gateway }));
+vi.mock('@/contexts/GatewayContext', async (original) => ({ ...await original<object>(), useGateway: () => mocks.gateway, useGatewayOptional: () => mocks.gateway }));
 vi.mock('@/features/voice/useVoiceInput', () => ({
   useVoiceInput: (spoken: (text: string) => void) => {
     mocks.voice.spoken = spoken;

@@ -1696,7 +1696,7 @@ describe('InputBar', () => {
       expect(screen.getByRole('button', { name: 'Start voice input' })).toBeEnabled();
     });
 
-    it.each([[true, 'Tap the microphone to send'], [false, 'Left Shift sends it, twice discards it']])('says how a recording is sent (touch: %s)', (touch, words) => {
+    it.each([[true, 'Tap the microphone to send'], [false, 'Left Shift sends it, twice in a row discards it']])('says how a recording is sent (touch: %s)', (touch, words) => {
       setCoarsePointer(touch);
       voiceMock.voiceState = 'recording';
       renderComposer();

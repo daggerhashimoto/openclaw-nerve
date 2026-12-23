@@ -127,8 +127,8 @@ export function OwnAnswer({ control, number, ref }: OwnAnswerProps) {
   const words = question.options.length > 0 ? OWN : 'Write your answer';
   const shared = { className: 'ask-own-text', 'aria-label': question.options.length > 0 ? 'Your own answer' : 'Your answer', placeholder: words, disabled: busy };
   return (
-    <label className="option ask-own">
-      <NumberKey picked={draft.freeText.trim() !== ''}>{number && number < 10 ? number : ''}</NumberKey>
+    <label className="option ask-own" data-alone={question.options.length === 0 ? '' : undefined}>
+      {question.options.length > 0 && <NumberKey picked={draft.freeText.trim() !== ''}>{number && number < 10 ? number : ''}</NumberKey>}
       {question.isSecret
         ? <SecretField key={question.questionId} ref={ref as Ref<HTMLInputElement>} value={draft.freeText} onValue={write} {...shared} />
         : <textarea ref={ref as Ref<HTMLTextAreaElement>} rows={1} value={draft.freeText} onChange={(event) => write(event.target.value)} {...shared} />}

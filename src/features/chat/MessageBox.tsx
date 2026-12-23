@@ -15,7 +15,6 @@ import type { ChatNeeds } from './box/needs';
 import { FoldedQuestion, QuestionNeed } from './box/QuestionNeed';
 import { FailedNeed, ReviewNeed } from './box/RunNeeds';
 import { useColumn } from './box/useColumn';
-import { useLeftAnswers } from './box/useLeftAnswers';
 import { WaitingMessages } from './box/WaitingMessages';
 import { RunTime } from './components/RunClock';
 import { useModelEffort } from './components/useModelEffort';
@@ -63,7 +62,6 @@ export const MessageBox = memo(function MessageBox({
   const column = useColumn(foot);
   const model = useModelEffort();
   const agent = useMemo<BoxAgent>(() => ({ name: agentName, letters: agentLetters ?? (agentName.trim().charAt(0).toUpperCase() || 'A'), id: agentId }), [agentName, agentLetters, agentId]);
-  useLeftAnswers();
 
   // ─── What is open ─────────────────────────────────────────────────────────
   // An OK comes before a question, and one thing is open at a time. The others stand as one line each.

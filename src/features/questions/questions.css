@@ -26,6 +26,9 @@
     grid-template-columns: calc(22 * var(--u)) minmax(0, 1fr);
     cursor: text;
   }
+  .ask-own[data-alone] {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .ask-own:focus-within {
     background-color: var(--color-picked);
   }

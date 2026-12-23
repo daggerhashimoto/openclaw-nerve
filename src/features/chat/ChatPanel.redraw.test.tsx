@@ -5,8 +5,7 @@ import { ChatPanel } from './ChatPanel';
 import type { ChatMsg } from './types';
 
 const drawn = vi.hoisted(() => [] as string[]);
-vi.mock('./InputBar', () => ({ InputBar: () => <div /> }));
-vi.mock('./components/ModelEffortMenus', () => ({ ModelEffortMenus: () => null }));
+vi.mock('./MessageBox', () => ({ MessageBox: () => <div /> }));
 vi.mock('@/features/markdown/MarkdownRenderer', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => {
     drawn.push(content);

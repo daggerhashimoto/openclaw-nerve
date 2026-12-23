@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useGateway } from '@/contexts/GatewayContext';
+import { useGatewayOptional } from '@/contexts/GatewayContext';
 import { resolveApproval, type ApprovalDecision, type ApprovalEnd, type ExecApproval, type ExecApprovalsState } from '@/features/attention/execApprovals';
 
 export interface CommandControl {
@@ -13,7 +13,7 @@ export interface CommandControl {
 
 /** Answers one command at once, for a chat, where the agent is right there waiting. */
 export function useCommandOk(approval: ExecApproval | null, { forget, reload }: Pick<ExecApprovalsState, 'forget' | 'reload'>): CommandControl | null {
-  const { rpc } = useGateway();
+  const rpc = useGatewayOptional()?.rpc;
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; reason: string } | null>(null);
   const id = approval?.id ?? null;

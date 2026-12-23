@@ -360,6 +360,17 @@ html[data-theme="light"] {
     background: transparent;
     box-shadow: none;
   }
+  .agent-key[data-dashed] {
+    border-style: dashed;
+    border-color: var(--color-edge);
+    background: transparent;
+    box-shadow: none;
+    color: var(--color-muted-foreground);
+  }
+  .agent-key[data-dashed] svg {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+  }
   /* A key that acts shows what it does under the pointer and the focus, solid as what is pressed. In
      an element of class key-acts the pointer may be anywhere on it. */
   .agent-key-act {
@@ -385,17 +396,6 @@ html[data-theme="light"] {
     height: calc(13 * var(--u));
     margin-inline-start: calc(1 * var(--u));
     fill: currentColor;
-  }
-  .agent-key[data-dashed] {
-    border-style: dashed;
-    border-color: var(--color-edge);
-    background: transparent;
-    box-shadow: none;
-    color: var(--color-muted-foreground);
-  }
-  .agent-key[data-dashed] svg {
-    width: calc(14 * var(--u));
-    height: calc(14 * var(--u));
   }
 
   /* === Lamp === */

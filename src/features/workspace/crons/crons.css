@@ -354,6 +354,7 @@
     column-gap: calc(12 * var(--u));
     width: 100%;
     min-height: calc(36 * var(--u));
+    padding-block: calc(8 * var(--u));
     color: var(--color-foreground);
     text-align: start;
     cursor: pointer;
@@ -521,6 +522,7 @@
     border-radius: calc(4 * var(--u));
     background-color: var(--editor-ground);
     overflow: hidden;
+    container-type: inline-size;
   }
   .cron-expression:focus-within {
     border-color: var(--color-info);
@@ -570,6 +572,19 @@
     text-overflow: ellipsis;
     color: var(--editor-ink);
   }
+  @container (width < 23.333rem) {
+    .cron-parts > span + span,
+    .cron-parts > span {
+      padding-inline-start: calc(7 * var(--u));
+    }
+  }
+  @container (width < 20rem) {
+    .cron-parts > span + span,
+    .cron-parts > span {
+      padding-inline-start: calc(4 * var(--u));
+      font-size: calc(10.5 * var(--u));
+    }
+  }
   .cron-parts [data-invalid] b {
     color: var(--editor-error);
   }
@@ -590,6 +605,23 @@
   }
   .cron-starter > :nth-child(3) {
     grid-column: 1 / -1;
+  }
+
+  /* === A phone with large text: words break or step back, so that nothing sticks out === */
+  @container panel (width < 24rem) {
+    .cron-on-word {
+      display: none;
+    }
+    .panel-bar-end:has(.cron-on-word) {
+      column-gap: calc(4 * var(--u));
+    }
+    .crons .choice-part {
+      flex: 0 1 auto;
+      height: auto;
+      min-height: calc(30 * var(--u));
+      padding: calc(5 * var(--u)) calc(6 * var(--u));
+      white-space: normal;
+    }
   }
 
   /* === Touch: what is pressed is 44 high === */

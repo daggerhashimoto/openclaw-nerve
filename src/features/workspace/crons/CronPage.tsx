@@ -91,7 +91,7 @@ export function CronPage({
             <ToolButton ref={bin} {...changes} icon={Trash2} label="Delete this cron" onClick={() => setAsking(true)} />
             <ToolButton {...changes} icon={Pencil} label="Edit" word onClick={onEdit} />
             <span className="ml-[0.1333rem] flex items-center gap-[0.6667rem] border-l border-border pl-[0.9333rem]">
-              <span className="type-small" aria-hidden="true">{job.enabled ? 'On' : 'Off'}</span>
+              <span className="cron-on-word type-small" aria-hidden="true">{job.enabled ? 'On' : 'Off'}</span>
               <Switch {...changes} checked={job.enabled} aria-label={name} onCheckedChange={(on) => onToggle(job.id, on)} />
             </span>
           </PanelBarEnd>

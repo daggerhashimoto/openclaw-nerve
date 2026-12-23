@@ -377,6 +377,8 @@ describe('one cron', () => {
   it('puts the focus on a row that is left after a cron was deleted, and on the page after a save', async () => {
     const crons = cronsWith([triage, brief]);
     const { rerender } = render(draw(crons));
+    // The hook takes the cron off its list before it answers
+    vi.mocked(crons.deleteJob).mockImplementation(async () => { rerender(draw({ ...crons, jobs: [triage] })); return true; });
     openRow('Morning brief');
     press('Edit');
     await settle();
@@ -387,8 +389,7 @@ describe('one cron', () => {
     press('Delete this cron');
     press('Delete');
     await settle();
-    rerender(draw({ ...crons, jobs: [triage] }));
-    expect(document.activeElement).not.toBe(document.body);
+    expect(within(rowOf('Inbox triage')).getByRole('button', { name: 'Inbox triage' }).closest('.panel-list')).toContainElement(document.activeElement as HTMLElement);
   });
 
   it('goes back with Escape before the panel hears of it', async () => {

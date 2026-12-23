@@ -104,7 +104,7 @@ export function CronRuns({ history, context, started, now, zone, onOpenChat }: C
                   <button type="button" className="cron-run-row focus-inside" aria-expanded={isOpen} onClick={() => showRun(key)}>
                     <span className="type-mono">{formatClock(startOfRun(run))}</span>
                     <Lamp state={LAMPS[kind]} label={RUN_WORDS[kind]} />
-                    <span className={cn('type-text truncate', lineColor(kind))}>{runLine(run)}</span>
+                    <span className={cn('type-text line-clamp-2 [overflow-wrap:anywhere]', lineColor(kind))}>{runLine(run)}</span>
                     <span className="type-mono">{kind === 'skipped' ? '' : formatDuration(run.durationMs)}</span>
                   </button>
                   {isOpen && <OpenedRun run={run} context={{ ...context, startedHere: wasStartedHere({ runId: run.runId, startedAt: startOfRun(run) }, started) }} onOpenChat={onOpenChat} />}

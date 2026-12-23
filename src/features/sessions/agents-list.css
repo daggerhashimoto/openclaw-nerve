@@ -81,6 +81,24 @@
     text-overflow: ellipsis;
   }
 
+  /* A narrow phone with large text: the name keeps its line, and what the row has to say goes below it */
+  @container panel (width < 20rem) {
+    .agents-row,
+    .agents-row[data-kind="agent"] {
+      height: auto;
+      min-height: calc(30 * var(--u));
+    }
+    .row-main {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      padding-block: calc(5 * var(--u));
+    }
+    .row-main > .row-note {
+      grid-column: 2;
+      max-width: 100%;
+    }
+  }
+
   /* A small arrow left of the lamp, or of the key */
   .row-fold {
     position: absolute;

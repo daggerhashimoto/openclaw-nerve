@@ -633,6 +633,8 @@ describe('AttentionView', () => {
     });
 
     it('shows it on the plate as Markdown, under who wrote it and when, held to six lines until Show all', async () => {
+      // The view loads it when it is first needed. That can take longer than a query waits.
+      await import('@/features/markdown/MarkdownRenderer');
       setSources({ tasks: [noted()] });
       renderView();
       const evidence = within(screen.getByRole('region', { name: 'Start here' })).getByTestId('attention-evidence');

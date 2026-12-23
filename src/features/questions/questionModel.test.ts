@@ -23,7 +23,6 @@ import {
   setFreeText,
   toggleOption,
   updateDraft,
-  formatRemaining,
   type QuestionPrompt,
 } from './questionModel';
 import { lifestyleRecord } from './testFixtures';
@@ -325,12 +324,9 @@ describe('store transitions', () => {
 });
 
 describe('words', () => {
-  it('names an outcome and a remaining time', () => {
+  it('names an outcome', () => {
     expect(outcomeWords({ ...prompt(), status: 'answered' })).toBe('Answered 3 questions');
     expect(outcomeWords({ ...prompt(), status: 'cancelled' })).toBe('Skipped 3 questions');
     expect(outcomeWords({ ...prompt(), status: 'expired', questions: prompt().questions.slice(0, 1) })).toBe('A question expired');
-    expect(formatRemaining(14 * 60_000 + 32_000)).toBe('14:32');
-    expect(formatRemaining(3_700_000)).toBe('1:01:40');
-    expect(formatRemaining(-5)).toBe('0:00');
   });
 });

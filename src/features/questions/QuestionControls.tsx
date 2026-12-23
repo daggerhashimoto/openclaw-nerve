@@ -147,28 +147,23 @@ export function OwnAnswer({ control, number, ref }: OwnAnswerProps) {
   );
 }
 
-interface QuestionFormProps extends Shown, Pick<QuestionOptionsProps, 'size' | 'labelWidth' | 'stacked' | 'print'> {
+interface QuestionFormProps extends Shown, Pick<QuestionOptionsProps, 'stacked' | 'print'> {
   /** Draws the question and the agent's message above the options. Leave it out where the page says them itself. */
   children?: ReactNode;
-  /** More buttons after Skip, such as Show the chat. */
-  actions?: ReactNode;
   /** The one blue button of the page. False where something else is. */
   main?: boolean;
   /** The keys 1 to 9 work wherever the focus is. One question on a page may have that. */
   everywhere?: boolean;
-  /** Somebody else has the keys: the Desk's own board keys. */
-  keys?: boolean;
-  className?: string;
 }
 
 /** A question to answer in a page of its own: options, own answer, Submit answer, Back and Skip. */
 export function QuestionForm({
-  control, size = 50, labelWidth, stacked, print, children, actions, main = true, everywhere = false, keys = true, className,
+  control, stacked, print, children, main = true, everywhere = false,
 }: QuestionFormProps) {
   const root = useRef<HTMLElement>(null);
   const own = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const name = useId();
-  useQuestionKeys(root, control, { everywhere, enabled: keys, onOwn: () => own.current?.focus() });
+  useQuestionKeys(root, control, { everywhere, onOwn: () => own.current?.focus() });
   const { prompt, question, at, busy, answered } = control;
   const last = control.mainLabel === 'Submit answer';
   useLayoutEffect(() => {
@@ -183,15 +178,14 @@ export function QuestionForm({
       aria-labelledby={children ? name : undefined}
       aria-busy={busy || undefined}
       data-stands={questionStands(control)}
-      className={cn('ask-form', className)}
+      className="ask-form"
       {...{ [QUESTION_ATTRIBUTE]: prompt.id }}
     >
       {children && <div id={name}>{children}</div>}
       <QuestionOptions
         key={`${prompt.id} ${at}`}
         control={control}
-        size={size}
-        labelWidth={labelWidth}
+        size={50}
         stacked={stacked}
         print={print}
         own={<OwnAnswer ref={own} control={control} number={question.options.length + 1} />}
@@ -209,7 +203,6 @@ export function QuestionForm({
         </Button>
         {at > 0 && <Button disabled={busy} onClick={() => control.goTo(at - 1)}>Back</Button>}
         <Button disabled={busy} title={control.count > 1 ? 'Skips every question of this request' : undefined} onClick={control.skip}>Skip</Button>
-        {actions}
       </div>
     </section>
   );

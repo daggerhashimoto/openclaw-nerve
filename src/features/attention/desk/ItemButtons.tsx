@@ -94,7 +94,7 @@ export function StopConfirm({ state }: { state: ItemActionsState }) {
 }
 
 /** The note that goes back with a task. Without words there is nothing to send. Cancel and Escape keep nothing. */
-export function BackNote({ state, main = false }: { state: ItemActionsState; main?: boolean }) {
+export function BackNote({ state }: { state: ItemActionsState }) {
   const form = useRef<HTMLFormElement>(null);
   const close = () => {
     state.setNote('');
@@ -122,7 +122,7 @@ export function BackNote({ state, main = false }: { state: ItemActionsState; mai
         onChange={(event) => state.setNote(event.target.value)}
       />
       <span className="desk-buttons">
-        <Button type="submit" size="row" variant={main ? 'main' : 'outline'} disabled={state.locked || !ready}>Send back</Button>
+        <Button type="submit" size="row" disabled={state.locked || !ready}>Send back</Button>
         <Button size="row" variant="quiet" disabled={state.locked} onClick={close}>Cancel</Button>
       </span>
     </form>

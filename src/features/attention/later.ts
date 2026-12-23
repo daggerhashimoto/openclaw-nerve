@@ -9,7 +9,7 @@
  */
 
 import type { KanbanTask } from '@/features/kanban/types';
-import { getSessionKey, type Session } from '@/types';
+import type { Session } from '@/types';
 import { formatDayClock } from './briefCopy';
 import { sessionActivity, WORKING_DAY_HOUR } from './today/buildDay';
 import type { AttentionItem } from './types';
@@ -172,15 +172,6 @@ export function changeStamp(
 export function isParked(entry: LaterEntry, stamp: number, now: number): boolean {
   if (entry.wake === 'time') return (entry.until ?? 0) > now;
   return stamp <= (entry.stamp ?? entry.parkedAt);
-}
-
-export function sessionsByKey(sessions: readonly Session[]): Map<string, Session> {
-  const byKey = new Map<string, Session>();
-  for (const session of sessions) {
-    const key = getSessionKey(session);
-    if (key) byKey.set(key, session);
-  }
-  return byKey;
 }
 
 // ── Requests ─────────────────────────────────────────────────────────

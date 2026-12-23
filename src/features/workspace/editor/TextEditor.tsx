@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
-import { Annotation, Compartment, EditorState, RangeSet, RangeSetBuilder, StateEffect, StateField, type Extension, type Text } from '@codemirror/state';
+import { Annotation, EditorState, RangeSet, RangeSetBuilder, StateEffect, StateField, type Text } from '@codemirror/state';
 import { EditorView, GutterMarker, gutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands';
 import { search, searchKeymap } from '@codemirror/search';
@@ -30,7 +30,6 @@ export interface TextEditorProps {
   /** Its name for screen readers: "Text of SOUL.md". */
   label: string;
   json?: boolean;
-  readOnly?: boolean;
   /** The lines with a bar. */
   changes: LineChanges;
   /** Where the cursor is at first, in `value`. */
@@ -108,15 +107,12 @@ const measures = EditorView.theme({
   '.te-gone-above:not(.te-changed)::after': { content: '""', height: u(6), top: '0' },
 });
 
-const reading = (readOnly: boolean): Extension => (readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []);
-
-export function TextEditor({ value, onChange, label, json = false, readOnly = false, changes, startAt, ref }: TextEditorProps) {
+export function TextEditor({ value, onChange, label, json = false, changes, startAt, ref }: TextEditorProps) {
   const place = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const readOnlyPart = useRef(new Compartment());
-  const latest = useRef({ value, onChange, label, readOnly, startAt });
+  const latest = useRef({ value, onChange, label, startAt });
   useLayoutEffect(() => {
-    latest.current = { value, onChange, label, readOnly, startAt };
+    latest.current = { value, onChange, label, startAt };
   });
 
   useImperativeHandle(ref, () => ({
@@ -132,7 +128,7 @@ export function TextEditor({ value, onChange, label, json = false, readOnly = fa
 
   useLayoutEffect(() => {
     if (!place.current) return;
-    const { value: text, label: name, startAt: start = 0, readOnly: locked } = latest.current;
+    const { value: text, label: name, startAt: start = 0 } = latest.current;
     const doc = editorText(text);
     // Counted without the `\r` that the file has and the editor does not
     const at = Math.min(editorText(text.slice(0, start)).length, doc.length);
@@ -151,7 +147,6 @@ export function TextEditor({ value, onChange, label, json = false, readOnly = fa
           history(),
           search({ top: true }),
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
-          readOnlyPart.current.of(reading(locked)),
           measures,
           nerveTheme,
           nerveHighlighting,
@@ -178,10 +173,6 @@ export function TextEditor({ value, onChange, label, json = false, readOnly = fa
     });
     return () => { here = false; };
   }, [json]);
-
-  useEffect(() => {
-    viewRef.current?.dispatch({ effects: readOnlyPart.current.reconfigure(reading(readOnly)) });
-  }, [readOnly]);
 
   useLayoutEffect(() => {
     const view = viewRef.current;

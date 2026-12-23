@@ -8,7 +8,7 @@
  */
 
 import './editor.css';
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Lamp } from '@/components/ui/Lamp';
@@ -44,19 +44,16 @@ export interface EditorPageProps {
   startAt?: number;
   /** Nothing can be saved here, for this reason, in full sentences. Typing goes on and is kept. */
   refusal?: ReactNode;
-  /** It can be read and not changed. */
-  readOnly?: boolean;
   /** When it changed underneath, and who did it when that is known. */
   changed?: { at: number | null; by?: string | null };
   /** What it is, for the notice: "This file changed". */
   what?: string;
   /** The text is not there any more. */
   gone?: boolean;
-  ref?: Ref<TextEditorHandle>;
 }
 
 export function EditorPage({
-  edit, back, onBack, label, whose, place, tools, startAt, refusal, readOnly = false, changed, what, gone = false, ref,
+  edit, back, onBack, label, whose, place, tools, startAt, refusal, changed, what, gone = false,
 }: EditorPageProps) {
   const { tell } = usePanel();
   const changing = useChanges();
@@ -64,10 +61,6 @@ export function EditorPage({
   const saveButton = useRef<HTMLButtonElement>(null);
   const noticeBox = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  useImperativeHandle(ref, () => ({
-    focus: () => editor.current?.focus(),
-    goTo: (offset) => editor.current?.goTo(offset),
-  }), []);
 
   const { text, dirty, known, changes, notice, problem, failure, saving, justSaved } = edit;
   const wait = notice !== null;
@@ -136,21 +129,19 @@ export function EditorPage({
         </span>
         {dirty && <ToolButton label="Discard" word onClick={() => drop(edit.discard, 'Your changes are discarded.')} />}
         {!dirty && tools}
-        {!readOnly && (
-          <Button
-            ref={saveButton}
-            size="row"
-            variant={ready || wait ? 'main' : 'outline'}
-            keycap="⌘S"
-            title="Save (⌘S, or Ctrl+S)"
-            busy={saving}
-            {...changing}
-            {...(refusal || !known ? { 'aria-disabled': true } : {})}
-            onClick={save}
-          >
-            Save
-          </Button>
-        )}
+        <Button
+          ref={saveButton}
+          size="row"
+          variant={ready || wait ? 'main' : 'outline'}
+          keycap="⌘S"
+          title="Save (⌘S, or Ctrl+S)"
+          busy={saving}
+          {...changing}
+          {...(refusal || !known ? { 'aria-disabled': true } : {})}
+          onClick={save}
+        >
+          Save
+        </Button>
       </PanelBar>
       {wait && (
         <div ref={noticeBox} className="editor-notice">
@@ -176,7 +167,6 @@ export function EditorPage({
               onChange={edit.type}
               label={label}
               json={edit.json}
-              readOnly={readOnly}
               changes={changes}
               startAt={startAt}
             />

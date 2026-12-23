@@ -7,7 +7,7 @@ import { WordButton } from '@/components/ui/WordButton';
 import { useGateway } from '@/contexts/GatewayContext';
 import { RunTime } from '@/features/chat/components/RunClock';
 import type { ProgressCard } from '@/features/progress/cardModel';
-import { ProgressReadError } from '@/features/progress/ProgressDetails';
+import { ProgressReadError } from '@/features/progress/ProgressReadError';
 import { useProgressCard } from '@/features/progress/useProgressCard';
 import { RunRetryText } from '@/features/sessions/RunRetryText';
 import { durationInWords } from '@/lib/timeWords';

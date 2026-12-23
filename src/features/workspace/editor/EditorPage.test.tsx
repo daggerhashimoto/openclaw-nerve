@@ -183,13 +183,6 @@ describe('EditorPage', () => {
     expect(textDraftOf('config-editor:soul', 'alpha')?.text).toBe(`${SOUL}More.`);
   });
 
-  it('can only be read when it cannot be changed', async () => {
-    renderPage({ readOnly: true });
-    const view = await editor();
-    expect(view.state.readOnly).toBe(true);
-    expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull();
-  });
-
   it('takes a pasted text with Windows line ends as lines', async () => {
     renderPage({ start: '' });
     const view = await editor();

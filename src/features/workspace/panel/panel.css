@@ -193,9 +193,6 @@
   .panel-search input::-webkit-search-cancel-button {
     appearance: none;
   }
-  .panel-bar .tool {
-    column-gap: calc(8 * var(--u));
-  }
   .panel-back {
     margin-inline-start: calc(-10 * var(--u));
   }

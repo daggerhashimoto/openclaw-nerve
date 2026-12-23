@@ -6,7 +6,6 @@ import { RunTime } from '../components/RunClock';
 
 export interface HandedCardProps {
   agentName: string;
-  letters?: string;
   title: string;
   state: PaneState;
   steps?: readonly StepState[];
@@ -20,11 +19,11 @@ export interface HandedCardProps {
 const STANDS: Record<PaneState, string> = { live: 'works on it', operator: 'waits for you', error: 'failed', off: 'at rest' };
 
 /** The card of work handed to another agent. Pressing it opens that chat. */
-export function HandedCard({ agentName, letters, title, state, steps = [], words, startedAt, onOpen }: HandedCardProps) {
+export function HandedCard({ agentName, title, state, steps = [], words, startedAt, onOpen }: HandedCardProps) {
   return (
     <button type="button" className="handed surface-plate" data-edge={state === 'off' ? undefined : state} disabled={!onOpen} onClick={onOpen}
       aria-label={[title, `${agentName} ${STANDS[state]}`, words].filter(Boolean).join(', ')}>
-      <AgentKey name={agentName} letters={letters} state={state} decorative />
+      <AgentKey name={agentName} state={state} decorative />
       <span className="min-w-0 flex-1">
         <span className="type-card block truncate">{title}</span>
         <span className="flex items-center gap-[0.8rem]">

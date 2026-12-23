@@ -99,5 +99,3 @@ export function useVoiceDraft({ draft, visit, room, question, onSend, agentName 
     words: (liveTranscriptionPreview || touch) && recording && !question?.secret ? interimTranscript : '',
   };
 }
-
-export type VoiceDraft = ReturnType<typeof useVoiceDraft>;

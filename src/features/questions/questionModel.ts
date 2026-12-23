@@ -798,13 +798,3 @@ export function outcomeWords(prompt: QuestionPrompt): string {
       return n === 1 ? 'Question waiting on you' : `${n} questions waiting on you`;
   }
 }
-
-/** Remaining time as a short mono measure: "14:32", or "0:05". */
-export function formatRemaining(ms: number): string {
-  const total = Math.max(0, Math.ceil(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (v: number) => String(v).padStart(2, '0');
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-}

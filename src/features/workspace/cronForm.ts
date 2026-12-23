@@ -1,8 +1,9 @@
 /**
- * What the cron dialog shows of a job, and what a save sends.
+ * What the cron form knows of a job, and what a save sends.
  *
  * A save sends only the parts the operator changed, and the gateway merges them into the job. What the
- * dialog has no field for (a command, a named session, a webhook address) it tells in words and never sends.
+ * form has no field for (a command, a named session, a webhook address) it tells in words and never
+ * sends. How the form looks while it is filled in (days, a typed time) is up to `crons/cronDraft.ts`.
  */
 
 import { carryModelPin, splitModelPin } from '@/lib/modelRef';
@@ -14,7 +15,9 @@ export type DeliveryMode = 'none' | 'announce' | 'webhook';
 
 export interface CronForm {
   name: string;
-  /** Null for a schedule the dialog has no fields for. */
+  /** The id of the agent it runs as. Empty while that is left to the gateway. */
+  agent: string;
+  /** Null for a schedule the form has no fields for. */
   scheduleKind: ScheduleKind | null;
   expr: string;
   tz: string;
@@ -26,14 +29,18 @@ export interface CronForm {
   message: string;
   /** Without the account it may be pinned to, which the model list does not show either. */
   model: string;
+  /** Empty for the agent's usual effort. */
+  thinking: string;
+  /** Seconds. Empty for the gateway's usual limit, 0 for none. */
+  timeout: string;
   deliveryMode: DeliveryMode;
   channel: string;
   to: string;
 }
 
 const NEW_FORM: CronForm = {
-  name: '', scheduleKind: 'every', expr: '0 9 * * *', tz: '', everyMs: '3600000', at: '',
-  payloadKind: 'agentTurn', message: '', model: '', deliveryMode: 'none', channel: '', to: '',
+  name: '', agent: '', scheduleKind: 'every', expr: '0 9 * * *', tz: '', everyMs: '3600000', at: '',
+  payloadKind: 'agentTurn', message: '', model: '', thinking: '', timeout: '', deliveryMode: 'none', channel: '', to: '',
 };
 
 const SCHEDULE_FIELDS: Record<ScheduleKind, Array<keyof CronForm>> = { cron: ['expr', 'tz'], every: ['everyMs'], at: ['at'] };
@@ -58,13 +65,24 @@ function isoToLocal(iso: string | undefined): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** The dialog's fields for a job, or for a new one. */
+/** The agent a session key belongs to. */
+export function agentOfSessionKey(sessionKey: string | null | undefined): string | undefined {
+  return sessionKey?.match(/^agent:([^:]+):/)?.[1];
+}
+
+/** The agent a job runs as, as far as the job says. */
+export function agentOfJob(job: Pick<CronJob, 'agentId' | 'sessionKey' | 'effectiveAgentId'>): string | undefined {
+  return job.agentId ?? agentOfSessionKey(job.sessionKey) ?? job.effectiveAgentId;
+}
+
+/** The form's fields for a job, or for a new one. */
 export function cronFormOf(job: CronJob | null): CronForm {
   if (!job) return NEW_FORM;
   const sent = splitSendLine(job.message ?? '');
   const mode = job.delivery?.mode;
   return {
     name: job.displayName || (job.name ?? ''),
+    agent: agentOfJob(job) ?? '',
     scheduleKind: job.scheduleKind in SCHEDULE_FIELDS ? job.scheduleKind as ScheduleKind : null,
     expr: job.schedule || NEW_FORM.expr,
     tz: job.scheduleTz ?? '',
@@ -73,6 +91,8 @@ export function cronFormOf(job: CronJob | null): CronForm {
     payloadKind: job.payloadKind === 'agentTurn' || job.payloadKind === 'systemEvent' ? job.payloadKind : null,
     message: sent.message,
     model: splitModelPin(job.model).model,
+    thinking: job.thinking ?? '',
+    timeout: job.timeoutSeconds?.toString() ?? '',
     deliveryMode: sent.line ? 'announce' : mode === 'announce' || mode === 'webhook' ? mode : 'none',
     channel: sent.channel || (job.delivery?.channel ?? ''),
     to: sent.to || (mode === 'webhook' ? '' : job.delivery?.to ?? ''),
@@ -113,6 +133,9 @@ export function cronChanges(job: CronJob | null, form: CronForm): { changes: Rec
   // The gateway refuses an empty name, and the whole edit with it: a cleared field keeps the old one.
   if (form.name.trim() && changed('name')) changes[job?.displayName ? 'displayName' : 'name'] = form.name.trim();
 
+  // The server works out the agent from the session. A cleared choice leaves it to the gateway.
+  if (form.agent && changed('agent')) changes.sessionKey = `agent:${form.agent}:main`;
+
   if (form.payloadKind && !form.message.trim()) return { error: 'Message/prompt is required' };
 
   if (form.scheduleKind && changed('scheduleKind', ...SCHEDULE_FIELDS[form.scheduleKind])) {
@@ -140,7 +163,7 @@ export function cronChanges(job: CronJob | null, form: CronForm): { changes: Rec
     } else if (mode === 'none') {
       changes.delivery = { mode };
     }
-    // A webhook the job had stays without a word: the dialog neither shows nor sends its address.
+    // A webhook the job had stays without a word: the form neither shows nor sends its address.
   }
 
   if (form.payloadKind === 'systemEvent') {
@@ -157,6 +180,9 @@ export function cronChanges(job: CronJob | null, form: CronForm): { changes: Rec
       if ('error' in carried) return carried;
       payload.model = carried.model || null;
     }
+    // Null clears a field of a job that has it.
+    if (newKind ? form.thinking.trim() : changed('thinking')) payload.thinking = form.thinking.trim() || null;
+    if (newKind ? form.timeout.trim() : changed('timeout')) payload.timeoutSeconds = form.timeout.trim() ? Number(form.timeout) : null;
     if (Object.keys(payload).length > 0) changes.payload = { kind: 'agentTurn', ...payload };
   }
   // Where a job runs follows from what it runs. A job that keeps its kind keeps its session.
@@ -165,12 +191,15 @@ export function cronChanges(job: CronJob | null, form: CronForm): { changes: Rec
   return { changes };
 }
 
-/** The parts of a job the way the dialog speaks of them, with the fields that belong together. */
+/** The parts of a job the way the form speaks of them, with the fields that belong together. */
 const PARTS: Array<[name: string, fields: Array<keyof CronForm>]> = [
   ['name', ['name']],
+  ['agent', ['agent']],
   ['schedule', ['scheduleKind', 'expr', 'tz', 'everyMs', 'at']],
   ['prompt', ['payloadKind', 'message']],
   ['model', ['model']],
+  ['thinking', ['thinking']],
+  ['time limit', ['timeout']],
   ['delivery', ['deliveryMode', 'channel', 'to']],
 ];
 
@@ -192,7 +221,7 @@ export function rebaseCronForm(opened: CronJob, latest: CronJob, form: CronForm)
   }
   // An event has no model and no result to deliver, a job without an agent no prompt and no model.
   const kind = now.payloadKind === null ? null : next.payloadKind;
-  const gone = changed.map(([name]) => name).filter((name) => (name === 'model' && kind !== 'agentTurn')
+  const gone = changed.map(([name]) => name).filter((name) => (['model', 'thinking', 'time limit'].includes(name) && kind !== 'agentTurn')
     || (name === 'delivery' && kind === 'systemEvent')
     || (name === 'prompt' && now.payloadKind === null)
     || (name === 'schedule' && now.scheduleKind === null));

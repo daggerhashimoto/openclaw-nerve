@@ -258,10 +258,20 @@ export function runLabel(run: number, now: number, zone: string): string {
   return Math.abs(days) < 7 ? `${SHORT_DAYS[wallTime(run, zone).weekday]} ${at}` : runDate(run, now, zone);
 }
 
-/** "Next at 10:45, 11:15 and 11:45." or "Next on Tue 08:00, Wed 08:00 and Thu 08:00." Empty without runs. */
-export function nextRunsSentence(runs: readonly number[], now: number, zone: string): string {
+/**
+ * The runs after a schedule that was just said in words: "Next at 10:45, 11:15 and 11:45.", or "Next
+ * tomorrow, Wed 25 Nov and Thu 26 Nov." when all of them have the time that the words name. When the
+ * words do not name it (`saysTime` is false) each day has its time. Empty without runs.
+ */
+export function nextRunsSentence(runs: readonly number[], now: number, zone: string, saysTime = true): string {
   if (runs.length === 0) return '';
-  return `Next ${daysBetween(now, runs[0], zone) === 0 ? 'at' : 'on'} ${joinWords(runs.map((run) => runLabel(run, now, zone)))}.`;
+  const today = (run: number) => daysBetween(now, run, zone) === 0;
+  const at = (run: number) => clock(wallTime(run, zone));
+  if (runs.every(today)) return `Next at ${joinWords(runs.map(at))}.`;
+  const near = (run: number) => ({ 0: 'today', 1: 'tomorrow' })[daysBetween(now, run, zone)] ?? runDay(run, now, zone);
+  const bare = saysTime && runs.every((run) => at(run) === at(runs[0]));
+  const words = runs.map((run) => (bare ? near(run) : `${near(run)} at ${at(run)}`));
+  return `Next ${/^(?:today|tomorrow)/.test(words[0]) ? '' : 'on '}${joinWords(words)}.`;
 }
 
 /**

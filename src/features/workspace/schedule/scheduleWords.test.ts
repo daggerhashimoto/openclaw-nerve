@@ -138,7 +138,11 @@ describe('run times', () => {
 
   it('lists the next runs', () => {
     expect(nextRunsSentence([at('2026-11-23T10:45'), at('2026-11-23T11:15'), at('2026-11-23T11:45')], NOW, 'UTC')).toBe('Next at 10:45, 11:15 and 11:45.');
-    expect(nextRunsSentence([at('2026-11-24T08:00'), at('2026-11-25T08:00')], NOW, 'UTC')).toBe('Next on Tue 08:00 and Wed 08:00.');
+    expect(nextRunsSentence([at('2026-11-24T08:00'), at('2026-11-25T08:00')], NOW, 'UTC')).toBe('Next tomorrow and Wed 25 Nov.');
+    expect(nextRunsSentence([at('2026-11-27T08:00'), at('2026-11-30T08:00')], NOW, 'UTC')).toBe('Next on Fri 27 Nov and Mon 30 Nov.');
+    expect(nextRunsSentence([at('2026-11-23T22:00'), at('2026-11-24T10:00')], NOW, 'UTC')).toBe('Next today at 22:00 and tomorrow at 10:00.');
+    // A quoted expression does not say the time, so each run does
+    expect(nextRunsSentence([at('2026-11-24T08:00'), at('2026-11-25T08:00')], NOW, 'UTC', false)).toBe('Next tomorrow at 08:00 and Wed 25 Nov at 08:00.');
     expect(nextRunsSentence([], NOW, 'UTC')).toBe('');
   });
 

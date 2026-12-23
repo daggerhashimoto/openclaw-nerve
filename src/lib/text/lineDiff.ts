@@ -68,13 +68,15 @@ export function hunksOf(before: readonly string[], after: readonly string[]): Hu
 
 /**
  * Gives a text from an editor the line ends of the text that was opened. Editors keep only `\n`, so
- * without this a save would change every line of a file with Windows line ends.
+ * without this a save would change every line of a file with Windows line ends. A lone `\r` stays in the
+ * text of an editor and needs no help.
  */
 export function keepLineEnds(opened: string, edited: string): string {
   if (!opened.includes('\r\n')) return edited;
   const before = splitLines(opened);
-  const after = splitLines(edited);
-  const hunks = hunksOf(before.map((line) => line.text), after.map((line) => line.text));
+  // There only `\n` ends a line. A `\r` before one is a character of the line, as in a file with `\r\r\n`.
+  const after = edited.split('\n');
+  const hunks = hunksOf(before.map((line) => line.text), after);
   const lines: TextLine[] = [];
   let from = 0;
   let cr = before[0].cr ?? true;
@@ -85,7 +87,7 @@ export function keepLineEnds(opened: string, edited: string): string {
   for (const hunk of [...hunks, { from: before.length, fromEnd: before.length, to: after.length, toEnd: after.length }]) {
     for (; from < hunk.from; from++) add(before[from].text, before[from].cr);
     // A new line ends like the one it stands in for, or like the one above it.
-    for (let to = hunk.to; to < hunk.toEnd; to++) add(after[to].text, before[Math.min(from + to - hunk.to, hunk.fromEnd - 1)]?.cr ?? null);
+    for (let to = hunk.to; to < hunk.toEnd; to++) add(after[to], before[Math.min(from + to - hunk.to, hunk.fromEnd - 1)]?.cr ?? null);
     from = hunk.fromEnd;
   }
   return joinLines(lines, cr);

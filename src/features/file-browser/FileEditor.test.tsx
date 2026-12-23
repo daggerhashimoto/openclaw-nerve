@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { undo } from '@codemirror/commands';
 import type { Extension } from '@codemirror/state';
+import { keepLineEnds } from '@/lib/text/lineDiff';
 import * as languages from './utils/languageMap';
 import { FileEditor } from './FileEditor';
 import type { OpenFile } from './types';
@@ -78,11 +79,20 @@ describe('FileEditor with a text from elsewhere', () => {
     expect(text()).toBe('ONE\ntwo\nthree\n');
   });
 
-  it('does not take a Windows file for a changed one', () => {
+  it.each([
+    ['a Windows file', 'one\r\ntwo\r\n', 'one\ntwo\n'],
+    ['one with a line that a program drew again', 'step 1\rstep 2\ndone\n', 'step 1\rstep 2\ndone\n'],
+    ['one with both in one place', 'one\r\r\ntwo\r\n', 'one\r\ntwo\n'],
+    ['one with every kind', 'one\r\ntwo\nthree\rfour', 'one\ntwo\nthree\rfour'],
+  ])('does not take %s for a changed one', (_, content, inEditor) => {
     props.onContentChange.mockClear();
-    render(<FileEditor {...props} file={{ ...file, content: 'one\r\ntwo\r\n', savedContent: 'one\r\ntwo\r\n' }} />);
-    expect(text()).toBe('one\ntwo\n');
-    expect(props.onContentChange).not.toHaveBeenCalled();
+    const { rerender } = render(<FileEditor {...props} file={{ ...file, content, savedContent: content }} />);
+    expect(text()).toBe(inEditor);
+    // Nor after it was read again
+    const newer = `${content}more`;
+    rerender(<FileEditor {...props} file={{ ...file, content: newer, savedContent: newer }} />);
+    expect(text()).toBe(`${inEditor}more`);
+    expect(props.onContentChange.mock.calls.every(([, heard]) => keepLineEnds(newer, heard as string) === newer)).toBe(true);
   });
 });
 

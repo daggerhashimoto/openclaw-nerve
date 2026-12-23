@@ -141,6 +141,16 @@ describe('keepLineEnds', () => {
 
   it('leaves a text without Windows line ends alone', () => {
     expect(keepLineEnds('a\nb', 'a\nc')).toBe('a\nc');
+    expect(keepLineEnds('1\r2\r3\nb', '1\r2\r3\nc')).toBe('1\r2\r3\nc');
+  });
+
+  it('keeps a carriage return that ends no line where it was', () => {
+    // An editor shows this text as `a\r`, `b\rc` and `d`
+    const opened = 'a\r\r\nb\rc\r\nd\r\n';
+    const edited = 'a\r\nb\rc\nd\n';
+    expect(keepLineEnds(opened, edited)).toBe(opened);
+    expect(keepLineEnds(opened, edited.replace('d', 'D'))).toBe('a\r\r\nb\rc\r\nD\r\n');
+    expect(keepLineEnds(opened, edited.replace('a\r', 'a'))).toBe('a\r\nb\rc\r\nd\r\n');
   });
 });
 

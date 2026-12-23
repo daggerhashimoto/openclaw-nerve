@@ -13,6 +13,7 @@ import { search, searchKeymap } from '@codemirror/search';
 import { nerveHighlighting, nerveTheme } from '@/features/file-browser/editorTheme';
 import { getLanguageExtension } from '@/features/file-browser/utils/languageMap';
 import type { LineChanges } from '@/lib/text/lineChanges';
+import { editorText, plainLineEnds } from './lineEnds';
 import { textChanges } from './textChanges';
 
 export interface TextEditorHandle {
@@ -36,9 +37,6 @@ export interface TextEditorProps {
   startAt?: number;
   ref?: Ref<TextEditorHandle>;
 }
-
-/** An editor has one kind of line end. The ones of the file are put back in `useTextEdit`. */
-const plain = (text: string) => text.replace(/\r\n/g, '\n');
 
 /** Marks what came from outside, so it is not taken for typing. */
 const fromOutside = Annotation.define<boolean>();
@@ -135,17 +133,16 @@ export function TextEditor({ value, onChange, label, json = false, readOnly = fa
   useLayoutEffect(() => {
     if (!place.current) return;
     const { value: text, label: name, startAt: start = 0, readOnly: locked } = latest.current;
-    const doc = plain(text);
+    const doc = editorText(text);
     // Counted without the `\r` that the file has and the editor does not
-    const at = Math.min(plain(text.slice(0, start)).length, doc.length);
+    const at = Math.min(editorText(text.slice(0, start)).length, doc.length);
     const view = new EditorView({
       parent: place.current,
       state: EditorState.create({
         doc,
         selection: { anchor: at },
         extensions: [
-          EditorState.lineSeparator.of('\n'),
-          EditorView.clipboardInputFilter.of((pasted) => pasted.replace(/\r\n?/g, '\n')),
+          plainLineEnds,
           EditorView.contentAttributes.of({ 'aria-label': name, spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
           EditorView.lineWrapping,
           lineNumbers(),
@@ -189,7 +186,7 @@ export function TextEditor({ value, onChange, label, json = false, readOnly = fa
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const edits = textChanges(view.state.doc.toString(), plain(value));
+    const edits = textChanges(view.state.doc.toString(), editorText(value));
     view.dispatch({ changes: edits, effects: showChanges.of(changes), annotations: [fromOutside.of(true), ...(edits.length > 0 ? [isolateHistory.of('full')] : [])] });
   }, [value, changes]);
 

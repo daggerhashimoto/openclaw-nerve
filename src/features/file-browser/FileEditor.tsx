@@ -14,6 +14,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { search, searchKeymap } from '@codemirror/search';
 import { bracketMatching, foldGutter } from '@codemirror/language';
 import { Lamp } from '@/components/ui/Lamp';
+import { editorText, plainLineEnds } from '@/features/workspace/editor/lineEnds';
 import { textChanges } from '@/features/workspace/editor/textChanges';
 import { nerveTheme, nerveHighlighting } from './editorTheme';
 import { getLanguageExtension, resolveLanguageExtensionKey, shouldWrap } from './utils/languageMap';
@@ -42,6 +43,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     if (file.loading || file.error || !containerRef.current) return;
 
     const extensions: Extension[] = [
+      plainLineEnds,
       languageCompartment.current.of([]),
       lineNumbers(),
       highlightActiveLine(),
@@ -78,7 +80,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     }
 
     const view = new EditorView({
-      state: EditorState.create({ doc: latest.current.file.content, extensions }),
+      state: EditorState.create({ doc: editorText(latest.current.file.content), extensions }),
       parent: containerRef.current,
     });
     viewRef.current = view;
@@ -121,7 +123,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     const view = viewRef.current;
     if (!view || taken.current === file.contentSet) return;
     taken.current = file.contentSet;
-    view.dispatch({ changes: textChanges(view.state.doc.toString(), latest.current.file.content.replace(/\r\n/g, '\n')) });
+    view.dispatch({ changes: textChanges(view.state.doc.toString(), editorText(latest.current.file.content)) });
   }, [file.contentSet]);
 
   // Sync content from external changes (e.g., file reload from disk)
@@ -130,13 +132,13 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     if (!view || file.loading || file.error) return;
 
     const currentDoc = view.state.doc.toString();
-    // Only replace if content differs AND it's a reload (savedContent changed). The editor has plain line ends.
-    if (file.savedContent.replace(/\r\n/g, '\n') !== currentDoc && file.savedContent === file.content) {
+    // Only replace if content differs AND it's a reload (savedContent changed)
+    if (editorText(file.savedContent) !== currentDoc && file.savedContent === file.content) {
       view.dispatch({
         changes: {
           from: 0,
           to: currentDoc.length,
-          insert: file.content,
+          insert: editorText(file.content),
         },
       });
     }

@@ -1,15 +1,17 @@
-import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '@/components/ui/button';
 import { WordButton } from '@/components/ui/WordButton';
+import { goToCommand } from '@/features/approvals/goToCommand';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { onceOnScreen, showsWholeLine } from '@/lib/onScreen';
 import { commandFitsRow } from '../approvalCommand';
 import { runItemCommand } from '../itemCommands';
 import { openLabel, type ItemView } from '../itemPresentation';
 import { KeyHint } from '../KeyHint';
 import { SwipeRow, type SwipeConfig } from '../SwipeRow';
 import { NewTag } from '../textBits';
-import { useExpandedKey, useHints, useItemCommands, useTriage } from '../triage';
+import { findNavItem, useExpandedKey, useHints, useItemCommands, useTriage } from '../triage';
 import type { AttentionItem } from '../types';
 import { useItemActions, type ActionId } from '../useAttentionActions';
 import type { ThreadSummary } from '../useAttentionSummaries';
@@ -23,6 +25,9 @@ import { RowFrame, RowKey } from './RowFrame';
 import { ShowChat } from './ShowChat';
 import { useItemReply } from './useItemReply';
 
+/** `cut`: a part of the command does not show here. `whole`: all of it does. `read`: all of it was on screen. */
+export type Sight = 'cut' | 'whole' | 'read';
+
 interface ItemRowProps {
   item: AttentionItem;
   view: ItemView;
@@ -35,18 +40,18 @@ interface ItemRowProps {
   summaryAwaited?: boolean;
   /** The operator answered this question from here: it waits no longer, and stays for the answer. */
   answered?: boolean;
-  /** Inside a group, a row says whether its whole command is in view. */
-  onSight?: (key: string, whole: boolean) => void;
+  /** Inside a group, a row says how much of its command somebody can have read. */
+  onSight?: (key: string, sight: Sight) => void;
 }
 
-/** Whether a line shows all of its words. Where nothing can be measured it is taken to. */
+/** Whether a line shows all of its words. */
 function useWhole(text: string | undefined) {
   const ref = useRef<HTMLSpanElement>(null);
   const [whole, setWhole] = useState(true);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const look = () => setWhole(element.clientWidth === 0 || element.scrollWidth <= element.clientWidth);
+    const look = () => setWhole(showsWholeLine(element));
     look();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(look);
@@ -54,6 +59,16 @@ function useWhole(text: string | undefined) {
     return () => observer.disconnect();
   }, [text]);
   return { ref, whole };
+}
+
+/** Whether the line was on screen with all of its words. Only a group asks: its button stands far from its rows. */
+function useLineRead(line: RefObject<HTMLElement | null>, text: string | undefined, asked: boolean): boolean {
+  const [read, setRead] = useState<string>();
+  useLayoutEffect(() => {
+    if (!asked || !line.current || text === undefined) return;
+    return onceOnScreen(line.current, () => setRead(text));
+  }, [asked, line, text]);
+  return asked && text !== undefined && read === text;
 }
 
 const sameLater = (a: LaterControl | undefined, b: LaterControl | undefined) =>
@@ -103,10 +118,12 @@ export const ItemRow = memo(function ItemRow({
   const inSight = !isCommand || (commandFitsRow(item) && line.whole);
   const [readTo, setReadTo] = useState<string | null>(null);
   const { command } = item.detail;
-  const seenWhole = isCommand && readTo === command;
+  const readWhole = isCommand && readTo === command;
   const onCommandEnd = useCallback(() => setReadTo(command ?? null), [command]);
-  const mayAllow = inSight || (open && seenWhole);
-  useLayoutEffect(() => { if (isCommand) onSight?.(item.key, mayAllow); }, [isCommand, onSight, item.key, mayAllow]);
+  const mayAllow = inSight || (open && readWhole);
+  const lineRead = useLineRead(line.ref, command, isCommand && Boolean(onSight) && inSight);
+  const sight: Sight = readWhole || lineRead ? 'read' : inSight || open ? 'whole' : 'cut';
+  useLayoutEffect(() => { if (isCommand) onSight?.(item.key, sight); }, [isCommand, onSight, item.key, sight]);
   const locked = isCommand && !mayAllow ? 'Read the whole command first' : undefined;
 
   const toggle = () => onToggle(item);
@@ -120,6 +137,11 @@ export const ItemRow = memo(function ItemRow({
     if (name === 'chat') {
       if (!sessionKey) return false;
       showChat(sessionKey);
+      return true;
+    }
+    // Still out of view: the keyboard goes to the command, where the arrows scroll it
+    if (name === 'primary' && open && locked) {
+      goToCommand(findNavItem(document, item.key));
       return true;
     }
     return runItemCommand(name, {

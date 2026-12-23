@@ -1,12 +1,24 @@
 import type { ComponentProps } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createComposer, createExpandedStore, createLaterMenuStore, TriageProvider, type Triage } from '../triage';
+import { createComposer, createExpandedStore, createLaterMenuStore, TriageProvider, type ItemCommand, type Triage } from '../triage';
 import type { AttentionItem } from '../types';
 import { InDesk } from './InDesk';
 import { ItemRow } from './ItemRow';
 import { testEnv } from './testEnv';
+
+// How wide the lines are is what these tests are about; what is on screen is not
+vi.mock('@/lib/onScreen', async () => ({
+  ...await vi.importActual<object>('@/lib/onScreen'),
+  onceOnScreen: (_: Element, seen: () => void) => {
+    if (eyes.on) seen();
+    return () => {};
+  },
+}));
+const eyes = vi.hoisted(() => ({ on: true }));
+/** What the board's keys do on the row. */
+let press: ((command: ItemCommand) => boolean) | undefined;
 
 const NOW = Date.UTC(2026, 11, 7, 14, 30);
 const command = (text: string, warning?: string): AttentionItem => ({
@@ -19,7 +31,10 @@ function OneRow({ item, onSight, choose }: { item: AttentionItem; onSight?: Comp
   const [expanded] = useState(createExpandedStore);
   const [laterMenu] = useState(createLaterMenuStore);
   const later = choose && { itemKey: item.key, setOpen: (open: boolean) => laterMenu.setOpen(item.key, open), choose, now: NOW };
-  const [triage] = useState<Triage>(() => ({ composer: createComposer(), laterMenu, expanded, register: () => () => {}, hintKey: null, hints: false, undo: () => {} }));
+  const [triage] = useState<Triage>(() => ({ composer: createComposer(), laterMenu, expanded, register: (_, handler) => {
+    press = handler;
+    return () => {};
+  }, hintKey: null, hints: false, undo: () => {} }));
   return (
     <InDesk env={testEnv()}>
       <TriageProvider value={triage}>
@@ -38,7 +53,10 @@ function widths(words: number, room: number) {
 const allow = () => screen.queryByRole('button', { name: 'Allow once' });
 const mainWord = () => screen.getByTestId('attention-row-main').textContent;
 
-beforeEach(() => { vi.stubGlobal('ResizeObserver', undefined); });
+beforeEach(() => {
+  eyes.on = true;
+  vi.stubGlobal('ResizeObserver', undefined);
+});
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -51,7 +69,7 @@ describe('a command in a row', () => {
     render(<OneRow item={command('npm test')} onSight={onSight} />);
     expect(allow()).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Deny' })).toBeInTheDocument();
-    expect(onSight).toHaveBeenLastCalledWith('approvals:a1:approval', true);
+    expect(onSight).toHaveBeenLastCalledWith('approvals:a1:approval', 'read');
   });
 
   it('is only opened when the row cuts it off, or its warning', () => {
@@ -60,7 +78,7 @@ describe('a command in a row', () => {
     const { unmount } = render(<OneRow item={command('npm run deploy', 'It replaces what is there')} onSight={onSight} />);
     expect(allow()).toBeNull();
     expect(mainWord()).toBe('Open');
-    expect(onSight).toHaveBeenLastCalledWith('approvals:a1:approval', false);
+    expect(onSight).toHaveBeenLastCalledWith('approvals:a1:approval', 'cut');
     unmount();
     widths(300, 400);
     render(<OneRow item={command('npm run deploy', 'It replaces what is there')} />);
@@ -75,6 +93,19 @@ describe('a command in a row', () => {
     // Nothing is cut off in the open row here, so its end was seen
     expect(screen.getByTestId('attention-row-detail')).toHaveTextContent('rm -rf build');
     expect(allow()).toBeInTheDocument();
+  });
+
+  it('cannot be allowed by its key before it was read to its end: the key leads to the command', () => {
+    eyes.on = false;
+    widths(100, 400);
+    const onSight = vi.fn();
+    render(<OneRow item={command('ls\nrm -rf build')} onSight={onSight} />);
+    act(() => { press?.('primary'); });
+    expect(screen.getByTestId('attention-row-detail')).toBeInTheDocument();
+    act(() => { press?.('primary'); });
+    expect(screen.getByLabelText('Command')).toHaveFocus();
+    expect(allow()).toHaveAttribute('aria-disabled', 'true');
+    expect(onSight).toHaveBeenLastCalledWith('approvals:a1:approval', 'whole');
   });
 });
 

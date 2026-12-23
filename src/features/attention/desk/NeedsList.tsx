@@ -5,7 +5,7 @@ import { LeadQuestion, QuestionRow } from './DeskQuestion';
 import { FlagRow } from './FlagRow';
 import { GroupRow } from './GroupRow';
 import { useHeldHeights, type HeldRow } from './heldRows';
-import { ItemRow } from './ItemRow';
+import { ItemRow, type Sight } from './ItemRow';
 import { LeadItem } from './LeadItem';
 import { PluginRow } from './PluginRow';
 import { lastWords, type DeskRow } from './rows';
@@ -30,12 +30,12 @@ export function NeedsList(props: NeedsListProps) {
     approveAll, answerQuestion, skipQuestion, questionsHeld, errorOf, clearError, handled, jumpOf,
   } = props;
   const { person, compact } = useDeskEnv();
-  // Which commands of a group are in view whole, as their rows measured it
-  const [sight, setSight] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  const onSight = useCallback((key: string, whole: boolean) => {
-    setSight((before) => (before.get(key) === whole ? before : new Map(before).set(key, whole)));
+  // How much of each command in a group can have been read, as their rows measured it
+  const [sight, setSight] = useState<ReadonlyMap<string, Sight>>(() => new Map());
+  const onSight = useCallback((key: string, now: Sight) => {
+    setSight((before) => (before.get(key) === now ? before : new Map(before).set(key, now)));
   }, []);
-  const inSight = (item: AttentionItem) => sight.get(item.key) ?? commandInSight(item);
+  const sightOf = (item: AttentionItem): Sight => (item.kind !== 'approval' ? 'read' : sight.get(item.key) ?? (commandInSight(item) ? 'whole' : 'cut'));
 
   const itemRow = (item: AttentionItem, inGroup = false) => {
     const { summary, summaryAwaited } = summaryFor(item);
@@ -96,14 +96,15 @@ export function NeedsList(props: NeedsListProps) {
           : itemRow(row.item);
       case 'group': {
         const { fold } = row;
+        const sights = fold.items.filter((item) => !pendingOf(item.key)).map(sightOf);
         return (
           <GroupRow
             key={key}
             fold={fold}
             open={fold.items.filter(({ key: one }) => !pendingOf(one)).length}
-            inSight={fold.items.every((item) => pendingOf(item.key) || inSight(item))}
+            sight={sights.includes('cut') ? 'cut' : sights.includes('whole') ? 'whole' : 'read'}
             onToggle={() => toggleKey(key)}
-            onReveal={() => revealKeys(fold.items.filter((item) => !inSight(item)).map((item) => item.key))}
+            onReveal={() => revealKeys(fold.items.filter((item) => sightOf(item) === 'cut').map((item) => item.key))}
             onAll={approveAll(fold)}
           >
             {fold.items.map((item) => {

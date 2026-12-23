@@ -535,8 +535,9 @@ describe('a command that needs an OK', () => {
     vi.useFakeTimers({ toFake: ['performance'] });
     FRESH.ms = 1000;
     try {
-      await show(ok({ command: Array.from({ length: 30 }, (_, line) => `step ${line}`).join('\n') }));
-      fireEvent.click(button('Allow once'));
+      const { change } = await show(ok({ id: 'one' }));
+      vi.advanceTimersByTime(1500);
+      fireEvent.click(button('Allow once'), { detail: 1 });
       await settle();
       change(ok({ id: 'two', command: 'npm run db:migrate' }));
       vi.advanceTimersByTime(150);

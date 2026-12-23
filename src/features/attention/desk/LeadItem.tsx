@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/Menu';
 import { TimeLeft } from '@/components/ui/TimeLeft';
 import { WordButton } from '@/components/ui/WordButton';
+import { goToCommand } from '@/features/approvals/goToCommand';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import type { PaneState } from '@/lib/paneState';
 import { cn } from '@/lib/utils';
@@ -104,7 +105,7 @@ export const LeadItem = memo(function LeadItem({ item, view, now, later, summary
     }
     // Still out of view: the keyboard goes to the command, where the arrows scroll it
     if (name === 'primary' && locked) {
-      document.querySelector<HTMLElement>('.desk-lead .command-text')?.focus();
+      goToCommand(document.querySelector('.desk-lead'));
       return true;
     }
     return runItemCommand(name, {

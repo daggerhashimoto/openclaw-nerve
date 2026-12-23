@@ -110,3 +110,26 @@ export function modelOptionLabels(
   }
   return labels;
 }
+
+/** Names whose letters a plain title case gets wrong. */
+const MODEL_WORDS: Record<string, string> = { gpt: 'GPT', glm: 'GLM', deepseek: 'DeepSeek', openai: 'OpenAI', oss: 'OSS' };
+
+/** `claude-sonnet-5-5` as people say it: Claude Sonnet 5.5. A date at the end is left out. */
+function nameFromId(id: string): string {
+  const words: string[] = [];
+  for (const part of id.replace(/@.*$/, '').replace(/-\d{8}$/, '').split(/[-_\s]+/).filter(Boolean)) {
+    const last = words.at(-1);
+    if (/^\d{1,2}$/.test(part) && last && /^\d{1,2}$/.test(last)) words[words.length - 1] = `${last}.${part}`;
+    else words.push(MODEL_WORDS[part.toLowerCase()] ?? part.charAt(0).toUpperCase() + part.slice(1));
+  }
+  return words.join(' ').replace(/\b(GPT|GLM) (?=\d)/, '$1-');
+}
+
+/**
+ * A model in as few words as tell it apart, for a row that has little room: "Sonnet 5.5". The
+ * catalog's own name when it is known, else what the id says. Claude's models go by their own names.
+ */
+export function shortModelName(ref: string, known?: Pick<ModelLabelSource, 'name'>): string {
+  const name = known?.name?.trim() || nameFromId(ref.slice(ref.lastIndexOf('/') + 1));
+  return name.replace(/^Claude (?=\S)/, '');
+}

@@ -419,7 +419,6 @@ export default function App({ onLogout }: AppProps) {
   } = useFilesColumn({
     compact: isCompactLayout,
     panelOpen,
-    panelWidth: panelOpen ? sidePanel.width : AGENTS_WIDTH,
     textSize: fontSize,
   });
   const filesCoverChat = filesShown && (isCompactLayout || filesOver);

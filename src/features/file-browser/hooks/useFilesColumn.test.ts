@@ -22,8 +22,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const agents = { compact: false, panelOpen: false, panelWidth: 360, textSize: 15 };
-const panel = { ...agents, panelOpen: true, panelWidth: 608 };
+const agents = { compact: false, panelOpen: false, textSize: 15 };
+const panel = { ...agents, panelOpen: true };
 
 function mount(options = agents) {
   return renderHook((props: typeof agents) => useFilesColumn(props), { initialProps: options });
@@ -97,6 +97,13 @@ describe('useFilesColumn', () => {
     expect(result.current.over).toBe(false);
     resizeTo(1087);
     expect(result.current.over).toBe(true);
+  });
+
+  it.each([1600, 1800, 1920])('never lies over the chat by itself, beside a panel of any width, at %i', (width) => {
+    windowWidth = width;
+    localStorage.setItem('nerve-file-tree-width', '400');
+    const { result } = mount(panel);
+    expect(result.current).toMatchObject({ shown: true, over: false });
   });
 
   it('measures the window in text of its own size', () => {

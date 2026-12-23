@@ -7,7 +7,7 @@
  * press brings it back until the next panel opens. On a compact layout it is a drawer.
  */
 import { useCallback, useState } from 'react';
-import { AGENTS_WIDTH } from '@/features/workspace/sidePanelState';
+import { AGENTS_WIDTH, PANEL_LEAST } from '@/features/workspace/sidePanelState';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 export const FILES_WIDTH = 248;
@@ -69,8 +69,6 @@ interface FilesColumnOptions {
   compact: boolean;
   /** One of the four wide tabs is open. */
   panelOpen: boolean;
-  /** Width of the side panel, in design pixels. */
-  panelWidth: number;
   /** Text size in pixels. */
   textSize: number;
 }
@@ -87,7 +85,7 @@ export interface FilesColumn {
   toggle: () => void;
 }
 
-export function useFilesColumn({ compact, panelOpen, panelWidth, textSize }: FilesColumnOptions): FilesColumn {
+export function useFilesColumn({ compact, panelOpen, textSize }: FilesColumnOptions): FilesColumn {
   const [away, setAway] = useState(readAway);
   const [width, setWidthState] = useState(readWidth);
   // Brought back by hand where it steps aside by itself, and the drawer of a compact layout
@@ -95,7 +93,9 @@ export function useFilesColumn({ compact, panelOpen, panelWidth, textSize }: Fil
 
   const roomWithPanel = !useNarrowerThan(ROOM_FOR_FILES_AND_PANEL, textSize);
   const room = !useNarrowerThan(ROOM_FOR_FILES, textSize);
-  const over = useNarrowerThan(CHAT_LEAST + width + panelWidth, textSize) && !compact;
+  // A panel that was dragged wide gives way to the chat (ResizablePanels), so only its least width
+  // counts here. In every window where Files stand by themselves that leaves the chat its own.
+  const over = useNarrowerThan(CHAT_LEAST + width + (panelOpen ? PANEL_LEAST : AGENTS_WIDTH), textSize) && !compact;
 
   const stepsAside = compact || !room || (panelOpen && !roomWithPanel);
   // A panel that opens, a window that gets too narrow and a change of layout each put it away again

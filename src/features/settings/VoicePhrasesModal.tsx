@@ -12,7 +12,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, Loader2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -22,7 +22,9 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { ToolButton } from '@/components/ui/ToolButton';
+import { SettingNote, SettingsPart } from './parts';
 
 interface VoicePhrasesModalProps {
   open: boolean;
@@ -58,43 +60,38 @@ function PhraseList({
   onChange,
   onAdd,
   onRemove,
-  placeholder,
+  name,
 }: {
   phrases: PhraseItem[];
   onChange: (index: number, value: string) => void;
   onAdd: () => void;
   onRemove: (index: number) => void;
-  placeholder: string;
+  /** What one of them is called: "Send phrase". */
+  name: string;
 }) {
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col items-start gap-[0.5333rem] pt-[0.5333rem]">
       {phrases.map((phrase, i) => (
-        <div key={phrase.id} className="flex items-center gap-2">
-          <input
+        <div key={phrase.id} className="flex w-full items-center gap-[0.2667rem]">
+          <Input
             type="text"
             value={phrase.value}
             onChange={e => onChange(i, e.target.value)}
-            className="cockpit-input h-11 flex-1 sm:h-[2.133rem]"
-            placeholder={`${placeholder} ${i + 1}...`}
+            aria-label={`${name} ${i + 1}`}
+            placeholder={`${name} ${i + 1}`}
             dir="auto"
           />
           {phrases.length > 1 && (
             <ToolButton
               icon={Trash2}
               onClick={() => onRemove(i)}
-              label={`Remove ${placeholder.toLowerCase()} ${i + 1}`}
+              label={`Remove ${name.toLowerCase()} ${i + 1}`}
             />
           )}
         </div>
       ))}
-      <Button
-        type="button"
-        onClick={onAdd}
-        variant="outline"
-        size="small"
-        className="w-fit"
-      >
-        <Plus size={14} /> Add
+      <Button onClick={onAdd} size="small" aria-label={`Add a ${name.toLowerCase()}`}>
+        <Plus aria-hidden="true" />Add
       </Button>
     </div>
   );
@@ -128,7 +125,7 @@ export function VoicePhrasesModal({
     const controller = new AbortController();
     fetch(`/api/voice-phrases/${languageCode}`, { signal: controller.signal })
       .then((r) => {
-        if (!r.ok) throw new Error(`Failed to load phrases (${r.status})`);
+        if (!r.ok) throw new Error(`Nerve answered with ${r.status}`);
         return r.json();
       })
       .then((data: PhrasesData) => {
@@ -143,7 +140,7 @@ export function VoicePhrasesModal({
         setWakePhrase('');
         setStopPhrases(toPhraseItems(['']));
         setCancelPhrases(toPhraseItems(['']));
-        setLoadError(err instanceof Error && err.message ? err.message : 'Failed to load voice phrases.');
+        setLoadError(err instanceof Error && err.message ? err.message : 'Nerve did not answer');
       });
 
     return () => controller.abort();
@@ -204,13 +201,13 @@ export function VoicePhrasesModal({
             // Fall back to raw response text when not valid JSON.
           }
         }
-        setSaveError(msg || 'Failed to save phrases');
+        setSaveError(msg || 'The phrases were not saved.');
         return;
       }
 
       onClose();
     } catch {
-      setSaveError('Failed to save phrases. Please try again.');
+      setSaveError('The phrases were not saved. Try again.');
     } finally {
       setSaving(false);
     }
@@ -218,109 +215,60 @@ export function VoicePhrasesModal({
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle className="text-[1.067rem] font-semibold text-foreground">
-            Voice phrases: {languageName}
-          </DialogTitle>
-          <DialogDescription className="text-[0.867rem] text-muted-foreground">
-            Set the phrases you'll say in {languageNativeName} to control voice input.
+      <DialogContent className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-[34rem]">
+        <DialogHeader className="gap-0 px-[1.6rem] pb-[1.0667rem] pt-[1.3333rem] text-left">
+          <DialogTitle>Voice phrases in {languageName}</DialogTitle>
+          <DialogDescription>
+            What you say{languageNativeName && languageNativeName !== languageName ? <> in {languageNativeName}</> : null} to start, send and cancel.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-[58vh] space-y-4 overflow-y-auto pr-1">
-            {loadError && (
-              <div role="alert" className="cockpit-note flex items-center justify-between gap-3" data-tone="danger">
-                <span className="text-[0.8rem] text-destructive">
-                  {loadError}. Retry before saving so existing phrases are not overwritten.
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="small"
-                  onClick={() => setRetryNonce((n) => n + 1)}
-                >
-                  Retry
-                </Button>
-              </div>
-            )}
-            {/* Wake Phrase */}
-            <section className="space-y-2">
-              <label className="cockpit-field-label block">
-                Wake phrase
-              </label>
-              <span className="cockpit-field-hint block">
-                One wake phrase per language. Leave empty to use the default phrase for this language.
-              </span>
-              <input
-                type="text"
-                value={wakePhrase}
-                onChange={(e) => setWakePhrase(e.target.value)}
-                className="cockpit-input h-11 sm:h-[2.133rem]"
-                placeholder="Wake phrase"
-                dir="auto"
-              />
-            </section>
-
-            {/* Stop (Send) Phrases */}
-            <section className="space-y-2 border-t border-border pt-4">
-              <label className="cockpit-field-label block">
-                Send phrases
-              </label>
-              <span className="cockpit-field-hint block">
-                Say one of these at the end to send your message.
-              </span>
-              <PhraseList
-                phrases={stopPhrases}
-                onChange={(i, v) => updatePhrase('stop', i, v)}
-                onAdd={() => addPhrase('stop')}
-                onRemove={(i) => removePhrase('stop', i)}
-                placeholder="Send phrase"
-              />
-            </section>
-
-            {/* Cancel Phrases */}
-            <section className="space-y-2 border-t border-border pt-4">
-              <label className="cockpit-field-label block">
-                Cancel phrases
-              </label>
-              <span className="cockpit-field-hint block">
-                Say one of these at the end to discard your message.
-              </span>
-              <PhraseList
-                phrases={cancelPhrases}
-                onChange={(i, v) => updatePhrase('cancel', i, v)}
-                onAdd={() => addPhrase('cancel')}
-                onRemove={(i) => removePhrase('cancel', i)}
-                placeholder="Cancel phrase"
-              />
-            </section>
-          </div>
-
-        <DialogFooter className="mt-1 items-center gap-2">
-          {saveError && (
-            <span className="text-[0.8rem] text-destructive sm:mr-auto">{saveError}</span>
+        <div className="min-h-0 flex-1 overflow-y-auto border-y border-border [--settings-side:1.6rem] [scrollbar-gutter:auto]!">
+          {loadError && (
+            <div className="px-[1.6rem] pt-[1.0667rem]">
+              <SettingNote state="error" role="alert" action={<Button size="small" onClick={() => setRetryNonce((n) => n + 1)}>Try again</Button>}>
+                The phrases did not load: {loadError}. Nothing can be saved until they do, so none are overwritten.
+              </SettingNote>
+            </div>
           )}
-          <Button
-            type="button"
-            onClick={onClose}
-            variant="outline"
-            size="row"
-            disabled={saving}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="main"
-            type="button"
-            onClick={handleSave}
-            disabled={saving || !loaded}
-            size="row"
-            className="min-w-[132px]"
-          >
-            {saving && <Loader2 size={14} className="animate-spin" />}
-            {saving ? 'Saving' : 'Save phrases'}
-          </Button>
+          <SettingsPart name="Wake phrase">
+            <p className="type-small">One for each language. Leave it empty for the usual one.</p>
+            <Input
+              type="text"
+              value={wakePhrase}
+              onChange={(e) => setWakePhrase(e.target.value)}
+              aria-label="Wake phrase"
+              placeholder="Wake phrase"
+              dir="auto"
+              className="mt-[0.5333rem]"
+            />
+          </SettingsPart>
+          <SettingsPart name="Send phrases">
+            <p className="type-small">Say one of them at the end to send your message.</p>
+            <PhraseList
+              phrases={stopPhrases}
+              onChange={(i, v) => updatePhrase('stop', i, v)}
+              onAdd={() => addPhrase('stop')}
+              onRemove={(i) => removePhrase('stop', i)}
+              name="Send phrase"
+            />
+          </SettingsPart>
+          <SettingsPart name="Cancel phrases">
+            <p className="type-small">Say one of them at the end to drop your message.</p>
+            <PhraseList
+              phrases={cancelPhrases}
+              onChange={(i, v) => updatePhrase('cancel', i, v)}
+              onAdd={() => addPhrase('cancel')}
+              onRemove={(i) => removePhrase('cancel', i)}
+              name="Cancel phrase"
+            />
+          </SettingsPart>
+        </div>
+
+        <DialogFooter className="px-[1.6rem] py-[1.0667rem]">
+          {saveError && <p role="alert" className="type-small self-center text-red-text sm:mr-auto">{saveError}</p>}
+          <Button onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="main" onClick={handleSave} disabled={!loaded} busy={saving}>Save phrases</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -27,11 +27,16 @@ export function levelWord(level: ResourceLevel): string {
 }
 
 export function levelTextClass(level: ResourceLevel): string {
-  return level === 'critical' ? 'text-destructive' : level === 'warning' ? 'text-operator-text' : 'text-foreground';
+  return level === 'critical' ? 'text-red-text' : level === 'warning' ? 'text-operator-text' : 'text-foreground';
 }
 
 export function levelFillClass(level: ResourceLevel): string {
-  return level === 'critical' ? 'bg-destructive' : level === 'warning' ? 'bg-operator' : 'bg-muted-foreground';
+  return level === 'critical' ? 'bg-red' : level === 'warning' ? 'bg-operator' : 'bg-muted-foreground';
+}
+
+/** The same for a {@link Meter}: grey while there is nothing to say. */
+export function levelMeterTone(level: ResourceLevel): 'red' | 'operator' | 'ran' {
+  return level === 'critical' ? 'red' : level === 'warning' ? 'operator' : 'ran';
 }
 
 const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const;

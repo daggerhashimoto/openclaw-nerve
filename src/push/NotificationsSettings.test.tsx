@@ -53,7 +53,7 @@ describe('NotificationsSettings', () => {
     );
     expect(enablePush).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status')).toHaveTextContent('Notifications are on for this device.');
-    expect(screen.getByRole('button', { name: 'Send test notification' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send a test notification' })).toBeInTheDocument();
   });
 
   it('shows the failure and stays off when permission is denied', async () => {
@@ -72,7 +72,7 @@ describe('NotificationsSettings', () => {
     sendTestPush.mockResolvedValue({ ok: true, message: 'Test notification sent.' });
 
     render(<NotificationsSettings />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Send test notification' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Send a test notification' }));
 
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Test notification sent.'));
     expect(sendTestPush).toHaveBeenCalledWith('https://fcm.googleapis.com/x');
@@ -101,10 +101,8 @@ describe('NotificationsSettings', () => {
 
     render(<NotificationsSettings />);
 
-    expect(screen.getByTestId('push-notifications-description')).toHaveTextContent(
-      "Calls ring through the Nerve app. Open Call setup from the app icon's long-press menu.",
-    );
-    expect(screen.queryByText(/does not support push/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/^Calls ring through the Nerve app\. .*Call setup/)).toBeInTheDocument();
+    expect(screen.queryByText(/cannot show push/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     expect(loadPushSnapshot).not.toHaveBeenCalled();
   });

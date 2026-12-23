@@ -55,7 +55,7 @@ describe('HostReadout', () => {
     const button = screen.getByRole('button', { name: /System resources/ });
     expect(button).toHaveTextContent('CPU 10%RAM 88% highDisk 97% critical');
     expect(button.querySelector('.text-operator-text')).toHaveTextContent('RAM 88% high');
-    expect(button.querySelector('.text-destructive')).toHaveTextContent('Disk 97% critical');
+    expect(button.querySelector('.text-red-text')).toHaveTextContent('Disk 97% critical');
     expect(button).toHaveAttribute('aria-label', expect.stringContaining('memory 88 percent, high'));
     expect(button).toHaveAttribute('title', expect.stringContaining('Disk is /'));
   });

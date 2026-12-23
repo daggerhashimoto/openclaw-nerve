@@ -8,6 +8,7 @@ const mockToggleSystemResources = vi.fn();
 let showSystemResources = false;
 const mockSetTheme = vi.fn();
 const applyAppearance = vi.fn();
+const tell = vi.fn();
 let performanceMode = false;
 let theme = 'nerve-dark';
 
@@ -58,6 +59,8 @@ describe('AppearanceSettings', () => {
     theme = 'nerve-dark';
     mockTogglePerformanceMode.mockClear();
     mockSetTheme.mockClear();
+    applyAppearance.mockReset().mockReturnValue(true);
+    tell.mockClear();
   });
 
   function openOptions(name: string): string[] {
@@ -66,26 +69,52 @@ describe('AppearanceSettings', () => {
     return within(listbox).getAllByRole('option').map((option) => option.textContent ?? '');
   }
 
-  it('previews Night choices without committing them and offers recovery on failure', () => {
-    theme = 'workbench-night';
-    applyAppearance.mockReturnValueOnce(false).mockReturnValueOnce(true);
-    render(<AppearanceSettings />);
-    const sample = screen.getByRole('group', { name: 'Sample conversation' });
-    openOptions('Select font size');
-    fireEvent.pointerDown(screen.getByRole('option', { name: '24px' }));
-    expect(sample).toHaveStyle({ fontSize: '24px' });
-    expect(document.documentElement.style.getPropertyValue('--font-size-base')).not.toBe('24px');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(sample).toHaveStyle({ fontSize: '15px' });
-    expect(applyAppearance).not.toHaveBeenCalled();
-    openOptions('Select theme');
-    fireEvent.pointerDown(screen.getByRole('option', { name: 'Workbench Paper' }));
-    expect(mockSetTheme).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t save');
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  it('applies a theme at once and offers the way back', () => {
+    render(<AppearanceSettings tell={tell} />);
+
+    expect(screen.getAllByRole('radio').map((theme) => theme.getAttribute('aria-label'))).toEqual(['Night', 'Daylight', 'Workbench Night', 'Workbench Paper']);
+    expect(screen.getByRole('radio', { name: 'Night' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'Workbench Paper' }));
+
     expect(applyAppearance).toHaveBeenLastCalledWith({ theme: 'workbench-paper', font: 'atkinson-hyperlegible', fontSize: 15 });
+    expect(tell).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'The theme is Workbench Paper.' }));
+    tell.mock.calls[0][0].undo();
+    expect(applyAppearance).toHaveBeenLastCalledWith({ theme: 'nerve-dark', font: 'atkinson-hyperlegible', fontSize: 15 });
+  });
+
+  it('says so when the browser does not keep a pick, and applies it for now', () => {
+    applyAppearance.mockReturnValueOnce(false);
+    render(<AppearanceSettings tell={tell} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Daylight' }));
+    expect(mockSetTheme).toHaveBeenCalledExactlyOnceWith('nerve-light');
+    expect(screen.getByRole('alert')).toHaveTextContent('This browser did not keep your choice');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Workbench Night' }));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('moves and picks with the arrows, as one stop of Tab', () => {
+    render(<AppearanceSettings tell={tell} />);
+    const night = screen.getByRole('radio', { name: 'Night' });
+
+    expect(screen.getAllByRole('radio').filter((theme) => theme.tabIndex === 0)).toEqual([night]);
+    night.focus();
+    fireEvent.keyDown(night, { key: 'ArrowRight' });
+    expect(applyAppearance).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'nerve-light' }));
+    expect(screen.getByRole('radio', { name: 'Daylight' })).toHaveFocus();
+  });
+
+  it('offers text sizes from 10 to 24, each with its way back', () => {
+    render(<AppearanceSettings tell={tell} />);
+
+    const sizes = openOptions('Text size');
+    expect(sizes[0]).toBe('10');
+    expect(sizes).toContain('15, the default');
+    expect(sizes.at(-1)).toBe('24');
+    fireEvent.pointerDown(screen.getByRole('option', { name: '24' }));
+    expect(applyAppearance).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 24 }));
+    expect(tell).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'The text size is 24.' }));
   });
 
   it('renders the performance mode toggle', () => {
@@ -110,7 +139,7 @@ describe('AppearanceSettings', () => {
   it('offers the status bar system resources readout, off until switched on', () => {
     render(<AppearanceSettings />);
 
-    const toggle = screen.getByRole('switch', { name: 'Show system resources in the status bar' });
+    const toggle = screen.getByRole('switch', { name: 'Host in the status bar' });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
 
     fireEvent.click(toggle);
@@ -123,71 +152,13 @@ describe('AppearanceSettings', () => {
 
     render(<AppearanceSettings />);
 
-    expect(screen.getByRole('switch', { name: 'Show system resources in the status bar' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: 'Host in the status bar' })).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('offers the four current themes and no style control', () => {
+  it('offers the Nerve default as the first font', () => {
     render(<AppearanceSettings />);
 
-    expect(screen.queryByRole('button', { name: 'Select style' })).toBeNull();
-    expect(openOptions('Select theme')).toEqual(['Night', 'Daylight', 'Workbench Night', 'Workbench Paper']);
-  });
-
-  it.each([
-    ['Select font size', 'Cancel'],
-    ['Select font size', 'Apply'],
-    ['Select font', 'Apply'],
-    ['Select theme', 'Cancel'],
-  ])('returns focus to %s after %s without replacing Appearance', (name, action) => {
-    theme = 'workbench-night';
-    if (action === 'Apply') applyAppearance.mockReturnValueOnce(true);
-    render(<AppearanceSettings />);
-    const selector = screen.getByRole('button', { name });
-    selector.focus();
-    for (const key of ['Enter', 'End', 'Enter']) fireEvent.keyDown(selector, { key });
-    const button = screen.getByRole('button', { name: action });
-    button.focus();
-    fireEvent.click(button);
-    expect(selector).toHaveFocus();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
-  });
-
-  it('keeps keyboard focus in Appearance across both selector replacements', () => {
-    const view = render(<AppearanceSettings />);
-    const trigger = screen.getByRole('button', { name: 'Select theme' });
-    expect(trigger).not.toHaveFocus();
-    trigger.focus();
-    for (const key of ['Enter', 'ArrowDown', 'ArrowDown', 'Enter']) {
-      fireEvent.keyDown(trigger, { key });
-    }
-    expect(mockSetTheme).toHaveBeenCalledWith('workbench-night');
-    theme = 'workbench-night';
-    view.rerender(<AppearanceSettings />);
-    const preview = screen.getByRole('button', { name: 'Select theme' });
-    expect(preview).toHaveFocus();
-    for (const key of ['Enter', 'End', 'Enter']) fireEvent.keyDown(preview, { key });
-    applyAppearance.mockReturnValueOnce(true);
-    const apply = screen.getByRole('button', { name: 'Apply' });
-    apply.focus();
-    fireEvent.click(apply);
-    theme = 'workbench-paper';
-    view.rerender(<AppearanceSettings />);
-    expect(screen.getByRole('button', { name: 'Select theme' })).toHaveFocus();
-  });
-
-  it('switches the theme through the Theme control', () => {
-    render(<AppearanceSettings />);
-
-    openOptions('Select theme');
-    fireEvent.pointerDown(screen.getByRole('option', { name: 'Daylight' }));
-
-    expect(mockSetTheme).toHaveBeenCalledExactlyOnceWith('nerve-light');
-  });
-
-  it('offers the Nerve default as the first UI font', () => {
-    render(<AppearanceSettings />);
-
-    expect(screen.getByRole('button', { name: 'Select font' })).toHaveTextContent('Nerve default');
+    expect(screen.getByRole('button', { name: 'Font' })).toHaveTextContent('Nerve default');
+    expect(openOptions('Font')[0]).toBe('Nerve default');
   });
 });

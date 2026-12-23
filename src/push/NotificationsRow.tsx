@@ -1,5 +1,6 @@
-import { Bell, BellOff } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { SettingNote, SettingRow } from '@/features/settings/parts';
 import { isNerveAndroidApp } from '@/pwa/nerveAndroid';
 import type { PushSnapshot, PushUnsupportedReason } from './subscription';
 import { usePushNotifications, type PushBusy, type PushNotice } from './usePushNotifications';
@@ -17,46 +18,30 @@ export interface NotificationsRowProps {
 function unsupportedCopy(reason: PushUnsupportedReason | undefined): string {
   switch (reason) {
     case 'dev-build':
-      return 'Notifications are available in the production build and the installed app.';
+      return 'Notifications work in the production build and in the installed app.';
     case 'insecure-context':
-      return 'Notifications need a secure (HTTPS) connection to Nerve.';
+      return 'Notifications need a secure connection to Nerve (HTTPS).';
     default:
-      return 'This browser does not support push notifications.';
+      return 'This browser cannot show push notifications.';
   }
 }
 
 function describe(snapshot: PushSnapshot | null): string {
-  if (!snapshot) return 'Checking this device…';
+  if (!snapshot) return 'Checking this device.';
   switch (snapshot.status) {
     case 'enabled':
-      return 'This device is notified when an agent calls or needs you, even when Nerve is closed.';
+      return 'This device tells you when an agent calls or needs you, also while Nerve is closed.';
     case 'disabled':
-      return 'Get notified on this device when an agent calls or needs you.';
+      return 'This device can tell you when an agent calls or needs you.';
     case 'denied':
-      return 'Blocked in your browser settings. Allow notifications for this site, then reload.';
+      return 'Your browser blocks them. Allow notifications for this site, then reload.';
     case 'unconfigured':
       return 'Push notifications are not set up on this server.';
     case 'ios-needs-install':
-      return 'On iPhone and iPad, notifications work from the Home Screen app. Tap Share, choose “Add to Home Screen”, then open Nerve from there.';
+      return 'On iPhone and iPad they work in the app on the Home Screen. Tap Share, choose “Add to Home Screen”, then open Nerve from there.';
     case 'unsupported':
       return unsupportedCopy(snapshot.reason);
   }
-}
-
-function RowHeading({ Icon, description }: { Icon: typeof Bell; description: string }) {
-  return (
-    <div className="flex min-w-0 items-start gap-3">
-      <Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" />
-      <div className="min-w-0">
-        <p className="text-[0.867rem] font-medium text-foreground" id="push-notifications-label">
-          Notifications
-        </p>
-        <p className="text-[0.8rem] text-muted-foreground" data-testid="push-notifications-description">
-          {description}
-        </p>
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -76,12 +61,14 @@ export function NotificationsRow({
   const status = snapshot?.status;
   const canToggle = status === 'enabled' || status === 'disabled';
   const enabled = status === 'enabled';
-  const Icon = enabled ? Bell : BellOff;
 
   return (
-    <div className="settings-row flex-col items-stretch gap-2">
-      <div className="flex items-start justify-between gap-3">
-        <RowHeading Icon={Icon} description={describe(snapshot)} />
+    <>
+      <SettingRow
+        label="Notifications"
+        labelId="push-notifications-label"
+        hint={<span data-testid="push-notifications-description">{describe(snapshot)}</span>}
+      >
         {canToggle && (
           <Switch
             checked={enabled}
@@ -90,30 +77,14 @@ export function NotificationsRow({
             aria-labelledby="push-notifications-label"
           />
         )}
-      </div>
-
+      </SettingRow>
       {enabled && (
-        <div className="pl-7">
-          <button
-            type="button"
-            onClick={onTest}
-            disabled={busy !== null}
-            className="cockpit-toolbar-button w-full justify-center sm:w-auto"
-          >
-            {busy === 'test' ? 'Sending…' : 'Send test notification'}
-          </button>
+        <div className="pb-[0.8rem]">
+          <Button size="small" onClick={onTest} busy={busy === 'test'} disabled={busy !== null && busy !== 'test'}>Send a test notification</Button>
         </div>
       )}
-
-      {notice && (
-        <p
-          role="status"
-          className={`pl-7 text-[0.8rem] ${notice.tone === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
-        >
-          {notice.text}
-        </p>
-      )}
-    </div>
+      {notice && <SettingNote state={notice.tone === 'error' ? 'error' : 'ran'} role="status">{notice.text}</SettingNote>}
+    </>
   );
 }
 
@@ -124,12 +95,10 @@ export function NotificationsRow({
  */
 function AppNotificationsRow() {
   return (
-    <div className="settings-row">
-      <RowHeading
-        Icon={Bell}
-        description="Calls ring through the Nerve app. Open Call setup from the app icon's long-press menu."
-      />
-    </div>
+    <SettingRow
+      label="Notifications"
+      hint="Calls ring through the Nerve app. Hold the app's icon and open Call setup to change how."
+    />
   );
 }
 

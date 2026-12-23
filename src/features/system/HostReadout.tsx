@@ -45,7 +45,7 @@ export function HostReadout({ onOpen, performanceMode = false }: HostReadoutProp
         const word = levelWord(level);
         return (
           <span key={part.key} className={level === 'ok' || stale ? undefined : levelTextClass(level)}>
-            {part.label} <span className="font-mono text-[0.8rem] tabular">{Math.round(part.percent)}%</span>
+            {part.label} <span className="type-mono text-inherit">{Math.round(part.percent)}%</span>
             {word && ` ${word}`}
           </span>
         );

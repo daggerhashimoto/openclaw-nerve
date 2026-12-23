@@ -1933,7 +1933,6 @@ export default function App({ onLogout }: AppProps) {
         <PanelErrorBoundary name="Settings">
           <Suspense fallback={null}>
             <SettingsDrawer
-              night
               open={settingsOpen}
               onClose={closeSettings}
               focus={settingsFocus}

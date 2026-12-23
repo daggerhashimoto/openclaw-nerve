@@ -161,11 +161,9 @@ describe('SettingsDrawer Escape', () => {
   it('makes the tab strip horizontally scrollable with 44px mobile touch targets', () => {
     renderDrawer();
     const tablist = screen.getByRole('tablist', { name: 'Settings categories' });
-    expect(tablist.className).toContain('overflow-x-auto');
-    for (const tab of screen.getAllByRole('tab')) {
-      expect(tab.className).toContain('shrink-0');
-      expect(tab.className).toContain('min-h-[44px]');
-    }
+    // tab-strip scrolls sideways, and its tabs are 44 high for a finger (styles/parts.css)
+    expect(tablist).toHaveClass('tab-strip');
+    for (const tab of screen.getAllByRole('tab')) expect(tab).toHaveClass('tab-strip-tab');
   });
 
   it('restores trigger focus on close and skips disabled tabs in the focus trap', () => {

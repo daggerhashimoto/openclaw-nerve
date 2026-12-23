@@ -234,6 +234,20 @@ function jobOf(result: unknown): CronJob | undefined {
   return isRecord(raw) && isRecord(raw.schedule) && (raw.id || raw.jobId) ? normalizeCronJob(raw) : undefined;
 }
 
+type JobsRead = { jobs: CronJob[] } | { failed: string } | { unsupported: true };
+
+async function readJobs(): Promise<JobsRead> {
+  try {
+    const res = await fetchGatewayRoute(CRONS_URL);
+    const data = await res.json().catch(() => null) as { ok?: boolean; result?: unknown; error?: string } | null;
+    if (isGatewayUnsupported(data)) return { unsupported: true };
+    if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
+    return { jobs: decodeCronJobs(data.result) };
+  } catch (err) {
+    return { failed: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /**
  * Hook to list, create, update, delete, and toggle cron jobs via the gateway API.
  * While `active` (the Crons tab is in view) the jobs are loaded again on a timer, so a run's result,
@@ -265,6 +279,11 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
     return message;
   }, []);
 
+  /** Every read of the list has a number. An answer counts while no newer one is in and no cron was changed since it was asked for. */
+  const reads = useRef({ last: 0, landed: 0, changed: 0 });
+  /** A cron was just changed here, so a list that was asked for before this moment may still have it as it was. */
+  const noteChange = useCallback(() => { reads.current.changed = reads.current.last; }, []);
+
   // A quiet load is a background reload: no spinner, and the banner only moves for its own failure
   const loadJobs = useCallback(async (quiet: boolean) => {
     if (!quiet) {
@@ -274,31 +293,41 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
     }
     inFlightRef.current += 1;
     try {
-      const res = await fetchGatewayRoute(CRONS_URL);
-      const data = await res.json().catch(() => null) as { ok?: boolean; result?: unknown; error?: string } | null;
-      if (isGatewayUnsupported(data)) {
-        setJobs([]);
+      for (;;) {
+        reads.current.last += 1;
+        const read = reads.current.last;
+        const answer = await readJobs();
+        const { last, landed, changed } = reads.current;
+        // It may have had news of other crons, so it is asked again, unless a newer read does that
+        if (read <= changed && read === last) continue;
+        if (read <= changed || read < landed) return;
+        reads.current.landed = read;
+        if ('unsupported' in answer) {
+          setJobs([]);
+          return;
+        }
+        if ('failed' in answer) {
+          loadErrorRef.current = answer.failed;
+          setLoadError(answer.failed);
+          setError(answer.failed);
+          return;
+        }
+        setJobs(answer.jobs);
+        loadedRef.current = true;
+        setLoaded(true);
+        setLoadError(null);
+        const failed = loadErrorRef.current;
+        if (failed !== null) {
+          loadErrorRef.current = null;
+          setError(current => (current === failed ? null : current));
+        }
         return;
       }
-      if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
-      setJobs(decodeCronJobs(data.result));
-      loadedRef.current = true;
-      setLoaded(true);
-      setLoadError(null);
-      const failed = loadErrorRef.current;
-      if (failed !== null) {
-        loadErrorRef.current = null;
-        setError(current => (current === failed ? null : current));
-      }
-    } catch (err) {
-      loadErrorRef.current = err instanceof Error ? err.message : String(err);
-      setLoadError(loadErrorRef.current);
-      setErrorState(err);
     } finally {
       inFlightRef.current -= 1;
       if (!quiet) setIsLoading(false);
     }
-  }, [setErrorState]);
+  }, []);
 
   // Takes no argument, so it can sit straight on an onClick
   const fetchJobs = useCallback(() => loadJobs(false), [loadJobs]);
@@ -351,6 +380,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
       });
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to toggle');
+      noteChange();
       // The answer has the time of the next run, which turning it on or off changes too
       const now = jobOf((data as { result?: unknown }).result);
       setJobs(prev => prev.map(j => j.id === id ? { ...j, enabled, ...(now?.id === id ? { nextRun: now.nextRun, configRevision: now.configRevision } : {}) } : j));
@@ -360,7 +390,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
       onRefused?.(reason);
       return false;
     }
-  }, [setErrorState]);
+  }, [noteChange, setErrorState]);
 
   const runJob = useCallback(async (id: string, onRefused?: (reason: string) => void) => {
     const at = Date.now();
@@ -375,6 +405,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
           ? 'This job is already running.'
           : `The job was not started${data.reason ? ` (${data.reason})` : ''}.`);
       }
+      noteChange();
       const runId = isRecord(data.result) && typeof data.result.runId === 'string' ? data.result.runId : undefined;
       for (const hear of [...readers]) hear(id, { at, ...(runId ? { runId } : {}) }, hear !== hearStart);
       return true;
@@ -383,7 +414,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
       onRefused?.(reason);
       return false;
     }
-  }, [hearStart, setErrorState]);
+  }, [hearStart, noteChange, setErrorState]);
 
   const fetchRuns = useCallback(async (id: string, onCoverage?: (note: string) => void): Promise<CronRun[]> => {
     try {
@@ -410,6 +441,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
       });
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string; result?: unknown } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to add cron');
+      noteChange();
       await fetchJobs();
       const made = jobOf(data.result);
       return { ok: true, ...(made ? { job: made } : {}) };
@@ -417,7 +449,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
       setErrorState(err);
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-  }, [fetchJobs, setErrorState]);
+  }, [fetchJobs, noteChange, setErrorState]);
 
   /** Changes parts of a job. With the revision it had when it was opened, a change made meanwhile is not overwritten. */
   const updateJob = useCallback(async (id: string, patch: Record<string, unknown>, revision?: string): Promise<CronSave> => {
@@ -433,19 +465,21 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
         return { ok: false, error: data.error ?? '', latest: normalizeCronJob(data.job) };
       }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to update cron');
+      noteChange();
       await fetchJobs();
       return { ok: true };
     } catch (err) {
       setErrorState(err);
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-  }, [fetchJobs, loadJobs, setErrorState]);
+  }, [fetchJobs, loadJobs, noteChange, setErrorState]);
 
   const deleteJob = useCallback(async (id: string, onRefused?: (reason: string) => void) => {
     try {
       const res = await fetch(`/api/crons/${encodeURIComponent(id)}`, { method: 'DELETE' });
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to delete');
+      noteChange();
       setJobs(prev => prev.filter(j => j.id !== id));
       return true;
     } catch (err) {
@@ -453,7 +487,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
       onRefused?.(reason);
       return false;
     }
-  }, [setErrorState]);
+  }, [noteChange, setErrorState]);
 
   const activeCount = jobs.filter(j => j.enabled).length;
 

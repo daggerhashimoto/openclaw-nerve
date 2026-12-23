@@ -397,6 +397,84 @@ describe('useCrons refreshing', () => {
     expect(jobsCalls()).toBe(3);
   });
 
+  describe('while a list is on its way', () => {
+    type Raw = ReturnType<typeof rawJob> & { name?: string };
+    let jobs: Raw[];
+    let held: Array<() => void>;
+    let holding: boolean;
+
+    beforeEach(() => {
+      jobs = [{ ...rawJob(), name: 'Old name' }, { ...rawJob(), id: 'cron-2' }];
+      held = [];
+      holding = false;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        const answer = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ ok: true, result }) });
+        if (url === '/api/crons') {
+          // What the gateway has at this moment, however long the answer takes
+          const list = { jobs: structuredClone(jobs) };
+          if (holding) await new Promise<void>((go) => { held.push(go); });
+          return answer(list);
+        }
+        const body = init?.body ? JSON.parse(String(init.body)) as { enabled?: boolean; patch?: Partial<Raw> } : {};
+        if (init?.method === 'DELETE') jobs = jobs.filter(({ id }) => id !== 'cron-1');
+        else jobs = jobs.map((job) => (job.id === 'cron-1' ? { ...job, ...body.patch, enabled: body.enabled ?? job.enabled } : job));
+        return answer({});
+      });
+    });
+
+    /** The tab with its first list, and a second one that was asked for and does not come yet. */
+    async function withPollOut() {
+      const { result } = renderHook(() => useCrons({ active: true }));
+      await advance(0);
+      holding = true;
+      await advance(POLL_MS);
+      expect(held).toHaveLength(1);
+      holding = false;
+      return result;
+    }
+    const letIn = () => act(async () => { held.shift()!(); });
+
+    it('keeps a cron off that was turned off after the list was asked for', async () => {
+      const result = await withPollOut();
+      await act(async () => { await result.current.toggleJob('cron-1', false); });
+      // News that the late list has not got either
+      jobs = [...jobs, { ...rawJob(), id: 'cron-3' }];
+      const asked = jobsCalls();
+      await letIn();
+      expect(result.current.jobs[0].enabled).toBe(false);
+      // So it was asked for once more, and not again after that
+      expect(jobsCalls()).toBe(asked + 1);
+      expect(result.current.jobs.map(({ id }) => id)).toEqual(['cron-1', 'cron-2', 'cron-3']);
+    });
+
+    it('does not bring a deleted cron back', async () => {
+      const result = await withPollOut();
+      await act(async () => { await result.current.deleteJob('cron-1'); });
+      await letIn();
+      expect(result.current.jobs.map(({ id }) => id)).toEqual(['cron-2']);
+    });
+
+    it('keeps the new name of a cron', async () => {
+      const result = await withPollOut();
+      await act(async () => { await result.current.updateJob('cron-1', { name: 'New name' }); });
+      expect(result.current.jobs[0].name).toBe('New name');
+      const asked = jobsCalls();
+      await letIn();
+      expect(result.current.jobs[0].name).toBe('New name');
+      // The save has read the list itself
+      expect(jobsCalls()).toBe(asked);
+    });
+
+    it('does not let an older list replace a newer one', async () => {
+      const result = await withPollOut();
+      jobs = jobs.slice(1);
+      await act(async () => { await result.current.fetchJobs(); });
+      expect(result.current.jobs).toHaveLength(1);
+      await letIn();
+      expect(result.current.jobs).toHaveLength(1);
+    });
+  });
+
   it('loads the jobs again a few seconds after Run now, whether or not the tab is in view', async () => {
     const { result } = renderHook(() => useCrons({ active: true }));
     await advance(0);

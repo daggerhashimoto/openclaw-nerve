@@ -74,6 +74,9 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-live-text': '#7FAAFF',
       '--color-operator': '#FFA567',
       '--color-operator-text': '#FFA567',
+      // The field while you write in it, and the words on Send
+      '--color-written': '#372A25',
+      '--color-send-ink': '#06080E',
       '--color-red': '#FF5A5A',
       '--color-red-text': '#FF7D78',
       '--color-red-edge': '#A93A3A',
@@ -164,6 +167,9 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-live-text': '#1A56D2',
       '--color-operator': '#FF9F55',
       '--color-operator-text': '#A04A0E',
+      // The field while you write in it, and the words on Send
+      '--color-written': '#FFEBD6',
+      '--color-send-ink': '#131722',
       '--color-red': '#C8322F',
       '--color-red-text': '#BE2C2A',
       '--color-red-edge': '#96231F',
@@ -254,6 +260,9 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-live-text': '#8EA9FF',
       '--color-operator': '#FFA567',
       '--color-operator-text': '#FFA567',
+      // The field while you write in it, and the words on Send
+      '--color-written': '#3C302B',
+      '--color-send-ink': '#111318',
       '--color-red': '#FF5A5A',
       '--color-red-text': '#FF7A75',
       '--color-red-edge': '#A93636',
@@ -344,6 +353,9 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-live-text': '#1348DC',
       '--color-operator': '#FF9F55',
       '--color-operator-text': '#A04A0E',
+      // The field while you write in it, and the words on Send
+      '--color-written': '#FCEEE3',
+      '--color-send-ink': '#1B1E24',
       '--color-red': '#BF3C27',
       '--color-red-text': '#BF3C27',
       '--color-red-edge': '#8F2A19',

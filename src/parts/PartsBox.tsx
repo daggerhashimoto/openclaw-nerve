@@ -7,7 +7,7 @@ import { BetterCard } from '@/features/chat/better/BetterCard';
 import type { BetterRun } from '@/features/chat/better/store';
 import { AttachedFiles } from '@/features/chat/box/AttachedFiles';
 import { BoxRow } from '@/features/chat/box/BoxRow';
-import { LampStrip } from '@/features/chat/box/LampStrip';
+import { LiveHorizon } from '@/features/chat/box/LiveHorizon';
 import { NeedFrame } from '@/features/chat/box/NeedFrame';
 import { FoldedQuestion } from '@/features/chat/box/QuestionNeed';
 import { FailedNeed, ReviewNeed } from '@/features/chat/box/RunNeeds';
@@ -87,10 +87,10 @@ const WAITING: Intervention = {
 
 const file = (id: string, name: string, more: Partial<StagedAttachment> = {}): StagedAttachment => ({ id, file: new File(['x'.repeat(2048)], name), origin: 'upload', mode: 'gateway_attachment', ...more });
 
-function Plate({ name, edge = 'operator', children }: { name: string; edge?: 'off' | 'live' | 'operator' | 'error'; children: ReactNode }) {
+function Plate({ name, lamp = 'operator', children }: { name: string; lamp?: 'off' | 'operator' | 'error'; children: ReactNode }) {
   return (
     <div className="parts-box">
-      <div className="box surface-plate" data-line="field" data-edge={edge}>{children}</div>
+      <div className="box"><Lamp className="box-lamp" state={lamp} />{children}</div>
       <span className="type-mono">{name}</span>
     </div>
   );
@@ -115,21 +115,21 @@ export function PartsBox() {
           <BoxRow mark={<Lamp state="off" />} actions={<><WordButton tone="ink">Use for this question</WordButton><WordButton>Write an answer instead</WordButton></>}>The question changed. Your draft is still here.</BoxRow>
         </Plate>
         <Plate name="command with a warning, and a long one">
-          <NeedFrame agent={AGENT} state="operator" title="Nora wants to run a command"><CommandOk approval={command('a', 'rm -r old-backups', { warning: 'It cannot be undone.' })} onDecide={nothing} main={false} /></NeedFrame>
-          <NeedFrame agent={AGENT} state="operator" title="Nora wants to run a command"><CommandOk approval={command('b', LONG, { cwd: '/home/nora', host: 'gateway' })} onDecide={nothing} error="The command still waits: timeout" /></NeedFrame>
+          <NeedFrame state="operator" title="Nora wants to run a command"><CommandOk approval={command('a', 'rm -r old-backups', { warning: 'It cannot be undone.' })} onDecide={nothing} main={false} /></NeedFrame>
+          <NeedFrame state="operator" title="Nora wants to run a command"><CommandOk approval={command('b', LONG, { cwd: '/home/nora', host: 'gateway' })} onDecide={nothing} error="The command still waits: timeout" /></NeedFrame>
         </Plate>
-        <div>
-          <LampStrip />
-          <Plate name="working, messages that wait, files" edge="live">
+        <div className="parts-horizon">
+          <LiveHorizon />
+          <Plate name="working, messages that wait, files" lamp="off">
             <WaitingMessages value={WAITING} />
             <AttachedFiles items={[file('a', 'holiday.txt'), file('b', 'a-film-that-is-much-too-large.mov', { error: '“a-film-that-is-much-too-large.mov” is larger than 5 MB.' })]} onRemove={nothing} onPreviewFailed={nothing} />
           </Plate>
         </div>
         <Plate name="to review">
-          <ReviewNeed agent={AGENT} review={{ id: 't', words: 'Two files changed, and the backup runs in a minute.', approve: nothing, sendBack: async () => true }} />
+          <ReviewNeed review={{ id: 't', words: 'Two files changed, and the backup runs in a minute.', approve: nothing, sendBack: async () => true }} />
         </Plate>
-        <Plate name="failed" edge="error">
-          <FailedNeed agent={AGENT} failure={{ what: 'Backup', reason: 'The disk is full', again: { label: 'Run now', press: async () => 'The run did not start. Nothing was changed.' }, see: { label: 'See the cron', press: nothing } }} />
+        <Plate name="failed" lamp="error">
+          <FailedNeed failure={{ what: 'Backup', reason: 'The disk is full', again: { label: 'Run now', press: async () => 'The run did not start. Nothing was changed.' }, see: { label: 'See the cron', press: nothing } }} />
         </Plate>
       </div>
     </section>

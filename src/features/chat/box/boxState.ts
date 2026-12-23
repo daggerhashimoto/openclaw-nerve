@@ -21,11 +21,11 @@ export function boxState({ working, ok, asks, review, failed }: BoxFacts): BoxSt
   return failed ? 'failed' : 'rest';
 }
 
-/** The color of the box's lower edge: the agent's state. */
-export function boxEdge(state: BoxState): PaneState {
+/** The lamp beside the box. It is yours, not the agent's: the equalizer says that the agent works. */
+export function boxLamp(state: BoxState): PaneState {
   switch (state) {
-    case 'working': return 'live';
     case 'failed': return 'error';
+    case 'working':
     case 'rest': return 'off';
     default: return 'operator';
   }

@@ -2,7 +2,7 @@ import {
   useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref,
 } from 'react';
-import { Mic, Paperclip, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Command, Mic, Paperclip, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Keycap } from '@/components/ui/Keycap';
 import { Lamp } from '@/components/ui/Lamp';
@@ -26,6 +26,7 @@ import { filterSlashCommands, getSlashCommandQuery, slashTokenEnd, type SlashCom
 import { hasResolvableLocalPath, markGatewayFiles } from './box/staging';
 import { useAttachments } from './box/useAttachments';
 import { useLeftAnswers } from './box/useLeftAnswers';
+import type { Column } from './box/useColumn';
 import { useVoiceDraft } from './box/useVoiceDraft';
 import { clearComposerDrafts, composerDraftFor, type StagedAttachment } from './composerDrafts';
 import { fileMimeType } from './gatewayAttachments';
@@ -39,14 +40,16 @@ export interface InputBarProps {
   onSend: SendMessage;
   /** What the box is for right now. It says so in the empty field and on the main button. */
   state?: BoxState;
-  /** Another button of the box is the blue one. */
+  /** Another button of the box is the filled one. */
   quietMain?: boolean;
-  /** The clock of the reply under way and its Stop. It takes the place of Send while the field is empty. */
+  /** The clock of the reply under way and its Stop, before Send. */
   running?: ReactNode;
-  /** Model and effort, before the main button. */
+  /** The list of what was asked in this chat. */
+  prompts?: ReactNode;
+  /** Model and effort, after the tools. */
   menus?: ReactNode;
-  /** The column is narrow: Commands stands in a menu with other things. */
-  narrow?: boolean;
+  /** How much room the column has. On a phone Commands stands in a menu with other things, and Send is its arrow. */
+  column?: Column;
   onWakeWordState?: (enabled: boolean, toggle: () => void) => void;
   /** Agent name for dynamic wake phrase (e.g., "Hey Helena") */
   agentName?: string;
@@ -71,7 +74,7 @@ const NOT_YET = 'Not sent';
 
 /** The field of the message box with its bar, and the lines above it that belong to the draft. */
 export function InputBar({
-  ref, onSend, question, state = 'rest', quietMain = false, running, menus, narrow = false,
+  ref, onSend, question, state = 'rest', quietMain = false, running, prompts, menus, column = 'wide',
   onWakeWordState, agentName = 'Agent', onOpenCommandPalette, backEnabled = true,
 }: InputBarProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -591,7 +594,6 @@ export function InputBar({
   const mainButton = (
     <Button
       variant={quietMain ? 'outline' : 'main'}
-      keycap="↵"
       busy={preparing}
       disabled={blocked}
       data-refused={sendError ? '' : undefined}
@@ -602,9 +604,15 @@ export function InputBar({
       data-stands={`${main} ${state === 'ok' || state === 'review' ? state : ''}`}
       onClick={() => { void handleSend(false); }}
     >
-      {main}
+      {main === 'Send' && column === 'slim' ? null : main}
+      {main === 'Send' && <ArrowUp aria-hidden="true" />}
     </Button>
   );
+  /** One quiet word on what helps right now. The equalizer and Stop say that the agent works. */
+  const hint = question ? 'Answer the question'
+    : stagedAttachments.length > 0 ? `${stagedAttachments.length} attached`
+      : !empty ? <><Keycap>⇧ Enter</Keycap> new line</>
+        : running || !onOpenCommandPalette ? null : <><Keycap>⌘K</Keycap> commands</>;
 
   return (
     <div className="box-write" {...dropHandlers}>
@@ -718,12 +726,6 @@ export function InputBar({
         }}
       />
       <div className="box-field">
-        <ToolButton
-          icon={Paperclip}
-          label={uploadsEnabled ? 'Attach photos or files' : 'Uploads disabled by configuration'}
-          disabled={!uploadsEnabled || Boolean(question?.secret)}
-          onClick={() => fileInputRef.current?.click()}
-        />
         {masked && answer ? (
           <SecretField
             ref={secretRef}
@@ -767,6 +769,12 @@ export function InputBar({
 
       <div className="box-bar">
         <ToolButton
+          icon={Paperclip}
+          label={uploadsEnabled ? 'Attach photos or files' : 'Uploads disabled by configuration'}
+          disabled={!uploadsEnabled || Boolean(question?.secret)}
+          onClick={() => fileInputRef.current?.click()}
+        />
+        <ToolButton
           icon={Mic}
           label={micLabel}
           aria-pressed={isRecording}
@@ -783,12 +791,17 @@ export function InputBar({
           </span>
         ) : voiceState === 'transcribing' ? (
           <span className="box-voice"><Lamp state="live" /><span className="text-live-text">Transcribing</span></span>
-        ) : onOpenCommandPalette && !narrow && (
-          <button type="button" className="tool" data-word="" title="Opens the command palette" onClick={onOpenCommandPalette}>
-            Commands<Keycap>⌘K</Keycap>
-          </button>
+        ) : (
+          <>
+            {prompts}
+            {onOpenCommandPalette && column !== 'slim' && (
+              <ToolButton icon={Command} label="Commands" title="Open the command palette (⌘K)" onClick={onOpenCommandPalette} />
+            )}
+            {menus}
+          </>
         )}
         <div className="box-end">
+          {!isRecording && hint && <span className="box-hint type-small">{hint}</span>}
           {allowBetter && !empty && (
             <ToolButton
               icon={Sparkles}
@@ -800,9 +813,8 @@ export function InputBar({
               onClick={better.start}
             />
           )}
-          {/* While voice records, its words need the room and nothing else is changed */}
-          {!isRecording && menus}
-          {running && empty && !preparing && !question && !undecided && !isRecording ? running : mainButton}
+          {!isRecording && running}
+          {mainButton}
         </div>
       </div>
     </div>

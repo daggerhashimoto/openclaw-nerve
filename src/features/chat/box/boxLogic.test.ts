@@ -4,7 +4,7 @@ import type { NativeApproval } from '@/features/attention/nativeApproval';
 import { approvalsOfChat, endWords } from '@/features/approvals/chatApprovals';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { PendingInput } from '../intervention';
-import { boxEdge, boxState, fieldWords } from './boxState';
+import { boxLamp, boxState, fieldWords } from './boxState';
 import { failureNote, failureTitle } from './failureWords';
 import { transcriptWaits } from './needs';
 import { columnOf } from './useColumn';
@@ -26,8 +26,8 @@ describe('what the box is for', () => {
     expect(boxState(NOTHING)).toBe('rest');
   });
 
-  it('lights its edge in the color of the state, and says in the field what it is for', () => {
-    expect(['rest', 'working', 'asks', 'ok', 'review', 'failed'].map((state) => boxEdge(state as 'rest'))).toEqual(['off', 'live', 'operator', 'operator', 'operator', 'error']);
+  it('lights the lamp beside it when something waits for you or failed, and says in the field what it is for', () => {
+    expect(['rest', 'working', 'asks', 'ok', 'review', 'failed'].map((state) => boxLamp(state as 'rest'))).toEqual(['off', 'off', 'operator', 'operator', 'operator', 'error']);
     expect(fieldWords('ok', 'Ada')).toBe('Or tell Ada what to do instead');
     expect(fieldWords('failed', 'Ada')).toBe('Message Ada');
   });

@@ -82,6 +82,13 @@ describe.each(themeNames)('%s', (name) => {
     }
   });
 
+  it('keeps your own words readable while you write them, and the words on Send', () => {
+    expect(contrast(color('heading'), color('written'))).toBeGreaterThanOrEqual(7);
+    expect(contrast(color('foreground'), color('written'))).toBeGreaterThanOrEqual(7);
+    expect(contrast(color('red-text'), color('written'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(color('send-ink'), color('operator'))).toBeGreaterThanOrEqual(7);
+  });
+
   it('writes code and the editor at 4.5 to 1 on their own grounds', () => {
     const own = (token: string) => shown(colors[`--${token}`]);
     for (const token of ['code-ink', 'code-muted', 'code-added', 'code-removed']) {

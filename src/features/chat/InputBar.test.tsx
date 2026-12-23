@@ -366,15 +366,19 @@ describe('InputBar', () => {
     });
   });
 
-  it('opens the command palette from the bar, with its key beside the word', () => {
+  it('opens the command palette from the bar, and says its key while the field is empty', () => {
     const onOpenCommandPalette = vi.fn();
     const { rerender } = render(<InputBar onSend={vi.fn()} onOpenCommandPalette={onOpenCommandPalette} />);
     const commands = screen.getByRole('button', { name: 'Commands' });
-    expect(commands).toHaveTextContent('⌘K');
+    expect(screen.getByText('⌘K')).toBeInTheDocument();
     fireEvent.click(commands);
     expect(onOpenCommandPalette).toHaveBeenCalledOnce();
-    // In a narrow column it stands in the menu with the other things
-    rerender(<InputBar onSend={vi.fn()} onOpenCommandPalette={onOpenCommandPalette} narrow />);
+    fireEvent.input(screen.getByLabelText('Message input'), { target: { value: 'a draft' } });
+    expect(screen.queryByText('⌘K')).not.toBeInTheDocument();
+    expect(screen.getByText('⇧ Enter')).toBeInTheDocument();
+    // On a phone it stands in the menu with the other things, and Send is its arrow
+    rerender(<InputBar onSend={vi.fn()} onOpenCommandPalette={onOpenCommandPalette} column="slim" />);
+    expect(screen.getByRole('button', { name: 'Send message' })).toHaveTextContent('');
     expect(screen.queryByRole('button', { name: 'Commands' })).not.toBeInTheDocument();
   });
 

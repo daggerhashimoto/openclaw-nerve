@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useRef, useState, type Ref } from 'react';
 import { Button } from '@/components/ui/button';
-import { RuleNode } from '@/components/ui/Diamond';
+import { Lamp } from '@/components/ui/Lamp';
 import { Toast } from '@/components/ui/Toast';
 import { useCommandOk } from '@/features/approvals/useCommandOk';
 import type { ApprovalDecision } from '@/features/attention/execApprovals';
@@ -8,14 +8,15 @@ import { useQuestionControl } from '@/features/questions/useQuestionControl';
 import { useFreshPress } from '@/hooks/useFreshPress';
 import { isFresh } from '@/lib/freshPress';
 import { ApprovalNeed, EndedCommand, FoldedApproval } from './box/ApprovalNeed';
-import { boxEdge, boxState } from './box/boxState';
+import { boxLamp, boxState } from './box/boxState';
 import './box/box.css';
 import type { FieldQuestion, SendMessage } from './box/field';
-import { LampStrip } from './box/LampStrip';
+import { LiveHorizon } from './box/LiveHorizon';
 import { ModelMenus, ModelNotes } from './box/ModelMenus';
 import type { BoxAgent } from './box/NeedFrame';
 import type { ChatNeeds } from './box/needs';
 import { FoldedQuestion, QuestionNeed } from './box/QuestionNeed';
+import { Prompts, type PromptsProps } from './box/Prompts';
 import { FailedNeed, ReviewNeed } from './box/RunNeeds';
 import { useColumn } from './box/useColumn';
 import { WaitingMessages } from './box/WaitingMessages';
@@ -37,6 +38,8 @@ export interface MessageBoxProps {
   intervention?: Intervention;
   /** What this chat waits for: questions, OKs, a failed run, a task to review. */
   needs?: ChatNeeds;
+  /** What was asked in this chat, for the list behind Prompts. */
+  prompts?: PromptsProps;
   onWakeWordState?: (enabled: boolean, toggle: () => void) => void;
   showCommandPaletteButton?: boolean;
   onOpenCommandPalette?: () => void;
@@ -51,7 +54,7 @@ const NO_NEEDS: ChatNeeds = {
 
 /** The whole foot of a chat: what the agent needs, what waits, and the field to write in. */
 export const MessageBox = memo(function MessageBox({
-  ref, agentName, agentLetters, agentId, onSend, onAbort, isGenerating, intervention, needs = NO_NEEDS, onWakeWordState,
+  ref, agentName, agentLetters, agentId, onSend, onAbort, isGenerating, intervention, needs = NO_NEEDS, prompts, onWakeWordState,
   showCommandPaletteButton = false, onOpenCommandPalette, backEnabled = true, performanceMode,
 }: MessageBoxProps) {
   const foot = useRef<HTMLDivElement>(null);
@@ -143,10 +146,11 @@ export const MessageBox = memo(function MessageBox({
 
   return (
     <div ref={foot} className="chat-foot" data-state={state}>
-      <RuleNode className="center-node left-0 top-0" />
       {needs.toast && <div className="box-toast"><Toast control={needs.toast} /></div>}
-      {state === 'working' && !needsYou && <LampStrip performanceMode={performanceMode} />}
-      <div className="box surface-plate" data-line="field" data-edge={needsYou ? 'operator' : boxEdge(state)}>
+      {state === 'working' && !needsYou && <LiveHorizon performanceMode={performanceMode} />}
+      <div className="box">
+        {/* In the margin, level with the first line. Your own light: dark until you write, or until something waits for you */}
+        <Lamp className="box-lamp" state={needsYou ? 'operator' : boxLamp(state)} />
         {over && !decidedHere.includes(over.approval.id) && <EndedCommand key={over.approval.id} ended={over} />}
         {waiting && (wantsOk ? (
           <ApprovalNeed
@@ -171,8 +175,8 @@ export const MessageBox = memo(function MessageBox({
             onLeave={focusField}
           />
         ) : <FoldedQuestion control={control} agent={agent} onOpen={openQuestion} />)}
-        {state === 'review' && review && <ReviewNeed key={review.id} agent={agent} review={review} />}
-        {state === 'failed' && failure && <FailedNeed key={`${failure.what} ${failure.at}`} agent={agent} failure={failure} />}
+        {state === 'review' && review && <ReviewNeed key={review.id} review={review} />}
+        {state === 'failed' && failure && <FailedNeed key={`${failure.what} ${failure.at}`} failure={failure} />}
         {intervention && <WaitingMessages value={intervention} />}
         <ModelNotes model={model} />
         <InputBar
@@ -181,7 +185,8 @@ export const MessageBox = memo(function MessageBox({
           question={field}
           state={state === 'ok' && !denies ? (isGenerating ? 'working' : 'rest') : state}
           quietMain={quietMain}
-          narrow={column !== 'wide'}
+          column={column}
+          prompts={prompts && <Prompts {...prompts} />}
           menus={<ModelMenus model={model} column={column} onCommands={commands} />}
           running={canStop && state === 'working' && (
             <>

@@ -847,6 +847,8 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-live-text: var(--live-text);
   --color-operator: var(--operator);
   --color-operator-text: var(--operator-text);
+  --color-written: var(--written);
+  --color-send-ink: var(--send-ink);
   --color-red: var(--red);
   --color-red-text: var(--red-text);
   --color-red-edge: var(--red-edge);

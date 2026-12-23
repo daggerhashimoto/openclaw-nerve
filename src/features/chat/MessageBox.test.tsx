@@ -81,8 +81,9 @@ const field = () => screen.getByLabelText('Message input') as HTMLTextAreaElemen
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const write = (text: string) => fireEvent.input(field(), { target: { value: text } });
 const press = (key: string, target: Element = field(), more: object = {}) => fireEvent.keyDown(target, { key, ...more });
-const box = () => document.querySelector('.box') as HTMLElement;
-const blue = () => [...document.querySelectorAll('.box [data-variant="main"]')].map((element) => element.textContent?.replace('↵', ''));
+const lamp = () => document.querySelector('.box-lamp');
+/** The filled buttons: there is one at a time. */
+const filled = () => [...document.querySelectorAll('.box [data-variant="main"]')].map((element) => element.textContent);
 const settle = () => act(async () => { await Promise.resolve(); });
 
 beforeEach(() => {
@@ -101,24 +102,25 @@ const running = (more: Partial<Intervention> = {}): Intervention => ({
 });
 
 describe('what the box is for', () => {
-  it('rests: a field for a message and a blue Send', async () => {
+  it('rests: a field for a message and Send', async () => {
     await show();
     expect(field()).toHaveAttribute('placeholder', 'Message Ada');
-    expect(box()).toHaveAttribute('data-edge', 'off');
-    expect(blue()).toEqual(['Send']);
+    expect(lamp()).toHaveAttribute('data-state', 'off');
+    expect(filled()).toEqual(['Send']);
   });
 
-  it('works: clock and Stop, and Send as soon as there is text', async () => {
+  it('works: the equalizer, the clock and Stop, and Send stays in its place', async () => {
     const onAbort = vi.fn();
     await show({ isGenerating: true, onAbort, intervention: running() });
-    expect(box()).toHaveAttribute('data-edge', 'live');
+    expect(lamp()).toHaveAttribute('data-state', 'off');
     expect(field()).toHaveAttribute('placeholder', 'Follow up with Ada');
     expect(screen.getByText('1:05')).toBeInTheDocument();
-    expect(screen.getByTestId('lamp-strip')).toBeInTheDocument();
+    expect(screen.getByTestId('live-horizon')).toBeInTheDocument();
     fireEvent.click(button('Stop this reply'));
     expect(onAbort).toHaveBeenCalledOnce();
+    expect(button('Send message')).toBeEnabled();
     write('one more thing');
-    expect(screen.queryByRole('button', { name: 'Stop this reply' })).toBeNull();
+    expect(button('Stop this reply')).toBeInTheDocument();
     press('Enter');
     await waitFor(() => expect(onSend).toHaveBeenCalledWith('one more thing', undefined, undefined));
   });
@@ -135,7 +137,9 @@ describe('what the box is for', () => {
       vi.advanceTimersByTime(1500);
       fireEvent.click(button('Send message'), { detail: 1 });
       await settle();
-      fireEvent.click(await screen.findByRole('button', { name: 'Stop this reply' }), { detail: 2 });
+      // Send does not make way for Stop, so the second press finds an empty field
+      fireEvent.click(button('Send message'), { detail: 2 });
+      await settle();
       expect(onAbort).not.toHaveBeenCalled();
       write('and that');
       press('Enter', field(), { repeat: true });
@@ -152,41 +156,41 @@ describe('what the box is for', () => {
   it('offers no Stop for a reply nobody may stop, and then sends', async () => {
     await show({ isGenerating: true, intervention: running({ canStop: false }) });
     expect(screen.queryByRole('button', { name: 'Stop this reply' })).toBeNull();
-    expect(blue()).toEqual(['Send']);
+    expect(filled()).toEqual(['Send']);
   });
 
-  it('draws no lamps in performance mode', async () => {
+  it('draws no equalizer in performance mode', async () => {
     await show({ isGenerating: true, performanceMode: true });
-    expect(screen.queryByTestId('lamp-strip')).toBeNull();
+    expect(screen.queryByTestId('live-horizon')).toBeNull();
   });
 
-  it('failed: says so with a red edge, and has one blue button', async () => {
+  it('failed: says so with a red lamp, and has one filled button', async () => {
     const again = vi.fn(async () => null);
     await show({ needs: { failure: { what: 'Inbox triage', at: Date.now() - 60_000, next: Date.now() + 60_000, again: { label: 'Run now', press: again } } } });
-    expect(box()).toHaveAttribute('data-edge', 'error');
+    expect(lamp()).toHaveAttribute('data-state', 'error');
     expect(screen.getByRole('heading')).toHaveTextContent(/^Inbox triage failed /);
     expect(screen.getByText(/^It tries again by itself /)).toBeInTheDocument();
-    expect(blue()).toEqual(['Run now']);
+    expect(filled()).toEqual(['Run now']);
     fireEvent.click(button('Run now'));
     await waitFor(() => expect(again).toHaveBeenCalledOnce());
   });
 
-  it('says why a run did not start, and keeps Send blue when there is nothing to press', async () => {
+  it('says why a run did not start, and keeps Send filled when there is nothing to press', async () => {
     const { change } = await show({ needs: { failure: { what: 'Inbox triage', again: { label: 'Run now', press: async () => 'The run did not start.' } } } });
     fireEvent.click(button('Run now'));
     expect(await screen.findByRole('alert')).toHaveTextContent('The run did not start.');
     change({ needs: { failure: { what: 'The last run', reason: 'The model was busy' } } });
     expect(screen.getByText('The model was busy.')).toBeInTheDocument();
-    expect(blue()).toEqual(['Send']);
+    expect(filled()).toEqual(['Send']);
   });
 
-  it('has the lamps only while it works, and lets go of them the moment performance mode is on', async () => {
+  it('has the equalizer only while it works, and lets go of it the moment performance mode is on', async () => {
     const { change } = await show();
-    expect(screen.queryByTestId('lamp-strip')).toBeNull();
+    expect(screen.queryByTestId('live-horizon')).toBeNull();
     change({ isGenerating: true, intervention: running() });
-    expect(screen.getByTestId('lamp-strip')).toBeInTheDocument();
+    expect(screen.getByTestId('live-horizon')).toBeInTheDocument();
     change({ isGenerating: true, intervention: running(), performanceMode: true });
-    expect(screen.queryByTestId('lamp-strip')).toBeNull();
+    expect(screen.queryByTestId('live-horizon')).toBeNull();
   });
 });
 
@@ -196,9 +200,9 @@ describe('a task to review', () => {
   it('approves, or sends back what is written', async () => {
     const task = review();
     await show({ needs: { review: task } });
-    expect(box()).toHaveAttribute('data-edge', 'operator');
+    expect(lamp()).toHaveAttribute('data-state', 'operator');
     expect(field()).toHaveAttribute('placeholder', 'Or tell Ada what to change');
-    expect(blue()).toEqual(['Approve']);
+    expect(filled()).toEqual(['Approve']);
     write('Name the test after the bug');
     fireEvent.click(button('Send back'));
     await waitFor(() => expect(task.sendBack).toHaveBeenCalledWith('Name the test after the bug'));
@@ -223,11 +227,11 @@ describe('a task to review', () => {
 describe('a question in the box', () => {
   it('takes the field for its own answer', async () => {
     const { gateway } = await show({ isGenerating: true, intervention: running() }, [asks([size])]);
-    expect(box()).toHaveAttribute('data-edge', 'operator');
+    expect(lamp()).toHaveAttribute('data-state', 'operator');
     expect(field()).toHaveAttribute('placeholder', 'Or write your own answer');
     expect(screen.getByText('11 min left')).toBeInTheDocument();
-    expect(screen.queryByTestId('lamp-strip')).toBeNull();
-    expect(blue()).toEqual(['Submit answer']);
+    expect(screen.queryByTestId('live-horizon')).toBeNull();
+    expect(filled()).toEqual(['Submit answer']);
     expect(button(/Submit answer/)).toBeDisabled();
     write('Medium');
     press('Enter');
@@ -311,7 +315,7 @@ describe('a question in the box', () => {
     expect(stop).not.toHaveBeenCalled();
     expect(screen.queryByRole('radiogroup')).toBeNull();
     expect(screen.getByText('How big?')).toBeInTheDocument();
-    expect(box()).toHaveAttribute('data-edge', 'operator');
+    expect(lamp()).toHaveAttribute('data-state', 'operator');
     // The box works as usual
     expect(field()).toHaveValue('');
     write('a message');
@@ -511,7 +515,7 @@ describe('a command that needs an OK', () => {
     expect(screen.getByText('It replaces what is there now.')).toBeInTheDocument();
     expect(screen.queryByText(/srv/)).toBeNull();
     expect(field()).toHaveAttribute('placeholder', 'Or tell Ada what to do instead');
-    expect(blue()).toEqual(['Allow once']);
+    expect(filled()).toEqual(['Allow once']);
     expect(screen.queryByRole('button', { name: 'More ways to allow it' })).toBeNull();
   });
 
@@ -681,11 +685,11 @@ describe('a command that needs an OK', () => {
 
   it('comes before a question, which stands below it as one line', async () => {
     const { gateway } = await show(ok(), [asks([size])]);
-    expect(blue()).toEqual(['Allow once']);
+    expect(filled()).toEqual(['Allow once']);
     const folded = screen.getByRole('group', { name: 'Ada asks a question' });
     expect(within(folded).getByText('How big?')).toBeInTheDocument();
     fireEvent.click(within(folded).getByRole('button', { name: 'Answer' }));
-    expect(blue()).toEqual(['Submit answer']);
+    expect(filled()).toEqual(['Submit answer']);
     expect(screen.queryByLabelText('Command')).toBeNull();
     write('Medium');
     press('Enter');

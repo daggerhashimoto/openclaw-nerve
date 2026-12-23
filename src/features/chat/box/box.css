@@ -1,22 +1,19 @@
-/* The message box: one plate at the foot of a chat. What the agent needs opens inside it, above the
-   field. --u is one design pixel; --box-lead is the first column, which lines up with the transcript. */
+/* The message box: one plate at the foot of a chat, as wide as the transcript above it. The field is on top, its
+   tools on one line below, and what the agent needs opens above both. --u is one design pixel; --box-lead is the
+   first column of a line with a mark. */
 @layer components {
   /* As high as what is open in it, and never higher than the column: then what the agent needs scrolls, and
      the field with its buttons stays */
   .chat-foot {
-    --box-lead: calc(63 * var(--u));
+    --box-lead: calc(38 * var(--u));
+    /* The quiet words, where the ground is warm */
+    --box-quiet: color-mix(in srgb, var(--color-foreground) 45%, var(--color-muted-foreground));
     display: flex;
     flex: 0 1 auto;
     flex-direction: column;
     min-height: 0;
-    padding: calc(20 * var(--u)) calc(24 * var(--u)) calc(24 * var(--u));
-  }
-  .chat-foot:has(> .lamp-strip) {
-    padding-top: calc(14 * var(--u));
-  }
-  .chat-foot > :is(.box, .lamp-strip) {
-    width: 100%;
-    max-width: calc(840 * var(--u));
+    /* The sides of the transcript: the box begins where its words begin */
+    padding: calc(6 * var(--u)) calc(88 * var(--u)) calc(14 * var(--u));
   }
   .box {
     position: relative;
@@ -24,9 +21,28 @@
     flex: 0 1 auto;
     flex-direction: column;
     min-height: 0;
+    border: 1px solid var(--color-plate-line);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-plate);
+    box-shadow: inset 0 1px 0 0 var(--color-plate-glint), var(--shadow-box);
+    transition: border-color var(--motion-state) var(--motion-ease);
   }
   .box > * {
     flex: none;
+  }
+
+  /* Your own light in the margin, level with the first line: dark until you write or something waits for you */
+  .box-lamp {
+    position: absolute;
+    top: calc(17 * var(--u));
+    left: calc(-24 * var(--u) - 1px);
+  }
+  .box:has(.box-write:focus-within, .box-text:not(:placeholder-shown)) {
+    border-color: color-mix(in srgb, var(--color-operator) 60%, transparent);
+  }
+  .box:has(.box-write:focus-within, .box-text:not(:placeholder-shown)) > .box-lamp[data-state='off'] {
+    background-color: var(--color-operator);
+    box-shadow: none;
   }
 
   /* What was just done with a task, above the rule */
@@ -38,31 +54,39 @@
     z-index: 5;
   }
 
-  /* === The lamp strip === */
-  .lamp-strip {
-    position: relative;
-    height: calc(31 * var(--u));
+  /* === The live horizon === */
+  .live-horizon {
+    --step: calc(14 * var(--u));
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    height: calc(16 * var(--step));
     overflow: hidden;
     pointer-events: none;
-    --lamps: repeating-linear-gradient(to top, black 0 calc(6 * var(--u)), transparent calc(6 * var(--u)) calc(8 * var(--u)));
+    opacity: 0.24;
+    mask-image:
+      linear-gradient(to top, black calc(100% - 9 * var(--step)), transparent 100%),
+      repeating-linear-gradient(to top, black 0 calc(10 * var(--u)), transparent calc(10 * var(--u)) var(--step));
+    mask-composite: intersect;
   }
-  .lamp-strip::before {
-    content: '';
-    position: absolute;
-    inset: 0 0 1px;
-    background: repeating-linear-gradient(90deg, var(--color-cell-off) 0 calc(6 * var(--u)), transparent calc(6 * var(--u)) calc(8 * var(--u)));
-    mask-image: var(--lamps);
+  /* It rises with the box, always eight cells above it, and in whole cells */
+  @supports (height: round(up, 1px, 1px)) {
+    .live-horizon {
+      height: round(up, 100% + 8 * var(--step), var(--step));
+    }
   }
-  .lamp-strip > i {
+  html[data-theme='light'] .live-horizon {
+    opacity: 0.16;
+  }
+  .live-horizon > i {
     position: absolute;
     bottom: 0;
-    width: calc(6 * var(--u));
-    height: calc(31 * var(--u));
+    width: calc(10 * var(--u));
+    height: 100%;
     background-color: var(--color-live);
-    mask-image: var(--lamps);
-    opacity: 0.8;
-    clip-path: inset(calc(24 * var(--u)) 0 0);
-    animation: lamps-a 5s step-end infinite;
+    animation: horizon-a 6s step-end infinite;
   }
 
   /* === What the agent needs === */
@@ -71,32 +95,30 @@
     min-height: calc(72 * var(--u));
   }
   .box-need {
-    display: grid;
-    grid-template-columns: var(--box-lead) minmax(0, 1fr);
-    max-height: min(52dvh, calc(620 * var(--u)));
-    padding: calc(18 * var(--u)) calc(20 * var(--u)) calc(20 * var(--u)) 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    border-bottom: 1px solid var(--color-border);
-    outline: none;
-    scrollbar-width: thin;
-  }
-  .box-need-key {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: calc(6 * var(--u));
-  }
-  .box-need-body {
     display: flex;
     flex-direction: column;
     gap: calc(12 * var(--u));
-    min-width: 0;
+    max-height: min(52dvh, calc(620 * var(--u)));
+    padding: calc(13 * var(--u)) calc(16 * var(--u)) calc(16 * var(--u));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-bottom: 1px solid var(--color-border);
+    border-radius: calc(3 * var(--u)) calc(3 * var(--u)) 0 0;
+    /* It waits for you, so it carries your light along its upper edge */
+    box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--color-operator) 55%, transparent);
+    outline: none;
+    scrollbar-width: thin;
   }
-  .box-need:has(.ask-options) > .box-need-body {
+  .box-need[data-tone='error'] {
+    box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--color-red) 55%, transparent);
+  }
+  .box-need > * {
+    flex: none;
+  }
+  .box-need:has(.ask-options) {
     gap: calc(14 * var(--u));
   }
-  .box-need.is-short > .box-need-body {
+  .box-need.is-short {
     gap: 0;
   }
   .box-need p {
@@ -120,6 +142,13 @@
     margin: 0;
     overflow-wrap: anywhere;
     white-space: pre-line;
+  }
+  /* On the line of the title when there is room, or under it, together */
+  .box-need-aside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: calc(4 * var(--u)) calc(16 * var(--u));
   }
   /* Folding is Escape's. The arrow shows with the pointer or the focus, and always where neither is */
   .box-fold {
@@ -261,6 +290,12 @@
     color: var(--color-red-text);
   }
 
+  /* The list behind Prompts: whole questions have more room than other menus */
+  .menu.prompts-menu {
+    width: calc(520 * var(--u));
+    max-width: calc(100vw - 16px);
+  }
+
   /* === Files === */
   .box-files {
     display: flex;
@@ -268,7 +303,7 @@
     gap: calc(8 * var(--u));
     max-height: calc(190 * var(--u));
     margin: 0;
-    padding: calc(12 * var(--u)) calc(20 * var(--u)) 0 var(--box-lead);
+    padding: calc(12 * var(--u)) calc(14 * var(--u)) 0;
     overflow-y: auto;
     list-style: none;
   }
@@ -335,6 +370,16 @@
   /* === The field === */
   .box-write {
     position: relative;
+    border-radius: 0 0 calc(3 * var(--u)) calc(3 * var(--u));
+    transition: background-color var(--motion-state) var(--motion-ease);
+  }
+  .box > .box-lamp + .box-write {
+    border-radius: calc(3 * var(--u));
+  }
+  /* While you are in it, it is warm: what you write is yours */
+  .box-write:is(:focus-within, :has(.box-text:not(:placeholder-shown))) {
+    background-color: var(--color-written);
+    --color-muted-foreground: var(--box-quiet);
   }
   .box-drop {
     position: absolute;
@@ -349,24 +394,15 @@
     color: var(--color-live-text);
     pointer-events: none;
   }
-  .box-field {
-    display: grid;
-    grid-template-columns: var(--box-lead) minmax(0, 1fr);
-    align-items: start;
-    padding: calc(11 * var(--u)) calc(20 * var(--u)) 0 0;
-  }
-  .box-field > .tool {
-    justify-self: center;
-  }
   .box-text {
     display: block;
     box-sizing: border-box;
     width: 100%;
-    /* One line to seven, with 3 above and below */
-    min-height: calc(32 * var(--u));
-    max-height: calc(188 * var(--u));
+    /* One line to seven, with 11 above and 8 below */
+    min-height: calc(45 * var(--u));
+    max-height: calc(201 * var(--u));
     margin: 0;
-    padding: calc(3 * var(--u)) 0;
+    padding: calc(11 * var(--u)) calc(14 * var(--u)) calc(8 * var(--u));
     border: 0;
     background: transparent;
     font-family: var(--font-sans);
@@ -389,40 +425,46 @@
     opacity: 1;
   }
   .box-spoken {
-    grid-column: 2;
     max-height: calc(80 * var(--u));
-    padding-bottom: calc(4 * var(--u));
+    padding: 0 calc(14 * var(--u)) calc(6 * var(--u));
     overflow-y: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
-  /* === The bar === */
+  /* === The bar: quiet tools on the left, a hint and Send on the right === */
   .box-bar {
     display: flex;
     align-items: center;
     gap: calc(2 * var(--u));
-    padding: calc(6 * var(--u)) calc(12 * var(--u)) calc(14 * var(--u)) calc(var(--box-lead) - 8 * var(--u));
+    padding: calc(4 * var(--u)) calc(5 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .box-write:is(:focus-within, :has(.box-text:not(:placeholder-shown))) > .box-bar {
+    border-top-color: color-mix(in srgb, var(--color-operator) 16%, transparent);
   }
   .box-end {
     display: flex;
-    min-width: 0;
+    flex: none;
     align-items: center;
     justify-content: flex-end;
-    gap: calc(2 * var(--u));
+    gap: calc(4 * var(--u));
     margin-left: auto;
   }
-  /* Large words on a small phone: the buttons need the first column as well, and a second line if that is not enough */
-  @container chat (max-width: 18rem) {
-    .box-bar {
-      flex-wrap: wrap;
-      row-gap: calc(6 * var(--u));
-      padding-left: calc(8 * var(--u));
-    }
-  }
-  .box-end > .tool {
+  .box-bar > .tool[data-word] {
     flex: 0 1 auto;
     min-width: calc(32 * var(--u));
+  }
+  .box-bar .tool svg:not(.box-caret) {
+    width: calc(16 * var(--u));
+    height: calc(16 * var(--u));
+  }
+  .box-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(6 * var(--u));
+    margin-right: calc(8 * var(--u));
+    white-space: nowrap;
   }
   .box-picked {
     min-width: 0;
@@ -434,14 +476,27 @@
     width: calc(10 * var(--u));
     height: calc(10 * var(--u));
   }
-  .btn.box-main {
-    margin-left: calc(8 * var(--u));
+  .box-end .btn {
+    height: calc(32 * var(--u));
+    padding-inline: calc(12 * var(--u));
+  }
+  /* Yours is the warm one: Send, and what stands in its place while you answer */
+  .btn.box-main[data-variant='main'] {
+    border-color: var(--color-operator);
+    background-color: var(--color-operator);
+    box-shadow: inset 0 -2px 0 0 color-mix(in srgb, var(--color-operator) 68%, black);
+    color: var(--color-send-ink);
+  }
+  .btn.box-main[data-variant='main']:hover:not([aria-disabled='true']) {
+    border-color: var(--color-operator);
+    background-color: color-mix(in srgb, var(--color-operator) 90%, white);
+    box-shadow: none;
   }
   .btn.box-main[data-refused] {
     border-color: var(--color-red);
   }
   .box-clock {
-    margin: 0 calc(12 * var(--u)) 0 calc(10 * var(--u));
+    margin: 0 calc(8 * var(--u));
   }
   .box-voice {
     display: flex;
@@ -513,10 +568,21 @@
   }
 
   /* === Less room === */
-  @container chat (width <= 41.3333rem) {
-    .chat-foot {
-      --box-lead: calc(51 * var(--u));
+  @container chat (width < 68rem) {
+    .box-hint {
+      display: none;
     }
+  }
+  @container chat (width < 57.3333rem) {
+    .chat-foot {
+      padding-right: calc(24 * var(--u));
+      padding-left: calc(48 * var(--u));
+    }
+    .box-tool-word {
+      display: none;
+    }
+  }
+  @container chat (width <= 41.3333rem) {
     /* Descriptions go under their labels */
     .box .option-list[data-size='44'] .option {
       grid-template-columns: calc(22 * var(--u)) minmax(0, 1fr);
@@ -538,15 +604,15 @@
   }
   @container chat (width <= 29.3333rem) {
     .chat-foot {
-      --box-lead: calc(47 * var(--u));
       padding-inline: calc(12 * var(--u));
       padding-bottom: calc(12 * var(--u));
     }
-    .box-need {
-      padding-right: calc(12 * var(--u));
+    /* No margin is left to stand in */
+    .box-lamp {
+      display: none;
     }
-    .box-field {
-      padding-right: calc(12 * var(--u));
+    .box-need {
+      padding-inline: calc(12 * var(--u));
     }
     .box-row {
       padding-right: calc(12 * var(--u));
@@ -561,10 +627,17 @@
       padding-left: 0;
     }
   }
-  @media (width < 48rem) {
-    .chat-foot {
-      padding-top: calc(12 * var(--u));
-      padding-bottom: calc(12 * var(--u));
+  /* The smallest phones have no room for the clock beside Stop; the running step above has one */
+  @container chat (width < 24rem) {
+    .box-clock {
+      display: none;
+    }
+  }
+  /* Large words on a small phone: a second line for the buttons */
+  @container chat (max-width: 18rem) {
+    .box-bar {
+      flex-wrap: wrap;
+      row-gap: calc(4 * var(--u));
     }
   }
   /* No pointer rests anywhere, and a finger needs room */
@@ -572,15 +645,14 @@
     .box-fold {
       opacity: 1;
     }
-    .box-bar .btn,
+    .box-end .btn {
+      min-width: 44px;
+    }
+    .box-end .btn,
     .box-need .btn,
     .box-row .btn,
     .slash-row {
       min-height: 44px;
-    }
-    /* The tool grew to 44, the line of the field did not */
-    .box-field > .tool {
-      margin-top: calc(16 * var(--u) - 22px);
     }
     .box-text,
     .box-row-field {
@@ -589,28 +661,52 @@
   }
 }
 
-@keyframes lamps-a {
-  0% { clip-path: inset(calc(24 * var(--u)) 0 0); }
-  16% { clip-path: inset(calc(16 * var(--u)) 0 0); }
-  30% { clip-path: inset(calc(8 * var(--u)) 0 0); }
-  42% { clip-path: inset(calc(16 * var(--u)) 0 0); }
-  58% { clip-path: inset(calc(24 * var(--u)) 0 0); }
-  74% { clip-path: inset(calc(31 * var(--u)) 0 0); }
-  88% { clip-path: inset(calc(24 * var(--u)) 0 0); }
+/* Bars step from height to height in whole cells: a meter, not a pulse */
+@keyframes horizon-a {
+  0% { transform: translateY(calc(6 * var(--step))); }
+  10% { transform: translateY(calc(3 * var(--step))); }
+  20% { transform: translateY(calc(5 * var(--step))); }
+  30% { transform: translateY(calc(1 * var(--step))); }
+  40% { transform: translateY(calc(4 * var(--step))); }
+  50% { transform: translateY(0); }
+  60% { transform: translateY(calc(7 * var(--step))); }
+  70% { transform: translateY(calc(2 * var(--step))); }
+  80% { transform: translateY(calc(8 * var(--step))); }
+  90% { transform: translateY(calc(4 * var(--step))); }
 }
-@keyframes lamps-b {
-  0% { clip-path: inset(calc(31 * var(--u)) 0 0); }
-  20% { clip-path: inset(calc(24 * var(--u)) 0 0); }
-  38% { clip-path: inset(calc(16 * var(--u)) 0 0); }
-  52% { clip-path: inset(calc(24 * var(--u)) 0 0); }
-  70% { clip-path: inset(calc(31 * var(--u)) 0 0); }
+@keyframes horizon-b {
+  0% { transform: translateY(calc(4 * var(--step))); }
+  10% { transform: translateY(calc(7 * var(--step))); }
+  20% { transform: translateY(calc(2 * var(--step))); }
+  30% { transform: translateY(calc(6 * var(--step))); }
+  40% { transform: translateY(calc(1 * var(--step))); }
+  50% { transform: translateY(calc(5 * var(--step))); }
+  60% { transform: translateY(calc(3 * var(--step))); }
+  70% { transform: translateY(calc(9 * var(--step))); }
+  80% { transform: translateY(0); }
+  90% { transform: translateY(calc(7 * var(--step))); }
 }
-@keyframes lamps-c {
-  0% { clip-path: inset(calc(24 * var(--u)) 0 0); }
-  12% { clip-path: inset(calc(8 * var(--u)) 0 0); }
-  22% { clip-path: inset(0); }
-  34% { clip-path: inset(calc(16 * var(--u)) 0 0); }
-  50% { clip-path: inset(calc(24 * var(--u)) 0 0); }
-  78% { clip-path: inset(calc(16 * var(--u)) 0 0); }
-  90% { clip-path: inset(calc(31 * var(--u)) 0 0); }
+@keyframes horizon-c {
+  0% { transform: translateY(calc(8 * var(--step))); }
+  10% { transform: translateY(calc(5 * var(--step))); }
+  20% { transform: translateY(calc(9 * var(--step))); }
+  30% { transform: translateY(calc(3 * var(--step))); }
+  40% { transform: translateY(calc(7 * var(--step))); }
+  50% { transform: translateY(calc(6 * var(--step))); }
+  60% { transform: translateY(calc(10 * var(--step))); }
+  70% { transform: translateY(calc(4 * var(--step))); }
+  80% { transform: translateY(calc(6 * var(--step))); }
+  90% { transform: translateY(calc(11 * var(--step))); }
+}
+@keyframes horizon-d {
+  0% { transform: translateY(calc(2 * var(--step))); }
+  10% { transform: translateY(calc(4 * var(--step))); }
+  20% { transform: translateY(0); }
+  30% { transform: translateY(calc(5 * var(--step))); }
+  40% { transform: translateY(calc(3 * var(--step))); }
+  50% { transform: translateY(calc(8 * var(--step))); }
+  60% { transform: translateY(calc(4 * var(--step))); }
+  70% { transform: translateY(calc(1 * var(--step))); }
+  80% { transform: translateY(calc(6 * var(--step))); }
+  90% { transform: translateY(calc(3 * var(--step))); }
 }

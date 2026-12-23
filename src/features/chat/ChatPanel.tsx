@@ -356,6 +356,13 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   }, [turns, turnsAbove]);
   const pinnedTurns = useMemo(() => new Set(rulerTurns.filter((turn) => isPinned(turn, pins.keys)).map((turn) => turn.key)), [rulerTurns, pins.keys]);
 
+  const canReadOlder = Boolean(olderUnsearched && onReadOlder);
+  const loadingOlder = olderHistory.state === 'loading';
+  /** What was asked here, for the ruler and for the list behind Prompts. */
+  const prompts = useMemo(() => ({
+    turns: rulerTurns, pinned: pinnedTurns, onGo: goToTurn, onOlder: canReadOlder ? () => { onReadOlder?.(); } : undefined, loadingOlder,
+  }), [rulerTurns, pinnedTurns, goToTurn, canReadOlder, onReadOlder, loadingOlder]);
+
   // The first message says itself that the chat begins there. Whoever came up to it page by page is told.
   const [pagedRoom, setPagedRoom] = useState<string | undefined | null>(null);
   if (hasMore && pagedRoom !== roomKey) setPagedRoom(roomKey);
@@ -450,12 +457,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
 
         <Ruler
           key={roomKey}
-          turns={rulerTurns}
-          pinned={pinnedTurns}
+          {...prompts}
           scroller={scrollRef}
-          onGo={goToTurn}
-          onOlder={olderUnsearched && onReadOlder ? () => { onReadOlder(); } : undefined}
-          loadingOlder={olderHistory.state === 'loading'}
         />
 
         {place.away && (
@@ -475,6 +478,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         isGenerating={isGenerating}
         intervention={intervention}
         needs={needs}
+        prompts={prompts}
         onWakeWordState={onWakeWordState}
         showCommandPaletteButton={showCommandPaletteButton}
         onOpenCommandPalette={onOpenCommandPalette}

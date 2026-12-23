@@ -42,11 +42,10 @@ interface ApprovalNeedProps {
 
 /** A command or a plugin that waits for an OK, at the top of the box. */
 export function ApprovalNeed({ agent, waiting, command, onDecide, disabled, place, reloadPlugins, onLeave }: ApprovalNeedProps) {
-  if (waiting.kind === 'plugin') return <PluginNeed agent={agent} plugin={waiting.plugin} place={place} reload={reloadPlugins} onLeave={onLeave} />;
+  if (waiting.kind === 'plugin') return <PluginNeed plugin={waiting.plugin} place={place} reload={reloadPlugins} onLeave={onLeave} />;
   const title = `${agent.name} wants to run a command`;
   return (
     <NeedFrame
-      agent={agent}
       state="operator"
       title={title}
       aria-label={title}
@@ -63,7 +62,6 @@ export function ApprovalNeed({ agent, waiting, command, onDecide, disabled, plac
 }
 
 interface PluginNeedProps {
-  agent: BoxAgent;
   plugin: NativeApproval;
   place: Place;
   reload: () => void;
@@ -74,12 +72,11 @@ function PluginNeed({ plugin, ...props }: PluginNeedProps) {
   return <PluginFrame key={usePluginReviewKey(plugin)} plugin={plugin} {...props} />;
 }
 
-function PluginFrame({ agent, plugin, place, reload, onLeave }: PluginNeedProps) {
+function PluginFrame({ plugin, place, reload, onLeave }: PluginNeedProps) {
   const control = usePluginReview(plugin, reload);
   if (!control.visible) return null;
   return (
     <NeedFrame
-      agent={agent}
       state="operator"
       title={plugin.title}
       aria-label={plugin.title}

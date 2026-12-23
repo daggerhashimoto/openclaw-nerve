@@ -24,6 +24,8 @@ colors:
   live-text: "#8EA9FF"
   operator: "#FFA567"
   operator-text: "#FFA567"
+  written: "#3C302B"
+  send-ink: "#111318"
   red: "#FF5A5A"
   red-text: "#FF7A75"
   red-edge: "#A93636"
@@ -97,6 +99,8 @@ colors:
   paper-live-text: "#1348DC"
   paper-operator: "#FF9F55"
   paper-operator-text: "#A04A0E"
+  paper-written: "#FCEEE3"
+  paper-send-ink: "#1B1E24"
   paper-red: "#BF3C27"
   paper-red-text: "#BF3C27"
   paper-red-edge: "#8F2A19"
@@ -271,7 +275,7 @@ There are four palettes, Workbench Night (the default), Workbench Paper, Night a
 **In ten lines**
 1. One weight. Size, face and color carry the order.
 2. Blue works or is picked, orange waits for you, red failed. Everything else is grey.
-3. One blue button at a time.
+3. One filled button at a time: blue, and orange for Send.
 4. One sheet with thin rules, and a diamond where rules cross. No boxes around boxes.
 5. An agent is a letter on a key. What it does is the key's color.
 6. Nothing moves under the pointer when something arrives, ends or loads.
@@ -306,7 +310,7 @@ Blue has two meanings, so the form tells them apart. Solid blue with white lette
 
 ### Roles
 
-- **Ground and surfaces:** `background` is the sheet everything lies on. `plate` is a card or the message box, `plate-line` its line, `plate-rest` a finished card. `popover` is what floats: toasts, menus, windows, a card in the hand. `card` is a page that stands beside the board. `sheet` is the faint fill of keys, chips and fields, `sheet-soft` the fainter one behind answers to a question.
+- **Ground and surfaces:** `background` is the sheet everything lies on. `plate` is a card or the message box, `plate-line` its line, `plate-rest` a finished card, `written` the message box while the operator writes in it. `popover` is what floats: toasts, menus, windows, a card in the hand. `card` is a page that stands beside the board. `sheet` is the faint fill of keys, chips and fields, `sheet-soft` the fainter one behind answers to a question.
 - **Rows:** `hover` under the pointer, `picked` for the open or picked row, `picked-edge` for the outline of a place to drop.
 - **Words:** `foreground` is ink, `heading` is for titles, names and what is picked, `muted-foreground` for second lines, labels and times. `live-text`, `operator-text` and `red-text` are words about a state. `info` is for links and blue words that are not a state, and for the line of a field in use; `info-line` is the line under a link.
 - **Lines:** `border` for rules, `input` for fields and the message box, `edge` for diamonds, list marks and lines of steps, `edge-soft` for outlined buttons, keys and chips. `pane-off` and `pane-edge` fill and outline hollow lamps, diamonds and nodes.
@@ -324,7 +328,7 @@ Blue has two meanings, so the form tells them apart. Solid blue with white lette
 
 **The Dark History Rule.** A list of finished work keeps every lamp dark or grey, and keys at rest. Only a row whose state still matters has a color: a cron that still fails, a run whose failure nobody has seen, a chat that waits. A failed run that was put off, or replaced by a newer run, stays dark and says how it ended ("Failed 13:40").
 
-**The Window Rule.** Where the operator writes, the line turns blue, and that is the whole focus mark of a field. The message box does the same; its lower edge shows the agent's state: grey at rest, blue at work, orange when it waits for you, red after a failure.
+**The Window Rule.** Where the operator writes, the line turns blue, and that is the whole focus mark of a field. The message box is the exception, because what is written there goes out as the operator's own: it turns warm, and its lamp in the margin lights.
 
 ## Typography
 
@@ -442,7 +446,7 @@ Every part is in `src/components/ui`, with its states, keys, labels and tests. I
 The focus ring is 3 wide, blue, and 2 away from the control. In rows that touch it lies 3 inside (`focus-inside`). What shows under the pointer also shows with the focus.
 
 ### Named Rules
-**The One Main Button Rule.** One blue main button on a screen at a time: the thing to do next. In a chat that is Send; when a question or a command waits, it is the answer to that, and Send is outlined. Orange never fills a button; it only says that something waits.
+**The One Main Button Rule.** One filled button on a screen at a time: the thing to do next. It is blue everywhere but in the message box, where Send and Submit answer are orange, because they are the operator's own voice. When a command, a review or a failed run has a button of its own, that one is filled and Send is outlined.
 
 **The Action Tier Rule.** In lists an item's main action is an outlined button, every second action is a muted underlined word, and so is opening the item's source, unless the item has no other action (a failed run that cannot be tried again): then Open is its button. The line under a word that acts is the muted color at half strength, never that of a rule, so it reads as an action on every ground. A chip picks or adds a value; it is never an item's main action.
 
@@ -512,14 +516,17 @@ A chat is a ruled transcript (`src/features/chat/transcript/`). A rule with a no
 
 ### Message box
 
-One box at the foot of every chat (`src/features/chat/MessageBox.tsx`, its parts in `chat/box/`). Whatever the agent needs opens inside it, above the field, so there is one place to look, one field to type in and one blue button.
+One box at the foot of every chat (`src/features/chat/MessageBox.tsx`, its parts in `chat/box/`). Whatever the agent needs opens inside it, above the field, so there is one place to look, one field to type in and one filled button.
 
-- **Frame.** Under a rule, 20 above, 24 at the sides and below, at most 840 wide: a plate with a field's line and the lit lower edge of 2. Icons stand in a first column of 63 (51 in a chat column of 620, 47 on phones), so the words line up with the transcript. At rest it is 101 high; the field is 16 on 26 and grows from one line to seven.
-- **State.** `boxState()` says what the box is for: an OK before a question, a question before the work under way, then a task to review, then a failed run. The state sets the lower edge, the words in the empty field, and the main button: Send, clock and Stop, Submit answer or Next, Send back. Where another button is the blue one, the main button is outlined. One need is open at a time; the others stand as one line of 44.
-- **Questions.** Key in orange, the question in Title, the time left in Mono, Back and Skip. Options are rows of 44, and the field is the own answer. A draft that was there before stays a draft until somebody says otherwise. Escape folds the question. A private answer has a masked field of its own, and its text never enters the page's markup, a draft, the history or storage.
+- **Frame.** As wide as the transcript above it, with no rule between them: 88 at both sides, where the transcript's words begin (48 and 24 in a chat column under 860, 12 and 12 on phones), 14 below. A plate with a thin line. On top the field, 16 on 26, from one line to seven, with 11 above and 14 at the sides; under a hairline one row of tools. At rest it is 88 high.
+- **The row.** Quiet tools on the left: attach, dictate, Prompts, Commands, model, effort. On the right one hint ("⌘K commands", "⇧ Enter new line", "2 attached", "Answer the question"), Better, the clock and Stop while the agent works, and Send with its arrow, always in the same place. Under 1020 the hint goes, under 860 the word Prompts, in a column of 620 Commands and effort move behind three dots, on phones the model too, and Send is its arrow.
+- **Yours is warm.** While the operator is in the field, or words stand in it, the field and its row turn `written`, the line turns orange, and the lamp in the margin lights. Send is orange with `send-ink` on it. Before that the lamp is hollow. It lights as well when something waits, and is red after a failed run.
+- **State.** `boxState()` says what the box is for: an OK before a question, a question before the work under way, then a task to review, then a failed run. The state sets the lamp in the margin, the words in the empty field, and the main button: Send, Submit answer or Next, Send back. Where another button of the box is the filled one, the main button is outlined. One need is open at a time; the others stand as one line of 44.
+- **Questions.** A thin orange line along the upper edge, the question in Title, the time left in Mono, Back and Skip. Options are rows of 44, and the field is the own answer. A draft that was there before stays a draft until somebody says otherwise. Escape folds the question. A private answer has a masked field of its own, and its text never enters the page's markup, a draft, the history or storage.
 - **OKs.** The whole command in a dark block that wraps and scrolls above eight lines. Allow once stays locked until the end of the command was in view. Always allow stands behind an arrow. Writing something else denies the command first.
 - **Lines above the field,** each with a mark in the first column and its words at the right end: messages that wait (48), Better (48), files as chips of 40, and at 13 what became of a message, a recording, a change of model.
-- **Lamp strip.** While the agent works, 31 of small lamps stand on the box: 6 wide, 8 apart, four to a column, in steps and without easing. Decoration, so it is not drawn in performance mode or under reduced motion.
+- **Prompts.** A list of what was asked in this chat, the latest first, with the pinned ones above it. Picking one goes there, as a mark on the ruler does; on a phone it is the only way.
+- **Live horizon.** While the agent works, a segmented equalizer rises from the floor of the chat over its whole width, behind the box and under the transcript's words (`box/LiveHorizon.tsx`): bars of 10, 14 apart, cut into cells of 10, up to eight cells above the box, however high that is, in `live` at 24% (16% on the light themes), fading out upward. The bars step from height to height without easing. It is off while something waits for the operator. Decoration, so it is not drawn in performance mode or under reduced motion.
 - **Bar.** Microphone, Commands, Better once there is text, model, effort, main button. In a column of 620 or less Commands and effort move behind three dots, below 440 the model too. Widths are measured in design pixels, so larger text counts as less room.
 
 The controls for a question (`questions/QuestionControls`) and an OK (`approvals/ApprovalControls`) are the same on the Desk and on a task's page, where options are 50 high.

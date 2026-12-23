@@ -9,6 +9,8 @@
     min-width: 0;
     height: 100%;
     container: chat / inline-size;
+    /* The equalizer lies behind everything in here, and in front of the sheet */
+    isolation: isolate;
   }
   .chat-head {
     position: relative;
@@ -121,8 +123,6 @@
   }
   .chat-foot {
     position: relative;
-    flex: none;
-    border-top: 1px solid var(--color-border);
   }
   .btn.chat-latest {
     position: absolute;

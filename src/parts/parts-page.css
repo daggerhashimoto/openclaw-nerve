@@ -240,6 +240,11 @@ html:has(.parts-page) {
   padding: 0;
   border: 0;
 }
+.parts-horizon {
+  position: relative;
+  isolation: isolate;
+  padding-top: calc(60 * var(--u));
+}
 .parts-box {
   display: flex;
   flex-direction: column;

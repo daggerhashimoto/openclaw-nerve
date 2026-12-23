@@ -66,7 +66,6 @@ export function QuestionNeed({ control, agent, readOnly = false, enabled, opened
     <NeedFrame
       ref={root}
       tabIndex={-1}
-      agent={agent}
       state="operator"
       aria-label={`${agent.name} asks a question`}
       data-stands={questionStands(control)}

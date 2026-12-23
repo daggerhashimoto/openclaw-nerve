@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PanelContext, type PanelValue } from '../panel/panelContext';
 import { EditorPage, type EditorPageProps } from './EditorPage';
 import { openEditor, stubTextLayout, typeInto } from './editorTesting';
+import { loadTextEditor } from './loadTextEditor';
 import { resetTextDrafts, textDraftOf } from './textDrafts';
 import { useTextEdit } from './useTextEdit';
 
@@ -46,7 +47,11 @@ const save = () => screen.getByRole('button', { name: /^Save/ });
 const barred = () => document.querySelectorAll('.te-changed').length;
 
 describe('EditorPage', () => {
-  beforeAll(stubTextLayout);
+  // Parts that load late are here before the first test: a busy machine needs more than a second for them
+  beforeAll(async () => {
+    stubTextLayout();
+    await loadTextEditor();
+  });
   beforeEach(() => {
     localStorage.clear();
     resetTextDrafts();

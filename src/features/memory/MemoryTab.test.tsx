@@ -4,11 +4,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { appendItem, replaceRange } from '../../../server/lib/memory-text';
 import { openEditor, stubTextLayout, typeInto } from '@/features/workspace/editor/editorTesting';
 import { resetTextDrafts } from '@/features/workspace/editor';
+import { loadTextEditor } from '@/features/workspace/editor/loadTextEditor';
 import { PanelContext, type PanelValue } from '@/features/workspace/panel/panelContext';
 import { resetPages } from '@/features/workspace/panel/panelPages';
 import type { ToastMessage } from '@/hooks/useToast';
 import { publishGatewayAnnouncesCapabilities, publishGatewayMethods, forgetGatewayRouteAnswers } from '@/lib/gatewayMethods';
 import { resetNotes } from './agentNotes';
+import { loadNotesMarkdown } from './loadNotesMarkdown';
 import { newMemories, openLines } from './memoryDrafts';
 import { handleMemoryEvent } from './memoryEvents';
 import { MemoryTab } from './MemoryTab';
@@ -93,7 +95,11 @@ const line = (words: string) => screen.getAllByRole('button', { name: (name) => 
 const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^A line under/ });
 const file = (name = 'MEMORY.md', agent = 'ada') => disk[agent][name];
 
-beforeAll(stubTextLayout);
+// Parts that load late are here before the first test: a busy machine needs more than a second for them
+beforeAll(async () => {
+  stubTextLayout();
+  await Promise.all([loadNotesMarkdown(), loadTextEditor()]);
+});
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });

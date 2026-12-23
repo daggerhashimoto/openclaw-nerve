@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
 import type { KanbanTask } from './types';
 import { resetTaskDrafts } from './lib/taskDrafts';
@@ -42,6 +42,9 @@ const openTask = async (user: ReturnType<typeof userEvent.setup>, title: string)
   await waitFor(() => expect(within(page()).getByText('Details')).toBeInTheDocument());
 };
 const toast = (words: string | RegExp) => waitFor(() => expect(document.querySelector('.toast')).toHaveTextContent(words));
+
+// The text of a page loads late: it is here before the first test, however busy the machine is
+beforeAll(async () => { await import('@/features/markdown/MarkdownRenderer'); });
 
 beforeEach(() => {
   Object.assign(world, { prompts: {}, steps: null, currentSession: 'agent:ada:main', methods: null });

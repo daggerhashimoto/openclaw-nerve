@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { forgetGatewayRouteAnswers } from '@/lib/gatewayMethods';
 import { learnModels } from '@/lib/knownModels';
 import { rawJob, SEND_LINE, type Raw } from '../cronJobs.testdata';
 import { resetDrafts } from '../crons/cronDrafts';
@@ -93,6 +94,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  forgetGatewayRouteAnswers();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -454,7 +456,7 @@ describe('a new cron', () => {
     await settle();
     expect(sent(crons)).toEqual({
       name: 'Check my inbox', enabled: true, sessionKey: 'agent:atlas:main', sessionTarget: 'isolated',
-      schedule: { kind: 'cron', expr: '0 8 * * 1-5' }, payload: { kind: 'agentTurn', message: 'check my inbox. Then stop.', timeoutSeconds: 300 }, delivery: { mode: 'none' },
+      schedule: { kind: 'cron', expr: '0 8 * * 1-5' }, payload: { kind: 'agentTurn', message: 'check my inbox. Then stop.' }, delivery: { mode: 'none' },
     });
     expect(openPageOf('crons')).toBe('made');
     expect(tell).toHaveBeenCalledWith({ text: 'Created. First run on Tuesday 24 November at 08:00.' });
@@ -631,6 +633,8 @@ describe('a new cron', () => {
     await pick(/^Model: Atlas's usual model/, 'OpenCode Go - Claude Haiku 5.5');
     await pick(/^Model: Claude Haiku 5.5/, 'Claude Code - Claude Haiku 5.5');
     await pick(/^Thinking: as usual/, 'high');
+    // OpenClaw has a limit of its own, so the form does not promise all the time there is
+    await pick(/^Time limit: as long as OpenClaw allows/, '5 minutes');
     await pick(/^Time limit: 5 minutes/, '30 minutes');
     press('Create cron');
     await settle();
@@ -657,7 +661,7 @@ describe('an edit', () => {
     ['the kind of schedule', () => { choose('Expression'); typeIn('Cron expression', '30 8 1 * *'); }, { schedule: { kind: 'cron', expr: '30 8 1 * *' } }],
     ['the kind of work', () => choose('A reminder'), { payload: { kind: 'systemEvent', text: 'Sort the new mail.' }, sessionTarget: 'main' }],
     ['the delivery', () => { choose('Send it to a channel'); typeIn('Who gets it', '@kim'); }, { delivery: { mode: 'announce', channel: 'telegram', to: '@kim' } }],
-    ['the time limit', () => pick(/^Time limit/, 'the usual time'), { payload: { kind: 'agentTurn', timeoutSeconds: null } }],
+    ['the time limit', () => pick(/^Time limit/, 'as long as OpenClaw allows'), { payload: { kind: 'agentTurn', timeoutSeconds: null } }],
   ])('sends %s and nothing else', async (_, change, expected) => {
     const crons = await openEdit(cron('Triage', { enabled: false }));
     await change();
@@ -784,6 +788,25 @@ describe('an edit', () => {
 });
 
 describe('without a connection, and on a smaller gateway', () => {
+  it('says on the day and in place of the runs that a gateway keeps no history', async () => {
+    vi.mocked(fetch).mockImplementation(async (url) => new Response(
+      JSON.stringify(String(url).includes('/runs') ? { ok: false, code: 'gateway_unsupported', error: 'No cron.runs' } : {}),
+      { headers: { 'Content-Type': 'application/json' } },
+    ));
+    render(draw(cronsWith([brief, triage])));
+    await waitFor(() => expect(screen.getByText('Run history is not available on this gateway.')).toBeVisible());
+    // It is no failed read, so no row says so, and what is planned still shows
+    expect(document.body).not.toHaveTextContent(/could not be read|Only some/);
+    expect(rowOf('Inbox triage').querySelector('[data-mark="planned"]')).not.toBeNull();
+    openRow('Morning brief');
+    await settle();
+    expect(page().getByText('Run history is not available on this gateway.')).toBeVisible();
+    expect(page().queryByText('No runs yet.')).toBeNull();
+    // What the list knows is still said
+    expect(page().getByText('Ran at 08:00.')).toBeVisible();
+  });
+
+
   it('stays readable, with the state in place of the headline', async () => {
     render(draw(cronsWith([triage]), { since: at('23T10:24') }));
     expect(screen.getByRole('heading', { name: 'Not connected since 10:24' })).toBeVisible();

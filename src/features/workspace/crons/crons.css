@@ -90,7 +90,6 @@
     align-items: end;
     height: calc(40 * var(--u));
     padding-bottom: calc(7 * var(--u));
-    background-color: var(--color-background);
   }
   .cron-day {
     grid-column: 1 / 3;
@@ -315,21 +314,23 @@
     background-color: var(--color-heading);
     transform: rotate(45deg);
   }
+  /* The time limit, and a dashed line from it to the right end */
   .cron-limit {
     position: absolute;
     right: 0;
     bottom: calc(44 * var(--u));
     left: 0;
+    display: flex;
+    align-items: center;
+    column-gap: calc(8 * var(--u));
+    transform: translateY(calc(50% - 0.5px));
+    pointer-events: none;
+  }
+  .cron-limit::after {
+    content: '';
+    flex: 1;
     height: 1px;
     background: repeating-linear-gradient(90deg, var(--color-edge) 0 3px, transparent 3px 7px);
-  }
-  .cron-limit-word {
-    position: absolute;
-    bottom: calc(44 * var(--u));
-    left: 0;
-    padding-inline-end: calc(8 * var(--u));
-    background-color: var(--color-background);
-    transform: translateY(50%);
   }
   .cron-chart-ends {
     display: flex;

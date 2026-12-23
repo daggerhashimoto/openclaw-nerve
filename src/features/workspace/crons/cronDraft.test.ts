@@ -76,7 +76,7 @@ describe('what a new cron saves', () => {
   it('saves days as an expression, and names itself after the task', () => {
     expect(created({ days: [1], time: '14:00', agent: 'scout' })).toEqual({ changes: {
       name: 'Draft the changelog post', sessionKey: 'agent:scout:main', schedule: { kind: 'cron', expr: '0 14 * * 1' }, sessionTarget: 'isolated',
-      payload: { kind: 'agentTurn', message: 'Draft the changelog post from the changes merged. Then stop.', timeoutSeconds: 300 }, delivery: { mode: 'none' },
+      payload: { kind: 'agentTurn', message: 'Draft the changelog post from the changes merged. Then stop.' }, delivery: { mode: 'none' },
     } });
   });
 

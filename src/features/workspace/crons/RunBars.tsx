@@ -47,10 +47,7 @@ export function RunBars({ runs, timeoutSeconds, open, now, onOpen }: RunBarsProp
         onKeyDown={move}
       >
         {limit !== null && (
-          <>
-            <i className="cron-limit" />
-            <span className="cron-limit-word type-mono">{formatDuration(limit)}</span>
-          </>
+          <span className="cron-limit type-mono">{formatDuration(limit)}</span>
         )}
         {runs.map((run, index) => {
           const key = runKey(run);

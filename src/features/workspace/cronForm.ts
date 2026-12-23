@@ -31,7 +31,7 @@ export interface CronForm {
   model: string;
   /** Empty for the agent's usual effort. */
   thinking: string;
-  /** Seconds. Empty for the gateway's usual limit, 0 for none. */
+  /** Seconds. Empty for what the gateway allows on its own, 0 for no limit. */
   timeout: string;
   deliveryMode: DeliveryMode;
   channel: string;

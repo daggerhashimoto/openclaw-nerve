@@ -89,12 +89,12 @@ export function stepTime(text: string, direction: 1 | -1): string {
 
 export type Starter = Partial<Pick<CronDraft, 'name' | 'message' | 'payloadKind' | 'when' | 'count' | 'unit' | 'days' | 'time'>>;
 
-/** An empty form: weekdays at 08:00, stopped after 5 minutes. */
+/** An empty form: weekdays at 08:00, on the agent's usual model, without a time limit of its own. */
 export function newDraft(now: number, starter: Starter = {}): CronDraft {
   return {
     opened: null, name: '', agent: '', payloadKind: 'agentTurn', message: '',
     when: 'days', days: WEEKDAYS, time: '08:00', count: '30', unit: 'minute', date: dateShifted(dateOf(now), 1), expr: '', tz: '',
-    deliveryMode: 'none', channel: '', to: '', model: '', thinking: '', timeout: '300', tried: false, notice: '', ...starter,
+    deliveryMode: 'none', channel: '', to: '', model: '', thinking: '', timeout: '', tried: false, notice: '', ...starter,
   };
 }
 

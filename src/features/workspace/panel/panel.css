@@ -140,7 +140,7 @@
     scrollbar-color: var(--color-edge) transparent;
   }
   /* A page slides in by 12, and the list it came from fades back */
-  .panel-pages:not([data-wide]) > .panel-view > .panel-scroll {
+  .panel-pages:not([data-wide]) > .panel-view .panel-scroll {
     animation: page-in var(--motion-page) var(--motion-ease);
   }
   .panel-pages:not([data-wide]) > .panel-list > .panel-scroll {
@@ -173,9 +173,11 @@
   .panel-search input::-webkit-search-cancel-button {
     appearance: none;
   }
+  .panel-bar .tool {
+    column-gap: calc(8 * var(--u));
+  }
   .panel-back {
     margin-inline-start: calc(-10 * var(--u));
-    column-gap: calc(8 * var(--u));
   }
   .panel-pages[data-wide] .panel-back {
     display: none;

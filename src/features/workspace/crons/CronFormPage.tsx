@@ -203,7 +203,7 @@ function ThenAndWith({ draft, update, who, session, problem }: ThenAndWithProps)
   const implicit = saved.deliveryMode === 'announce' && !saved.channel;
 
   const effortOptions = withOwn([{ value: '', label: 'as usual' }, ...efforts(draft.model, session)], draft.thinking);
-  const limit = (seconds: string): SentenceOption => ({ value: seconds, label: seconds === '' ? 'the usual time' : seconds === '0' ? 'as long as it takes' : limitLength(Number(seconds)) });
+  const limit = (seconds: string): SentenceOption => ({ value: seconds, label: limitWord(seconds) });
   const limits = [...new Set([...LIMITS.map(String), ...(saved.timeout ? [saved.timeout] : []), ...(draft.timeout ? [draft.timeout] : [])])]
     .sort((a, b) => (Number(a) || Infinity) - (Number(b) || Infinity));
 
@@ -266,6 +266,16 @@ function ThenAndWith({ draft, update, who, session, problem }: ThenAndWithProps)
       )}
     </>
   );
+}
+
+/**
+ * A time limit as the end of "for at most …" or "for …". OpenClaw stops an agent also when the cron
+ * sets no limit: after an hour, or sooner by its configuration. So that is no "as long as it takes",
+ * which only 0 is.
+ */
+function limitWord(seconds: string): string {
+  if (seconds === '') return 'as long as OpenClaw allows';
+  return seconds === '0' ? 'as long as it takes' : limitLength(Number(seconds));
 }
 
 /** Keeps what the cron has in the list, also when its model does not offer it. */

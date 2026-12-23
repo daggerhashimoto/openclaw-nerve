@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  countOf,
   daysFrom,
   durationInWords,
   formatClock,
@@ -13,9 +12,6 @@ import {
   formatTimeLeft,
   formatWeekday,
   formatWhen,
-  listInWords,
-  numberWord,
-  numberWordFirst,
   timeInWords,
 } from './timeWords';
 
@@ -114,22 +110,5 @@ describe('timeInWords', () => {
 
   it('counts between the minutes the clocks show', () => {
     expect(timeInWords(at(23, 10, 45), at(23, 10, 26, 40))).toBe('at 10:45, in 19 minutes');
-  });
-});
-
-describe('numbers and lists', () => {
-  it('writes numbers up to twelve as words', () => {
-    expect([0, 1, 2, 12, 13, 1.5].map(numberWord)).toEqual(['no', 'one', 'two', 'twelve', '13', '1.5']);
-    expect(numberWordFirst(3)).toBe('Three');
-  });
-
-  it('counts with a noun', () => {
-    expect(countOf(1, 'reply', 'replies')).toBe('1 reply');
-    expect(countOf(3, 'reply', 'replies')).toBe('3 replies');
-  });
-
-  it('joins a list as a sentence does', () => {
-    expect([[], ['Kim'], ['Kim', 'Tuna'], ['10:45', '11:15', '11:45']].map(listInWords))
-      .toEqual(['', 'Kim', 'Kim and Tuna', '10:45, 11:15 and 11:45']);
   });
 });

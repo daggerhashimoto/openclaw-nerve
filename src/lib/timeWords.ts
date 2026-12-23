@@ -1,7 +1,7 @@
 /**
- * How Nerve writes times, days, durations and small numbers. Pure: every `now` is an argument, and
- * every clock is the reader's own, with 24 hours. The words are English, like the rest of the app,
- * so no locale can change their order.
+ * How Nerve writes times, days and durations. Pure: every `now` is an argument, and every clock is
+ * the reader's own, with 24 hours. The words are English, like the rest of the app, so no locale
+ * can change their order. Counts and lists in sentences are in text/lists.ts.
  */
 
 const SECOND = 1000;
@@ -12,10 +12,6 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
-];
-const NUMBERS = [
-  'no', 'one', 'two', 'three', 'four', 'five', 'six',
-  'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
 ];
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -105,18 +101,15 @@ export function formatTimeLeft(ms: number): string {
   return `${Math.floor(left / HOUR)} hours left`;
 }
 
-/** A count with its noun: `1 minute`, `19 minutes`. */
-export function countOf(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
+const unit = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /** A length in words: `30 seconds`, `19 minutes`, `2 hours`. Rounded down to the largest unit. */
 export function durationInWords(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / SECOND));
-  if (seconds < 60) return countOf(seconds, 'second');
-  if (seconds < 3600) return countOf(Math.floor(seconds / 60), 'minute');
-  if (seconds < 48 * 3600) return countOf(Math.floor(seconds / 3600), 'hour');
-  return countOf(Math.floor(seconds / (24 * 3600)), 'day');
+  if (seconds < 60) return unit(seconds, 'second');
+  if (seconds < 3600) return unit(Math.floor(seconds / 60), 'minute');
+  if (seconds < 48 * 3600) return unit(Math.floor(seconds / 3600), 'hour');
+  return unit(Math.floor(seconds / (24 * 3600)), 'day');
 }
 
 /**
@@ -131,28 +124,11 @@ export function timeInWords(ts: number, now: number): string {
     // Counted between the minutes the two clocks show, so the words agree with them
     const minutes = Math.abs(Math.floor(ts / MINUTE) - Math.floor(now / MINUTE));
     if (minutes === 0) return `at ${clock}, now`;
-    return ts > now ? `at ${clock}, in ${countOf(minutes, 'minute')}` : `at ${clock}, ${countOf(minutes, 'minute')} ago`;
+    return ts > now ? `at ${clock}, in ${unit(minutes, 'minute')}` : `at ${clock}, ${unit(minutes, 'minute')} ago`;
   }
   const days = daysFrom(ts, now);
   if (days === 0) return `at ${clock}`;
   if (days === 1) return `tomorrow at ${clock}`;
   if (days === -1) return `yesterday at ${clock}`;
   return Math.abs(days) < 7 ? `on ${formatWeekday(ts)} at ${clock}` : `on ${formatDate(ts, now)} at ${clock}`;
-}
-
-/** A count in a sentence: words up to twelve (`two`), figures beyond (`13`). Zero is `no`. */
-export function numberWord(count: number): string {
-  return Number.isInteger(count) && count >= 0 && count < NUMBERS.length ? NUMBERS[count] : String(count);
-}
-
-/** The same at the start of a sentence: `Two`. */
-export function numberWordFirst(count: number): string {
-  const word = numberWord(count);
-  return word.charAt(0).toUpperCase() + word.slice(1);
-}
-
-/** A list in a sentence: `Kim`, `Kim and Tuna`, `10:45, 11:15 and 11:45`. */
-export function listInWords(words: readonly string[]): string {
-  if (words.length <= 1) return words[0] ?? '';
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }

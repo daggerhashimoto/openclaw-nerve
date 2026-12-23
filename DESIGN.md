@@ -267,7 +267,7 @@ There are four palettes, Workbench Night (the default), Workbench Paper, Night a
 - `src/styles/type.css`: the type table, one class per name.
 - `src/styles/motion.css`, `src/lib/motion.ts`: times, and the rules for reduced motion and performance mode.
 - `src/styles/parts.css`, `src/components/ui`: the parts below.
-- `src/lib/timeWords.ts`, `src/lib/agentKeys.ts`: how times, durations and numbers are written, and the letters on agent keys.
+- `src/lib/timeWords.ts`, `src/lib/text/lists.ts`, `src/lib/agentKeys.ts`: how times, durations, counts and lists are written, and the letters on agent keys.
 - `/parts` in a build shows every part in every state, in all four themes and three text sizes. Nothing in the app links to it.
 
 ## Colors
@@ -432,6 +432,7 @@ The focus ring is 3 wide, blue, and 2 away from the control. In rows that touch 
 - An error says what happened, what is untouched and what to do: "The mail server did not answer. No mail was changed. It tries again at 10:45."
 - Times have 24 hours (`formatClock`). Near ones say both: "at 10:45, in 19 minutes" (`timeInWords`).
 - Durations are "46s", "1m 52s", "2h 05m" (`formatDuration`). A running clock is "5:07" (`formatRunningClock`).
+- Counts in a sentence are words up to twelve (`numberWord`); in tables, tabs and the top bar they are figures.
 - Every action that can be undone says so for 6 seconds.
 
 ## Screens

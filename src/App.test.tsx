@@ -7,6 +7,8 @@ import { demoTiming } from './features/canvas/catalog';
 import { PreviewAction } from './features/canvas/PreviewAction';
 import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
 import { resetAgentHues } from '@/lib/agentColors';
+import { EMPTY_QUESTIONS_STATE, applyRequested, parseQuestionRecord } from '@/features/questions/questionModel';
+import { lifestyleRecord } from '@/features/questions/testFixtures';
 import { publishGatewayMethods } from '@/lib/gatewayMethods';
 import { BackNavigationProvider } from '@/pwa/BackNavigationProvider';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
@@ -488,6 +490,11 @@ vi.mock('@/components/ConfirmDialog', () => ({
   ) : null),
 }));
 
+const { questionsMock } = vi.hoisted(() => ({ questionsMock: { current: null as unknown } }));
+vi.mock('@/features/questions/QuestionsContext', async (load) => ({
+  ...await load<typeof import('@/features/questions/QuestionsContext')>(),
+  useQuestionsContext: () => questionsMock.current,
+}));
 vi.mock('@/features/chat/ChatPanel', () => ({
   ChatPanel: forwardRef((props: {
     pathLinkPrefixes?: string[];
@@ -500,6 +507,8 @@ vi.mock('@/features/chat/ChatPanel', () => ({
     title?: string;
     kind?: string;
     agentLetters?: string;
+    waits?: { asks: boolean };
+    question?: { id: string };
   }, ref) => {
     useImperativeHandle(ref, () => (chatPanelRefReady.current ? {
       focusInput: vi.fn(),
@@ -515,6 +524,8 @@ vi.mock('@/features/chat/ChatPanel', () => ({
           data-title={props.title ?? ''}
           data-kind={props.kind ?? ''}
           data-letters={props.agentLetters ?? ''}
+          data-asks={String(props.waits?.asks)}
+          data-question={props.question?.id ?? ''}
         />
         <PreviewAction href={previewLink.href} />
         {props.showCommandPaletteButton
@@ -1885,6 +1896,33 @@ describe('App kanban visibility gating', () => {
 
     expect(screen.queryByTestId('chatbox-command-trigger')).not.toBeInTheDocument();
     expect(screen.queryAllByRole('button', { name: /open command palette/i })).toHaveLength(0);
+  });
+});
+
+describe('App keeps an open question while the line is down', () => {
+  const harnessCurrentSession = sessionContext.currentSession;
+  afterEach(() => {
+    questionsMock.current = null;
+    sessionContext.currentSession = harnessCurrentSession;
+  });
+
+  it('shows it in its chat, and takes no typed answer until it is back', async () => {
+    const asked = parseQuestionRecord(lifestyleRecord())!;
+    const live = applyRequested(EMPTY_QUESTIONS_STATE, asked);
+    localStorage.clear();
+    seedChatLanding();
+    sessionContext.currentSession = asked.sessionKey ?? '';
+    questionsMock.current = { state: live, known: live.prompts };
+    const { rerender } = render(<App />);
+    const chat = await screen.findByTestId('chat-room-names');
+    expect(chat).toHaveAttribute('data-asks', 'true');
+    expect(chat).toHaveAttribute('data-question', asked.id);
+
+    // The line drops: the store lets go of the question, and what was known stays
+    questionsMock.current = { state: EMPTY_QUESTIONS_STATE, known: live.prompts };
+    rerender(<App />);
+    expect(chat).toHaveAttribute('data-asks', 'true');
+    expect(chat).toHaveAttribute('data-question', '');
   });
 });
 

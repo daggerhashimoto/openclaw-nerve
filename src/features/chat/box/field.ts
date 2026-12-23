@@ -17,6 +17,8 @@ export interface FieldQuestion {
   ready: boolean;
   label: 'Next' | 'Submit answer';
   write: (text: string) => void;
+  /** It has only just come up, so the Enter that comes now was not meant for it. */
+  fresh?: () => boolean;
   /** Goes on with what the field holds. */
   next: (text?: string) => void;
   /** Puts speech into the answer, to be checked before it is sent. False when it cannot take it. */

@@ -84,6 +84,7 @@ export function Option({ number, label, description, picked, recommended = false
       role={multiple ? 'checkbox' : 'radio'}
       aria-checked={picked}
       aria-keyshortcuts={number ? String(number) : undefined}
+      data-stands={typeof label === 'string' ? `option ${label}` : undefined}
       className={cn('option focus-inside', className)}
       {...props}
     >

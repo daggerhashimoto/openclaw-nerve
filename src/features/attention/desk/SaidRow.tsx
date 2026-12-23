@@ -44,6 +44,7 @@ export function SaidRow({ entry, navHead = false, className }: SaidRowProps) {
     <LineRow
       data-testid="attention-receipt"
       data-receipt-key={entry.key}
+      data-stands={`said ${entry.id}`}
       className={className}
       mark={<RowKey person={agent} state="off" />}
       said={said}

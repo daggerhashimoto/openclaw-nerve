@@ -57,6 +57,7 @@ export function GroupRow({ fold, open: count, inSight, onToggle, onReveal, onAll
       data-agent={fold.agentId}
       data-at={Math.max(...fold.items.map((item) => item.updatedAt))}
       data-jump={fold.items.map((item) => `${item.source}:${item.sourceId}`).join(' ')}
+      data-stands={`${fold.key} ${open ? 'open' : 'row'} ${button?.label ?? ''}`}
       data-nav-current={hints || undefined}
       mark={<RowKey person={agent} state="operator" />}
       open={open}

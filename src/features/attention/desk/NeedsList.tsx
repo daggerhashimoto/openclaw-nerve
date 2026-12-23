@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { commandInSight } from '../approvalCommand';
 import type { NeedsProps } from './boardProps';
 import { LeadQuestion, QuestionRow } from './DeskQuestion';
@@ -14,9 +14,6 @@ import { saidOf, type Said } from './deskWords';
 import { useDeskEnv } from './deskEnv';
 import type { PendingAction } from '../deferredActions';
 import type { AttentionItem } from '../types';
-
-/** Clicks this soon after the list changed belong to what stood there before. */
-const SETTLE_MS = 350;
 
 interface NeedsListProps extends NeedsProps {
   shown: readonly HeldRow<DeskRow>[];
@@ -119,10 +116,6 @@ export function NeedsList(props: NeedsListProps) {
     }
   };
 
-  // The second press of a double press on something that just folded must not land on the row that came up
-  const changedAt = useRef(0);
-  const signature = shown.map(({ key, row, gone }) => `${key}:${row.type}:${gone}`).join('|');
-  useLayoutEffect(() => { changedAt.current = performance.now(); }, [signature]);
   const [first, ...rest] = shown;
   const isLarge = first && !first.gone && first.key === lead;
   // The line in the place of what was open or large is as high as that was, until the pointer and the focus have left
@@ -140,15 +133,7 @@ export function NeedsList(props: NeedsListProps) {
     );
   };
   return (
-    <div
-      ref={list}
-      data-nav-group="work"
-      onClickCapture={(event) => {
-        if (event.detail < 2 || performance.now() - changedAt.current > SETTLE_MS) return;
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-    >
+    <div ref={list} data-nav-group="work">
       {isLarge && <div data-held-key={first.key} className="desk-first">{draw(first)}</div>}
       <div className="desk-list">{(isLarge ? rest : shown).map(slot)}</div>
     </div>

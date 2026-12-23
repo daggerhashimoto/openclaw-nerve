@@ -4,8 +4,9 @@ import { WordButton } from '@/components/ui/WordButton';
 import { OwnAnswer, QuestionNotes, QuestionOptions, QuestionPlace, QuestionTimeLeft } from '@/features/questions/QuestionControls';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
-import { useQuestionControl, type QuestionControl } from '@/features/questions/useQuestionControl';
+import { questionStands, useQuestionControl, type QuestionControl } from '@/features/questions/useQuestionControl';
 import { QUESTION_ATTRIBUTE } from '@/features/questions/useQuestionKeys';
+import { isFresh } from '@/lib/freshPress';
 import { isComposing } from '@/lib/isComposing';
 import { cn } from '@/lib/utils';
 import { questionNavKey } from '../itemCommands';
@@ -128,7 +129,7 @@ function onQuestionKey(go: () => void) {
   return (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.defaultPrevented || isComposing(event)) return;
     event.preventDefault();
-    go();
+    if (!event.repeat && !isFresh(event.target as Element)) go();
   };
 }
 
@@ -156,6 +157,7 @@ export function LeadQuestion(props: QuestionProps) {
       data-agent={agentId}
       aria-labelledby={idOf('asked', prompt.id)}
       aria-busy={control.busy || undefined}
+      data-stands={questionStands(control)}
       className="desk-lead"
       onKeyDown={onQuestionKey(rest.go)}
       {...{ [QUESTION_ATTRIBUTE]: prompt.id }}
@@ -211,6 +213,7 @@ export function QuestionRow(props: QuestionProps & { onToggle: (key: string) => 
         data-nav-key={navKey}
         data-jump={jump}
         data-agent={agentId}
+        data-stands={`${questionStands(control)} ${open ? 'open' : 'row'}`}
         data-nav-current={hints || undefined}
         mark={<RowKey person={agent} state="operator" />}
         open={open}

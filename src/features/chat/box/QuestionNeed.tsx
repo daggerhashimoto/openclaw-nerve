@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import {
   QuestionNotes, QuestionOptions, QuestionPlace, QuestionTimeLeft, QuestionWords, WaitingArrows,
 } from '@/features/questions/QuestionControls';
-import type { QuestionControl } from '@/features/questions/useQuestionControl';
+import { questionStands, type QuestionControl } from '@/features/questions/useQuestionControl';
 import { QUESTION_ATTRIBUTE, useQuestionKeys } from '@/features/questions/useQuestionKeys';
 import { isModalDialogOpen } from '@/lib/modalDialog';
 import { BoxRow } from './BoxRow';
@@ -69,6 +69,7 @@ export function QuestionNeed({ control, agent, readOnly = false, enabled, opened
       agent={agent}
       state="operator"
       aria-label={`${agent.name} asks a question`}
+      data-stands={questionStands(control)}
       aria-busy={control.busy || undefined}
       title={<><QuestionPlace control={control} />{question.question}</>}
       aside={(

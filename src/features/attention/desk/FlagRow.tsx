@@ -20,7 +20,7 @@ export function FlagRow({ flag }: { flag: Flag }) {
     return true;
   });
   return (
-    <div className="desk-item" data-testid="attention-flag" data-nav-key={navKey} data-nav-current={hints || undefined}>
+    <div className="desk-item" data-testid="attention-flag" data-stands={`flag ${flag.key}`} data-nav-key={navKey} data-nav-current={hints || undefined}>
       <div className="desk-row">
         <button type="button" data-nav-head="" className="desk-row-head" onClick={() => showChat(flag.key)}>
           <RowKey person={agent} state="operator" />

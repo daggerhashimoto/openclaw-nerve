@@ -26,6 +26,11 @@ export function usePluginReviewKey(row: NativeApproval): string {
   return JSON.stringify([connectionEpoch, row, canDecide(methods)]);
 }
 
+/** What a press on it does now, for `data-stands`: once it was reviewed, Allow once stands where Review was. */
+export function pluginStands(row: NativeApproval, { review }: Pick<PluginControl, 'review'>): string {
+  return `plugin ${row.id}${review ? ' reviewed' : ''}`;
+}
+
 function canDecide(methods: ReturnType<typeof useGateway>['methods']): boolean {
   return Boolean(methods?.has('approval.get') && methods.has('plugin.approval.resolve'));
 }

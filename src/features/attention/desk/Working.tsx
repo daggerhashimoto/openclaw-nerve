@@ -123,6 +123,7 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
       data-nav-key={navKey}
       data-nav-current={hints || undefined}
       data-open={open || undefined}
+      data-stands={`run ${run.key} ${open ? 'open' : 'row'}${state.confirming ? ' stops' : ''}`}
       aria-label={`${group.name}: ${slot.title}`}
       className="desk-run"
     >

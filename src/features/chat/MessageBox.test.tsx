@@ -4,6 +4,7 @@ import type { ExecApproval } from '@/features/attention/execApprovals';
 import { pendingForSession } from '@/features/questions/questionModel';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { questionGateway } from '@/features/questions/testQuestions';
+import { FRESH } from '@/lib/freshPress';
 import type { ChatNeeds } from './box/needs';
 import { RunClock } from './components/RunClock';
 import { clearComposerDrafts, composerDraftFor } from './composerDrafts';
@@ -120,6 +121,32 @@ describe('what the box is for', () => {
     expect(screen.queryByRole('button', { name: 'Stop this reply' })).toBeNull();
     press('Enter');
     await waitFor(() => expect(onSend).toHaveBeenCalledWith('one more thing', undefined, undefined));
+  });
+
+  it('does not stop the reply with the second press on Send, and sends a held Enter once', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    FRESH.ms = 1000;
+    try {
+      const onAbort = vi.fn();
+      await show({ isGenerating: true, onAbort, intervention: running() });
+      vi.advanceTimersByTime(1500);
+      write('and this');
+      await settle();
+      vi.advanceTimersByTime(1500);
+      fireEvent.click(button('Send message'), { detail: 1 });
+      await settle();
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop this reply' }), { detail: 2 });
+      expect(onAbort).not.toHaveBeenCalled();
+      write('and that');
+      press('Enter', field(), { repeat: true });
+      await settle();
+      expect(onSend.mock.calls.map(([text]) => text)).toEqual(['and this']);
+      press('Enter');
+      await waitFor(() => expect(onSend.mock.calls.map(([text]) => text)).toEqual(['and this', 'and that']));
+    } finally {
+      FRESH.ms = 0;
+      vi.useRealTimers();
+    }
   });
 
   it('offers no Stop for a reply nobody may stop, and then sends', async () => {
@@ -504,16 +531,45 @@ describe('a command that needs an OK', () => {
     await waitFor(() => expect(resolved()).toEqual([{ id: 'ap', decision: 'allow-always' }]));
   });
 
-  it('locks Allow once until the end of a long command was in view', async () => {
-    const sizes = { scrollHeight: 600, clientHeight: 180 };
-    for (const [name, value] of Object.entries(sizes)) Object.defineProperty(HTMLPreElement.prototype, name, { configurable: true, get: () => value });
+  it('answers only what stood there when it was pressed', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    FRESH.ms = 1000;
     try {
       await show(ok({ command: Array.from({ length: 30 }, (_, line) => `step ${line}`).join('\n') }));
       fireEvent.click(button('Allow once'));
       await settle();
+      change(ok({ id: 'two', command: 'npm run db:migrate' }));
+      vi.advanceTimersByTime(150);
+      fireEvent.click(button('Allow once'), { detail: 2 });
+      vi.advanceTimersByTime(600);
+      fireEvent.click(button('Deny'), { detail: 1 });
+      await settle();
+      expect(resolved()).toEqual([{ id: 'one', decision: 'allow-once' }]);
+      vi.advanceTimersByTime(500);
+      fireEvent.click(button('Allow once'), { detail: 1 });
+      await settle();
+      expect(resolved().at(-1)).toEqual({ id: 'two', decision: 'allow-once' });
+    } finally {
+      FRESH.ms = 0;
+      vi.useRealTimers();
+    }
+  });
+
+  it('is not denied by a message that was going out as it came up', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    FRESH.ms = 1000;
+    try {
+      const { change } = await show();
+      vi.advanceTimersByTime(1500);
+      write('one more thing');
+      change(ok());
+      await settle();
+      press('Enter');
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith('one more thing', undefined, undefined));
       expect(resolved()).toEqual([]);
     } finally {
-      for (const name of Object.keys(sizes)) Reflect.deleteProperty(HTMLPreElement.prototype, name);
+      FRESH.ms = 0;
+      vi.useRealTimers();
     }
   });
 

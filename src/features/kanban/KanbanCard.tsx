@@ -125,6 +125,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, waitsFor, picked
   );
   const frame = {
     'data-card': task.id,
+    'data-stands': `task ${task.id} ${state}`,
     'data-row': task.id,
     'data-form': form,
     'data-edge': light === 'off' ? undefined : light,

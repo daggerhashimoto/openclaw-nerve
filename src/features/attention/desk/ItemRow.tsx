@@ -175,6 +175,8 @@ export const ItemRow = memo(function ItemRow({
       data-jump={`${item.source}:${item.sourceId}`}
       data-agent={item.ownerId ?? (sessionKey ? getSessionAgentId(sessionKey) ?? undefined : undefined)}
       data-at={item.updatedAt}
+      // Open and Allow once stand in the same place
+      data-stands={`${item.key} ${open ? 'open' : locked ? 'look' : 'row'}`}
       data-nav-current={hints || undefined}
       mark={<RowKey person={agent} state={answered ? 'off' : keyStateOf(item)} />}
       open={open}

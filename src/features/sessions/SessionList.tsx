@@ -7,6 +7,7 @@ import { agentKeyLetters } from '@/lib/agentKeys';
 import { DEFAULT_CONTEXT_LIMIT } from '@/lib/constants';
 import { useKnownModel } from '@/lib/knownModels';
 import { shortModelName } from '@/lib/modelLabels';
+import { useFreshPress } from '@/hooks/useFreshPress';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useFleetThings, type FleetThing } from '@/features/attention/boardFleet';
 import { useAskedQuestions, useQuestionsContext } from '@/features/questions/QuestionsContext';
@@ -291,6 +292,7 @@ export function SessionList({
 
   // A field that closes on Enter or Escape gives the focus back to its row. Pressing elsewhere closes it too, and there the focus stays.
   const list = useRef<HTMLDivElement>(null);
+  useFreshPress(list);
   const focusRow = useCallback((...keys: (string | undefined)[]) => {
     const found = [...(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])];
     const row = keys.map((key) => found.find((candidate) => candidate.dataset.row === key)).find(Boolean) ?? found[0];

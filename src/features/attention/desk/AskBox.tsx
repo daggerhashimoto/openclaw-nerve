@@ -133,7 +133,7 @@ export const AskBox = memo(function AskBox({
             onKeyDown={(event) => {
               if (event.key !== 'Enter' || isComposing(event)) return;
               event.preventDefault();
-              submit();
+              if (!event.repeat) submit();
             }}
           />
         ) : (

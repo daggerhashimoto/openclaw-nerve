@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useChanges } from '@/features/workspace/panel';
 import { useMinute } from '@/hooks/useMinute';
+import { watchPresses } from '@/lib/freshPress';
 import { formatWhen } from '@/lib/timeWords';
 import type { KanbanProposal } from './hooks/useProposals';
 import { getTaskPriority, priorityWord } from './tone';
@@ -84,7 +85,7 @@ function ProposalRow({ proposal, highlighted, taskTitles, onApprove, onReject }:
   };
 
   return (
-    <li ref={row} className="proposal" data-highlighted={highlighted ? 'true' : undefined}>
+    <li ref={row} data-stands={`proposal ${proposal.id}`} className="proposal" data-highlighted={highlighted ? 'true' : undefined}>
       <div className="min-w-0">
         <ProposalWords proposal={proposal} taskTitles={taskTitles} />
         {error && <p role="alert" className="type-small text-red-text [overflow-wrap:anywhere]">{error}</p>}
@@ -113,7 +114,7 @@ interface ProposalInboxProps {
 export const ProposalInbox = memo(function ProposalInbox({ proposals, onApprove, onReject, highlightId = null, taskTitles = NO_TITLES }: ProposalInboxProps) {
   if (proposals.length === 0) return <p className="type-small px-[1.0667rem] py-[1.2rem]">No proposals waiting.</p>;
   return (
-    <ul className="proposals">
+    <ul ref={watchPresses} className="proposals">
       {proposals.map((proposal) => (
         <ProposalRow
           key={proposal.id}

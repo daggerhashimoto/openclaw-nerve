@@ -2,6 +2,7 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { DndContext } from '@dnd-kit/core';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useFreshPress } from '@/hooks/useFreshPress';
 import type { TaskStatus } from './types';
 import type { KanbanCardProps } from './KanbanCard';
 import { KanbanColumn } from './KanbanColumn';
@@ -29,6 +30,7 @@ export function KanbanBoard({ board, onOpen, selectedId, reveal, onCreateTask, n
   const { boardColumns, cardsIn, laneTitle, people, moves, rows, filtered } = board;
   const lanes = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  useFreshPress(scroller);
   const slot = useRef<HTMLDivElement>(null);
   const { sensors, carried, hand, said, onDragStart, onDragEnd, onDragCancel } = useKanbanDragDrop({
     board: lanes, scroller, slot, rows, moves, laneTitle,

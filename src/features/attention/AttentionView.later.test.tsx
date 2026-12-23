@@ -6,6 +6,7 @@
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FRESH } from '@/lib/freshPress';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
@@ -792,6 +793,32 @@ describe('folding same-kind requests', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(within(fold).getByText(long, { selector: 'pre, code, [data-testid="attention-command"]' })).toBeInTheDocument();
     expect(within(fold).getByRole('button', { name: 'Allow 3' })).toBeInTheDocument();
+  });
+
+  it('a second press at once, by key or by pointer, never takes what the first one only opened', async () => {
+    FRESH.ms = 1000;
+    let clock = 5000;
+    const time = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    try {
+      setSources({ tasks: four() });
+      await renderView();
+      clock += 1500;
+      const fold = screen.getByTestId('attention-fold');
+      const toggle = within(fold).getAllByTestId('attention-row')[0];
+      toggle.focus();
+      fireEvent.keyDown(toggle, { key: 'a' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'a' });
+      const all = within(fold).getByRole('button', { name: 'Approve 3' });
+      fireEvent.click(all, { detail: 1 });
+      expect(screen.queryByTestId('attention-receipt')).toBeNull();
+      clock += 1100;
+      fireEvent.click(all, { detail: 1 });
+      expect(screen.getByTestId('attention-receipt')).toBeInTheDocument();
+    } finally {
+      time.mockRestore();
+      FRESH.ms = 0;
+    }
   });
 
   it('a held key acts once: its repeats never take what the first press only opened', async () => {

@@ -36,7 +36,7 @@ export function FailedNeed({ agent, failure }: { agent: BoxAgent; failure: RunFa
   const { busy, refused, go } = usePress(failure.again?.press);
   const title = failureTitle(failure, now);
   return (
-    <NeedFrame agent={agent} state="error" title={title} aria-label={title} className="is-short">
+    <NeedFrame agent={agent} state="error" title={title} aria-label={title} data-stands={`failed ${failure.what} ${failure.at}`} className="is-short">
       <div className="ok-foot">
         <div className="ok-facts">
           <p title={failure.reason}>{failureNote(failure, now)}</p>
@@ -54,7 +54,7 @@ export function FailedNeed({ agent, failure }: { agent: BoxAgent; failure: RunFa
 /** The result of a task waits for the operator. What to change is written in the field below. */
 export function ReviewNeed({ agent, review }: { agent: BoxAgent; review: TaskReview }) {
   return (
-    <NeedFrame agent={agent} state="operator" title="Ready for your review" aria-label="Ready for your review" className="is-short">
+    <NeedFrame agent={agent} state="operator" title="Ready for your review" aria-label="Ready for your review" data-stands={`review ${review.id}`} className="is-short">
       <div className="ok-foot">
         <div className="ok-facts"><p>{review.words}</p></div>
         <div className="ok-buttons"><Button variant="main" onClick={review.approve}>Approve</Button></div>

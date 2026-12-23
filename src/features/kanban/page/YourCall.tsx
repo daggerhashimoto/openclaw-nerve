@@ -25,7 +25,7 @@ export function YourCall({ agentName, main, note, onNote, onApprove, onSendBack 
   const missing = asked && !written;
   const hint = agentName ? `Tell ${agentName} what to change` : 'Say what to change';
   return (
-    <PanelPart name="Your call">
+    <PanelPart name="Your call" data-stands="review">
       <TextBox
         ref={box}
         rows={2}

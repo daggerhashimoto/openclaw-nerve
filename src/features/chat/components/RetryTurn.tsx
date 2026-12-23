@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { useChatState } from '@/contexts/ChatContext';
+import { watchPresses } from '@/lib/freshPress';
 
 export type FailedTurn = NonNullable<ReturnType<typeof useChatState>['failedTurn']>;
 
@@ -33,7 +34,7 @@ export function RetryTurn({ turn }: { turn: FailedTurn }) {
 
   const one = missing?.length === 1;
   return (
-    <div className="ml-6 flex flex-wrap items-center gap-2 pb-1 text-[0.8rem] text-muted-foreground">
+    <div ref={watchPresses} data-stands={`again ${missing ? 'without files' : ''}`} className="ml-6 flex flex-wrap items-center gap-2 pb-1 text-[0.8rem] text-muted-foreground">
       {(missing || error) && (
         <p role="status" className="m-0 min-w-0 [overflow-wrap:anywhere]">
           {missing

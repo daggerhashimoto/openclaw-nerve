@@ -21,7 +21,7 @@ export function QuickQuestion({ prompt, questions, agentName, level }: QuickQues
   const sending = Boolean(questions.state.submitting[prompt.id]);
   const error = questions.state.errors[prompt.id];
   return (
-    <div role="group" aria-label={`${agentName} asks: ${question.question}`} aria-busy={sending || undefined} className="quick-question" style={{ '--row-level': level } as CSSProperties}>
+    <div role="group" aria-label={`${agentName} asks: ${question.question}`} aria-busy={sending || undefined} data-stands={`question ${prompt.id}`} className="quick-question" style={{ '--row-level': level } as CSSProperties}>
       <p className="type-card quick-question-asked leading-[1.4rem]">{question.question}</p>
       {question.options.map((option, index) => (
         <button

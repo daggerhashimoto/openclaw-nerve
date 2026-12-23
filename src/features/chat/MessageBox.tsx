@@ -5,6 +5,8 @@ import { Toast } from '@/components/ui/Toast';
 import { useCommandOk } from '@/features/approvals/useCommandOk';
 import type { ApprovalDecision } from '@/features/attention/execApprovals';
 import { useQuestionControl } from '@/features/questions/useQuestionControl';
+import { useFreshPress } from '@/hooks/useFreshPress';
+import { isFresh } from '@/lib/freshPress';
 import { ApprovalNeed, EndedCommand, FoldedApproval } from './box/ApprovalNeed';
 import { boxEdge, boxState } from './box/boxState';
 import './box/box.css';
@@ -60,6 +62,9 @@ export const MessageBox = memo(function MessageBox({
     else if (ref) ref.current = handle;
   }, [ref]);
   const focusField = useCallback(() => bar.current?.focus(), []);
+  useFreshPress(foot);
+  /** What the box asks for has only just come up: a press on its way was meant for the box before that. */
+  const isNeedFresh = useCallback(() => isFresh(foot.current?.querySelector('.box-need')), []);
   const column = useColumn(foot);
   const model = useModelEffort();
   const agent = useMemo<BoxAgent>(() => ({ name: agentName, letters: agentLetters ?? (agentName.trim().charAt(0).toUpperCase() || 'A'), id: agentId }), [agentName, agentLetters, agentId]);
@@ -104,8 +109,9 @@ export const MessageBox = memo(function MessageBox({
   const denies = wantsOk && waiting?.kind === 'command' && waiting.command.decisions.includes('deny');
   const sendBack = state === 'review' ? review?.sendBack : undefined;
   const send = useCallback<SendMessage>(async (text, attachments, uploadPayload) => {
-    // A start with a slash is a command, whatever the box is open for
-    if (!text.startsWith('/')) {
+    // A start with a slash is a command, whatever the box is open for. And nobody denies a command, or sends
+    // a task back, with a message they were already sending when it came up.
+    if (!text.startsWith('/') && !isNeedFresh()) {
       if (denies && !await decide('deny', true)) {
         return { ok: false, said: true, error: 'This was not sent, because the command before it could not be denied.' };
       }
@@ -115,7 +121,7 @@ export const MessageBox = memo(function MessageBox({
       }
     }
     return onSend(text, attachments, uploadPayload);
-  }, [denies, decide, sendBack, onSend]);
+  }, [denies, decide, sendBack, onSend, isNeedFresh]);
 
   const field: FieldQuestion | undefined = asks && control && !readOnlyQuestions ? {
     id: control.prompt.id,
@@ -126,6 +132,7 @@ export const MessageBox = memo(function MessageBox({
     ready: control.answered,
     label: control.mainLabel,
     write: control.write,
+    fresh: isNeedFresh,
     next: control.next,
     take: control.hear,
   } : undefined;
@@ -179,7 +186,7 @@ export const MessageBox = memo(function MessageBox({
           running={canStop && state === 'working' && (
             <>
               <span className="box-clock type-mono text-live-text"><RunTime /></span>
-              <Button aria-label="Stop this reply" title="Stops this reply. Background processes are separate." onClick={onAbort}>Stop</Button>
+              <Button aria-label="Stop this reply" data-stands="stop" title="Stops this reply. Background processes are separate." onClick={onAbort}>Stop</Button>
             </>
           )}
           onWakeWordState={onWakeWordState}

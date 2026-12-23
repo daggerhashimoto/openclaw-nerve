@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { giveKeys } from '@/lib/freshPress';
 import { findNavItem, focusNavItem } from './triage';
 
 const WORK = '[data-nav-group="work"] [data-nav-key]';
@@ -30,6 +31,13 @@ export function focusedItem(): HTMLElement | null {
   return document.activeElement instanceof Element ? document.activeElement.closest<HTMLElement>('[data-nav-key]') : null;
 }
 
+/** The Desk takes the keys to another item by itself. The next key may still be meant for the one before. */
+function goTo(root: HTMLElement, key: string): boolean {
+  if (!focusNavItem(root, key)) return false;
+  giveKeys(document.activeElement);
+  return true;
+}
+
 interface FocusRequest {
   key?: string;
   /** Elements to fall back on, by id. */
@@ -52,7 +60,7 @@ export function useBoardFocus(rootRef: RefObject<HTMLElement | null>, compact: b
     if ((!wanted && !before) || !root) return;
     if (wanted) {
       request.current = null;
-      if (wanted.key && focusNavItem(root, wanted.key)) return;
+      if (wanted.key && goTo(root, wanted.key)) return;
       for (const id of wanted.fallback) {
         const el = document.getElementById(id);
         if (!el || !root.contains(el)) continue;
@@ -73,14 +81,14 @@ export function useBoardFocus(rootRef: RefObject<HTMLElement | null>, compact: b
     const work = itemsIn(root, WORK);
     if (!kept && before.index >= 0 && work.length > 0) {
       const next = work[Math.min(before.index, work.length - 1)];
-      if (next.dataset.navKey) focusNavItem(root, next.dataset.navKey);
+      if (next.dataset.navKey) goTo(root, next.dataset.navKey);
       return;
     }
     // The item now in its place, else the nearest one before it
     const all = itemsIn(root, '[data-nav-key]');
     const from = kept ? all.indexOf(kept) + 1 : Math.min(before.at, all.length);
     const moved = [...all.slice(from), ...all.slice(0, kept ? from - 1 : from).reverse()]
-      .some((el) => Boolean(el.dataset.navKey) && focusNavItem(root, el.dataset.navKey!));
+      .some((el) => Boolean(el.dataset.navKey) && goTo(root, el.dataset.navKey!));
     if (!moved && kept) last.current = before;
   });
 

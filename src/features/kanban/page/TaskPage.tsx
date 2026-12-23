@@ -6,6 +6,7 @@ import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
 import { useChatApprovals } from '@/features/approvals/useChatApprovals';
 import { useSessionContext } from '@/contexts/SessionContext';
+import { useFreshPress } from '@/hooks/useFreshPress';
 import { useLeave } from '@/hooks/useLeave';
 import { useMinute } from '@/hooks/useMinute';
 import { getSessionKey } from '@/types';
@@ -159,6 +160,7 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   useSteadyField(scroller, content);
+  useFreshPress(scroller);
   // What was answered goes away with the button that had the focus
   const stay = useCallback(() => scroller.current?.focus({ preventScroll: true }), []);
 
@@ -299,15 +301,15 @@ function TitleAction({ task, state, agentName, canStart, moves }: {
     return (
       <div className="flex shrink-0 items-center gap-[1.0667rem]">
         <span className="type-mono text-live-text"><RowClock since={task.run.startedAt} /></span>
-        <Button {...changes} onClick={() => moves.stop(task)}>Stop</Button>
+        <Button {...changes} data-stands="stop" onClick={() => moves.stop(task)}>Stop</Button>
       </div>
     );
   }
-  if (state === 'missing') return <Button {...changes} variant="main" onClick={() => void moves.readAgain(task)}>Read it again</Button>;
+  if (state === 'missing') return <Button {...changes} variant="main" data-stands="read" onClick={() => void moves.readAgain(task)}>Read it again</Button>;
   if (!canStart) return null;
-  if (state === 'failed') return <Button {...changes} variant="main" onClick={() => moves.start(task)}>Try again</Button>;
+  if (state === 'failed') return <Button {...changes} variant="main" data-stands="again" onClick={() => moves.start(task)}>Try again</Button>;
   if (agentName && task.assignee && (state === 'waiting' || state === 'stopped')) {
-    return <Button {...changes} variant="main" onClick={() => moves.start(task)}>Start {agentName}</Button>;
+    return <Button {...changes} variant="main" data-stands="start" onClick={() => moves.start(task)}>Start {agentName}</Button>;
   }
   return null;
 }
@@ -330,6 +332,8 @@ function TaskBar({ task, onClose, onDelete, onOpenChat }: {
   const [asking, setAsking] = useState(false);
   const keepIt = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  useFreshPress(bar);
   const wasAsking = useRef(false);
   useEffect(() => {
     if (asking) keepIt.current?.focus();
@@ -346,9 +350,12 @@ function TaskBar({ task, onClose, onDelete, onOpenChat }: {
   if (asking) {
     return (
       <PanelBar
+        ref={bar}
         className="task-bar"
         role="group"
         aria-label={`Delete ${task?.title}`}
+        // Delete stands where the button that asks for it was
+        data-stands="delete"
         data-owns-escape=""
         onKeyDown={(event) => {
           if (event.key !== 'Escape') return;
@@ -364,7 +371,7 @@ function TaskBar({ task, onClose, onDelete, onOpenChat }: {
     );
   }
   return (
-    <PanelBar className="task-bar">
+    <PanelBar ref={bar} className="task-bar">
       <PanelBack onClick={onClose}>All tasks</PanelBack>
       <PanelBarEnd>
         {canDelete && <ToolButton {...changes} ref={trash} icon={Trash2} label="Delete this task" onClick={() => setAsking(true)} />}

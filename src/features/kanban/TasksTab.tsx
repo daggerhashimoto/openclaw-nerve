@@ -15,6 +15,7 @@ import {
   useChanges, usePanel, usePanelLoad, usePanelPage, usePanelSignals,
 } from '@/features/workspace/panel';
 import { useSidePanelState } from '@/features/workspace/sidePanelState';
+import { useFreshPress } from '@/hooks/useFreshPress';
 import type { KanbanCardProps } from './KanbanCard';
 import { NewTaskCard } from './NewTaskCard';
 import { Proposals } from './Proposals';
@@ -149,6 +150,7 @@ export function TasksTab({ onOpenBoard, onOpenSession }: TasksTabProps) {
   /* ── Carrying cards ── */
   const stack = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  useFreshPress(scroller);
   const slot = useRef<HTMLDivElement>(null);
   // A new task is written while cards come and go above it
   useSteadyField(scroller, stack);

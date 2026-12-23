@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { WordButton } from '@/components/ui/WordButton';
 import { PluginOk } from '@/features/approvals/ApprovalControls';
-import { usePluginReview, usePluginReviewKey } from '@/features/approvals/usePluginReview';
+import { pluginStands, usePluginReview, usePluginReviewKey } from '@/features/approvals/usePluginReview';
 import { KeyHint } from '../KeyHint';
 import type { NativeApproval } from '../nativeApproval';
 import { useHints, useItemCommands } from '../triage';
@@ -48,6 +48,7 @@ function Row({ row, reload }: PluginRowProps) {
       data-kind="plugin"
       data-nav-key={navKey}
       data-nav-current={hints || undefined}
+      data-stands={`${pluginStands(row, control)} ${open ? 'open' : 'row'}`}
       mark={<RowKey person={agent} name={from} state="operator" />}
       open={open}
       onToggle={() => setOpen(!open)}

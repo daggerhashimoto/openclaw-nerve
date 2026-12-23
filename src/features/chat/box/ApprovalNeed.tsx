@@ -6,7 +6,7 @@ import { TimeLeft } from '@/components/ui/TimeLeft';
 import { CommandOk, PluginOk } from '@/features/approvals/ApprovalControls';
 import { endWords, type WaitingApproval } from '@/features/approvals/chatApprovals';
 import type { CommandControl } from '@/features/approvals/useCommandOk';
-import { usePluginReview, usePluginReviewKey } from '@/features/approvals/usePluginReview';
+import { pluginStands, usePluginReview, usePluginReviewKey } from '@/features/approvals/usePluginReview';
 import type { ApprovalDecision, EndedApproval } from '@/features/attention/execApprovals';
 import type { NativeApproval } from '@/features/attention/nativeApproval';
 import { WaitingArrows } from '@/features/questions/QuestionControls';
@@ -50,6 +50,7 @@ export function ApprovalNeed({ agent, waiting, command, onDecide, disabled, plac
       state="operator"
       title={title}
       aria-label={title}
+      data-stands={`command ${waiting.id}`}
       // Escape from here stops nothing: the agent waits for an answer
       data-owns-escape=""
       aside={<><TimeLeft until={waiting.command.expiresAt} /><WaitingArrows {...place} what="command" /></>}
@@ -82,6 +83,7 @@ function PluginFrame({ agent, plugin, place, reload, onLeave }: PluginNeedProps)
       state="operator"
       title={plugin.title}
       aria-label={plugin.title}
+      data-stands={pluginStands(plugin, control)}
       data-owns-escape=""
       aside={<><TimeLeft until={plugin.expires} /><WaitingArrows {...place} what="request" /></>}
     >

@@ -27,6 +27,7 @@ import { useCronRuns } from '@/features/workspace/hooks/useCronRuns';
 import { asideOf, publishSignals } from '@/features/workspace/panel/signals';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { timeAgo } from '@/lib/formatting';
+import { isFresh } from '@/lib/freshPress';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
 import { commandInSight } from './approvalCommand';
@@ -87,6 +88,8 @@ const SWIPE_ACTIONS = new Set<ActionId>(['approve', 'approve-proposal', 'allow-o
 /** Actions after which the item stays on the board: it left by what they did, not by a new read. */
 const STAYS_LISTED = new Set<ActionId>(['later', 'mark-seen']);
 const HIT_MS = 1_600;
+/** Keys that answer or end something. The others only show more of it. */
+const DECIDES = new Set<ItemCommand>(['primary', 'reject', 'seen', 'pause', 'stop']);
 const MAX_SUMMARY_KEYS = 50;
 const SENTENCE_HIDDEN_KEY = 'nerve:attention:briefHidden';
 const EMPTY: ReadonlySet<string> = new Set();
@@ -997,7 +1000,10 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
         if (next.dataset.navKey && focusNavItem(root, next.dataset.navKey)) next.scrollIntoView?.({ block: 'nearest' });
       },
       command: (command: ItemCommand) => {
-        const key = focusedItem()?.dataset.navKey;
+        const item = focusedItem();
+        const key = item?.dataset.navKey;
+        // What has just come under the keys has not been read yet. Looking at it is always allowed
+        if (DECIDES.has(command) && isFresh(item)) return false;
         return key ? registry.current.get(key)?.(command) ?? false : false;
       },
       pickOption: (index, focusedKey) => {
@@ -1005,7 +1011,7 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
         // The question in focus, else the one that stands large
         const prompt = openQuestions.find(({ id }) => questionNavKey(id) === (focusedKey ?? lead));
         const card = prompt && findNavItem(rootRef.current, questionNavKey(prompt.id));
-        if (!prompt || !card || card.hasAttribute('data-question-collapsed') || questions.state.submitting[prompt.id] || questions.canResolve === false || !connected) return false;
+        if (!prompt || !card || card.hasAttribute('data-question-collapsed') || questions.state.submitting[prompt.id] || questions.canResolve === false || !connected || isFresh(card)) return false;
         const step = Math.min(questions.state.steps[prompt.id] ?? 0, prompt.questions.length - 1);
         const question = prompt.questions[step];
         const option = question.options[index];

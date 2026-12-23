@@ -38,7 +38,7 @@ export function useSendField(send: (text: string) => false | Promise<boolean>, h
     if (isComposing(event)) return;
     if (event.key === 'Enter' && (!event.shiftKey || event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      submit();
+      if (!event.repeat) submit();
     }
   };
 

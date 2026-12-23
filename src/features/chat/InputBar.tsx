@@ -327,6 +327,10 @@ export function InputBar({
     if (isRecording) return;
     if (question && !asMessage) {
       if (question.busy) return;
+      if (fromField && question.fresh?.()) {
+        refuse();
+        return;
+      }
       // Enter behind a draft that is no answer would send what is picked in place of it
       if (inTheWay && fromField) {
         refuse();
@@ -528,7 +532,8 @@ export function InputBar({
     // Enter sends and Shift+Enter makes a line. With Cmd or Ctrl it sends even with Shift held.
     if (e.key === 'Enter' && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      void handleSend(true);
+      // A held key is one press: it chose a command from the list, or answered what was open before
+      if (!e.repeat) void handleSend(true);
       return;
     }
 
@@ -593,6 +598,8 @@ export function InputBar({
       aria-label={preparing ? 'Preparing attachments...' : main === 'Send' ? 'Send message' : undefined}
       title={main === 'Send' ? 'Enter sends, Shift+Enter makes a new line' : undefined}
       className="box-main"
+      // Send, Submit answer, Send back and Stop take each other's place, and with a command open Send denies it
+      data-stands={`${main} ${state === 'ok' || state === 'review' ? state : ''}`}
       onClick={() => { void handleSend(false); }}
     >
       {main}
@@ -731,7 +738,7 @@ export function InputBar({
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
               e.preventDefault();
-              void handleSend(true);
+              if (!e.repeat) void handleSend(true);
             }}
           />
         ) : (

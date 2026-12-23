@@ -135,6 +135,7 @@ export const LeadItem = memo(function LeadItem({ item, view, now, later, summary
       data-agent={item.ownerId ?? (sessionKey ? getSessionAgentId(sessionKey) ?? undefined : undefined)}
       data-at={item.updatedAt}
       data-jump={`${item.source}:${item.sourceId}`}
+      data-stands={`lead ${item.key}`}
       tabIndex={-1}
       className="desk-lead"
     >

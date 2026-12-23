@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { Lamp } from '@/components/ui/Lamp';
 import { Button } from '@/components/ui/button';
 import { RuleNode } from '@/components/ui/Diamond';
+import { useFreshPress } from '@/hooks/useFreshPress';
 import { KeyHint } from '../KeyHint';
 import { ShortcutsPanel } from '../ShortcutsPanel';
 import { useTriage } from '../triage';
@@ -49,6 +50,7 @@ export function DeskBoard(props: DeskBoardProps) {
   const headRef = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
+  useFreshPress(rootRef);
 
   // The chat is as high as what is in view of the page below the head, which changes as the page scrolls
   useLayoutEffect(() => {

@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import './questions.css';
 import { optionValue } from './questionModel';
 import { SecretField } from './SecretField';
-import type { QuestionControl } from './useQuestionControl';
+import { questionStands, type QuestionControl } from './useQuestionControl';
 import { QUESTION_ATTRIBUTE, useQuestionKeys } from './useQuestionKeys';
 
 interface Shown {
@@ -177,6 +177,7 @@ export function QuestionForm({
       aria-label={children ? undefined : question.question}
       aria-labelledby={children ? name : undefined}
       aria-busy={busy || undefined}
+      data-stands={questionStands(control)}
       className={cn('ask-form', className)}
       {...{ [QUESTION_ATTRIBUTE]: prompt.id }}
     >

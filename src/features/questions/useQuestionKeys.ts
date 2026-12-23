@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { isFresh } from '@/lib/freshPress';
 import { isModalDialogOpen } from '@/lib/modalDialog';
 import { numberKeyOf } from '@/lib/numberKeys';
 import type { QuestionControl } from './useQuestionControl';
@@ -38,7 +39,7 @@ export function useQuestionKeys(root: RefObject<HTMLElement | null>, control: Qu
         if (number > options + (toOwn ? 1 : 0)) return;
         event.preventDefault();
         if (number > options) toOwn?.();
-        else current.pick(number);
+        else if (!isFresh(root.current)) current.pick(number, true);
         return;
       }
       if (event.key !== 'Enter' || !inside || event.shiftKey || event.altKey) return;
@@ -47,7 +48,8 @@ export function useQuestionKeys(root: RefObject<HTMLElement | null>, control: Qu
       const done = target?.matches('[role="radio"][aria-checked="true"], input[type="password"]');
       if (!held && !done && target !== root.current) return;
       event.preventDefault();
-      current.next();
+      // The question that came up after the last Enter, or while somebody was pressing one
+      if (!isFresh(root.current)) current.next();
     }
     window.addEventListener('keydown', press);
     return () => window.removeEventListener('keydown', press);

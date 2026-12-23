@@ -25,9 +25,10 @@ import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { useAskedQuestions, useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { questionTranscript } from '@/features/questions/questionSummaryRows';
 import { SecretField } from '@/features/questions/SecretField';
-import { useQuestionControl } from '@/features/questions/useQuestionControl';
+import { questionStands, useQuestionControl } from '@/features/questions/useQuestionControl';
 import { replyIndex } from '@/features/sessions/replyMarkers';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { FRESH } from '@/lib/freshPress';
 import { isComposing } from '@/lib/isComposing';
 import { sessionPaneState } from '@/lib/paneState';
 import { getSessionKey } from '@/types';
@@ -171,10 +172,20 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
   const text = asks ? asks.draft.freeText : draft;
   const command = needs.approvals.find((one) => one.kind === 'command');
   const sending = useRef(false);
+  // A press that was on its way when something came up was not meant for it
+  const cameAt = useRef(0);
+  const what = `${command?.id} ${asks ? questionStands(asks) : ''}`;
+  useEffect(() => { cameAt.current = performance.now(); }, [what]);
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
 
   async function send() {
+    const isFresh = performance.now() - cameAt.current < FRESH.ms;
     if (asks) {
-      if (asks.busy) return;
+      if (asks.busy || isFresh) return;
       if (asks.mainLabel === 'Next' || asks.missing > 0) asks.next();
       else if (!questions?.readTyped(asks.prompt.id)) onAnswer(asks.prompt);
       return;
@@ -182,13 +193,13 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
     if (sending.current || !canSend(replies, sessionKey, busy, draft)) return;
     sending.current = true;
     try {
-      await sendMessage();
+      await sendMessage(isFresh);
     } finally {
       sending.current = false;
     }
   }
 
-  async function sendMessage() {
+  async function sendMessage(isFresh: boolean) {
     setError(null);
     const written = draft;
     onSending(buildUserMessage({ text: written.trim() }).msg);
@@ -200,7 +211,7 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
       return;
     }
     // Something else is asked of the agent, so the command it waits with does not run
-    if (command?.kind === 'command' && !endedCommand(command.id)) {
+    if (command?.kind === 'command' && !isFresh && !endedCommand(command.id)) {
       try {
         await resolveApproval(rpc, command.id, 'deny', 'withdrawn');
         needs.commands.forget(command.id);
@@ -236,7 +247,7 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
     onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
       if (isComposing(event) || event.key !== 'Enter' || event.shiftKey) return;
       event.preventDefault();
-      void send();
+      if (!event.repeat) void send();
     },
   };
   // Without words Send leads to the field, as in the box of the Desk

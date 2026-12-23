@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useFreshPress } from '@/hooks/useFreshPress';
 import { ShortcutsPanel } from '../ShortcutsPanel';
 import { AskBox } from './AskBox';
 import type { DeskBoardProps } from './boardProps';
@@ -52,6 +53,7 @@ export function PhoneBoard(props: DeskBoardProps) {
     now, rows, epoch, clear, settled, working, arrivals, showNew, replies, parked, bringBack, handled, today, sources, offline, lostSince,
     notes, head, slots, askBox, keysOpen, closeKeys, announcement, rootRef, usedPointer,
   } = props;
+  useFreshPress(rootRef);
   const shown = useHeldRows(rows, false, epoch);
   const below = useBelowFold(rows.length >= MANY);
   const empty = shown.length === 0;

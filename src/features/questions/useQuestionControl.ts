@@ -53,6 +53,11 @@ export interface QuestionControl {
   requests: { at: number; count: number; show: (at: number) => void };
 }
 
+/** Which question a press answers, for `data-stands`: the next one of a request stands where the last one did. */
+export function questionStands({ prompt, question }: Pick<QuestionControl, 'prompt' | 'question'>): string {
+  return `question ${prompt.id} ${question.questionId}`;
+}
+
 /** Drives the requests that wait in one place (a chat, a task), the first one when none was picked. */
 export function useQuestionControl(prompts: readonly QuestionPrompt[], { selectedId, onSelect, disabled = false }: QuestionControlOptions = {}): QuestionControl | null {
   const api = useQuestionsContext();

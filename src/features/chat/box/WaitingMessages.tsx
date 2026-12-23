@@ -31,6 +31,7 @@ export function WaitingMessages({ value }: { value: Intervention }) {
             <BoxRow
               key={row.id}
               size={48}
+              stands={`message ${row.runId ?? row.id} ${actions(row).join(' ')}`}
               mark={<Diamond state="next" label="Waiting" />}
               actions={actions(row).map((action) => (
                 <ToolButton key={action} label={LABEL[action]} word title={DOES[action]} className="text-heading" disabled={busy} onClick={() => act(row, action)} />

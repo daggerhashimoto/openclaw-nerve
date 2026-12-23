@@ -20,7 +20,7 @@ import { optionValue, type QuestionPrompt } from '@/features/questions/questionM
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { useAgents } from '@/features/sessions/useAgents';
 import {
-  getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isPlaceholderIdentityName, isTopLevelAgentSessionKey,
+  getGivenAgentName, getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isPlaceholderIdentityName, isTopLevelAgentSessionKey,
 } from '@/features/sessions/sessionKeys';
 import { useCronRuns } from '@/features/workspace/hooks/useCronRuns';
 import { asideOf, publishSignals } from '@/features/workspace/panel/signals';
@@ -299,7 +299,9 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     for (const session of sessions) {
       const key = getSessionKey(session);
       const id = key && isTopLevelAgentSessionKey(key) ? getSessionAgentId(key) : null;
-      if (id && session.identityName && !isPlaceholderIdentityName(session.identityName)) names.set(id, session.identityName.trim());
+      const given = getGivenAgentName(session);
+      if (id && given) names.set(id, given);
+      else if (id && session.identityName && !isPlaceholderIdentityName(session.identityName)) names.set(id, session.identityName.trim());
     }
     return names;
   }, [sessions]);

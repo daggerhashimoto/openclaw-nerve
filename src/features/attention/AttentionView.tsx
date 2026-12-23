@@ -646,12 +646,15 @@ const AttentionViewInner = memo(function AttentionViewInner({
   // Sessions currently holding a structured `ask_user` prompt in QuestionsContext: those sessions
   // speak through AttentionQuestionCard directly, so duplicate summary-inferred chat asks yield to them
   // and buildBoard treats them as waiting rather than working.
+  // While the line is down the board and its counts keep what was asked, and its controls wait.
+  const questionsHeld = connectionState === 'reconnecting';
+  const knownPrompts = questions?.known ?? questions?.state.prompts;
   const allPendingPrompts = useMemo(() => {
-    if (!questions) return [];
-    return Object.values(questions.state.prompts)
+    if (!knownPrompts) return [];
+    return Object.values(knownPrompts)
       .filter((p) => p.status === 'pending' && (p.expiresAtMs === undefined || p.expiresAtMs > now))
       .sort((a, b) => a.createdAtMs - b.createdAtMs);
-  }, [questions, now]);
+  }, [knownPrompts, now]);
 
   const promptSessionKeys = useMemo(
     () => new Set(allPendingPrompts.flatMap((p) => (p.sessionKey ? [p.sessionKey] : []))),
@@ -2054,6 +2057,7 @@ const AttentionViewInner = memo(function AttentionViewInner({
         <AttentionQuestionCard
           prompt={prompt}
           questionsApi={questions!}
+          held={questionsHeld}
           agentName={who}
           hue={ownerId ? hueFor(ownerId) : undefined}
           now={now}
@@ -2404,12 +2408,15 @@ const AttentionViewInner = memo(function AttentionViewInner({
     ? { total: totalFleetAgents, running: counts.working, waiting: counts.waiting, failed: counts.failing }
     : null;
   const fleetId = fleet ? `${fleet.total}:${fleet.running}:${fleet.waiting}:${fleet.failed}` : '';
+  // Opened while the line is down, the Desk has read next to nothing of its own.
+  const [everConnected, setEverConnected] = useState(connected);
+  if (connected && !everConnected) setEverConnected(true);
   useEffect(() => {
     // Until the approvals were read, the last counts stand.
-    if (!fleetId || !native.ready) return;
+    if (!fleetId || !native.ready || !everConnected) return;
     const [total, running, waitingCount, failed] = fleetId.split(':').map(Number);
     publishBoardFleet({ total, running, waiting: waitingCount, failed });
-  }, [fleetId, native.ready]);
+  }, [fleetId, native.ready, everConnected]);
   useEffect(() => {
     if (!active) return;
     return () => publishBoardFleet(null);

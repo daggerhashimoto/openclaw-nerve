@@ -50,6 +50,11 @@ export interface UseQuestionsInput {
 }
 
 export interface QuestionsApi {
+  /**
+   * The questions as they were when the line dropped, until it is back, for what only shows or counts
+   * them. The store itself lets go of the open ones, because only the next list says who may answer.
+   */
+  known?: QuestionsState['prompts'];
   state: QuestionsState;
   /** Choose or toggle an option on a pending question. */
   toggleOption: (promptId: string, questionId: string, value: string) => void;

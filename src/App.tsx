@@ -234,9 +234,10 @@ export default function App({ onLogout }: AppProps) {
   // and the agents column lit for every session whose agent waits on an answer.
   const questions = useQuestionsContext();
   const questionState = questions?.state;
+  const knownQuestions = questions?.known;
   const awaitingSessions = useMemo(
-    () => (questionState ? sessionsAwaitingAnswer(questionState) : NO_AWAITING_SESSIONS),
-    [questionState],
+    () => (questionState ? sessionsAwaitingAnswer({ ...questionState, prompts: knownQuestions ?? questionState.prompts }) : NO_AWAITING_SESSIONS),
+    [questionState, knownQuestions],
   );
   const pendingQuestions = useMemo(
     () => (questionState ? pendingForSession(questionState, currentSession) : []),

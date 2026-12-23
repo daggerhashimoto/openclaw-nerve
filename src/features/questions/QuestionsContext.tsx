@@ -1,7 +1,8 @@
 /* eslint-disable react-refresh/only-export-components -- provider and hook are intentionally co-located */
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
+import { useKept } from '@/features/workspace/panel/useKept';
 import { useQuestions, type QuestionsApi } from './useQuestions';
 
 const QuestionsContext = createContext<QuestionsApi | null>(null);
@@ -15,7 +16,9 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
     requesterEnabled: nativeAttention?.requester === true,
     canResolve: (!methods || methods.has('question.resolve')) && (nativeAttention?.questions ?? true),
   });
-  return <QuestionsContext.Provider value={api}>{children}</QuestionsContext.Provider>;
+  const known = useKept(api.state.prompts, connectionState === 'reconnecting');
+  const value = useMemo(() => ({ ...api, known }), [api, known]);
+  return <QuestionsContext.Provider value={value}>{children}</QuestionsContext.Provider>;
 }
 
 /** The question store, or null outside a QuestionsProvider (tests that render the app shell bare). */

@@ -92,6 +92,8 @@ const ExpiryCountdown = memo(function ExpiryCountdown({
 export interface AttentionQuestionCardProps {
   prompt: QuestionPrompt;
   questionsApi: QuestionsApi;
+  /** The line is down: the question can be read, and answered once it is back. */
+  held?: boolean;
   agentName: string;
   hue?: string;
   now: number;
@@ -116,6 +118,7 @@ export interface AttentionQuestionCardProps {
 export const AttentionQuestionCard = memo(function AttentionQuestionCard({
   prompt,
   questionsApi,
+  held = false,
   agentName,
   hue,
   now,
@@ -156,6 +159,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
   const question = prompt.questions[step];
   const draft = question ? promptDrafts?.[question.questionId] : undefined;
   const submitting = Boolean(state.submitting[prompt.id]);
+  const waits = submitting || held;
   const error = state.errors[prompt.id];
   const notice = state.notices[prompt.id];
 
@@ -164,7 +168,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
   const answeredHere = question ? isQuestionAnswered(question, draft) : false;
 
   const goNext = useCallback(() => {
-    if (!question || submitting) return;
+    if (!question || waits) return;
     if (!isLast) {
       if (answeredHere) questionsApi.setStep(prompt.id, step + 1);
       return;
@@ -175,18 +179,18 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
     }
     const missing = firstUnansweredIndex(prompt, promptDrafts);
     if (missing >= 0) questionsApi.setStep(prompt.id, missing);
-  }, [question, submitting, isLast, answeredHere, ready, questionsApi, prompt, step, promptDrafts]);
+  }, [question, waits, isLast, answeredHere, ready, questionsApi, prompt, step, promptDrafts]);
 
   const choose = useCallback(
     (q: QuestionItem, value: string) => {
-      if (submitting) return;
+      if (waits) return;
       const wasChosen = promptDrafts?.[q.questionId]?.selected.includes(value);
       questionsApi.toggleOption(prompt.id, q.questionId, value);
       if (!q.multiSelect && !wasChosen && step < prompt.questions.length - 1) {
         questionsApi.setStep(prompt.id, step + 1);
       }
     },
-    [submitting, promptDrafts, questionsApi, prompt.id, prompt.questions.length, step],
+    [waits, promptDrafts, questionsApi, prompt.id, prompt.questions.length, step],
   );
 
   useItemCommands(navKey, (command) => {
@@ -254,7 +258,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
   // Beside Submit, only a prompt of several questions says how many are open, in the Chat dock's words.
   const stillToAnswer =
     isLast && prompt.questions.length > 1 && unansweredCount > 0 ? `${unansweredCount} still to answer` : null;
-  const primaryDisabled = submitting || (!isLast && !answeredHere);
+  const primaryDisabled = waits || (!isLast && !answeredHere);
   const primaryLabel = isLast ? (submitting ? 'Submitting' : 'Submit') : 'Next';
   const whenNode =
     prompt.expiresAtMs !== undefined ? <ExpiryCountdown expiresAtMs={prompt.expiresAtMs} /> : ageWords;
@@ -282,7 +286,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
   // the arrows move the choice without stepping on to the next question, as Enter or a click does.
   const anyChosen = Boolean(draft?.selected.length);
   const optionArrows = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
-    if (multi || submitting) return;
+    if (multi || waits) return;
     const by = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0;
     if (!by) return;
     event.preventDefault();
@@ -309,7 +313,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
             role={multi ? 'checkbox' : 'radio'}
             aria-checked={chosen}
             tabIndex={multi ? undefined : chosen || (!anyChosen && idx === 0) ? 0 : -1}
-            disabled={submitting}
+            disabled={waits}
             onClick={() => choose(question, value)}
             onKeyDown={(event) => optionArrows(event, idx)}
             className={cn(
@@ -355,7 +359,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
           type="password"
           autoComplete="off"
           value={draft?.freeText ?? ''}
-          disabled={submitting}
+          disabled={waits}
           placeholder="Enter secret value…"
           onChange={(e) => questionsApi.setFreeText(prompt.id, question.questionId, e.target.value)}
           className="nerve-question-other min-h-[2.933rem] h-[2.933rem] w-full rounded-[3px] border border-input bg-background px-2.5 text-base text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:min-h-8 sm:h-8 sm:text-[0.867rem]"
@@ -365,7 +369,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
           id={otherId}
           rows={1}
           value={draft?.freeText ?? ''}
-          disabled={submitting}
+          disabled={waits}
           placeholder={
             question.options.length > 0 ? 'Or write your own answer…' : 'Write your answer…'
           }
@@ -548,7 +552,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
             {step > 0 && (
               <button
                 type="button"
-                disabled={submitting}
+                disabled={waits}
                 onClick={() => questionsApi.setStep(prompt.id, step - 1)}
                 className={variantClass('text', true)}
               >
@@ -557,7 +561,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
             )}
             <button
               type="button"
-              disabled={submitting}
+              disabled={waits}
               onClick={skip}
               className={variantClass('text', true)}
             >
@@ -678,7 +682,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
           {step > 0 && (
             <button
               type="button"
-              disabled={submitting}
+              disabled={waits}
               onClick={() => questionsApi.setStep(prompt.id, step - 1)}
               className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
             >
@@ -687,7 +691,7 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
           )}
           <button
             type="button"
-            disabled={submitting}
+            disabled={waits}
             onClick={skip}
             className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
           >

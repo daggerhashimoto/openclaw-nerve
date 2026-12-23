@@ -9,7 +9,7 @@ import { EMPTY_QUESTIONS_STATE, type QuestionPrompt } from '@/features/questions
 import type { QuestionsApi } from '@/features/questions/useQuestions';
 import type { Session } from '@/types';
 import { AttentionView } from './AttentionView';
-import { resetBoardFleet, useBoardFleet } from './boardFleet';
+import { publishBackgroundFleet, resetBoardFleet, useBoardFleet } from './boardFleet';
 import { AWAY_MS } from './sinceLine';
 import type { SourceStatus } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
@@ -196,6 +196,42 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
 
     expect(screen.queryByTestId('attention-since-line')).not.toBeNull();
+  });
+
+  it('keeps an open question, its chat and the counts while the line is down, and its controls wait', () => {
+    const asked = makePrompt();
+    sessionMock.mockReturnValue({ ...sessionMock(), sessions: [{ sessionKey: asked.sessionKey, status: 'running' }] });
+    const view = () => <><AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} /><FleetProbe /></>;
+    questionsMock.mockReturnValue(makeQuestionsApi([asked]));
+    const { rerender } = render(view());
+    const counts = screen.getByTestId('fleet-probe').textContent;
+    expect(screen.getByText(asked.questions[0].question)).toBeInTheDocument();
+
+    // The store lets go of the question, and still knows that it was asked
+    gatewayMock.mockReturnValue({ ...gatewayMock(), connectionState: 'reconnecting' });
+    questionsMock.mockReturnValue({ ...makeQuestionsApi([]), known: { [asked.id]: asked } });
+    rerender(view());
+    expect(screen.getByText(asked.questions[0].question)).toBeInTheDocument();
+    expect(screen.getByTestId('fleet-probe').textContent).toBe(counts);
+    expect(screen.getByRole('button', { name: /skip/i })).toBeDisabled();
+
+    // The next list decides: here it was answered elsewhere
+    gatewayMock.mockReturnValue({ ...gatewayMock(), connectionState: 'connected' });
+    questionsMock.mockReturnValue(makeQuestionsApi([]));
+    rerender(view());
+    expect(screen.queryByText(asked.questions[0].question)).not.toBeInTheDocument();
+  });
+
+  it('leaves the last known counts alone when it is opened while the line is down', () => {
+    publishBackgroundFleet({ total: 3, running: 3, waiting: 3, failed: 1 });
+    gatewayMock.mockReturnValue({ ...gatewayMock(), connectionState: 'reconnecting' });
+    const view = () => <><AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} /><FleetProbe /></>;
+    const { rerender } = render(view());
+    expect(JSON.parse(screen.getByTestId('fleet-probe').textContent!)).toEqual({ total: 3, running: 3, waiting: 3, failed: 1 });
+
+    gatewayMock.mockReturnValue({ ...gatewayMock(), connectionState: 'connected' });
+    rerender(view());
+    expect(JSON.parse(screen.getByTestId('fleet-probe').textContent!).running).not.toBe(3);
   });
 
   it('names a failed cron history read without calling a whole Today partial', () => {

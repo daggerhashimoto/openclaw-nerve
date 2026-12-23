@@ -41,7 +41,7 @@ export class PanelErrorBoundary extends Component<PanelErrorBoundaryProps, Panel
           <p className="type-title">
             {this.props.name ? `${this.props.name} crashed` : 'Something went wrong'}
           </p>
-          <pre className="type-mono max-w-full truncate text-red-text">
+          <pre className="type-mono max-h-[8rem] max-w-full overflow-auto whitespace-pre-wrap text-red-text [overflow-wrap:anywhere]">
             {this.state.error?.message}
           </pre>
           <Button size="row" onClick={this.handleRetry}>Retry</Button>

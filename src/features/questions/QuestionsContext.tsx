@@ -17,6 +17,8 @@ export interface AskedQuestions extends Pick<QuestionsState, 'prompts' | 'histor
   /** As they were when the line dropped, until it is back. Only for showing and counting them. */
   known: QuestionsState['prompts'];
   canResolve: boolean;
+  /** False while the open questions of this connection were not read yet, so nobody can say that nothing is asked. */
+  listed?: boolean;
 }
 const AskedContext = createContext<AskedQuestions | null>(null);
 
@@ -48,8 +50,8 @@ export function ProvideQuestions({ api, children }: { api: QuestionsApi; childre
   const canResolve = api.canResolve !== false;
   const decided = useOnTheWay('questions');
   const asked = useMemo(
-    () => ({ prompts: withoutDecided(prompts, decided), known: withoutDecided(known, decided), historyRedactions, canResolve }),
-    [prompts, known, decided, historyRedactions, canResolve],
+    () => ({ prompts: withoutDecided(prompts, decided), known: withoutDecided(known, decided), historyRedactions, canResolve, listed: api.listed }),
+    [prompts, known, decided, historyRedactions, canResolve, api.listed],
   );
   return (
     <QuestionsContext.Provider value={api}>

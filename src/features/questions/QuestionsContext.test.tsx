@@ -68,3 +68,16 @@ it('leaves out for everybody but the Desk what was answered there and is on its 
   act(() => publishOnTheWay(NOTHING_ON_THE_WAY));
   expect(screen.getByText('asked: q1,q2,q3, q1,q2,q3')).toBeInTheDocument();
 });
+
+it('tells everybody whether the questions were read yet, so that no count says nothing is asked too early', () => {
+  function Read() {
+    return <p>read: {String(useAskedQuestions()!.listed)}</p>;
+  }
+  const page = () => <QuestionsProvider><Read /></QuestionsProvider>;
+  at('connected', {}, false);
+  const { rerender } = render(page());
+  expect(screen.getByText('read: false')).toBeInTheDocument();
+  at('connected', {});
+  rerender(page());
+  expect(screen.getByText('read: true')).toBeInTheDocument();
+});

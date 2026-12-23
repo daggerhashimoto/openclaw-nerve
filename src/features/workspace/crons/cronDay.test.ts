@@ -60,12 +60,9 @@ describe('the run under the pointer', () => {
   });
 });
 
-it('takes the hours off the scale that the time now would touch', () => {
-  const hours = (now: number | null) => scaleHours(now).map(({ hour }) => hour);
-  expect(hours(null)).toEqual(['00', '06', '12', '18', '24']);
-  expect(hours(20.87)).toEqual(['00', '06', '18', '24']);
-  expect(hours(5)).toEqual(['06', '12', '18', '24']);
-  expect(hours(44)).toEqual(['00', '06', '12', '18']);
+it('says how far the time now is from every hour of the scale, and nothing on another day', () => {
+  expect(scaleHours(null)).toEqual([{ hour: '00', at: 0 }, { hour: '06', at: 12 }, { hour: '12', at: 24 }, { hour: '18', at: 36 }, { hour: '24', at: 48 }]);
+  expect(scaleHours(20.87).map(({ hour, far }) => [hour, far])).toEqual([['00', 20.87], ['06', 8.87], ['12', 3.13], ['18', 15.13], ['24', 27.13]]);
 });
 
 it('stops the empty cells before a time that ends the lane', () => {

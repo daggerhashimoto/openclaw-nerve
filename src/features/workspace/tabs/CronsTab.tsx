@@ -325,8 +325,8 @@ export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) 
                 <ToolButton icon={ChevronRight} label="The day after" disabled={shift >= DAYS} onClick={() => setShift(shift + 1)} />
               </div>
               <div className="cron-hours type-mono" aria-hidden="true">
-                {scaleHours(day.now).map(({ hour, at }) => (
-                  <span key={hour} data-end={at === 0 ? 'first' : at === 48 ? 'last' : undefined} style={{ '--at': at } as CSSProperties}>{hour}</span>
+                {scaleHours(day.now).map(({ hour, at, far }) => (
+                  <span key={hour} data-end={at === 0 ? 'first' : at === 48 ? 'last' : undefined} style={{ '--at': at, '--far': far } as CSSProperties}>{hour}</span>
                 ))}
                 {day.now !== null && <span data-now="" style={{ '--at': day.now.toFixed(2) } as CSSProperties}>{formatClock(now)}</span>}
               </div>

@@ -113,15 +113,11 @@ export function nearestRun(runs: readonly DayRun[], x: number, width: number): {
   return best;
 }
 
-/** How far the time now keeps the hours of the scale away, in cells. The first and the last hour reach inwards. */
-const CLEAR = 4.6;
-const CLEAR_AT_ENDS = 6.6;
-
-/** The hours of the scale that do not touch the time now. `now` is its place, or null on another day. */
-export function scaleHours(now: number | null): { hour: string; at: number }[] {
-  return [0, 12, 24, 36, 48]
-    .filter((at) => now === null || Math.abs(at - now) > (at % CELLS === 0 ? CLEAR_AT_ENDS : CLEAR))
-    .map((at) => ({ hour: String(at / 2).padStart(2, '0'), at }));
+/** The hours of the scale, and how many cells the time now is `far` from each: the stylesheet leaves out those it would touch. */
+export function scaleHours(now: number | null): { hour: string; at: number; far?: number }[] {
+  return [0, 12, 24, 36, 48].map((at) => ({
+    hour: String(at / 2).padStart(2, '0'), at, ...(now === null ? {} : { far: Number(Math.abs(at - now).toFixed(2)) }),
+  }));
 }
 
 /** How many empty cells to draw when a time ends the lane, set in mono of 12 with 8 before it. */

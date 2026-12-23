@@ -99,6 +99,7 @@ function BarsSources({
  */
 export function BarsBlock({ spec, renderText = (text) => text }: BarsBlockProps) {
   const captionId = useId();
+  const highest = Math.max(...spec.items.map((item) => item.value));
 
   return (
     <figure
@@ -116,7 +117,7 @@ export function BarsBlock({ spec, renderText = (text) => text }: BarsBlockProps)
         {spec.items.map((item, index) => {
           const fill = fillColor(item.color);
           return (
-            <li key={`${index}-${item.label}`} className="markdown-bars-row">
+            <li key={`${index}-${item.label}`} className="markdown-bars-row" data-lit={item.value === highest || undefined}>
               <div className="markdown-bars-head">
                 <span className="markdown-bars-label" title={item.label}>{renderText(item.label)}</span>
                 <span className="markdown-bars-value">{formatBarsValue(item.value, spec)}</span>

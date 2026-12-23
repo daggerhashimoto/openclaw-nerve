@@ -47,7 +47,7 @@ export default function TradingViewWidget({ chart }: { chart: ChartData }) {
       theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
       style: '1',
       locale: 'en',
-      toolbar_bg: getComputedStyle(document.documentElement).getPropertyValue('--color-card').trim() || '#0D1119',
+      toolbar_bg: getComputedStyle(document.documentElement).getPropertyValue('--color-card').trim(),
       enable_publishing: false,
       hide_side_toolbar: false,
       allow_symbol_change: true,
@@ -66,13 +66,9 @@ export default function TradingViewWidget({ chart }: { chart: ChartData }) {
   }, [symbol, interval, themeVersion]);
 
   return (
-    <div className="mt-3 w-full">
-      {chart.title && (
-        <div className="mb-1 text-[0.8rem] font-medium text-muted-foreground">
-          {chart.title}
-        </div>
-      )}
-      <div ref={containerRef} style={{ width: '100%', height: 450 }} />
-    </div>
+    <figure className="chart">
+      {chart.title && <figcaption className="type-small">{chart.title}</figcaption>}
+      <div ref={containerRef} className="chart-body chart-market" />
+    </figure>
   );
 }

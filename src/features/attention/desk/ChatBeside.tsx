@@ -92,7 +92,7 @@ function Beside({ sessionKey, active, board, onClose, onAnswer }: ChatBesideProp
   const env = useSteadyEnv({
     agentName: name, agentLetters: agent?.letters, agentId, sessionKey, describeParty, onOpenSession: showChat, cronWords, HandedWork: HandedChat,
   }, messages);
-  const { scrollRef, contentRef, onScroll, stay, away, unread, toEnd } = useReadingPlace({ roomKey: sessionKey, messages, text: chat.run?.text ?? '', olderHistory: NO_OLDER, hasMore: false });
+  const { scrollRef, contentRef, onScroll, stay, away, reading, unread, toEnd } = useReadingPlace({ roomKey: sessionKey, messages, text: chat.run?.text ?? '', olderHistory: NO_OLDER, hasMore: false });
   // A reply that was read here is read
   const marker = replyMarkers?.get(sessionKey);
   const unseen = messages[replyIndex(messages, marker)];
@@ -125,6 +125,7 @@ function Beside({ sessionKey, active, board, onClose, onAnswer }: ChatBesideProp
             aria-label={`Chat: ${names.title}`}
             aria-busy={!chat.loaded}
             tabIndex={0}
+            data-reading={reading ? '' : undefined}
             className="chat-scroll"
           >
             <div ref={contentRef} className="chat-log">

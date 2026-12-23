@@ -132,7 +132,7 @@ export const TurnView = memo(function TurnView({ turn, first, last, day, openedA
       const next = parts[i + 1];
       const isNew = next?.kind === 'answer' && next.row === newFrom;
       return (
-        <div key={part.key} className="turn-work">
+        <div key={part.key} className="turn-work" data-work={id} data-live={part.key === live ? '' : undefined}>
           {isNew && <DividerLine label="New since you left" />}
           <Work id={id} rows={part.rows} elapsed={part.elapsed} last={last && !parts.slice(i + 1).some((after) => after.kind === 'work')}
             run={part.key === live ? run : null} plan={part.key === live ? plan : null} waits={last || part.key === live ? waits : undefined} search={search} />

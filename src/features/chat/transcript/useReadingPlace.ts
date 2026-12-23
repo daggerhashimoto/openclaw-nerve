@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DEFAULT_VISIBLE_COUNT, type OlderHistoryStatus } from '@/hooks/useChatMessages';
-import { anchorOf, anchorShift, firstVisibleIndex, type ScrollAnchor } from '../scrollAnchor';
+import { anchorOf, anchorShift, firstVisibleIndex, type AnchorRow, type ScrollAnchor } from '../scrollAnchor';
 import type { ChatMsg } from '../types';
 
 /** Within this distance of the end the chat follows it. */
@@ -28,6 +28,17 @@ interface LeftRoom {
 /** Whether the list has no layout box: another view hides the mounted panel, so nothing in it can be measured. */
 function hasNoLayout(el: HTMLElement): boolean {
   return !el.isConnected || (el.clientHeight === 0 && el.getBoundingClientRect().height === 0);
+}
+
+/** The work of the run on screen, and work that folds into its line now that its run is over. */
+const LIVE_WORK = '.turn-work[data-live]';
+const FOLDING_WORK = '.work-steps[data-folding]';
+
+interface ReadingAnchor extends ScrollAnchor {
+  /** The answer under the work that is under way, where it is in view: what is read once that work folds away. */
+  answer?: AnchorRow;
+  /** The work the first row in view belongs to, for when its rows go away. */
+  work?: AnchorRow;
 }
 
 const keyOf = (msg: ChatMsg | undefined): string => msg?.msgId || msg?.tempId || '';
@@ -109,7 +120,7 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
     latest.current = { loadMore, hasMore, state: olderHistory.state, hidden: olderHistory.hidden, reloaded: olderHistory.reloaded, onDismissReloaded };
   }, [loadMore, hasMore, olderHistory.state, olderHistory.hidden, olderHistory.reloaded, onDismissReloaded]);
   // The first row in view and where it stands, so rows that come in above it never move what is read
-  const anchorRef = useRef<ScrollAnchor | null>(null);
+  const anchorRef = useRef<ReadingAnchor | null>(null);
   const rowsRef = useRef<Rows>(NO_ROWS);
   // Where each room was left, when it was left reading above its end; and where the room just opened was
   const anchorsByRoomRef = useRef(new Map<string, LeftRoom>());
@@ -150,28 +161,51 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
     const rows = nodes.slice(first, first + 3).map((node) => ({ key: node.dataset.rowKey ?? '', top: topOf(node) }));
     const blocks = rows[0].top < 0 ? blocksOf(nodes[first]) : [];
     const block = firstVisibleIndex(blocks.length, bottomOf(blocks), edge);
-    anchorRef.current = anchorOf(block < 0 ? rows : [{ key: `${rows[0].key}\n${block}`, top: topOf(blocks[block]) }, ...rows]);
+    const anchor: ReadingAnchor | null = anchorOf(block < 0 ? rows : [{ key: `${rows[0].key}\n${block}`, top: topOf(blocks[block]) }, ...rows]);
+    const work = nodes[first].closest<HTMLElement>('.turn-work');
+    if (anchor && work) anchor.work = { key: work.dataset.work ?? '', top: Math.max(0, topOf(work)) };
+    const live = contentRef.current?.querySelector<HTMLElement>(LIVE_WORK);
+    if (anchor && live && live.getBoundingClientRect().bottom > edge) {
+      const after = nodes.slice(first).find((node) => live.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING && !live.contains(node));
+      const top = after ? topOf(after) : el.clientHeight;
+      if (after && top < el.clientHeight) anchor.answer = { key: after.dataset.rowKey ?? '', top };
+    }
+    anchorRef.current = anchor;
   }, []);
 
-  /** Scroll until the remembered row stands where it did. */
+  /**
+   * Scroll until the remembered row stands where it did. The place stays remembered as it was: measured
+   * again after every step of something that moves, the rests of rounding would add up.
+   */
   const restoreAnchor = useCallback(() => {
     const el = scrollRef.current;
+    const content = contentRef.current;
     const anchor = anchorRef.current;
-    if (!el || !anchor || followingRef.current || hasNoLayout(el)) return;
+    if (!el || !content || !anchor || followingRef.current || hasNoLayout(el)) return;
     const nodes = rowsRef.current.all;
     const edge = el.getBoundingClientRect().top;
-    const shift = anchorShift(anchor, (key) => {
+    const topOf = (node: HTMLElement | null | undefined) => (node?.isConnected ? node.getBoundingClientRect().top - edge : null);
+    const topOfRow = (key: string) => {
       const [rowKey, block] = key.split('\n');
       const row = nodes.find((node) => node.dataset.rowKey === rowKey)
         // The words that were arriving are the last answer now
         ?? (rowKey === 'arriving' ? nodes.filter((node) => node.classList.contains('turn-body')).at(-1) : undefined);
-      const node = row && block !== undefined ? blocksOf(row)[Number(block)] : row;
-      return node?.isConnected ? node.getBoundingClientRect().top - edge : null;
-    });
-    if (Math.abs(shift) < 0.5) return;
-    el.scrollTop += shift;
-    lastScrollTop.current = el.scrollTop;
-  }, []);
+      // A step that folds away stands nowhere any more
+      if (row?.closest(FOLDING_WORK)) return null;
+      return topOf(row && block !== undefined ? blocksOf(row)[Number(block)] : row);
+    };
+    const folds = anchor.answer && content.querySelector(FOLDING_WORK);
+    const held = [...(folds && anchor.answer ? [anchor.answer] : []), ...anchor.rows, ...(anchor.answer ? [anchor.answer] : [])];
+    const row = held.find(({ key }) => topOfRow(key) !== null);
+    const shift = row ? anchorShift({ rows: [row] }, topOfRow)
+      : anchor.work ? anchorShift({ rows: [anchor.work] }, (key) => topOf(content.querySelector<HTMLElement>(`[data-work="${CSS.escape(key)}"]`))) : 0;
+    if (Math.abs(shift) >= 0.5) {
+      el.scrollTop += shift;
+      lastScrollTop.current = el.scrollTop;
+    }
+    // Another row stands in for the one that was held: from now on the place is measured anew
+    if (row !== anchor.rows[0]) captureAnchor();
+  }, [captureAnchor]);
 
   const follow = useCallback((on: boolean) => {
     followingRef.current = on;
@@ -210,6 +244,16 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
     }
   }, [follow]);
 
+  // Whatever was drawn, a word that arrived or a run that ended: the place is held before anybody can see it move
+  useLayoutEffect(() => {
+    const held = anchorRef.current?.rows[0]?.key.split('\n')[0];
+    if (followingRef.current || roomRef.current !== roomKey || held === undefined) return;
+    // Every word that arrives comes by here. The rows are only read again when what is held is not where it was
+    const node = rowsRef.current.all.find((row) => row.dataset.rowKey === held);
+    if (!node?.isConnected || node.closest(FOLDING_WORK) || contentRef.current?.querySelector(FOLDING_WORK)) readRowNodes();
+    restoreAnchor();
+  });
+
   // The rows changed above or below the view: read them again and hold the row in view where it was
   useLayoutEffect(() => {
     // A room just opened: the room effect below places the view
@@ -219,7 +263,7 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the view is placed before this frame is painted, and the state says so to the next render
     takeLeftAnchor(true);
     restoreAnchor();
-    captureAnchor();
+    if (!anchorRef.current) captureAnchor();
     measureEnd();
   }, [messages, olderHistory.state, hasMore, roomKey, readRowNodes, takeLeftAnchor, restoreAnchor, captureAnchor, measureEnd]);
 
@@ -359,7 +403,7 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
         // Steps open and fold without a message changing, so the rows are read again.
         readRowNodes();
         restoreAnchor();
-        captureAnchor();
+        if (!anchorRef.current) captureAnchor();
         measureEnd();
         return;
       }
@@ -392,7 +436,13 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
     // Only a move up leaves the end. Content growing under the view moves the end
     // away without moving the view, and must not read as the reader scrolling up.
     const movedUp = el.scrollTop < lastScrollTop.current;
+    // The panel moved the view itself, to hold what is read. What it holds stays what it was
+    const own = !followingRef.current && el.scrollTop === lastScrollTop.current;
     lastScrollTop.current = el.scrollTop;
+    if (own) {
+      measureEnd();
+      return;
+    }
     const { reloaded, onDismissReloaded: dismiss } = latest.current;
     if (isAtEnd) {
       follow(true);
@@ -437,6 +487,8 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
     scrollRef, contentRef, sentinelRef, reloadedDividerRef, onScroll, toEnd, stay, goTo,
     /** The end is far, or something new came in below. */
     away: !autoScroll && (far || unread > 0),
+    /** The reader is further up. What moves by itself then has to be done at once, or the text they read would move with it. */
+    reading: !autoScroll,
     unread,
   };
 }

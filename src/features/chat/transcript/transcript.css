@@ -434,6 +434,13 @@
     padding-block: 0;
     animation: work-fold var(--motion-fold) var(--motion-ease) both;
   }
+  /* Whoever reads further up keeps their line where it is, so nothing slides */
+  .chat-scroll[data-reading] .work-steps[data-folding] {
+    animation: none;
+    grid-template-rows: 0fr;
+    height: 0;
+    opacity: 0;
+  }
   .work-earlier {
     margin-bottom: calc(9 * var(--u));
     font-size: calc(13 * var(--u));

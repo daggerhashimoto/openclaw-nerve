@@ -391,6 +391,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           aria-label={`Chat: ${title}`}
           aria-busy={loadingRoom}
           tabIndex={0}
+          data-reading={place.reading ? '' : undefined}
           className="chat-scroll"
         >
           <div ref={contentRef} className="chat-log">

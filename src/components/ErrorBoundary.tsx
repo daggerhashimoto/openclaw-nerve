@@ -30,14 +30,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex h-dvh flex-col items-center justify-center bg-background p-8 text-foreground">
-          <h1 className="type-title mb-3">Something went wrong</h1>
-          <pre className="mb-4 max-w-lg overflow-auto rounded-[3px] border border-border bg-card p-3 font-mono text-[0.8rem] text-muted-foreground">
-            {this.state.error?.message}
-          </pre>
-          <button type="button" className="btn" data-variant="main" onClick={() => window.location.reload()}>
-            Reload
-          </button>
+        <div className="paper-ground flex h-dvh flex-col items-center justify-center p-[2.1333rem]" role="alert">
+          <div className="flex w-full max-w-[34.6667rem] flex-col items-start">
+            <h1 className="type-heading">Nerve could not draw this page</h1>
+            <p className="type-text mt-[0.2667rem] text-muted-foreground">An error stopped it. Reload the page to go on.</p>
+            <pre className="surface-code my-[1.3333rem] max-h-[40dvh] w-full overflow-auto whitespace-pre-wrap break-words px-[0.9333rem] py-[0.6667rem]">
+              {this.state.error?.message}
+            </pre>
+            <button type="button" className="btn" data-variant="main" onClick={() => window.location.reload()}>Reload</button>
+          </div>
         </div>
       );
     }

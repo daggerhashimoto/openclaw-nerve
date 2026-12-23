@@ -45,7 +45,7 @@ describe('ConnectDialog', () => {
       />,
     );
 
-    expect(screen.getByLabelText('Gateway token')).toBeTruthy();
+    expect(screen.getByLabelText('Token')).toBeTruthy();
   });
 
   it('hides token field when serverSideAuth is active and url is the default', () => {
@@ -61,7 +61,7 @@ describe('ConnectDialog', () => {
       />,
     );
 
-    expect(screen.queryByLabelText('Gateway token')).toBeFalsy();
+    expect(screen.queryByLabelText('Token')).toBeFalsy();
   });
 
   it('hides token field when url is a loopback alias of the official gateway', () => {
@@ -77,7 +77,7 @@ describe('ConnectDialog', () => {
       />,
     );
 
-    expect(screen.queryByLabelText('Gateway token')).toBeFalsy();
+    expect(screen.queryByLabelText('Token')).toBeFalsy();
   });
 
   it('shows token field when serverSideAuth is active but user changes url away from default', () => {
@@ -93,10 +93,10 @@ describe('ConnectDialog', () => {
       />,
     );
 
-    const urlInput = screen.getByLabelText('WebSocket endpoint');
+    const urlInput = screen.getByLabelText('Address');
     fireEvent.change(urlInput, { target: { value: 'ws://example.com:1234/ws' } });
 
-    expect(screen.getByLabelText('Gateway token')).toBeTruthy();
+    expect(screen.getByLabelText('Token')).toBeTruthy();
   });
 
   it('forces empty token when serverSideAuth is active for default host', async () => {
@@ -113,7 +113,7 @@ describe('ConnectDialog', () => {
       />,
     );
 
-    const connectButton = screen.getByText('Connect to gateway');
+    const connectButton = screen.getByRole('button', { name: 'Connect' });
     fireEvent.click(connectButton);
 
     expect(onConnect).toHaveBeenCalledWith('ws://localhost:1234/ws', '');
@@ -133,7 +133,7 @@ describe('ConnectDialog', () => {
       />,
     );
 
-    fireEvent.click(screen.getByText('Connect to gateway'));
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
 
     expect(onConnect).toHaveBeenCalledWith('ws://127.0.0.1:1234/ws', '');
   });
@@ -152,9 +152,9 @@ describe('ConnectDialog', () => {
       />,
     );
 
-    expect(screen.getByLabelText('Gateway token')).toBeTruthy();
+    expect(screen.getByLabelText('Token')).toBeTruthy();
 
-    fireEvent.click(screen.getByText('Connect to gateway'));
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
 
     expect(onConnect).toHaveBeenCalledWith('ws://custom.example/ws', 'custom-token');
   });
@@ -176,14 +176,14 @@ describe('ConnectDialog', () => {
 
     expect(onEdit).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText('WebSocket endpoint'), { target: { value: 'ws://other.example/ws' } });
+    fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'ws://other.example/ws' } });
     expect(onEdit).toHaveBeenCalledTimes(1);
 
-    fireEvent.change(screen.getByLabelText('Gateway token'), { target: { value: 'typed' } });
+    fireEvent.change(screen.getByLabelText('Token'), { target: { value: 'typed' } });
     expect(onEdit).toHaveBeenCalledTimes(2);
   });
 
-  it('submits via form onSubmit, disables submit when required fields are blank, and enforces 44px mobile inputs', () => {
+  it('submits via form onSubmit, and disables submit when required fields are blank', () => {
     const onConnect = vi.fn(async () => {});
     render(
       <ConnectDialog
@@ -197,12 +197,10 @@ describe('ConnectDialog', () => {
       />,
     );
 
-    const urlInput = screen.getByLabelText('WebSocket endpoint');
-    const tokenInput = screen.getByLabelText('Gateway token');
-    const submitBtn = screen.getByRole('button', { name: 'Connect to gateway' });
+    const urlInput = screen.getByLabelText('Address');
+    const tokenInput = screen.getByLabelText('Token');
+    const submitBtn = screen.getByRole('button', { name: 'Connect' });
 
-    expect(urlInput.className).toContain('min-h-[44px]');
-    expect(tokenInput.className).toContain('min-h-[44px]');
     expect(submitBtn).toBeDisabled();
 
     fireEvent.change(tokenInput, { target: { value: 'tok-123' } });

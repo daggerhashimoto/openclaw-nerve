@@ -79,53 +79,39 @@ export function UpdateBadge() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Update available</DialogTitle>
+            <DialogTitle>Nerve v{versionInfo.latest} is ready</DialogTitle>
             <DialogDescription>
-              Nerve <span className="font-mono text-heading">v{versionInfo.latest}</span> is
-              available. You're running <span className="font-mono text-muted-foreground">v{versionInfo.current}</span>.
+              This is v{versionInfo.current}, in <span className="type-mono break-all">{versionInfo.projectDir}</span>
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 pt-2">
+          <div className="grid gap-[1.0667rem]">
             <div>
-              <p className="type-small mb-1">Project directory</p>
-              <pre className="surface-code px-[0.9333rem] py-[0.6667rem] select-all whitespace-pre-wrap break-all">
-                {versionInfo.projectDir}
-              </pre>
+              <p className="type-text mb-[0.5333rem]">Run this in a terminal, or give it to an agent.</p>
+              <pre className="surface-code select-all whitespace-pre-wrap break-all px-[0.9333rem] py-[0.6667rem]">{updateCommand}</pre>
             </div>
-            <div>
-              <p className="type-small mb-2">
-                Copy and paste this into your OpenClaw session or terminal:
-              </p>
-              <pre className="surface-code px-[0.9333rem] py-[0.6667rem] select-all whitespace-pre-wrap break-all">
-                {updateCommand}
-              </pre>
-            </div>
-            <div className="type-small space-y-1">
+            <div className="type-small">
               {unit ? (
                 <>
-                  <p>
-                    This will fetch the latest release and rebuild. Nerve runs as a system service, so sudo
-                    restarts it afterwards and may ask for your password.
-                  </p>
-                  <p>If the build fails, Nerve rolls back to your current version and skips the restart.</p>
+                  <p>It fetches the release and builds it. Nerve runs as a system service, so sudo restarts it afterwards and may ask for your password.</p>
+                  <p>If the build fails, Nerve goes back to this version and is not restarted.</p>
                 </>
               ) : (
                 <>
-                  <p>This will fetch the latest release, rebuild, restart, and verify health.</p>
-                  <p>If the build, restart or health check fails, Nerve rolls back to your current version.</p>
+                  <p>It fetches the release, builds it, restarts Nerve and checks that it runs.</p>
+                  <p>If one of these fails, Nerve goes back to this version.</p>
                 </>
               )}
             </div>
             <div>
-              <p className="type-small mb-1">Other options:</p>
-              <pre className="surface-code px-[0.9333rem] py-[0.6667rem] whitespace-pre-wrap">
-{`# Preview first
+              <p className="type-text mb-[0.5333rem]">Other ways</p>
+              <pre className="surface-code whitespace-pre-wrap break-words px-[0.9333rem] py-[0.6667rem]">
+{`# See what it would do
 ${dryRunCommand}
 
-# Pin to a specific version
+# Stay on this one version
 ${pinVersionCommand}
 
-# See full docs
+# Read more
 ${docsCommand}`}
               </pre>
             </div>

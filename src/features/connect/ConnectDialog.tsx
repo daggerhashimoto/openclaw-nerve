@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useId, useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Pane } from '@/components/ui/Pane';
-import NerveLogo from '@/components/NerveLogo';
+import { Lamp } from '@/components/ui/Lamp';
+import { Wordmark } from '@/components/Wordmark';
 import { areGatewayUrlsEquivalent } from '@/lib/gatewayUrls';
 
 interface ConnectDialogProps {
@@ -32,6 +32,7 @@ export function ConnectDialog({
   const [url, setUrl] = useState(defaultUrl);
   const [token, setToken] = useState(defaultToken);
   const [connecting, setConnecting] = useState(false);
+  const ids = useId();
 
   useEffect(() => {
     if (open) {
@@ -70,95 +71,60 @@ export function ConnectDialog({
 
   return (
     <Dialog open={open}>
-      <DialogContent
-        className="top-[max(0.5rem,env(safe-area-inset-top,0px))] right-[max(0.5rem,env(safe-area-inset-right,0px))] bottom-[max(0.5rem,env(safe-area-inset-bottom,0px))] left-[max(0.5rem,env(safe-area-inset-left,0px))] flex w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-[3px] p-0 [&>button]:hidden sm:top-[calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2)] sm:right-auto sm:bottom-auto sm:left-[calc(50%_+_(env(safe-area-inset-left,0px)_-_env(safe-area-inset-right,0px))_/_2)] sm:w-full sm:max-w-[min(calc(92vw-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),560px)] sm:-translate-x-1/2 sm:-translate-y-1/2"
-        showCloseButton={false}
-      >
-        <div className="shrink-0 border-b border-border px-4 py-4 sm:px-5">
-          <DialogHeader className="gap-2 text-left">
-            {/* The sign with its pane lit cantaloupe: Nerve is waiting on you */}
-            <span className="nerve-wordmark">
-              <NerveLogo size={24} static />
-              <span>nerve</span>
-              <Pane state="operator" className="nerve-brand-pane" label="Waiting on you" />
-            </span>
-            <DialogTitle className="text-[1.067rem] font-semibold leading-snug text-foreground">
-              Connect to your OpenClaw gateway
-            </DialogTitle>
-            <DialogDescription className="max-w-[52ch] text-[0.867rem] leading-6 text-muted-foreground">
-              Point Nerve at the gateway endpoint, provide your token when needed, and bring the cockpit online.
-            </DialogDescription>
-          </DialogHeader>
-        </div>
+      <DialogContent className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-[37.3333rem]" showCloseButton={false}>
+        <DialogHeader className="shrink-0 gap-0 border-b border-border px-[1.6rem] pb-[1.3333rem] pt-[1.4667rem] text-left">
+          <Wordmark still />
+          <DialogTitle className="type-heading mt-[1.3333rem] text-balance">Connect to your OpenClaw gateway</DialogTitle>
+          <DialogDescription>Nerve talks to it over a WebSocket and keeps your chats up to date.</DialogDescription>
+        </DialogHeader>
 
-        <form
-          onSubmit={handleSubmit}
-          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 pb-[max(1.067rem,env(safe-area-inset-bottom))] sm:gap-5 sm:px-5 sm:py-5"
-        >
-          <div className="hidden divide-y divide-border border-b border-border pb-4 sm:block">
-            <section className="pb-3">
-              <h3 className="text-[0.867rem] font-semibold text-foreground">Secure local bridge</h3>
-              <p className="mt-1 text-[0.8rem] leading-5 text-muted-foreground">
-                Nerve talks to your gateway over WebSocket and keeps the session state in sync live.
-              </p>
-            </section>
-            <section className="pt-3">
-              <h3 className="text-[0.867rem] font-semibold text-foreground">Use server auth when available</h3>
-              <p className="mt-1 text-[0.8rem] leading-5 text-muted-foreground">
-                The token field disappears for the official gateway URL when the server can inject credentials safely.
-              </p>
-            </section>
-          </div>
-
-          <div className="grid gap-4">
-            <label className="flex flex-col gap-1.5">
-              <span className="text-[0.867rem] font-medium text-foreground">
-                WebSocket endpoint
-              </span>
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="grid min-h-0 flex-1 gap-[1.3333rem] overflow-y-auto px-[1.6rem] py-[1.3333rem] [scrollbar-gutter:auto]!">
+            <div>
+              <label htmlFor={`${ids}-url`} className="type-text block text-heading">Address</label>
+              <p id={`${ids}-url-hint`} className="type-small">Keep Nerve on localhost unless you want to reach it from elsewhere.</p>
               <Input
+                id={`${ids}-url`}
+                mono
+                size={36}
                 value={url}
                 onChange={e => { setUrl(e.target.value); onEdit?.(); }}
                 spellCheck={false}
+                aria-describedby={`${ids}-url-hint`}
                 placeholder="ws://127.0.0.1:18789"
-                className="cockpit-input cockpit-input-mono min-h-[44px] sm:min-h-0 sm:h-[2.133rem]"
+                className="mt-[0.5333rem]"
               />
-            </label>
-            {needsToken && (
-              <label className="flex flex-col gap-1.5">
-                <span className="text-[0.867rem] font-medium text-foreground">
-                  Gateway token
-                </span>
+            </div>
+            {needsToken ? (
+              <div>
+                <label htmlFor={`${ids}-token`} className="type-text block text-heading">Token</label>
+                <p id={`${ids}-token-hint`} className="type-small">It is in the config of the gateway. When this server can sign in for you, you are not asked for it.</p>
                 <Input
+                  id={`${ids}-token`}
+                  mono
+                  size={36}
                   type="password"
                   value={token}
                   onChange={e => { setToken(e.target.value); onEdit?.(); }}
                   spellCheck={false}
-                  placeholder="Paste the token from your gateway config"
-                  className="cockpit-input cockpit-input-mono min-h-[44px] sm:min-h-0 sm:h-[2.133rem]"
+                  aria-describedby={`${ids}-token-hint`}
+                  placeholder="Paste the token"
+                  className="mt-[0.5333rem]"
                 />
-              </label>
+              </div>
+            ) : (
+              <p className="type-small">This server signs in for you, so no token is needed.</p>
+            )}
+            {error && (
+              <p role="alert" className="type-text flex items-baseline gap-[0.6667rem] text-red-text">
+                <Lamp state="error" />
+                <span className="min-w-0 break-words">{error}</span>
+              </p>
             )}
           </div>
-
-          <div className="mt-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="max-w-[34ch] text-[0.8rem] leading-5 text-muted-foreground">
-              Keep Nerve bound to localhost unless you explicitly want remote access.
-            </p>
-            <Button
-              variant="main"
-              type="submit"
-              disabled={!canConnect}
-              className="w-full sm:w-auto sm:min-w-[12rem]"
-            >
-              {connecting ? 'Connecting' : 'Connect to gateway'}
-            </Button>
+          <div className="flex shrink-0 border-t border-border px-[1.6rem] pb-[1.2rem] pt-[1.0667rem]">
+            <Button variant="main" type="submit" keycap="↵" busy={connecting} disabled={!connecting && !canConnect}>Connect</Button>
           </div>
-
-          {error && (
-            <div className="cockpit-note" data-tone="danger">
-              {error}
-            </div>
-          )}
         </form>
       </DialogContent>
     </Dialog>

@@ -136,7 +136,7 @@ export const MessageBox = memo(function MessageBox({
 
   return (
     <div ref={foot} className="chat-foot" data-state={state}>
-      <RuleNode className="left-0 top-0" />
+      <RuleNode className="center-node left-0 top-0" />
       {needs.toast && <div className="box-toast"><Toast control={needs.toast} /></div>}
       {state === 'working' && !needsYou && <LampStrip performanceMode={performanceMode} />}
       <div className="box surface-plate" data-line="field" data-edge={needsYou ? 'operator' : boxEdge(state)}>

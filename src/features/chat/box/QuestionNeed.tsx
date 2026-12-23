@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { AgentKey } from '@/components/ui/AgentKey';
 import { ToolButton } from '@/components/ui/ToolButton';
@@ -11,6 +11,7 @@ import { QUESTION_ATTRIBUTE, useQuestionKeys } from '@/features/questions/useQue
 import { isModalDialogOpen } from '@/lib/modalDialog';
 import { BoxRow } from './BoxRow';
 import { NeedFrame, type BoxAgent } from './NeedFrame';
+import { useLeave } from './useLeave';
 
 interface QuestionNeedProps {
   control: QuestionControl;
@@ -43,15 +44,9 @@ export function QuestionNeed({ control, agent, readOnly = false, enabled, opened
     if (enabled && (opened || !document.activeElement || document.activeElement === document.body)) root.current?.focus({ preventScroll: true });
   }, [id, enabled, opened]);
 
-  const latest = useRef({ onFold, onLeave });
-  useEffect(() => { latest.current = { onFold, onLeave }; });
-  useLayoutEffect(() => {
-    const section = root.current;
-    return () => {
-      const { onLeave: leave } = latest.current;
-      if (section?.contains(document.activeElement)) queueMicrotask(leave);
-    };
-  }, []);
+  useLeave(root, onLeave);
+  const fold = useRef(onFold);
+  useEffect(() => { fold.current = onFold; });
 
   // On the document, so that it comes before the shortcut that stops a reply and after the field's own use of the key
   useEffect(() => {
@@ -61,7 +56,7 @@ export function QuestionNeed({ control, agent, readOnly = false, enabled, opened
       const target = event.target instanceof Element ? event.target : null;
       if (isElsewhere(target, root.current?.closest('.box') ?? null)) return;
       event.preventDefault();
-      latest.current.onFold();
+      fold.current();
     }
     document.addEventListener('keydown', press);
     return () => document.removeEventListener('keydown', press);

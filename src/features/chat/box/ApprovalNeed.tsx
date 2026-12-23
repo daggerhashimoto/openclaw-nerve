@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AgentKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
 import { Lamp } from '@/components/ui/Lamp';
@@ -13,11 +13,19 @@ import { WaitingArrows } from '@/features/questions/QuestionControls';
 import { UNDO_MS } from '@/lib/motion';
 import { BoxRow } from './BoxRow';
 import { NeedFrame, type BoxAgent } from './NeedFrame';
+import { useLeave } from './useLeave';
 
 interface Place {
   at: number;
   count: number;
   show: (at: number) => void;
+}
+
+/** One request and its buttons. The focus goes on to the field when it is answered from here. */
+function Request({ onLeave, children }: { onLeave: () => void; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  useLeave(root, onLeave);
+  return <div ref={root}>{children}</div>;
 }
 
 interface ApprovalNeedProps {
@@ -28,11 +36,12 @@ interface ApprovalNeedProps {
   onDecide: (decision: ApprovalDecision) => void;
   place: Place;
   reloadPlugins: () => void;
+  onLeave: () => void;
 }
 
 /** A command or a plugin that waits for an OK, at the top of the box. */
-export function ApprovalNeed({ agent, waiting, command, onDecide, place, reloadPlugins }: ApprovalNeedProps) {
-  if (waiting.kind === 'plugin') return <PluginNeed agent={agent} plugin={waiting.plugin} place={place} reload={reloadPlugins} />;
+export function ApprovalNeed({ agent, waiting, command, onDecide, place, reloadPlugins, onLeave }: ApprovalNeedProps) {
+  if (waiting.kind === 'plugin') return <PluginNeed agent={agent} plugin={waiting.plugin} place={place} reload={reloadPlugins} onLeave={onLeave} />;
   const title = `${agent.name} wants to run a command`;
   return (
     <NeedFrame
@@ -44,16 +53,26 @@ export function ApprovalNeed({ agent, waiting, command, onDecide, place, reloadP
       data-owns-escape=""
       aside={<><TimeLeft until={waiting.command.expiresAt} /><WaitingArrows {...place} what="command" /></>}
     >
-      <CommandOk key={waiting.id} approval={waiting.command} busy={command?.busy} error={command?.error} onDecide={onDecide} />
+      <Request key={waiting.id} onLeave={onLeave}>
+        <CommandOk approval={waiting.command} busy={command?.busy} error={command?.error} onDecide={onDecide} />
+      </Request>
     </NeedFrame>
   );
 }
 
-function PluginNeed({ plugin, reload, ...props }: { agent: BoxAgent; plugin: NativeApproval; place: Place; reload: () => void }) {
-  return <PluginFrame key={usePluginReviewKey(plugin)} plugin={plugin} reload={reload} {...props} />;
+interface PluginNeedProps {
+  agent: BoxAgent;
+  plugin: NativeApproval;
+  place: Place;
+  reload: () => void;
+  onLeave: () => void;
 }
 
-function PluginFrame({ agent, plugin, place, reload }: { agent: BoxAgent; plugin: NativeApproval; place: Place; reload: () => void }) {
+function PluginNeed({ plugin, ...props }: PluginNeedProps) {
+  return <PluginFrame key={usePluginReviewKey(plugin)} plugin={plugin} {...props} />;
+}
+
+function PluginFrame({ agent, plugin, place, reload, onLeave }: PluginNeedProps) {
   const control = usePluginReview(plugin, reload);
   if (!control.visible) return null;
   return (
@@ -65,7 +84,7 @@ function PluginFrame({ agent, plugin, place, reload }: { agent: BoxAgent; plugin
       data-owns-escape=""
       aside={<><TimeLeft until={plugin.expires} /><WaitingArrows {...place} what="request" /></>}
     >
-      <PluginOk plugin={plugin} control={control} />
+      <Request onLeave={onLeave}><PluginOk plugin={plugin} control={control} /></Request>
     </NeedFrame>
   );
 }

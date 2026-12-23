@@ -442,6 +442,12 @@ describe('a command that needs an OK', () => {
     expect(screen.queryByRole('button', { name: 'More ways to allow it' })).toBeNull();
   });
 
+  it('offers Send and no Stop while the run waits for the answer', async () => {
+    await show({ ...ok(), isGenerating: true, intervention: running() });
+    expect(screen.queryByRole('button', { name: 'Stop this reply' })).toBeNull();
+    expect(button('Send message')).toHaveAttribute('data-variant', 'outline');
+  });
+
   it('names folder and host when the gateway warns of nothing', async () => {
     await show(ok({ cwd: '/srv/app', host: 'gateway' }));
     expect(screen.getByText('/srv/app').closest('p')).toHaveTextContent('Runs in /srv/app on gateway');
@@ -452,6 +458,15 @@ describe('a command that needs an OK', () => {
     fireEvent.click(button(name));
     await waitFor(() => expect(resolved()).toEqual([{ id: 'ap', decision }]));
     await waitFor(() => expect(forget).toHaveBeenCalledWith('ap'));
+  });
+
+  it('hands the focus to the field when it goes away', async () => {
+    const { change } = await show(ok());
+    button('Allow once').focus();
+    fireEvent.click(button('Allow once'));
+    await waitFor(() => expect(forget).toHaveBeenCalled());
+    change({});
+    await waitFor(() => expect(field()).toHaveFocus());
   });
 
   it('keeps Always allow behind an arrow, when the gateway offers it', async () => {

@@ -543,6 +543,10 @@
     .slash-row {
       min-height: 44px;
     }
+    /* The tool grew to 44, the line of the field did not */
+    .box-field > .tool {
+      margin-top: calc(16 * var(--u) - 22px);
+    }
     .box-text,
     .box-row-field {
       font-size: max(16px, calc(16 * var(--u)));

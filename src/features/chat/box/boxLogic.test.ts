@@ -77,11 +77,11 @@ describe('the cron of a chat', () => {
 });
 
 describe('OKs of a chat', () => {
-  const command = (id: string, createdAt: number, sessionKey: string | undefined = CHAT) => ({ id, createdAt, sessionKey, command: id, decisions: [] }) as unknown as ExecApproval;
+  const command = (id: string, createdAt: number, sessionKey: string | null = CHAT) => ({ id, createdAt, sessionKey: sessionKey ?? undefined, command: id, decisions: [] }) as unknown as ExecApproval;
   const plugin = { id: 'p', created: 2, sessionKey: CHAT, title: 'Publish' } as unknown as NativeApproval;
 
   it('are only its own, commands and plugins, the oldest first', () => {
-    const mine = approvalsOfChat(CHAT, [command('late', 3), command('other', 0, 'agent:bob:main'), command('none', 0, undefined), command('early', 1)], [plugin, { ...plugin, id: 'x', sessionKey: undefined }]);
+    const mine = approvalsOfChat(CHAT, [command('late', 3), command('other', 0, 'agent:bob:main'), command('none', 0, null), command('early', 1)], [plugin, { ...plugin, id: 'x', sessionKey: undefined }]);
     expect(mine.map(({ kind, id }) => `${kind} ${id}`)).toEqual(['command early', 'plugin p', 'command late']);
   });
 

@@ -80,8 +80,11 @@ export const MessageBox = memo(function MessageBox({
   const decide = useCallback(async (decision: ApprovalDecision, withdrawn = false) => {
     if (!command) return true;
     const { id } = command.approval;
+    // Noted before the list lets go of it, and taken back when it was not taken
     setDecidedHere((ids) => [...ids.slice(-20), id]);
-    return command.decide(decision, withdrawn ? 'withdrawn' : undefined);
+    const taken = await command.decide(decision, withdrawn ? 'withdrawn' : undefined);
+    if (!taken) setDecidedHere((ids) => ids.filter((one) => one !== id));
+    return taken;
   }, [command]);
   const over = ended.at(-1);
 
@@ -143,6 +146,7 @@ export const MessageBox = memo(function MessageBox({
             onDecide={(decision) => { void decide(decision); }}
             place={{ at: place, count: approvals.length, show: (to) => setPickedApproval(approvals[to]?.id) }}
             reloadPlugins={needs.reloadPlugins}
+            onLeave={focusField}
           />
         ) : <FoldedApproval agent={agent} waiting={waiting} onOpen={() => setOpened(null)} />)}
         {control && (asks ? (
@@ -168,7 +172,7 @@ export const MessageBox = memo(function MessageBox({
           quietMain={quietMain}
           narrow={column !== 'wide'}
           menus={<ModelMenus model={model} column={column} onCommands={commands} />}
-          running={canStop && (
+          running={canStop && state === 'working' && (
             <>
               <span className="box-clock type-mono text-live-text"><RunTime /></span>
               <Button aria-label="Stop this reply" title="Stops this reply. Background processes are separate." onClick={onAbort}>Stop</Button>

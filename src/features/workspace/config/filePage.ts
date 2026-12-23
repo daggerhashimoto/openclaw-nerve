@@ -4,7 +4,7 @@
  * the text.
  */
 
-import { parseNotes } from '@/features/memory/notesFile';
+import { parseNotes, plainTitle } from '@/features/memory/notesFile';
 
 export interface FilePart {
   /** Null for what stands before the first heading. */
@@ -25,25 +25,20 @@ export interface FilePageText {
   parts: FilePart[];
 }
 
-/** Bold, code and links in a heading, without their signs. */
-function bare(heading: string): string {
-  return heading.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]|(?<!\w)_|_(?!\w)/g, '').trim() || heading;
-}
-
 export function readFilePage(text: string): FilePageText {
   const notes = parseNotes(text);
   const parts = notes.sections.map((section): FilePart => {
     const first = section.lines[0];
     const leads = section.title === null && first?.kind === 'text';
     return {
-      title: section.title === null ? null : bare(section.title),
+      title: section.title === null ? null : plainTitle(section.title),
       start: section.title === null ? first?.start ?? section.start : section.start,
       lead: leads ? text.slice(first.start, first.end) : '',
       body: text.slice(leads ? first.end : section.bodyStart, section.end).replace(/^\s*\n|\s+$/g, ''),
     };
   });
   return {
-    title: notes.title === null ? null : bare(notes.title),
+    title: notes.title === null ? null : plainTitle(notes.title),
     frontMatter: notes.frontMatter ? text.slice(notes.frontMatter.start, notes.frontMatter.end) : '',
     parts: parts.filter((part) => part.title !== null || part.lead !== '' || part.body !== ''),
   };

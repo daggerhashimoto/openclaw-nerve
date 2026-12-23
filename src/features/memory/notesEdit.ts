@@ -57,6 +57,8 @@ export type NotesChange =
    * a new section, which goes to the end of the file. No text at all deletes it.
    */
   | { kind: 'section'; section: SectionAddress; opened: string; text: string }
+  /** A whole file as text, such as a day. `opened` is what it read when it was opened. */
+  | { kind: 'file'; opened: string; text: string }
   /** Puts a forgotten line back where it was. Made by `planChange` for Undo. */
   | { kind: 'restore'; line: LineAddress; source: string; gap: string }
   /** Gives a changed line its old source back. Made by `planChange` for Undo. */
@@ -151,7 +153,7 @@ export function sectionSource(file: NotesFile, section: NotesSection): string {
 /** The start of the row an offset stands in. */
 const rowStart = (text: string, at: number) => (at <= 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1);
 /** The start of the row after the one an offset stands in. */
-const nextRow = (text: string, at: number) => (text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at) + 1);
+export const nextRow = (text: string, at: number) => (text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at) + 1);
 
 /**
  * The smallest edit that turns one text into another: whole rows, and at least one of them with words,
@@ -194,12 +196,12 @@ function plan(before: string, after: string, back: NotesChange, done: NotesChang
 // ─── What each change does to the text ───
 
 /** A line as the others see it, to check that a change leaves them alone. */
-const seen = (file: NotesFile) => file.sections.flatMap((section) => section.lines.map((line) => (
+export const seen = (file: NotesFile) => file.sections.flatMap((section) => section.lines.map((line) => (
   [section.title, section.occurrence, line.kind, line.text, line.nested].join('\0')
 )));
 
 /** Whether all lines but one stayed as they were, and where that one was there are now `now` lines. */
-function leavesOthers(before: string[], after: string[], place: number, was: 0 | 1, now: 0 | 1): boolean {
+export function leavesOthers(before: string[], after: string[], place: number, was: 0 | 1, now: 0 | 1): boolean {
   return after.length === before.length - was + now
     && before.slice(0, place).every((line, i) => line === after[i])
     && before.slice(place + was).every((line, i) => line === after[place + now + i]);
@@ -218,9 +220,14 @@ function lineAt(file: NotesFile, place: number): FoundLine | null {
   return null;
 }
 
-function addressAt(file: NotesFile, place: number): LineAddress | null {
+export function addressAt(file: NotesFile, place: number): LineAddress | null {
   const found = lineAt(file, place);
   return found && lineAddress(file, found.section, found.line);
+}
+
+/** The line that a change left behind, by what takes the change back. Null when it left none. */
+export function lineLeftBy({ back }: NotesUndo): LineAddress | null {
+  return back.kind === 'forget' || back.kind === 'revert' ? back.line : null;
 }
 
 /** The first of some texts that leaves the other lines alone, else the first one of all. */
@@ -266,14 +273,14 @@ function forgotten(file: NotesFile, address: LineAddress): Outcome {
 }
 
 /** The line break used around an offset: that of the row above it, else of the file. */
-function lineBreak(text: string, at: number): string {
+export function lineBreak(text: string, at: number): string {
   const above = text.lastIndexOf('\n', at - 1);
   const found = at > 0 && above >= 0 ? above : text.indexOf('\n');
   return found > 0 && text[found - 1] === '\r' ? '\r\n' : '\n';
 }
 
 /** A text with some rows put in at the start of a row, or at the end of a file that has no last line break. */
-function withRows(text: string, at: number, rows: string): string {
+export function withRows(text: string, at: number, rows: string): string {
   const eol = lineBreak(text, at);
   if (at < text.length) return text.slice(0, at) + (rows.endsWith('\n') ? rows : rows + eol) + text.slice(at);
   // A file that ends without a line break goes on doing so.
@@ -281,7 +288,7 @@ function withRows(text: string, at: number, rows: string): string {
 }
 
 /** Where a section's last words end, and the row after them starts. */
-function endOfWords(file: NotesFile, section: NotesSection): number {
+export function endOfWords(file: NotesFile, section: NotesSection): number {
   const words = file.text.slice(section.start, section.end).trimEnd().length;
   return words === 0 ? section.start : nextRow(file.text, section.start + words);
 }
@@ -388,6 +395,14 @@ function sectionAsText(file: NotesFile, { section: address, opened, text: typed 
   };
 }
 
+function fileAsText(file: NotesFile, { opened, text: typed }: Extract<NotesChange, { kind: 'file' }>): Outcome {
+  // Notes that come back after others were written in their place go below those
+  if (opened === '' && file.text !== '') return withSection(file, typed);
+  if (unix(file.text) !== unix(opened)) return 'changed';
+  const after = keepLineEnds(file.text, unix(typed));
+  return { after, back: { kind: 'file', opened: after, text: file.text } };
+}
+
 function outcomeOf(file: NotesFile, change: NotesChange): Outcome {
   switch (change.kind) {
     case 'change': {
@@ -397,6 +412,7 @@ function outcomeOf(file: NotesFile, change: NotesChange): Outcome {
     case 'forget': return forgotten(file, change.line);
     case 'add': return added(file, change.section, oneLine(change.text));
     case 'section': return sectionAsText(file, change);
+    case 'file': return fileAsText(file, change);
     case 'restore': return restored(file, change);
     case 'revert': return rewritten(file, change.line, [change.source]);
   }

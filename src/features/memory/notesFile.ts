@@ -341,6 +341,11 @@ export function parseNotes(text: string): NotesFile {
   };
 }
 
+/** A heading without the signs of bold, code and links. */
+export function plainTitle(heading: string): string {
+  return heading.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]|(?<!\w)_|_(?!\w)/g, '').trim() || heading;
+}
+
 /** Whether a line is a note of its own, and not a heading or something that does not show. */
 export function isNote(line: NotesLine): boolean {
   return line.kind !== 'heading' && line.kind !== 'rule' && line.kind !== 'comment';

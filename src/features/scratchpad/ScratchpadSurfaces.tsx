@@ -3,7 +3,7 @@ import { NotebookPen } from 'lucide-react';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { CaptureDialog } from './CaptureDialog';
 import { saveNotice, useNotes } from './notesStore';
-import { useMediaQuery } from './useMediaQuery';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import type { Scratchpad } from './useScratchpad';
 import './scratchpad.css';
 

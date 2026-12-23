@@ -6,6 +6,7 @@ import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
 import { useChatApprovals } from '@/features/approvals/useChatApprovals';
 import { useSessionContext } from '@/contexts/SessionContext';
+import { useLeave } from '@/hooks/useLeave';
 import { useMinute } from '@/hooks/useMinute';
 import { getSessionKey } from '@/types';
 import { RowClock } from '@/features/sessions/RowClock';
@@ -191,7 +192,11 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
           action={command && !asksOk && questions.length === 0 && chat && onOpenChat
             // It waits for an OK that can only be given in its chat
             ? <Button variant="main" onClick={() => onOpenChat(chat)}>Open the chat</Button>
-            : <TitleAction task={task} state={state} agentName={agentName} canStart={effect !== 'cannot-start'} moves={moves} />}
+            : (
+              <Leaving key={`${state} ${task.pending ?? ''}`} onLeave={stay}>
+                <TitleAction task={task} state={state} agentName={agentName} canStart={effect !== 'cannot-start'} moves={moves} />
+              </Leaving>
+            )}
         />
         {refreshError && (
           <p role="alert" className="type-small task-note text-red-text">
@@ -271,6 +276,13 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
       </div>
     </PanelScroll>
   );
+}
+
+/** A button that goes away as it is pressed, such as Start. The page keeps the focus, so that its keys go on working. */
+function Leaving({ onLeave, children }: { onLeave: () => void; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  useLeave(root, onLeave);
+  return <div ref={root} className="contents">{children}</div>;
 }
 
 function linkWords(saved: Awaited<ReturnType<ReturnType<typeof useTaskEdit>>>): string | null {

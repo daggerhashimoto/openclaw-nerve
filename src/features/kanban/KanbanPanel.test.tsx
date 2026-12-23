@@ -431,6 +431,18 @@ describe('changing a task on its page', () => {
     await waitFor(() => expect(within(page()).queryByRole('textbox', { name: 'What is asked' })).toBeNull());
   });
 
+  it('keeps the keyboard on the page when the button that was pressed goes away', async () => {
+    const { user } = await open([task('a', { assignee: 'agent:ada' })]);
+    await openTask(user, 'Task a');
+    within(page()).getByRole('button', { name: 'Start Ada' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(within(page()).queryByRole('button', { name: 'Start Ada' })).toBeNull());
+    expect(page().contains(document.activeElement)).toBe(true);
+    await waitFor(() => expect(within(page()).getByRole('button', { name: 'Stop' })).toBeInTheDocument());
+    // The same press must not stop it again
+    expect(within(page()).getByRole('button', { name: 'Stop' })).not.toHaveFocus();
+  });
+
   it('cannot change title and text once an agent is on it', async () => {
     const { user } = await open([task('a', { status: 'in-progress', assignee: 'agent:ada', run: running, description: 'Text.' })]);
     await openTask(user, 'Task a');

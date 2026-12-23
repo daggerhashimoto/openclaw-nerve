@@ -75,13 +75,13 @@ import type { FileTreeChangeEvent } from '@/features/file-browser/FileTreePanel'
 import type { TreeSnapshot } from '@/features/file-browser/hooks/useFileTree';
 import { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import { useEdgeSwipeToOpen } from '@/features/file-browser/hooks/useEdgeSwipeToOpen';
-import { useFilesColumn } from '@/features/file-browser/hooks/useFilesColumn';
+import { CHAT_LEAST, compactUpTo, useFilesColumn } from '@/features/file-browser/hooks/useFilesColumn';
 import type { OpenTarget } from '@/features/attention';
 import { jumpAttention } from '@/features/attention/attentionSegment';
 import { consumeIntroFlag } from '@/features/attention/attentionStorage';
 import { getInitialViewMode } from '@/features/attention/initialViewMode';
 import {
-  AGENTS_WIDTH, PANEL_LEAST, PANEL_WIDTH, showEverything, useSidePanelState, widestPanel, type PanelTab,
+  AGENTS_WIDTH, PANEL_LEAST, PANEL_WIDTH, useSidePanelState, widestPanel, type PanelTab,
 } from '@/features/workspace/sidePanelState';
 import type { OpenSettingsRequest } from '@/features/models/types';
 import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/features/beads';
@@ -403,7 +403,7 @@ export default function App({ onLogout }: AppProps) {
   const fileTreeChangeSequenceRef = useRef(0);
 
   // Compact layout: the chat fills the window, Files are a drawer and the panels open from the top bar
-  const isCompactLayout = useMediaQuery('(max-width: 900px)');
+  const isCompactLayout = useMediaQuery(`(max-width: ${compactUpTo(fontSize)}px)`);
   const sidePanel = useSidePanelState();
   const panelOpen = sidePanel.tab !== 'agents';
   const {
@@ -734,11 +734,6 @@ export default function App({ onLogout }: AppProps) {
     else sidePanel.openTab('agents');
     if (!isCompactLayout) chooseViewMode('chat');
   }, [chooseViewMode, isCompactLayout, listsAgents, narrowAgents, shownOnly, sidePanel]);
-  // Nothing is left of what the list was narrowed to
-  const nothingLeft = (shownOnly === 'failed' && shellFleet.failed === 0) || (shownOnly === 'working' && shellFleet.running === 0);
-  useEffect(() => {
-    if (nothingLeft) showEverything();
-  }, [nothingLeft]);
 
   // Android hardware back, in closing order. Nested drawers and dialogs register
   // themselves; here the compact file drawer and the search bar yield first, then the
@@ -1012,11 +1007,13 @@ export default function App({ onLogout }: AppProps) {
     setSettingsFocus((prev) => ({ id: (prev?.id ?? 0) + 1, section: 'host' }));
     setSettingsOpen(true);
   }, []);
+  const { setWhole: setWholePanel } = sidePanel;
   const openSearch = useCallback(() => {
     setActiveTab('chat');
     chooseViewMode('chat');
+    setWholePanel(false);
     setSearchOpen(true);
-  }, [chooseViewMode, setActiveTab]);
+  }, [chooseViewMode, setActiveTab, setWholePanel]);
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     setSettingsFocus(null);
@@ -1076,29 +1073,6 @@ export default function App({ onLogout }: AppProps) {
 
   // Keyboard shortcut handlers with useCallback
   const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
-  const handleCtrlC = useCallback(() => {
-    // Ctrl+C stops a reply only on Apple keyboards, where copy is Cmd+C. On Windows and Linux
-    // Ctrl+C is copy, so it never stops a run there; Escape and the stop button do.
-    const copyIsCmdC = /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent || '');
-    if (viewMode === 'chat' && !isModalDialogOpen() && isGenerating && intervention?.canStop && copyIsCmdC) {
-      handleAbort();
-    }
-  }, [viewMode, isGenerating, intervention?.canStop, handleAbort]);
-  const toggleSearch = useCallback(() => setSearchOpen(prev => !prev), []);
-  const handleEscape = useCallback(() => {
-    if (paletteOpen) {
-      setPaletteOpen(false);
-    } else if (viewMode !== 'chat') {
-      // Attention and Tasks hide the chat: Escape there leaves its search and its run alone.
-    } else if (filesCoverChat) {
-      setFilesShown(false);
-    } else if (searchOpen) {
-      setSearchOpen(false);
-    } else if (isGenerating && intervention?.canStop) {
-      handleAbort();
-    }
-  }, [paletteOpen, viewMode, filesCoverChat, setFilesShown, searchOpen, isGenerating, intervention?.canStop, handleAbort]);
-
   const handleToggleCapture = useCallback(() => {
     setPaletteOpen(false);
     scratchpad.toggleCapture();
@@ -1115,6 +1089,32 @@ export default function App({ onLogout }: AppProps) {
   const preview = canvas.visible ? <CanvasPanel key={JSON.stringify([canvas.agentId, canvas.path])} path={canvas.path} agentId={canvas.agentId} compact={isCompactLayout} close={canvas.close} /> : null;
   // The panel fills the window: Files and the chat step out of sight, and stay mounted
   const wholePanel = sidePanel.whole && !preview && !isCompactLayout;
+  // Its shortcuts leave a chat alone that is out of sight
+  const chatInView = viewMode === 'chat' && !wholePanel;
+
+  const handleCtrlC = useCallback(() => {
+    // Ctrl+C stops a reply only on Apple keyboards, where copy is Cmd+C. On Windows and Linux
+    // Ctrl+C is copy, so it never stops a run there; Escape and the stop button do.
+    const copyIsCmdC = /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent || '');
+    if (chatInView && !isModalDialogOpen() && isGenerating && intervention?.canStop && copyIsCmdC) {
+      handleAbort();
+    }
+  }, [chatInView, isGenerating, intervention?.canStop, handleAbort]);
+  const toggleSearch = useCallback(() => setSearchOpen(prev => !prev), []);
+  const handleEscape = useCallback(() => {
+    if (paletteOpen) {
+      setPaletteOpen(false);
+    } else if (!chatInView) {
+      // Hidden behind another view or the panel, the chat keeps its search and its run.
+    } else if (filesCoverChat) {
+      setFilesShown(false);
+    } else if (searchOpen) {
+      setSearchOpen(false);
+    } else if (isGenerating && intervention?.canStop) {
+      handleAbort();
+    }
+  }, [paletteOpen, chatInView, filesCoverChat, setFilesShown, searchOpen, isGenerating, intervention?.canStop, handleAbort]);
+
   const workspaceAgentName = useMemo(() => {
     const root = sessions.find((session) => getSessionKey(session) === `agent:${workspaceAgentId}:main`);
     return getAgentDisplayName(root, workspaceAgentId, agentName);
@@ -1260,7 +1260,6 @@ export default function App({ onLogout }: AppProps) {
     setActiveTab('chat');
   }, [currentSession, workspaceAgentId, setActiveTab]);
 
-  const { setWhole: setWholePanel } = sidePanel;
   const switchSession = useCallback((key: string, showChat = true) => (
     requestWorkspaceTransition(key, getWorkspaceSwitchLabel(key), async () => {
       // A chat that was opened must be seen
@@ -1471,11 +1470,11 @@ export default function App({ onLogout }: AppProps) {
       handler: () => handleSessionChange(nextUnread),
     }] : []),
     { key: 'k', meta: true, when: () => !isModalDialogOpen(), handler: handleOpenPalette },
-    ...(viewMode === 'chat' ? [{ key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: toggleFiles }] : []),
+    ...(chatInView ? [{ key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: toggleFiles }] : []),
     // A thought can come anywhere, so Cmd+J also works over an open drawer or dialog.
     { key: 'j', meta: true, when: (event) => !event.repeat, handler: handleToggleCapture },
     // Cmd+F opens chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
-    ...(viewMode === 'chat' ? [{ key: 'f', meta: true, when: () => !isModalDialogOpen(), handler: toggleSearch, skipInEditor: true }] : []),
+    ...(chatInView ? [{ key: 'f', meta: true, when: () => !isModalDialogOpen(), handler: toggleSearch, skipInEditor: true }] : []),
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },
     // While a voice call is open, a call is ringing or the missed-calls panel
     // is open, Escape belongs to that surface. Escape otherwise waits for the
@@ -1839,6 +1838,23 @@ export default function App({ onLogout }: AppProps) {
     onOpen: handleOpenCompactFileBrowserFromSwipe,
   });
 
+  // Chat and Tasks have a head of their own to press things in, so there they float below it. Before
+  // the first connect every column is still dark.
+  const inColumn = booted && ((chatInView && chatMounted) || viewMode === 'kanban');
+  const connectionMessages = (
+    <ConnectionMessages
+      place={inColumn ? 'column' : wholePanel && viewMode === 'chat' ? 'panel' : 'window'}
+      heads={[activeTab, openFiles.length, visibleOpenBeads.length, searchOpen, isCompactLayout].join()}
+      online={isOnline}
+      saysOffline={booted && viewMode === 'attention'}
+      reconnecting={connectionState === 'reconnecting'}
+      attempt={reconnectAttempt}
+      restarting={gatewayRestarting}
+      notice={gatewayRestartNotice}
+      onDismissNotice={dismissNotice}
+    />
+  );
+
   // The form shows only while it has something to ask: the connect failed, or there is nothing to connect to by itself.
   const connectDialogOpen = dialogOpen && connectionState !== 'connected' && connectionState !== 'reconnecting';
 
@@ -1883,15 +1899,7 @@ export default function App({ onLogout }: AppProps) {
         </div>
       )}
 
-      <ConnectionMessages
-        online={isOnline}
-        saysOffline={booted && viewMode === 'attention'}
-        reconnecting={connectionState === 'reconnecting'}
-        attempt={reconnectAttempt}
-        restarting={gatewayRestarting}
-        notice={gatewayRestartNotice}
-        onDismissNotice={dismissNotice}
-      />
+      {!inColumn && connectionMessages}
 
       {/* The compact bar can be hidden from chat only; the full-area views always keep it, as it holds the view chips */}
       {showTopBar && (
@@ -1916,7 +1924,6 @@ export default function App({ onLogout }: AppProps) {
             phoneAction={scratchpad.phone && <ScratchpadButton scratchpad={scratchpad} />}
             extraActions={
               <>
-                {!scratchpad.phone && <ScratchpadButton scratchpad={scratchpad} />}
                 <MissedCallsButton
                   missed={incomingCalls.missed}
                   unseenMissed={incomingCalls.unseenMissed}
@@ -1926,6 +1933,7 @@ export default function App({ onLogout }: AppProps) {
                   onDismiss={(id) => { void incomingCalls.dismissMissed(id); }}
                   onOpenChange={setMissedPanelOpen}
                 />
+                {!scratchpad.phone && <ScratchpadButton scratchpad={scratchpad} />}
               </>
             }
             openPanelRequest={topBarPanelRequest}
@@ -2101,7 +2109,8 @@ export default function App({ onLogout }: AppProps) {
           </div>
         )}
         {viewMode === 'kanban' && (
-          <div className="boot-panel flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          <div className="boot-panel relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+            {inColumn && connectionMessages}
             <PanelErrorBoundary name="Tasks">
               <Suspense fallback={<LoadingStatus label="Loading tasks" fill />}>
                 <KanbanPanel
@@ -2136,8 +2145,9 @@ export default function App({ onLogout }: AppProps) {
         )}
         <ChatProgressProvider>
           {chatMounted && (isCompactLayout ? (
-            <div className={`flex-1 min-w-0 min-h-0 overflow-hidden boot-panel${fullAreaView ? ' hidden' : ''}`}>
+            <div className={`relative flex-1 min-w-0 min-h-0 overflow-hidden boot-panel${fullAreaView ? ' hidden' : ''}`}>
               <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
+              {inColumn && chatInView && connectionMessages}
               {preview}
             </div>
           ) : (
@@ -2152,7 +2162,12 @@ export default function App({ onLogout }: AppProps) {
                 } : sidePanel.tab === 'agents' ? {
                   width: AGENTS_WIDTH, usual: () => AGENTS_WIDTH, least: () => AGENTS_WIDTH, most: () => AGENTS_WIDTH,
                 } : {
-                  width: sidePanel.width, usual: () => PANEL_WIDTH, least: () => PANEL_LEAST, most: widestPanel, onChange: sidePanel.setWidth,
+                  width: sidePanel.width,
+                  usual: () => PANEL_WIDTH,
+                  // Where both cannot have their least width the panel gives way, not the chat
+                  least: room => Math.min(PANEL_LEAST, room - CHAT_LEAST - 1),
+                  most: room => Math.min(widestPanel(room), room - CHAT_LEAST - 1),
+                  onChange: sidePanel.setWidth,
                 }}
                 whole={wholePanel}
                 textSize={fontSize}
@@ -2166,7 +2181,12 @@ export default function App({ onLogout }: AppProps) {
                 )}
                 leftClassName="boot-panel"
                 rightClassName="boot-panel"
-                left={<Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>}
+                left={(
+                  <>
+                    <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
+                    {inColumn && chatInView && connectionMessages}
+                  </>
+                )}
                 right={(
                   <>
                     {preview}

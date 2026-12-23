@@ -1051,7 +1051,7 @@ export function FileTreePanel({
         }}
         onDrop={handleRootDrop}
       >
-        <h2 className="type-card min-w-0 flex-1 truncate">Files</h2>
+        <h2 className="type-card min-w-0 flex-1 truncate leading-[1.5rem]">Files</h2>
         {!cannotListFiles && (
           <ToolButton
             ref={searchToggleRef}

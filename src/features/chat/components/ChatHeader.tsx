@@ -131,12 +131,23 @@ export function ChatHeader({
 
   return (
     <div
+      data-column-head
       className={`nerve-chat-header relative shrink-0 ${inColumn ? 'column-head pl-[1.6rem] pr-[1.0667rem]' : '@container border-b border-border py-0 pl-2 pr-1 max-sm:py-1 sm:pl-3'} ${agentHue ? 'room-hued' : ''}`}
       style={agentHue ? ({ '--room-hue': agentHue } as React.CSSProperties) : undefined}
     >
+      {inColumn && onToggleFileBrowser && (
+        <ToolButton
+          icon={PanelLeft}
+          label="Show files"
+          title="Show files (Ctrl+B)"
+          className="-ml-[0.6rem] mr-[0.8rem]"
+          data-files-tool
+          onClick={onToggleFileBrowser}
+        />
+      )}
       {/* The header is the query container; this row follows its width, not the viewport's, so a
           narrow centre column on a desktop gets the same treatment as a phone. */}
-      <div className={`flex min-h-[var(--row-unit)] items-center gap-x-2 gap-y-1.5 overflow-x-auto whitespace-nowrap ${inColumn ? 'min-w-0 flex-1' : '@max-[40rem]:flex-wrap @max-[40rem]:overflow-x-visible'}`}>
+      <div className={`flex min-h-[var(--row-unit)] items-center gap-x-2 gap-y-1.5 overflow-x-auto whitespace-nowrap [scrollbar-gutter:auto] ${inColumn ? 'min-w-0 flex-1' : '@max-[40rem]:flex-wrap @max-[40rem]:overflow-x-visible'}`}>
         {/* Identity and chrome toggles: on narrow headers this sits on the first row beside Call and Reset. */}
         <div className={`flex items-center gap-1.5 ${inColumn ? 'min-w-[8rem] shrink' : 'min-w-0 flex-initial @max-[40rem]:flex-1 @max-[40rem]:basis-0'}`}>
           {/* Mobile chrome controls: separate side-by-side 44px targets so neither button is crushed. */}
@@ -163,16 +174,7 @@ export function ChatHeader({
                 {isFileBrowserCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
               </button>
             </div>
-          ) : onToggleFileBrowser && (
-            <ToolButton
-              icon={PanelLeft}
-              label="Show files"
-              title="Show files (Ctrl+B)"
-              className="mr-[0.2667rem]"
-              data-files-tool
-              onClick={onToggleFileBrowser}
-            />
-          )}
+          ) : null}
 
           <span className={`nerve-nameplate min-w-0 max-w-[7rem] shrink truncate @max-[40rem]:max-w-none @max-[40rem]:shrink text-foreground sm:max-w-[16rem] ${agentHue ? 'name-hued' : ''}`} style={nameHueStyle(agentHue)} title={agentName}>
             {agentName}

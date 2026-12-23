@@ -7,6 +7,7 @@
  * press brings it back until the next panel opens. On a compact layout it is a drawer.
  */
 import { useCallback, useState } from 'react';
+import { AGENTS_WIDTH } from '@/features/workspace/sidePanelState';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 export const FILES_WIDTH = 248;
@@ -14,6 +15,14 @@ export const FILES_LEAST = 160;
 export const FILES_MOST = 400;
 /** The chat is never narrower than this beside its neighbours. */
 export const CHAT_LEAST = 480;
+/** What the narrowest column beside it takes: the list of agents and the rule at its left. */
+const AGENTS_REACH = AGENTS_WIDTH + 1;
+const COMPACT = 900;
+
+/** The widest window that has the compact layout, in pixels: larger text needs the columns sooner. */
+export function compactUpTo(textSize: number): number {
+  return Math.max(COMPACT, Math.floor(((CHAT_LEAST + AGENTS_REACH) * textSize) / 15));
+}
 /** Below this width of the window Files step aside, and below the second while a panel is open. */
 const ROOM_FOR_FILES = 1240;
 const ROOM_FOR_FILES_AND_PANEL = 1600;

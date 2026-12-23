@@ -5,11 +5,12 @@
     min-width: 0;
     min-height: 0;
   }
+  /* It clips nothing: the nodes where its rules meet the one at its left stand half outside */
   .columns-left {
+    position: relative;
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
   }
   /* The rule at its left lies outside its width, so the column itself has all of it */
   .columns-right {

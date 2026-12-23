@@ -67,7 +67,7 @@ export function SearchBar({
   const noResults = query.trim() && matchCount === 0 && !olderUnsearched && !searchingOlder;
 
   return (
-    <div className="flex min-h-[var(--row-unit)] shrink-0 items-center gap-2 border-b border-border bg-card pl-3 pr-0.5">
+    <div data-column-head className="flex min-h-[var(--row-unit)] shrink-0 items-center gap-2 border-b border-border bg-card pl-3 pr-0.5">
       <Search size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
 
       <input

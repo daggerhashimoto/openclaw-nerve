@@ -90,7 +90,7 @@ export const KanbanHeader = memo(function KanbanHeader({
     : waiting ? `Proposals from agents, ${pendingProposalCount} waiting on you` : 'Proposals from agents';
 
   return (
-    <header className="board-strip paper-wash">
+    <header className="board-strip paper-wash" data-column-head>
       <h1 className="type-heading flex-1">Tasks</h1>
       <div className="board-tools" inert={covered || undefined}>
         <Input

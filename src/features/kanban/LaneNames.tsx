@@ -23,7 +23,7 @@ export function LaneNames({ lanes, scroller }: LaneNamesProps) {
   }, [first, scroller]);
 
   return (
-    <nav ref={nav} className="lane-names" aria-label="Go to a lane">
+    <nav data-column-head ref={nav} className="lane-names" aria-label="Go to a lane">
       {lanes.map(({ status, title, count }) => (
         <button
           key={status}

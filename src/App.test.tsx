@@ -1,7 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, forwardRef, useImperativeHandle, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { publishBackgroundFleet, resetBoardFleet } from '@/features/attention/boardFleet';
 import { resetSidePanelState, useSidePanelState } from '@/features/workspace/sidePanelState';
 import App from './App';
 import { demoTiming } from './features/canvas/catalog';
@@ -3000,14 +2999,14 @@ describe('App connectivity banners', () => {
     });
   });
 
-  it('floats the offline notice under the top bar, so nothing in the frame moves', async () => {
+  it('floats the offline notice over the chat, so nothing in the frame moves', async () => {
     onlineStatus.value = false;
     render(<App />);
 
-    const banner = screen.getByText(/Offline\. The gateway is unreachable/).closest('[role="status"]');
-    expect(banner).not.toBeNull();
-    expect(banner).toHaveClass('frame-message');
-    expect(screen.getByRole('main')).not.toContainElement(banner as HTMLElement);
+    const place = () => screen.getByText(/Offline\. The gateway is unreachable/).closest('.frame-message-place');
+    // Before the first connect the columns are still dark, so it says it over the boot mark
+    expect(place()).toHaveAttribute('data-place', 'window');
+    await waitFor(() => expect(place()).toHaveAttribute('data-place', 'column'));
   });
 });
 
@@ -3411,6 +3410,28 @@ describe('App frame', () => {
     expect(localStorage.getItem('nerve-file-tree-collapsed')).toBeNull();
   });
 
+  it('leaves the hidden chat alone while the panel has the whole window', async () => {
+    windowOf(1920);
+    chatRun.isGenerating = true;
+    chatRun.handleAbort.mockClear();
+    const keys = () => vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] as ShortcutConfig[];
+    const { openTab, setWhole } = sidePanelNow();
+    try {
+      render(<App />);
+      await act(async () => {});
+      expect(keys().some(({ key }) => key === 'f')).toBe(true);
+      act(() => {
+        openTab('memory');
+        setWhole(true);
+      });
+      expect(keys().some(({ key }) => key === 'f' || key === 'b')).toBe(false);
+      act(() => keys().find(({ key }) => key === 'Escape')?.handler());
+      expect(chatRun.handleAbort).not.toHaveBeenCalled();
+    } finally {
+      chatRun.isGenerating = false;
+    }
+  });
+
   it('closes Files with Escape where they lie over the chat, before a reply is stopped', async () => {
     windowOf(1000);
     chatRun.isGenerating = true;
@@ -3449,8 +3470,6 @@ describe('App frame', () => {
     render(<App />);
     await act(async () => {});
     const count = screen.getByTestId('show-failed');
-    // Something has to have failed, or the list goes back to showing everything
-    act(() => publishBackgroundFleet({ total: 3, running: 0, waiting: 0, failed: 1 }));
 
     fireEvent.click(count);
     expect(count).toHaveAttribute('aria-pressed', 'true');
@@ -3463,9 +3482,5 @@ describe('App frame', () => {
     fireEvent.click(count);
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
     expect(count).toHaveAttribute('aria-pressed', 'true');
-
-    act(() => publishBackgroundFleet({ total: 3, running: 0, waiting: 0, failed: 0 }));
-    expect(count).toHaveAttribute('aria-pressed', 'false');
-    act(() => resetBoardFleet());
   });
 });

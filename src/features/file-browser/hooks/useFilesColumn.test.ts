@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FILES_WIDTH, useFilesColumn } from './useFilesColumn';
+import { compactUpTo, FILES_WIDTH, useFilesColumn } from './useFilesColumn';
 
 let windowWidth = 1920;
 const listeners = new Set<() => void>();
@@ -28,6 +28,13 @@ const panel = { ...agents, panelOpen: true, panelWidth: 608 };
 function mount(options = agents) {
   return renderHook((props: typeof agents) => useFilesColumn(props), { initialProps: options });
 }
+
+describe('compactUpTo', () => {
+  it('is 900, and more where larger text leaves no room for the chat beside the agents', () => {
+    expect([10, 15, 16].map(compactUpTo)).toEqual([900, 900, 900]);
+    expect(compactUpTo(24)).toBe(1345);
+  });
+});
 
 describe('useFilesColumn', () => {
   it('stands beside the chat from 1240 on, and steps aside below', () => {

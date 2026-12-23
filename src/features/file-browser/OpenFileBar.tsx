@@ -36,7 +36,7 @@ export function OpenFileBar({ file, comparing, onCompare, onSave, onFolder, slot
   const failed = Boolean(file.error || file.saveError) && !file.loading;
 
   return (
-    <div className="open-file-bar" data-expanded={expanded || undefined}>
+    <div className="open-file-bar" data-column-head data-expanded={expanded || undefined}>
       <nav aria-label="File location" title={file.path} className="type-mono">
         {folders.map((folder, i) => {
           if (!expanded && i > 0 && i < folders.length - 1) {

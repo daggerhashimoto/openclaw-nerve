@@ -7,7 +7,7 @@ import { demoTiming } from './features/canvas/catalog';
 import { PreviewAction } from './features/canvas/PreviewAction';
 import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
 import { resetAgentHues } from '@/lib/agentColors';
-import { EMPTY_QUESTIONS_STATE, applyRequested, parseQuestionRecord } from '@/features/questions/questionModel';
+import { EMPTY_QUESTIONS_STATE, applyRequested, applyResolved, parseQuestionRecord } from '@/features/questions/questionModel';
 import { lifestyleRecord } from '@/features/questions/testFixtures';
 import { publishGatewayMethods } from '@/lib/gatewayMethods';
 import { BackNavigationProvider } from '@/pwa/BackNavigationProvider';
@@ -493,7 +493,7 @@ vi.mock('@/components/ConfirmDialog', () => ({
 const { questionsMock } = vi.hoisted(() => ({ questionsMock: { current: null as unknown } }));
 vi.mock('@/features/questions/QuestionsContext', async (load) => ({
   ...await load<typeof import('@/features/questions/QuestionsContext')>(),
-  useQuestionsContext: () => questionsMock.current,
+  useAskedQuestions: () => questionsMock.current,
 }));
 vi.mock('@/features/chat/ChatPanel', () => ({
   ChatPanel: forwardRef((props: {
@@ -508,7 +508,8 @@ vi.mock('@/features/chat/ChatPanel', () => ({
     kind?: string;
     agentLetters?: string;
     waits?: { asks: boolean };
-    question?: { id: string };
+    needs?: { questions: readonly { id: string }[] };
+    messages?: readonly { questionSummary?: { id: string } }[];
   }, ref) => {
     useImperativeHandle(ref, () => (chatPanelRefReady.current ? {
       focusInput: vi.fn(),
@@ -525,7 +526,8 @@ vi.mock('@/features/chat/ChatPanel', () => ({
           data-kind={props.kind ?? ''}
           data-letters={props.agentLetters ?? ''}
           data-asks={String(props.waits?.asks)}
-          data-question={props.question?.id ?? ''}
+          data-questions={props.needs?.questions.map((question) => question.id).join(',')}
+          data-answered={props.messages?.flatMap((message) => message.questionSummary?.id ?? []).join(',')}
         />
         <PreviewAction href={previewLink.href} />
         {props.showCommandPaletteButton
@@ -1906,23 +1908,30 @@ describe('App keeps an open question while the line is down', () => {
     sessionContext.currentSession = harnessCurrentSession;
   });
 
-  it('shows it in its chat, and takes no typed answer until it is back', async () => {
+  it('shows it in its chat, and keeps the row of one that was answered', async () => {
     const asked = parseQuestionRecord(lifestyleRecord())!;
-    const live = applyRequested(EMPTY_QUESTIONS_STATE, asked);
+    const answered = parseQuestionRecord(lifestyleRecord({ id: 'q-0' }))!;
+    const live = applyRequested(applyResolved(
+      applyRequested(EMPTY_QUESTIONS_STATE, answered),
+      { id: answered.id, status: 'answered', answers: { use_moment: ['Evenings'] } },
+      Date.now(),
+    ), asked);
     localStorage.clear();
     seedChatLanding();
     sessionContext.currentSession = asked.sessionKey ?? '';
-    questionsMock.current = { state: live, known: live.prompts };
+    questionsMock.current = { prompts: live.prompts, known: live.prompts, canResolve: true };
     const { rerender } = render(<App />);
     const chat = await screen.findByTestId('chat-room-names');
     expect(chat).toHaveAttribute('data-asks', 'true');
-    expect(chat).toHaveAttribute('data-question', asked.id);
+    expect(chat).toHaveAttribute('data-questions', asked.id);
+    expect(chat).toHaveAttribute('data-answered', answered.id);
 
-    // The line drops: the store lets go of the question, and what was known stays
-    questionsMock.current = { state: EMPTY_QUESTIONS_STATE, known: live.prompts };
+    // The line drops: the store lets go of both, and what was known stays
+    questionsMock.current = { prompts: {}, known: live.prompts, canResolve: true };
     rerender(<App />);
     expect(chat).toHaveAttribute('data-asks', 'true');
-    expect(chat).toHaveAttribute('data-question', '');
+    expect(chat).toHaveAttribute('data-questions', asked.id);
+    expect(chat).toHaveAttribute('data-answered', answered.id);
   });
 });
 

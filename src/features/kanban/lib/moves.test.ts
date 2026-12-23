@@ -238,21 +238,28 @@ describe('approve, send back and read again', () => {
   it('sends the note back and starts the agent again', async () => {
     const { requests, context } = setUp(review());
     const sent = await sendBack(context, 'Use the other form.', true);
-    expect(requests.reject).toHaveBeenCalledWith('one', { version: 4, note: 'Use the other form.' });
-    expect(requests.execute).toHaveBeenCalledWith('one', { version: 5, creationId: 'c-one' });
+    // One request, so that a window that closes right after cannot leave the note without a start
+    expect(requests.reject).toHaveBeenCalledWith('one', { version: 4, note: 'Use the other form.', start: true });
+    expect(requests.execute).not.toHaveBeenCalled();
     expect(sent.said).toBe('Sent back. Ada is on it again.');
     expect(sent.undo).toBeUndefined();
   });
 
   it('says that the note is with the task when the agent could not start', async () => {
-    const execute = vi.fn(() => Promise.reject(new TaskRequestError(409, { error: 'invalid_execution_target', details: 'No such agent' })));
-    const { context } = setUp(review(), { requests: { execute } });
-    expect((await sendBack(context, 'Again.', true)).said).toBe('Sent back, but Ada could not start. No such agent.');
+    const back = (error: string, details: string) => {
+      const reject = vi.fn(() => Promise.resolve({ ...review(), status: 'todo', version: 6, startError: { error, details } }));
+      return sendBack(setUp(review(), { requests: { reject } }).context, 'Again.', true);
+    };
+    const refused = await back('invalid_execution_target', 'No such agent');
+    expect(refused).toMatchObject({ said: 'Sent back, but Ada could not start. No such agent.', task: { version: 6 } });
+    expect(refused.task).not.toHaveProperty('startError');
+    expect(await back('unsupported', 'This gateway cannot start agents from here.')).toMatchObject({ unsupported: true });
   });
 
   it('starts nobody for a task that no agent did', async () => {
     const { requests, context } = setUp(makeTask({ status: 'review', assignee: 'operator' }));
     expect((await sendBack(context, 'Again.', false)).said).toBe('Sent back.');
+    expect(requests.reject).toHaveBeenCalledWith('one', { version: context.version, note: 'Again.' });
     expect(requests.execute).not.toHaveBeenCalled();
   });
 

@@ -36,6 +36,9 @@ export interface UpdateTaskPayload {
   version: number;
 }
 
+/** A task that was sent back, and why its agent did not start on the note. */
+export type SentBackTask = KanbanTask & { startError?: { error: string; details?: string } };
+
 /** What the server said when it refused, with the task as it stands there when it told. */
 export class TaskRequestError extends Error {
   /** The HTTP status, or 0 when no answer came. */
@@ -107,7 +110,8 @@ export const taskRequests = {
     return send(pathOf(id, '/approve'), 'POST', seen);
   },
 
-  reject(id: string, seen: { version: number; note: string }): Promise<KanbanTask> {
+  /** Back to To do with a note. With `start` the server starts its agent in the same request. */
+  reject(id: string, seen: { version: number; note: string; start?: boolean }): Promise<SentBackTask> {
     return send(pathOf(id, '/reject'), 'POST', seen);
   },
 

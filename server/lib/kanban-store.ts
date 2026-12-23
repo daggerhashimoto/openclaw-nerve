@@ -450,7 +450,7 @@ function emptyStore(): StoreData {
 // ── Audit log ────────────────────────────────────────────────────────
 
 export type AuditAction = 'create' | 'update' | 'delete' | 'reorder' | 'config_update'
-  | 'execute' | 'approve' | 'reject' | 'abort' | 'complete_run'
+  | 'execute' | 'start_failed' | 'approve' | 'reject' | 'abort' | 'complete_run'
   | 'proposal_create' | 'proposal_approve' | 'proposal_reject';
 
 interface AuditEntry {
@@ -1298,6 +1298,28 @@ export class KanbanStore {
       data.tasks[idx] = task;
       await this.writeRaw(data);
       await this.audit({ ts: now, action: 'reject', taskId: id, actor });
+      return task;
+    });
+  }
+
+  /**
+   * Keeps why a task that was sent back did not start, as a run that failed. The one who sent it back may
+   * have closed the window by then, and the card says it to whoever opens the next one.
+   */
+  async markStartFailed(id: string, version: number, error: string): Promise<KanbanTask> {
+    return this.withStore(async () => {
+      const data = await this.readRaw();
+      const idx = data.tasks.findIndex((t) => t.id === id);
+      if (idx === -1) throw new TaskNotFoundError(id);
+      const task = data.tasks[idx];
+      if (task.version !== version) throw new VersionConflictError(task.version, task);
+
+      const now = Date.now();
+      task.run = { sessionKey: `kanban-not-started:${id}:${now}`, startedAt: now, endedAt: now, status: 'error', error };
+      task.updatedAt = now;
+      task.version += 1;
+      await this.writeRaw(data);
+      await this.audit({ ts: now, action: 'start_failed', taskId: id });
       return task;
     });
   }

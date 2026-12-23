@@ -254,7 +254,7 @@ describe('the page of a task', () => {
     expect(button('Send back')).toHaveAttribute('data-variant', 'main');
     await user.click(button('Send back'));
     await toast('Sent back. Ada is on it again.');
-    expect(server.sent).toMatchObject([{ what: 'POST r/reject', body: { note: 'Shorter.', version: 1 } }, { what: 'POST r/execute', body: { version: 2 } }]);
+    expect(server.sent).toMatchObject([{ what: 'POST r/reject', body: { note: 'Shorter.', version: 1, start: true } }]);
     await openTask(user, 'Task r');
     expect(within(page()).getByText('Shorter.')).toBeInTheDocument();
   });

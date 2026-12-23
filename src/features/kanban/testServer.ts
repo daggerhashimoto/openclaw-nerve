@@ -90,7 +90,11 @@ export class TestServer {
         if (task.status !== 'todo' && task.status !== 'backlog') return { status: 409, body: { error: 'invalid_transition', details: 'Not waiting to run.' } };
         return this.put(task, { status: 'in-progress', run: { ...running, startedAt: Date.now() }, result: undefined, resultAt: undefined });
       case 'approve': return this.put(task, { status: 'done', completedAt: Date.now() });
-      case 'reject': return this.put(task, { status: 'todo', run: undefined, result: undefined, feedback: [...task.feedback, { at: Date.now(), by: 'operator', note: String(body.note) }] });
+      case 'reject': return this.put(task, {
+        ...(body.start ? { status: 'in-progress', run: { ...running, startedAt: Date.now() } } : { status: 'todo', run: undefined }),
+        result: undefined,
+        feedback: [...task.feedback, { at: Date.now(), by: 'operator', note: String(body.note) }],
+      });
       case 'retry-result': return this.put(task, { status: 'review', result: 'Read again.', run: { ...running, status: 'done' } });
       default: {
         const guards = ['version', 'creationId', 'prerequisiteCreations'];

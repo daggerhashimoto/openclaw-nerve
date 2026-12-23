@@ -3787,8 +3787,12 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `note` | `string` | Yes | Rejection reason (1 to 5000 chars). Added to `feedback` as `operator` |
+| `version` | `number` | No | The version of the task you reviewed. A task that changed since answers 409 |
+| `start` | `boolean` | No | Starts the task's agent on the note in the same request, as `execute` does. Nothing starts for a task that no agent has |
 
-**Response:** The updated `KanbanTask` object with `status: "todo"`.
+**Response:** The updated `KanbanTask` object, with `status: "todo"`, or `"in-progress"` when `start` started its agent.
+
+When the agent could not start, the note is saved all the same. The answer is still 200, with the task in To do and `startError: { "error": "...", "details": "..." }` beside its fields. The reason is also kept on the task as a run with `status: "error"`, so it is not lost when the window that asked was closed.
 
 **Errors:**
 
@@ -3796,6 +3800,7 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 |--------|------|-------------|
 | 400 | `{ "error": "validation_error", "details": "..." }` | Missing body, invalid JSON, or missing or empty `note` |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
+| 409 | `{ "error": "version_conflict", "details": "...", "serverVersion": 5, "latest": { ... } }` | The task changed since `version` |
 | 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "details": "This task is not waiting for review. It is in <column title>.", "message": "<same as details>" }` | Task not in `review` |
 
 ### `POST /api/kanban/tasks/:id/abort`

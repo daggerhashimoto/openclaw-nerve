@@ -230,20 +230,20 @@ export async function approveTask(context: MoveContext): Promise<Moved> {
   return { task: last, said: 'Approved.', undo: { id: task.id, to: from } };
 }
 
-/** Back to the agent with a note. The rejection alone only returns the card to To do, so a start follows. */
+/** Back to the agent with a note. The server starts the agent in the same request, so nothing can come between the two. */
 export async function sendBack(context: MoveContext, note: string, starts: boolean): Promise<Moved> {
   const { requests, task, version, name, canStart } = context;
-  const returned = await requests.reject(task.id, { version, note }).catch((err: unknown) => { throw refusalOf(err, 'The task was not sent back.'); });
+  const { startError, ...returned } = await requests.reject(task.id, { version, note, ...(starts && canStart ? { start: true } : {}) })
+    .catch((err: unknown) => { throw refusalOf(err, 'The task was not sent back.'); });
   if (!starts) return { task: returned, said: 'Sent back.' };
   if (!canStart) return { task: returned, said: 'Sent back. This gateway cannot start agents from here.' };
-  try {
-    const started = await requests.execute(task.id, { version: returned.version, creationId: task.creationId ?? null });
-    return { task: started, said: `Sent back. ${name} is on it again.` };
-  } catch (err) {
-    // The note is saved with the task, so nothing that was written is lost
-    const words = `Sent back, but ${name} could not start.`;
-    return { task: returned, said: refusalOf(err, words).message || words, ...(isUnsupported(err) ? { unsupported: true } : {}) };
-  }
+  if (!startError) return { task: returned, said: `Sent back. ${name} is on it again.` };
+  // The note is saved with the task, so nothing that was written is lost
+  return {
+    task: returned,
+    said: `Sent back, but ${name} could not start. ${sentence(startError.details ?? 'The server gave no reason')}`,
+    ...(startError.error === 'unsupported' ? { unsupported: true as const } : {}),
+  };
 }
 
 /** Reads the answer of a run whose result is missing. */

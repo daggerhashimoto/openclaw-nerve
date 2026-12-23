@@ -3928,6 +3928,59 @@ describe('useOpenFiles', () => {
       expect(hook.result.current.openFiles[0]?.changedOnDisk).toBeFalsy();
     });
 
+    it('gives the edits back to the agent whose tab it was, when Undo comes beside another agent', async () => {
+      seedTwoAgents();
+      const disk = { content: 'main original', mtime: 11 };
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }), disk);
+      const hook = await renderEditedDraft();
+      const edited = hook.result.current.openFiles[0].content;
+      Object.assign(disk, { content: 'newer', mtime: 12 });
+      await act(async () => { await hook.result.current.reloadFile('draft.md'); });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'newer', dirty: false });
+
+      await showResearch(hook);
+      const notes = hook.result.current.openFiles;
+      act(() => { hook.result.current.goOnFromDisk('draft.md', { content: 'main original', mtime: 11, source: 'local' }, edited, 'main'); });
+      // Nothing of it reaches the agent that is shown
+      expect(hook.result.current.openFiles).toBe(notes);
+      expect(hook.result.current.activeTab).not.toContain('draft.md');
+      expect(hook.result.current.hasAnyDirtyFiles).toBe(true);
+
+      await showMainAgain(hook);
+      // The edits are back over the version they were made from, and the newer one is told about again
+      expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'draft.md', content: edited, savedContent: 'main original', mtime: 11, dirty: true, changedOnDisk: true });
+    });
+
+    it('opens the tab again for an Undo that comes after it was closed', async () => {
+      seedTwoAgents();
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }));
+      const hook = await renderEditedDraft();
+      const edited = hook.result.current.openFiles[0].content;
+      await act(async () => { await hook.result.current.reloadFile('draft.md'); });
+      act(() => { hook.result.current.closeFile('draft.md'); });
+      expect(hook.result.current.openFiles).toEqual([]);
+      act(() => { hook.result.current.goOnFromDisk('draft.md', { content: 'main original', mtime: 11 }, edited, 'main'); });
+      expect(hook.result.current.openFiles).toHaveLength(1);
+      expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'draft.md', name: 'draft.md', content: edited, dirty: true, loading: false });
+    });
+
+    it('keeps the edits that an Undo gave back when the reload it undoes answers after it', async () => {
+      seedTwoAgents();
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }));
+      const hook = await renderEditedDraft();
+      const edited = hook.result.current.openFiles[0].content;
+      const read = createDeferred<Response>();
+      vi.mocked(fetch).mockImplementationOnce(() => read.promise);
+      let reload!: Promise<void>;
+      act(() => { reload = hook.result.current.reloadFile('draft.md'); });
+      act(() => { hook.result.current.goOnFromDisk('draft.md', { content: 'main original', mtime: 11 }, edited, 'main'); });
+      await act(async () => {
+        read.resolve(createJsonResponse({ ok: true, content: 'newer', mtime: 12 }));
+        await reload;
+      });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ content: edited, dirty: true });
+    });
+
     it('does not bring the flag back after a Keep mine that resolved while another agent was shown', async () => {
       seedTwoAgents();
       const write = createDeferred<Response>();

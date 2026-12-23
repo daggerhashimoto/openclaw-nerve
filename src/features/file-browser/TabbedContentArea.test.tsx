@@ -350,11 +350,11 @@ describe('TabbedContentArea', () => {
     const otherConflicted: OpenFile = { ...conflicted, path: 'docs/other.md', name: 'other.md', content: '# Other, mine' };
     const clean: OpenFile = { ...file, path: 'docs/clean.md', name: 'clean.md' };
     const handlers = { onGoOnFromDisk: vi.fn(), onReloadFile: vi.fn(), onSaveFile: vi.fn() };
-    const area = (activeTab: string, openFiles: OpenFile[], workingAgent: string | null = null) => (
+    const area = (activeTab: string, openFiles: OpenFile[], workingAgent: string | null = null, agentId = 'agent-1') => (
       <TabbedContentArea
         activeTab={activeTab}
         openFiles={openFiles}
-        workspaceAgentId="agent-1"
+        workspaceAgentId={agentId}
         onSelectTab={vi.fn()}
         onCloseTab={vi.fn()}
         onContentChange={vi.fn()}
@@ -391,7 +391,16 @@ describe('TabbedContentArea', () => {
       render(area('docs/guide.md', [{ ...conflicted, mtime: 3, source: 'local' }]));
       fireEvent.click(screen.getByRole('button', { name: 'Take the new version' }));
       fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-      expect(handlers.onGoOnFromDisk).toHaveBeenCalledWith('docs/guide.md', { content: '# Guide', mtime: 3, source: 'local' }, '# Mine');
+      expect(handlers.onGoOnFromDisk).toHaveBeenCalledWith('docs/guide.md', { content: '# Guide', mtime: 3, source: 'local' }, '# Mine', 'agent-1');
+    });
+
+    it('gives them back to their own agent when another one is shown by then, and says so', () => {
+      const { rerender } = render(area('docs/guide.md', [{ ...conflicted, mtime: 3, source: 'local' }]));
+      fireEvent.click(screen.getByRole('button', { name: 'Take the new version' }));
+      rerender(area('docs/clean.md', [clean], null, 'agent-2'));
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      expect(handlers.onGoOnFromDisk.mock.calls).toEqual([['docs/guide.md', { content: '# Guide', mtime: 3, source: 'local' }, '# Mine', 'agent-1']]);
+      expect(screen.getByText("Your text is back in the other agent's guide.md.", { ignore: '.sr-only *' })).toBeInTheDocument();
     });
   });
 });

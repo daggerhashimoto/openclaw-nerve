@@ -1174,24 +1174,48 @@ export function useOpenFiles(agentId: string) {
   /**
    * Goes on from the version on disk, as somebody chose on the notice: with `content` in the tab, or with
    * what is in it. The edits stay unsaved, and the next save goes over that version and no later one.
+   *
+   * `ofAgent` is whose tab that is. An Undo can come when another agent's files show, or when the tab was
+   * closed: the text then waits with that agent's other drafts, or opens the tab again.
    */
-  const goOnFromDisk = useCallback((filePath: string, disk: DiskVersion, content?: string) => {
-    const requestAgentId = agentIdRef.current;
-    claimStateOwnership(requestAgentId);
+  const goOnFromDisk = useCallback((filePath: string, disk: DiskVersion, content?: string, ofAgent?: string) => {
+    const requestAgentId = normalizeAgentId(ofAgent ?? agentIdRef.current);
+    // A read that left before this answers with a text that was just turned down
+    nextReadRequestToken(requestAgentId, filePath);
+    if (requestAgentId === agentIdRef.current) claimStateOwnership(requestAgentId);
+
+    if (stateOwnerAgentIdRef.current !== requestAgentId) {
+      const dirtyFiles = new Map(dirtyFilesByAgentRef.current.get(requestAgentId));
+      const before = dirtyFiles.get(filePath);
+      const text = content ?? before?.content;
+      if (text === undefined) return;
+      if (text === disk.content) dirtyFiles.delete(filePath);
+      else dirtyFiles.set(filePath, { content: text, savedContent: disk.content, mtime: disk.mtime, source: disk.source ?? before?.source });
+      setDirtyFilesForAgent(requestAgentId, dirtyFiles);
+      return;
+    }
+
+    const goOn = (file: OpenFile): OpenFile => {
+      const text = content ?? file.content;
+      return {
+        ...file, content: text, contentSet: (file.contentSet ?? 0) + 1,
+        savedContent: disk.content, mtime: disk.mtime, source: disk.source ?? file.source,
+        dirty: text !== disk.content, changedOnDisk: false, changedAtSave: false, saveError: undefined, error: undefined, errorStatus: undefined,
+      };
+    };
     setOpenFiles((prev) => {
-      const next = prev.map((file) => {
-        if (file.path !== filePath) return file;
-        const text = content ?? file.content;
-        return {
-          ...file, content: text, contentSet: (file.contentSet ?? 0) + 1,
-          savedContent: disk.content, mtime: disk.mtime, source: disk.source ?? file.source,
-          dirty: text !== disk.content, changedOnDisk: false, changedAtSave: false, saveError: undefined, error: undefined, errorStatus: undefined,
-        };
-      });
+      const isOpen = prev.some((file) => file.path === filePath);
+      if (!isOpen && content === undefined) return prev;
+      const next = isOpen
+        ? prev.map((file) => (file.path === filePath ? goOn(file) : file))
+        : [...prev, goOn({
+          path: filePath, name: basename(filePath), content: '', savedContent: '', dirty: false, locked: false, mtime: null, loading: false,
+        })];
       rememberDirtyFiles(requestAgentId, next);
+      if (!isOpen) persistFiles(requestAgentId, next);
       return next;
     });
-  }, [claimStateOwnership, rememberDirtyFiles]);
+  }, [claimStateOwnership, nextReadRequestToken, rememberDirtyFiles, setDirtyFilesForAgent]);
 
   const getDirtyFilePaths = useCallback(() => (
     collectDirtyFilePaths(visibleOpenFiles, visibleDirtyFilePaths)

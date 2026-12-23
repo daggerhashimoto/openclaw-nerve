@@ -8,7 +8,7 @@
 
 import { CanvasPanel } from '../canvas/CanvasPanel';
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
-import { type ReactNode, lazy, Suspense, useRef, useState } from 'react';
+import { type ReactNode, lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Lamp } from '@/components/ui/Lamp';
@@ -46,8 +46,8 @@ interface TabbedContentAreaProps {
   onSaveFile: (path: string) => void;
   onRetryFile: (path: string) => void;
   onReloadFile?: (path: string) => void;
-  /** Goes on from the version on disk: with `content` in the tab, or with the edits that are in it. */
-  onGoOnFromDisk?: (path: string, disk: DiskVersion, content?: string) => void;
+  /** Goes on from the version on disk: with `content` in the tab, or with the edits that are in it. `agentId` is whose tab it is. */
+  onGoOnFromDisk?: (path: string, disk: DiskVersion, content?: string, agentId?: string) => void;
   /** The agent whose workspace this is, while it works: the notice about a change names it. */
   workingAgent?: string | null;
   /** Hides a tab's notice about a failed save, keeping its edits. */
@@ -112,14 +112,23 @@ export function TabbedContentArea({
     : openFiles.find((file) => fileTabId(file.path) === activeTab && file.dirty && file.saveError);
 
   const toast = useToast();
+  const shownAgent = useRef(workspaceAgentId);
+  useLayoutEffect(() => { shownAgent.current = workspaceAgentId; }, [workspaceAgentId]);
   /** Lets go of the tab's edits for the version on disk, and offers them back. */
   const takeNew = (path: string) => {
     const before = openFiles.find((file) => file.path === path);
     onReloadFile?.(path);
     if (!before) return;
-    const { content, savedContent, mtime, source } = before;
-    // The older version comes back with them, so the next save meets the newer one again
-    toast.show({ text: 'This is the version on disk.', undo: () => onGoOnFromDisk?.(path, { content: savedContent, mtime, source }, content) });
+    const { name, content, savedContent, mtime, source } = before;
+    const agentId = workspaceAgentId;
+    toast.show({
+      text: 'This is the version on disk.',
+      undo: () => {
+        // The older version comes back with them, so the next save meets the newer one again
+        onGoOnFromDisk?.(path, { content: savedContent, mtime, source }, content, agentId);
+        if (shownAgent.current !== agentId) toast.show({ text: `Your text is back in the other agent's ${name}.` });
+      },
+    });
   };
 
   return (

@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Conversation:** what you asked is the heading of a turn and the answer is plain text under it. The work behind an answer is one line, such as "Read signup.ts, changed 2 files", that opens to its steps, and each step to its result. A running turn shows its steps, or the agent's plan, with the tool in use beside the current one. An unfinished plan stays with its turn as one line, marked Paused; the card above the chat is gone
 - **Message box:** whatever the agent needs opens inside it, one thing at a time: a question with its options, a command to allow, a task to review, a failed run. Allow once waits until you have seen the end of the command. Model and effort are in the box, not in the chat's head
+- **A press counts only for what stood there.** When the next command, question or button comes up under your pointer, the first 0.8 seconds, the second press of a double-click and a held key decide nothing
 - **Side panel:** Agents, Memory, Crons, Tasks and Config are tabs of one panel. Drag its edge, or give it the whole window. Skills are part of Config
 - **Files** step aside when the chat needs the room and come back with one press or a swipe from the left edge. Open files are tabs above the chat in every theme
 - **Agents:** an agent's row says one thing, the first that applies: failed, asks you, to approve, how long it has worked, to review, or a new reply
@@ -47,6 +48,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A message goes to the chat you wrote it in, also when you open another chat before it is out, and it survives a reload in that moment. On the Desk, what you decided for a chat goes out before a message to it
+- Pins set in two windows of the same chat no longer overwrite each other
 - Changing a memory leaves every other byte of its file alone. Adding or deleting one used to even out blank lines and line ends in the whole file
 - A config file is no longer overwritten without a word when somebody else changed it while you were typing
 - A file with Windows line ends keeps them when you save it from a tab

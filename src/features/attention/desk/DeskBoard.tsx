@@ -68,11 +68,12 @@ export function DeskBoard(props: DeskBoardProps) {
     };
   }, [chat, rootRef]);
 
-  // The node at the foot stands on the rule between the columns, and those are narrower where the page has a scrollbar
+  // How much of the frame a scrollbar takes: the rule between the columns stands where it would without one
   useLayoutEffect(() => {
     const within = grid.current;
-    if (!within || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => frame.current?.style.setProperty('--desk-grid', `${within.clientWidth}px`));
+    const around = frame.current;
+    if (!within || !around || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => around.style.setProperty('--desk-bar', `${around.clientWidth - within.offsetWidth}px`));
     observer.observe(within);
     return () => observer.disconnect();
   }, []);

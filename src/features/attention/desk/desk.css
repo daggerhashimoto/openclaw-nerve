@@ -12,6 +12,8 @@
   .desk {
     --desk-side: clamp(calc(16 * var(--u)), 3.4cqw, calc(48 * var(--u)));
     --desk-side-right: calc(40 * var(--u));
+    /* A scrollbar stands in the space at the right edge, so that nothing on the page moves for it */
+    --desk-side-end: calc(var(--desk-side-right) - var(--desk-bar, 0px));
     position: relative;
     display: flex;
     flex: 1 1 auto;
@@ -42,7 +44,7 @@
     align-items: flex-end;
     justify-content: space-between;
     gap: calc(16 * var(--u)) calc(48 * var(--u));
-    padding: calc(28 * var(--u)) var(--desk-side) calc(26 * var(--u));
+    padding: calc(28 * var(--u)) calc(var(--desk-side) - var(--desk-bar, 0px)) calc(26 * var(--u)) var(--desk-side);
     border-bottom: 1px solid var(--color-border);
   }
   .desk-head[data-plain] {
@@ -100,12 +102,12 @@
     position: relative;
     display: grid;
     flex: 1 0 auto;
-    grid-template-columns: calc((100% - 1px) * 7 / 12) minmax(0, 1fr);
+    grid-template-columns: calc((100% + var(--desk-bar, 0px) - 1px) * 7 / 12) minmax(0, 1fr);
     grid-template-rows: 1fr auto auto;
     transition: grid-template-columns var(--motion-columns) var(--motion-ease);
   }
   .desk[data-chat] .desk-grid {
-    grid-template-columns: calc((100% - 1px) / 2) minmax(0, 1fr);
+    grid-template-columns: calc((100% + var(--desk-bar, 0px) - 1px) / 2) minmax(0, 1fr);
   }
   .desk-grid > * {
     min-width: 0;
@@ -144,20 +146,19 @@
     display: flex;
     align-items: center;
     gap: calc(18 * var(--u));
-    padding: calc(14 * var(--u)) var(--desk-side-right);
+    padding: calc(14 * var(--u)) var(--desk-side-end) calc(14 * var(--u)) var(--desk-side-right);
   }
-  /* The last crossing lies on the edge of the view, so it hangs on the frame and not in what scrolls. The
-     columns are as wide as --desk-grid, which a scrollbar makes narrower than the frame. */
+  /* The last crossing lies on the edge of the view, so it hangs on the frame and not in what scrolls. */
   .desk-foot-node {
     position: absolute;
     bottom: 0;
-    left: calc((var(--desk-grid, 100%) - 1px) * 7 / 12 + 0.5px);
+    left: calc((100% - 1px) * 7 / 12 + 0.5px);
     width: 0;
     height: 0;
     transition: left var(--motion-columns) var(--motion-ease);
   }
   .desk-frame[data-chat] .desk-foot-node {
-    left: calc((var(--desk-grid, 100%) - 1px) / 2 + 0.5px);
+    left: calc((100% - 1px) / 2 + 0.5px);
   }
 
   /* === New === */
@@ -355,7 +356,7 @@
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
   .desk-right .desk-row {
-    padding-inline: var(--desk-side-right);
+    padding-inline: var(--desk-side-right) var(--desk-side-end);
   }
   .desk-item:not(.desk-said) > .desk-row:hover,
   .desk-item:not(.desk-said) > .swipe-row .desk-row:hover {
@@ -664,7 +665,7 @@
     outline: none;
   }
   .desk-right > .desk-section {
-    padding-inline: var(--desk-side-right);
+    padding-inline: var(--desk-side-right) var(--desk-side-end);
   }
   .desk-section > ul {
     margin-top: calc(8 * var(--u));
@@ -849,12 +850,12 @@
 
   /* === Working === */
   .desk-column-title {
-    padding: calc(32 * var(--u)) var(--desk-side-right) calc(16 * var(--u));
+    padding: calc(32 * var(--u)) var(--desk-side-end) calc(16 * var(--u)) var(--desk-side-right);
     outline: none;
   }
   .desk-run {
     border-top: 1px solid var(--color-border);
-    padding: calc(20 * var(--u)) var(--desk-side-right);
+    padding: calc(20 * var(--u)) var(--desk-side-end) calc(20 * var(--u)) var(--desk-side-right);
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
   .desk-run[data-open] {
@@ -928,11 +929,11 @@
   }
   .desk-run-more,
   .desk .desk-run-none {
-    padding: calc(14 * var(--u)) var(--desk-side-right);
+    padding: calc(14 * var(--u)) var(--desk-side-end) calc(14 * var(--u)) var(--desk-side-right);
     border-top: 1px solid var(--color-border);
   }
   .desk .desk-idle {
-    padding: calc(14 * var(--u)) var(--desk-side-right);
+    padding: calc(14 * var(--u)) var(--desk-side-end) calc(14 * var(--u)) var(--desk-side-right);
     border-top: 1px solid var(--color-border);
   }
 
@@ -966,7 +967,7 @@
     box-sizing: border-box;
     width: 100%;
     min-height: calc(56 * var(--u));
-    padding: calc(10 * var(--u)) calc(24 * var(--u)) calc(10 * var(--u)) var(--desk-side-right);
+    padding: calc(10 * var(--u)) calc(24 * var(--u) - var(--desk-bar, 0px)) calc(10 * var(--u)) var(--desk-side-right);
     border: 0;
     border-bottom: 1px solid var(--color-border);
     background: transparent;
@@ -994,7 +995,7 @@
     flex: none;
     align-items: center;
     gap: calc(12 * var(--u));
-    padding: calc(24 * var(--u)) calc(24 * var(--u)) calc(20 * var(--u)) var(--desk-side-right);
+    padding: calc(24 * var(--u)) calc(24 * var(--u) - var(--desk-bar, 0px)) calc(20 * var(--u)) var(--desk-side-right);
     border-bottom: 1px solid var(--color-border);
   }
   .desk-beside-head > div {
@@ -1004,21 +1005,18 @@
   .desk-beside-head h2 {
     outline: none;
   }
-  .desk-beside-head .tool + .tool {
-    margin-inline-start: calc(-12 * var(--u));
-  }
   .desk-beside-view {
     container: chat / inline-size;
   }
   .desk .desk-beside-note {
-    padding: calc(20 * var(--u)) var(--desk-side-right) 0;
+    padding: calc(20 * var(--u)) var(--desk-side-end) 0 var(--desk-side-right);
   }
   .desk-beside-foot {
     display: flex;
     flex: none;
     flex-direction: column;
     gap: calc(8 * var(--u));
-    padding: calc(14 * var(--u)) var(--desk-side-right);
+    padding: calc(14 * var(--u)) var(--desk-side-end) calc(14 * var(--u)) var(--desk-side-right);
     border-top: 1px solid var(--color-border);
   }
 

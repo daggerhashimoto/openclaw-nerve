@@ -1,11 +1,12 @@
 import { useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { WordButton } from '@/components/ui/WordButton';
-import { ACTION_COPY } from '../useAttentionActions';
-import type { PendingAction } from '../deferredActions';
+import { ACTION_COPY, canGoOut } from '../useAttentionActions';
+import type { FailedAction, PendingAction } from '../deferredActions';
 import { KeyHint } from '../KeyHint';
-import { useTriage } from '../triage';
+import { useItemCommands, useTriage } from '../triage';
 import { useDeskEnv } from './deskEnv';
-import { goneWords, saidOf, type Said } from './deskWords';
+import { failedOf, goneWords, saidOf, unsentOf, type Said } from './deskWords';
 import { idOf } from './ids';
 import { LineRow, RowKey } from './RowFrame';
 
@@ -16,18 +17,29 @@ interface SaidRowProps {
   className?: string;
 }
 
-/** What an answered row says while it can be taken back, and until it leaves. A group opens to what it held. */
+/**
+ * What an answered row says while it can be taken back, and until it leaves. A group opens to what it held.
+ * One that could not go out says so, and goes out with a press.
+ */
 export function SaidRow({ entry, navHead = false, className }: SaidRowProps) {
-  const { person } = useDeskEnv();
+  const { person, actions } = useDeskEnv();
   const triage = useTriage();
   const [listed, setListed] = useState(false);
   const sending = entry.status === 'sending';
   const agent = person(entry.item.ownerId);
   const members = entry.batch?.members ?? [];
   const listId = idOf('said', `${entry.id}`);
-  const said: Said = sending && !entry.receipt && !entry.batch
-    ? { strong: `${ACTION_COPY[entry.action].pending}.`, rest: entry.item.title }
+  const cut = !canGoOut(entry.action, { connected: actions.connected !== false, online: actions.online !== false });
+  const unsent = entry.status === 'unsent';
+  const said: Said = unsent || (cut && !sending) ? unsentOf(entry, cut)
+    : sending && !entry.receipt && !entry.batch ? { strong: `${ACTION_COPY[entry.action].pending}.`, rest: entry.item.title }
     : saidOf(entry, agent?.name, entry.createdAt);
+  const send = () => actions.deferred?.resend(entry.key);
+  useItemCommands(entry.key, (command) => {
+    if (command !== 'primary' || !unsent) return false;
+    if (!cut) send();
+    return true;
+  });
   return (
     <LineRow
       data-testid="attention-receipt"
@@ -42,8 +54,9 @@ export function SaidRow({ entry, navHead = false, className }: SaidRowProps) {
               {listed ? 'Hide them' : 'Show them'}
             </WordButton>
           )}
+          {unsent && <Button size="row" disabled={cut} onClick={send}>Send it<KeyHint show={Boolean(triage?.hints)} k="a" /></Button>}
           {!sending && (
-            <WordButton data-nav-head={navHead ? '' : undefined} onClick={() => triage?.undo(entry.key)}>
+            <WordButton data-nav-head={navHead || unsent ? '' : undefined} onClick={() => triage?.undo(entry.key)}>
               Undo
               <KeyHint show={Boolean(triage?.hints)} k="u" />
             </WordButton>
@@ -54,6 +67,29 @@ export function SaidRow({ entry, navHead = false, className }: SaidRowProps) {
         <ul id={listId} aria-label={`${members.length} items`} data-testid="receipt-items" className="desk-said-list type-small">
           {members.map((member) => <li key={member.key}>{member.title}</li>)}
         </ul>
+      )}
+    />
+  );
+}
+
+/** An action that did not go through, when its row is gone. It stays until somebody has seen it. */
+export function FailedRow({ failure, onSeen }: { failure: FailedAction; onSeen: () => void }) {
+  const { person } = useDeskEnv();
+  const hints = useTriage()?.hints;
+  useItemCommands(failure.key, (command) => {
+    if (command !== 'seen') return false;
+    onSeen();
+    return true;
+  });
+  return (
+    <LineRow
+      data-testid="attention-failed"
+      mark={<RowKey person={person(failure.item.ownerId)} state="error" />}
+      said={failedOf(failure)}
+      action={(
+        <span className="desk-row-controls">
+          <WordButton data-nav-head="" onClick={onSeen}>Dismiss<KeyHint show={Boolean(hints)} k="e" /></WordButton>
+        </span>
       )}
     />
   );

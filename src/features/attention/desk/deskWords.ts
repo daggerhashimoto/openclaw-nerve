@@ -9,11 +9,12 @@ import { daysFrom, formatClock, formatDayClock, timeInWords } from '@/lib/timeWo
 import { namesAndMore } from '@/lib/text/lists';
 import { commandInSight } from '../approvalCommand';
 import { reasonFor } from '../briefCopy';
-import type { PendingAction } from '../deferredActions';
+import type { FailedAction, PendingAction } from '../deferredActions';
 import { foldKindWords, type Fold } from '../folds';
 import { decidingLine } from '../itemPresentation';
 import { laterWords } from '../later';
 import type { AttentionItem } from '../types';
+import { ACTION_COPY } from '../useAttentionActions';
 
 export interface RowWords {
   title: string;
@@ -189,6 +190,21 @@ export function saidOf({ action, item, batch, later, receipt }: Pick<PendingActi
     case 'mark-seen':
       return { strong: 'Marked as seen.', rest: `${item.title} comes back when it fails again.` };
   }
+}
+
+/** A decision that has not gone out because the line is down. It claims nothing, and says what is kept. */
+export function unsentOf({ action, item, batch, status }: Pick<PendingAction, 'action' | 'item' | 'batch' | 'status'>, cut: boolean): Said {
+  const { label } = ACTION_COPY[action];
+  const what = batch ? `“${label}” for these ${batch.members.length}`
+    : action === 'answer-question' ? `Your answer to “${item.title}”`
+    : `“${label}” for ${action === 'skip-question' ? `“${item.title}”` : item.title}`;
+  return { strong: `Not sent${status === 'unsent' ? '' : ' yet'}, because the line ${cut ? 'is' : 'was'} down.`, rest: `${what} is kept here.` };
+}
+
+/** An action that did not go through: "Could not allow “npm run deploy”. The command was denied elsewhere." */
+export function failedOf({ action, item, error }: Pick<FailedAction, 'action' | 'item' | 'error'>): Said {
+  const reason = asSentence(error.replace(/^Could not [^:]+: /, ''));
+  return { strong: `Could not ${ACTION_COPY[action].verb} “${item.title}”.`, rest: reason.charAt(0).toUpperCase() + reason.slice(1) };
 }
 
 /** What stands in the place of a row that went without a press here. */

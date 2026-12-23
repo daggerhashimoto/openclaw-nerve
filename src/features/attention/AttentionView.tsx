@@ -15,6 +15,7 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
+import { endWords } from '@/features/approvals/chatApprovals';
 import { chatNames } from '@/features/chat/chatNames';
 import { optionValue, type QuestionPrompt } from '@/features/questions/questionModel';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
@@ -36,16 +37,16 @@ import { checkedAt, failingItems, kindWord, NOT_CONNECTED, noteLine, reasonFor }
 import { FAILURE_WINDOW_MS, FIRST_RUN_WINDOW_MS, sourcesAllLive } from './buildAttention';
 import { answeringAsks, askChatKeys, asksRead, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
 import { noteJudgedAsks } from './carriedAsks';
-import { answerWindowMs, batchReceiptText, receiptText, useDeferredActions, type ActionSender } from './deferredActions';
+import { answerWindowMs, batchReceiptText, receiptText, useDeferredActions, type ActionSender, type PendingAction } from './deferredActions';
 import { DeskBoard } from './desk/DeskBoard';
 import { DeskEnvProvider, type DeskEnv } from './desk/deskEnv';
 import type { DeskBoardProps } from './desk/boardProps';
 import { useDeskColumns } from './desk/heldRows';
 import type { LaterControl } from './desk/LaterMenu';
 import { PhoneBoard } from './desk/PhoneBoard';
-import { deskRows } from './desk/rows';
+import { deskRows, looseRows, withLoose } from './desk/rows';
 import './desk/desk.css';
-import { useExecApprovals } from './execApprovals';
+import { endedCommand, useExecApprovals } from './execApprovals';
 import { foldAction, type Fold } from './folds';
 import { questionNavKey } from './itemCommands';
 import type { ItemView } from './itemPresentation';
@@ -64,7 +65,7 @@ import {
 } from './triage';
 import type { AttentionItem, AttentionSource, AttentionSources, OpenTarget, SourceStatus } from './types';
 import { useAskBox } from './useAskBox';
-import { ACTION_COPY, actionsFor, postAction, type ActionId, type AttentionActionsConfig } from './useAttentionActions';
+import { ACTION_COPY, actionsFor, canGoOut, postAction, type ActionId, type AttentionActionsConfig } from './useAttentionActions';
 import { useAttentionSources } from './useAttentionSources';
 import { useAttentionSummaries, type ThreadSummary } from './useAttentionSummaries';
 import { focusedItem, navItems, useBoardFocus, workKeys } from './useBoardFocus';
@@ -142,6 +143,12 @@ function answeredSince(status: SourceStatus, at: number): boolean {
 /** A question judged from a chat's words yields to the question its agent asked outright: one thing, once. */
 function yieldsToPrompt(item: AttentionItem, promptSessionKeys: ReadonlySet<string>): boolean {
   return item.kind === 'ask' && promptSessionKeys.has(item.detail.sessionKey ?? '');
+}
+
+/** A decision that the agent of this chat waits for. */
+function answersChat({ action, item, batch }: PendingAction, sessionKey: string): boolean {
+  if (action === 'later' || action === 'mark-seen') return false;
+  return (batch?.members ?? [item]).some(({ detail, open }) => detail.sessionKey === sessionKey || (open?.type === 'session' && open.key === sessionKey));
 }
 
 const agentOfPrompt = (prompt: QuestionPrompt): string | undefined =>
@@ -232,6 +239,8 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
 
   const questionsRef = useRef(questions);
   useEffect(() => { questionsRef.current = questions; });
+  const lineRef = useRef({ connected, online });
+  useLayoutEffect(() => { lineRef.current = { connected, online }; });
 
   // ─── This look ────────────────────────────────────────────────────────────
   const [staleSummaries, setStaleSummaries] = useState<Record<string, ThreadSummary> | null>(null);
@@ -427,7 +436,7 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
   const { rpc } = gateway;
   const putLater = laterList.put;
   const seenTogether = useRef<string[]>([]);
-  const sendAction = useCallback<ActionSender>(async (item, action, note, { keepalive, later }) => {
+  const sendAction = useCallback<ActionSender>(async (item, action, note, { keepalive, later, answer }) => {
     if (action === 'later') {
       if (!later) throw new Error('no time was given');
       putLater(await postLater(later, keepalive));
@@ -441,14 +450,22 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     if (action === 'skip-question' || action === 'answer-question') {
       const api = questionsRef.current;
       if (!api) throw new Error('questions are not available');
-      if (await (action === 'skip-question' ? api.skip(item.sourceId) : api.submit(item.sourceId))) return;
+      if (await (action === 'skip-question' ? api.skip(item.sourceId) : api.submit(item.sourceId, answer))) return;
+      if (!lineRef.current.connected) throw new Error('the line went down before it was taken');
       // Not taken: the gateway refused it, or the question ended elsewhere meanwhile
       const { prompts: known, errors } = questionsRef.current?.state ?? {};
       throw new Error(known?.[item.sourceId]?.status === 'pending' ? errors?.[item.sourceId] ?? 'the gateway did not take it' : 'the question had already ended');
     }
-    return postAction(item, action, note, rpc, { keepalive });
+    try {
+      return await postAction(item, action, note, rpc, { keepalive });
+    } catch (error) {
+      const end = item.kind === 'approval' ? endedCommand(item.sourceId) : undefined;
+      throw end ? new Error(endWords(end)) : error;
+    }
   }, [rpc, putLater, markSeenKeys]);
-  const deferred = useDeferredActions(sendAction);
+  // Undo is only here, so what waits for it goes out as soon as the Desk leaves the screen
+  const deferred = useDeferredActions(sendAction, active);
+  useEffect(() => { deferred.setGate((action) => canGoOut(action, lineRef.current)); }, [deferred]);
   useSyncExternalStore(deferred.subscribe, deferred.version);
   const sentVersion = useSyncExternalStore(deferred.subscribe, deferred.sentVersion);
   const { pendingOf } = deferred;
@@ -502,6 +519,8 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     .map((prompt) => ({ prompt, item: questionItems.find(({ key }) => key === questionNavKey(prompt.id)) ?? questionItem(prompt) }));
 
   const free = (item: AttentionItem) => !pendingOf(item.key);
+  /** Nothing about it is on its way: what could not be sent waits as before. */
+  const waits = ({ key }: Pick<AttentionItem, 'key'>) => (pendingOf(key)?.status ?? 'unsent') === 'unsent';
   const pendingQuestions = activeQuestions.filter(({ id }) => pendingOf(questionNavKey(id))).map(({ id }) => id).join('\n');
   // Not set aside and not on their way out: these the box may answer
   const openQuestions = useMemo(() => {
@@ -580,12 +599,37 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
         if (answered.length > 0) reloadApprovals();
         if (answered.length < items.length) refresh();
       },
+      onUnsent: ({ action, item, batch, receipt }) => {
+        announce(`Not sent, because the line is down: ${batch ? receipt ?? 'a group' : `${ACTION_COPY[action].label}, ‘${item.title}’`}.`);
+      },
       onFailed: (entry, error) => {
+        // The words are not lost with the request
+        if (entry.action === 'request-changes' && entry.note) composer.setDraft(entry.key, 'note', entry.note);
         announce(error.replace(/^(Could not [^:]+):/, `$1 ‘${entry.item.title}’:`));
         if (entry.action !== 'later') refresh();
       },
     });
-  }, [deferred, forgetApproval, reloadApprovals, refresh, announce]);
+  }, [deferred, forgetApproval, reloadApprovals, refresh, announce, composer]);
+
+  // What was decided for a chat goes out before a message to it, so that both arrive in the order they were made
+  useEffect(() => {
+    replyStore.setBefore((sessionKey) => {
+      const keys = deferred.pending().filter((entry) => answersChat(entry, sessionKey)).map(({ key }) => key);
+      return keys.length > 0 ? deferred.sendNow(keys) : null;
+    });
+  }, [replyStore, deferred]);
+
+  // One that could not be sent, and whose item ended elsewhere meanwhile, has nobody left to go to
+  const questionsRead = connected && questions?.listed !== false;
+  const over = deferred.pending().flatMap(({ key, status, item, batch }) => {
+    if (status !== 'unsent' || batch) return [];
+    if (item.key === questionNavKey(item.sourceId)) return questionsRead && questions && questions.state.prompts[item.sourceId]?.status !== 'pending' ? [key] : [];
+    const end = item.kind === 'approval' && connected ? endedCommand(item.sourceId) : undefined;
+    return end ? [key] : [];
+  }).join('\n');
+  useEffect(() => {
+    for (const key of over ? over.split('\n') : []) deferred.giveUp(key, 'it ended elsewhere while the line was down');
+  }, [over, deferred]);
 
   // What is left to act on, for the words after an action
   const left = [...shownQuestions.map(({ item }) => item), ...decide.filter(({ key }) => !board.answered.has(key)), ...failing].filter(free);
@@ -643,6 +687,14 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     if (deferred.commit(group, 'mark-seen', undefined, { batch: { members, who: '' }, receipt })) goOn(group, receipt);
   }, [deferred, goOn, markSeen]);
 
+  /** A failure was seen: its line goes, and the focus on to the next one. */
+  const clearError = useCallback((key: string) => {
+    const keys = workKeys(rootRef.current);
+    const at = keys.indexOf(key);
+    deferred.clearError(key);
+    askFocus({ key: keys[at + 1] ?? keys[at - 1], fallback: TOP });
+  }, [deferred, askFocus]);
+
   const skipQuestion = useCallback((prompt: QuestionPrompt) => {
     const item = questionItem(prompt);
     if (deferred.commit(item, 'skip-question')) commitNow(item, 'skip-question');
@@ -651,10 +703,9 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     const item = questionItem(prompt);
     // A question about to run out cannot wait: its answer would come too late
     const waitMs = answerWindowMs(prompt.expiresAtMs, Date.now());
-    if (deferred.commit(item, 'answer-question', undefined, { waitMs })) commitNow(item, 'answer-question');
+    const answer = questionsRef.current?.state.drafts[prompt.id];
+    if (deferred.commit(item, 'answer-question', undefined, { waitMs, ...(answer ? { answer } : {}) })) commitNow(item, 'answer-question');
   }, [deferred, commitNow]);
-  const isAnswered = useCallback((promptId: string) => Boolean(pendingOf(questionNavKey(promptId))), [pendingOf]);
-
   const laterFor = (item: AttentionItem): LaterControl => ({
     itemKey: item.key,
     setOpen: (open) => laterMenu.setOpen(item.key, open),
@@ -722,8 +773,8 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     else refresh();
   }, [reloadApprovals, refresh]);
   const actions = useMemo<AttentionActionsConfig>(
-    () => ({ kanbanEnabled, rpc, connected, deferred, onCommit: commitNow, onDone }),
-    [kanbanEnabled, rpc, connected, deferred, commitNow, onDone],
+    () => ({ kanbanEnabled, rpc, connected, online, deferred, onCommit: commitNow, onDone }),
+    [kanbanEnabled, rpc, connected, online, deferred, commitNow, onDone],
   );
 
   // A message goes to one of the listed chats, so it waits for the new connection's list as well
@@ -981,10 +1032,10 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
 
   // ─── The counts of the top bar ────────────────────────────────────────────
   // What stands behind "2 new" waits as well: the numbers are the same as on every other view
-  const waitingCount = plugins.length + flags.length + openQuestions.length
-    + listed.filter((item) => item.section === 'decide' && item.kind !== 'ask' && free(item)).length
-    + decisionOrder.items.filter((item) => item.kind === 'ask' && !isHidden(item) && free(item) && !board.answered.has(item.key)).length;
-  const failingNow = failingItems(failingOrder.items).filter((item) => !isHidden(item) && free(item));
+  const waitingCount = plugins.length + flags.length + questionItems.filter(waits).length
+    + listed.filter((item) => item.section === 'decide' && item.kind !== 'ask' && waits(item)).length
+    + decisionOrder.items.filter((item) => item.kind === 'ask' && !isHidden(item) && waits(item) && !board.answered.has(item.key)).length;
+  const failingNow = failingItems(failingOrder.items).filter((item) => !isHidden(item) && waits(item));
   const failingCount = failingNow.length;
   // What the numbers count goes along with them, for the list that a press on one opens
   const things = JSON.stringify(fleetThings(failingNow, slotsBoard));
@@ -1033,8 +1084,14 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
   // Groups that are open or pointed at stay groups, however few are left in them
   const [groupsCell] = useState(() => createCommittedCell<readonly string[]>([]));
   const standingGroups = new Set(groupsCell.read().filter((key) => pointed || expandedStore.has(key)));
-  const rows = deskRows({ questions: shownQuestions, plugins, flags, decide, failing, pendingOf, first, standing: standingGroups });
-  useLayoutEffect(() => { groupsCell.commit(rows.flatMap((row) => (row.type === 'group' ? [row.key] : []))); });
+  const listedRows = deskRows({ questions: shownQuestions, plugins, flags, decide, failing, pendingOf, first, standing: standingGroups });
+  // What was decided keeps its line when its item leaves the lists before it is through, and when it failed
+  const [placesCell] = useState(() => createCommittedCell<readonly string[]>([]));
+  const rows = withLoose(listedRows, looseRows(listedRows, deferred.pending(), deferred.failures()), placesCell.read());
+  useLayoutEffect(() => {
+    groupsCell.commit(rows.flatMap((row) => (row.type === 'group' ? [row.key] : [])));
+    placesCell.commit(rows.map(({ key }) => key));
+  });
 
   const allLive = connected && online && sourcesAllLive(boardSources) && native.ready && !native.failed && !summariesFailed;
   const working = slotsBoard.groups.flatMap(({ agentId, name }) => (agentId ? [name] : []));
@@ -1047,9 +1104,9 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     // What was set aside or marked as seen leaves the list without a word once it is known
     active, now, rows, lead, epoch: `${decideEpoch}:${shown}:${laterList.status.state === 'loading'}:${seenStatus.state === 'loading'}`,
     pointed: compact || settling ? null : column, focused: compact ? null : focused, area,
-    chat, closeChat, answerQuestion, skipQuestion, isAnswered,
+    chat, closeChat, answerQuestion, skipQuestion,
     questionsHeld: !connected,
-    errorOf: deferred.errorOf,
+    errorOf: deferred.errorOf, clearError,
     jumpOf: (prompt) => {
       // The question judged from this chat's words has its row on the first question of the chat
       const chatAsk = askBox.replyTo.get(prompt.sessionKey ?? '') === prompt.id
@@ -1064,7 +1121,7 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     failingLive: failing.filter(free), markAllSeen, markSeen,
     clear: allLive && rows.length === 0 && standing === 0 && arrivals.length === 0,
     // Every row is a line about what was answered, or a question whose answer is still being read
-    settled: allLive && rows.length > 0 && rows.every((row) => row.type === 'said' || (row.type === 'item' && board.answered.has(row.key))),
+    settled: allLive && rows.length > 0 && rows.every((row) => (row.type === 'said' && row.entry.status !== 'unsent') || row.type === 'failed' || (row.type === 'item' && board.answered.has(row.key))),
     working,
     arrivals: held.size, showNew,
     replies: active && replyMarkers?.size ? { prompts: promptSessionKeys, decisions: otherDecisions, answered: board.answered } : null,

@@ -41,7 +41,7 @@ export function Announcer({ children }: { children: string }) {
 /** The two columns. Their parts are cells of one grid, so that the rules on both sides meet at any length. */
 export function DeskBoard(props: DeskBoardProps) {
   const {
-    active, now, rows, epoch, pointed, focused, area, chat, closeChat, answerQuestion, isAnswered, clear, settled, working, arrivals, showNew, replies,
+    active, now, rows, epoch, pointed, focused, area, chat, closeChat, answerQuestion, clear, settled, working, arrivals, showNew, replies,
     handled, today, crons, cronsKnown, cronsOff, sources, offline, lostSince, notes, head, slots, askBox, keysOpen, closeKeys, announcement, rootRef, usedPointer,
   } = props;
   const inLeft = pointed === 'left';
@@ -100,7 +100,7 @@ export function DeskBoard(props: DeskBoardProps) {
           </div>
           <div data-column="left" data-testid="attention-ask-dock" className="desk-left desk-row-3"><AskBox {...askBox} /></div>
           {chat ? (
-            <ChatBeside sessionKey={chat} active={active} board={slots.board} onClose={closeChat} onAnswer={answerQuestion} answered={isAnswered} />
+            <ChatBeside sessionKey={chat} active={active} board={slots.board} onClose={closeChat} onAnswer={answerQuestion} />
           ) : (
             <>
               <div data-column="right" className="desk-right desk-row-1">

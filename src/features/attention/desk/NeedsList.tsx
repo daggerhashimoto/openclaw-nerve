@@ -9,9 +9,10 @@ import { ItemRow } from './ItemRow';
 import { LeadItem } from './LeadItem';
 import { PluginRow } from './PluginRow';
 import { lastWords, type DeskRow } from './rows';
-import { GoneRow, SaidRow } from './SaidRow';
-import { saidOf } from './deskWords';
+import { FailedRow, GoneRow, SaidRow } from './SaidRow';
+import { saidOf, type Said } from './deskWords';
 import { useDeskEnv } from './deskEnv';
+import type { PendingAction } from '../deferredActions';
 import type { AttentionItem } from '../types';
 
 /** Clicks this soon after the list changed belong to what stood there before. */
@@ -76,12 +77,13 @@ export function NeedsList(props: NeedsListProps) {
           title={title}
           agentId={agentId}
           leaving={!held}
-          said={row.type === 'said' ? saidOf(row.entry, person(row.entry.item.ownerId)?.name, row.entry.createdAt) : undefined}
+          said={row.type === 'said' ? outcomeOf(row.entry) : undefined}
         />
       );
     }
     switch (row.type) {
       case 'said': return <div key={key} data-nav-key={key}><SaidRow entry={row.entry} /></div>;
+      case 'failed': return <div key={key} data-nav-key={key}><FailedRow failure={row.failure} onSeen={() => clearError(key)} /></div>;
       case 'plugin': return <PluginRow key={key} row={row.plugin} reload={row.reload} />;
       case 'flag': return <FlagRow key={key} flag={row.flag} />;
       case 'question': {
@@ -127,9 +129,12 @@ export function NeedsList(props: NeedsListProps) {
   const list = useRef<HTMLDivElement>(null);
   const heightOf = useHeldHeights(list, still);
   const slot = (entry: HeldRow<DeskRow>) => {
-    const line = entry.gone || entry.row.type === 'said';
+    const line = entry.gone || entry.row.type === 'said' || entry.row.type === 'failed';
+    // A line that waits for the operator can stand for long: only the pointer keeps room under it
+    const stays = entry.row.type === 'failed' || (entry.row.type === 'said' && entry.row.entry.status === 'unsent');
+    const height = (entry.gone || stays) && !held ? undefined : heightOf(entry.key);
     return (
-      <div key={entry.key} data-held-key={entry.key} data-line={line || undefined} className="desk-slot" style={line ? { minHeight: (entry.gone && !held ? 0 : heightOf(entry.key)) ?? 0 } : undefined}>
+      <div key={entry.key} data-held-key={entry.key} data-line={line || undefined} className="desk-slot" style={line ? { minHeight: height ?? 0 } : undefined}>
         {draw(entry)}
       </div>
     );

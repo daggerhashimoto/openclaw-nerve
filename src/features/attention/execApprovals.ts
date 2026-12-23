@@ -163,6 +163,11 @@ export async function resolveApproval(
   }
 }
 
+/** How a command ended, when its request is over. */
+export function endedCommand(id: string): EndedApproval | undefined {
+  return shared.ended.filter(({ approval }) => approval.id === id).at(-1);
+}
+
 export interface ExecApprovalsState {
   approvals: ExecApproval[];
   /** The latest requests that are over, oldest first. */

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_QUESTIONS_STATE, type QuestionPrompt } from '@/features/questions/questionModel';
 import type { GatewayEvent } from '@/types';
+import { NOTHING_ON_THE_WAY, publishOnTheWay } from '../onTheWay';
 import { createInlineReplies } from '../useInlineReplies';
 import { ChatBeside } from './ChatBeside';
 import { InDesk } from './InDesk';
@@ -44,7 +45,7 @@ function show(over: Partial<Parameters<typeof ChatBeside>[0]> = {}) {
   const onAnswer = vi.fn();
   const env = testEnv({ replies: { store: createInlineReplies({ rpc: rpc as never, subscribe: gateway.subscribe }), connected: true, connecting: false } });
   const board = { slotCount: 0, agentCount: 0, groups: [], idle: [], waiting: 0 };
-  const ui = (more = {}) => <InDesk env={env}><ChatBeside sessionKey={CHAT} active board={board} onClose={onClose} onAnswer={onAnswer} answered={() => false} {...over} {...more} /></InDesk>;
+  const ui = (more = {}) => <InDesk env={env}><ChatBeside sessionKey={CHAT} active board={board} onClose={onClose} onAnswer={onAnswer} {...over} {...more} /></InDesk>;
   const view = render(ui());
   return { ...view, onClose, onAnswer, env, again: (more: object) => view.rerender(ui(more)) };
 }
@@ -122,8 +123,9 @@ describe('the chat beside the Desk', () => {
     expect(onAnswer).toHaveBeenCalledWith(question);
     expect(asked('chat.send')).toEqual([]);
 
-    // Its answer is on its way: the field is a plain one again
-    again({ answered: () => true });
+    // Its answer is on its way, so nobody asks any more: the field is a plain one again
+    prompts = {};
+    again({});
     write('And note it down.');
     await waitFor(() => expect(asked('chat.send')).toHaveLength(1));
   });
@@ -139,6 +141,35 @@ describe('the chat beside the Desk', () => {
     const order = rpc.mock.calls.map(([method]) => method);
     expect(asked('exec.approval.resolve')).toEqual([expect.objectContaining({ id: 'a1', decision: 'deny' })]);
     expect(order.indexOf('exec.approval.resolve')).toBeLessThan(order.indexOf('chat.send'));
+  });
+
+  it('sends what was decided for this chat first, and does not take it back with a denial', async () => {
+    approvals = [{ id: 'a2', createdAtMs: NOW - 1000, expiresAtMs: NOW + 600_000, request: { command: 'npm run deploy', agentId: 'forge', sessionKey: CHAT, allowedDecisions: ['allow-once', 'deny'] } }];
+    const { env } = show();
+    await screen.findByText('Two steps lose most people.');
+    await act(async () => { await Promise.resolve(); });
+    // The Desk allowed it, and the time for Undo is not over
+    act(() => publishOnTheWay({ ...NOTHING_ON_THE_WAY, commands: new Set(['a2']) }));
+    const order: string[] = [];
+    env.replies.store.setBefore((chat) => { order.push(chat); return order.length === 1 ? rpc('exec.approval.resolve', { id: 'a2', decision: 'allow-once' }).then(() => null) : null; });
+    write('Tell me when it is up.');
+    write('Tell me when it is up.');
+    await waitFor(() => expect(asked('chat.send')).toHaveLength(1));
+    expect(asked('exec.approval.resolve')).toEqual([{ id: 'a2', decision: 'allow-once' }]);
+    const methods = rpc.mock.calls.map(([method]) => method);
+    expect(methods.indexOf('exec.approval.resolve')).toBeLessThan(methods.indexOf('chat.send'));
+    expect(order[0]).toBe(CHAT);
+    act(() => publishOnTheWay(NOTHING_ON_THE_WAY));
+  });
+
+  it('sends no message when what was decided before it did not go through', async () => {
+    const { env } = show();
+    await screen.findByText('Two steps lose most people.');
+    env.replies.store.setBefore(async () => 'Could not allow: not connected');
+    write('Tell me when it is up.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('This was not sent, because what you decided before it did not go through. Could not allow: not connected');
+    expect(asked('chat.send')).toEqual([]);
+    expect(field()).toHaveValue('Tell me when it is up.');
   });
 
   it('closes on Escape from anywhere in it, and with its button', async () => {

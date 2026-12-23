@@ -96,6 +96,27 @@ describe('createInlineReplies', () => {
     expect(store.isBusy(MAIN)).toBe(true);
   });
 
+  it('lets what was decided for that chat go out first, and sends nothing when that failed', async () => {
+    const gateway = fakeGateway();
+    const store = createInlineReplies(gateway);
+    let through: (why: string | null) => void = () => {};
+    store.setBefore((chat) => (chat === MAIN ? new Promise((resolve) => { through = resolve; }) : null));
+    const first = store.send(MAIN, 'And note it down.', 'board');
+    expect(gateway.rpc).not.toHaveBeenCalled();
+    // The chat is taken until then, so nothing is sent twice
+    expect(await store.send(MAIN, 'And note it down.', 'board')).toBe(false);
+    through(null);
+    await act(async () => { expect(await first).toBe(true); });
+    expect(gateway.rpc).toHaveBeenCalledTimes(1);
+
+    store.dismiss(MAIN);
+    const second = store.send(MAIN, 'And one more.', 'board');
+    through('Could not answer: refused');
+    expect(await second).toBe(false);
+    expect(gateway.rpc).toHaveBeenCalledTimes(1);
+    expect(store.get(MAIN)).toMatchObject({ status: 'error', error: 'This was not sent, because what you decided before it did not go through. Could not answer: refused' });
+  });
+
   it('refuses empty text and a second send while one is in flight', async () => {
     const gateway = fakeGateway();
     const store = createInlineReplies(gateway);

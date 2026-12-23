@@ -97,6 +97,13 @@ export interface InlineReplies {
   subscribe: (listener: () => void) => () => void;
   /** Points the store at the current gateway functions. */
   setGateway: (gateway: Gateway) => void;
+  /**
+   * What has to go out before a message to a chat: an answer or an OK for it that still waits for Undo. Null
+   * when nothing does. Otherwise it ends with why it did not get through, and then the message is not sent.
+   */
+  setBefore: (before: (sessionKey: string) => Promise<string | null> | null) => void;
+  /** Sends that now, for a caller with more to do before its message. Ends with why it did not get through, or null. */
+  settle: (sessionKey: string) => Promise<string | null>;
   /** Stops following every run (the brief unmounted). */
   close: () => void;
 }
@@ -168,6 +175,7 @@ function replyTo(raw: ChatMessage[], run: Run, sessionKey: string, active: boole
 /** The store itself, without React. */
 export function createInlineReplies(initialGateway: Gateway): InlineReplies {
   let gateway = initialGateway;
+  let before: (sessionKey: string) => Promise<string | null> | null = () => null;
   const replies = new Map<string, InlineReply>();
   const runs = new Map<string, Run>();
   const listeners = new Set<() => void>();
@@ -307,6 +315,14 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
     if (!unsubscribeGateway) unsubscribeGateway = gateway.subscribe(onEvent);
     arm(sessionKey, run);
 
+    const first = before(sessionKey);
+    const why = first === null ? null : await first;
+    if (runs.get(sessionKey) !== run) return false;
+    if (why !== null) {
+      settle(sessionKey, { status: 'error', error: `This was not sent, because what you decided before it did not go through. ${why}` });
+      return false;
+    }
+
     try {
       const ack = await sendChatMessage({ rpc: gateway.rpc, sessionKey, text: prompt, idempotencyKey });
       if (ack.runId) run.runIds.add(ack.runId);
@@ -349,6 +365,8 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
       return () => { listeners.delete(listener); };
     },
     setGateway: (next) => { gateway = next; },
+    setBefore: (next) => { before = next; },
+    settle: async (sessionKey) => before(sessionKey),
     close,
   };
 }

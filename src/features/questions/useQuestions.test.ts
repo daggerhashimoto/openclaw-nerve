@@ -352,6 +352,20 @@ describe('useQuestions', () => {
     expect(hook.result.current.state.errors['q-hyphen']).toBeUndefined();
   });
 
+  it('sends the answer it is given, whatever was picked since', async () => {
+    const record = lifestyleRecord({ id: 'q-late', questions: [{ questionId: 'env', question: 'Which environment?', options: [{ label: 'Staging' }, { label: 'Prod' }] }] });
+    const sent: unknown[] = [];
+    const { hook, emit, calls } = setup({ resolve: (params: unknown) => { sent.push(params); return Promise.resolve({ status: 'answered' }); } });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    emit('question.requested', record);
+    act(() => hook.result.current.toggleOption('q-late', 'env', 'Staging'));
+    const decided = hook.result.current.state.drafts['q-late'];
+    act(() => hook.result.current.toggleOption('q-late', 'env', 'Prod'));
+    await act(async () => { expect(await hook.result.current.submit('q-late', decided)).toBe(true); });
+    expect(JSON.stringify([sent, calls])).toContain('Staging');
+    expect(JSON.stringify([sent, calls])).not.toContain('Prod');
+  });
+
   it('ignores out-of-order question.list responses from older refresh calls', async () => {
     const pendingLists: Array<(res: { questions: unknown[] }) => void> = [];
     const rpc = vi.fn((method: string) => {

@@ -6,7 +6,7 @@
 
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { resolveApproval, type ApprovalDecision } from './execApprovals';
-import type { DeferredActions, PendingAction } from './deferredActions';
+import type { DeferredActions, Done, PendingAction } from './deferredActions';
 import { useComposerField } from './triage';
 import type { AttentionItem } from './types';
 
@@ -71,6 +71,14 @@ export const KEY_FOR_ACTION: Partial<Record<ActionId, string>> = {
   later: 'h',
 };
 
+/** Actions that go over the socket to the gateway. The others are requests to Nerve's own server. */
+const OVER_THE_SOCKET: ReadonlySet<ActionId> = new Set(['allow-once', 'allow-always', 'deny', 'skip-question', 'answer-question']);
+
+/** Whether an action can go out at the moment. Over a line that is down it would only be lost. */
+export function canGoOut(action: ActionId, { connected, online }: { connected: boolean; online: boolean }): boolean {
+  return OVER_THE_SOCKET.has(action) ? connected : online;
+}
+
 const APPROVAL_DECISIONS: Partial<Record<ActionId, ApprovalDecision>> = {
   'allow-once': 'allow-once',
   'allow-always': 'allow-always',
@@ -124,12 +132,24 @@ function postInit(body: unknown, keepalive: boolean): RequestInit {
   return keepalive ? { ...init, keepalive: true } : init;
 }
 
-async function kanbanPost(url: string, body?: unknown, keepalive = false): Promise<void> {
+/** The answer of the board to one request: the task as it is now, for the requests that return one. */
+interface BoardAnswer {
+  version?: number;
+  status?: string;
+  startError?: { details?: string };
+}
+
+const CHANGED = 'somebody changed the task meanwhile, so it was left as it is';
+
+async function kanbanPost(url: string, body?: unknown, keepalive = false): Promise<BoardAnswer> {
   const res = await fetch(url, postInit(body, keepalive));
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { details?: string; error?: string };
-    throw new Error(data.details || data.error || `HTTP ${res.status}`);
-  }
+  const data = await res.json().catch(() => null) as (BoardAnswer & { details?: string; error?: string }) | null;
+  if (!res.ok) throw new Error(data?.error === 'version_conflict' ? CHANGED : data?.details || data?.error || `HTTP ${res.status}`);
+  return data ?? {};
+}
+
+function taskOf({ version, status }: BoardAnswer): Done | void {
+  if (version !== undefined && status !== undefined) return { task: { version, status } };
 }
 
 async function cronPost(url: string, body?: unknown, keepalive = false): Promise<void> {
@@ -139,21 +159,21 @@ async function cronPost(url: string, body?: unknown, keepalive = false): Promise
 }
 
 /**
- * Back to its agent with a note. The rejection only returns the card to To do, so a start follows, as
- * on the board. When that fails the note is with the task all the same, and the words say what is left.
+ * Back to its agent with a note. One request saves the note and starts the agent, so that a window that is
+ * closed right after cannot leave the half of it. When only the start fails, the words say what is left.
  */
-async function sendTaskBack(item: AttentionItem, note: string, keepalive: boolean): Promise<string | void> {
-  const path = `/api/kanban/tasks/${encodeURIComponent(item.sourceId)}`;
+async function sendTaskBack(item: AttentionItem, note: string, keepalive: boolean): Promise<Done | void> {
   const { version } = item.detail;
-  const res = await fetch(`${path}/reject`, postInit({ note, ...(version === undefined ? {} : { version }) }, keepalive));
-  const returned = await res.json().catch(() => ({})) as { version?: number; creationId?: string | null; assignee?: string; details?: string; error?: string };
-  if (!res.ok) throw new Error(returned.details || returned.error || `HTTP ${res.status}`);
-  if (!returned.assignee?.startsWith('agent:') || returned.version === undefined) return;
-  try {
-    await kanbanPost(`${path}/execute`, { version: returned.version, creationId: returned.creationId ?? null }, keepalive);
-  } catch (error) {
-    return `Sent back ‘${item.title}’, but its agent did not start: ${error instanceof Error ? error.message : String(error)}`;
-  }
+  const returned = await kanbanPost(
+    `/api/kanban/tasks/${encodeURIComponent(item.sourceId)}/reject`,
+    { note, start: true, ...(version === undefined ? {} : { version }) },
+    keepalive,
+  );
+  const { startError } = returned;
+  return {
+    ...taskOf(returned),
+    ...(startError ? { text: `Sent back ‘${item.title}’, but its agent did not start: ${startError.details ?? 'the server gave no reason'}` } : {}),
+  };
 }
 
 type Rpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -168,7 +188,7 @@ export async function postAction(
   note?: string,
   rpc?: Rpc,
   { keepalive = false }: { keepalive?: boolean } = {},
-): Promise<string | void> {
+): Promise<Done | void> {
   const id = encodeURIComponent(item.sourceId);
   const trimmed = note?.trim();
   const decision = APPROVAL_DECISIONS[action];
@@ -181,27 +201,30 @@ export async function postAction(
     case 'approve': {
       // The version the card showed: a result sent back to review since is not approved unseen
       const version = item.detail.version;
-      return kanbanPost(`/api/kanban/tasks/${id}/approve`, {
+      return taskOf(await kanbanPost(`/api/kanban/tasks/${id}/approve`, {
         ...(trimmed ? { note: trimmed } : {}),
         ...(version !== undefined ? { version } : {}),
-      }, keepalive);
+      }, keepalive));
     }
     case 'request-changes':
       if (!trimmed) throw new Error('A note is required');
       return sendTaskBack(item, trimmed, keepalive);
     case 'approve-proposal':
-      return kanbanPost(`/api/kanban/proposals/${id}/approve`, undefined, keepalive);
+      await kanbanPost(`/api/kanban/proposals/${id}/approve`, undefined, keepalive);
+      return;
     case 'reject-proposal':
-      return kanbanPost(`/api/kanban/proposals/${id}/reject`, trimmed ? { reason: trimmed } : {}, keepalive);
+      await kanbanPost(`/api/kanban/proposals/${id}/reject`, trimmed ? { reason: trimmed } : {}, keepalive);
+      return;
     case 'retry': {
       const { resultRunKey, version } = item.detail;
       if (resultRunKey) {
-        return kanbanPost(`/api/kanban/tasks/${id}/retry-result`, { sessionKey: resultRunKey, version }, keepalive);
+        await kanbanPost(`/api/kanban/tasks/${id}/retry-result`, { sessionKey: resultRunKey, version }, keepalive);
+        return;
       }
-      return kanbanPost(`/api/kanban/tasks/${id}/execute`, { version }, keepalive);
+      return taskOf(await kanbanPost(`/api/kanban/tasks/${id}/execute`, { version }, keepalive));
     }
     case 'stop':
-      return kanbanPost(`/api/kanban/tasks/${id}/abort`, { expectedRunKey: item.detail.expectedRunKey }, keepalive);
+      return taskOf(await kanbanPost(`/api/kanban/tasks/${id}/abort`, { expectedRunKey: item.detail.expectedRunKey }, keepalive));
     case 'run-cron':
       return cronPost(`/api/crons/${id}/run`, undefined, keepalive);
     case 'pause-cron':
@@ -249,6 +272,8 @@ export interface AttentionActionsConfig {
   rpc?: Rpc;
   /** The socket is up; approval decisions wait for it. */
   connected?: boolean;
+  /** The browser has a network. */
+  online?: boolean;
   /**
    * Deferred sends with undo. With it an action applies at once and its request waits for the
    * undo window; the store calls back when it is sent. Without it each action is sent at once.

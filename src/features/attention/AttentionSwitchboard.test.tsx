@@ -237,7 +237,7 @@ describe('Attention Switchboard features', () => {
     expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Answer sent. Linus can go on.');
     expect(submit).not.toHaveBeenCalled();
     act(() => { vi.advanceTimersByTime(6_000); });
-    expect(submit).toHaveBeenCalledExactlyOnceWith('q1');
+    expect(submit).toHaveBeenCalledExactlyOnceWith('q1', { arch: { selected: ['Switchboard'], freeText: '' } });
   });
 
   it('an answer with less than half a minute left goes out at once, and Undo takes any other one back', () => {

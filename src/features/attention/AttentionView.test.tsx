@@ -1175,7 +1175,7 @@ const { onOpen } = renderView();
       expect(onOpen).not.toHaveBeenCalled();
     });
 
-    it('Send back opens a note, needs words, and sends them after the window, then starts the agent again', async () => {
+    it('Send back opens a note, needs words, and sends them after the window, with the start of its agent', async () => {
       fetchMock.mockImplementation(async () => respond(200, { ok: true, version: 2, creationId: null, assignee: 'agent:forge' }));
       const value = setSources({ tasks: [task()] });
       const { onOpen } = renderView();
@@ -1198,8 +1198,7 @@ const { onOpen } = renderView();
       await pass();
       expect(value.refresh).toHaveBeenCalledTimes(1);
       expect(calls()).toEqual([
-        { url: '/api/kanban/tasks/t1/reject', method: 'POST', body: { note: 'Cover the timeout path', version: 1 } },
-        { url: '/api/kanban/tasks/t1/execute', method: 'POST', body: { version: 2, creationId: null } },
+        { url: '/api/kanban/tasks/t1/reject', method: 'POST', body: { note: 'Cover the timeout path', version: 1, start: true } },
       ]);
       expect(onOpen).not.toHaveBeenCalled();
     });

@@ -66,8 +66,11 @@ export interface QuestionsApi {
   /** Type the free-text ("Other") answer. */
   setFreeText: (promptId: string, questionId: string, text: string) => void;
   setStep: (promptId: string, step: number) => void;
-  /** Resolve with whether the gateway took the answer (false when refused or no longer pending). */
-  submit: (promptId: string) => Promise<boolean>;
+  /**
+   * Resolve with whether the gateway took the answer (false when refused or no longer pending). `answer` is
+   * what was decided when it is sent later: what is typed meanwhile does not change it.
+   */
+  submit: (promptId: string, answer?: PromptDrafts) => Promise<boolean>;
   skip: (promptId: string) => Promise<boolean>;
   /**
    * A message typed into the normal composer while a question waits: fill the
@@ -293,7 +296,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   }, [canResolve, update]);
 
   // ── Resolve ──
-  const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip'): Promise<boolean> => {
+  const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip', answer?: PromptDrafts): Promise<boolean> => {
     if (connectionState !== 'connected') return false;
     if (!canResolve) {
       update((st) => setSubmitting(st, promptId, false, 'This connection cannot answer questions. Answer in OpenClaw.'));
@@ -303,7 +306,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     const s = stateRef.current;
     const prompt = s.prompts[promptId];
     if (!prompt || prompt.status !== 'pending' || s.submitting[promptId]) return false;
-    const drafts = s.drafts[promptId];
+    const drafts = answer ?? s.drafts[promptId];
     if (action === 'submit' && !canSubmitPrompt(prompt, drafts)) return false;
     const params = buildResolveParams(prompt, drafts, action);
     const answers = action === 'submit' ? buildAnswerMap(prompt, drafts) : undefined;
@@ -331,7 +334,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     }
   }, [canResolve, connectionState, recordChange, update, refresh]);
 
-  const submit = useCallback((promptId: string) => resolve(promptId, 'submit'), [resolve]);
+  const submit = useCallback((promptId: string, answer?: PromptDrafts) => resolve(promptId, 'submit', answer), [resolve]);
   const skip = useCallback((promptId: string) => resolve(promptId, 'skip'), [resolve]);
 
   const routeComposerMessage = useCallback((sessionKey: string, text: string, promptId?: string) => {

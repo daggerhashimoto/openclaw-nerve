@@ -31,7 +31,7 @@ import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { isComposing } from '@/lib/isComposing';
 import { sessionPaneState } from '@/lib/paneState';
 import { getSessionKey } from '@/types';
-import { resolveApproval } from '../execApprovals';
+import { endedCommand, resolveApproval } from '../execApprovals';
 import { canSend, startSend } from '../replies';
 import type { WorkingSlotsBoard } from '../slots/buildWorkingSlots';
 import { useEscapeWithin } from '../triage';
@@ -50,8 +50,6 @@ interface ChatBesideProps {
   onClose: () => void;
   /** Sends the answer of a question that waits in this chat, after the time for Undo. */
   onAnswer: (prompt: QuestionPrompt) => void;
-  /** Questions of this chat whose answer or Skip is on its way: the field is free again. */
-  answered: (promptId: string) => boolean;
 }
 
 /**
@@ -62,7 +60,7 @@ export function ChatBeside(props: ChatBesideProps) {
   return <SessionPlanProvider><Beside key={props.sessionKey} {...props} /></SessionPlanProvider>;
 }
 
-function Beside({ sessionKey, active, board, onClose, onAnswer, answered }: ChatBesideProps) {
+function Beside({ sessionKey, active, board, onClose, onAnswer }: ChatBesideProps) {
   const { sessions, busyState, agentStatus, agentName: mainName, replyMarkers, markSessionRead } = useSessionContext();
   const { onOpen, showChat, chatOf, person } = useDeskEnv();
   const chat = useOtherChat(sessionKey, active);
@@ -144,31 +142,35 @@ function Beside({ sessionKey, active, board, onClose, onAnswer, answered }: Chat
           )}
         </div>
       </RunClock>
-      <ReplyTo sessionKey={sessionKey} name={name} needs={needs} answered={answered} onAnswer={onAnswer} onSending={setSent} onSent={chat.reload} />
+      <ReplyTo sessionKey={sessionKey} name={name} needs={needs} onAnswer={onAnswer} onSending={setSent} onSent={chat.reload} />
     </aside>
   );
 }
 
-interface ReplyToProps extends Pick<ChatBesideProps, 'sessionKey' | 'onAnswer' | 'answered'> {
+interface ReplyToProps extends Pick<ChatBesideProps, 'sessionKey' | 'onAnswer'> {
   name: string;
   needs: ReturnType<typeof useChatNeeds>;
   onSending: (message: ChatMsg | null) => void;
   onSent: () => void;
 }
 
-/** The field at the foot of the chat. While a question waits there, the words are its answer. */
-function ReplyTo({ sessionKey, name, needs, answered, onAnswer, onSending, onSent }: ReplyToProps) {
+/**
+ * The field at the foot of the chat. While a question waits there, the words are its answer. One that was
+ * answered on the Desk is not in `needs` any more, though its answer may still wait for Undo: then the words
+ * are a message, and the answer goes out before it.
+ */
+function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: ReplyToProps) {
   const { replies } = useDeskEnv();
   const { rpc } = useGateway();
   const questions = useQuestionsContext();
-  const open = useMemo(() => needs.questions.filter(({ id }) => !answered(id)), [needs.questions, answered]);
-  const control = useQuestionControl(open, { disabled: needs.disconnected || needs.readOnlyQuestions });
+  const control = useQuestionControl(needs.questions, { disabled: needs.disconnected || needs.readOnlyQuestions });
   const asks = control && !needs.readOnlyQuestions ? control : null;
   const busy = useReplyBusy(replies.store, sessionKey);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const text = asks ? asks.draft.freeText : draft;
   const command = needs.approvals.find((one) => one.kind === 'command');
+  const sending = useRef(false);
 
   async function send() {
     if (asks) {
@@ -177,22 +179,39 @@ function ReplyTo({ sessionKey, name, needs, answered, onAnswer, onSending, onSen
       else if (!questions?.readTyped(asks.prompt.id)) onAnswer(asks.prompt);
       return;
     }
-    if (!canSend(replies, sessionKey, busy, draft)) return;
+    if (sending.current || !canSend(replies, sessionKey, busy, draft)) return;
+    sending.current = true;
+    try {
+      await sendMessage();
+    } finally {
+      sending.current = false;
+    }
+  }
+
+  async function sendMessage() {
     setError(null);
+    const written = draft;
+    onSending(buildUserMessage({ text: written.trim() }).msg);
+    // What was decided here goes out in the order it was made, before anything else is said
+    const stuck = await replies.store.settle(sessionKey);
+    if (stuck !== null) {
+      onSending(null);
+      setError(`This was not sent, because what you decided before it did not go through. ${stuck}`);
+      return;
+    }
     // Something else is asked of the agent, so the command it waits with does not run
-    if (command?.kind === 'command') {
+    if (command?.kind === 'command' && !endedCommand(command.id)) {
       try {
         await resolveApproval(rpc, command.id, 'deny', 'withdrawn');
         needs.commands.forget(command.id);
       } catch {
+        onSending(null);
         setError('This was not sent, because the command before it could not be denied.');
         return;
       }
     }
-    const written = draft;
-    onSending(buildUserMessage({ text: written.trim() }).msg);
-    const sending = startSend(replies, sessionKey, false, written, 'chat');
-    const accepted = sending && await sending;
+    const started = startSend(replies, sessionKey, false, written, 'chat');
+    const accepted = started && await started;
     if (accepted) {
       setDraft((now) => (now === written ? '' : now));
       onSent();

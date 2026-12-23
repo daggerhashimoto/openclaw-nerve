@@ -42,6 +42,9 @@ export interface NeedsProps {
   skipQuestion: (prompt: QuestionPrompt) => void;
   questionsHeld: boolean;
   errorOf: (key: string) => string | undefined;
+  /** A failure was seen, so its line may go. */
+  clearError: (key: string) => void;
+  handled: readonly HandledReceipt[];
   jumpOf: (prompt: QuestionPrompt) => string;
 }
 
@@ -54,7 +57,6 @@ export interface DeskBoardProps extends NeedsProps {
   area: { onPointerOver: PointerEventHandler; onPointerLeave: PointerEventHandler; onFocus: FocusEventHandler; onBlur: FocusEventHandler };
   chat: string | null;
   closeChat: () => void;
-  isAnswered: (promptId: string) => boolean;
   failingLive: readonly AttentionItem[];
   markAllSeen: (items: readonly AttentionItem[]) => void;
   markSeen: (item: AttentionItem) => void;
@@ -77,7 +79,6 @@ export interface DeskBoardProps extends NeedsProps {
   sinceOpen: boolean;
   setSinceOpen: Dispatch<SetStateAction<boolean>>;
   markFinishedSeen: (items: readonly AttentionItem[]) => void;
-  handled: readonly HandledReceipt[];
   today: Today;
   crons: readonly CronJob[];
   cronsKnown: boolean;

@@ -245,23 +245,29 @@ export default function App({ onLogout }: AppProps) {
   const questions = useQuestionsContext();
   const questionState = questions?.state;
   const knownQuestions = questions?.known;
-  const awaitingSessions = useMemo(
-    () => (questionState ? sessionsAwaitingAnswer({ ...questionState, prompts: knownQuestions ?? questionState.prompts }) : NO_AWAITING_SESSIONS),
+  // What the screen shows: while the line is down, the questions as they were when it dropped
+  const shownQuestions = useMemo(
+    () => questionState && { ...questionState, prompts: knownQuestions ?? questionState.prompts },
     [questionState, knownQuestions],
   );
+  const awaitingSessions = useMemo(
+    () => (shownQuestions ? sessionsAwaitingAnswer(shownQuestions) : NO_AWAITING_SESSIONS),
+    [shownQuestions],
+  );
   const pendingQuestions = useMemo(
-    () => (questionState ? pendingForSession(questionState, currentSession) : []),
-    [questionState, currentSession],
+    () => (shownQuestions ? pendingForSession(shownQuestions, currentSession) : []),
+    [shownQuestions, currentSession],
   );
   const { chatMessages, searchRowsAbove } = useMemo(
-    () => questionTranscript(messages, rowsAbove, questionState, currentSession),
-    [messages, rowsAbove, questionState, currentSession],
+    () => questionTranscript(messages, rowsAbove, shownQuestions, currentSession),
+    [messages, rowsAbove, shownQuestions, currentSession],
   );
   // The dock and composer address the same request, even when more than one is waiting.
   const [selectedQuestion, setSelectedQuestion] = useState<{ room: string; id: string } | null>(null);
   const activeQuestion = pendingQuestions.find((p) => selectedQuestion?.room === currentSession && p.id === selectedQuestion.id)
     ?? pendingQuestions[0];
-  const composerQuestion: ComposerQuestion | undefined = activeQuestion && questions && questions.canResolve !== false ? {
+  // Only one the gateway still holds can take a typed answer
+  const composerQuestion: ComposerQuestion | undefined = activeQuestion && questions?.state.prompts[activeQuestion.id] && questions.canResolve !== false ? {
     id: activeQuestion.id,
     busy: Boolean(questions.state.submitting[activeQuestion.id]),
     secret: activeQuestion.questions.some((q) => q.isSecret),

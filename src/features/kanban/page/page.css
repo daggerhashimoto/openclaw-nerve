@@ -51,6 +51,28 @@
     color: var(--color-heading);
     text-wrap: pretty;
   }
+  .task-ok-title {
+    margin: 0 0 calc(8 * var(--u));
+  }
+  /* The time left stands under the name, and at the end of its line where the margin lies above */
+  .task-ok-time {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: calc(4 * var(--u)) calc(12 * var(--u));
+  }
+  @container panel (width < 34.667rem) {
+    .panel-margin:has(> .task-ok-time) {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: calc(12 * var(--u));
+    }
+  }
+  /* It has the focus only when what had it went away */
+  .task-scroll:focus {
+    outline: none;
+  }
   .task-title {
     display: block;
     width: 100%;

@@ -1,8 +1,5 @@
-import { useCallback, useMemo } from 'react';
-import type { WaitingApproval } from '@/features/approvals/chatApprovals';
-import { approvalsOfChat } from '@/features/approvals/chatApprovals';
-import { useExecApprovals, type EndedApproval, type ExecApprovalsState } from '@/features/attention/execApprovals';
-import { useNativeApprovals } from '@/features/attention/useNativeApprovals';
+import { useMemo } from 'react';
+import { useChatApprovals, type ChatApprovals } from '@/features/approvals/useChatApprovals';
 import { useGateway } from '@/contexts/GatewayContext';
 import { pendingForSession, type QuestionPrompt } from '@/features/questions/questionModel';
 import { useAskedQuestions } from '@/features/questions/QuestionsContext';
@@ -38,18 +35,12 @@ export interface TaskReview {
 }
 
 /** Everything one chat waits for, or has to say, above its field. */
-export interface ChatNeeds {
+export interface ChatNeeds extends ChatApprovals {
   questions: readonly QuestionPrompt[];
   /** This connection may see questions but not answer them. */
   readOnlyQuestions?: boolean;
   /** Without the gateway nothing can be answered now. */
   disconnected?: boolean;
-  approvals: readonly WaitingApproval[];
-  /** Commands of this chat that are over. */
-  ended: readonly EndedApproval[];
-  /** What the controls of a command need from the shared list. */
-  commands: Pick<ExecApprovalsState, 'forget' | 'reload'>;
-  reloadPlugins: () => void;
   failure?: RunFailure | null;
   review?: TaskReview | null;
   /** Says above the box what an answer to a task did, with Undo. */
@@ -63,21 +54,12 @@ export function useChatNeeds(sessionKey: string, active: boolean): ChatNeeds {
   const questions = useAskedQuestions();
   const { connectionState } = useGateway();
   const disconnected = connectionState !== 'connected';
-  const { approvals, ended, forget, reload } = useExecApprovals({ active, connected: !disconnected });
-  const { plugins } = useNativeApprovals(active);
+  const oks = useChatApprovals(sessionKey, active);
   // A question stays in sight while the line is down, though nobody can answer it then
   const known = questions?.known;
   const asked = useMemo(() => (known && sessionKey ? pendingForSession({ prompts: known }, sessionKey) : NO_QUESTIONS), [known, sessionKey]);
-  const waiting = useMemo(() => approvalsOfChat(sessionKey, approvals, plugins.rows), [sessionKey, approvals, plugins.rows]);
-  const over = useMemo(() => ended.filter(({ approval }) => approval.sessionKey === sessionKey), [ended, sessionKey]);
-  const commands = useMemo(() => ({ forget, reload }), [forget, reload]);
-  const { reload: readPlugins } = plugins;
-  const reloadPlugins = useCallback(() => readPlugins(), [readPlugins]);
   const readOnlyQuestions = questions?.canResolve === false;
-  return useMemo(
-    () => ({ questions: asked, readOnlyQuestions, disconnected, approvals: waiting, ended: over, commands, reloadPlugins }),
-    [asked, readOnlyQuestions, disconnected, waiting, over, commands, reloadPlugins],
-  );
+  return useMemo(() => ({ ...oks, questions: asked, readOnlyQuestions, disconnected }), [oks, asked, readOnlyQuestions, disconnected]);
 }
 
 /** What the transcript says at the step of a command, and whether the agent asks something. */

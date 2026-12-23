@@ -11,13 +11,13 @@ import { resetTaskDrafts } from './lib/taskDrafts';
 import { TestServer } from './testServer';
 import { makeTask, running } from './testTasks';
 
-const world = vi.hoisted(() => ({ prompts: {} as Record<string, unknown>, methods: null as ReadonlySet<string> | null }));
+const world = vi.hoisted(() => ({ prompts: {} as Record<string, unknown>, methods: null as ReadonlySet<string> | null, rpc: undefined as ((method: string, params?: unknown) => Promise<unknown>) | undefined, chat: 'agent:bo:main' }));
 
 const SESSIONS = ['agent:ada:main', 'agent:bo:main', 'agent:ada:subagent:1'].map((sessionKey) => ({ sessionKey, key: sessionKey, identityName: sessionKey.includes('ada') ? 'Ada' : 'Bo' }));
 vi.mock('@/contexts/SessionContext', () => ({
-  useSessionContext: () => ({ sessions: SESSIONS, agentStatus: {}, agentName: 'Agent', identityNames: { ada: 'Ada', bo: 'Bo' }, currentSession: 'agent:bo:main' }),
+  useSessionContext: () => ({ sessions: SESSIONS, agentStatus: {}, agentName: 'Agent', identityNames: { ada: 'Ada', bo: 'Bo' }, currentSession: world.chat }),
 }));
-vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => ({ methods: world.methods, connectionState: 'connected' }) }));
+vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => ({ methods: world.methods, connectionState: 'connected', rpc: world.rpc }), useGatewayOptional: () => ({ rpc: world.rpc }) }));
 vi.mock('@/features/questions/QuestionsContext', () => ({
   useQuestionsContext: () => ({ state: { prompts: world.prompts, drafts: {}, steps: {}, submitting: {}, errors: {}, notices: {} }, toggleOption: vi.fn(), setFreeText: vi.fn(), setStep: vi.fn(), submit: vi.fn(), skip: vi.fn(), dismissNotice: vi.fn() }),
 }));
@@ -59,7 +59,7 @@ const page = () => document.querySelector<HTMLElement>('.panel-view');
 const press = (user: ReturnType<typeof userEvent.setup>, title: string) => user.click(within(document.querySelector<HTMLElement>('.panel-list')!).getByRole('button', { name: title }));
 
 beforeEach(() => {
-  Object.assign(world, { prompts: {}, methods: null });
+  Object.assign(world, { prompts: {}, methods: null, rpc: undefined, chat: 'agent:bo:main' });
   tell.mockReset();
   for (const name of ['hasPointerCapture', 'setPointerCapture', 'releasePointerCapture', 'scrollIntoView'] as const) {
     Object.defineProperty(Element.prototype, name, { configurable: true, value: vi.fn(() => false) });
@@ -172,7 +172,7 @@ describe('what needs you', () => {
     expect(within(lane('In progress')).getByText('Waits for your OK on a command')).toBeInTheDocument();
   });
 
-  it('leads from the page of such a task to the chat that holds the command', async () => {
+  it('leads to the chat for an OK that the page cannot take', async () => {
     const onOpenSession = vi.fn();
     publishSignals({ approvals: ['agent:ada:subagent:1'] });
     const { user } = await open([atWork()], { onOpenSession });
@@ -180,6 +180,80 @@ describe('what needs you', () => {
     expect(await screen.findByText('Ada needs your OK for a command.')).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Open the chat' }).at(-1)!);
     expect(onOpenSession).toHaveBeenCalledWith('agent:ada:subagent:1');
+  });
+
+  it('leaves the blue button to the message box when the chat beside a review asks for it too', async () => {
+    const { user, change } = await open([inReview('beside')]);
+    await press(user, 'Task beside');
+    const approve = () => within(page()!).getByRole('button', { name: 'Approve' });
+    await waitFor(() => expect(approve()).toHaveAttribute('data-variant', 'main'));
+    world.chat = 'agent:ada:subagent:1';
+    change({ active: true });
+    expect(approve()).toHaveAttribute('data-variant', 'outline');
+  });
+
+  describe('the command itself, on the page', () => {
+    const asked = (id: string, command: string, sessionKey = 'agent:ada:subagent:1') => ({
+      id, request: { command, sessionKey, warningText: 'It writes outside the workspace.' }, createdAtMs: Date.now(), expiresAtMs: Date.now() + 60_000,
+    });
+    let waiting: ReturnType<typeof asked>[];
+    const answers = vi.fn();
+    beforeEach(() => {
+      answers.mockReset();
+      waiting = [asked('one', 'npm run deploy')];
+      world.rpc = async (method, params) => {
+        if (method === 'exec.approval.list') return waiting;
+        if (method !== 'exec.approval.resolve') return {};
+        answers(params);
+        waiting = waiting.filter(({ id }) => id !== (params as { id: string }).id);
+        return { ok: true };
+      };
+      // Everything a command says is in view here
+      vi.stubGlobal('IntersectionObserver', undefined);
+    });
+    const part = () => screen.queryByRole('heading', { name: 'Your OK' })?.closest('section') ?? null;
+    const openPage = async (panel: Partial<PanelValue> = {}) => {
+      resetPages();
+      const view = await open([atWork('deploy')], { panel, onOpenSession: vi.fn() });
+      await press(view.user, 'Task deploy');
+      await waitFor(() => expect(part()).not.toBeNull());
+      return view;
+    };
+
+    it('stands there whole, and goes out at once', async () => {
+      const { user } = await openPage();
+      expect(within(part()!).getByText('npm run deploy')).toBeInTheDocument();
+      expect(within(part()!).getByText('It writes outside the workspace.')).toBeInTheDocument();
+      expect(within(page()!).getAllByRole('button', { name: 'Open the chat' })).toHaveLength(1);
+      await user.click(within(part()!).getByRole('button', { name: 'Deny' }));
+      expect(answers).toHaveBeenCalledWith(expect.objectContaining({ id: 'one', decision: 'deny' }));
+      await waitFor(() => expect(part()).toBeNull());
+      // So that Escape still leads back to the list
+      expect(page()).toContainElement(document.activeElement as HTMLElement);
+    });
+
+    it('says why an answer was not taken, and keeps the command', async () => {
+      answers.mockImplementation(() => { throw new Error('Not now'); });
+      const { user } = await openPage();
+      await user.click(within(part()!).getByRole('button', { name: 'Deny' }));
+      expect(await within(part()!).findByRole('alert')).toHaveTextContent('The command still waits: Not now');
+      expect(within(part()!).getByText('npm run deploy')).toBeInTheDocument();
+    });
+
+    it('has the blue button before a question, and none when the chat beside it asks the same', async () => {
+      world.prompts = { q: question };
+      const blue = () => within(page()!).getAllByRole('button').filter((one) => one.dataset.variant === 'main' && one.textContent).map((one) => one.textContent);
+      const { change } = await openPage();
+      expect(within(page()!).getByText('Ada needs your OK for a command.')).toBeInTheDocument();
+      expect(within(page()!).getByRole('button', { name: 'Submit answer' })).toHaveAttribute('data-variant', 'outline');
+      expect(blue()).toEqual(['Allow once']);
+      world.chat = 'agent:ada:subagent:1';
+      change({ active: true });
+      expect(blue()).toEqual([]);
+      // Under the top bar of a phone the panel lies over the chat
+      change({ compact: true });
+      expect(blue()).toEqual(['Allow once']);
+    });
   });
 
   it('counts what agents propose, and lets you answer it here', async () => {

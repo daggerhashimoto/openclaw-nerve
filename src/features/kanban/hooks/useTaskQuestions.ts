@@ -7,10 +7,15 @@ import type { ShownTask } from '../lib/taskState';
 const NONE: QuestionPrompt[] = [];
 const NOBODY: Readonly<Record<string, boolean>> = {};
 
+/** The chat in which a task's agent works now. */
+export function runningChat(task: ShownTask): string | undefined {
+  return task.run?.status === 'running' && !task.pending ? task.run.childSessionKey : undefined;
+}
+
 /** The questions a task's run waits for, oldest first. They stay while the line is down. */
 export function useTaskQuestions(task: ShownTask): QuestionPrompt[] {
   const questions = useQuestionsContext();
-  const key = task.run?.status === 'running' && !task.pending ? task.run.childSessionKey : undefined;
+  const key = runningChat(task);
   if (!questions || !key) return NONE;
   const { state, known } = questions;
   // A question that names no chat belongs to every one of them, and so to no card
@@ -20,7 +25,7 @@ export function useTaskQuestions(task: ShownTask): QuestionPrompt[] {
 /** Whether a task's run is held by a command that waits for an OK. Its chat has the command. */
 export function useWaitsForOk(task: ShownTask): boolean {
   const { approvals } = usePanelSignals();
-  const key = task.run?.status === 'running' && !task.pending ? task.run.childSessionKey : undefined;
+  const key = runningChat(task);
   return Boolean(key && approvals?.includes(key));
 }
 

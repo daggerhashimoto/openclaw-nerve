@@ -13,7 +13,7 @@ import { WaitingArrows } from '@/features/questions/QuestionControls';
 import { UNDO_MS } from '@/lib/motion';
 import { BoxRow } from './BoxRow';
 import { NeedFrame, type BoxAgent } from './NeedFrame';
-import { useLeave } from './useLeave';
+import { useLeave } from '@/hooks/useLeave';
 
 interface Place {
   at: number;

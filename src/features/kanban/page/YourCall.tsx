@@ -8,6 +8,8 @@ const LONGEST_NOTE = 5000;
 interface YourCallProps {
   /** Who gets the note, when an agent does. */
   agentName: string | null;
+  /** One of its buttons is the blue one. */
+  main: boolean;
   note: string;
   onNote: (note: string) => void;
   onApprove: () => void;
@@ -15,7 +17,7 @@ interface YourCallProps {
 }
 
 /** Approve the result, or send it back with what to change. The one you are about to press is blue. */
-export function YourCall({ agentName, note, onNote, onApprove, onSendBack }: YourCallProps) {
+export function YourCall({ agentName, main, note, onNote, onApprove, onSendBack }: YourCallProps) {
   const changes = useChanges();
   const [asked, setAsked] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -38,10 +40,10 @@ export function YourCall({ agentName, note, onNote, onApprove, onSendBack }: You
       />
       {missing && <p id="your-call-missing" role="alert" className="type-text mt-[0.5333rem] text-red-text">Say what to change first.</p>}
       <div className="mt-[0.8rem] flex gap-[0.5333rem]">
-        <Button {...changes} variant={written ? 'outline' : 'main'} onClick={onApprove}>Approve</Button>
+        <Button {...changes} variant={main && !written ? 'main' : 'outline'} onClick={onApprove}>Approve</Button>
         <Button
           {...changes}
-          variant={written ? 'main' : 'outline'}
+          variant={main && written ? 'main' : 'outline'}
           onClick={() => {
             if (written) return onSendBack(note.trim());
             setAsked(true);

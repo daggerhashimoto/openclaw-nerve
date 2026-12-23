@@ -4,6 +4,7 @@ import { AgentKey, PersonKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
+import { useChatApprovals } from '@/features/approvals/useChatApprovals';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { useMinute } from '@/hooks/useMinute';
 import { getSessionKey } from '@/types';
@@ -14,7 +15,7 @@ import type { KanbanTask, TaskRunLink } from '../types';
 import { useTaskDetails } from '../hooks/useTaskDetails';
 import { useSteadyField } from '../hooks/useSteadyField';
 import { useTaskEdit } from '../hooks/useTaskEdit';
-import { useTaskQuestions, useWaitsForOk } from '../hooks/useTaskQuestions';
+import { runningChat, useTaskQuestions, useWaitsForOk } from '../hooks/useTaskQuestions';
 import type { TaskBoard } from '../hooks/useTaskBoard';
 import { WORK_LANE } from '../lib/moves';
 import { readTaskDraft, writeTaskDraft, type TaskDraft } from '../lib/taskDrafts';
@@ -22,6 +23,7 @@ import { isFinished, lightOf, reasonOf, taskState, type ShownTask, type TaskStat
 import { addedWords, dayWords, standingOf } from '../lib/taskWords';
 import { AskedPart } from './AskedPart';
 import { SoFar } from './SoFar';
+import { TaskApproval } from './TaskApproval';
 import { TaskFacts } from './TaskFacts';
 import { TaskLinks } from './TaskLinks';
 import { TaskQuestion } from './TaskQuestion';
@@ -41,6 +43,8 @@ export interface TaskPageProps {
   onOpenTask: (task: KanbanTask) => void;
   /** Opens a chat. Without it the page offers none. */
   onOpenChat?: (sessionKey: string) => void;
+  /** The chat that is open beside the page. What it asks is answered there too, so its button there is the blue one. */
+  besideChat?: string;
 }
 
 /**
@@ -48,7 +52,7 @@ export interface TaskPageProps {
  * Every part is there only while it applies. It stands beside the board and in the side panel, and
  * brings the bar and the part that scrolls; the frame around it gives it its width.
  */
-export function TaskPage({ id, board, onClose, onOpenTask, onOpenChat }: TaskPageProps) {
+export function TaskPage({ id, board, onClose, onOpenTask, onOpenChat, besideChat }: TaskPageProps) {
   const row = board.rows.find((task) => task.id === id);
   const { task: full, replaced, error, retry, keep } = useTaskDetails(id, row, board.moves.returned.get(id));
 
@@ -81,6 +85,7 @@ export function TaskPage({ id, board, onClose, onOpenTask, onOpenChat }: TaskPag
           onClose={onClose}
           onOpenTask={onOpenTask}
           onOpenChat={onOpenChat}
+          besideChat={besideChat}
         />
       ) : (
         <PanelScroll className="motion-page-in">
@@ -101,13 +106,20 @@ export function TaskPage({ id, board, onClose, onOpenTask, onOpenChat }: TaskPag
 }
 
 /** The agent's key, the title, and one sentence on where the task stands. */
-function TaskHead({ task, board, title, action }: { task: ShownTask; board: TaskBoard; title?: ReactNode; action?: ReactNode }) {
+function TaskHead({ task, board, title, action, asksOk = false }: {
+  task: ShownTask;
+  board: TaskBoard;
+  title?: ReactNode;
+  action?: ReactNode;
+  /** What waits for an OK stands on this page. */
+  asksOk?: boolean;
+}) {
   const now = useMinute();
   const asks = useTaskQuestions(task).length > 0;
-  const command = useWaitsForOk(task);
+  const command = useWaitsForOk(task) || asksOk;
   const person = board.people.of(task);
   const state = taskState(task, asks || command);
-  const { text, tone } = standingOf(task, state, person, now, !asks);
+  const { text, tone } = standingOf(task, state, person, now, command);
   const reason = state === 'missing' ? null : reasonOf(task);
   return (
     <PanelTitle
@@ -130,10 +142,14 @@ interface OpenTaskProps extends Omit<TaskPageProps, 'id'> {
   keep: (task: KanbanTask) => void;
 }
 
-function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTask, onOpenChat }: OpenTaskProps) {
+function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTask, onOpenChat, besideChat }: OpenTaskProps) {
   const { moves, laneTitle, people } = board;
   const questions = useTaskQuestions(task);
-  const command = useWaitsForOk(task);
+  const runKey = runningChat(task);
+  const oks = useChatApprovals(runKey ?? '', runKey !== undefined);
+  const asksOk = oks.approvals.length > 0;
+  const command = useWaitsForOk(task) || asksOk;
+  const beside = besideChat !== undefined && besideChat === task.run?.childSessionKey;
   const chat = useRunChat(task.run);
   const person = people.of(task);
   const state = taskState(task, questions.length > 0 || command);
@@ -142,6 +158,8 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   useSteadyField(scroller, content);
+  // What was answered goes away with the button that had the focus
+  const stay = useCallback(() => scroller.current?.focus({ preventScroll: true }), []);
 
   const [draft, setDraft] = useState<TaskDraft>(() => readTaskDraft(task));
   const write = useCallback((change: TaskDraft) => setDraft(writeTaskDraft({ id: task.id, creationId: task.creationId }, change)), [task.id, task.creationId]);
@@ -163,14 +181,15 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
     : null;
 
   return (
-    <PanelScroll ref={scroller} className="motion-page-in">
+    <PanelScroll ref={scroller} tabIndex={-1} className="motion-page-in task-scroll">
       <div ref={content} className="steady">
         <TaskHead
           task={task}
           board={board}
+          asksOk={asksOk}
           title={waits ? <TaskTitle task={task} onSave={(title, base) => edit(task, () => ({ title }), (latest) => latest.title !== base)} /> : undefined}
-          action={command && questions.length === 0 && chat && onOpenChat
-            // The command stands in its chat, whole, with Deny and Allow once
+          action={command && !asksOk && questions.length === 0 && chat && onOpenChat
+            // It waits for an OK that can only be given in its chat
             ? <Button variant="main" onClick={() => onOpenChat(chat)}>Open the chat</Button>
             : <TitleAction task={task} state={state} agentName={agentName} canStart={effect !== 'cannot-start'} moves={moves} />}
         />
@@ -201,8 +220,9 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
           </PanelPart>
         )}
         {state === 'working' && task.run?.status === 'running' && <SoFar run={task.run} agentName={agentName ?? 'the agent'} />}
+        {asksOk && <TaskApproval waits={oks} main={!beside} onLeave={stay} />}
         {questions.length > 0 && (
-          <PanelPart name="Question"><TaskQuestion prompts={questions} /></PanelPart>
+          <PanelPart name="Question"><TaskQuestion prompts={questions} main={!beside && !asksOk} onLeave={stay} /></PanelPart>
         )}
         {task.result?.trim() && !working && (
           <PanelPart name="Result"><TaskText text={task.result} className="type-reading" /></PanelPart>
@@ -211,6 +231,7 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
           <YourCall
             agentName={agentName}
             note={draft.call ?? ''}
+            main={!beside}
             onNote={(call) => write({ call })}
             onApprove={() => { moves.approve(task); onClose(); }}
             onSendBack={(note) => {

@@ -14,6 +14,7 @@ import {
   AgentKeys, needOf, needsOnBoard, PanelBar, PanelBarEnd, PanelLead, PanelPages, PanelScroll, PANEL_WORDS, publishSignals, taskSignals,
   useChanges, usePanel, usePanelLoad, usePanelPage, usePanelSignals,
 } from '@/features/workspace/panel';
+import { useSidePanelState } from '@/features/workspace/sidePanelState';
 import type { KanbanCardProps } from './KanbanCard';
 import { NewTaskCard } from './NewTaskCard';
 import { Proposals } from './Proposals';
@@ -46,11 +47,13 @@ interface TasksTabProps {
 }
 
 export function TasksTab({ onOpenBoard, onOpenSession }: TasksTabProps) {
-  const { active, tell, wide } = usePanel();
+  const { active, tell, wide, compact } = usePanel();
   const board = useTaskBoard({ active, tell });
   const { rows, cardsIn, laneTitle, people, agents, moves, boardColumns, newIn, addTask, known } = board;
   const { proposals, loading: proposalsLoading, error: proposalError, refetch, approveProposal, rejectProposal } = useProposals({ active });
   const { currentSession } = useSessionContext();
+  const { whole } = useSidePanelState();
+  const besideChat = compact || whole ? undefined : currentSession;
   const { approvals } = usePanelSignals();
   const asking = useAskingChats();
   const changes = useChanges();
@@ -251,7 +254,7 @@ export function TasksTab({ onOpenBoard, onOpenSession }: TasksTabProps) {
       <PanelPages page={page} list={list}>
         {(id) => (id === NO_TASK
           ? <><PanelBar />{known && <p className="type-title no-task">{bare ? 'Tasks open here' : 'Pick a task to see it here'}</p>}</>
-          : <TaskPage id={id} board={board} onClose={close} onOpenTask={(task) => openPage(task.id)} onOpenChat={onOpenSession} />)}
+          : <TaskPage id={id} board={board} onClose={close} onOpenTask={(task) => openPage(task.id)} onOpenChat={onOpenSession} besideChat={besideChat} />)}
       </PanelPages>
     </div>
   );

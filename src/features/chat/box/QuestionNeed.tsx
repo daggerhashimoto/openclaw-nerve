@@ -11,7 +11,7 @@ import { QUESTION_ATTRIBUTE, useQuestionKeys } from '@/features/questions/useQue
 import { isModalDialogOpen } from '@/lib/modalDialog';
 import { BoxRow } from './BoxRow';
 import { NeedFrame, type BoxAgent } from './NeedFrame';
-import { useLeave } from './useLeave';
+import { useLeave } from '@/hooks/useLeave';
 
 interface QuestionNeedProps {
   control: QuestionControl;

@@ -30,6 +30,7 @@ import { getSessionKey, type Memory } from '@/types';
 import type { KanbanFilters } from '@/features/kanban/hooks/useKanban';
 import { useConnectionManager } from '@/hooks/useConnectionManager';
 import { useDashboardData } from '@/hooks/useDashboardData';
+import { readMemoryAgain } from '@/features/memory/memoryEvents';
 import { warmSounds } from '@/features/voice/audio-feedback';
 import { useGatewayRestart } from '@/hooks/useGatewayRestart';
 import { BootMark } from '@/components/BootMark';
@@ -570,7 +571,6 @@ export default function App({ onLogout }: AppProps) {
   const [chatMounted, setChatMounted] = useState(() => viewMode === 'chat');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMounted, setPaletteMounted] = useState(false);
-  const [topBarDashboardNeeded, setTopBarDashboardNeeded] = useState(false);
   if (viewMode === 'chat' && !chatMounted) setChatMounted(true);
   // Models stays mounted once shown, so changes nobody saved yet survive a visit elsewhere
   const [modelsMounted, setModelsMounted] = useState(() => viewMode === 'models');
@@ -585,18 +585,17 @@ export default function App({ onLogout }: AppProps) {
   const [usageOpen, setUsageOpen] = useState(false);
   const handleTopBarPanelChange = useCallback((panel: 'usage' | 'sessions' | 'workspace' | null) => {
     setUsageOpen(panel === 'usage');
-    if (panel === 'workspace') setTopBarDashboardNeeded(true);
   }, []);
 
   // Dashboard data (extracted hook) — single SSE connection handles all events.
-  // On compact Desk boot, memories and workspace are off-screen until Chat or the workspace drawer opens.
-  const { memories, memoriesLoading, memoriesFailed, memoriesError, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
+  // The memories are for the search of the command palette. The Memory tab reads the notes by itself.
+  const { memories, memoriesLoading, memoriesFailed, tokenData, tokenRange, setTokenRange } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onOtherFileChanged: noteFileChange,
     onServerEvent: handleServerEvent,
     onReconnect: onServerReconnect,
-    enabled: !isCompactLayout || chatMounted || topBarDashboardNeeded,
+    enabled: paletteOpen,
     usageOpen,
   });
 
@@ -1060,7 +1059,7 @@ export default function App({ onLogout }: AppProps) {
       onToggleWakeWord: handleToggleWakeWord,
       onOpenSettings: openSettings,
       onRefreshSessions: refreshSessions,
-      onRefreshMemory: refreshMemories,
+      onRefreshMemory: readMemoryAgain,
       onSetViewMode: chooseViewMode,
       onOpenToday: openToday,
       onCreateTask: openCreateTask,
@@ -1075,7 +1074,7 @@ export default function App({ onLogout }: AppProps) {
     });
   }, [openSpawnDialog, handleReset, toggleSound, handleAbort, intervention?.canStop, openConnectionSettings, openSettings, openSearch,
     setTheme, setFont, setTtsProvider, handleToggleWakeWord,
-    refreshSessions, refreshMemories, chooseViewMode, openToday, openCreateTask, kanbanVisible, canShowModels, spawnAbsent, resetAbsent]);
+    refreshSessions, chooseViewMode, openToday, openCreateTask, kanbanVisible, canShowModels, spawnAbsent, resetAbsent]);
 
   // Keyboard shortcut handlers with useCallback
   const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
@@ -1530,7 +1529,6 @@ export default function App({ onLogout }: AppProps) {
       memories,
       memoriesFailed,
       memoriesLoading,
-      loadMemories: isCompactLayout && !chatMounted && !topBarDashboardNeeded ? refreshMemories : undefined,
       history: historyLoaded && visibleRooms.has(currentSession) ? {
         more: Boolean(olderHistory.canRead), state: olderHistory.state, read: readOlderHistory,
       } : undefined,
@@ -1557,7 +1555,7 @@ export default function App({ onLogout }: AppProps) {
       onTask: openTaskInBoard,
     };
   }, [paletteOpen, sessions, hiddenRows, currentSession, workspaceAgentId, chatMessages, searchRowsAbove,
-    memories, memoriesFailed, memoriesLoading, refreshMemories, chatMounted, topBarDashboardNeeded,
+    memories, memoriesFailed, memoriesLoading,
     historyLoaded, olderHistory, readOlderHistory, treeCache, openFiles, kanbanVisible, openSearch,
     chooseViewMode, isCompactLayout, openFile, openTaskInBoard]);
 
@@ -1759,13 +1757,6 @@ export default function App({ onLogout }: AppProps) {
         <WorkspacePanel
           agents={renderAgents(compact?.close)}
           workspaceAgentId={workspaceAgentId}
-          workspaceAgentName={workspaceAgentName}
-          memories={memories}
-          onRefreshMemories={refreshMemories}
-          memoriesLoading={memoriesLoading}
-          memoriesFailed={memoriesFailed}
-          memoriesError={memoriesError}
-          remoteWorkspace={remoteWorkspace}
           compact={compact !== null}
           opensAt={compact?.opensAt}
           onOpenBoard={() => {

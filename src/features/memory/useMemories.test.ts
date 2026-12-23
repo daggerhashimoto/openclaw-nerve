@@ -1,1033 +1,274 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Memory } from '@/types';
-import { claimMemoryRevision, MEMORIES_SYNC_EVENT, useMemories } from './useMemories';
+import { notesOf, resetNotes } from './agentNotes';
+import { handleMemoryEvent, readMemoryAgain } from './memoryEvents';
+import { applyEdit, lineAddress, planChange, type NotesChange } from './notesEdit';
+import { parseNotes } from './notesFile';
+import { useMemories } from './useMemories';
 
-function createJsonResponse(data: unknown, init?: { ok?: boolean; status?: number }): Response {
-  return {
-    ok: init?.ok ?? true,
-    status: init?.status ?? 200,
-    json: async () => data,
-  } as Response;
-}
+interface Answer { status?: number; body?: unknown }
+type Reply = Answer | Promise<Answer>;
 
-function createDeferred<T>() {
+const MEMORY = '## Work\n- Same text\n- Alone\n\n## Home\n- Same text\n';
+const OPTIONS = { active: true, from: '2026-10-26' };
+
+function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (error?: unknown) => void;
-
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
 }
 
-function getRequestUrl(input: RequestInfo | URL): URL {
-  if (typeof input === 'string') return new URL(input, 'http://localhost');
-  if (input instanceof URL) return new URL(input.toString(), 'http://localhost');
-  return new URL(input.url, 'http://localhost');
-}
+const notes = (memory: string | null, days: { file: string; content: string }[] = []) => ({
+  body: { ok: true, memory, days: days.map((day) => ({ date: day.file.slice(0, 10), ...day })), older: false, daily: 'ok' },
+});
 
 describe('useMemories', () => {
+  /** What each agent's MEMORY.md reads. */
+  let disk: Record<string, string>;
+  let reads: string[];
+  let writes: { method: string; body: Record<string, unknown> }[];
+  /** Answers in place of the usual ones, the first one first. */
+  let nextRead: Reply[];
+  let nextWrite: Reply[];
+
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.useFakeTimers();
-    global.fetch = vi.fn();
+    disk = { alpha: MEMORY, bravo: '## Other\n- Bravo\n' };
+    reads = [];
+    writes = [];
+    nextRead = [];
+    nextWrite = [];
+    resetNotes();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const params = new URL(url, 'http://localhost').searchParams;
+      let reply: Reply;
+      if (init?.method) {
+        const body = JSON.parse(String(init.body)) as { agentId: string; at: number; baseContent: string; content: string };
+        writes.push({ method: init.method, body: { ...body } });
+        const wanted = nextWrite.shift();
+        if (wanted) reply = wanted;
+        else {
+          const text = applyEdit(disk[body.agentId], body);
+          if (text !== null) disk[body.agentId] = text;
+          reply = text === null ? { status: 409, body: { ok: false, error: 'The text changed since you read it' } } : { body: { ok: true, file: null, content: text } };
+        }
+      } else {
+        const agentId = params.get('agentId') ?? '';
+        reads.push(agentId);
+        reply = nextRead.shift() ?? notes(disk[agentId]);
+      }
+      const { status = 200, body } = await reply;
+      return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    }));
   });
 
   afterEach(() => {
-    vi.runOnlyPendingTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it('drops optimistic rows from the previous agent as soon as the agent changes', async () => {
-    const addRequest = createDeferred<Response>();
+  const lineIn = (text: string, words: string, title: string) => {
+    const file = parseNotes(text);
+    const section = file.sections.find((candidate) => candidate.title === title)!;
+    return lineAddress(file, section, section.lines.find((line) => line.text === words)!);
+  };
 
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'POST') {
-        return addRequest.promise;
-      }
+  async function opened(agentId = 'alpha') {
+    const hook = renderHook(({ agent, active }) => useMemories(agent, { ...OPTIONS, active }), { initialProps: { agent: agentId, active: true } });
+    await waitFor(() => expect(hook.result.current.notes).not.toBeNull());
+    const save = (change: NotesChange) => hook.result.current.save(null, (text) => planChange(text, change));
+    return { ...hook, save };
+  }
 
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
+  it('shows nothing of one agent at another, also when an answer comes late', async () => {
+    const { result, rerender } = await opened();
+    const late = deferred<Answer>();
+    nextRead.push(late.promise);
+    act(() => readMemoryAgain());
+    await waitFor(() => expect(reads).toEqual(['alpha', 'alpha']));
+    rerender({ agent: 'bravo', active: true });
+    expect(result.current.notes).toBeNull();
+    await waitFor(() => expect(result.current.notes?.memory).toBe(disk.bravo));
+    await act(async () => late.resolve(notes('## Late\n')));
+    expect(result.current.notes?.memory).toBe(disk.bravo);
+    // It is held for the agent it belongs to
+    expect(notesOf('alpha').notes?.memory).toBe('## Late\n');
+  });
 
-    const mainInitial: Memory[] = [{ type: 'item', text: 'main memory' }];
-    const researchInitial: Memory[] = [{ type: 'item', text: 'research memory' }];
-
-    const { result, rerender } = renderHook(
-      ({ initialMemories, agentId }) => useMemories(initialMemories, agentId),
-      { initialProps: { initialMemories: mainInitial, agentId: 'main' } },
-    );
-
-    act(() => {
-      void result.current.addMemory('main draft');
-    });
-
-    expect(result.current.memories).toEqual([
-      { type: 'item', text: 'main memory' },
-      expect.objectContaining({ type: 'item', text: 'main draft', pending: true }),
-    ]);
-
-    await act(async () => {
-      rerender({ initialMemories: researchInitial, agentId: 'research' });
-      await Promise.resolve();
-    });
-
-    expect(result.current.memories).toEqual(researchInitial);
-    expect(result.current.error).toBeNull();
-
-    await act(async () => {
-      addRequest.resolve(createJsonResponse({ ok: true }));
-      await Promise.resolve();
-    });
-
-    expect(result.current.memories).toEqual(researchInitial);
+  it('leaves the other agent alone when a save of the first one fails after the switch', async () => {
+    const { result, rerender, save } = await opened();
+    const late = deferred<Answer>();
+    nextWrite.push(late.promise);
+    const saving = save({ kind: 'forget', line: lineIn(MEMORY, 'Alone', 'Work') });
+    rerender({ agent: 'bravo', active: true });
+    await waitFor(() => expect(result.current.notes?.memory).toBe(disk.bravo));
+    late.resolve({ status: 500, body: { ok: false, error: 'Disk full' } });
+    expect(await saving).toEqual({ result: 'failed', reason: 'Disk full' });
+    expect(result.current.notes?.memory).toBe(disk.bravo);
     expect(result.current.error).toBeNull();
   });
 
-  it('ignores late refresh completions from the previous agent', async () => {
-    const mainRefresh = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && url.searchParams.get('agentId') === 'main') {
-        return mainRefresh.promise;
-      }
-
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const mainInitial: Memory[] = [{ type: 'item', text: 'main memory' }];
-    const researchInitial: Memory[] = [{ type: 'item', text: 'research memory' }];
-
-    const { result, rerender } = renderHook(
-      ({ initialMemories, agentId }) => useMemories(initialMemories, agentId),
-      { initialProps: { initialMemories: mainInitial, agentId: 'main' } },
-    );
-
-    act(() => {
-      void result.current.refresh();
-    });
-
-    expect(result.current.isLoading).toBe(true);
-
-    await act(async () => {
-      rerender({ initialMemories: researchInitial, agentId: 'research' });
-      await Promise.resolve();
-    });
-
-    expect(result.current.memories).toEqual(researchInitial);
-    expect(result.current.isLoading).toBe(false);
-    expect(result.current.error).toBeNull();
-
-    await act(async () => {
-      mainRefresh.resolve(createJsonResponse([{ type: 'item', text: 'stale main refresh' }]));
-      await Promise.resolve();
-    });
-
-    expect(result.current.memories).toEqual(researchInitial);
-    expect(result.current.isLoading).toBe(false);
+  it('keeps the notes when a reload fails, says why, and saves all the same', async () => {
+    const { result, save } = await opened();
+    nextRead.push({ status: 500, body: { ok: false, error: 'Could not read MEMORY.md. Try again.' } });
+    await act(async () => { await result.current.read(); });
+    expect(result.current.error).toBe('Could not read MEMORY.md. Try again.');
+    expect(result.current.notes?.memory).toBe(MEMORY);
+    await act(async () => { await save({ kind: 'forget', line: lineIn(MEMORY, 'Alone', 'Work') }); });
+    expect(result.current.notes?.memory).toBe(MEMORY.replace('- Alone\n', ''));
+    await act(async () => { await result.current.read(); });
     expect(result.current.error).toBeNull();
   });
 
-  it('ignores late delete failures from the previous agent after switching', async () => {
-    const deleteRequest = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return deleteRequest.promise;
-      }
-
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const mainInitial: Memory[] = [{ type: 'item', text: 'main memory' }];
-    const researchInitial: Memory[] = [{ type: 'item', text: 'research memory' }];
-
-    const { result, rerender } = renderHook(
-      ({ initialMemories, agentId }) => useMemories(initialMemories, agentId),
-      { initialProps: { initialMemories: mainInitial, agentId: 'main' } },
-    );
-
-    act(() => {
-      void result.current.deleteMemory('main memory', 'item');
-    });
-
-    expect(result.current.memories[0]).toMatchObject({
-      text: 'main memory',
-      deleting: true,
-    });
-
-    await act(async () => {
-      rerender({ initialMemories: researchInitial, agentId: 'research' });
-      await Promise.resolve();
-    });
-
-    expect(result.current.memories).toEqual(researchInitial);
-    expect(result.current.error).toBeNull();
-
-    await act(async () => {
-      deleteRequest.resolve(createJsonResponse(
-        { ok: false, error: 'delete failed' },
-        { ok: false, status: 500 },
-      ));
-      await Promise.resolve();
-    });
-
-    expect(result.current.memories).toEqual(researchInitial);
-    expect(result.current.error).toBeNull();
+  it('forgets the line in the section that is named, not the first one that reads so', async () => {
+    const { result, save } = await opened();
+    await act(async () => { await save({ kind: 'forget', line: lineIn(MEMORY, 'Same text', 'Home') }); });
+    expect(result.current.notes?.memory).toBe('## Work\n- Same text\n- Alone\n\n## Home\n');
   });
 
-  it('sends the delete even while an earlier memory error is still showing', async () => {
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return createJsonResponse({ ok: true });
-      }
-
-      return createJsonResponse({ ok: false }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [{ type: 'item', text: 'main memory' }];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    // A failed background refresh leaves its message in state until it is dismissed
+  it('never lets a read that began before a save replace it, and reads again instead', async () => {
+    const { result, save } = await opened();
+    const old = deferred<Answer>();
+    nextRead.push(old.promise);
+    let reading!: Promise<void>;
+    act(() => { reading = result.current.read(); });
+    await act(async () => { await save({ kind: 'forget', line: lineIn(MEMORY, 'Alone', 'Work') }); });
+    const before = reads.length;
     await act(async () => {
-      await result.current.refresh();
+      old.resolve(notes(MEMORY));
+      await reading;
     });
-    expect(result.current.error).toBe('Failed to fetch memories: 500');
-
-    let deleted = false;
-    await act(async () => {
-      deleted = await result.current.deleteMemory('main memory', 'item');
-    });
-
-    expect(deleted).toBe(true);
-    expect(fetch).toHaveBeenCalledWith('/api/memories', expect.objectContaining({ method: 'DELETE' }));
-    expect(result.current.error).toBeNull();
-
-    await act(async () => {
-      vi.advanceTimersByTime(300);
-    });
-    expect(result.current.memories).toEqual([]);
+    expect(result.current.notes?.memory).toBe(MEMORY.replace('- Alone\n', ''));
+    expect(reads.length).toBe(before + 1);
   });
 
-  it('marks the copy in the named section as going, not the first one with that text', async () => {
-    vi.mocked(fetch).mockImplementation(async () => createJsonResponse({ ok: true }));
-    const initialMemories: Memory[] = [
-      { type: 'section', text: 'Work' },
-      { type: 'item', text: 'Same text' },
-      { type: 'section', text: 'Home' },
-      { type: 'item', text: 'Same text' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    await act(async () => {
-      await result.current.deleteMemory('Same text', 'item', undefined, 'Home');
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(300);
-    });
-
-    expect(result.current.memories).toEqual(initialMemories.slice(0, 3));
+  it('takes the newest of two reads, whichever answers first', async () => {
+    const { result } = await opened();
+    const [first, second] = [deferred<Answer>(), deferred<Answer>()];
+    nextRead.push(first.promise, second.promise);
+    act(() => { void result.current.read(); void result.current.read(); });
+    await act(async () => second.resolve(notes('## Newer\n')));
+    await act(async () => first.resolve(notes('## Older\n')));
+    expect(result.current.notes?.memory).toBe('## Newer\n');
   });
 
-  it('shows the server answer when the memory to delete is not there', async () => {
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return createJsonResponse({ ok: false, error: 'Memory not found in MEMORY.md' }, { ok: false, status: 404 });
-      }
-
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [{ type: 'item', text: 'main memory' }];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let deleted = true;
-    await act(async () => {
-      deleted = await result.current.deleteMemory('a memory the file no longer has', 'item');
-    });
-
-    expect(deleted).toBe(false);
-    expect(fetch).toHaveBeenCalledWith('/api/memories', expect.objectContaining({ method: 'DELETE' }));
-    expect(result.current.error).toBe('Memory not found in MEMORY.md');
-    expect(result.current.memories).toEqual(initialMemories);
-
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-    });
+  it('does not bring back a line that is gone when the answer to its save cannot be read', async () => {
+    const { result, save } = await opened();
+    nextWrite.push({ body: '{"ok":tr' });
+    disk.alpha = MEMORY.replace('- Alone\n', '');
+    let write;
+    await act(async () => { write = await save({ kind: 'forget', line: lineIn(MEMORY, 'Alone', 'Work') }); });
+    expect(write).toMatchObject({ result: 'saved' });
+    expect(result.current.notes?.memory).toBe(disk.alpha);
   });
 
-  it('matches exact text/type/date on delete, keeps row dimmed while in flight past 300ms, and un-dims cleanly on failure', async () => {
-    const deleteRequest = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return deleteRequest.promise;
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [
-      { type: 'item', text: 'deploy checklist full' },
-      { type: 'item', text: 'deploy' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let deletePromise!: Promise<boolean>;
-    act(() => {
-      deletePromise = result.current.deleteMemory('deploy', 'item');
-    });
-
-    // Only exact match ('deploy') is dimmed, not 'deploy checklist full'
-    expect(result.current.memories[0].deleting).toBeUndefined();
-    expect(result.current.memories[1].deleting).toBe(true);
-
-    // Even after 350ms while DELETE is still in flight, the row remains dimmed in place
-    await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-    expect(result.current.memories).toHaveLength(2);
-    expect(result.current.memories[1].deleting).toBe(true);
-
-    // Server fails after 350ms -> dimmed row un-dims in place with failed state
-    let deleted = true;
-    await act(async () => {
-      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Disk full' }, { ok: false, status: 500 }));
-      deleted = await deletePromise;
-    });
-
-    expect(deleted).toBe(false);
-    expect(result.current.error).toBe('Disk full');
-    expect(result.current.memories).toHaveLength(2);
-    expect(result.current.memories[1]).toMatchObject({ text: 'deploy', failed: true, deleting: false });
+  it('says that nothing was written when the answer got lost and the file reads as before', async () => {
+    const { result, save } = await opened();
+    const lost = deferred<Answer>();
+    nextWrite.push(lost.promise);
+    const saving = save({ kind: 'forget', line: lineIn(MEMORY, 'Alone', 'Work') });
+    lost.reject(new TypeError('Failed to fetch'));
+    expect(await saving).toEqual({ result: 'failed', reason: 'Failed to fetch' });
+    expect(result.current.notes?.memory).toBe(MEMORY);
   });
 
-  it('preserves unrelated rows added by a concurrent refresh while a delete is in flight and rolls back on failure', async () => {
-    const deleteRequest = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return deleteRequest.promise;
-      }
-      if (url.pathname === '/api/memories') {
-        return createJsonResponse([
-          { type: 'item', text: 'keep me' },
-          { type: 'item', text: 'delete me' },
-          { type: 'item', text: 'added during delete' },
-        ]);
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [
-      { type: 'item', text: 'keep me' },
-      { type: 'item', text: 'delete me' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let deletePromise!: Promise<boolean>;
-    act(() => {
-      deletePromise = result.current.deleteMemory('delete me', 'item');
-    });
-
-    // A refresh adds a new row while the DELETE is still in flight on the server
-    await act(async () => {
-      await result.current.refresh();
-    });
-    expect(result.current.memories.map((m) => m.text)).toEqual(['keep me', 'delete me', 'added during delete']);
-    expect(result.current.memories[1].deleting).toBe(true);
-
-    // Now the DELETE fails: 'delete me' un-dims without wiping out 'added during delete'
-    await act(async () => {
-      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Write failed' }, { ok: false, status: 500 }));
-      await deletePromise;
-    });
-
-    expect(result.current.memories.map((m) => m.text)).toEqual(['keep me', 'delete me', 'added during delete']);
-    expect(result.current.memories[1]).toMatchObject({ text: 'delete me', deleting: false, failed: true });
+  it('gives up when the file never stops changing', async () => {
+    const { save } = await opened();
+    nextWrite.push(...Array.from({ length: 8 }, () => ({ status: 409, body: { ok: false, error: 'The text changed since you read it' } })));
+    expect(await save({ kind: 'forget', line: lineIn(MEMORY, 'Alone', 'Work') })).toEqual({ result: 'failed', reason: 'The file keeps changing.' });
+    expect(writes.length).toBeLessThan(6);
   });
 
-  it('scopes removal and rollback per delete operation when two different deletes overlap', async () => {
-    const deleteA = createDeferred<Response>();
-    const deleteB = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        const body = JSON.parse(String(init.body)) as { query: string };
-        return body.query === 'alpha' ? deleteA.promise : deleteB.promise;
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [
-      { type: 'item', text: 'alpha' },
-      { type: 'item', text: 'beta' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let promiseA!: Promise<boolean>;
-    let promiseB!: Promise<boolean>;
-    act(() => {
-      promiseA = result.current.deleteMemory('alpha', 'item');
-      promiseB = result.current.deleteMemory('beta', 'item');
-    });
-    expect(result.current.memories[0].deleting).toBe(true);
-    expect(result.current.memories[1].deleting).toBe(true);
-
-    // Delete A succeeds and its 300ms removal timer fires while Delete B is still pending
-    await act(async () => {
-      deleteA.resolve(createJsonResponse({ ok: true }));
-      expect(await promiseA).toBe(true);
-      vi.advanceTimersByTime(350);
-    });
-
-    // Only alpha is removed; beta stays dimmed in place
-    expect(result.current.memories.map((m) => m.text)).toEqual(['beta']);
-    expect(result.current.memories[0].deleting).toBe(true);
-
-    // Delete B fails: beta un-dims with failed: true instead of vanishing
-    await act(async () => {
-      deleteB.resolve(createJsonResponse({ ok: false, error: 'Delete B failed' }, { ok: false, status: 500 }));
-      expect(await promiseB).toBe(false);
-    });
-
-    expect(result.current.memories).toEqual([
-      expect.objectContaining({ type: 'item', text: 'beta', deleting: false, failed: true }),
-    ]);
+  it('draws nothing again when an own save comes back as an event', async () => {
+    const { result, save } = await opened();
+    await act(async () => { await save({ kind: 'forget', line: lineIn(MEMORY, 'Alone', 'Work') }); });
+    const before = result.current;
+    await act(async () => { handleMemoryEvent({ event: 'memory.changed', data: { agentId: 'alpha', file: 'MEMORY.md' }, ts: 1 }); });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    await act(async () => {});
+    expect(result.current).toBe(before);
   });
 
-  it('keeps children under their section when adding under a deleting section and the delete fails', async () => {
-    const deleteRequest = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return deleteRequest.promise;
-      }
-      if (url.pathname === '/api/memories' && init?.method === 'POST') {
-        return new Promise(() => {});
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'a' },
-      { type: 'section', text: 'B' },
-      { type: 'item', text: 'b' },
-      { type: 'section', text: 'C' },
-      { type: 'item', text: 'c' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let deletePromise!: Promise<boolean>;
-    act(() => {
-      deletePromise = result.current.deleteMemory('B', 'section');
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-
-    // Add a pending item under B while B's delete is still in flight
-    act(() => {
-      void result.current.addMemory('new-in-B', 'B');
-    });
-
-    // B's DELETE fails: B, b, and new-in-B remain grouped under B before C
-    await act(async () => {
-      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Failed' }, { ok: false, status: 500 }));
-      await deletePromise;
-    });
-
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
-      'section:A', 'item:a', 'section:B', 'item:b', 'item:new-in-B', 'section:C', 'item:c',
-    ]);
+  it('reads when this agent’s notes change, whoever’s chat is open, and not for another one', async () => {
+    const { result } = await opened();
+    disk.alpha = '## New\n';
+    await act(async () => { handleMemoryEvent({ event: 'memory.changed', data: { agentId: 'bravo' }, ts: 1 }); });
+    await act(async () => { handleMemoryEvent({ event: 'file.changed', data: { agentId: 'alpha', path: 'x' }, ts: 1 }); });
+    expect(reads).toEqual(['alpha']);
+    await act(async () => { handleMemoryEvent({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: 1 }); });
+    await waitFor(() => expect(result.current.notes?.memory).toBe('## New\n'));
   });
 
-  it('keeps an item under the correct duplicate section heading occurrence when delete fails', async () => {
-    const deleteRequest = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return deleteRequest.promise;
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'x' },
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'y' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let deletePromise!: Promise<boolean>;
-    act(() => {
-      deletePromise = result.current.deleteMemory('y', 'item');
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-
-    await act(async () => {
-      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Failed' }, { ok: false, status: 500 }));
-      await deletePromise;
-    });
-
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
-      'section:A', 'item:x', 'section:A', 'item:y',
-    ]);
-    expect(result.current.memories[3]).toMatchObject({ text: 'y', deleting: false, failed: true });
+  it('knows when somebody else changed a file, and takes no own save for that', async () => {
+    const { result, save } = await opened();
+    await act(async () => { await save({ kind: 'forget', line: lineIn(MEMORY, 'Alone', 'Work') }); });
+    await act(async () => { handleMemoryEvent({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: 7 }); });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(result.current.changedAt.size).toBe(0);
+    disk.alpha = '## New\n';
+    await act(async () => { handleMemoryEvent({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: 8 }); });
+    // The second event in a row waits for its turn
+    await waitFor(() => expect(result.current.changedAt.get(null)).toBe(8), { timeout: 4000 });
+    disk.alpha = '## Newer\n';
+    await act(async () => { await result.current.read(); });
+    expect(result.current.changedAt.get(null)).toBeNull();
   });
 
-  it('preserves duplicate items in the same section on failed delete without adding a third copy after refresh', async () => {
-    const firstDelete = createDeferred<Response>();
-    const secondDelete = createDeferred<Response>();
-    let deleteCall = 0;
+  it('asks for nothing while the tab or the page is out of view, and reads once on the way back', async () => {
+    vi.useFakeTimers();
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const { rerender } = renderHook(({ active }) => useMemories('alpha', { ...OPTIONS, active }), { initialProps: { active: true } });
+    await pass(0);
+    expect(reads).toHaveLength(1);
+    await pass(60_000);
+    expect(reads).toHaveLength(2);
 
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        deleteCall += 1;
-        return deleteCall === 1 ? firstDelete.promise : secondDelete.promise;
-      }
-      if (url.pathname === '/api/memories') {
-        return createJsonResponse([
-          { type: 'section', text: 'A' },
-          { type: 'item', text: 'x' },
-          { type: 'item', text: 'x' },
-        ]);
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
+    rerender({ active: false });
+    act(() => { handleMemoryEvent({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: 1 }); readMemoryAgain(); });
+    await pass(10 * 60_000);
+    expect(reads).toHaveLength(2);
+    rerender({ active: true });
+    await pass(0);
+    expect(reads).toHaveLength(3);
 
-    const initialMemories: Memory[] = [
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'x' },
-      { type: 'item', text: 'x' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    // Part 1: failed delete after 350ms preserves both original copies
-    let deletePromise1!: Promise<boolean>;
-    act(() => {
-      deletePromise1 = result.current.deleteMemory('x', 'item');
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-    await act(async () => {
-      firstDelete.resolve(createJsonResponse({ ok: false, error: 'Write failed' }, { ok: false, status: 500 }));
-      await deletePromise1;
-    });
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
-      'section:A', 'item:x', 'item:x',
-    ]);
-
-    // Part 2: when a concurrent refresh runs while delete is in flight and delete fails, still exactly 2 copies
-    let deletePromise2!: Promise<boolean>;
-    act(() => {
-      deletePromise2 = result.current.deleteMemory('x', 'item');
-    });
-    await act(async () => {
-      await result.current.refresh();
-    });
-    await act(async () => {
-      secondDelete.resolve(createJsonResponse({ ok: false, error: 'Write failed' }, { ok: false, status: 500 }));
-      await deletePromise2;
-    });
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
-      'section:A', 'item:x', 'item:x',
-    ]);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await pass(10 * 60_000);
+    expect(reads).toHaveLength(3);
+    visibility.mockReturnValue('visible');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await pass(0);
+    expect(reads).toHaveLength(4);
   });
 
-  it('deduplicates overlapping deletes for the same target and releases the guard after failure for retry', async () => {
-    const firstDelete = createDeferred<Response>();
-    const retryDelete = createDeferred<Response>();
-    let deleteCalls = 0;
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        deleteCalls += 1;
-        return deleteCalls === 1 ? firstDelete.promise : retryDelete.promise;
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [{ type: 'item', text: 'double click me' }];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    // Overlapping double-click before response must issue only one DELETE request
-    let p1!: Promise<boolean>;
-    let p2!: Promise<boolean>;
-    act(() => {
-      p1 = result.current.deleteMemory('double click me', 'item');
-      p2 = result.current.deleteMemory('double click me', 'item');
-    });
-    expect(deleteCalls).toBe(1);
-
-    await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-
-    // Fail the first attempt: both callers see false, row un-dims, and guard releases for retry
-    let r1 = true;
-    let r2 = true;
-    await act(async () => {
-      firstDelete.resolve(createJsonResponse({ ok: false, error: 'Transient error' }, { ok: false, status: 500 }));
-      [r1, r2] = await Promise.all([p1, p2]);
-    });
-    expect(r1).toBe(false);
-    expect(r2).toBe(false);
-    expect(result.current.memories.map((m) => m.text)).toEqual(['double click me']);
-
-    // Retry after settlement sends a fresh DELETE and removes the row 300ms after confirmation
-    let retryPromise!: Promise<boolean>;
-    act(() => {
-      retryPromise = result.current.deleteMemory('double click me', 'item');
-    });
-    expect(deleteCalls).toBe(2);
-
-    let retryResult = false;
-    await act(async () => {
-      retryDelete.resolve(createJsonResponse({ ok: true }));
-      retryResult = await retryPromise;
-      vi.advanceTimersByTime(350);
-    });
-    expect(retryResult).toBe(true);
-    expect(result.current.memories).toEqual([]);
-  });
-
-  it('removes the optimistic section header too when adding to a new section fails with a non-JSON error', async () => {
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'POST') {
-        return {
-          ok: false,
-          status: 502,
-          json: async () => { throw new SyntaxError('Unexpected token < in JSON'); },
-        } as unknown as Response;
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [{ type: 'section', text: 'Existing' }, { type: 'item', text: 'kept' }];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let added = true;
-    await act(async () => {
-      added = await result.current.addMemory('new fact', 'Brand New');
-    });
-
-    expect(added).toBe(false);
-    expect(result.current.error).toBe('HTTP 502');
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-    });
-    expect(result.current.memories).toEqual(initialMemories);
-  });
-
-  it('reconciles with server state and never reinserts a row already deleted on the server when response parsing fails', async () => {
-    const deleteRequest = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return deleteRequest.promise;
-      }
-      if (url.pathname === '/api/memories') {
-        // Server has already committed the delete and no longer has 'gone on server'
-        return createJsonResponse([{ type: 'item', text: 'still here' }]);
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [
-      { type: 'item', text: 'still here' },
-      { type: 'item', text: 'gone on server' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let deletePromise!: Promise<boolean>;
-    act(() => {
-      deletePromise = result.current.deleteMemory('gone on server', 'item');
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-
-    // Response body read fails after server already deleted the row
-    const brokenResponse = {
-      ok: true,
-      status: 200,
-      json: async () => {
-        throw new Error('Unexpected end of JSON input');
-      },
-    } as unknown as Response;
-
-    let deleted = true;
-    await act(async () => {
-      deleteRequest.resolve(brokenResponse);
-      deleted = await deletePromise;
-    });
-
-    expect(deleted).toBe(false);
-    expect(result.current.error).toBe('Unexpected end of JSON input');
-    // Wait for non-blocking server reconciliation microtasks to apply
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    // Server reconciliation ensures the already-deleted row is NOT left behind as failed
-    expect(result.current.memories).toEqual([{ type: 'item', text: 'still here' }]);
-  });
-
-  it('preserves item delete ownership when an item delete overlaps its section delete and the section delete fails', async () => {
-    const itemDelete = createDeferred<Response>();
-    const sectionDelete = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        const body = JSON.parse(String(init.body)) as { type?: string };
-        return body.type === 'section' ? sectionDelete.promise : itemDelete.promise;
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [
-      { type: 'section', text: 'Work' },
-      { type: 'item', text: 'x' },
-      { type: 'item', text: 'y' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    // Start deleting item x, then start deleting its parent section Work
-    let itemPromise!: Promise<boolean>;
-    let sectionPromise!: Promise<boolean>;
-    act(() => {
-      itemPromise = result.current.deleteMemory('x', 'item');
-      sectionPromise = result.current.deleteMemory('Work', 'section');
-    });
-
-    // Item delete succeeds (schedules 300ms removal); section delete fails BEFORE the 300ms timer fires
-    await act(async () => {
-      itemDelete.resolve(createJsonResponse({ ok: true }));
-      expect(await itemPromise).toBe(true);
-    });
-    await act(async () => {
-      sectionDelete.resolve(createJsonResponse({ ok: false, error: 'Section delete failed' }, { ok: false, status: 500 }));
-      expect(await sectionPromise).toBe(false);
-    });
-
-    // Work and y un-dim with failed: true, while x stays deleting under itemPromise's ownership
-    expect(result.current.memories[0]).toMatchObject({ type: 'section', text: 'Work', deleting: false, failed: true });
-    expect(result.current.memories[1]).toMatchObject({ type: 'item', text: 'x', deleting: true });
-    expect(result.current.memories[2]).toMatchObject({ type: 'item', text: 'y', deleting: false, failed: true });
-
-    // Once the 300ms timer fires, x is removed while Work and y stay visible
-    await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual(['section:Work', 'item:y']);
-  });
-
-  it('releases the retry guard without waiting for reconciliation and cancels stale reconciliation on retry', async () => {
-    const firstDelete = createDeferred<Response>();
-    const retryDelete = createDeferred<Response>();
-    let reconcileAborted = false;
-    let deleteCalls = 0;
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        deleteCalls += 1;
-        return deleteCalls === 1 ? firstDelete.promise : retryDelete.promise;
-      }
-      if (url.pathname === '/api/memories') {
-        // Reconciliation GET hangs until aborted by retry
-        return new Promise<Response>((_, reject) => {
-          init?.signal?.addEventListener('abort', () => {
-            reconcileAborted = true;
-            reject(new DOMException('Aborted', 'AbortError'));
-          });
-        });
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [{ type: 'item', text: 'retry target' }];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let firstPromise!: Promise<boolean>;
-    act(() => {
-      firstPromise = result.current.deleteMemory('retry target', 'item');
-    });
-
-    // 404 failure resolves immediately even while follow-up reconciliation GET is still pending
-    let firstOutcome = true;
-    await act(async () => {
-      firstDelete.resolve(createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 }));
-      firstOutcome = await firstPromise;
-    });
-    expect(firstOutcome).toBe(false);
-    expect(reconcileAborted).toBe(false);
-
-    // Retrying immediately starts a new DELETE request and aborts the pending reconciliation GET
-    let retryPromise!: Promise<boolean>;
-    act(() => {
-      retryPromise = result.current.deleteMemory('retry target', 'item');
-    });
-    expect(deleteCalls).toBe(2);
-    expect(reconcileAborted).toBe(true);
-
-    await act(async () => {
-      retryDelete.resolve(createJsonResponse({ ok: true }));
-      expect(await retryPromise).toBe(true);
-      vi.advanceTimersByTime(350);
-    });
-    expect(result.current.memories).toEqual([]);
-  });
-
-  it('preserves existing memories when reconciliation GET returns HTTP 500', async () => {
-    const deleteRequest = createDeferred<Response>();
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return deleteRequest.promise;
-      }
-      if (url.pathname === '/api/memories') {
-        return createJsonResponse({ ok: false, error: 'Failed to read MEMORY.md' }, { ok: false, status: 500 });
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [
-      { type: 'item', text: 'unrelated memory' },
-      { type: 'item', text: 'target memory' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    let deletePromise!: Promise<boolean>;
-    act(() => {
-      deletePromise = result.current.deleteMemory('target memory', 'item');
-    });
-
-    await act(async () => {
-      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Memory not found' }, { ok: false, status: 404 }));
-      expect(await deletePromise).toBe(false);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    // Unrelated memory rows are preserved when reconciliation fails with HTTP 500
-    expect(result.current.memories.map((m) => m.text)).toEqual(['unrelated memory', 'target memory']);
-  });
-
-  it('does not transfer confirmed-delete ownership to a surviving duplicate header on post-delete refresh', async () => {
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return createJsonResponse({ ok: true });
-      }
-      if (url.pathname === '/api/memories') {
-        // Post-delete refresh returns only the surviving second section A and its child y
-        return createJsonResponse([
-          { type: 'section', text: 'A' },
-          { type: 'item', text: 'y' },
-        ]);
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    const initialMemories: Memory[] = [
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'x' },
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'y' },
-    ];
-    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
-
-    // Delete first section A and immediately refresh before the 300ms removal timer fires
-    await act(async () => {
-      expect(await result.current.deleteMemory('A', 'section')).toBe(true);
-      await result.current.refresh();
-    });
-
-    expect(result.current.memories).toEqual([
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'y' },
-    ]);
-
-    // When the 300ms timer fires, the surviving second section A must remain intact
-    await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-    expect(result.current.memories).toEqual([
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'y' },
-    ]);
-  });
-
-  it('drops an older reconciliation response when a newer dashboard refresh supersedes it', async () => {
-    const deleteRequest = createDeferred<Response>();
-    const reconcileRequest = createDeferred<Response>();
-    const syncSpy = vi.fn();
-    window.addEventListener(MEMORIES_SYNC_EVENT, syncSpy);
-
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        return deleteRequest.promise;
-      }
-      if (url.pathname === '/api/memories') {
-        return reconcileRequest.promise;
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    try {
-      const initialMemories: Memory[] = [
-        { type: 'item', text: 'keep' },
-        { type: 'item', text: 'gone' },
-      ];
-      const { result, rerender } = renderHook(
-        ({ rows }) => useMemories(rows, 'main'),
-        { initialProps: { rows: initialMemories } },
-      );
-
-      let deletePromise!: Promise<boolean>;
-      act(() => {
-        deletePromise = result.current.deleteMemory('gone', 'item');
-      });
-
-      // 404 kicks off reconciliation GET (which hangs)
-      await act(async () => {
-        deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 }));
-        expect(await deletePromise).toBe(false);
-      });
-
-      // A newer dashboard refresh starts (claiming a newer shared revision) and applies [keep, new]
-      act(() => {
-        claimMemoryRevision('main');
-      });
-      await act(async () => {
-        rerender({ rows: [{ type: 'item', text: 'keep' }, { type: 'item', text: 'new' }] });
-      });
-      expect(result.current.memories.map((m) => m.text)).toEqual(['keep', 'new']);
-
-      // Now the older reconciliation GET finishes with [keep]: it must NOT overwrite [keep, new]
-      await act(async () => {
-        reconcileRequest.resolve(createJsonResponse([{ type: 'item', text: 'keep' }]));
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      expect(result.current.memories.map((m) => m.text)).toEqual(['keep', 'new']);
-      expect(syncSpy).not.toHaveBeenCalled();
-    } finally {
-      window.removeEventListener(MEMORIES_SYNC_EVENT, syncSpy);
+  it('follows an agent that writes all the time at a slower pace, and ends with what it wrote last', async () => {
+    vi.useFakeTimers();
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const { result } = renderHook(() => useMemories('alpha', OPTIONS));
+    await pass(0);
+    for (let i = 0; i < 20; i++) {
+      disk.alpha = `## Note ${i}\n`;
+      act(() => { handleMemoryEvent({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: i }); });
+      await pass(500);
     }
+    await pass(2000);
+    expect(reads.length).toBeLessThan(9);
+    expect(result.current.notes?.memory).toBe('## Note 19\n');
   });
 
-  it('does not transfer unconfirmed deletion ownership to surviving duplicates when a broadcast snapshot arrives before DELETE confirms', async () => {
-    const headerDelete = createDeferred<Response>();
-    const itemDelete = createDeferred<Response>();
+  it('goes on asking for the oldest day that was asked for', async () => {
+    const { result } = await opened();
+    await act(async () => { await result.current.read('2026-08-01'); });
+    await act(async () => { await result.current.read(); });
+    const asked = vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url), 'http://localhost').searchParams.get('from'));
+    expect(asked).toEqual(['2026-10-26', '2026-08-01', '2026-08-01']);
+  });
 
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const url = getRequestUrl(input);
-      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
-        const body = JSON.parse(String(init.body)) as { type?: string };
-        return body.type === 'section' ? headerDelete.promise : itemDelete.promise;
-      }
-      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
-    });
-
-    // Case 1: duplicate headers [A, x, A, y] -> broadcast snapshot [A, y] arrives BEFORE DELETE confirms
-    const initialHeaders: Memory[] = [
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'x' },
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'y' },
-    ];
-    const { result: hdrResult, rerender: rerenderHdr } = renderHook(
-      ({ rows }) => useMemories(rows, 'main'),
-      { initialProps: { rows: initialHeaders } },
-    );
-
-    let headerPromise!: Promise<boolean>;
-    act(() => {
-      headerPromise = hdrResult.current.deleteMemory('A', 'section');
-    });
-
-    // Server broadcasts [A, y] before the DELETE HTTP response arrives
-    await act(async () => {
-      rerenderHdr({
-        rows: [
-          { type: 'section', text: 'A' },
-          { type: 'item', text: 'y' },
-        ],
-      });
-    });
-
-    // DELETE confirms and 300ms removal timer runs: surviving section A must NOT be removed
-    await act(async () => {
-      headerDelete.resolve(createJsonResponse({ ok: true }));
-      expect(await headerPromise).toBe(true);
-      vi.advanceTimersByTime(350);
-    });
-    expect(hdrResult.current.memories).toEqual([
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'y' },
-    ]);
-
-    // Case 2: duplicate items [A, dup, dup] -> broadcast snapshot [A, dup] arrives BEFORE DELETE confirms
-    const initialItems: Memory[] = [
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'dup' },
-      { type: 'item', text: 'dup' },
-    ];
-    const { result: itemResult, rerender: rerenderItem } = renderHook(
-      ({ rows }) => useMemories(rows, 'main'),
-      { initialProps: { rows: initialItems } },
-    );
-
-    let itemPromise!: Promise<boolean>;
-    act(() => {
-      itemPromise = itemResult.current.deleteMemory('dup', 'item');
-    });
-
-    await act(async () => {
-      rerenderItem({
-        rows: [
-          { type: 'section', text: 'A' },
-          { type: 'item', text: 'dup' },
-        ],
-      });
-    });
-
-    await act(async () => {
-      itemDelete.resolve(createJsonResponse({ ok: true }));
-      expect(await itemPromise).toBe(true);
-      vi.advanceTimersByTime(350);
-    });
-    expect(itemResult.current.memories).toEqual([
-      { type: 'section', text: 'A' },
-      { type: 'item', text: 'dup' },
-    ]);
+  it('knows a gateway that does not offer notes', async () => {
+    nextRead.push({ body: { ok: false, code: 'gateway_unsupported', error: 'Not available on this gateway.', memory: null, days: [], daily: 'unavailable' } });
+    const { result } = renderHook(() => useMemories('alpha', OPTIONS));
+    await waitFor(() => expect(result.current.unavailable).toBe(true));
+    expect(result.current.notes).toBeNull();
   });
 });

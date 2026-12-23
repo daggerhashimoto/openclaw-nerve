@@ -6,7 +6,6 @@
  * from then on, so nothing typed in it is lost; while it is hidden it asks the server for nothing.
  */
 
-import './workspace.css';
 import './panel/panel.css';
 import { useState, useCallback, useMemo, lazy, Suspense, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
@@ -19,9 +18,7 @@ import { isModalDialogOpen } from '@/lib/modalDialog';
 import { countsInWords } from '@/lib/text/lists';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { sessionsAwaitingAnswer } from '@/features/questions/questionModel';
-import { PanelLead } from './panel/PanelParts';
-import { PanelContext, ShownContext, usePanel, usePanelLoad, type PanelRequest, type PanelValue } from './panel/panelContext';
-import { PANEL_WORDS, type PanelSource } from './panel/panelLoad';
+import { PanelContext, ShownContext, type PanelRequest, type PanelValue } from './panel/panelContext';
 import { failingCrons, needsOnBoard, needsYou, publishSignals, usePanelSignals } from './panel/signals';
 import { useKept } from './panel/useKept';
 import { useLostConnection } from './panel/useLostConnection';
@@ -34,9 +31,9 @@ import { useSettings } from '@/contexts/SettingsContext';
 import type { Memory } from '@/types';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
 
-const loadMemoryList = () => import('@/features/dashboard/MemoryList');
+const loadMemoryTab = () => import('@/features/memory/MemoryTab');
 const loadTasksTab = () => import('@/features/kanban/TasksTab');
-const MemoryList = lazy(() => loadMemoryList().then(m => ({ default: m.MemoryList })));
+const MemoryTab = lazy(() => loadMemoryTab().then(m => ({ default: m.MemoryTab })));
 const TasksTab = lazy(() => loadTasksTab().then(m => ({ default: m.TasksTab })));
 /** How long after the panel shows the code of the other tabs is fetched, so they open without a connection too. */
 const FETCH_TABS_AFTER_MS = 4000;
@@ -79,18 +76,6 @@ function changingControl(event: SyntheticEvent): Element | null {
   return event.target instanceof Element ? event.target.closest('[data-changes]') : null;
 }
 
-/** Puts the state of a tab in front of what it shows, for the tabs that do not say it themselves yet. */
-function WithState({ source, children }: { source: PanelSource; children: ReactNode }) {
-  const load = usePanelLoad(source);
-  const { compact } = usePanel();
-  return (
-    <>
-      {load.state !== 'ready' && <PanelLead load={load} />}
-      <div className="workspace-pane min-h-0 flex-1" data-compact={compact} hidden={!load.readable}>{children}</div>
-    </>
-  );
-}
-
 interface TabContentProps extends PanelValue {
   name: string;
   /** Its tab was opened once. From then on it stays. */
@@ -123,16 +108,6 @@ interface WorkspacePanelProps {
   /** The list of agents: the first tab. */
   agents: ReactNode;
   workspaceAgentId: string;
-  memories: Memory[];
-  onRefreshMemories: (signal?: AbortSignal) => void | Promise<void>;
-  memoriesLoading?: boolean;
-  memoriesFailed?: boolean;
-  /** Why the last read of the memories failed. */
-  memoriesError?: string | null;
-  /** The name of the agent whose workspace this is, for the words about its memory and files. */
-  workspaceAgentName?: string;
-  /** True when the workspace lives in a remote sandbox (gateway RPC mode). */
-  remoteWorkspace?: boolean;
   /** The panel under the top bar of a phone or a narrow window. */
   compact?: boolean;
   /** Which button of the compact layout opened it: the one for Agents, or the one for the other tabs. */
@@ -156,13 +131,6 @@ interface WorkspacePanelProps {
 export function WorkspacePanel({
   agents,
   workspaceAgentId,
-  workspaceAgentName = 'This agent',
-  memories,
-  onRefreshMemories,
-  memoriesLoading,
-  memoriesFailed,
-  memoriesError,
-  remoteWorkspace = false,
   compact = false,
   opensAt,
   onOpenBoard,
@@ -205,7 +173,7 @@ export function WorkspacePanel({
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      for (const load of [loadMemoryList, loadTasksTab]) void load().catch(() => {});
+      for (const load of [loadMemoryTab, loadTasksTab]) void load().catch(() => {});
     }, FETCH_TABS_AFTER_MS);
     return () => clearTimeout(timer);
   }, []);
@@ -275,13 +243,6 @@ export function WorkspacePanel({
     },
   } : {};
 
-  const memoryTarget = request?.memory;
-  const [dismissedMemory, dismissMemory] = useState<number>();
-  const showMemory = memoryTarget && memoryTarget.agent === workspaceAgentId && request.nonce !== dismissedMemory
-    && focusRequest?.nonce === request.nonce && focusRequest.memory !== undefined;
-  const selectedMemory = showMemory && memories.find(row => row.type === memoryTarget.item.type
-    && row.date === memoryTarget.item.date && row.text === memoryTarget.item.text);
-
   const show = (id: PanelTab, name: string, content: ReactNode) => (
     <TabContent
       name={name}
@@ -321,43 +282,7 @@ export function WorkspacePanel({
       </div>
       <div className="panel-body" ref={body}>
         {show('agents', 'Agents', agents)}
-        {show('memory', 'Memory', (
-          <WithState
-            source={{
-              words: PANEL_WORDS.memory(workspaceAgentName),
-              known: memories.length > 0 || (!memoriesLoading && !memoriesFailed),
-              error: memoriesFailed ? memoriesError || 'Failed to load memories' : null,
-              retry: () => void onRefreshMemories(),
-            }}
-          >
-            {showMemory && (
-              <section key={request.nonce} className="flex h-full flex-col" aria-label="Selected memory">
-                <div className="flex items-center justify-between border-b border-border p-2 text-sm">
-                  <span className="text-muted-foreground">{memoryTarget.item.date ?? 'Saved memory'}</span>
-                  <button type="button" className="shell-chip" onClick={() => dismissMemory(request.nonce)}>All memories</button>
-                </div>
-                <p tabIndex={0} className="overflow-y-auto whitespace-pre-wrap p-3 text-sm leading-relaxed [overflow-wrap:anywhere]">
-                  {selectedMemory ? selectedMemory.text : memoriesLoading ? 'Loading memory…' : 'This memory has changed or is no longer available.'}
-                </p>
-              </section>
-            )}
-            <div className={showMemory ? 'hidden' : 'h-full'}>
-              {workspaceAgentId && (
-                <MemoryList
-                  key={workspaceAgentId}
-                  agentId={workspaceAgentId}
-                  memories={memories}
-                  onRefresh={onRefreshMemories}
-                  isLoading={memoriesLoading}
-                  loadFailed={memoriesFailed}
-                  remoteWorkspace={remoteWorkspace}
-                  hideHeader
-                  compact={compact}
-                />
-              )}
-            </div>
-          </WithState>
-        ))}
+        {show('memory', 'Memory', workspaceAgentId && <MemoryTab agentId={workspaceAgentId} onOpenPath={onOpenPath} />)}
         {show('crons', 'Crons', <CronsTab crons={crons} onOpenSession={onOpenSession} onOpenModels={onOpenCronModels} />)}
         {kanbanVisible && show('tasks', 'Tasks', <TasksTab onOpenBoard={onOpenBoard} onOpenSession={onOpenSession} />)}
         {show('config', 'Config', workspaceAgentId && (

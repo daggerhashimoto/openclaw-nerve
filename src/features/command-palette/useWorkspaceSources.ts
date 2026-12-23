@@ -31,7 +31,6 @@ export function useWorkspaceSources(source?: WorkspaceSearch): Sources | undefin
   const agent = source?.agent;
   const room = source?.room;
   const tasks = source?.showTasks;
-  const loadMemories = source?.loadMemories;
   const key = agent && JSON.stringify([agent, room, tasks]);
   const [snapshot, setSnapshot] = useState<{ key?: string; rows: Sources }>({ rows: {} });
   if (snapshot.key !== key) setSnapshot({ key, rows: {} });
@@ -52,7 +51,6 @@ export function useWorkspaceSources(source?: WorkspaceSearch): Sources | undefin
     let dispose: (() => void) | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     const start = setTimeout(() => {
-      void loadMemories?.();
       void readPaths(agent, signal).then(files => finishRead({ files }), () => finishRead({ files: 'unavailable' }));
       if (tasks) {
         dispose = taskReads.observe(BOARD_TASKS, rows => publish({ tasks: rows }), { notifyOnUnchanged: true });
@@ -72,7 +70,7 @@ export function useWorkspaceSources(source?: WorkspaceSearch): Sources | undefin
       controller.abort();
       dispose?.();
     };
-  }, [agent, key, tasks, loadMemories]);
+  }, [agent, key, tasks]);
 
   return key && key === snapshot.key ? snapshot.rows : undefined;
 }

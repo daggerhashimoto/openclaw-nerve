@@ -262,7 +262,6 @@ vi.mock('@/hooks/useDashboardData', () => ({
       memories: [],
       memoriesLoading: false,
       tokenData: null,
-      refreshMemories: vi.fn(),
     };
   },
 }));

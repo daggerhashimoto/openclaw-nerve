@@ -12,7 +12,7 @@ function scope(): WorkspaceSearch {
   return {
     agent: 'studio', room: 'agent:studio:main', visibleRooms: new Set(['agent:studio:main']),
     tree: new RecentWorkspaces<TreeSnapshot>(), showTasks: false, openPaths: ['docs/release.md'],
-    memories: [{ type: 'item', text: 'Release' }, { type: 'item', text: 'Release failed', failed: true }],
+    memories: [{ type: 'item', text: 'Release' }],
     messages: [{ role: 'assistant', rawText: 'Check the release', html: '', timestamp: new Date(), msgId: '12' }],
     onMessage: vi.fn(), onPath: vi.fn(), onTask: vi.fn(), onMemory: vi.fn(),
   };

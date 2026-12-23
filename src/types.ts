@@ -38,24 +38,6 @@ export interface Memory {
   type: 'section' | 'item' | 'daily';
   text: string;
   date?: string;
-  /** Temporary ID for optimistic updates */
-  tempId?: string;
-  /** True while the operation is pending confirmation */
-  pending?: boolean;
-  /** True if the operation failed (for error display before removal) */
-  failed?: boolean;
-  /** True if this memory is being deleted (fade out animation) */
-  deleting?: boolean;
-}
-
-/** Memory category types for storing new memories */
-export type MemoryCategory = 'preference' | 'fact' | 'decision' | 'entity' | 'other';
-
-/** API response for memory operations */
-export interface MemoryApiResponse {
-  ok: boolean;
-  error?: string;
-  result?: unknown;
 }
 
 /** The date ranges the usage panel offers. Each ends today. */

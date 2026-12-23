@@ -34,7 +34,6 @@ export interface WorkspaceSearch extends Omit<SearchScope, 'paths' | 'tasks'> {
   showTasks: boolean;
   memoriesFailed?: boolean;
   memoriesLoading?: boolean;
-  loadMemories?: () => Promise<void>;
   history?: { more: boolean; state: 'idle' | 'loading' | 'error'; read: () => boolean };
 }
 
@@ -167,7 +166,7 @@ export function workspaceResults(commands: Command[], input: string, scope: Sear
       });
     }
     for (const memory of scope.memories) {
-      if (memory.pending || memory.failed || memory.deleting || !matches(memory.text)) continue;
+      if (!matches(memory.text)) continue;
       add({
         // Polling recreates each object. Use the same fields as the memory viewer
         // so a refresh preserves selection but a changed item cannot take its place.

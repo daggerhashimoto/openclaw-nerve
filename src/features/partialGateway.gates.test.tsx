@@ -15,7 +15,7 @@ vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => ({ connectionState: 'connected', rpc: gatewayMock.rpc, subscribe: gatewayMock.subscribe }),
 }));
 vi.mock('@/contexts/SessionContext', () => ({
-  useSessionContext: () => ({ sessions: [], agentName: 'Atlas', currentSession: '', refreshSessions: vi.fn() }),
+  useSessionContext: () => ({ sessions: [], identityNames: {}, agentName: 'Atlas', currentSession: '', sessionsReady: true, refreshSessions: vi.fn() }),
 }));
 vi.mock('@/features/dashboard/useLimits', () => ({
   useLimits: () => ({ codexLimits: null, claudeLimits: null, codexLastChecked: null, claudeLastChecked: null }),
@@ -181,21 +181,25 @@ describe('Gateway restart control (gateway.restart.request)', () => {
 
 describe('Memory tab on a workspace that lives on the gateway (agents.files.get)', () => {
   async function renderMemory() {
-    const { MemoryList } = await import('@/features/dashboard/MemoryList');
-    render(<MemoryList agentId="main" memories={[]} onRefresh={() => {}} remoteWorkspace />);
+    const answer = { ok: true, memory: '## Notes\n- One\n', days: [], older: false, daily: 'unavailable' };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(answer)));
+    const { MemoryTab } = await import('@/features/memory/MemoryTab');
+    render(<MemoryTab agentId="main" />);
   }
+  afterEach(() => vi.unstubAllGlobals());
 
   it.each(cases)('keeps the sandboxed-workspace note when the gateway %s', async (_label, methods) => {
     act(() => publishGatewayMethods(methods));
     await renderMemory();
-    expect(screen.getByText('Sandboxed workspace')).toBeInTheDocument();
+    expect(await screen.findByText(/workspace is in a sandbox/)).toBeInTheDocument();
+    expect(screen.queryByText('One')).not.toBeInTheDocument();
   });
 
   it('says the gateway does not offer memory when it lists no agents.files.get', async () => {
     act(() => publishGatewayMethods(ALL_BUT('agents.files.get')));
     await renderMemory();
-    expect(screen.getByText('Not available on this gateway')).toBeInTheDocument();
-    expect(screen.queryByText('Sandboxed workspace')).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Memory is not available here' })).toBeInTheDocument();
+    expect(screen.queryByText(/workspace is in a sandbox/)).not.toBeInTheDocument();
   });
 });
 

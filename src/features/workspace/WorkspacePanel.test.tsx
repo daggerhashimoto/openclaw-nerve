@@ -32,6 +32,8 @@ vi.mock('./tabs', () => ({
   },
 }));
 
+vi.mock('@/features/memory/MemoryTab', () => ({ MemoryTab: ({ agentId }: { agentId: string }) => <div data-testid="memory-tab">memory:{agentId}</div> }));
+
 vi.mock('./hooks/useCrons', () => ({
   useCrons: (options?: { active?: boolean }) => mockUseCrons(options),
 }));
@@ -57,7 +59,7 @@ function RunNow() {
 
 const openTab = () => screen.getByRole('tab', { selected: true }).textContent;
 const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
-const props = { agents: <div data-testid="agents" />, workspaceAgentId: 'alpha', memories: [], onRefreshMemories: vi.fn() };
+const props = { agents: <div data-testid="agents" />, workspaceAgentId: 'alpha' };
 
 /** A tab was open when the page was left. */
 function remember(name: string) {

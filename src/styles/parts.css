@@ -1052,7 +1052,9 @@ html[data-theme="light"] {
     font: inherit;
     letter-spacing: inherit;
     color: var(--color-heading);
-    white-space: nowrap;
+    /* It moves to a line of its own first, and breaks only where that is too short as well */
+    text-align: start;
+    overflow-wrap: anywhere;
     cursor: pointer;
   }
   .setting svg {

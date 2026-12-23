@@ -39,6 +39,8 @@
   .config-row,
   .skill-row {
     position: relative;
+    /* Names of files, programs and settings are one word each, and as long as they like */
+    overflow-wrap: anywhere;
   }
   .config-row {
     display: flex;
@@ -79,7 +81,6 @@
   .config-name,
   .skill-name {
     color: var(--color-heading);
-    overflow-wrap: anywhere;
   }
   .config-row[data-missing] .config-name,
   .skill-row:not([data-ready]) .skill-name {
@@ -236,9 +237,6 @@
   .skill-more dt {
     color: var(--color-muted-foreground);
   }
-  .skill-more dd {
-    overflow-wrap: anywhere;
-  }
   .skill-more code {
     font-family: var(--font-mono);
     font-size: 0.93em;
@@ -292,6 +290,7 @@
   line-height: calc(26 * var(--u));
   letter-spacing: -0.012em;
   text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 .config-lead {
   font-family: var(--font-serif);

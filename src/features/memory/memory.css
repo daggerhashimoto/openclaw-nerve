@@ -165,6 +165,7 @@
     margin-top: calc(10 * var(--u));
   }
   .memory-entry-name {
+    overflow-wrap: anywhere;
     padding-block: calc(8 * var(--u)) calc(2 * var(--u));
   }
   .memory-line {

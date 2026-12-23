@@ -3,6 +3,11 @@
  * sentence. --u is one pixel of the design at a text size of 15; --cell is half an hour of a lane.
  */
 
+/* The name of a model, a channel or a chat can be one long word */
+.crons :is(.type-small, .type-text) {
+  overflow-wrap: anywhere;
+}
+
 /*
  * Small type stands on lines of 19.5 here and the names of the starters on 22.5, half a pixel off the
  * type classes, or a long day would drift from its measure. Outside the layers, so that it reaches the

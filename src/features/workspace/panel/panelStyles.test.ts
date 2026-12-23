@@ -25,3 +25,21 @@ describe('the ground of the panel', () => {
     expect(files.filter((file) => /\bpaper-ground\b/.test(read(file)))).toEqual([]);
   });
 });
+
+/** The names of models, channels, files, programs and headings can be one word that is wider than the panel. */
+describe('a long word breaks', () => {
+  it.each([
+    ['features/workspace/panel/panel.css', '.panel-lead'],
+    ['features/workspace/crons/crons.css', '.crons :is(.type-small, .type-text)'],
+    ['features/workspace/crons/crons.css', '.cron-said'],
+    ['features/workspace/config/config.css', '.skill-row'],
+    ['features/workspace/config/config.css', '.config-row'],
+    ['features/workspace/config/config.css', '.config-text'],
+    ['features/memory/memory.css', '.memory-entry-name'],
+    ['styles/parts.css', '.setting'],
+  ])('in %s, %s', (file, selector) => {
+    const rule = ruleOf(file, selector);
+    expect(rule).toContain('overflow-wrap: anywhere');
+    expect(rule).not.toContain('white-space: nowrap');
+  });
+});

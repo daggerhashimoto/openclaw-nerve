@@ -213,6 +213,8 @@
   .panel-lead {
     display: flex;
     flex-wrap: wrap;
+    /* A name in it can be one long word */
+    overflow-wrap: anywhere;
     align-items: center;
     gap: calc(12 * var(--u)) calc(16 * var(--u));
     /* Lines of 23.92 and 19.5: the parts below stand where they stand on the screens, to the half pixel */

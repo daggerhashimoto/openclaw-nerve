@@ -1,4 +1,4 @@
-import { formatDayClock } from '@/lib/timeWords';
+import { formatWhen } from '@/lib/timeWords';
 import type { PaneState } from '@/lib/paneState';
 
 /** What a row of the agents list knows about its chat. */
@@ -33,7 +33,7 @@ export interface RowNote {
  * review, new reply. A chat at rest says nothing.
  */
 export function rowNote({ failed, asks, approves, works, reviews, replied }: RowSignals, now: number): RowNote | null {
-  if (failed) return { kind: 'failed', lamp: 'error', words: failed.at === undefined ? 'failed' : `failed ${formatDayClock(failed.at, now)}` };
+  if (failed) return { kind: 'failed', lamp: 'error', words: failed.at === undefined ? 'failed' : `failed ${formatWhen(failed.at, now)}` };
   if (asks) return { kind: 'asks', lamp: 'operator', words: 'asks you' };
   if (approves) return { kind: 'approve', lamp: 'operator', words: 'to approve' };
   if (works) return { kind: 'works', lamp: 'live', words: 'working', since: works.since };

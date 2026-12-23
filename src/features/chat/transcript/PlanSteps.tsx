@@ -5,7 +5,7 @@ import { WordButton } from '@/components/ui/WordButton';
 import type { ProgressCard } from '@/features/progress/cardModel';
 import { summarizeProgress } from '@/features/progress/cardModel';
 import type { SessionPlan } from '@/features/progress/SessionPlan';
-import { formatDayClock, formatDuration } from '@/lib/timeWords';
+import { formatWhen, formatDuration } from '@/lib/timeWords';
 import { RunTime } from '../components/RunClock';
 import { measureInWords, placeOnPlan, type PlannedStep } from './planSteps';
 import type { CommandDecision } from './run';
@@ -188,7 +188,7 @@ export function PausedPlan({ plan }: { plan: SessionPlan }) {
             </Steps>
           )}
           <PlanNotes card={card} />
-          {card.updatedAt !== undefined && <p className="plan-notes">Updated {formatDayClock(card.updatedAt, openedAt)}</p>}
+          {card.updatedAt !== undefined && <p className="plan-notes">Updated {formatWhen(card.updatedAt, openedAt)}</p>}
         </div>
       )}
       <PlanTrouble plan={plan} />

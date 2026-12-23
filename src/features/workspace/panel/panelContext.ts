@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SyntheticEvent } from 'react';
 import { useMinute } from '@/hooks/useMinute';
 import type { ToastMessage } from '@/hooks/useToast';
-import { formatDayClock } from '@/lib/timeWords';
+import { formatWhen } from '@/lib/timeWords';
 import type { Memory } from '@/types';
 import type { PanelTab } from '../sidePanelState';
 import { panelLoadOf, type PanelLoad, type PanelSource } from './panelLoad';
@@ -64,7 +64,7 @@ export function usePanelLoad(source: PanelSource): PanelLoad {
   const now = useMinute();
   const failed = source.error !== undefined && source.error !== null && source.error !== '';
   const slow = useSlow(active && source.offered !== false && !source.known && !failed);
-  const cutSince = lost.since === null ? null : formatDayClock(lost.since, now);
+  const cutSince = lost.since === null ? null : formatWhen(lost.since, now);
   return panelLoadOf(source, { cutSince, trying: lost.trying, slow });
 }
 

@@ -6,7 +6,7 @@ import { contextPercent, fmtK } from '@/lib/formatting';
 import { DEFAULT_CONTEXT_LIMIT } from '@/lib/constants';
 import { cn } from '@/lib/utils';
 import { useMinute } from '@/hooks/useMinute';
-import { formatDayClock } from '@/lib/timeWords';
+import { formatWhen } from '@/lib/timeWords';
 import { isSessionLive, paneStateFor, paneStateLabel } from '@/lib/paneState';
 import { getRootAgentId } from './sessionKeys';
 import { getSessionType } from './sessionTree';
@@ -214,7 +214,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
               value={`${session.inputTokens != null ? fmtK(session.inputTokens) : 'n/a'} / ${session.outputTokens != null ? fmtK(session.outputTokens) : 'n/a'}`}
             />
           )}
-          {Number.isFinite(lastActive) && <InfoRow label="Last active" mono value={formatDayClock(lastActive, now)} />}
+          {Number.isFinite(lastActive) && <InfoRow label="Last active" mono value={formatWhen(lastActive, now)} />}
           {session.channel && <InfoRow label="Channel" value={session.channel} />}
           <InfoRow label="Now" value={running && doing ? doing : status} />
           {running && sessionType !== 'subagent' && <ProgressPreview session={session} />}

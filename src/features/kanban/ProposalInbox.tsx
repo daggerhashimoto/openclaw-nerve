@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useChanges } from '@/features/workspace/panel';
 import { useMinute } from '@/hooks/useMinute';
-import { formatDayClock } from '@/lib/timeWords';
+import { formatWhen } from '@/lib/timeWords';
 import type { KanbanProposal } from './hooks/useProposals';
 import { getTaskPriority, priorityWord } from './tone';
 
@@ -22,7 +22,7 @@ const listOf = (value: unknown) => (Array.isArray(value) ? value.filter((one): o
 function ProposalWords({ proposal, taskTitles }: { proposal: KanbanProposal; taskTitles: Record<string, string> }) {
   const { type, payload } = proposal;
   const now = useMinute();
-  const when = <span className="type-mono">{formatDayClock(proposal.proposedAt, now)}</span>;
+  const when = <span className="type-mono">{formatWhen(proposal.proposedAt, now)}</span>;
   if (type === 'create') {
     const priority = priorityWord(textOf(payload.priority)) && `${getTaskPriority(textOf(payload.priority))} priority`;
     const words = ['New task', priority, listOf(payload.labels).join(', ')].filter(Boolean).join(', ');

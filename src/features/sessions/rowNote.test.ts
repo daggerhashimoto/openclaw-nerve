@@ -28,6 +28,10 @@ describe('rowNote', () => {
     }
   });
 
+  it('says the date of a failure that is a week old or more, never a weekday that could be this week', () => {
+    expect(rowNote({ failed: { at: at(10, 26, 3) } }, NOW)?.words).toBe('failed 3 Nov');
+  });
+
   it('names no time that is not recorded, and the day when it was another one', () => {
     expect(rowNote({ failed: {} }, NOW)?.words).toBe('failed');
     expect(rowNote({ failed: { at: at(7, 57, 21) } }, NOW)?.words).toBe('failed Sat 07:57');

@@ -1,5 +1,5 @@
 export { KanbanPanel } from './KanbanPanel';
-export { KanbanQuickView } from './KanbanQuickView';
+export { TasksTab } from './TasksTab';
 export { useKanban } from './hooks/useKanban';
 export type { KanbanFilters } from './hooks/useKanban';
 export type { CreateTaskPayload, UpdateTaskPayload } from './lib/taskRequests';

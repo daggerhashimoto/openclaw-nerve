@@ -13,12 +13,12 @@ export interface Standing {
   tone?: 'live' | 'operator' | 'failed';
 }
 
-/** One sentence on where a task stands, under its title. */
-export function standingOf(task: KanbanTask, state: TaskState, person: TaskPerson, now: number): Standing {
+/** One sentence on where a task stands, under its title. `forCommand`: it asks for an OK, not for an answer. */
+export function standingOf(task: KanbanTask, state: TaskState, person: TaskPerson, now: number, forCommand = false): Standing {
   const agent = person.kind === 'agent' ? person.name : null;
   switch (state) {
     case 'working': return { text: `${agent ?? 'An agent'} is working on it.`, tone: 'live' };
-    case 'asks': return { text: `${agent ?? 'The agent'} asks you something.`, tone: 'operator' };
+    case 'asks': return forCommand ? { text: `${agent ?? 'The agent'} needs your OK for a command.`, tone: 'operator' } : { text: `${agent ?? 'The agent'} asks you something.`, tone: 'operator' };
     case 'review': return { text: agent ? `${agent} is waiting for your review.` : 'It waits for your review.', tone: 'operator' };
     case 'failed': return { text: `${agent ?? 'The agent'} did not finish it.`, tone: 'failed' };
     case 'missing': return { text: `${agent ?? 'The agent'} finished, but the answer could not be read.`, tone: 'failed' };

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Lamp } from '@/components/ui/Lamp';
+import { useChanges } from '@/features/workspace/panel';
 import { useMinute } from '@/hooks/useMinute';
 import { formatDayClock } from '@/lib/timeWords';
 import type { KanbanProposal } from './hooks/useProposals';
@@ -59,6 +59,7 @@ function ProposalRow({ proposal, highlighted, taskTitles, onApprove, onReject }:
   onApprove: (id: string) => void | Promise<void>;
   onReject: (id: string) => void | Promise<void>;
 }) {
+  const changes = useChanges();
   const [acting, setActing] = useState<'approve' | 'reject' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const row = useRef<HTMLLIElement>(null);
@@ -89,8 +90,8 @@ function ProposalRow({ proposal, highlighted, taskTitles, onApprove, onReject }:
         {error && <p role="alert" className="type-small text-red-text [overflow-wrap:anywhere]">{error}</p>}
       </div>
       <div className="flex gap-[0.5333rem]">
-        <Button size="row" aria-label="Approve proposal" title="Approve" busy={acting === 'approve'} onClick={() => void answer('approve', onApprove)}>Approve</Button>
-        <Button size="row" variant="quiet" aria-label="Reject proposal" title="Reject" busy={acting === 'reject'} onClick={() => void answer('reject', onReject)}>Reject</Button>
+        <Button {...changes} size="row" aria-label="Approve proposal" title="Approve" busy={acting === 'approve'} onClick={() => void answer('approve', onApprove)}>Approve</Button>
+        <Button {...changes} size="row" variant="quiet" aria-label="Reject proposal" title="Reject" busy={acting === 'reject'} onClick={() => void answer('reject', onReject)}>Reject</Button>
       </div>
     </li>
   );
@@ -126,15 +127,3 @@ export const ProposalInbox = memo(function ProposalInbox({ proposals, onApprove,
     </ul>
   );
 });
-
-/** The lamp and the count on the button that opens the inbox. */
-export function ProposalCount({ count, failed }: { count: number; failed: boolean }) {
-  if (failed) return <Lamp state="error" />;
-  if (count === 0) return null;
-  return (
-    <>
-      <Lamp state="operator" />
-      <span className="type-mono text-operator-text">{count}</span>
-    </>
-  );
-}

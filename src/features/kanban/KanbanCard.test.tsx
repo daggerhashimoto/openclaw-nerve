@@ -6,6 +6,7 @@ import type { ProgressStep } from '@/features/progress/cardModel';
 import type { GranularAgentState } from '@/types';
 import { KanbanCard, type KanbanCardProps } from './KanbanCard';
 import type { TaskPerson } from './lib/people';
+import { publishSignals, resetSignals } from '@/features/workspace/panel/signals';
 import { resetReviewResults } from './hooks/useReviewResult';
 import { makeTask, running } from './testTasks';
 
@@ -49,6 +50,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
   Object.assign(world, { prompts: [], steps: null, asked: [], agentStatus: {} });
   resetReviewResults();
+  resetSignals();
 });
 
 describe('a card on the board', () => {
@@ -222,7 +224,7 @@ describe('a low card', () => {
 
 describe('the result on a card in Review', () => {
   const reviewed = makeTask({ status: 'review', assignee: 'agent:ada', descriptionPreview: 'Fix the test.', resultAt: 5 });
-  const answers = (result: string | null) => vi.fn((_url: string) => Promise.resolve(
+  const answers = (result: string | null) => vi.fn<(url: string) => Promise<Response>>(() => Promise.resolve(
     new Response(JSON.stringify(result === null ? { error: 'not_found' } : { ...reviewed, result }), { status: result === null ? 404 : 200 }),
   ));
 
@@ -261,5 +263,23 @@ describe('the result on a card in Review', () => {
     draw({ task: makeTask({ status: 'review', descriptionPreview: 'Look at it.' }) });
     expect(screen.getByText('Look at it.')).toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('a run that is held by a command', () => {
+  it('says that it needs your OK, and opens its task', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { card, onOpen } = draw({ task: working });
+    expect(card).toHaveAttribute('data-edge', 'live');
+    act(() => publishSignals({ approvals: ['agent:ada:subagent:1'] }));
+    expect(card).toHaveAttribute('data-edge', 'operator');
+    expect(card).toHaveTextContent('Waits for your OK on a command');
+    expect(card).toHaveTextContent('needs your OK');
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    expect(onOpen).toHaveBeenCalled();
+    // A question comes first: it can be answered right there
+    world.prompts = [prompt('agent:ada:subagent:1')];
+    act(() => publishSignals({ approvals: ['agent:ada:subagent:1', 'other'] }));
+    expect(screen.getByRole('button', { name: 'Answer' })).toBeInTheDocument();
   });
 });

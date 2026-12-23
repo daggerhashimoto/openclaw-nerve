@@ -1,6 +1,8 @@
 /**
  * Where a card in the hand would land, and where every other card goes to make room. Only numbers:
  * the lanes are measured once at rest, so cards that still slide never change the answer.
+ *
+ * Here for lanes that stand side by side, as on the board. For lanes on top of each other: stack.ts.
  */
 export interface CardBox {
   id: string;
@@ -13,11 +15,19 @@ export interface LaneBox {
   status: string;
   left: number;
   right: number;
+  top: number;
+  bottom: number;
   /** Where its cards start, and how wide they are. */
   x: number;
   y: number;
   width: number;
   cards: CardBox[];
+  /** The lower edge of the room it keeps for its cards. */
+  floor: number;
+  /** What stands under its cards, with the gap above it. */
+  under: number;
+  /** Its cards are put away. It still takes one, on top. */
+  folded: boolean;
   /** Cards above the first one that is drawn, when the lane shows a later page of them. */
   before: number;
   /** All of its cards, the hidden ones too. */
@@ -38,15 +48,36 @@ export interface Arrangement {
   shifts: Map<string, number>;
   /** How far what stands under the cards of a lane moves, by lane. */
   feet: number[];
+  /** How far each lane moves down as a whole, by lane. */
+  lanes: number[];
+  /** How much taller the lane under the card gets. */
+  grown: number;
   /** The lowest edge of all lanes, for a board that has to grow. */
   end: number;
 }
 
-function others(lane: LaneBox, id: string): CardBox[] {
+/** How the lanes lie decides where a card would land, and how it is held. Lengths in design pixels. */
+export interface LaneLayout {
+  spotAt(lanes: readonly LaneBox[], point: { x: number; y: number; head: number }, held: { id: string; height: number }, now: Spot, gap: number): Spot;
+  arrange(lanes: readonly LaneBox[], held: { id: string; height: number }, spot: Spot, gap: number): Arrangement;
+  stepFrom(lanes: readonly LaneBox[], id: string, now: Spot, key: string): Spot | null;
+  /** What shows at a place: the pointer, or the middle of the card. */
+  points: 'pointer' | 'card';
+  /** Degrees a held card leans, how many more it can with speed, and how much of that a pixel gives. */
+  lean: { least: number; more: number; perPixel: number };
+  /** A drop this far beside the lanes still counts as one on them. */
+  outside: { x: number; y: number };
+  /** The least room between a held card and what it is held over: at its sides, above and below it. */
+  inset: { side: number; above: number; below: number };
+  /** Moved by keys, the card lies this far off its place. */
+  floats: { x: number; y: number; lean: number };
+}
+
+export function others(lane: LaneBox, id: string): CardBox[] {
   return lane.cards.filter((card) => card.id !== id);
 }
 
-function lastIndex(lane: LaneBox, id: string): number {
+export function lastIndex(lane: LaneBox, id: string): number {
   return others(lane, id).length;
 }
 
@@ -96,7 +127,7 @@ export function arrange(lanes: readonly LaneBox[], held: { id: string; height: n
     feet.push(y - (last ? last.y + last.height + gap : lane.y));
     end = Math.max(end, y);
   });
-  return { ...place, shifts, feet, end };
+  return { ...place, shifts, feet, lanes: lanes.map(() => 0), grown: 0, end };
 }
 
 const STEPS: Record<string, readonly [lane: number, index: number]> = {
@@ -114,3 +145,14 @@ export function stepFrom(lanes: readonly LaneBox[], id: string, now: Spot, key: 
   const index = Math.max(0, Math.min(lastIndex(lanes[lane], id), now.index + step[1]));
   return { lane, index };
 }
+
+export const SIDE_BY_SIDE: LaneLayout = {
+  spotAt,
+  arrange,
+  stepFrom,
+  points: 'pointer',
+  lean: { least: 1.4, more: 5, perPixel: 0.12 },
+  outside: { x: 20, y: 20 },
+  inset: { side: 0, above: 4, below: 4 },
+  floats: { x: 8, y: -10, lean: 1.2 },
+};

@@ -3,22 +3,20 @@
  * so nothing is drawn again while a card travels over a board of hundreds. React hears of it only
  * when the place changes that a drop would take.
  *
- * The board marks its parts: data-lane, data-list, data-card, data-foot (what stands under the
- * cards), and `slot`, the hatched mark. The lanes scroll together in `scroller`.
+ * The board marks its parts: data-lane (with data-folded while its cards are put away), data-list,
+ * data-first (what stands above the cards), data-card, data-foot (what stands under them), and
+ * `slot`, the hatched mark. The lanes scroll together in `scroller`. A lane that moves as a whole or
+ * grows learns by how much from --lane-by and --lane-grown: its own element stays, for it can hold
+ * the card in the hand.
  */
 import { isStill, MOTION } from '@/lib/motion';
-import { arrange, spotAt, stepFrom, type LaneBox, type Spot } from './places';
+import type { LaneBox, LaneLayout, Spot } from './places';
 
 /** In design pixels, as the rest of the screen is measured: see --u in parts.css. */
-const LEAN = 1.4;
-const LEAN_MORE = 5;
-const LEAN_PER_PIXEL = 0.12;
 const SIDE_ZONE = 44;
 const FOOT_ZONE = 48;
 const SIDE_SPEED = 540;
 const FOOT_SPEED = 480;
-/** A drop this far beside the board still counts as one on it. */
-const OUTSIDE = 20;
 const FRAME = 1000 / 60;
 
 export interface CarryHost {
@@ -37,6 +35,11 @@ export interface CarriedTo {
 
 const cardsIn = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLElement>('[data-card]'));
 
+function setLength(element: HTMLElement, name: string, pixels: number) {
+  if (pixels) element.style.setProperty(name, `${pixels}px`);
+  else element.style.removeProperty(name);
+}
+
 function measure({ board }: CarryHost): { lanes: LaneBox[]; gap: number; head: number } {
   // A card under the pointer has risen, and a card that still slides is not where it belongs
   board.dataset.measuring = '';
@@ -50,6 +53,8 @@ function measure({ board }: CarryHost): { lanes: LaneBox[]; gap: number; head: n
     const style = getComputedStyle(list);
     const left = Number.parseFloat(style.paddingLeft) || 0;
     const right = Number.parseFloat(style.paddingRight) || 0;
+    const first = list.querySelector<HTMLElement>('[data-first]')?.getBoundingClientRect();
+    const foot = list.querySelector<HTMLElement>('[data-foot]')?.getBoundingClientRect();
     gap = Number.parseFloat(style.rowGap) || 0;
     head = inner.top - box.top;
     const cards = cardsIn(list).map((card) => {
@@ -60,10 +65,15 @@ function measure({ board }: CarryHost): { lanes: LaneBox[]; gap: number; head: n
       status: element.dataset.lane ?? '',
       left: box.left - origin.left,
       right: box.right - origin.left,
+      top: box.top - origin.top,
+      bottom: box.bottom - origin.top,
       x: inner.left - origin.left + left,
-      y: cards[0]?.y ?? inner.top - origin.top + (Number.parseFloat(style.paddingTop) || 0),
+      y: cards[0]?.y ?? (first ? first.bottom + gap : inner.top + (Number.parseFloat(style.paddingTop) || 0)) - origin.top,
       width: inner.width - left - right,
       cards,
+      floor: inner.bottom - origin.top,
+      under: foot ? foot.height + gap : 0,
+      folded: element.dataset.folded !== undefined,
       before: Number(list.dataset.before) || 0,
       count: Number(list.dataset.count) || cards.length,
     };
@@ -76,6 +86,7 @@ export class Carry {
   readonly id: string;
   readonly byKey: boolean;
   private host: CarryHost;
+  private layout: LaneLayout;
   private onPlace: (place: CarriedTo) => void;
   private element: HTMLElement;
   private lanes: LaneBox[];
@@ -104,18 +115,21 @@ export class Carry {
   private frame = 0;
   private last = 0;
   private tall: number;
+  /** The room the board keeps under its lanes. */
+  private tail: number;
   private wide: number;
   private unit: number;
   private ended = false;
 
   /** Picks a card up. `point` is where it was grabbed; without one it is moved by keys. */
-  static lift(host: CarryHost, id: string, point: { x: number; y: number } | null, onPlace: (place: CarriedTo) => void): Carry | null {
+  static lift(host: CarryHost, layout: LaneLayout, id: string, point: { x: number; y: number } | null, onPlace: (place: CarriedTo) => void): Carry | null {
     const element = cardsIn(host.board).find((card) => card.dataset.card === id);
-    return element ? new Carry(host, element, point, onPlace) : null;
+    return element ? new Carry(host, layout, element, point, onPlace) : null;
   }
 
-  private constructor(host: CarryHost, element: HTMLElement, point: { x: number; y: number } | null, onPlace: (place: CarriedTo) => void) {
+  private constructor(host: CarryHost, layout: LaneLayout, element: HTMLElement, point: { x: number; y: number } | null, onPlace: (place: CarriedTo) => void) {
     this.host = host;
+    this.layout = layout;
     this.element = element;
     this.id = element.dataset.card ?? '';
     this.byKey = point === null;
@@ -139,6 +153,7 @@ export class Carry {
       : { x: 0, y: 0 };
     this.tall = host.board.offsetHeight;
     this.wide = host.board.offsetWidth;
+    this.tail = Number.parseFloat(getComputedStyle(host.board).paddingBottom) || 0;
     host.board.dataset.carrying = this.byKey ? 'keys' : 'hand';
     this.aim(this.home, true);
     if (point) {
@@ -176,7 +191,7 @@ export class Carry {
     const { board, slot } = this.host;
     const jumped = first || spot.lane !== this.spot.lane;
     this.spot = spot;
-    const { x, y, shifts, feet, end } = arrange(this.lanes, { id: this.id, height: this.rest.height }, spot, this.gap);
+    const { x, y, shifts, feet, lanes, grown, end } = this.layout.arrange(this.lanes, { id: this.id, height: this.rest.height }, spot, this.gap);
     this.place = { x, y };
     this.shifts = shifts;
     this.slide();
@@ -184,13 +199,18 @@ export class Carry {
       const lane = this.lanes.findIndex(({ status }) => status === foot.closest<HTMLElement>('[data-lane]')?.dataset.lane);
       foot.style.transform = feet[lane] ? `translateY(${feet[lane]}px)` : '';
     });
+    board.querySelectorAll<HTMLElement>('[data-lane]').forEach((element) => {
+      const lane = this.lanes.findIndex(({ status }) => status === element.dataset.lane);
+      setLength(element, '--lane-by', lanes[lane]);
+      setLength(element, '--lane-grown', lane === spot.lane ? grown : 0);
+    });
     // To another lane the mark jumps; within one it goes along with the cards
     slot.style.transition = jumped ? 'none' : '';
     slot.style.width = `${this.lanes[spot.lane].width}px`;
     slot.style.height = `${this.rest.height}px`;
     slot.style.transform = `translate(${x}px, ${y}px)`;
     // A lane that got longer pushes the board down, so the card is never over its end
-    const height = `${Math.max(this.tall, end + 2 * this.gap)}px`;
+    const height = `${Math.max(this.tall, end + Math.max(2 * this.gap, this.tail))}px`;
     if (board.style.minHeight !== height) {
       board.style.minHeight = height;
       // That can bring in a scrollbar and narrow every lane, so the places are read again
@@ -233,7 +253,8 @@ export class Carry {
   /** The pointer went somewhere, in window coordinates. */
   follow(x: number, y: number) {
     if (this.ended || this.byKey) return;
-    if (this.pointer) this.want = Math.max(-LEAN_MORE, Math.min(LEAN_MORE, this.want + ((x - this.pointer.x) / this.unit) * LEAN_PER_PIXEL));
+    const { more, perPixel } = this.layout.lean;
+    if (this.pointer) this.want = Math.max(-more, Math.min(more, this.want + ((x - this.pointer.x) / this.unit) * perPixel));
     // The next frame takes it from here, however many moves come before it
     this.pointer = { x, y };
   }
@@ -244,15 +265,24 @@ export class Carry {
     const { board, scroller } = this.host;
     const { view } = this;
     const at = { x: pointer.x - view.left + scroller.scrollLeft, y: pointer.y - view.top + scroller.scrollTop };
-    // The card stays whole in sight at the top, where the board ends under the strip above it
-    this.x = Math.max(0, Math.min(board.offsetWidth - this.rest.width, at.x - this.grab.x));
-    this.y = Math.max(scroller.scrollTop + 4, Math.min(board.offsetHeight - this.rest.height - 4, at.y - this.grab.y));
-    const out = OUTSIDE * this.unit;
-    if (pointer.x < view.left - out || pointer.x > view.right + out || pointer.y < view.top - out || pointer.y > view.bottom + out) {
+    const { layout, unit } = this;
+    const side = layout.inset.side * unit;
+    const above = layout.inset.above * unit;
+    const below = layout.inset.below * unit;
+    const byCard = layout.points === 'card';
+    // The card stays whole in sight at the top, where the board ends under the strip above it. A card
+    // that shows its place by itself stays in sight at the foot too, with its label
+    const lowest = byCard ? scroller.scrollTop + scroller.clientHeight : board.offsetHeight;
+    this.x = Math.max(side, Math.min(board.offsetWidth - this.rest.width - side, at.x - this.grab.x));
+    this.y = Math.max(scroller.scrollTop + above, Math.min(lowest - this.rest.height - below, at.y - this.grab.y));
+    const outX = layout.outside.x * unit;
+    const outY = layout.outside.y * unit;
+    if (pointer.x < view.left - outX || pointer.x > view.right + outX || pointer.y < view.top - outY || pointer.y > view.bottom + outY) {
       this.aim(this.home);
       return;
     }
-    this.aim(spotAt(this.lanes, { ...at, head: scroller.scrollTop + this.head }, { id: this.id, height: this.rest.height }, this.spot, this.gap));
+    const y = byCard ? this.y + this.rest.height / 2 : at.y;
+    this.aim(layout.spotAt(this.lanes, { x: at.x, y, head: scroller.scrollTop + this.head }, { id: this.id, height: this.rest.height }, this.spot, this.gap));
   }
 
   private tick = (now: number) => {
@@ -260,7 +290,7 @@ export class Carry {
     const passed = this.last === 0 ? FRAME : Math.min(100, now - this.last);
     this.last = now;
     const beats = passed / FRAME;
-    const lean = isStill() ? 0 : LEAN + this.want;
+    const lean = isStill() ? 0 : this.layout.lean.least + this.want;
     this.tilt += (lean - this.tilt) * (1 - 0.8 ** beats);
     this.want *= 0.85 ** beats;
     this.scrollNearEdges(passed / 1000);
@@ -293,7 +323,7 @@ export class Carry {
 
   /** An arrow key. Returns whether the key was one. */
   step(key: string): boolean {
-    const next = this.ended ? null : stepFrom(this.lanes, this.id, this.spot, key);
+    const next = this.ended ? null : this.layout.stepFrom(this.lanes, this.id, this.spot, key);
     if (!next) return false;
     this.aim(next);
     this.float();
@@ -303,9 +333,10 @@ export class Carry {
   /** Moved by keys, the card floats just off its place, and the board follows it. */
   private float() {
     const { scroller } = this.host;
-    this.x = this.place.x + 8 * this.unit;
-    this.y = this.place.y - 10 * this.unit;
-    this.tilt = isStill() ? 0 : 1.2;
+    const { floats } = this.layout;
+    this.x = this.place.x + floats.x * this.unit;
+    this.y = this.place.y + floats.y * this.unit;
+    this.tilt = isStill() ? 0 : floats.lean;
     this.draw();
     const room = this.gap;
     const top = this.place.y - room - this.head;
@@ -354,6 +385,10 @@ export class Carry {
       element.style.transform = '';
       delete element.dataset.landing;
     }
+    board.querySelectorAll<HTMLElement>('[data-lane]').forEach((element) => {
+      setLength(element, '--lane-by', 0);
+      setLength(element, '--lane-grown', 0);
+    });
     delete board.dataset.carrying;
     board.style.minHeight = '';
     slot.style.transform = '';

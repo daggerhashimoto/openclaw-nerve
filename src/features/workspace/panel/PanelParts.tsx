@@ -119,7 +119,7 @@ export function PanelLead({ load, title, note, action, className }: PanelLeadPro
           {note && <p className="type-small leading-[1.3rem]">{note}</p>}
           {stale && (
             <p className="type-small leading-[1.3rem]" role="status">
-              Could not refresh. {stale}{' '}
+              {load?.staleWords} {stale}{' '}
               {load?.retry && <WordButton onClick={load.retry}>Retry</WordButton>}
             </p>
           )}

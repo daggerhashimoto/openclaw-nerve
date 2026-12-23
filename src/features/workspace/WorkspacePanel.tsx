@@ -22,7 +22,7 @@ import { sessionsAwaitingAnswer } from '@/features/questions/questionModel';
 import { PanelLead } from './panel/PanelParts';
 import { PanelContext, ShownContext, usePanel, usePanelLoad, type PanelRequest, type PanelValue } from './panel/panelContext';
 import { PANEL_WORDS, type PanelSource } from './panel/panelLoad';
-import { failingCrons, publishSignals, tasksThatNeedYou, usePanelSignals } from './panel/signals';
+import { failingCrons, needsOnBoard, needsYou, publishSignals, usePanelSignals } from './panel/signals';
 import { useKept } from './panel/useKept';
 import { useLostConnection } from './panel/useLostConnection';
 import { useSidePanelState, type PanelTab } from './sidePanelState';
@@ -35,9 +35,9 @@ import type { Memory } from '@/types';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
 
 const loadMemoryList = () => import('@/features/dashboard/MemoryList');
-const loadKanbanQuickView = () => import('@/features/kanban/KanbanQuickView');
+const loadTasksTab = () => import('@/features/kanban/TasksTab');
 const MemoryList = lazy(() => loadMemoryList().then(m => ({ default: m.MemoryList })));
-const KanbanQuickView = lazy(() => loadKanbanQuickView().then(m => ({ default: m.KanbanQuickView })));
+const TasksTab = lazy(() => loadTasksTab().then(m => ({ default: m.TasksTab })));
 /** How long after the panel shows the code of the other tabs is fetched, so they open without a connection too. */
 const FETCH_TABS_AFTER_MS = 4000;
 
@@ -139,9 +139,7 @@ interface WorkspacePanelProps {
   opensAt?: 'agents' | 'wide';
   /** Switch the app to full kanban board view. */
   onOpenBoard?: () => void;
-  /** Open a specific task in the full board view. */
-  onOpenTask?: (taskId: string) => void;
-  /** Open a chat beside the panel, such as the one of a cron's run. */
+  /** Open a chat beside the panel. */
   onOpenSession?: (sessionKey: string) => void;
   /** Open a cron's model and effort in the Models view. */
   onOpenCronModels?: (cronId: string) => void;
@@ -168,7 +166,6 @@ export function WorkspacePanel({
   compact = false,
   opensAt,
   onOpenBoard,
-  onOpenTask,
   onOpenSession,
   onOpenCronModels,
   focusRequest,
@@ -208,7 +205,7 @@ export function WorkspacePanel({
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      for (const load of [loadMemoryList, loadKanbanQuickView]) void load().catch(() => {});
+      for (const load of [loadMemoryList, loadTasksTab]) void load().catch(() => {});
     }, FETCH_TABS_AFTER_MS);
     return () => clearTimeout(timer);
   }, []);
@@ -235,7 +232,7 @@ export function WorkspacePanel({
     const failing = crons.unavailable ? null : signals.failingCrons;
     return {
       crons: failing ? { state: 'error', label: countsInWords([[failing, 'failed']]) } : null,
-      tasks: tasksThatNeedYou(signals, asking) ? { state: 'operator', label: 'Waiting on you' } : null,
+      tasks: needsYou(needsOnBoard(signals, asking)) ? { state: 'operator', label: 'Waiting on you' } : null,
     };
   }, [signals, asking, crons.unavailable]);
 
@@ -251,6 +248,8 @@ export function WorkspacePanel({
     // It lies over the chat, so Escape is its own and does not reach a reply nobody sees
     const press = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || isModalDialogOpen()) return;
+      // A card in the hand is put back first
+      if (event.target instanceof Element && event.target.closest('[data-owns-escape]')) return;
       event.preventDefault();
       leaveWhole();
     };
@@ -360,15 +359,7 @@ export function WorkspacePanel({
           </WithState>
         ))}
         {show('crons', 'Crons', <CronsTab crons={crons} onOpenSession={onOpenSession} onOpenModels={onOpenCronModels} />)}
-        {kanbanVisible && show('tasks', 'Tasks', (
-          <WithState source={{ words: PANEL_WORDS.tasks, known: true }}>
-            <KanbanQuickView
-              active={tab === 'tasks'}
-              onOpenBoard={onOpenBoard ?? (() => {})}
-              onOpenTask={(task) => onOpenTask ? onOpenTask(task.id) : onOpenBoard?.()}
-            />
-          </WithState>
-        ))}
+        {kanbanVisible && show('tasks', 'Tasks', <TasksTab onOpenBoard={onOpenBoard} onOpenSession={onOpenSession} />)}
         {show('config', 'Config', workspaceAgentId && (
           <ConfigTab agentId={workspaceAgentId} fileChanges={fileChanges} resync={fileResync} onOpenPath={onOpenPath} />
         ))}

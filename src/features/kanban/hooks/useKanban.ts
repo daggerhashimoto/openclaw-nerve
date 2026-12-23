@@ -43,7 +43,6 @@ export interface BoardConfig {
 export function useKanban({ active = true, initialFilters }: { active?: boolean; initialFilters?: KanbanFilters } = {}) {
   const [filters, setFilters] = useState<KanbanFilters>(initialFilters ?? NO_FILTERS);
   const { rows: tasks, loading, error, refresh } = useBoardPoll(taskReads, buildQuery(filters), active);
-  const total = tasks.length;
   const filtered = Boolean(filters.q || filters.assignee || filters.priority.length || filters.labels.length);
   const boardConfig = boardConfigFor(tasks);
   const boardColumns = useMemo((): TaskStatus[] => {
@@ -64,31 +63,8 @@ export function useKanban({ active = true, initialFilters }: { active?: boolean;
     return updated;
   }, [fetchTasks]);
 
-  /* ── Helpers ── */
-  const tasksByStatusMap = useMemo(() => {
-    const map = new Map<TaskStatus, KanbanTask[]>();
-    for (const t of tasks) {
-      let list = map.get(t.status);
-      if (!list) { list = []; map.set(t.status, list); }
-      list.push(t);
-    }
-    for (const list of map.values()) list.sort((a, b) => a.columnOrder - b.columnOrder);
-    return map;
-  }, [tasks]);
-
-  const tasksByStatus = useCallback((status: TaskStatus): KanbanTask[] => {
-    return tasksByStatusMap.get(status) ?? [];
-  }, [tasksByStatusMap]);
-
-  const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const t of tasks) counts[t.status] = (counts[t.status] || 0) + 1;
-    return counts;
-  }, [tasks]);
-
   return {
     tasks,
-    total,
     loading,
     error,
     filters,
@@ -96,8 +72,6 @@ export function useKanban({ active = true, initialFilters }: { active?: boolean;
     setFilters,
     fetchTasks,
     updateTask,
-    tasksByStatus,
-    statusCounts,
     boardColumns,
     boardConfig,
   };

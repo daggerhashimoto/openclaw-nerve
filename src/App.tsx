@@ -1781,8 +1781,10 @@ export default function App({ onLogout }: AppProps) {
           remoteWorkspace={remoteWorkspace}
           compact={compact !== null}
           opensAt={compact?.opensAt}
-          onOpenBoard={() => setViewMode('kanban')}
-          onOpenTask={openTaskInBoard}
+          onOpenBoard={() => {
+            compact?.close();
+            setViewMode('kanban');
+          }}
           onOpenSession={(key) => {
             compact?.close();
             openAgentChat(key);

@@ -24,11 +24,13 @@ export interface PanelSignals {
   /** Keys of the chats with a command that waits for an OK. */
   approvals: readonly string[] | null;
   tasks: readonly TaskSignal[] | null;
+  /** How many changes to the board agents propose. */
+  proposals: number | null;
   /** How many crons that are on failed in their last run. */
   failingCrons: number | null;
 }
 
-const UNKNOWN: PanelSignals = { approvals: null, tasks: null, failingCrons: null };
+const UNKNOWN: PanelSignals = { approvals: null, tasks: null, proposals: null, failingCrons: null };
 
 let signals = UNKNOWN;
 const listeners = new Set<() => void>();
@@ -77,18 +79,46 @@ export function taskSignals(tasks: readonly KanbanTask[]): TaskSignal[] {
     }));
 }
 
-/** Tasks that need the operator: a result to review, or work held by a question or a command. */
-export function tasksThatNeedYou(
-  { tasks, approvals }: PanelSignals,
+/** What on the board needs the operator, by what it needs. */
+export interface Needs {
+  review: number;
+  answer: number;
+  approve: number;
+  proposals: number;
+}
+
+/** What a task needs from the operator: a review, an answer, an OK for a command, or nothing. */
+export function needOf(
+  { review, running, sessions }: TaskSignal,
+  approvals: readonly string[] | null,
   asking: Readonly<Record<string, boolean>>,
-): number | null {
+): Exclude<keyof Needs, 'proposals'> | null {
+  if (review) return 'review';
+  if (!running) return null;
+  if (sessions.some((key) => asking[key])) return 'answer';
+  return sessions.some((key) => approvals?.includes(key)) ? 'approve' : null;
+}
+
+/**
+ * The one count behind the lamp of Tasks and the headline of its list. The top bar counts the same
+ * things, and what waits outside the board besides. Null while the board is not known.
+ */
+export function needsOnBoard({ tasks, approvals, proposals }: Omit<PanelSignals, 'failingCrons'>, asking: Readonly<Record<string, boolean>>): Needs | null {
   if (!tasks) return null;
-  const waits = (key: string) => Boolean(asking[key]) || Boolean(approvals?.includes(key));
-  return tasks.filter((task) => task.review || (task.running && task.sessions.some(waits))).length;
+  const needs: Needs = { review: 0, answer: 0, approve: 0, proposals: proposals ?? 0 };
+  for (const task of tasks) {
+    const need = needOf(task, approvals, asking);
+    if (need) needs[need] += 1;
+  }
+  return needs;
+}
+
+export function needsYou(needs: Needs | null): boolean {
+  return needs !== null && Object.values(needs).some((count) => count > 0);
 }
 
 /** The chats whose task is in Review: for each task the first of its chats that the list has. */
-export function chatsInReview({ tasks }: PanelSignals, listed: (key: string) => boolean): ReadonlySet<string> {
+export function chatsInReview({ tasks }: Pick<PanelSignals, 'tasks'>, listed: (key: string) => boolean): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const task of tasks ?? []) {
     const key = task.review ? task.sessions.find(listed) : undefined;

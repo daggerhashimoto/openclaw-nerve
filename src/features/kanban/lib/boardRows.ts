@@ -16,6 +16,17 @@ export function anchorAt(rows: readonly KanbanTask[], id: string, status: TaskSt
   return last && { id: last.id, side: 'after' };
 }
 
+/**
+ * A place among the cards a list shows, as a place in the whole lane. The top of what shows is the top
+ * of the lane; anywhere else the card stays beside the one it was put next to.
+ */
+export function placeAmong(lane: readonly KanbanTask[], shown: readonly KanbanTask[], id: string, index: number): number {
+  if (index <= 0) return 0;
+  const all = lane.filter((task) => task.id !== id);
+  const before = shown.filter((task) => task.id !== id)[index - 1];
+  return before ? all.findIndex((task) => task.id === before.id) + 1 : all.length;
+}
+
 /** Where a card lies now, as a place to come back to. */
 export function placeOf(rows: readonly KanbanTask[], task: KanbanTask, filtered: boolean): Place {
   const index = Math.max(0, laneOf(rows, task.status).findIndex((row) => row.id === task.id));

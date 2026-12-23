@@ -157,6 +157,9 @@
     padding-inline: var(--panel-side);
     border-bottom: 1px solid var(--color-border);
   }
+  .panel-bar .tool {
+    column-gap: calc(8 * var(--u));
+  }
   .panel-keys {
     display: flex;
     flex: none;

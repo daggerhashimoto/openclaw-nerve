@@ -3,6 +3,12 @@
  * title and text that are changed in place, its links, and its facts.
  */
 @layer components {
+  /* The room that keeps a field still while what stands above it changes (lib/steadyField.ts) */
+  .steady {
+    /* Room below has to make the area longer also when the content does not fill it */
+    min-height: calc(100% + var(--room-below, 0px));
+    padding-block: var(--room-above, 0px) var(--room-below, 0px);
+  }
   .task-waits {
     padding: calc(26 * var(--u)) var(--panel-side) calc(28 * var(--u));
   }

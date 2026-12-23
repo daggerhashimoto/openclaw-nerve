@@ -42,8 +42,12 @@ vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: () => mockUseSettings(),
 }));
 
-vi.mock('@/features/kanban/KanbanQuickView', () => ({
-  KanbanQuickView: ({ active }: { active?: boolean }) => <div data-testid="kanban-tab" data-active={String(active)} />,
+vi.mock('@/features/kanban/TasksTab', () => ({
+  TasksTab: () => (
+    <div data-testid="kanban-tab" data-active={String(usePanel().active)}>
+      <PanelLead load={usePanelLoad({ words: PANEL_WORDS.tasks, known: true })} />
+    </div>
+  ),
 }));
 
 const run = vi.fn();
@@ -132,7 +136,7 @@ describe('WorkspacePanel', () => {
     expect(openTab()).toBe('Tasks');
   });
 
-  it('tells the Tasks quick view to stop polling once another tab is showing', async () => {
+  it('tells the Tasks tab to stop polling once another tab is showing', async () => {
     remember('kanban');
 
     render(<WorkspacePanel {...props} />);

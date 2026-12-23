@@ -10,10 +10,11 @@ import { getSessionKey } from '@/types';
 import { RowClock } from '@/features/sessions/RowClock';
 import { PanelBack, PanelBar, PanelBarEnd, PanelPart, PanelScroll, PanelTitle, useChanges } from '@/features/workspace/panel';
 import { cn } from '@/lib/utils';
-import type { KanbanTask } from '../types';
+import type { KanbanTask, TaskRunLink } from '../types';
 import { useTaskDetails } from '../hooks/useTaskDetails';
+import { useSteadyField } from '../hooks/useSteadyField';
 import { useTaskEdit } from '../hooks/useTaskEdit';
-import { useTaskQuestions } from '../hooks/useTaskQuestions';
+import { useTaskQuestions, useWaitsForOk } from '../hooks/useTaskQuestions';
 import type { TaskBoard } from '../hooks/useTaskBoard';
 import { WORK_LANE } from '../lib/moves';
 import { readTaskDraft, writeTaskDraft, type TaskDraft } from '../lib/taskDrafts';
@@ -26,7 +27,6 @@ import { TaskLinks } from './TaskLinks';
 import { TaskQuestion } from './TaskQuestion';
 import { TaskText } from './TaskText';
 import { TaskTitle } from './TaskTitle';
-import { useSteadyField } from './useSteadyField';
 import { YourCall } from './YourCall';
 import './page.css';
 
@@ -80,6 +80,7 @@ export function TaskPage({ id, board, onClose, onOpenTask, onOpenChat }: TaskPag
           keep={keep}
           onClose={onClose}
           onOpenTask={onOpenTask}
+          onOpenChat={onOpenChat}
         />
       ) : (
         <PanelScroll className="motion-page-in">
@@ -103,9 +104,10 @@ export function TaskPage({ id, board, onClose, onOpenTask, onOpenChat }: TaskPag
 function TaskHead({ task, board, title, action }: { task: ShownTask; board: TaskBoard; title?: ReactNode; action?: ReactNode }) {
   const now = useMinute();
   const asks = useTaskQuestions(task).length > 0;
+  const command = useWaitsForOk(task);
   const person = board.people.of(task);
-  const state = taskState(task, asks);
-  const { text, tone } = standingOf(task, state, person, now);
+  const state = taskState(task, asks || command);
+  const { text, tone } = standingOf(task, state, person, now, !asks);
   const reason = state === 'missing' ? null : reasonOf(task);
   return (
     <PanelTitle
@@ -121,26 +123,35 @@ function TaskHead({ task, board, title, action }: { task: ShownTask; board: Task
   );
 }
 
-interface OpenTaskProps extends Omit<TaskPageProps, 'id' | 'onOpenChat'> {
+interface OpenTaskProps extends Omit<TaskPageProps, 'id'> {
   task: ShownTask;
   refreshError: string | null;
   onRetry: () => void;
   keep: (task: KanbanTask) => void;
 }
 
-function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTask }: OpenTaskProps) {
+function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTask, onOpenChat }: OpenTaskProps) {
   const { moves, laneTitle, people } = board;
   const questions = useTaskQuestions(task);
+  const command = useWaitsForOk(task);
+  const chat = useRunChat(task.run);
   const person = people.of(task);
-  const state = taskState(task, questions.length > 0);
+  const state = taskState(task, questions.length > 0 || command);
   const now = useMinute();
   const agentName = person.kind === 'agent' ? person.name : null;
   const scroller = useRef<HTMLDivElement>(null);
-  useSteadyField(scroller);
+  const content = useRef<HTMLDivElement>(null);
+  useSteadyField(scroller, content);
 
   const [draft, setDraft] = useState<TaskDraft>(() => readTaskDraft(task));
   const write = useCallback((change: TaskDraft) => setDraft(writeTaskDraft({ id: task.id, creationId: task.creationId }, change)), [task.id, task.creationId]);
-  const edit = useTaskEdit(board.updateTask, keep);
+  const save = useTaskEdit(board.updateTask, keep);
+  // Enter in a field comes here past the buttons, which are dimmed then
+  const cut = Boolean(useChanges()['aria-disabled']);
+  const edit = useCallback<typeof save>(
+    (...change) => (cut ? Promise.resolve({ result: 'failed', words: 'Not connected, so nothing was changed.' }) : save(...change)),
+    [cut, save],
+  );
 
   const working = state === 'working' || state === 'asks';
   const waits = !working && (task.status === 'backlog' || task.status === 'todo');
@@ -153,11 +164,15 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
 
   return (
     <PanelScroll ref={scroller} className="motion-page-in">
+      <div ref={content} className="steady">
         <TaskHead
           task={task}
           board={board}
           title={waits ? <TaskTitle task={task} onSave={(title, base) => edit(task, () => ({ title }), (latest) => latest.title !== base)} /> : undefined}
-          action={<TitleAction task={task} state={state} agentName={agentName} canStart={effect !== 'cannot-start'} moves={moves} />}
+          action={command && questions.length === 0 && chat && onOpenChat
+            // The command stands in its chat, whole, with Deny and Allow once
+            ? <Button variant="main" onClick={() => onOpenChat(chat)}>Open the chat</Button>
+            : <TitleAction task={task} state={state} agentName={agentName} canStart={effect !== 'cannot-start'} moves={moves} />}
         />
         {refreshError && (
           <p role="alert" className="type-small task-note text-red-text">
@@ -232,7 +247,8 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
           onSave={(change, clashes) => edit(task, () => change, clashes)}
         />
         <div className="h-[2.6667rem]" />
-      </PanelScroll>
+      </div>
+    </PanelScroll>
   );
 }
 
@@ -263,6 +279,16 @@ function TitleAction({ task, state, agentName, canStart, moves }: {
   return null;
 }
 
+/** The chat of a run: the first of its three that is in the list. */
+function useRunChat(run: TaskRunLink | undefined): string | undefined {
+  const { sessions } = useSessionContext();
+  return useMemo(() => {
+    if (!run) return undefined;
+    const known = new Set(sessions.map(getSessionKey));
+    return [run.childSessionKey, run.sessionKey, run.parentSessionKey].find((key) => key && known.has(key));
+  }, [sessions, run]);
+}
+
 /** The bar of the page. Delete asks in place, and what it asks is gone with the next task. */
 function TaskBar({ task, onClose, onDelete, onOpenChat }: {
   task: ShownTask | null; onClose: () => void; onDelete: () => void; onOpenChat?: (sessionKey: string) => void;
@@ -282,13 +308,7 @@ function TaskBar({ task, onClose, onDelete, onOpenChat }: {
   const canDelete = task !== null && task.run?.status !== 'running' && !task.pending;
   if (asking && !canDelete) setAsking(false);
 
-  const run = task?.run;
-  const { sessions } = useSessionContext();
-  const chat = useMemo(() => {
-    if (!run) return undefined;
-    const known = new Set(sessions.map(getSessionKey));
-    return [run.childSessionKey, run.sessionKey, run.parentSessionKey].find((key) => key && known.has(key));
-  }, [sessions, run]);
+  const chat = useRunChat(task?.run);
 
   if (asking) {
     return (

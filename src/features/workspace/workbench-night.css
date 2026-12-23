@@ -29,7 +29,7 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
   }
 
   /* Keep disclosures in the gutter like the file tree, with counts at the far edge. */
-  & .memory-group, & .memory-row .memory-main, & .quick-heading, & .quick-task {
+  & .memory-group, & .memory-row .memory-main {
     padding-block: .2rem;
     min-height: var(--ws-hit);
     font: 500 var(--ws-ui)/1.45 var(--font-sans);
@@ -51,12 +51,8 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
     &::before { content: none; }
     &:has(.memory-main[aria-expanded=true]) { background: var(--color-raised); box-shadow: none; }
   }
-  & .quick-task .pane { width: .667rem; height: .933rem; border-radius: 1px; }
 
-  & .quick-section { padding-block: .2rem .4rem; }
-  & .quick-heading { font-weight: 600; }
-  & .quick-heading svg { display: none; }
-  & .quick-subject, & .ws-empty { font-size: var(--ws-ui); }
+  & .ws-empty { font-size: var(--ws-ui); }
 
   @media (pointer: coarse), (width <= 900px) {
     & .ws-filter input { font-size: max(16px, var(--ws-ui)); }

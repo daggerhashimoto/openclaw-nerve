@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { DndContext } from '@dnd-kit/core';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -6,35 +6,12 @@ import type { TaskStatus } from './types';
 import type { KanbanCardProps } from './KanbanCard';
 import { KanbanColumn } from './KanbanColumn';
 import { LaneNames } from './LaneNames';
-import { useKanbanDragDrop } from './hooks/useKanbanDragDrop';
+import { SILENT, useKanbanDragDrop } from './hooks/useKanbanDragDrop';
 import type { TaskBoard } from './hooks/useTaskBoard';
-import { WORK_LANE } from './lib/moves';
+import { emptyLane } from './lib/laneWords';
 import './board.css';
 
 const HELP_ID = 'task-move-help';
-
-/** What an empty lane is for, on a board with nothing on it. */
-const PURPOSE: Record<string, string> = {
-  backlog: 'Ideas that can wait.',
-  [WORK_LANE]: 'Drop a card here and its agent starts.',
-  review: 'Finished work waits here for your OK.',
-  done: 'What you have approved.',
-};
-
-/** The same lane, when only it is empty. */
-const NOTHING: Record<string, string> = {
-  backlog: 'The backlog is empty.',
-  todo: 'Nothing to do.',
-  [WORK_LANE]: 'Nobody is working. Drop a card here to start its agent.',
-  review: 'Nothing to review.',
-  done: 'Nothing done yet.',
-};
-
-/** dnd-kit's own announcements name ids. The board says every step in words. */
-const SILENT = {
-  announcements: { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined },
-  screenReaderInstructions: { draggable: '' },
-};
 
 interface KanbanBoardProps {
   board: TaskBoard;
@@ -53,15 +30,9 @@ export function KanbanBoard({ board, onOpen, selectedId, reveal, onCreateTask, n
   const lanes = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
-  const { sensors, carried, said, onDragStart, onDragEnd, onDragCancel } = useKanbanDragDrop({
+  const { sensors, carried, hand, said, onDragStart, onDragEnd, onDragCancel } = useKanbanDragDrop({
     board: lanes, scroller, slot, rows, moves, laneTitle,
   });
-
-  const carriedTask = carried && rows.find((task) => task.id === carried.id);
-  const effect = carriedTask ? moves.effectOf(carriedTask, carried.status) : null;
-  const words = carriedTask ? moves.dropWords(carriedTask, carried.status) : null;
-  const lights = effect === 'starts' || effect === 'stops' ? effect : null;
-  const hand = useMemo(() => ({ words, effect: lights }), [words, lights]);
 
   // Once per task, and again when it was opened from elsewhere after another one
   const revealed = useRef<string | undefined>(undefined);
@@ -80,8 +51,7 @@ export function KanbanBoard({ board, onOpen, selectedId, reveal, onCreateTask, n
   const bare = rows.length === 0;
   const noteFor = (status: TaskStatus) => {
     if (filtered) return 'No task matches here.';
-    if (!bare) return NOTHING[status];
-    if (status !== 'todo') return PURPOSE[status];
+    if (!bare || status !== 'todo') return emptyLane(status, { bare, canStart: moves.canStart });
     return <Button className="w-full border-dashed bg-transparent shadow-none" onClick={onCreateTask}><Plus aria-hidden="true" />Add the first task</Button>;
   };
 

@@ -19,9 +19,10 @@ describe('panelLoadOf', () => {
 
   it('keeps what is there when a reload fails, with the reason in one line', () => {
     expect(panelLoadOf(crons({ known: true, error: new Error('Timeout') }), CONNECTED)).toMatchObject({
-      state: 'ready', readable: true, title: '', staleReason: 'The gateway took too long to answer.',
+      state: 'ready', readable: true, title: '', staleReason: 'The gateway took too long to answer.', staleWords: 'Could not refresh.',
     });
     expect(panelLoadOf(crons({ known: true, error: null }), CONNECTED).staleReason).toBeNull();
+    expect(panelLoadOf({ words: PANEL_WORDS.tasks, known: true, error: 'HTTP 500' }, CONNECTED).staleWords).toBe('Could not refresh tasks.');
   });
 
   it('keeps everything readable without a connection, and claims no past where there is none', () => {

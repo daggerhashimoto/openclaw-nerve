@@ -114,7 +114,7 @@
   }
 
   /* The section name, item count and disclosure have the same axes in both lists. */
-  & .memory-group, & .memory-main, & .quick-heading {
+  & .memory-group, & .memory-main {
     display: flex;
     align-items: center;
     gap: .5rem;
@@ -124,13 +124,13 @@
     & > .lucide-chevron-right { transition: transform 130ms; }
     &[aria-expanded=true] > .lucide-chevron-right { transform: rotate(90deg); }
   }
-  & .memory-group, & .quick-heading, & [data-memory=section] .memory-main {
+  & .memory-group, & [data-memory=section] .memory-main {
     font: 610 .91rem/1.38 var(--ws-face);
     color: var(--color-foreground);
     min-height: max(var(--ws-hit), 2.3rem);
     &[aria-expanded=true] > svg:first-child { color: var(--ws-accent); }
   }
-  & .memory-group, & .quick-heading { width: 100%; padding: .32rem var(--ws-gap); }
+  & .memory-group { width: 100%; padding: .32rem var(--ws-gap); }
   & .memory-group { background: color-mix(in srgb, var(--color-raised) 36%, transparent); }
   & .memory-copy mark { color: var(--ws-accent); background: var(--ws-wash); }
   & .memory-group:hover, & .memory-row:focus-within { background: var(--color-raised); }
@@ -166,21 +166,6 @@
     font: 460 .8rem/1.4 var(--font-mono);
     & > span { display: block; font-size: .74rem; }
   }
-  & .quick-task .pane { width: .32rem; height: .9rem; border-radius: 2px; flex: none; }
-
-  & .quick-section { padding-block: .26rem .52rem; }
-  & .quick-section + .quick-section { border-top: 1px solid var(--ws-edge); }
-  & [data-lane=in-progress] .quick-heading svg { color: var(--color-live-text); }
-  & [data-lane=review] .quick-heading svg { color: var(--ws-accent); }
-  & .quick-heading > span:first-of-type { font: inherit; }
-  & .quick-task {
-    min-height: var(--ws-hit);
-    gap: .62rem;
-    line-height: 1.4;
-    padding: .4rem var(--ws-gap);
-  }
-  & .quick-subject { font-size: .9rem; color: var(--ws-ink); }
-  & .quick-owner { font-weight: 500; font-size: var(--ws-small); max-width: 28%; }
 
   & .nerve-window textarea {
     padding: .85rem var(--ws-gap);
@@ -218,8 +203,6 @@
 /* The rail can be narrower than a phone, even on a large display. */
 @container workspace (max-width: 27rem) {
   .workspace-pane {
-    & .quick-breakdown { display: none; }
-    & .quick-count { display: inline; }
   }
 }
 @container workspace (max-width: 23rem) {
@@ -249,8 +232,7 @@
       &[data-compact=false] > * { --ws-hit: 34px; }
     }
     & .ws-toolbar { position: static; flex-wrap: wrap; justify-content: flex-end; gap: .15rem; }
-    & .ws-toolbar > div:first-child, & .quick-total { flex-basis: 100%; }
-    & .quick-total:empty { display: none; }
+    & .ws-toolbar > div:first-child { flex-basis: 100%; }
     & .ws-toolbar .ws-new { margin-right: auto; }
     & .ws-toolbar .ws-new span { display: inline; }
     & .ws-scroll { scroll-padding-block: .5rem; }
@@ -258,9 +240,6 @@
     & .memory-date { min-width: 0; }
     & .memory-row[data-memory=daily] { flex-wrap: wrap; }
     & .memory-row[data-memory=daily] .memory-main { flex-basis: 45%; }
-    & .quick-task { flex-wrap: wrap; gap: .2rem; }
-    & .quick-subject { flex-basis: 75%; }
-    & .quick-owner { max-width: 100%; margin-left: auto; }
     & .ws-popover { min-width: 0; width: min(160px, 86cqi); }
   }
 }

@@ -24,6 +24,8 @@ type Kanban = ReturnType<typeof useKanban>;
 export interface TaskBoard extends Pick<Kanban, 'loading' | 'error' | 'filters' | 'filtered' | 'setFilters' | 'fetchTasks' | 'updateTask' | 'boardColumns' | 'boardConfig'> {
   /** There is something to show: the board was read, if only an empty one. */
   ready: boolean;
+  /** The board was read once, whatever became of the reads after that. */
+  known: boolean;
   /** Every task on screen, with the moves under way. */
   rows: ShownTask[];
   /** The cards of a lane, from top to bottom. */
@@ -56,8 +58,10 @@ export function useTaskBoard({ active = true, initialFilters, tell }: {
   // stay, so the board does not go dark with every letter.
   const { tasks: read, boardConfig: config, boardColumns: columnsNow } = kanban;
   const waiting = kanban.loading && read.length === 0;
+  // A list that stopped asking before its first answer came has read nothing
+  const answered = read.length > 0 || config !== null;
   const [last, setLast] = useState<Pick<Kanban, 'tasks' | 'boardConfig' | 'boardColumns'> | null>(null);
-  if (!waiting && !kanban.error && (last?.tasks !== read || last.boardConfig !== config)) setLast({ tasks: read, boardConfig: config, boardColumns: columnsNow });
+  if (answered && !waiting && !kanban.error && (last?.tasks !== read || last.boardConfig !== config)) setLast({ tasks: read, boardConfig: config, boardColumns: columnsNow });
   const { tasks, boardConfig, boardColumns } = waiting && last ? last : { tasks: read, boardConfig: config, boardColumns: columnsNow };
   const { methods } = useGateway();
   const canStart = !gatewayLacks(methods, ...START_METHODS);
@@ -104,6 +108,7 @@ export function useTaskBoard({ active = true, initialFilters, tell }: {
     updateTask: kanban.updateTask,
     boardColumns,
     ready: last !== null && !(kanban.error && read.length === 0),
+    known: last !== null,
     boardConfig,
     rows,
     cardsIn: useCallback((status: TaskStatus) => lanes.get(status) ?? NO_CARDS, [lanes]),

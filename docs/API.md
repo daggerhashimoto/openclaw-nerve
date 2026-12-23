@@ -3425,7 +3425,7 @@ No workflow endpoint moves a task to `cancelled`; use `PATCH` or reorder. Every 
 
 List tasks with optional filters and pagination.
 
-**Rate limit:** Polling (150/min), because the board, the Tasks quick view and the Desk read this list every few seconds. Creating and changing tasks keeps its own General count.
+**Rate limit:** Polling (150/min), because the board, the Tasks tab of the side panel and the Desk read this list every few seconds. Creating and changing tasks keeps its own General count.
 
 **Query parameters:**
 

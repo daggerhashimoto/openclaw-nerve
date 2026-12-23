@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { KeyboardSensor, PointerSensor, useSensor, useSensors, type DragStartEvent, type KeyboardCoordinateGetter, type PointerSensorOptions, type PointerSensorProps } from '@dnd-kit/core';
+import type { CardInHand } from '../KanbanCard';
 import type { TaskStatus } from '../types';
 import { Carry, type CarriedTo } from '../lib/carry';
+import { SIDE_BY_SIDE, type LaneLayout } from '../lib/places';
+import { slideFrom, slidingFrom } from '../lib/slide';
 import type { ShownTask } from '../lib/taskState';
 import type { TaskMoves } from './useTaskMoves';
 
@@ -42,6 +45,12 @@ class CardPointerSensor extends PointerSensor {
 /** Space or Enter drops the card. Escape puts it back, and so does Tab, which never means "drop". */
 const KEYS = { start: ['Space', 'Enter'], cancel: ['Escape', 'Tab'], end: ['Space', 'Enter'] };
 
+/** For DndContext: its own announcements name ids. The lists say every step in words. */
+export const SILENT = {
+  announcements: { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined },
+  screenReaderInstructions: { draggable: '' },
+};
+
 export interface CarriedCard extends CarriedTo {
   id: string;
   /** Moved by keys: the card floats beside its place instead of under a pointer. */
@@ -53,15 +62,17 @@ interface Options {
   scroller: RefObject<HTMLElement | null>;
   slot: RefObject<HTMLElement | null>;
   rows: readonly ShownTask[];
-  moves: Pick<TaskMoves, 'move' | 'dropWords'>;
+  moves: Pick<TaskMoves, 'move' | 'effectOf' | 'dropWords'>;
   laneTitle: (status: TaskStatus) => string;
+  /** How the lanes lie. Side by side when nothing is said. */
+  layout?: LaneLayout;
 }
 
 /**
  * Picking cards up and putting them down, by mouse, touch and keyboard. dnd-kit knows when a drag
  * starts and ends and with what; Carry moves the card; a drop is a move of useTaskMoves.
  */
-export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitle }: Options) {
+export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitle, layout = SIDE_BY_SIDE }: Options) {
   const [carried, setCarried] = useState<CarriedCard | null>(null);
   const [said, setSaid] = useState('');
   const carry = useRef<Carry | null>(null);
@@ -91,6 +102,8 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
 
   /** Ends the move on screen. `then` changes the rows, in the same moment as the card is let go. */
   const finish = useCallback((held: Carry, words: string, then?: () => void) => {
+    // Lanes on top of each other move when one of them gets shorter, and go there instead of jumping
+    const before = layout === SIDE_BY_SIDE ? null : slidingFrom(board.current);
     flushSync(() => {
       then?.();
       setCarried(null);
@@ -98,11 +111,14 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
     });
     held.clear();
     carry.current = null;
+    if (before) slideFrom(board.current, before);
     if (!held.byKey) return;
-    // In another lane the card is a new element, and the focus stays with its grip
+    // In another lane the card is a new element, and the focus stays with its grip. In a folded lane
+    // it is out of sight, and the way to it takes the focus
     const card = Array.from(board.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []).find((element) => element.dataset.card === held.id);
-    card?.querySelector<HTMLElement>('[data-grip]')?.focus({ preventScroll: true });
-  }, [board]);
+    const lane = Array.from(board.current?.querySelectorAll<HTMLElement>('[data-lane]') ?? []).find((element) => element.dataset.lane === held.to.status);
+    (card?.querySelector<HTMLElement>('[data-grip]') ?? lane?.querySelector<HTMLElement>('[data-fold]'))?.focus({ preventScroll: true });
+  }, [board, layout]);
 
   const onDragStart = useCallback(({ active, activatorEvent }: DragStartEvent) => {
     const held = rows.find((row) => row.id === active.id);
@@ -111,6 +127,7 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
     task.current = held;
     const lifted = Carry.lift(
       { board: board.current, scroller: scroller.current, slot: slot.current },
+      layout,
       held.id,
       byPointer && { x: byPointer.clientX, y: byPointer.clientY },
       (to) => setCarried({ ...to, id: held.id, byKey: byPointer === null }),
@@ -128,7 +145,7 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
     if (byPointer.pointerType !== 'touch' && byPointer.target instanceof Element) {
       byPointer.target.closest('[data-card]')?.querySelector<HTMLElement>('[data-grip]')?.focus({ preventScroll: true });
     }
-  }, [board, placeWords, rows, scroller, slot]);
+  }, [board, layout, placeWords, rows, scroller, slot]);
 
   const onDragEnd = useCallback(() => {
     const held = carry.current;
@@ -169,5 +186,12 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
     };
   }, []);
 
-  return { sensors, carried, said, onDragStart, onDragEnd, onDragCancel };
+  /* What the drop would do, for the card in the hand */
+  const inHand = carried && rows.find((row) => row.id === carried.id);
+  const effect = inHand ? moves.effectOf(inHand, carried.status) : null;
+  const words = inHand ? moves.dropWords(inHand, carried.status) : null;
+  const lights = effect === 'starts' || effect === 'stops' ? effect : null;
+  const hand = useMemo<CardInHand>(() => ({ words, effect: lights }), [words, lights]);
+
+  return { sensors, carried, hand, said, onDragStart, onDragEnd, onDragCancel };
 }

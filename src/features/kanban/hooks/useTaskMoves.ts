@@ -30,6 +30,8 @@ export interface TaskMoves {
   rows: ShownTask[];
   /** What a move returned last, by task: a page can be open for a task that the rows leave out. */
   returned: ReadonlyMap<string, KanbanTask>;
+  /** This gateway starts agents. */
+  canStart: boolean;
   /** The move of a task that is still under way. */
   underWay: (id: string) => PendingMove | undefined;
   effectOf: (task: ShownTask, status: TaskStatus) => MoveEffect | null;
@@ -236,6 +238,6 @@ export function useTaskMoves({ rows, filtered, fetchTasks, laneTitle, nameOf, ca
   }, []);
 
   return useMemo(() => ({
-    rows: shown, returned, underWay, effectOf: effect, dropWords: words, move, start, stop, approve, sendBack: returnTask, readAgain, remove,
-  }), [shown, returned, underWay, effect, words, move, start, stop, approve, returnTask, readAgain, remove]);
+    rows: shown, returned, canStart, underWay, effectOf: effect, dropWords: words, move, start, stop, approve, sendBack: returnTask, readAgain, remove,
+  }), [shown, returned, canStart, underWay, effect, words, move, start, stop, approve, returnTask, readAgain, remove]);
 }

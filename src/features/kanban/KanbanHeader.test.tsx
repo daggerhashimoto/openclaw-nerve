@@ -36,7 +36,6 @@ function headerProps(props: Partial<React.ComponentProps<typeof KanbanHeader>> =
     onFiltersChange: vi.fn(),
     onCreateTask: vi.fn(),
     proposals,
-    pendingProposalCount: proposals.length,
     ...props,
   };
 }
@@ -71,7 +70,7 @@ function createRecordingNavigator() {
 describe('KanbanHeader', () => {
   it('distinguishes a failed proposal request from an empty inbox', () => {
     const retry = vi.fn();
-    renderHeader({ proposalError: 'HTTP 503', proposals: [], pendingProposalCount: 0, onRetryProposals: retry });
+    renderHeader({ proposalError: 'HTTP 503', proposals: [], onRetryProposals: retry });
     fireEvent.click(screen.getByRole('button', { name: 'Proposals from agents, could not be read' }));
     expect(screen.getByRole('alert')).toHaveTextContent('HTTP 503');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -104,7 +103,7 @@ describe('KanbanHeader', () => {
   });
 
   it('marks the proposal once it arrives after the inbox opened', () => {
-    const view = renderHeader({ highlightProposalId: 'p-2', proposals: [], pendingProposalCount: 0 });
+    const view = renderHeader({ highlightProposalId: 'p-2', proposals: [] });
     expect(scrollIntoView).not.toHaveBeenCalled();
 
     view.rerender(<KanbanHeader {...headerProps({ highlightProposalId: 'p-2' })} />);

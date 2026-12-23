@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { ChipButton } from '@/components/ui/Chip';
 import { ToolButton } from '@/components/ui/ToolButton';
 import type { KnownAgent } from '@/features/sessions/useAgents';
+import { useChanges } from '@/features/workspace/panel';
 import { assigneeValue, canHoldTasks } from './lib/people';
 import { reasonWords } from './lib/moves';
 import type { CreateTaskPayload } from './lib/taskRequests';
@@ -32,6 +33,7 @@ interface NewTaskCardProps {
 
 /** A new task starts as a card on top of To do: a title, who does it, and whether it is urgent. */
 export function NewTaskCard({ agents, agentId, onAdd, onClose }: NewTaskCardProps) {
+  const changes = useChanges();
   const holders = agents.filter(canHoldTasks);
   const [draft, setDraft] = useState<Draft>(() => kept ?? {
     title: '', who: holders.some((agent) => agent.id === agentId) ? assigneeValue(agentId ?? '') : '', high: false,
@@ -63,6 +65,11 @@ export function NewTaskCard({ agents, agentId, onAdd, onClose }: NewTaskCardProp
     if (!title) {
       setFailed('Say what needs doing first.');
       field.current?.focus();
+      return;
+    }
+    // Enter in the field comes here past the button, which is dimmed then
+    if (changes['aria-disabled']) {
+      setFailed('Not connected, so the task was not added. Your words stay here.');
       return;
     }
     setAdding(true);
@@ -115,7 +122,7 @@ export function NewTaskCard({ agents, agentId, onAdd, onClose }: NewTaskCardProp
         <ChipButton picked={draft.high} aria-label="High priority" onClick={() => change({ high: !draft.high })}>High</ChipButton>
         <span className="ms-auto flex items-center gap-[0.5333rem]">
           <ToolButton label="Cancel" word onClick={cancel} />
-          <Button variant="main" size="row" keycap="↵" busy={adding} onClick={() => void add()}>Add</Button>
+          <Button {...changes} variant="main" size="row" keycap="↵" busy={adding} onClick={() => void add()}>Add</Button>
         </span>
       </div>
     </div>

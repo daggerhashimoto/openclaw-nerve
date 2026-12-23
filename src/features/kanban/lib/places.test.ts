@@ -9,6 +9,7 @@ const HEIGHT = 100;
 function lanesOf(...ids: string[][]): LaneBox[] {
   return ids.map((cards, i) => ({
     status: `lane-${i}`, left: i * 200, right: (i + 1) * 200, x: i * 200 + 10, y: HEAD + 10, width: 180, before: 0, count: cards.length,
+    top: 0, bottom: 600, floor: 600, under: 0, folded: false,
     cards: cards.map((id, n) => ({ id, y: HEAD + 10 + n * (HEIGHT + GAP), height: HEIGHT })),
   }));
 }

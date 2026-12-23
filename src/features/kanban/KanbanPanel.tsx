@@ -46,7 +46,7 @@ export function KanbanPanel({
   const board = useTaskBoard({ initialFilters, tell: toast.show });
   const { rows, ready, loading, error, filters, setFilters, filtered, fetchTasks, agents, newIn, addTask } = board;
   const {
-    proposals, pendingCount, loading: proposalsLoading, error: proposalError, refetch: retryProposals, approveProposal, rejectProposal,
+    proposals, loading: proposalsLoading, error: proposalError, refetch: retryProposals, approveProposal, rejectProposal,
   } = useProposals();
   const { currentSession } = useSessionContext();
 
@@ -158,12 +158,18 @@ export function KanbanPanel({
         covered={Boolean(selectedId)}
         creating={creating}
         proposals={proposals}
-        pendingProposalCount={pendingCount}
         proposalError={proposalError}
         proposalsLoading={proposalsLoading}
         onRetryProposals={() => void retryProposals()}
-        onApproveProposal={async (id) => { await approveProposal(id); await fetchTasks({ silent: true }); }}
-        onRejectProposal={rejectProposal}
+        // Read again, so the count in the top bar goes along
+        onApproveProposal={async (id) => {
+          await approveProposal(id);
+          await Promise.all([fetchTasks({ silent: true }), retryProposals({ silent: true })]);
+        }}
+        onRejectProposal={async (id) => {
+          await rejectProposal(id);
+          await retryProposals({ silent: true });
+        }}
         taskTitles={taskTitles}
         highlightProposalId={initialProposalId}
       />

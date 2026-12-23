@@ -1,14 +1,5 @@
-import type { KanbanTask, TaskPriority, TaskStatus } from './types';
-import type { PaneState } from '@/lib/paneState';
+import type { TaskPriority, TaskStatus } from './types';
 import { COLUMN_LABELS } from './types';
-
-/** The lamp of a task in the list of the side panel. The cards go by lib/taskState.ts. */
-export function taskPaneState(task: Pick<KanbanTask, 'status' | 'run'>): PaneState {
-  if (task.run?.status === 'running') return 'live';
-  if (task.run?.status === 'error') return 'error';
-  if (task.status === 'review') return 'operator';
-  return 'off';
-}
 
 const PRIORITY_LABEL: Record<TaskPriority, string> = {
   critical: 'Critical',
@@ -41,13 +32,6 @@ export function assigneeAgentId(assignee: string | null | undefined): string | n
   return id || null;
 }
 
-/** How an assignee is named in the side panel's list: the operator is "You", an agent is its id. */
-export function assigneeName(assignee: string | null | undefined): string | null {
-  if (!assignee) return null;
-  if (assignee === 'operator') return 'You';
-  return assigneeAgentId(assignee) ?? assignee;
-}
-
 /** Sentence case: the first word capitalised, the rest lowercase; an all-caps word (an acronym) keeps its case. */
 function sentenceCase(raw: string): string {
   return raw
@@ -68,14 +52,4 @@ export function columnTitle(status: TaskStatus, label?: string): string {
   const stock = COLUMN_LABELS[status];
   if (label && label.trim() && label !== stock) return label;
   return sentenceCase(stock ?? status.replace(/-/g, ' '));
-}
-
-/** The side panel's list in words: "12 tasks, 1 in progress, 2 waiting on you". */
-export function boardWords(counts: Record<string, number>): string {
-  const total = Object.values(counts).reduce((sum, n) => sum + (n || 0), 0);
-  if (total === 0) return '';
-  const parts = [`${total} ${total === 1 ? 'task' : 'tasks'}`];
-  if (counts['in-progress']) parts.push(`${counts['in-progress']} in progress`);
-  if (counts.review) parts.push(`${counts.review} waiting on you`);
-  return parts.join(', ');
 }

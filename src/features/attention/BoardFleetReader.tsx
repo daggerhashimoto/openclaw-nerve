@@ -99,6 +99,10 @@ function BackgroundReading({ kanbanEnabled }: Omit<BoardFleetReaderProps, 'activ
     if (polled.tasks.state === 'off') publishSignals({ tasks: [] });
   }, [tasks, polled.tasks.state, viewerEpoch]);
   useEffect(() => {
+    if (polled.proposals.state === 'live') publishSignals({ proposals: proposals.length });
+    if (polled.proposals.state === 'off') publishSignals({ proposals: 0 });
+  }, [proposals, polled.proposals.state, viewerEpoch]);
+  useEffect(() => {
     if (!connected || !native.ready || (approvals.status.state !== 'live' && approvals.status.state !== 'off')) return;
     const waiting = [...approvals.approvals, ...native.plugins.rows, ...native.system.rows];
     publishSignals({ approvals: waiting.flatMap(({ sessionKey }) => (sessionKey ? [sessionKey] : [])) });

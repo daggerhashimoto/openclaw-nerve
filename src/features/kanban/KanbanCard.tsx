@@ -3,12 +3,13 @@ import { AgentKey, PersonKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
 import { useMinute } from '@/hooks/useMinute';
 import { RowClock } from '@/features/sessions/RowClock';
+import { useChanges } from '@/features/workspace/panel';
 import type { PaneState } from '@/lib/paneState';
 import { cn } from '@/lib/utils';
 import { CardSteps } from './CardSteps';
 import { useOnScreen } from './hooks/useOnScreen';
 import { useReviewResult } from './hooks/useReviewResult';
-import { useTaskQuestions } from './hooks/useTaskQuestions';
+import { useTaskQuestions, useWaitsForOk } from './hooks/useTaskQuestions';
 import type { TaskMoves } from './hooks/useTaskMoves';
 import type { TaskPerson } from './lib/people';
 import {
@@ -55,8 +56,9 @@ export interface KanbanCardProps {
 
 /** The dots a card is picked up by. */
 function Grip({ title, hold, helpId }: { title: string; hold: CardGrip['holdGrip']; helpId?: string }) {
+  const changes = useChanges();
   return (
-    <button ref={hold} type="button" className="card-grip" data-grip="" aria-label={`Move ${title}`} aria-describedby={helpId} title="Drag to move">
+    <button {...changes} ref={hold} type="button" className="card-grip" data-grip="" aria-label={`Move ${title}`} aria-describedby={helpId} title="Drag to move">
       <svg viewBox="0 0 14 14" aria-hidden="true" fill="currentColor">
         <path d="M4 2h2v2H4zM8 2h2v2H8zM4 6h2v2H4zM8 6h2v2H8zM4 10h2v2H4zM8 10h2v2H8z" />
       </svg>
@@ -71,16 +73,24 @@ function TaskKey({ person, state, size }: { person: TaskPerson; state: PaneState
 
 interface FaceProps extends KanbanCardProps {
   /** What the agent asks, when it does. */
-  question?: string;
+  question?: Asked;
+}
+
+/** What an agent waits for, as its card says it. */
+interface Asked {
+  words: string;
+  /** It wants an OK for a command. That is given in its chat, and the task's page leads there. */
+  command: boolean;
 }
 
 /** The button that fits the state. At most one stands on a card. */
-function CardAction({ state, task, moves, onOpen }: Pick<FaceProps, 'task' | 'moves' | 'onOpen'> & { state: TaskState }) {
-  if (state === 'asks') return <Button size="row" onClick={(event) => onOpen(task, event)}>Answer</Button>;
+function CardAction({ state, question, task, moves, onOpen }: Pick<FaceProps, 'question' | 'task' | 'moves' | 'onOpen'> & { state: TaskState }) {
+  const changes = useChanges();
+  if (state === 'asks') return <Button size="row" onClick={(event) => onOpen(task, event)}>{question?.command ? 'Open' : 'Answer'}</Button>;
   if (!moves || task.pending) return null;
-  if (state === 'review') return <Button size="row" onClick={() => moves.approve(task)}>Approve</Button>;
-  if (state === 'failed') return <Button size="row" onClick={() => moves.start(task)}>Try again</Button>;
-  if (state === 'missing') return <Button size="row" onClick={() => void moves.readAgain(task)}>Read it again</Button>;
+  if (state === 'review') return <Button {...changes} size="row" onClick={() => moves.approve(task)}>Approve</Button>;
+  if (state === 'failed') return <Button {...changes} size="row" onClick={() => moves.start(task)}>Try again</Button>;
+  if (state === 'missing') return <Button {...changes} size="row" onClick={() => void moves.readAgain(task)}>Read it again</Button>;
   return null;
 }
 
@@ -115,6 +125,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, waitsFor, picked
   );
   const frame = {
     'data-card': task.id,
+    'data-row': task.id,
     'data-form': form,
     'data-edge': light === 'off' ? undefined : light,
     'data-rest': rests ? '' : undefined,
@@ -134,7 +145,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, waitsFor, picked
   );
 
   if (form === 'low') {
-    const line = lowLine({ state, reason, question, waitsFor });
+    const line = lowLine({ state, reason, question: question?.words, waitsFor });
     return (
       <article ref={grip?.holdCard} className={cn('task-card surface-plate', className)} {...frame} {...grip?.listeners}>
         <div className="card-row">
@@ -148,7 +159,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, waitsFor, picked
           {!rests && (state === 'waiting' || state === 'stopped' || getTaskPriority(task.priority) === 'low') && <Priority task={task} face="type-small" />}
           {rests && task.completedAt && <span className="type-small shrink-0">{doneWhen(task, now, true)}</span>}
           {clock}
-          <CardAction state={state} task={task} moves={moves} onOpen={onOpen} />
+          <CardAction state={state} question={question} task={task} moves={moves} onOpen={onOpen} />
           {grip && <Grip title={task.title} hold={grip.holdGrip} helpId={grip.helpId} />}
         </div>
         {label}
@@ -156,7 +167,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, waitsFor, picked
     );
   }
 
-  const words = reason ?? question ?? plainWords(task.descriptionPreview ?? task.description);
+  const words = reason ?? question?.words ?? plainWords(task.descriptionPreview ?? task.description);
   const due = rests ? null : dueWords(task, now);
   const note = rests ? doneWhen(task, now) : state === 'stopped' ? 'Stopped' : waitsNote(task);
   return (
@@ -173,7 +184,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, waitsFor, picked
         {person.kind === 'agent' && <TaskKey person={person} state={light} size={22} />}
         <span className="min-w-0 flex-1 truncate">
           <span className={cn(rests || person.kind === 'nobody' ? 'text-muted-foreground' : 'text-foreground')}>{person.name}</span>
-          {state === 'asks' && <> <span className="card-asks type-small text-operator-text">asks you</span></>}
+          {state === 'asks' && <> <span className="card-asks type-small text-operator-text">{question?.command ? 'needs your OK' : 'asks you'}</span></>}
           {due && (
             <time className={cn('type-mono ms-[0.5333rem]', due.past && 'text-red-text')} dateTime={new Date(task.dueAt ?? 0).toISOString()} title={`Due ${due.text}`}>
               <span className="sr-only">{due.past ? 'was due ' : 'due '}</span>{due.text}
@@ -182,7 +193,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, waitsFor, picked
         </span>
         {note && <span className="type-small shrink-0">{note}</span>}
         {clock}
-        <CardAction state={state} task={task} moves={moves} onOpen={onOpen} />
+        <CardAction state={state} question={question} task={task} moves={moves} onOpen={onOpen} />
       </div>
       {label}
     </article>
@@ -213,14 +224,15 @@ function lowLine({ state, reason, question, waitsFor }: {
   return null;
 }
 
-/** Listens for the question of a run. Only cards whose agent works have one, so the others stay still. */
-function QuestionReader({ task, onQuestion }: { task: ShownTask; onQuestion: (question: string | undefined) => void }) {
+/** Listens for what holds a run. Only cards whose agent works have that, so the others stay still. */
+function QuestionReader({ task, onQuestion }: { task: ShownTask; onQuestion: (question: Asked | undefined) => void }) {
   const asked = useTaskQuestions(task)[0];
-  const words = asked && (asked.questions[0]?.question || asked.message || 'It has a question.');
+  const command = useWaitsForOk(task) && !asked;
+  const words = asked ? asked.questions[0]?.question || asked.message || 'It has a question.' : command ? 'Waits for your OK on a command' : undefined;
   useLayoutEffect(() => {
-    onQuestion(words);
+    onQuestion(words === undefined ? undefined : { words, command });
     return () => onQuestion(undefined);
-  }, [words, onQuestion]);
+  }, [words, command, onQuestion]);
   return null;
 }
 
@@ -229,7 +241,7 @@ function QuestionReader({ task, onQuestion }: { task: ShownTask; onQuestion: (qu
  * up with its state, and there is one button for what the state asks for.
  */
 export const KanbanCard = memo(function KanbanCard(props: KanbanCardProps) {
-  const [question, setQuestion] = useState<string>();
+  const [question, setQuestion] = useState<Asked>();
   const working = props.task.run?.status === 'running' && !props.task.pending;
   // The face stays the same element when its agent starts or stops, so the focus stays on it
   return (

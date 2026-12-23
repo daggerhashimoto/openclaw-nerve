@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeTask } from '../testTasks';
-import { anchorAt, applyTaskMove, laneOf, placeOf, withPending, type PendingMove } from './boardRows';
+import { anchorAt, applyTaskMove, laneOf, placeAmong, placeOf, withPending, type PendingMove } from './boardRows';
 
 const board = () => [
   makeTask({ id: 'a', creationId: 'a', status: 'todo', columnOrder: 0 }),
@@ -68,5 +68,27 @@ describe('moves under way', () => {
     const rows = board();
     rows[0] = { ...rows[0], creationId: 'other' };
     expect(ids(withPending(rows, [move()]), 'todo')).toBe('abc');
+  });
+});
+
+describe('a place in a list that leaves cards out', () => {
+  const row = (id: string) => makeTask({ id });
+  const lane = ['a', 'x', 'b', 'y', 'c'].map(row);
+  const shown = ['a', 'b', 'c'].map(row);
+
+  it('stays beside the card it was put under, and the top of the list is the top of the lane', () => {
+    expect(placeAmong(lane, shown, 'new', 0)).toBe(0);
+    expect(placeAmong(lane, shown, 'new', 1)).toBe(1);
+    expect(placeAmong(lane, shown, 'new', 2)).toBe(3);
+    expect(placeAmong(lane, shown, 'new', 3)).toBe(5);
+  });
+
+  it('does not count the card itself', () => {
+    expect(placeAmong(lane, shown, 'a', 1)).toBe(2);
+    expect(placeAmong(lane, shown, 'c', 2)).toBe(3);
+  });
+
+  it('is the top of a lane that shows nothing', () => {
+    expect(placeAmong(['x', 'y'].map(row), [], 'new', 0)).toBe(0);
   });
 });

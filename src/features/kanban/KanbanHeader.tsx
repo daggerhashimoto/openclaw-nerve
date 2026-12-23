@@ -3,13 +3,11 @@ import { ListFilter, Plus, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Menu, MenuCheck, MenuContent, MenuItem, MenuLabel, MenuRule, MenuTrigger } from '@/components/ui/Menu';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Popover';
 import { ToolButton } from '@/components/ui/ToolButton';
-import { WordButton } from '@/components/ui/WordButton';
 import { cn } from '@/lib/utils';
 import type { TaskPriority } from './types';
 import { NO_FILTERS, type KanbanFilters } from './hooks/useKanban';
-import { ProposalCount, ProposalInbox } from './ProposalInbox';
+import { Proposals } from './Proposals';
 import type { KanbanProposal } from './hooks/useProposals';
 import { getTaskPriorityLabel } from './tone';
 
@@ -27,7 +25,6 @@ interface KanbanHeaderProps {
   /** A new task is being written on its card, which has the blue button then. */
   creating?: boolean;
   proposals?: KanbanProposal[];
-  pendingProposalCount?: number;
   proposalError?: string | null;
   proposalsLoading?: boolean;
   onRetryProposals?: () => void;
@@ -42,11 +39,9 @@ interface KanbanHeaderProps {
 /** The strip above the lanes: search, the priority filter, what agents propose, and New task. */
 export const KanbanHeader = memo(function KanbanHeader({
   filters, onFiltersChange, onCreateTask, covered = false, creating = false,
-  proposals = [], pendingProposalCount = 0, proposalError, proposalsLoading, onRetryProposals, onApproveProposal, onRejectProposal,
+  proposals = [], proposalError, proposalsLoading, onRetryProposals, onApproveProposal, onRejectProposal,
   taskTitles, highlightProposalId,
 }: KanbanHeaderProps) {
-  const [showInbox, setShowInbox] = useState(false);
-  const [markedProposalId, setMarkedProposalId] = useState<string | null>(null);
   const [searchValue, setSearchValue] = useState(filters.q);
   // Clear filters on the board empties filters.q from outside, and the field follows it
   const [shownQ, setShownQ] = useState(filters.q);
@@ -58,20 +53,6 @@ export const KanbanHeader = memo(function KanbanHeader({
   const latest = useRef(filters);
   useEffect(() => { latest.current = filters; });
   useEffect(() => () => clearTimeout(pause.current), []);
-
-  /* The mark is kept here, so it stays while the caller clears its request. It goes when the inbox closes. */
-  const [asked, setAsked] = useState<string | null>(null);
-  if ((highlightProposalId ?? null) !== asked) {
-    setAsked(highlightProposalId ?? null);
-    if (highlightProposalId) {
-      setMarkedProposalId(highlightProposalId);
-      setShowInbox(true);
-    }
-  }
-  const changeInbox = useCallback((open: boolean) => {
-    setShowInbox(open);
-    setMarkedProposalId(null);
-  }, []);
 
   const search = useCallback((value: string) => {
     setSearchValue(value);
@@ -85,9 +66,6 @@ export const KanbanHeader = memo(function KanbanHeader({
   };
 
   const picked = PRIORITIES.filter((priority) => filters.priority.includes(priority)).map((priority) => getTaskPriorityLabel(priority));
-  const waiting = pendingProposalCount > 0;
-  const inboxLabel = proposalError ? 'Proposals from agents, could not be read'
-    : waiting ? `Proposals from agents, ${pendingProposalCount} waiting on you` : 'Proposals from agents';
 
   return (
     <header className="board-strip paper-wash" data-column-head>
@@ -135,32 +113,16 @@ export const KanbanHeader = memo(function KanbanHeader({
             )}
           </MenuContent>
         </Menu>
-        <Popover open={showInbox} onOpenChange={changeInbox}>
-          <PopoverTrigger>
-            <Button aria-label={inboxLabel}>
-              <ProposalCount count={pendingProposalCount} failed={Boolean(proposalError)} />
-              Proposals
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent aria-label="Proposals from agents" align="end" className="proposal-box">
-            {proposalError && (
-              <p role="alert" className="type-small px-[1.0667rem] pt-[0.8rem] text-red-text">
-                Could not refresh proposals. {proposalError}{' '}
-                <WordButton disabled={proposalsLoading} onClick={onRetryProposals}>Retry</WordButton>
-              </p>
-            )}
-            {proposalsLoading && !waiting && !proposalError && <p role="status" className="type-small px-[1.0667rem] py-[1.2rem]">Loading proposals</p>}
-            {(waiting || (!proposalsLoading && !proposalError)) && (
-              <ProposalInbox
-                proposals={proposals}
-                highlightId={markedProposalId}
-                taskTitles={taskTitles}
-                onApprove={(id) => onApproveProposal?.(id)}
-                onReject={(id) => onRejectProposal?.(id)}
-              />
-            )}
-          </PopoverContent>
-        </Popover>
+        <Proposals
+          proposals={proposals}
+          loading={proposalsLoading}
+          error={proposalError}
+          onRetry={onRetryProposals}
+          onApprove={onApproveProposal}
+          onReject={onRejectProposal}
+          taskTitles={taskTitles}
+          highlightId={highlightProposalId}
+        />
         {/* One blue button at a time: the page of a task and the card of a new one have their own */}
         <Button variant={covered || creating ? 'outline' : 'main'} onClick={onCreateTask}><Plus aria-hidden="true" />New task</Button>
       </div>

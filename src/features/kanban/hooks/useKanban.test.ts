@@ -150,7 +150,7 @@ describe('useKanban polling', () => {
     expect(result.current.error).toBe('HTTP 503');
     await advance(POLL_MS);
     expect(result.current.error).toBeNull();
-    expect(result.current.statusCounts.review).toBe(1);
+    expect(result.current.tasks.filter((task) => task.status === 'review')).toHaveLength(1);
   });
 
   it('a failed load recovers on an eight second poll, with no overlapping reads', async () => {
@@ -164,7 +164,7 @@ describe('useKanban polling', () => {
     await advance(13_000);
     expect(taskCalls()).toBe(2);
     expect(result.current.error).toBeNull();
-    expect(result.current.statusCounts.review).toBe(1);
+    expect(result.current.tasks.filter((task) => task.status === 'review')).toHaveLength(1);
   });
 
   it('times out stalled reads, and pauses and resumes online', async () => {
@@ -211,9 +211,8 @@ describe('useKanban polling', () => {
     await advance(0);
     await act(async () => result.current.setFilters({ q: 'Match', labels: ['a', 'b'], assignee: '', priority: ['high'] }));
     const first = result.current.tasks;
-    expect(result.current.total).toBe(total);
-    expect(result.current.statusCounts).toEqual({ backlog: total - 1, review: 1 });
-    expect(result.current.tasksByStatus('review')[0].id).toBe(`t${total - 1}`);
+    expect(result.current.tasks).toHaveLength(total);
+    expect(result.current.tasks.filter((task) => task.status === 'review').map((task) => task.id)).toEqual([`t${total - 1}`]);
     expect(taskCalls()).toBe(1 + Math.ceil(total / 200));
     for (const [url] of fetchMock.mock.calls.slice(1)) {
       const params = new URL(url, 'https://nerve.invalid').searchParams;

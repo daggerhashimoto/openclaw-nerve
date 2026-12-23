@@ -7,13 +7,15 @@ export interface PanelWords {
   absent: string;
   /** "The gateway you are connected to does not offer them." */
   them: 'it' | 'them';
+  /** What stands before the reason when a reload fails. */
+  stale?: string;
 }
 
 /** The words of the five tabs. Memory and Config belong to one agent and say whose. */
 export const PANEL_WORDS = {
   agents: { loading: 'Loading agents', failed: 'The agents did not load', absent: 'Agents are not available here', them: 'them' },
   crons: { loading: 'Loading crons', failed: 'The crons did not load', absent: 'Crons are not available here', them: 'them' },
-  tasks: { loading: 'Loading tasks', failed: 'The tasks did not load', absent: 'Tasks are not available here', them: 'them' },
+  tasks: { loading: 'Loading tasks', failed: 'The tasks did not load', absent: 'Tasks are not available here', them: 'them', stale: 'Could not refresh tasks.' },
   memory: (agent: string): PanelWords => ({
     loading: `Loading ${agent}'s memory`, failed: `${agent}'s memory did not load`, absent: 'Memory is not available here', them: 'it',
   }),
@@ -49,12 +51,14 @@ export interface PanelLoad {
   /** The headline in place of the tab's own, and the line under it. Empty when ready. */
   title: string;
   note: string;
-  /** A reload in the background failed, with something to show: one line says so, and offers Retry. */
+  /** A reload in the background failed, with something to show: one line says so and why, and offers Retry. */
   staleReason: string | null;
+  /** What stands before that reason: "Could not refresh tasks." */
+  staleWords: string;
   retry?: () => void;
 }
 
-const NOTHING = { title: '', note: '', staleReason: null };
+const NOTHING = { title: '', note: '', staleReason: null, staleWords: '' };
 
 export function panelLoadOf(
   source: PanelSource,
@@ -69,7 +73,7 @@ export function panelLoadOf(
     return { ...NOTHING, state: 'cut', readable: known, bar: true, title: `Not connected since ${cutSince}`, note: trying ? 'Trying now.' : then };
   }
   const failed = error !== undefined && error !== null && error !== '';
-  if (known) return { ...NOTHING, state: 'ready', readable: true, bar: true, staleReason: failed ? loadReason(error) : null, retry };
+  if (known) return { ...NOTHING, state: 'ready', readable: true, bar: true, staleReason: failed ? loadReason(error) : null, staleWords: words.stale ?? 'Could not refresh.', retry };
   if (failed) return { ...NOTHING, state: 'failed', readable: false, bar: true, title: words.failed, note: loadReason(error), retry };
   return slow
     ? { ...NOTHING, state: 'loading', readable: false, bar: true, title: words.loading }

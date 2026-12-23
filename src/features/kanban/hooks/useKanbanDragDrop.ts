@@ -66,7 +66,9 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
   const [said, setSaid] = useState('');
   const carry = useRef<Carry | null>(null);
   const task = useRef<ShownTask | null>(null);
-  const stopFollowing = useRef<() => void>(() => undefined);
+  /** The pointer that carries the card, and where any pointer was last. */
+  const carrier = useRef<number | null>(null);
+  const pointer = useRef<PointerEvent | null>(null);
 
   const placeWords = useCallback((to: CarriedTo) => {
     const effect = task.current && moves.dropWords(task.current, to.status);
@@ -119,11 +121,9 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
       setSaid(`Picked up. ${placeWords(lifted.to)}`);
       return;
     }
-    const follow = (event: PointerEvent) => {
-      if (event.pointerId === byPointer.pointerId) lifted.follow(event.clientX, event.clientY);
-    };
-    document.addEventListener('pointermove', follow);
-    stopFollowing.current = () => document.removeEventListener('pointermove', follow);
+    carrier.current = byPointer.pointerId;
+    // It has moved already, or this would not be a drag. After a quick flick no other move may follow.
+    if (pointer.current?.pointerId === byPointer.pointerId) lifted.follow(pointer.current.clientX, pointer.current.clientY);
     // Focus on the grip keeps Escape with the card. A finger has no Escape.
     if (byPointer.pointerType !== 'touch' && byPointer.target instanceof Element) {
       byPointer.target.closest('[data-card]')?.querySelector<HTMLElement>('[data-grip]')?.focus({ preventScroll: true });
@@ -133,7 +133,7 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
   const onDragEnd = useCallback(() => {
     const held = carry.current;
     const moved = task.current;
-    stopFollowing.current();
+    carrier.current = null;
     if (!held || !moved) return;
     void held.drop().then(() => {
       if (carry.current !== held) return;
@@ -148,17 +148,25 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
 
   const onDragCancel = useCallback(() => {
     const held = carry.current;
-    stopFollowing.current();
+    carrier.current = null;
     if (!held) return;
     void held.putBack().then(() => {
       if (carry.current === held) finish(held, 'Put back.');
     });
   }, [finish]);
 
-  useEffect(() => () => {
-    stopFollowing.current();
-    carry.current?.clear();
-    carry.current = null;
+  useEffect(() => {
+    const follow = (event: PointerEvent) => {
+      pointer.current = event;
+      if (event.pointerId === carrier.current) carry.current?.follow(event.clientX, event.clientY);
+    };
+    // Heard before dnd-kit hears of it, so a card that is picked up by this very move goes along
+    document.addEventListener('pointermove', follow, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener('pointermove', follow, { capture: true });
+      carry.current?.clear();
+      carry.current = null;
+    };
   }, []);
 
   return { sensors, carried, said, onDragStart, onDragEnd, onDragCancel };

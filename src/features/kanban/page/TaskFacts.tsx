@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SentenceSetting } from '@/components/ui/SentenceSetting';
 import type { KnownAgent } from '@/features/sessions/useAgents';
 import { PanelPart, useChanges } from '@/features/workspace/panel';
+import { useMinute } from '@/hooks/useMinute';
 import { formatDate } from '@/lib/timeWords';
 import type { KanbanTask, TaskStatus } from '../types';
 import type { BoardColumnConfig } from '../hooks/useKanban';
-import { useNow } from '../hooks/useNow';
 import type { EditResult } from '../hooks/useTaskEdit';
 import { AssigneeCombobox } from '../components/AssigneeCombobox';
 import { buildAssigneeOptions } from '../lib/assigneeOptions';
@@ -47,7 +47,7 @@ interface TaskFactsProps {
 export function TaskFacts({ task, agents, columns, laneTitle, moveNote, onMove, canReassign, personName, added, onSave }: TaskFactsProps) {
   const changes = useChanges();
   const cut = Boolean(changes['aria-disabled']);
-  const now = useNow();
+  const now = useMinute();
   const [said, setSaid] = useState('');
   const [labels, setLabels] = useState<string | null>(null);
   const givenUp = useRef(false);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import { DndContext } from '@dnd-kit/core';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -98,7 +98,7 @@ export function KanbanBoard({ board, onOpen, selectedId, reveal, onCreateTask, n
           if (selectedId && !carried && event.target.matches('[data-card-open], [data-grip]')) event.target.closest('[data-card]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         }}
       >
-        <div ref={lanes} className="board-lanes">
+        <div ref={lanes} className="board-lanes" style={{ '--lanes': boardColumns.length } as CSSProperties}>
           {boardColumns.map((status) => (
             <KanbanColumn
               key={status}

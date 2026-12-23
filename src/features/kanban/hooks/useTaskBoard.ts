@@ -22,6 +22,8 @@ function sameAgents(a: readonly KnownAgent[], b: readonly KnownAgent[]): boolean
 type Kanban = ReturnType<typeof useKanban>;
 
 export interface TaskBoard extends Pick<Kanban, 'loading' | 'error' | 'filters' | 'filtered' | 'setFilters' | 'fetchTasks' | 'updateTask' | 'boardColumns' | 'boardConfig'> {
+  /** There is something to show: the board was read, if only an empty one. */
+  ready: boolean;
   /** Every task on screen, with the moves under way. */
   rows: ShownTask[];
   /** The cards of a lane, from top to bottom. */
@@ -50,7 +52,13 @@ export function useTaskBoard({ active = true, initialFilters, tell }: {
   tell: (toast: ToastMessage) => void;
 }): TaskBoard {
   const kanban = useKanban({ active, initialFilters });
-  const { tasks, boardConfig } = kanban;
+  // A new search starts from nothing. Until its answer is here the lanes and cards of the last one
+  // stay, so the board does not go dark with every letter.
+  const { tasks: read, boardConfig: config, boardColumns: columnsNow } = kanban;
+  const waiting = kanban.loading && read.length === 0;
+  const [last, setLast] = useState<Pick<Kanban, 'tasks' | 'boardConfig' | 'boardColumns'> | null>(null);
+  if (!waiting && !kanban.error && (last?.tasks !== read || last.boardConfig !== config)) setLast({ tasks: read, boardConfig: config, boardColumns: columnsNow });
+  const { tasks, boardConfig, boardColumns } = waiting && last ? last : { tasks: read, boardConfig: config, boardColumns: columnsNow };
   const { methods } = useGateway();
   const canStart = !gatewayLacks(methods, ...START_METHODS);
 
@@ -75,7 +83,7 @@ export function useTaskBoard({ active = true, initialFilters, tell }: {
   }, [rows]);
 
   const { fetchTasks, filtered } = kanban;
-  const newIn = kanban.boardColumns.includes('todo') ? 'todo' : kanban.boardColumns[0];
+  const newIn = boardColumns.includes('todo') ? 'todo' : boardColumns[0];
   const addTask = useCallback(async (task: Omit<CreateTaskPayload, 'status'>) => {
     const created = await taskRequests.create({ ...task, status: newIn });
     // The server adds at the end. If the move fails, the task is there all the same.
@@ -94,7 +102,8 @@ export function useTaskBoard({ active = true, initialFilters, tell }: {
     addTask,
     newIn,
     updateTask: kanban.updateTask,
-    boardColumns: kanban.boardColumns,
+    boardColumns,
+    ready: last !== null && !(kanban.error && read.length === 0),
     boardConfig,
     rows,
     cardsIn: useCallback((status: TaskStatus) => lanes.get(status) ?? NO_CARDS, [lanes]),

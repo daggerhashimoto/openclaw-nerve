@@ -24,6 +24,8 @@ interface KanbanHeaderProps {
   onCreateTask: () => void;
   /** A task's page lies over the tools, so nothing there can be reached. */
   covered?: boolean;
+  /** A new task is being written on its card, which has the blue button then. */
+  creating?: boolean;
   proposals?: KanbanProposal[];
   pendingProposalCount?: number;
   proposalError?: string | null;
@@ -39,7 +41,7 @@ interface KanbanHeaderProps {
 
 /** The strip above the lanes: search, the priority filter, what agents propose, and New task. */
 export const KanbanHeader = memo(function KanbanHeader({
-  filters, onFiltersChange, onCreateTask, covered = false,
+  filters, onFiltersChange, onCreateTask, covered = false, creating = false,
   proposals = [], pendingProposalCount = 0, proposalError, proposalsLoading, onRetryProposals, onApproveProposal, onRejectProposal,
   taskTitles, highlightProposalId,
 }: KanbanHeaderProps) {
@@ -90,7 +92,7 @@ export const KanbanHeader = memo(function KanbanHeader({
   return (
     <header className="board-strip paper-wash">
       <h1 className="type-heading flex-1">Tasks</h1>
-      <div className="flex flex-wrap items-center gap-x-[0.5333rem] gap-y-[0.8rem]" inert={covered || undefined}>
+      <div className="board-tools" inert={covered || undefined}>
         <Input
           type="search"
           size={36}
@@ -159,8 +161,8 @@ export const KanbanHeader = memo(function KanbanHeader({
             )}
           </PopoverContent>
         </Popover>
-        {/* The page of a task has the one blue button while it is open */}
-        <Button variant={covered ? 'outline' : 'main'} onClick={onCreateTask}><Plus aria-hidden="true" />New task</Button>
+        {/* One blue button at a time: the page of a task and the card of a new one have their own */}
+        <Button variant={covered || creating ? 'outline' : 'main'} onClick={onCreateTask}><Plus aria-hidden="true" />New task</Button>
       </div>
     </header>
   );

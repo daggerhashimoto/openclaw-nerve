@@ -1,9 +1,9 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Lamp } from '@/components/ui/Lamp';
+import { useMinute } from '@/hooks/useMinute';
 import { formatDayClock } from '@/lib/timeWords';
 import type { KanbanProposal } from './hooks/useProposals';
-import { useNow } from './hooks/useNow';
 import { getTaskPriority, priorityWord } from './tone';
 
 /* One changed field's new value as plain text */
@@ -21,7 +21,7 @@ const listOf = (value: unknown) => (Array.isArray(value) ? value.filter((one): o
 /** What is proposed: a new task by its title, or a change by the task's title and each field with its new value. */
 function ProposalWords({ proposal, taskTitles }: { proposal: KanbanProposal; taskTitles: Record<string, string> }) {
   const { type, payload } = proposal;
-  const now = useNow();
+  const now = useMinute();
   const when = <span className="type-mono">{formatDayClock(proposal.proposedAt, now)}</span>;
   if (type === 'create') {
     const priority = priorityWord(textOf(payload.priority)) && `${getTaskPriority(textOf(payload.priority))} priority`;

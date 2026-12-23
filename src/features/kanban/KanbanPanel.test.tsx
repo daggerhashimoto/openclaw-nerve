@@ -107,6 +107,21 @@ describe('the board', () => {
     expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toHaveValue('');
   });
 
+  it('keeps the lanes and cards of the last answer until a new search has its own', async () => {
+    const { user } = await open([task('a'), task('b', { title: 'Other', columnOrder: 1 })]);
+    let answer!: () => void;
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).includes('q=')) await new Promise<void>((done) => { answer = done; });
+      return real(url, init);
+    });
+    await user.type(screen.getByRole('searchbox', { name: 'Search tasks' }), 'other');
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(cards('To do')).toEqual(['Task a', 'Other']);
+    await act(async () => answer());
+    await waitFor(() => expect(cards('To do')).toEqual(['Other']));
+  });
+
   it('says why it did not load, and tries again', async () => {
     server = new TestServer([task('a')]);
     server.broken = 500;

@@ -44,7 +44,7 @@ export function KanbanPanel({
 }: KanbanPanelProps = {}) {
   const toast = useToast();
   const board = useTaskBoard({ initialFilters, tell: toast.show });
-  const { rows, loading, error, filters, setFilters, filtered, fetchTasks, agents, newIn, addTask } = board;
+  const { rows, ready, loading, error, filters, setFilters, filtered, fetchTasks, agents, newIn, addTask } = board;
   const {
     proposals, pendingCount, loading: proposalsLoading, error: proposalError, refetch: retryProposals, approveProposal, rejectProposal,
   } = useProposals();
@@ -146,9 +146,8 @@ export function KanbanPanel({
     newTaskButton.current?.focus({ preventScroll: true });
   }, []);
   const taskTitles = useMemo(() => Object.fromEntries(rows.map((task) => [task.id, task.title])), [rows]);
-  const known = rows.length > 0 || (!loading && !error);
-  const load = usePanelLoad({ words: PANEL_WORDS.tasks, offered: true, known, error: known ? null : error, retry: () => void fetchTasks() });
-  const nothingMatches = known && rows.length === 0 && filtered && !creating;
+  const load = usePanelLoad({ words: PANEL_WORDS.tasks, known: ready, error: ready ? null : error, retry: () => void fetchTasks() });
+  const nothingMatches = ready && !loading && rows.length === 0 && filtered && !creating;
 
   return (
     <div ref={root} className="task-board" data-open={selectedId ? '' : undefined}>
@@ -157,6 +156,7 @@ export function KanbanPanel({
         onFiltersChange={setFilters}
         onCreateTask={openNewTask}
         covered={Boolean(selectedId)}
+        creating={creating}
         proposals={proposals}
         pendingProposalCount={pendingCount}
         proposalError={proposalError}
@@ -173,13 +173,13 @@ export function KanbanPanel({
           <WordButton onClick={() => void fetchTasks({ silent: true })}>Retry</WordButton>
         </p>
       )}
-      {!known && <div className="board-state"><PanelLead load={load} /></div>}
+      {!ready && <div className="board-state"><PanelLead load={load} /></div>}
       {nothingMatches && (
         <div className="board-state">
           <PanelLead title="No task matches" note="Nothing fits the search or the priority you set." action={<Button size="row" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>} />
         </div>
       )}
-      {known && !nothingMatches && (
+      {ready && !nothingMatches && (
         <KanbanBoard
           board={board}
           onOpen={open}

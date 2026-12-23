@@ -190,6 +190,9 @@
     border-radius: 0;
     background: none;
   }
+  .task-find input::-webkit-search-cancel-button {
+    appearance: none;
+  }
   .task-find-row {
     display: flex;
     align-items: center;
@@ -233,7 +236,10 @@
   @media (pointer: coarse) {
     .task-link,
     .task-link-open,
-    .task-find-row {
+    .task-find input::-webkit-search-cancel-button {
+    appearance: none;
+  }
+  .task-find-row {
       min-height: 44px;
     }
   }

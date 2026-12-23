@@ -5,13 +5,12 @@ import { Button } from '@/components/ui/button';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
 import { useSessionContext } from '@/contexts/SessionContext';
+import { useMinute } from '@/hooks/useMinute';
 import { getSessionKey } from '@/types';
+import { RowClock } from '@/features/sessions/RowClock';
 import { PanelBack, PanelBar, PanelBarEnd, PanelPart, PanelScroll, PanelTitle, useChanges } from '@/features/workspace/panel';
-import { formatDate } from '@/lib/timeWords';
 import { cn } from '@/lib/utils';
 import type { KanbanTask } from '../types';
-import { RunClock } from '../RunClock';
-import { useNow } from '../hooks/useNow';
 import { useTaskDetails } from '../hooks/useTaskDetails';
 import { useTaskEdit } from '../hooks/useTaskEdit';
 import { useTaskQuestions } from '../hooks/useTaskQuestions';
@@ -19,7 +18,7 @@ import type { TaskBoard } from '../hooks/useTaskBoard';
 import { WORK_LANE } from '../lib/moves';
 import { readTaskDraft, writeTaskDraft, type TaskDraft } from '../lib/taskDrafts';
 import { isFinished, lightOf, reasonOf, taskState, type ShownTask, type TaskState } from '../lib/taskState';
-import { addedWords, standingOf } from '../lib/taskWords';
+import { addedWords, dayWords, standingOf } from '../lib/taskWords';
 import { AskedPart } from './AskedPart';
 import { SoFar } from './SoFar';
 import { TaskFacts } from './TaskFacts';
@@ -102,7 +101,7 @@ export function TaskPage({ id, board, onClose, onOpenTask, onOpenChat }: TaskPag
 
 /** The agent's key, the title, and one sentence on where the task stands. */
 function TaskHead({ task, board, title, action }: { task: ShownTask; board: TaskBoard; title?: ReactNode; action?: ReactNode }) {
-  const now = useNow();
+  const now = useMinute();
   const asks = useTaskQuestions(task).length > 0;
   const person = board.people.of(task);
   const state = taskState(task, asks);
@@ -134,7 +133,7 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
   const questions = useTaskQuestions(task);
   const person = people.of(task);
   const state = taskState(task, questions.length > 0);
-  const now = useNow();
+  const now = useMinute();
   const agentName = person.kind === 'agent' ? person.name : null;
   const scroller = useRef<HTMLDivElement>(null);
   useSteadyField(scroller);
@@ -179,7 +178,7 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
                 <li key={`${one.at}:${one.note}`}>
                   <p className="type-reading whitespace-pre-wrap [overflow-wrap:anywhere]">{one.note}</p>
                   <p className="type-small">
-                    {one.by !== 'operator' && `${people.agent(one.by.replace(/^agent:/, '')).name}, `}{formatDate(one.at, now)}
+                    {one.by !== 'operator' && `${people.agent(one.by.replace(/^agent:/, '')).name}, `}{dayWords(one.at, now)}
                   </p>
                 </li>
               ))}
@@ -250,7 +249,7 @@ function TitleAction({ task, state, agentName, canStart, moves }: {
   if (state === 'working' && task.run) {
     return (
       <div className="flex shrink-0 items-center gap-[1.0667rem]">
-        <RunClock since={task.run.startedAt} />
+        <span className="type-mono text-live-text"><RowClock since={task.run.startedAt} /></span>
         <Button {...changes} onClick={() => moves.stop(task)}>Stop</Button>
       </div>
     );

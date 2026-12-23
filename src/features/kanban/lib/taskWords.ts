@@ -31,10 +31,14 @@ export function standingOf(task: KanbanTask, state: TaskState, person: TaskPerso
   }
 }
 
+/** A day by its nearest name: "Today", "Yesterday", "20 November". */
+export function dayWords(at: number, now: number): string {
+  const days = daysFrom(at, now);
+  return days === 0 ? 'Today' : days === -1 ? 'Yesterday' : formatDate(at, now);
+}
+
 /** When a task was added and by whom: "Today, by you", "20 November, by Forge". */
 export function addedWords(task: Pick<KanbanTask, 'createdAt' | 'createdBy'>, now: number, nameOf: (id: string) => string): string {
-  const days = daysFrom(task.createdAt, now);
-  const day = days === 0 ? 'Today' : days === -1 ? 'Yesterday' : formatDate(task.createdAt, now);
   const by = task.createdBy === 'operator' ? 'you' : nameOf(task.createdBy.replace(/^agent:/, '').split(':')[0]);
-  return `${day}, by ${by}`;
+  return `${dayWords(task.createdAt, now)}, by ${by}`;
 }

@@ -1146,6 +1146,7 @@ html[data-theme="light"] {
     padding: calc(5 * var(--u));
     overflow-y: auto;
     overscroll-behavior: contain;
+    scrollbar-gutter: auto;
     outline: none;
   }
   .menu-item {

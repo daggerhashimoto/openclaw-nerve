@@ -1,13 +1,13 @@
 import { memo, useLayoutEffect, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { AgentKey, PersonKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
+import { useMinute } from '@/hooks/useMinute';
+import { RowClock } from '@/features/sessions/RowClock';
 import type { PaneState } from '@/lib/paneState';
 import { cn } from '@/lib/utils';
 import { CardSteps } from './CardSteps';
-import { RunClock } from './RunClock';
 import { useTaskQuestions } from './hooks/useTaskQuestions';
 import type { TaskMoves } from './hooks/useTaskMoves';
-import { useNow } from './hooks/useNow';
 import type { TaskPerson } from './lib/people';
 import {
   doneWhen, dueWords, firstSentence, lightOf, plainWords, reasonOf, taskState, waitsNote, type ShownTask, type TaskState,
@@ -92,14 +92,16 @@ function Priority({ task, face }: { task: ShownTask; face: 'type-mono' | 'type-s
 }
 
 function CardFace({ task, person, form = 'tall', onOpen, moves, result, waitsFor, picked, grip, hand, question, className }: FaceProps) {
-  const now = useNow();
+  const now = useMinute();
   const state = taskState(task, question !== undefined);
   const effect = hand?.effect ?? null;
   const light = effect === 'starts' ? 'live' : effect === 'stops' ? 'off' : lightOf(state);
   const rests = state === 'done';
   const reason = reasonOf(task) ?? (state === 'failed' ? 'The run failed and gave no reason.' : null);
   const running = task.run?.status === 'running' && !task.pending ? task.run : null;
-  const clock = running && state === 'working' && <RunClock since={running.startedAt} className={cn('shrink-0', effect === 'stops' && 'text-muted-foreground')} />;
+  const clock = running && state === 'working' && (
+    <span className={cn('type-mono shrink-0', effect !== 'stops' && 'text-live-text')}><RowClock since={running.startedAt} /></span>
+  );
   const steps = running && state === 'working' && <CardSteps run={running} stopping={effect === 'stops'} />;
   const title = (
     <button

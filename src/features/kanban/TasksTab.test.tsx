@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { PanelContext, type PanelValue } from '@/features/workspace/panel/panelContext';
 import { resetPages } from '@/features/workspace/panel/panelPages';
@@ -57,6 +57,9 @@ const cards = (name: string) => within(lane(name)).queryAllByRole('article').map
 const headline = () => document.querySelector('.panel-list .panel-lead')?.textContent;
 const page = () => document.querySelector<HTMLElement>('.panel-view');
 const press = (user: ReturnType<typeof userEvent.setup>, title: string) => user.click(within(document.querySelector<HTMLElement>('.panel-list')!).getByRole('button', { name: title }));
+
+// A task's page loads this when it first shows a text. On a busy machine that can take longer than a query waits
+beforeAll(async () => { await import('@/features/markdown/MarkdownRenderer'); });
 
 beforeEach(() => {
   Object.assign(world, { prompts: {}, methods: null, rpc: undefined, chat: 'agent:bo:main' });

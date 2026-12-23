@@ -2,7 +2,6 @@ import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Diamond, RuleNode } from './Diamond';
 import { Lamp } from './Lamp';
-import { MorphPane } from './MorphPane';
 import { Step, StepLine, Steps } from './Steps';
 
 describe('Lamp', () => {
@@ -11,12 +10,6 @@ describe('Lamp', () => {
     expect(screen.getAllByRole('img')).toHaveLength(1);
     expect(screen.getByRole('img', { name: 'Failed' })).toHaveAttribute('data-state', 'error');
     expect(container.querySelector('[data-state="ran"]')).toHaveAttribute('aria-hidden', 'true');
-  });
-
-  it('keeps one shape while an agent thinks, writes or uses a tool', () => {
-    const { container } = render(<MorphPane state="live" activity="tool" toolSeq={3} tokens={10} label="Running exec" />);
-    expect(screen.getByRole('img', { name: 'Running exec' })).toHaveAttribute('data-state', 'live');
-    expect(container.querySelectorAll('.lamp')).toHaveLength(1);
   });
 });
 

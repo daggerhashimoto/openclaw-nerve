@@ -427,6 +427,15 @@ describe('a jump from the Desk', () => {
     await settle();
   });
 
+  it('leads to the list when it names no cron, from whatever page was open', async () => {
+    const crons = cronsWith([triage, audit]);
+    const { rerender } = render(draw(crons, { request: { nonce: 1, cronId: 'new' } }));
+    expect(openPageOf('crons')).toBe('new');
+    rerender(draw(crons, { request: { nonce: 2 } }));
+    expect(openPageOf('crons')).toBeNull();
+    await settle();
+  });
+
   it('looks once more for a cron the list does not have, then closes its page', async () => {
     const crons = cronsWith([triage]);
     render(draw(crons, { request: { nonce: 1, cronId: 'gone' } }));

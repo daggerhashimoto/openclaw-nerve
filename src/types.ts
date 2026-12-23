@@ -21,6 +21,8 @@ export interface GranularAgentState {
   retry?: RunRetry;
   toolName?: string;
   toolDescription?: string;
+  /** The call itself, short: "reading src/App.tsx", "exec: npm test". */
+  toolCall?: string;
   /**
    * Tool calls started in the current run: counts up on every tool start (also a second call to the
    * same tool) and starts over with the run. It tells two calls of one tool apart.

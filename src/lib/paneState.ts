@@ -196,6 +196,11 @@ export interface FleetCounts {
   running: number;
   waiting: number;
   failed: number;
+  /**
+   * What the numbers are worth: `loading` while something is still being read, `failed` when something
+   * could not be. A zero says nothing then. Absent when everything was read.
+   */
+  known?: 'loading' | 'failed';
 }
 
 /** `agent:<id>:...` to its agent id; any other key is its own family. */

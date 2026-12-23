@@ -20,6 +20,16 @@ export interface TaskSignal {
   sessions: readonly string[];
 }
 
+/** What was set aside on the Desk with Later, or dismissed there. It waits nowhere until it comes back. */
+export interface Aside {
+  /** Ids of tasks in Review. */
+  tasks: readonly string[];
+  /** Ids of proposals. */
+  proposals: readonly string[];
+  /** Keys of the chats whose question or command was set aside. */
+  sessions: readonly string[];
+}
+
 export interface PanelSignals {
   /** Keys of the chats with a command that waits for an OK. */
   approvals: readonly string[] | null;
@@ -28,9 +38,10 @@ export interface PanelSignals {
   proposals: number | null;
   /** How many crons that are on failed in their last run. */
   failingCrons: number | null;
+  aside: Aside | null;
 }
 
-const UNKNOWN: PanelSignals = { approvals: null, tasks: null, proposals: null, failingCrons: null };
+const UNKNOWN: PanelSignals = { approvals: null, tasks: null, proposals: null, failingCrons: null, aside: null };
 
 let signals = UNKNOWN;
 const listeners = new Set<() => void>();
@@ -67,6 +78,16 @@ export function failingCrons(jobs: readonly CronJob[], now = Date.now()): number
   return jobs.filter((job) => job.enabled && !job.running && cronLatestState(job, undefined, now).failing).length;
 }
 
+/** What the Desk's own list of parked items says to the counts elsewhere. */
+export function asideOf(items: readonly { source: string; sourceId: string; detail: { sessionKey?: string } }[]): Aside {
+  const idsOf = (source: string) => items.filter((item) => item.source === source).map(({ sourceId }) => sourceId).sort();
+  return {
+    tasks: idsOf('tasks'),
+    proposals: idsOf('proposals'),
+    sessions: items.flatMap(({ source, detail }) => ((source === 'asks' || source === 'approvals') && detail.sessionKey ? [detail.sessionKey] : [])).sort(),
+  };
+}
+
 /** What the board's tasks say to the panel. Finished ones say nothing. */
 export function taskSignals(tasks: readonly KanbanTask[]): TaskSignal[] {
   return tasks
@@ -101,14 +122,16 @@ export function needOf(
 
 /**
  * The one count behind the lamp of Tasks and the headline of its list. The top bar counts the same
- * things, and what waits outside the board besides. Null while the board is not known.
+ * things, and what waits outside the board besides. What was set aside on the Desk counts in none of
+ * them. Null while the board is not known.
  */
-export function needsOnBoard({ tasks, approvals, proposals }: Omit<PanelSignals, 'failingCrons'>, asking: Readonly<Record<string, boolean>>): Needs | null {
+export function needsOnBoard({ tasks, approvals, proposals, aside }: Omit<PanelSignals, 'failingCrons'>, asking: Readonly<Record<string, boolean>>): Needs | null {
   if (!tasks) return null;
-  const needs: Needs = { review: 0, answer: 0, approve: 0, proposals: proposals ?? 0 };
+  const needs: Needs = { review: 0, answer: 0, approve: 0, proposals: Math.max(0, (proposals ?? 0) - (aside?.proposals.length ?? 0)) };
   for (const task of tasks) {
     const need = needOf(task, approvals, asking);
-    if (need) needs[need] += 1;
+    const parked = need === 'review' ? aside?.tasks.includes(task.id) : task.sessions.some((key) => aside?.sessions.includes(key));
+    if (need && !parked) needs[need] += 1;
   }
   return needs;
 }

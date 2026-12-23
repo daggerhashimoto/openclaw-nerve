@@ -6,7 +6,7 @@ import { useSettings } from './SettingsContext';
 import { getSessionKey, type Session, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type SessionsListResponse, type ChatHistoryResponse, type GranularAgentState } from '@/types';
 import { playPing } from '@/features/voice/audio-feedback';
 import { explainToolUse } from '@/utils/explainToolUse';
-import { extractText } from '@/utils/helpers';
+import { describeToolUse, extractText } from '@/utils/helpers';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { activeSessionStartedAt, extractLifecycleStartedAt } from '@/features/chat/operations/runClock';
 import { ReplyTurns, type ReplyMarker, type ReplySource, type ReplyTiming } from '@/features/sessions/replyMarkers';
@@ -1500,6 +1500,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
                 toolName: ap.data.name,
                 // The words the open chat's live line uses, so the list, the Desk and the chat agree
                 toolDescription: explainToolUse(ap.data.name, ap.data.args),
+                toolCall: describeToolUse(ap.data.name, ap.data.args ?? {}) ?? undefined,
                 since: Date.now(),
               });
             } else if (ap.data.phase === 'result') {

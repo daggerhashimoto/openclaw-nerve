@@ -54,7 +54,7 @@ export function TasksTab({ onOpenBoard, onOpenSession }: TasksTabProps) {
   const { currentSession } = useSessionContext();
   const { whole } = useSidePanelState();
   const besideChat = compact || whole ? undefined : currentSession;
-  const { approvals } = usePanelSignals();
+  const { approvals, aside } = usePanelSignals();
   const asking = useAskingChats();
   const changes = useChanges();
 
@@ -89,7 +89,7 @@ export function TasksTab({ onOpenBoard, onOpenSession }: TasksTabProps) {
   useEffect(() => {
     if (!proposalsLoading && waiting !== null) publishSignals({ proposals: waiting });
   }, [proposalsLoading, waiting]);
-  const needs = needsOnBoard({ tasks: signals, approvals, proposals: waiting }, asking);
+  const needs = needsOnBoard({ tasks: signals, approvals, proposals: waiting, aside }, asking);
   const headline = headlineOf(needs ?? { review: 0, answer: 0, approve: 0, proposals: 0 }, {
     tasks: rows.length, working: cardsIn(WORK_LANE).length, workLane: laneTitle(WORK_LANE), canStart: moves.canStart,
   });

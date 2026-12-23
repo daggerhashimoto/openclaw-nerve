@@ -1,6 +1,5 @@
 /** Shared words for Attention rows: the kind word, the pane each kind lights, and the per-item view data. */
 
-import type { PaneState } from '@/lib/paneState';
 import type { AttentionItem, AttentionKind } from './types';
 import { firstSentence } from './today/buildDay';
 
@@ -19,29 +18,6 @@ export const KIND_WORD: Record<AttentionKind, string> = {
   'cron-recovered': 'Cron recovered',
 };
 
-/** Decisions wait on the operator, failures are red, running is blue, finished history is dark. */
-export function paneFor(kind: AttentionKind): { state: PaneState; label: string } {
-  switch (kind) {
-    case 'approval':
-    case 'ask':
-    case 'review':
-    case 'proposal':
-      return { state: 'operator', label: 'Waiting on you' };
-    case 'task-failed':
-    case 'cron-failed':
-    case 'session-failed':
-      return { state: 'error', label: 'Failed' };
-    case 'gone-quiet':
-      return { state: 'off', label: 'Gone quiet' };
-    case 'task-running':
-    case 'session-running':
-      return { state: 'live', label: 'Running' };
-    case 'task-finished':
-    case 'cron-recovered':
-      return { state: 'off', label: 'Finished' };
-  }
-}
-
 /** "Open review", "Open proposal": the explicit way to the item's source. */
 export function openLabel(item: AttentionItem): string {
   switch (item.open?.type) {
@@ -58,16 +34,10 @@ export function openLabel(item: AttentionItem): string {
   }
 }
 
-/** Freshness is said only when it is not the default: a stale item reads "stale". */
-export function freshnessNote(item: AttentionItem): string | null {
-  return item.freshness === 'live' ? null : item.freshness;
-}
-
-/** Per-item display data the view computes once and hands to rows and the plate. */
+/** Per-item display data the view computes once and hands to the rows and the large form. */
 export interface ItemView {
   reason: string;
   ownerName?: string;
-  hue?: string;
   /** Whose note its evidence is, and from when; absent when the evidence is no note. */
   note?: string;
   isNew: boolean;
@@ -133,12 +103,3 @@ export function decidingLine(item: AttentionItem): string | undefined {
   return evidence ? leadSentence(evidence) : undefined;
 }
 
-/**
- * The lead headline's size: large while it is a headline, stepping down as it grows into a
- * paragraph (an agent's question is shown whole, never cut), so a long one does not fill the screen.
- */
-export function headlineSize(text: string): string {
-  if (text.length <= 90) return 'text-[1.6rem] leading-[1.15]';
-  if (text.length <= 180) return 'text-[1.333rem] leading-[1.22]';
-  return 'text-[1.133rem] leading-[1.35]';
-}

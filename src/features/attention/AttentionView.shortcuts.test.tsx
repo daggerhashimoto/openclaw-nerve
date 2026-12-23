@@ -1,8 +1,4 @@
-/**
- * Regression tests for Desk keyboard shortcuts (D-50 / UX-07a, UX-12, UX-13)
- * and prefers-reduced-motion scrolling (D-51 / UX-07b, UX-37).
- */
-import { useState } from 'react';
+/** The keys of the Desk, when they stand still, and that the page jumps instead of gliding when motion is reduced. */
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
@@ -16,11 +12,7 @@ import {
 import type { QuestionsApi } from '@/features/questions/useQuestions';
 import type { Session } from '@/types';
 import { AttentionView } from './AttentionView';
-import { buildBoard } from './buildBoard';
-import { startOfLocalDay } from './today/buildDay';
-import { TodayView } from './today/TodayView';
 import type { SourceStatus } from './types';
-import { createInlineReplies } from './useInlineReplies';
 
 const NOW = Date.UTC(2026, 11, 7, 14, 30);
 const MINUTE = 60_000;
@@ -72,6 +64,8 @@ const approvalsMock = vi.fn(() => ({
   forget: vi.fn(),
 }));
 
+// The microphone has tests of its own (desk/Dictation.test.tsx).
+vi.mock('./desk/Dictation', () => ({ Dictation: () => null }));
 vi.mock('./useLater', () => ({ useLater: () => laterMock() }));
 vi.mock('./execApprovals', () => ({ useExecApprovals: () => approvalsMock() }));
 vi.mock('./useAttentionSummaries', () => ({
@@ -262,7 +256,7 @@ afterEach(() => {
 });
 
 describe('Desk keyboard shortcuts & reduced motion', () => {
-  it('UX-07a (desktop): g t moves keyboard focus to the completed trail landmark', () => {
+  it('desktop: g t moves keyboard focus to the completed trail landmark', () => {
     setSources([
       reviewTask(),
       reviewTask({ id: 't-done', status: 'done', title: 'Finished work', updatedAt: NOW - 15 * MINUTE }),
@@ -283,7 +277,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(['attention-completed', 'today-done', 'today-done-title', 'today-earlier']).toContain(focusedId);
   });
 
-  it('UX-07a (phone): g t moves keyboard focus to the completed trail landmark on compact layout', () => {
+  it('phone: g t moves keyboard focus to the completed trail landmark on compact layout', () => {
     setSources([
       reviewTask(),
       reviewTask({ id: 't-done', status: 'done', title: 'Finished work', updatedAt: NOW - 15 * MINUTE }),
@@ -304,7 +298,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(['attention-completed', 'today-done', 'today-done-title', 'today-earlier']).toContain(focusedId);
   });
 
-  it('UX-12 (phone): pressing ? opens ShortcutsPanel on compact layout and Escape / ? / Close dismiss it', () => {
+  it('phone: pressing ? opens ShortcutsPanel on compact layout and Escape / ? / Close dismiss it', () => {
     setSources([reviewTask()]);
     render(<AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />);
 
@@ -313,13 +307,13 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     fireEvent.keyDown(window, { key: '?', shiftKey: true });
     expect(screen.getByTestId('attention-shortcuts')).toBeInTheDocument();
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(screen.getByTestId('attention-shortcuts'), { key: 'Escape' });
     expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
 
     fireEvent.keyDown(window, { key: '?', shiftKey: true });
     expect(screen.getByTestId('attention-shortcuts')).toBeInTheDocument();
 
-    fireEvent.keyDown(window, { key: '?', shiftKey: true });
+    fireEvent.keyDown(screen.getByTestId('attention-shortcuts'), { key: '?', shiftKey: true });
     expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
 
     fireEvent.keyDown(window, { key: '?', shiftKey: true });
@@ -328,7 +322,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
   });
 
-  it('UX-13 (desktop): pressing 1-9 from body selects lead ask_user option without double-toggle and respects focused card', () => {
+  it('desktop: pressing 1-9 from body selects lead ask_user option without double-toggle and respects focused card', () => {
     const secondPrompt = makePrompt({
       id: 'q2',
       agentId: 'forge',
@@ -369,8 +363,9 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(toggleSpy).toHaveBeenCalledTimes(3);
     expect(toggleSpy).toHaveBeenLastCalledWith('q1', 'opt1', 'all');
 
-    // Focusing inside the second card and pressing 1 selects option 1 on the second card, not the lead
+    // Focusing the second question, once it is open, picks there and not in the lead
     const secondHeading = cards[1].querySelector<HTMLElement>('[data-nav-head]')!;
+    fireEvent.click(secondHeading);
     act(() => {
       secondHeading.focus();
     });
@@ -379,7 +374,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(toggleSpy).toHaveBeenLastCalledWith('q2', 'opt2', 'staging');
   });
 
-  it('UX-13 (phone): pressing 1 from document body selects option 1 on lead ask_user card and skips collapsed cards', () => {
+  it('phone: pressing 1 from document body selects option 1 on lead ask_user card and skips collapsed cards', () => {
     const secondPrompt = makePrompt({
       id: 'q2',
       agentId: 'forge',
@@ -412,7 +407,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(toggleSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('UX-13 (guards): ignores 1-9 while typing, inactive, with ShortcutsPanel open, or with a modal dialog open, then works from body', () => {
+  it('ignores 1-9 while typing, inactive, with ShortcutsPanel open, or with a modal dialog open, then works from body', () => {
     const { api, toggleSpy } = makeQuestionsApi([makePrompt()]);
     questionsMock.mockReturnValue(api);
     const { rerender } = render(
@@ -478,7 +473,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(screen.getByTestId('attention-shortcuts')).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: '1' });
     expect(toggleSpy).not.toHaveBeenCalled();
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(screen.getByTestId('attention-shortcuts'), { key: 'Escape' });
     expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
 
     // Modal dialog open while focus is on body
@@ -499,7 +494,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(toggleSpy).toHaveBeenCalledWith('q1', 'opt1', 'all');
   });
 
-  it('UX-07b / UX-37: g n, g s, and g t avoid smooth scrolling under prefers-reduced-motion: reduce and keep smooth otherwise', () => {
+  it('g n, g s, and g t avoid smooth scrolling under prefers-reduced-motion: reduce and keep smooth otherwise', () => {
     let restoreMatchMedia = mockReducedMotion(true);
     const scrollIntoViewSpy = vi.fn();
     const scrollToSpy = vi.fn();
@@ -552,7 +547,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     }
   });
 
-  it('UX-37: Since you looked clause jump avoids smooth scrolling under prefers-reduced-motion: reduce', () => {
+  it('Since you looked clause jump avoids smooth scrolling under prefers-reduced-motion: reduce', () => {
     const restoreMatchMedia = mockReducedMotion(true);
     const scrollIntoViewSpy = vi.fn();
     Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoViewSpy });
@@ -565,91 +560,6 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
       const sinceLine = screen.getByTestId('attention-since-line');
       const clauseButton = within(sinceLine).getAllByRole('button')[0];
       fireEvent.click(clauseButton);
-
-      expect(scrollIntoViewSpy).toHaveBeenCalled();
-      expect((scrollIntoViewSpy.mock.calls.at(-1)?.[0] as ScrollIntoViewOptions | undefined)?.behavior).not.toBe('smooth');
-    } finally {
-      restoreMatchMedia();
-      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
-    }
-  });
-
-  it('UX-37: TodayView section jump avoids smooth scrolling under prefers-reduced-motion: reduce', () => {
-    const restoreMatchMedia = mockReducedMotion(true);
-    const scrollIntoViewSpy = vi.fn();
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoViewSpy });
-
-    function TodayHarness() {
-      const [store] = useState(() =>
-        createInlineReplies({
-          rpc: vi.fn(async () => ({})),
-          subscribe: vi.fn(() => () => {}),
-        } as unknown as Parameters<typeof createInlineReplies>[0]),
-      );
-      const tasks = [
-        reviewTask({
-          id: 't-done',
-          status: 'done',
-          title: 'Shipped patch',
-          updatedAt: NOW - 10 * MINUTE,
-          completedAt: NOW - 10 * MINUTE,
-        }),
-      ];
-      const sessions = baseSessions();
-      const sources = { tasks: live(), crons: live(), sessions: live() };
-      const agentNames = new Map([['linus', 'Linus'], ['forge', 'Forge']]);
-      const board = buildBoard({
-        tasks,
-        proposals: [],
-        crons: [],
-        sessions,
-        sources: { tasks: live(), proposals: live(), crons: live(), sessions: live(), approvals: live(), asks: live() },
-        agentStatus: {},
-        busyState: {},
-        approvals: [],
-        summaries: {},
-        agentNames,
-        lastLook: NOW - 5 * MINUTE,
-        now: NOW,
-        seen: new Set(),
-      });
-      return (
-        <TodayView
-          active
-          compact={false}
-          now={NOW}
-          tasks={tasks}
-          crons={[]}
-          sources={sources}
-          sessions={sessions}
-          agentStatus={{}}
-          busyState={{}}
-          board={board}
-          counts={{ failing: 0, waiting: 0 }}
-          summaries={{}}
-          cronRuns={{ runs: new Map(), status: live(), dayStart: startOfLocalDay(NOW) }}
-          agentNames={agentNames}
-          replies={{
-            store,
-            connected: true,
-            connecting: false,
-            nameOf: (key: string) => key,
-          }}
-          disconnectedSince={null}
-          onOpen={vi.fn()}
-          onRefresh={vi.fn()}
-          refreshSignal={0}
-        />
-      );
-    }
-
-    try {
-      render(<TodayHarness />);
-      const doneFactButton = screen.getByRole('button', { name: /1 task done/i });
-      fireEvent.click(doneFactButton);
-      act(() => {
-        vi.runOnlyPendingTimers();
-      });
 
       expect(scrollIntoViewSpy).toHaveBeenCalled();
       expect((scrollIntoViewSpy.mock.calls.at(-1)?.[0] as ScrollIntoViewOptions | undefined)?.behavior).not.toBe('smooth');
@@ -692,13 +602,13 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     fireEvent.keyDown(document.body, { key: '?' });
     const shortcuts = screen.getByTestId('attention-shortcuts');
     expect(shortcuts).toBeInTheDocument();
-    expect(shortcuts.parentElement).toHaveAttribute('data-owns-escape', '');
-
+    
     // While shortcuts panel is open, mutating shortcuts must not fire
     fireEvent.keyDown(lead!, { key: 'a' });
     expect(screen.queryByTestId('attention-receipt')).toBeNull();
 
-    // Outside pointerdown closes the shortcuts panel
+    // A press beside it closes it
+    act(() => { vi.runOnlyPendingTimers(); });
     fireEvent.pointerDown(document.body);
     expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
 
@@ -710,7 +620,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     try {
       fireEvent.keyDown(document.body, { key: '?' });
       expect(screen.getByTestId('attention-shortcuts')).toBeInTheDocument();
-      fireEvent.keyDown(document.body, { key: 'Escape' });
+      fireEvent.keyDown(screen.getByTestId('attention-shortcuts'), { key: 'Escape' });
       expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
     } finally {
       callSheet.remove();

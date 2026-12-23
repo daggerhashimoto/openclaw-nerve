@@ -1,20 +1,18 @@
 /**
- * Which Today sections are open, remembered per browser and per layout (desktop or phone). Only a
- * section the operator toggled is stored; the rest follow the defaults: Failing, Chats and Done
- * open everywhere (on phones Done is what landed today, at the foot of the one scroll), and
- * the earlier chats (Chats today) folded. Storage that cannot be read or written leaves the defaults in place.
+ * Whether the chats of the day are open under Done today, remembered per browser and per layout (desktop or
+ * phone). Only what somebody chose is stored. Storage that cannot be read or written leaves them folded.
  */
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
-export type TodaySection = 'failing' | 'chats' | 'done' | 'earlier';
+export type TodaySection = 'earlier';
 type Layout = 'desk' | 'phone';
 type Stored = Partial<Record<Layout, Partial<Record<TodaySection, boolean>>>>;
 
 export const TODAY_SECTIONS_KEY = 'nerve:attention:today:sections';
 
 export function defaultSections(): Record<TodaySection, boolean> {
-  return { failing: true, chats: true, done: true, earlier: false };
+  return { earlier: false };
 }
 
 function readStored(): Stored {
@@ -31,9 +29,6 @@ export function readSections(compact: boolean): Record<TodaySection, boolean> {
   const stored = readStored()[compact ? 'phone' : 'desk'] ?? {};
   const defaults = defaultSections();
   return {
-    failing: typeof stored.failing === 'boolean' ? stored.failing : defaults.failing,
-    chats: typeof stored.chats === 'boolean' ? stored.chats : defaults.chats,
-    done: typeof stored.done === 'boolean' ? stored.done : defaults.done,
     earlier: typeof stored.earlier === 'boolean' ? stored.earlier : defaults.earlier,
   };
 }

@@ -49,6 +49,8 @@ vi.mock('@/contexts/SessionContext', () => ({
   useSessionContext: () => sessionState,
 }));
 
+// The microphone has tests of its own (desk/Dictation.test.tsx).
+vi.mock('./desk/Dictation', () => ({ Dictation: () => null }));
 vi.mock('@/features/questions/QuestionsContext', () => ({
   useQuestionsContext: () => null,
 }));
@@ -859,8 +861,7 @@ describe('desk hardening regressions — AttentionView integration', () => {
       await flushMs(50);
 
       expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/chats/i);
-      expect(screen.queryByRole('region', { name: 'Nothing needs you' })).toBeNull();
-      expect(screen.queryByTestId('attention-clear-title')).toBeNull();
+      expect(screen.queryByTestId('attention-clear')).toBeNull();
     }
   });
 

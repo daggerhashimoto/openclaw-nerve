@@ -26,7 +26,8 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
     canResolve: (!methods || methods.has('question.resolve')) && (nativeAttention?.questions ?? true),
   });
   const { prompts, historyRedactions } = api.state;
-  const known = useKept(prompts, connectionState === 'reconnecting');
+  // Back on the line the store is empty until it has read the list, and that is not to be seen
+  const known = useKept(prompts, connectionState === 'reconnecting' || (connectionState === 'connected' && api.listed === false));
   const value = useMemo(() => ({ ...api, known }), [api, known]);
   const canResolve = api.canResolve !== false;
   const asked = useMemo(() => ({ prompts, known, historyRedactions, canResolve }), [prompts, known, historyRedactions, canResolve]);

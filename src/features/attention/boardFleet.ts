@@ -18,7 +18,7 @@ const listeners = new Set<() => void>();
 
 function same(a: FleetCounts | null, b: FleetCounts | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.total === b.total && a.running === b.running && a.waiting === b.waiting && a.failed === b.failed;
+  return a.total === b.total && a.running === b.running && a.waiting === b.waiting && a.failed === b.failed && a.known === b.known;
 }
 
 function current(): FleetCounts | null {

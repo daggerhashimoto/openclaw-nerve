@@ -22,8 +22,8 @@ export interface BoardKeyHandlers {
   showNew: () => void;
   focusAsk: () => void;
   toggleHelp: () => void;
-  /** Closes the shortcuts panel; false when it was not open. */
-  closeHelp: () => boolean;
+  /** Closes the topmost thing on the Desk; false when nothing is open. */
+  escape: () => boolean;
   switchTo: (segment: AttentionSegment) => void;
   /** A key reached the board: keycap hints may show. */
   usedKeyboard: () => void;
@@ -39,19 +39,12 @@ const ITEM_KEYS: Record<string, ItemCommand> = {
   s: 'stop',
   e: 'seen',
   h: 'later',
+  v: 'chat',
 };
 
-function hasExternalOverlay(): boolean {
-  return isModalDialogOpen() || (typeof document !== 'undefined' && document.querySelector('[role="menu"]') !== null);
-}
-
-/** True when a modal dialog, popover menu, or the shortcuts panel is open over the board. */
+/** True when a window or a menu is open over the board. */
 export function hasBlockingOverlay(): boolean {
-  if (typeof document === 'undefined') return false;
-  return Boolean(
-    hasExternalOverlay() ||
-    document.querySelector('[data-testid="attention-shortcuts"]'),
-  );
+  return isModalDialogOpen() || (typeof document !== 'undefined' && document.querySelector('[role="menu"]') !== null);
 }
 
 /** Scroll behavior for keyboard jumps and section navigation; instant under prefers-reduced-motion. */
@@ -75,14 +68,11 @@ export function isTypingTarget(el: Element | null): boolean {
 
 export function useBoardKeys({
   active,
-  nowShown,
   rootRef,
   handlers,
 }: {
   /** The Attention view is on screen. */
   active: boolean;
-  /** Now is the shown half (Today answers only the switch, Undo and the panel). */
-  nowShown: boolean;
   rootRef: React.RefObject<HTMLElement | null>;
   handlers: BoardKeyHandlers;
 }) {
@@ -115,18 +105,9 @@ export function useBoardKeys({
         h.usedKeyboard();
       };
 
+      // A window or a menu over the Desk has the keys, the window with the keys among them
       if (hasBlockingOverlay()) {
         gAt.current = 0;
-        if (hasExternalOverlay()) return;
-        if (key === '?') {
-          handled();
-          h.toggleHelp();
-          return;
-        }
-        if (key === 'Escape') {
-          if (h.closeHelp()) event.preventDefault();
-          return;
-        }
         return;
       }
 
@@ -148,7 +129,10 @@ export function useBoardKeys({
         return;
       }
       if (key === 'Escape') {
-        if (h.closeHelp()) event.preventDefault();
+        if (h.escape()) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
         return;
       }
       if (key === 'u') {
@@ -156,8 +140,6 @@ export function useBoardKeys({
         h.undo();
         return;
       }
-      if (!nowShown) return;
-
       const inItem = Boolean(target?.closest('[data-nav-key]'));
       // Enter on a row's head opens or closes it in place (and stops the button's own click);
       // anywhere else, Enter keeps its native meaning (a focused Approve approves).
@@ -195,7 +177,6 @@ export function useBoardKeys({
           return;
         default: {
           if (/^[1-9]$/u.test(key)) {
-            if (hasBlockingOverlay()) return;
             const card = target?.closest<HTMLElement>('[data-testid="attention-question-card"]');
             if (card?.hasAttribute('data-question-collapsed')) return;
             if (event.repeat) return;
@@ -215,5 +196,5 @@ export function useBoardKeys({
     };
     window.addEventListener('keydown', onKey, { capture: true });
     return () => window.removeEventListener('keydown', onKey, { capture: true });
-  }, [active, nowShown, rootRef]);
+  }, [active, rootRef]);
 }

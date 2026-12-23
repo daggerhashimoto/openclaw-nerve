@@ -18,11 +18,26 @@ function Known() {
 }
 const tree = () => <QuestionsProvider><Known /></QuestionsProvider>;
 
+const at = (connectionState: string, prompts: Record<string, QuestionPrompt>, listed = true) => {
+  gateway.mockReturnValue({ connectionState });
+  store.mockReturnValue({ listed, state: { ...EMPTY_QUESTIONS_STATE, prompts } });
+};
+
+it('goes on knowing it until the list was read over the new line, so that nothing blinks', () => {
+  at('connected', asked);
+  const { rerender } = render(tree());
+  at('reconnecting', asked);
+  rerender(tree());
+  at('connected', {}, false);
+  rerender(tree());
+  expect(screen.getByText('q1 of none')).toBeInTheDocument();
+  // Answered elsewhere meanwhile
+  at('connected', {});
+  rerender(tree());
+  expect(screen.getByText('none of none')).toBeInTheDocument();
+});
+
 it('knows what was asked for as long as the line is down, and no longer', () => {
-  const at = (connectionState: string, prompts: Record<string, QuestionPrompt>) => {
-    gateway.mockReturnValue({ connectionState });
-    store.mockReturnValue({ state: { ...EMPTY_QUESTIONS_STATE, prompts } });
-  };
   at('connected', asked);
   const { rerender } = render(tree());
   expect(screen.getByText('q1 of q1')).toBeInTheDocument();

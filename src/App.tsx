@@ -20,7 +20,6 @@ import {
   Suspense,
   type ComponentPropsWithRef,
   type CSSProperties,
-  type UIEvent as ReactUIEvent,
 } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext, type RemoveAgentOpts, type SpawnSessionOpts } from '@/contexts/SessionContext';
@@ -272,7 +271,8 @@ export default function App({ onLogout }: AppProps) {
     [sessions, busyState, unreadSessions, agentStatus, awaitingSessions, isGenerating, currentSession],
   );
   const boardFleet = useBoardFleet();
-  const shellFleet = boardFleet ?? agentFleet;
+  // The list of agents knows of no review, proposal, cron or command, so its zero is none yet
+  const shellFleet = useMemo(() => boardFleet ?? { ...agentFleet, known: 'loading' as const }, [boardFleet, agentFleet]);
 
   // Who speaks in the open room and what the session is called when that is not the agent
   // (a Telegram peer, a Discord channel, a cron job). The rule lives in getChatRoomNames.
@@ -1417,25 +1417,6 @@ export default function App({ onLogout }: AppProps) {
     switchSession,
   ]);
 
-  // display: none drops an element's scroll offset in some browsers, so the brief's scroll is
-  // remembered here and put back each time the view shows again
-  const attentionScrollRef = useRef(0);
-  const attentionWrapRef = useRef<HTMLDivElement>(null);
-  const handleAttentionScroll = useCallback((event: ReactUIEvent<HTMLDivElement>) => {
-    const scroller = event.target;
-    // A hidden scroller has no height; whatever it reports then is not the operator's place
-    if (!(scroller instanceof HTMLElement) || !scroller.classList.contains('attention-board') || scroller.clientHeight === 0) return;
-    attentionScrollRef.current = scroller.scrollTop;
-  }, []);
-  useLayoutEffect(() => {
-    if (viewMode !== 'attention') return;
-    // The board scrolls inside its room plate.
-    const scroller = attentionWrapRef.current?.querySelector('.attention-board');
-    if (scroller instanceof HTMLElement && attentionScrollRef.current > 0) {
-      scroller.scrollTop = attentionScrollRef.current;
-    }
-  }, [viewMode]);
-
   const sessionCommands = useMemo(
     () => createSessionCommands(sessions, currentSession, agentName, handleSessionChange),
     [sessions, currentSession, agentName, handleSessionChange],
@@ -2076,16 +2057,11 @@ export default function App({ onLogout }: AppProps) {
         )}
         {/* Attention stays mounted after its first showing and is only hidden while another view is open */}
         {attentionMounted && (
-          <div
-            ref={attentionWrapRef}
-            onScrollCapture={handleAttentionScroll}
-            className={`boot-panel flex-1 min-w-0 min-h-0 overflow-hidden${viewMode === 'attention' ? '' : ' hidden'}`}
-          >
+          <div className={`boot-panel flex-1 min-w-0 min-h-0${viewMode === 'attention' ? '' : ' hidden'}`}>
             <PanelErrorBoundary name="Desk">
               <Suspense fallback={<LoadingStatus label="Loading Desk" fill />}>
                 <AttentionView
                   active={viewMode === 'attention'}
-                  night
                   compact={isCompactLayout}
                   kanbanEnabled={kanbanVisible}
                   onOpen={handleAttentionOpen}

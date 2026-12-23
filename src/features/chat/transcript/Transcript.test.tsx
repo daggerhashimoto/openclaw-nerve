@@ -156,6 +156,16 @@ describe('where every message goes', () => {
     expect(screen.getAllByRole('separator').map((line) => line.textContent)).toEqual(['Tuesday 19 May', 'Wednesday 20 May']);
   });
 
+  it('leaves the day out of a pane that begins today, and never between two days', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 4, 20, 12) });
+    const today = ask('c', { timestamp: new Date(2026, 4, 20, 9) });
+    const { unmount } = show([today], { form: 'pane' });
+    expect(screen.queryByRole('separator')).toBeNull();
+    unmount();
+    show([ask('a', { timestamp: new Date(2026, 4, 19, 9) }), today], { form: 'pane' });
+    expect(screen.getAllByRole('separator').map((line) => line.textContent)).toEqual(['Tuesday 19 May', 'Wednesday 20 May']);
+  });
+
   it('stands "New since you left" before the reply', async () => {
     const news = reply('News');
     show([ask('a'), call('read'), news], { newFrom: news });

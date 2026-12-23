@@ -89,13 +89,6 @@ export function noteJudgedAsks(summaries: Record<string, ThreadSummary>, session
   for (const listener of listeners) listener();
 }
 
-/** Forget everything (tests). */
-export function resetCarriedAsks(): void {
-  if (carried === NONE) return;
-  carried = NONE;
-  for (const listener of listeners) listener();
-}
-
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

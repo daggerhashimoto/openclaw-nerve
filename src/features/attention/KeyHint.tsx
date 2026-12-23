@@ -1,11 +1,7 @@
-import { cn } from '@/lib/utils';
+import { Keycap } from '@/components/ui/Keycap';
 
-/** A faint keycap after an action's label, while its item has keyboard focus on desktop. */
-export function KeyHint({ show, k, className }: { show: boolean; k: string | null | undefined; className?: string }) {
+/** The key that does the same, after the words of an action, while the keyboard is on its item. */
+export function KeyHint({ show, k }: { show: boolean; k: string | null | undefined }) {
   if (!show || !k) return null;
-  return (
-    <kbd aria-hidden="true" data-testid="key-hint" className={cn('cockpit-kbd ml-1.5 opacity-60', className)}>
-      {k}
-    </kbd>
-  );
+  return <span data-testid="key-hint" className="desk-key-hint"><Keycap>{k}</Keycap></span>;
 }

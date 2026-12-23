@@ -4,14 +4,18 @@ import type { AttentionItem } from './types';
 export const WHOLE_COMMAND_MAX = 200;
 
 /**
- * Whether an approval's collapsed row shows its whole command, so Allow can sit on it. The row
- * titles an approval with the command's first line (or its preview), and wraps that title whole
- * when it is the full command and short enough; anything else needs the open row's command block
- * first. Not an approval: always true.
+ * Whether a closed row can show the whole command, so that Allow once may stand on it. The row has the
+ * command's first line (or its preview) and the gateway's warning; a longer command, or one of several
+ * lines, needs the open row's block first. Whether the line is wide enough for all of it the row measures
+ * itself. Not a command: always true.
  */
-export function commandInSight(item: AttentionItem): boolean {
+export function commandFitsRow(item: AttentionItem): boolean {
   if (item.kind !== 'approval') return true;
-  if (item.detail.warning?.trim()) return false;
   const command = item.detail.command;
   return command !== undefined && command === item.title && command.length <= WHOLE_COMMAND_MAX;
+}
+
+/** The same where no row measures it: then a command with a warning is never in view whole. */
+export function commandInSight(item: AttentionItem): boolean {
+  return commandFitsRow(item) && !(item.kind === 'approval' && item.detail.warning?.trim());
 }

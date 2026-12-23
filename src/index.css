@@ -194,30 +194,7 @@
   }
 }
 @keyframes loading-appear { from { opacity: 0; } to { opacity: 1; } }
-/* A row's meta text: old words leave in 90ms (up 3px, 2px blur), new words arrive 90ms later over
-   180ms, so no frame holds both. The only filter in the app, and only for these 270ms. */
-.meta-swap {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
 }
-.meta-swap-line {
-  grid-area: 1 / 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.meta-swap-out { animation: meta-swap-out 90ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-.meta-swap-in { animation: meta-swap-in 180ms var(--arrive-ease) 90ms backwards; }
-@keyframes meta-swap-out { to { opacity: 0; transform: translateY(-3px); filter: blur(2px); } }
-@keyframes meta-swap-in { from { opacity: 0; transform: translateY(3px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
-}
-
-/* Two lines share one cell while they swap, so held still the old one goes at once */
-@media (prefers-reduced-motion: reduce) {
-  .meta-swap-out { display: none; }
-}
-html[data-performance="on"] .meta-swap-out { display: none; }
 
 /* Animations: state switches, nothing pulses */
 @keyframes pulse-dot {
@@ -528,38 +505,6 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   border-radius: calc(4 * var(--u));
   box-shadow: var(--plate-shadow);
 }
-/* Words about a failure, on every ground of the board */
-.attention-board .text-destructive {
-  color: var(--color-red-text);
-}
-/* A row's quiet actions (Open, Later, Mark seen) come forward over the end of the row, just left
-   of its chevron: past the head's end padding, the main slot, the gap, the toggle's end padding,
-   the 16px chevron and a gap before it. */
-.attention-row-quiet {
-  right: calc(var(--attention-main-offset, var(--attention-main)) + 1.5rem + 16px);
-}
-/* The row's text runs into a short fade at their left edge, never a hard cut. */
-.attention-row-quiet::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 100%;
-  width: 1.5rem;
-  background: linear-gradient(to right, transparent, var(--color-raised));
-  pointer-events: none;
-}
-/* On a narrow board a failure's Open waits in its open row (and on o), so the quiet actions stay
-   short and most of the title stays in sight while the row is hovered. */
-.attention-quiet-open {
-  display: contents;
-}
-@container (max-width: 70rem) {
-  .attention-quiet-open {
-    display: none;
-  }
-}
-
 /* Summary shimmer (SummaryShimmer): the lines a summary will fill while a model writes it. Quiet
    bars in the text's own line height, so the text lands without moving anything, lit by a soft
    band of light that crosses them every 2s. Each placeholder joins one clock (--shimmer-phase),
@@ -612,106 +557,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   .summary-shimmer-line > span::after {
     display: none;
   }
-}
-/* The rail's rows (Since you looked) are history with no main action, so the empty main slot
-   collapses and their chevrons align in the same column as Done today. */
-.attention-rail-column {
-  --attention-main: 0px;
-  --attention-main-offset: 0px;
-}
-.attention-rail-column .attention-row-head:has([data-testid="attention-row-main"]:empty) {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  padding-right: 0;
-}
-.attention-rail-column [data-testid="attention-row-main"]:empty {
-  display: none;
-}
-.attention-rail-column .attention-row-quiet {
-  right: calc(0.75rem + 16px);
-}
-
-/* The Attention Switchboard: the work column (Needs you, Completed today, Ask dock) and the
-   sticky Working slots rack (~42% width) with a 28px gap once the room is wide enough, collapsing
-   to a single column below 54rem and on phones. */
-.attention-board {
-  container-type: inline-size;
-  --default-transition-timing-function: var(--switch-ease);
-  --default-transition-duration: var(--switch-duration);
-  --attention-rail: minmax(22rem, 1fr);
-  /* A row's main action slot at the desk: every main action ends on its right edge, so the
-     chevrons before it fall in one column (Run now, Reply, Approve, Approve all 12). */
-  --attention-main: 9rem;
-  --attention-gap: 28px;
-}
-/* Desktop fold rows sit on the same 44px (2.933rem) Two-Line Row rhythm as decision rows. */
-.attention-board:not([data-compact="true"]) [data-testid="attention-fold-toggle"] {
-  min-height: 2.933rem;
-  padding-top: 0.25rem;
-  padding-bottom: 0.25rem;
-  line-height: 1.35;
-}
-.attention-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--attention-gap);
-}
-@container (min-width: 54rem) {
-  .attention-grid {
-    grid-template-columns: minmax(0, 1.35fr) var(--attention-rail);
-  }
-}
-.attention-board[data-compact="true"] .attention-grid {
-  grid-template-columns: minmax(0, 1fr);
-}
-/* Rows a since-you-looked clause jumped to: they hold Raised for a moment, then switch back. */
-.attention-hit {
-  background-color: var(--color-raised);
-  transition: background-color var(--switch-duration) var(--switch-ease);
-}
-
-/* Attention on phones, organized by work: one scroll of cards in the order the operator acts
-   (the lead decision, what else waits or fails, work in motion, who is free, what landed).
-   Cards are plates tinted from the theme's own state colours; headings stay in the reading face. */
-/* The edge is drawn over the card's content, so a part that moves (a swiping row) keeps it. */
-.attention-card {
-  --card-ground: var(--color-plate);
-  --card-edge: var(--plate-shadow);
-  position: relative;
-  background: var(--card-ground);
-  border-radius: calc(4 * var(--u));
-}
-.attention-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: var(--card-edge);
-  pointer-events: none;
-}
-.attention-card[data-tone="failing"] {
-  --card-edge: inset 0 0 0 1px var(--color-plate-line), inset 0 -3px 0 0 var(--color-red);
-}
-.attention-card[data-tone="waiting"] {
-  --card-edge: inset 0 0 0 1px var(--color-plate-line), inset 0 -3px 0 0 var(--color-operator);
-}
-/* A card that swipes keeps its own ground on the part that moves (SwipeRow reads --swipe-ground,
-   as a utility this layer could not override), and its corners while it moves. */
-.attention-card .swipe-row {
-  --swipe-ground: var(--card-ground);
-  border-radius: calc(4 * var(--u));
-}
-/* The lead's decision sits under a rule */
-.attention-lead-ask {
-  border-top: 1px solid var(--color-border);
-}
-
-/* A question's step on the Desk's card */
-.nerve-question-step {
-  flex-shrink: 0;
-  max-width: 12rem;
-  min-height: calc(var(--row-unit) - 4px);
-  padding: 0 8px;
 }
 /* The room lies on the sheet. Transparent */
 .nerve-room {

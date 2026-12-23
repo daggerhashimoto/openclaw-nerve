@@ -48,8 +48,8 @@ export const REPLY_TIMEOUT_MS = 90_000;
 export const TIMEOUT_MESSAGE = 'No word from the agent for 90 seconds.';
 export const STOPPED_MESSAGE = 'The run was stopped.';
 
-/** Where a reply was asked from: the board's own box, or an item's Reply. */
-export type ReplyOrigin = 'board' | 'item';
+/** Where a message was sent from: the box of the Desk, an item, or the chat beside, which shows the answer itself. */
+export type ReplyOrigin = 'board' | 'item' | 'chat';
 
 export interface InlineReply {
   sessionKey: string;

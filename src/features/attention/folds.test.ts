@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commandFamily, FOLD_MIN, foldAction, foldActionLabel, foldRows, foldTitles, foldWords } from './folds';
+import { commandFamily, FOLD_MIN, foldAction, foldActionLabel, foldKindWords, foldRows, foldTitles } from './folds';
 import type { AttentionItem } from './types';
 
 function review(id: string, ownerId = 'linus', updatedAt = 1000): AttentionItem {
@@ -84,15 +84,23 @@ describe('foldRows', () => {
     expect(shape(foldRows(items, (item) => item.sourceId !== 'b'))).toEqual(['fold:linus:review(3)', 'b']);
     expect(shape(foldRows(items, (item) => item.sourceId === 'a' || item.sourceId === 'b'))).toEqual(['a', 'b', 'c', 'd']);
   });
+
+  it('keeps a group that is open or pointed at together, however few are left of it', () => {
+    const standing = new Set(['fold:linus:review']);
+    expect(shape(foldRows([review('a'), review('b')], undefined, standing))).toEqual(['fold:linus:review(2)']);
+    expect(shape(foldRows([review('a')], undefined, standing))).toEqual(['fold:linus:review(1)']);
+    expect(shape(foldRows([review('a'), review('b')]))).toEqual(['a', 'b']);
+  });
 });
 
 describe('fold words', () => {
   it('names what waits and the one action for all, never a reject', () => {
-    expect(foldWords({ kind: 'review' }, 6)).toBe('6 reviews ready');
-    expect(foldWords({ kind: 'proposal' }, 3)).toBe('3 proposals');
-    expect(foldWords({ kind: 'approval', family: 'git' }, 3)).toBe('3 git commands to allow');
-    expect(foldActionLabel({ kind: 'review' }, 6)).toBe('Approve all 6');
-    expect(foldActionLabel({ kind: 'approval' }, 3)).toBe('Allow all 3');
+    expect(foldKindWords({ kind: 'review' }, 6)).toBe('6 tasks to review');
+    expect(foldKindWords({ kind: 'review' }, 1)).toBe('1 task to review');
+    expect(foldKindWords({ kind: 'proposal' }, 3)).toBe('3 proposals to decide on');
+    expect(foldKindWords({ kind: 'approval', family: 'git' }, 3)).toBe('3 git commands to allow');
+    expect(foldActionLabel({ kind: 'review' }, 6)).toBe('Approve 6');
+    expect(foldActionLabel({ kind: 'approval' }, 3)).toBe('Allow 3');
     expect(foldAction({ kind: 'review' })).toBe('approve');
     expect(foldAction({ kind: 'proposal' })).toBe('approve-proposal');
     expect(foldAction({ kind: 'approval' })).toBe('allow-once');

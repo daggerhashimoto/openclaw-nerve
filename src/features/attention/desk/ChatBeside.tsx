@@ -1,0 +1,246 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, X } from 'lucide-react';
+import { AgentKey } from '@/components/ui/AgentKey';
+import { Button } from '@/components/ui/button';
+import { RuleNode } from '@/components/ui/Diamond';
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
+import { ToolButton } from '@/components/ui/ToolButton';
+import { WordButton } from '@/components/ui/WordButton';
+import { useGateway } from '@/contexts/GatewayContext';
+import { useSessionContext } from '@/contexts/SessionContext';
+import { describeAgentParty } from '@/features/chat/agentMessages';
+import { transcriptWaits, useChatNeeds } from '@/features/chat/box/needs';
+import { RunClock } from '@/features/chat/components/RunClock';
+import { HandedChat } from '@/features/chat/HandedChat';
+import { buildUserMessage } from '@/features/chat/operations/sendMessage';
+import type { DescribeParty } from '@/features/chat/transcript/env';
+import { Transcript } from '@/features/chat/transcript/Transcript';
+import { useReadingPlace } from '@/features/chat/transcript/useReadingPlace';
+import { useVisibleReply } from '@/features/chat/transcript/useVisibleReply';
+import type { ChatMsg } from '@/features/chat/types';
+import { useCronWords } from '@/features/chat/useCronWords';
+import { useSteadyEnv } from '@/features/chat/useSteadyEnv';
+import { SessionPlanProvider, SessionPlanSource, type SessionPlan } from '@/features/progress/SessionPlan';
+import type { QuestionPrompt } from '@/features/questions/questionModel';
+import { useAskedQuestions, useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { questionTranscript } from '@/features/questions/questionSummaryRows';
+import { SecretField } from '@/features/questions/SecretField';
+import { useQuestionControl } from '@/features/questions/useQuestionControl';
+import { replyIndex } from '@/features/sessions/replyMarkers';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { isComposing } from '@/lib/isComposing';
+import { sessionPaneState } from '@/lib/paneState';
+import { getSessionKey } from '@/types';
+import { resolveApproval } from '../execApprovals';
+import { canSend, startSend } from '../replies';
+import type { WorkingSlotsBoard } from '../slots/buildWorkingSlots';
+import { useEscapeWithin } from '../triage';
+import { useReplyBusy } from '../useInlineReplies';
+import { useDeskEnv } from './deskEnv';
+import { useOtherChat } from './useOtherChat';
+import { WorkingBar } from './Working';
+
+const NO_OLDER = { state: 'idle' as const, error: null, start: false, reloaded: false, hidden: false };
+
+interface ChatBesideProps {
+  sessionKey: string;
+  /** The Desk is on screen. */
+  active: boolean;
+  board: WorkingSlotsBoard;
+  onClose: () => void;
+  /** Sends the answer of a question that waits in this chat, after the time for Undo. */
+  onAnswer: (prompt: QuestionPrompt) => void;
+  /** Questions of this chat whose answer or Skip is on its way: the field is free again. */
+  answered: (promptId: string) => boolean;
+}
+
+/**
+ * A chat beside the Desk, so that it can be read before one decides. It has a transcript and a field of its
+ * own, and never touches the chat that is open in Chat.
+ */
+export function ChatBeside(props: ChatBesideProps) {
+  return <SessionPlanProvider><Beside key={props.sessionKey} {...props} /></SessionPlanProvider>;
+}
+
+function Beside({ sessionKey, active, board, onClose, onAnswer, answered }: ChatBesideProps) {
+  const { sessions, busyState, agentStatus, agentName: mainName, replyMarkers, markSessionRead } = useSessionContext();
+  const { onOpen, showChat, chatOf, person } = useDeskEnv();
+  const chat = useOtherChat(sessionKey, active);
+  const needs = useChatNeeds(sessionKey, active);
+  const waits = useMemo(() => transcriptWaits(needs), [needs]);
+  const asked = useAskedQuestions();
+  const agentId = getSessionAgentId(sessionKey) ?? undefined;
+  const agent = person(agentId);
+  const name = agent?.name ?? 'Agent';
+  const names = chatOf(sessionKey);
+  const session = sessions.find((one) => getSessionKey(one) === sessionKey);
+  const title = useId();
+
+  // A message shows at once, and stays until the history has it
+  const [sent, setSent] = useState<ChatMsg | null>(null);
+  const messages = useMemo(() => {
+    const shown = asked ? { ...asked, prompts: asked.known } : undefined;
+    const rows = sent && !chat.messages.some((row) => row.role === 'user' && row.timestamp >= sent.timestamp && row.rawText.trim() === sent.rawText.trim())
+      ? [...chat.messages, sent] : [...chat.messages];
+    return questionTranscript(rows, [], shown, sessionKey).chatMessages;
+  }, [asked, chat.messages, sent, sessionKey]);
+
+  const running = chat.run !== null;
+  const start = chat.run?.startedAt ?? null;
+  const [plan, setPlan] = useState<SessionPlan | null>(null);
+  const describeParty = useCallback<DescribeParty>((who) => describeAgentParty(who, sessions, mainName), [sessions, mainName]);
+  const cronWords = useCronWords(sessionKey.includes(':cron:'));
+  const env = useSteadyEnv({
+    agentName: name, agentLetters: agent?.letters, agentId, sessionKey, describeParty, onOpenSession: showChat, cronWords, HandedWork: HandedChat,
+  }, messages);
+  const { scrollRef, contentRef, onScroll, stay, away, unread, toEnd } = useReadingPlace({ roomKey: sessionKey, messages, text: chat.run?.text ?? '', olderHistory: NO_OLDER, hasMore: false });
+  // A reply that was read here is read
+  const marker = replyMarkers?.get(sessionKey);
+  const unseen = messages[replyIndex(messages, marker)];
+  useVisibleReply(scrollRef, sessionKey, marker, unseen, active && Boolean(unseen), markSessionRead);
+
+  const root = useRef<HTMLElement>(null);
+  useEscapeWithin(root, onClose);
+  const state = session ? sessionPaneState(session, { busyState, agentStatus, awaitingSessions: needs.questions.length > 0 ? { [sessionKey]: true } : undefined }) : 'off';
+  return (
+    <aside ref={root} data-owns-escape="" data-testid="desk-chat" aria-labelledby={title} className="desk-beside">
+      <SessionPlanSource active={active} chatKey={sessionKey} session={session} agentId={agentId} runStartedAt={start} running={running} onPlan={setPlan} />
+      <RuleNode className="left-[-0.5px] top-[-0.5px]" />
+      <WorkingBar board={board} onClose={onClose} />
+      <header className="desk-beside-head">
+        <AgentKey name={name} letters={agent?.letters} state={state} />
+        <div>
+          <h2 id={title} tabIndex={-1} data-chat-title="" className="type-title truncate">{names.title}</h2>
+          <p className="type-small">{names.kind}</p>
+        </div>
+        <ToolButton icon={ArrowUpRight} label="Open in Chat" onClick={() => onOpen({ type: 'session', key: sessionKey })} />
+        <ToolButton icon={X} label="Close the chat" onClick={onClose} />
+      </header>
+      <RunClock start={start} visible={active}>
+        <div className="desk-beside-view chat-view">
+          <div
+            ref={scrollRef}
+            onScroll={onScroll}
+            onClickCapture={(event) => { if (event.target instanceof Element && event.target.closest('[aria-expanded]')) stay(); }}
+            role="log"
+            aria-label={`Chat: ${names.title}`}
+            aria-busy={!chat.loaded}
+            tabIndex={0}
+            className="chat-scroll"
+          >
+            <div ref={contentRef} className="chat-log">
+              {chat.error && (
+                <p role="alert" className="desk-beside-note type-small">
+                  {chat.loaded ? 'The latest messages could not be read' : 'This chat could not be read'} ({chat.error}). <WordButton onClick={chat.reload}>Try again</WordButton>
+                </p>
+              )}
+              {chat.loaded && messages.length === 0 && !running && <p className="desk-beside-note type-small">Nothing said here yet.</p>}
+              <Transcript form="pane" messages={messages} env={env} run={chat.run} plan={plan} waits={waits} newFrom={unseen} />
+            </div>
+          </div>
+          {!chat.loaded && !chat.error && <div className="pointer-events-none absolute inset-0"><LoadingStatus label="Loading messages" fill /></div>}
+          {away && (
+            <Button size="small" className="chat-latest" onClick={toEnd}>{unread > 0 ? `Latest message, ${unread} new` : 'Latest message'}</Button>
+          )}
+        </div>
+      </RunClock>
+      <ReplyTo sessionKey={sessionKey} name={name} needs={needs} answered={answered} onAnswer={onAnswer} onSending={setSent} onSent={chat.reload} />
+    </aside>
+  );
+}
+
+interface ReplyToProps extends Pick<ChatBesideProps, 'sessionKey' | 'onAnswer' | 'answered'> {
+  name: string;
+  needs: ReturnType<typeof useChatNeeds>;
+  onSending: (message: ChatMsg | null) => void;
+  onSent: () => void;
+}
+
+/** The field at the foot of the chat. While a question waits there, the words are its answer. */
+function ReplyTo({ sessionKey, name, needs, answered, onAnswer, onSending, onSent }: ReplyToProps) {
+  const { replies } = useDeskEnv();
+  const { rpc } = useGateway();
+  const questions = useQuestionsContext();
+  const open = useMemo(() => needs.questions.filter(({ id }) => !answered(id)), [needs.questions, answered]);
+  const control = useQuestionControl(open, { disabled: needs.disconnected || needs.readOnlyQuestions });
+  const asks = control && !needs.readOnlyQuestions ? control : null;
+  const busy = useReplyBusy(replies.store, sessionKey);
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const text = asks ? asks.draft.freeText : draft;
+  const command = needs.approvals.find((one) => one.kind === 'command');
+
+  async function send() {
+    if (asks) {
+      if (asks.busy) return;
+      if (asks.mainLabel === 'Next' || asks.missing > 0) asks.next();
+      else if (!questions?.readTyped(asks.prompt.id)) onAnswer(asks.prompt);
+      return;
+    }
+    if (!canSend(replies, sessionKey, busy, draft)) return;
+    setError(null);
+    // Something else is asked of the agent, so the command it waits with does not run
+    if (command?.kind === 'command') {
+      try {
+        await resolveApproval(rpc, command.id, 'deny', 'withdrawn');
+        needs.commands.forget(command.id);
+      } catch {
+        setError('This was not sent, because the command before it could not be denied.');
+        return;
+      }
+    }
+    const written = draft;
+    onSending(buildUserMessage({ text: written.trim() }).msg);
+    const sending = startSend(replies, sessionKey, false, written, 'chat');
+    const accepted = sending && await sending;
+    if (accepted) {
+      setDraft((now) => (now === written ? '' : now));
+      onSent();
+      return;
+    }
+    onSending(null);
+    const why = replies.store.get(sessionKey)?.error;
+    setError(why ?? 'This was not sent. Your words are still here.');
+  }
+
+  // The answer of the run stands in the transcript; the store has nothing more to keep of it
+  useEffect(() => () => {
+    const reply = replies.store.get(sessionKey);
+    if (reply?.origin === 'chat' && reply.status !== 'working') replies.store.dismiss(sessionKey);
+  }, [replies.store, sessionKey]);
+
+  const label = `Reply to ${name}`;
+  const shared = {
+    'aria-label': label,
+    placeholder: label,
+    className: 'desk-ask-text',
+    onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+      if (isComposing(event) || event.key !== 'Enter' || event.shiftKey) return;
+      event.preventDefault();
+      void send();
+    },
+  };
+  // Without words Send leads to the field, as in the box of the Desk
+  const ready = asks ? !asks.busy : canSend(replies, sessionKey, busy, draft.trim() || 'words');
+  const empty = asks ? !asks.answered && !text.trim() : !draft.trim();
+  return (
+    <div className="desk-beside-foot">
+      {asks && <p className="sr-only" role="status">{`${name} waits for an answer: ${asks.question.question}`}</p>}
+      {(error ?? asks?.error) && <p role="alert" className="type-small text-red-text">{error ?? asks?.error}</p>}
+      {asks?.notice && <p role="status" className="type-small text-operator-text">{asks.notice}</p>}
+      <form className="surface-plate desk-ask-plate is-reply" data-line="field" data-question={asks?.prompt.id} onSubmit={(event) => {
+        event.preventDefault();
+        if (empty) event.currentTarget.querySelector<HTMLElement>('.desk-ask-text')?.focus();
+        else void send();
+      }}>
+        {asks?.question.isSecret
+          ? <SecretField key={asks.question.questionId} value={text} onValue={asks.write} disabled={asks.busy} {...shared} />
+          : <textarea rows={1} value={text} maxLength={20000} onChange={(event) => (asks ? asks.write(event.target.value) : setDraft(event.target.value))} {...shared} />}
+        {!replies.connected
+          ? <span className="type-small whitespace-nowrap" role="status">{replies.connecting ? 'Connecting' : 'Not connected'}</span>
+          : !asks && busy && <span className="type-small whitespace-nowrap" role="status">Waiting for {name}</span>}
+        <Button type="submit" size="row" disabled={!ready} className="desk-ask-send">Send</Button>
+      </form>
+    </div>
+  );
+}

@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SessionPlan } from '@/features/progress/SessionPlan';
-import { formatDay } from '@/lib/timeWords';
+import { daysFrom, formatDay } from '@/lib/timeWords';
 import { cn } from '@/lib/utils';
 import type { FailedTurn } from '../components/RetryTurn';
 import type { ChatMsg } from '../types';
@@ -119,6 +119,8 @@ export function TurnList({ turns: written, env, form = 'column', run = null, pla
     return turn && { key: turn.key, search: { query, at, reveal: visit } };
   }, [turns, at, query, visit]);
 
+  // In a pane that begins today nobody needs to be told the day
+  const dayOf = ({ at: said }: Turn, i: number) => (form === 'pane' && i === 0 && daysFrom(said.getTime(), now) === 0 ? undefined : formatDay(said.getTime(), now));
   const groups = useTurnGroups(turns);
   const starts = groups.map((_, g) => groups.slice(0, g).reduce((sum, { turns: held }) => sum + held.length, 0));
   const drawn = (turn: Turn, i: number) => (
@@ -128,7 +130,7 @@ export function TurnList({ turns: written, env, form = 'column', run = null, pla
       first={i === 0}
       last={i >= standing}
       openedAt={now}
-      day={i === 0 || turns[i - 1].day !== turn.day ? formatDay(turn.at.getTime(), now) : undefined}
+      day={i === 0 || turns[i - 1].day !== turn.day ? dayOf(turn, i) : undefined}
       run={turn === running ? live : null}
       plan={turn === planned ? plan : null}
       waits={i >= standing ? waits : undefined}

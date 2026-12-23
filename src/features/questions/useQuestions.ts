@@ -58,6 +58,8 @@ export interface QuestionsApi {
    * them. The store itself lets go of the open ones, because only the next list says who may answer.
    */
   known?: QuestionsState['prompts'];
+  /** The list has been read over this connection, or cannot be. Before that no question is no news. */
+  listed?: boolean;
   state: QuestionsState;
   /** Choose or toggle an option on a pending question. */
   toggleOption: (promptId: string, questionId: string, value: string) => void;
@@ -196,12 +198,18 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   }, [connectionState, parse, update]);
 
   const listAbsent = useGatewayLacks('question.list');
+  const [listedOver, setListedOver] = useState<number | undefined>(undefined);
+  const listed = listAbsent || listedOver === connectionEpoch;
   useEffect(() => {
     if (connectionState !== 'connected' || listAbsent) return;
-    void refresh();
+    let current = true;
+    void refresh().finally(() => { if (current) setListedOver(connectionEpoch); });
     const resume = () => { if (document.visibilityState === 'visible') void refresh(); };
     document.addEventListener('visibilitychange', resume);
-    return () => document.removeEventListener('visibilitychange', resume);
+    return () => {
+      current = false;
+      document.removeEventListener('visibilitychange', resume);
+    };
   }, [connectionState, connectionEpoch, currentSessionKey, listAbsent, refresh]);
 
   // ── Expiry ──
@@ -340,6 +348,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
 
   return useMemo(() => ({
     state,
+    listed,
     canResolve,
     toggleOption,
     setFreeText,
@@ -352,5 +361,5 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     hear,
     takeLeft,
     refresh,
-  }), [state, canResolve, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, readTyped, hear, takeLeft, refresh]);
+  }), [state, listed, canResolve, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, readTyped, hear, takeLeft, refresh]);
 }

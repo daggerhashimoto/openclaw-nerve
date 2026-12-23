@@ -53,6 +53,16 @@ describe('useQuestions', () => {
     expect(calls.every((c) => c.method === 'question.list')).toBe(true);
   });
 
+  it('says whether the list was read over this connection, also when it could not be', async () => {
+    const { hook, initialProps } = setup();
+    hook.rerender({ ...initialProps, connectionEpoch: 1 });
+    expect(hook.result.current.listed).toBe(false);
+    await waitFor(() => expect(hook.result.current.listed).toBe(true));
+    hook.rerender({ ...initialProps, connectionEpoch: 2, rpc: async () => { throw new Error('timed out'); } });
+    expect(hook.result.current.listed).toBe(false);
+    await waitFor(() => expect(hook.result.current.listed).toBe(true));
+  });
+
   it('shows a requested question and dismisses it on question.resolved', async () => {
     const { hook, emit, calls } = setup();
     await waitFor(() => expect(calls).toHaveLength(1));

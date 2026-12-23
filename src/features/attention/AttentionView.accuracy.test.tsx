@@ -8,6 +8,7 @@ import type { KanbanTask } from '@/features/kanban/types';
 import { EMPTY_QUESTIONS_STATE, type QuestionPrompt } from '@/features/questions/questionModel';
 import type { QuestionsApi } from '@/features/questions/useQuestions';
 import type { Session } from '@/types';
+import { countsInTopBar, titlesInOrder } from './testDesk';
 import { AttentionView } from './AttentionView';
 import { publishBackgroundFleet, resetBoardFleet, useBoardFleet } from './boardFleet';
 import { AWAY_MS } from './sinceLine';
@@ -31,6 +32,8 @@ const seenMock = vi.fn();
 const approvalsMock = vi.fn();
 const cronRunsMock = vi.fn();
 
+// The microphone has tests of its own (desk/Dictation.test.tsx).
+vi.mock('./desk/Dictation', () => ({ Dictation: () => null }));
 vi.mock('./useAttentionSources', () => ({ useAttentionSources: () => sourcesMock() }));
 vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => sessionMock() }));
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => gatewayMock() }));
@@ -165,7 +168,7 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
       bringBack: vi.fn(),
       reload: vi.fn(),
     });
-    seenMock.mockImplementation(() => ({ seen: new Set(seenSet), mark: markSeenSpy }));
+    seenMock.mockImplementation(() => ({ seen: new Set(seenSet), status: LIVE, mark: markSeenSpy }));
     approvalsMock.mockReturnValue({ approvals: [], status: LIVE, reload: vi.fn(), forget: vi.fn() });
     cronRunsMock.mockReturnValue({ runs: {}, status: LIVE, dayStatus: LIVE });
   });
@@ -204,7 +207,7 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     const view = () => <><AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} /><FleetProbe /></>;
     questionsMock.mockReturnValue(makeQuestionsApi([asked]));
     const { rerender } = render(view());
-    const counts = screen.getByTestId('fleet-probe').textContent;
+    const counts = countsInTopBar();
     expect(screen.getByText(asked.questions[0].question)).toBeInTheDocument();
 
     // The store lets go of the question, and still knows that it was asked
@@ -212,14 +215,15 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     questionsMock.mockReturnValue({ ...makeQuestionsApi([]), known: { [asked.id]: asked } });
     rerender(view());
     expect(screen.getByText(asked.questions[0].question)).toBeInTheDocument();
-    expect(screen.getByTestId('fleet-probe').textContent).toBe(counts);
+    expect(countsInTopBar()).toBe(counts);
     expect(screen.getByRole('button', { name: /skip/i })).toBeDisabled();
 
     // The next list decides: here it was answered elsewhere
     gatewayMock.mockReturnValue({ ...gatewayMock(), connectionState: 'connected' });
     questionsMock.mockReturnValue(makeQuestionsApi([]));
     rerender(view());
-    expect(screen.queryByText(asked.questions[0].question)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('attention-question-card')).toBeNull();
+expect(countsInTopBar()).toBe('1 working');
   });
 
   it('leaves the last known counts alone when it is opened while the line is down', () => {
@@ -247,11 +251,11 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     cronRunsMock.mockReturnValue({ ...cronRuns, dayStatus: LIVE });
     const { container, rerender } = render(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
     expect(container.textContent).toMatch(/Cron runs[^.]*Health ping/);
-    expect(screen.getByTestId('today-crons-ok').textContent).not.toContain('partial');
+    expect(screen.getByTestId('today-crons-ok').textContent).not.toContain('could be read');
 
     cronRunsMock.mockReturnValue({ ...cronRuns, dayStatus: failed });
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
-    expect(screen.getByTestId('today-crons-ok').textContent).toContain('partial');
+    expect(screen.getByTestId('today-crons-ok').textContent).toContain('Not every run could be read');
   });
 
   it('prefers recorded inactiveAt over a slightly later stored lastLook timestamp at exact AWAY_MS boundary', () => {
@@ -298,7 +302,7 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     expect(sinceEl?.textContent).toMatch(/Kim/i);
 
     fireEvent.click(screen.getByRole('button', { name: 'Kim asked a question' }));
-    expect(screen.getByTestId('attention-question-card')).toHaveClass('attention-hit');
+    expect(screen.getByTestId('attention-question-card')).toHaveClass('desk-hit');
   });
 
   it('dismisses Since HH:MM and restores Day Brief on single-item Mark seen (F12b)', () => {
@@ -355,76 +359,29 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     expect(screen.getByTestId('attention-since-line').textContent).not.toMatch(/Kim/i);
   });
 
-  it('aligns Desktop header, Phone header, TopBar fleet, and Needs you count while arrivals are held (F17)', () => {
-    const item1 = makeTask({ id: 't-1', title: 'Initial review', updatedAt: NOW - 10 * MINUTE, resultAt: NOW - 10 * MINUTE });
-    sourcesMock.mockReturnValue({
-      tasks: [item1],
-      proposals: [],
-      crons: [],
-      sources: { tasks: LIVE, proposals: LIVE, crons: LIVE },
-      refresh: vi.fn(),
+  it('counts what is held behind "1 new" on the desktop and on phones, as every other view does (F17)', () => {
+    const item = (id: string, title: string, minutes: number) => makeTask({ id, title, updatedAt: NOW - minutes * MINUTE, resultAt: NOW - minutes * MINUTE });
+    const read = (tasks: KanbanTask[]) => sourcesMock.mockReturnValue({
+      tasks, proposals: [], crons: [], sources: { tasks: LIVE, proposals: LIVE, crons: LIVE }, refresh: vi.fn(),
     });
-
-    const { rerender } = render(
-      <>
-        <FleetProbe />
-        <AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />
-      </>,
-    );
-    expect(screen.getByTestId('attention-needs-you-count')).toHaveTextContent('1');
-
-    const item2 = makeTask({ id: 't-2', title: 'Arrived review', updatedAt: NOW - MINUTE, resultAt: NOW - MINUTE });
-    sourcesMock.mockReturnValue({
-      tasks: [item1, item2],
-      proposals: [],
-      crons: [],
-      sources: { tasks: LIVE, proposals: LIVE, crons: LIVE },
-      refresh: vi.fn(),
-    });
-    rerender(
-      <>
-        <FleetProbe />
-        <AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />
-      </>,
-    );
-
-    const headlineLabel = screen.getByTestId('attention-headline').getAttribute('aria-label') ?? '';
-    const headerWaitingMatch = headlineLabel.match(/(\d+)\s+waiting on you/);
-    const headerWaiting = headerWaitingMatch ? Number(headerWaitingMatch[1]) : 0;
-    const needsYouCount = Number(screen.getByTestId('attention-needs-you-count').textContent?.trim());
-    const publishedFleet = JSON.parse(screen.getByTestId('fleet-probe').textContent ?? 'null') as { waiting: number };
-
-    expect(headerWaiting).toBe(needsYouCount);
-    expect(publishedFleet.waiting).toBe(needsYouCount);
-
-    fireEvent.click(screen.getByTestId('attention-new-pill'));
-    expect(screen.getByTestId('attention-needs-you-count')).toHaveTextContent('2');
-    expect(screen.getByTestId('attention-headline')).toHaveAttribute('aria-label', '2 waiting on you');
-    expect(JSON.parse(screen.getByTestId('fleet-probe').textContent ?? 'null')).toMatchObject({ waiting: 2 });
-
-    cleanup();
-    sourcesMock.mockReturnValue({
-      tasks: [item1],
-      proposals: [],
-      crons: [],
-      sources: { tasks: LIVE, proposals: LIVE, crons: LIVE },
-      refresh: vi.fn(),
-    });
-    const phone = render(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
-    expect(screen.getByTestId('attention-headline')).toHaveAttribute('aria-label', '1 waiting on you');
-    sourcesMock.mockReturnValue({
-      tasks: [item1, item2],
-      proposals: [],
-      crons: [],
-      sources: { tasks: LIVE, proposals: LIVE, crons: LIVE },
-      refresh: vi.fn(),
-    });
-    phone.rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
-    expect(screen.getByTestId('attention-new-pill')).toHaveTextContent(/1 new/i);
-    expect(screen.getByTestId('attention-headline')).toHaveAttribute('aria-label', '1 waiting on you');
+    for (const compact of [false, true]) {
+      const view = () => <AttentionView active compact={compact} kanbanEnabled onOpen={vi.fn()} />;
+      read([item('t-1', 'Initial review', 10)]);
+      const { rerender, unmount } = render(view());
+      expect(countsInTopBar()).toBe('1 waiting on you');
+      read([item('t-1', 'Initial review', 10), item('t-2', 'Arrived review', 1)]);
+      rerender(view());
+      expect(screen.getByTestId('attention-new-pill')).toHaveTextContent('1 new');
+      expect(titlesInOrder()).toEqual(['Initial review']);
+      expect(countsInTopBar()).toBe('2 waiting on you');
+      fireEvent.click(screen.getByTestId('attention-new-pill'));
+      expect(countsInTopBar()).toBe('2 waiting on you');
+      expect(titlesInOrder()).toEqual(['Initial review', 'Arrived review']);
+      unmount();
+    }
   });
 
-  it('keeps "Nothing needs you" in the headline during the undo window of the sole waiting item (F24)', () => {
+  it('keeps "Nothing needs you" in the counts during the time for Undo of the sole waiting item (F24)', () => {
     const onlyReview = makeTask({
       id: 't-only',
       title: 'Final PR review',
@@ -441,12 +398,12 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     });
 
     render(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
-    expect(screen.getByTestId('attention-headline').getAttribute('aria-label')).toBe('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
 
     fireEvent.click(screen.getByRole('button', { name: /^Approve$/i }));
 
     expect(screen.getByTestId('attention-receipt')).toBeInTheDocument();
-    expect(screen.getByTestId('attention-headline')).toHaveAttribute('aria-label', 'Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
   });
 
   it('includes cronRuns.status.checkedAt in now so fresh receipts are not delayed behind TICK_MS', () => {

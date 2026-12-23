@@ -7,8 +7,11 @@
  * receipt stands for can unmount and come back (row, plate, receipt), so the pending entry,
  * its error and the handled list live here, not in the item's own state.
  *
+ * An answer to a question waits here as well, unless the question is about to run out
+ * ({@link LAST_MOMENT_MS}): then it goes out at once, because it could not be sent any more after the wait.
+ *
  * Later goes through here too (its choice rides along as `later`), and so does a folded group's
- * Approve all: one entry with one receipt ("Approved 6 from Linus") holds every item in it, its
+ * Approve all: one entry with one receipt ("Approved 6 from Forge") holds every item in it, its
  * window is longer by 2s per item (at most 20s; see {@link batchUndoWindowMs}), each item is
  * sent on its own when the window closes, and an item whose request fails comes back with its
  * error while the rest stay handled.
@@ -21,6 +24,8 @@ import type { AttentionItem } from './types';
 
 /** How long an action waits for Undo before its request is sent. */
 export const UNDO_WINDOW_MS = 6000;
+/** With less than this left of a question, its answer does not wait for Undo. */
+export const LAST_MOMENT_MS = 30_000;
 /** A group's window grows by this much per item it holds... */
 export const BATCH_UNDO_PER_ITEM_MS = 2000;
 /** ...up to this. */
@@ -28,7 +33,7 @@ export const BATCH_UNDO_MAX_MS = 20_000;
 
 /**
  * The undo window for a group's Approve all: the single window plus 2s per item, at most 20s,
- * so "Approved 6 from Linus" waits 18s for a second look. Single actions keep the 6s window.
+ * so "Approved 6 from Forge" waits 18s for a second look. Single actions keep the 6s window.
  */
 export function batchUndoWindowMs(count: number, windowMs = UNDO_WINDOW_MS): number {
   return Math.max(windowMs, Math.min(BATCH_UNDO_MAX_MS, windowMs + BATCH_UNDO_PER_ITEM_MS * count));
@@ -53,11 +58,18 @@ export interface PendingAction {
   batch?: { members: AttentionItem[]; who: string };
 }
 
+/** The window for an answer: none when its question ends too soon to wait for Undo. */
+export function answerWindowMs(expiresAt: number | undefined, now: number, windowMs = UNDO_WINDOW_MS): number {
+  return expiresAt !== undefined && expiresAt - now < LAST_MOMENT_MS ? 0 : windowMs;
+}
+
 /** What a commit carries besides the action: its receipt words, Later's choice or a group. */
 export interface CommitExtra {
   receipt?: string;
   later?: LaterRequest;
   batch?: { members: AttentionItem[]; who: string };
+  /** How long it waits for Undo, when it is not the usual time. With 0 it goes out at once. */
+  waitMs?: number;
 }
 
 export interface HandledReceipt {
@@ -73,12 +85,13 @@ export interface HandledReceipt {
   text?: string;
 }
 
+/** Resolves once the request went through, with words for the list of sent actions when they are not the usual ones. */
 export type ActionSender = (
   item: AttentionItem,
   action: ActionId,
   note: string | undefined,
   options: { keepalive: boolean; later?: LaterRequest },
-) => Promise<void>;
+) => Promise<string | void>;
 
 export interface DeferredEvents {
   /** The request went out; `items` are the ones it reached (a group's that did not fail). */
@@ -120,7 +133,7 @@ export interface DeferredActions {
 /** The receipt's verb, in the past tense, ahead of the item's title. */
 const RECEIPT_WORD: Record<ActionId, string> = {
   approve: 'Approved',
-  'request-changes': 'Asked for changes on',
+  'request-changes': 'Sent back',
   'approve-proposal': 'Approved',
   'reject-proposal': 'Rejected',
   retry: 'Retried',
@@ -132,20 +145,17 @@ const RECEIPT_WORD: Record<ActionId, string> = {
   deny: 'Denied',
   later: 'Later:',
   'skip-question': 'Skipped',
+  'answer-question': 'Answered',
+  'mark-seen': 'Marked as seen:',
 };
 
 export function receiptText(action: ActionId, title: string): string {
   return `${RECEIPT_WORD[action]} ‘${title}’`;
 }
 
-/** A group's receipt: "Approved 6 from Linus". */
+/** A group's receipt: "Approved 6 from Forge". */
 export function batchReceiptText(action: ActionId, count: number, who: string): string {
   return `${RECEIPT_WORD[action]} ${count} from ${who}`;
-}
-
-/** What an entry's receipt says. */
-export function entryReceipt(entry: Pick<PendingAction, 'action' | 'item' | 'receipt'>): string {
-  return entry.receipt ?? receiptText(entry.action, entry.item.title);
 }
 
 export function errorText(action: ActionId, err: unknown): string {
@@ -214,7 +224,7 @@ export function createDeferredActions({
     const sending: PendingAction = { ...entry, status: 'sending' };
     entries.set(key, sending);
     notify([key, ...(sending.batch?.members.map((m) => m.key) ?? [])]);
-    const request = (item: AttentionItem): Promise<void> => {
+    const request = (item: AttentionItem): Promise<string | void> => {
       try {
         return send(item, sending.action, sending.note, { keepalive, later: sending.later });
       } catch (err) {
@@ -244,7 +254,7 @@ export function createDeferredActions({
         });
         handled = [
           ...failed.map(({ member, error }) => ({ id: sending.id, key: member.key, title: member.title, action: sending.action, at, outcome: 'failed' as const, error })),
-          ...(ok.length > 0 ? [{ id: sending.id, key, title: who, action: sending.action, at, outcome: 'done' as const, text: batchReceiptText(sending.action, ok.length, who) }] : []),
+          ...(ok.length > 0 ? [{ id: sending.id, key, title: who, action: sending.action, at, outcome: 'done' as const, text: who ? batchReceiptText(sending.action, ok.length, who) : `${RECEIPT_WORD[sending.action].replace(/:$/, '')}: ${ok.length}` }] : []),
           ...handled,
         ];
         notify([key, ...members.map((m) => m.key)]);
@@ -256,13 +266,14 @@ export function createDeferredActions({
       return;
     }
     request(sending.item).then(
-      () => {
+      (said) => {
         if (entries.get(key)?.id !== sending.id) return;
         entries.delete(key);
         const at = Date.now();
+        const text = said || sending.receipt;
         sent.set(key, { action: sending.action, at });
         sentVer += 1;
-        handled = [{ id: sending.id, key, title: sending.item.title, action: sending.action, at, outcome: 'done' as const, ...(sending.receipt ? { text: sending.receipt } : {}) }, ...handled];
+        handled = [{ id: sending.id, key, title: sending.item.title, action: sending.action, at, outcome: 'done' as const, ...(text ? { text } : {}) }, ...handled];
         notify([key]);
         events.onSent?.(sending, [sending.item]);
       },
@@ -282,7 +293,7 @@ export function createDeferredActions({
     const keys = [item.key, ...(extra.batch?.members.map((member) => member.key) ?? [])];
     if (keys.some((key) => entries.has(key) || memberOf.has(key))) return null;
     const now = Date.now();
-    const wait = extra.batch ? batchUndoWindowMs(extra.batch.members.length, windowMs) : windowMs;
+    const wait = extra.waitMs ?? (extra.batch ? batchUndoWindowMs(extra.batch.members.length, windowMs) : windowMs);
     const entry: PendingAction = {
       id: nextId++,
       key: item.key,
@@ -299,8 +310,9 @@ export function createDeferredActions({
     entries.set(item.key, entry);
     for (const key of keys) errors.delete(key);
     for (const member of extra.batch?.members ?? []) memberOf.set(member.key, item.key);
-    timers.set(item.key, setTimeout(() => fire(item.key, false), wait));
+    if (wait > 0) timers.set(item.key, setTimeout(() => fire(item.key, false), wait));
     notify(keys);
+    if (wait <= 0) fire(item.key, false);
     return entry;
   };
 

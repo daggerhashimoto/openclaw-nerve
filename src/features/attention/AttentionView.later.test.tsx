@@ -1,9 +1,7 @@
 /**
- * Slice 3 on the board: Later (stored on the server, through the undo window, the Later group,
- * the heading and the facade), Mark seen (stored on the server beside it), folded same-kind
- * requests with Approve all, the phone swipe,
- * Since you looked as one line, the phone's first screen, and the working day's 04:00 start.
- * Today is a stub that hands the desktop board a day paragraph.
+ * Later on the board (stored on the server, through the time for Undo, its fold, and the counts), Mark seen (stored on the server beside it), folded same-kind
+ * requests with Approve all, the phone swipe, Since you looked as one line, the phone's first
+ * screen, and the working day's start at 04:00.
  */
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -17,6 +15,7 @@ import { batchUndoWindowMs, UNDO_WINDOW_MS } from './deferredActions';
 import type { LaterEntry } from './later';
 import type { OpenTarget, SourceStatus } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
+import { bare, countsInTopBar, mainButtons, pickLater, rowOf, titlesInOrder } from './testDesk';
 import { AttentionView } from './AttentionView';
 
 const NOW = new Date(2026, 10, 27, 11, 22).getTime();
@@ -30,23 +29,12 @@ const sessionMock = vi.fn();
 const gatewayMock = vi.fn();
 const summariesMock = vi.fn<() => Record<string, ThreadSummary>>(() => ({}));
 
+// The microphone has tests of its own (desk/Dictation.test.tsx).
+vi.mock('./desk/Dictation', () => ({ Dictation: () => null }));
 vi.mock('./useAttentionSummaries', () => ({ useAttentionSummaries: () => summariesMock() }));
 vi.mock('./useAttentionSources', () => ({ useAttentionSources: () => sourcesMock() }));
 vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => sessionMock() }));
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => gatewayMock() }));
-vi.mock('./today/TodayView', () => ({
-  // The desktop board takes Today's parts; the paragraph is the one the since line stands in for.
-  TodayView: ({ render: renderParts }: { render?: (parts: unknown) => React.ReactNode }) => (renderParts ? (
-    <>{renderParts({
-      paragraph: <p data-testid="day-paragraph">Kim waits on your review.</p>,
-      working: null,
-      earlier: null,
-      done: null,
-      doneTaskIds: new Set(),
-      doneCronIds: new Set(),
-    })}</>
-  ) : <section aria-label="Today stub" />),
-}));
 
 const defaultRpc = async (method: string, params?: Record<string, unknown>): Promise<unknown> => (
   method === 'chat.send' ? { runId: params?.idempotencyKey, status: 'started' } : method === 'exec.approval.list' ? [] : {}
@@ -84,6 +72,7 @@ function fakeServer(url: string, init?: RequestInit): Response {
     seenOnServer = [...seenOnServer.filter((key) => !keys.includes(key)), ...keys];
     return json({ ok: true });
   }
+  if (url === '/api/attention/day-summary') return json({ summary: { status: 'ready', text: 'Kim waits on your review.', updatedAt: NOW } });
   if (url.startsWith('/api/attention/activity')) {
     activityStarts.push(Number(new URL(url, 'http://x').searchParams.get('start')));
     return json({ agents: [] });
@@ -181,16 +170,11 @@ async function pass(ms = UNDO_WINDOW_MS) {
   });
 }
 
-function itemOf(title: string): HTMLElement {
-  const el = screen.getAllByTestId('attention-row-title').find((node) => node.textContent === title);
-  if (!el) throw new Error(`No row titled ${title}`);
-  return el.closest('[data-testid="attention-item"]') as HTMLElement;
-}
+const itemOf = rowOf;
 
-const plate = () => screen.getByRole('region', { name: 'Start here' });
-const heading = () => screen.getByRole('heading', { level: 1 });
+const plate = () => screen.getByTestId('attention-lead');
 const posts = () => fetchMock.mock.calls
-  .filter(([, init]) => init?.method === 'POST' || init?.method === 'DELETE')
+  .filter(([url, init]) => url !== '/api/attention/day-summary' && (init?.method === 'POST' || init?.method === 'DELETE'))
   .map(([url, init]) => ({ url, body: init?.body ? JSON.parse(String(init.body)) as unknown : undefined, method: init?.method }));
 
 beforeEach(() => {
@@ -224,7 +208,7 @@ describe('Later', () => {
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     await renderView();
 
-    fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Later' }));
+    fireEvent.keyDown(within(itemOf('Second review')).getByRole('button', { name: 'Later' }), { key: 'Enter' });
     const menu = screen.getByRole('menu', { name: 'Later' });
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
       'In 1 hour12:22',
@@ -237,40 +221,27 @@ describe('Later', () => {
     const receipt = screen.getByTestId('attention-receipt');
     expect(receipt).toHaveTextContent('Later until 18:00');
     expect(within(receipt).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
     expect(posts()).toEqual([]);
 
     await pass();
     expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: 'tasks:t2:review', wake: 'time', until: new Date(2026, 10, 27, 18, 0).getTime() } }]);
     expect(screen.queryByTestId('attention-receipt')).toBeNull();
-    expect(screen.queryAllByTestId('attention-row-title').map((node) => node.textContent)).not.toContain('Second review');
-    expect(heading()).toHaveAccessibleName('1 waiting on you · 1 later');
+    expect(titlesInOrder()).toEqual(['Rotate the API keys']);
+    expect(countsInTopBar()).toBe('1 waiting on you');
 
-    const group = screen.getByRole('button', { name: 'Later (1)' });
+    const group = screen.getByRole('button', { name: 'Later, 1' });
     expect(group).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(group);
     const line = screen.getByTestId('later-line');
     expect(line).toHaveTextContent('Second review');
-    expect(within(line).getByText('until 18:00').className).toContain('font-mono');
-  });
-
-  it('a row\'s open Later menu stands above the Ask dock, so a row low on the screen keeps every choice', async () => {
-    setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
-    await renderView();
-    const zLayer = (el: Element) => el.className.split(' ').find((name) => /^z-\d+$/.test(name));
-    const dock = screen.getByRole('region', { name: 'Ask the agent' }).closest('.sticky')!;
-    const strip = within(itemOf('Second review')).getByTestId('attention-row-quiet');
-    expect(zLayer(strip)).toBe(zLayer(dock));
-
-    fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Later' }));
-    expect(Number(zLayer(strip)!.slice(2))).toBeGreaterThan(Number(zLayer(dock)!.slice(2)));
+    expect(line).toHaveTextContent('until 18:00');
   });
 
   it('Undo before the window closes sends nothing', async () => {
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     await renderView();
-    fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Later' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /^When it changes/ }));
+    pickLater(itemOf('Second review'), /^When it changes/);
     expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Later until it changes');
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await pass();
@@ -278,20 +249,19 @@ describe('Later', () => {
     expect(itemOf('Second review')).toBeInTheDocument();
   });
 
-  it('a Later set elsewhere holds here: not counted, Send takes the warm fill back, and the heading says so', async () => {
+  it('a Later set elsewhere holds here: not counted, and Send is the blue button again', async () => {
     parked = [{ key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE }];
     setSessions([FORGE, KIM]);
     settledChats();
     setSources({ tasks: [task()] });
     await renderView();
 
-    expect(heading()).toHaveAccessibleName('Nothing needs you now · 1 later');
-    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+    expect(countsInTopBar()).toBe('Nothing needs you');
+    expect(screen.queryByTestId('attention-lead')).toBeNull();
     const slots = screen.getByTestId('attention-slots');
-    expect(slots.querySelector('.pane[data-state="operator"]')).toBeNull();
-    // Send takes the warm fill back.
-    expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('data-warm', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Later (1)' }));
+    expect(slots.querySelector('.agent-key[data-state="operator"]')).toBeNull();
+    expect(mainButtons()).toEqual([screen.getByRole('button', { name: 'Send' })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Later, 1' }));
     expect(screen.getByTestId('later-line')).toHaveTextContent('until 12:22');
   });
 
@@ -300,8 +270,8 @@ describe('Later', () => {
     fetchMock.mockImplementation(async (url, init) => (url === '/api/attention/later' && !init?.method ? new Promise<Response>(() => {}) : fakeServer(url, init)));
     setSources({ tasks: [task()] });
     await renderView();
-    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Later (1)' })).toBeInTheDocument();
+    expect(screen.queryByTestId('attention-lead')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Later, 1' })).toBeInTheDocument();
   });
 
   it('a Later list that cannot be read keeps last known parked items and shows a quiet source line', async () => {
@@ -309,20 +279,20 @@ describe('Later', () => {
     fetchMock.mockImplementation(async (url, init) => (url === '/api/attention/later' && !init?.method ? json({ error: 'down' }, 500) : fakeServer(url, init)));
     setSources({ tasks: [task()] });
     await renderView();
-    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Later (1)' })).toBeInTheDocument();
+    expect(screen.queryByTestId('attention-lead')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Later, 1' })).toBeInTheDocument();
     expect(localStorage.getItem('nerve:attention:later')).toContain('tasks:t1:review');
-    expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/later/i);
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent('What is set aside');
   });
 
   it('Bring back returns the item at once and tells the server', async () => {
     parked = [{ key: 'tasks:t1:review', wake: 'change', stamp: NOW - 90 * MINUTE, parkedAt: NOW - MINUTE }];
     setSources({ tasks: [task()] });
     await renderView();
-    fireEvent.click(screen.getByRole('button', { name: 'Later (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Later, 1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Bring back Rotate the API keys' }));
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(within(plate()).getByRole('heading', { level: 2 })).toHaveTextContent('Rotate the API keys');
+    expect(countsInTopBar()).toBe('1 waiting on you');
     await pass(0);
     expect(posts()).toEqual([{ url: '/api/attention/later?key=tasks%3At1%3Areview', method: 'DELETE', body: undefined }]);
   });
@@ -331,12 +301,12 @@ describe('Later', () => {
     parked = [{ key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE }];
     setSources({ tasks: [task()] });
     await renderView();
-    fireEvent.click(screen.getByRole('button', { name: 'Later (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Later, 1' }));
     // Twenty seconds on, the 30 s tick has not come yet.
     vi.setSystemTime(NOW + 20_000);
     fireEvent.click(screen.getByRole('button', { name: 'Bring back Rotate the API keys' }));
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
-    expect(screen.queryByRole('button', { name: /^Later \(/ })).toBeNull();
+    expect(within(plate()).getByRole('heading', { level: 2 })).toHaveTextContent('Rotate the API keys');
+    expect(screen.queryByRole('button', { name: /^Later, / })).toBeNull();
   });
 
   it('Bring back shows an item parked before this look in Waiting on you, not behind the new pill, while something else waits', async () => {
@@ -347,12 +317,12 @@ describe('Later', () => {
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     await renderView();
     expect(screen.queryByTestId('attention-new-pill')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Later (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Later, 1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Bring back Rotate the API keys' }));
     expect(screen.queryByTestId('attention-new-pill')).toBeNull();
     expect(itemOf('Rotate the API keys')).toBeInTheDocument();
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Second review');
-    expect(heading()).toHaveAccessibleName('2 waiting on you');
+    expect(within(plate()).getByRole('heading', { level: 2 })).toHaveTextContent('Second review');
+    expect(countsInTopBar()).toBe('2 waiting on you');
   });
 
   it('a parked item comes back by itself once it changes', async () => {
@@ -360,33 +330,34 @@ describe('Later', () => {
     settledChats();
     setSources({ tasks: [task()] });
     const { rerender } = await renderView();
-    expect(heading()).toHaveAccessibleName('Nothing needs you now · 1 later');
+    expect(countsInTopBar()).toBe('Nothing needs you');
     setSources({ tasks: [task({ updatedAt: NOW - 5 * MINUTE })] });
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
   });
 
   it('h opens the menu on the focused item; Escape closes it and gives focus back', async () => {
     setSources({ crons: [cron()] });
     await renderView();
     const lead = plate();
-    expect(within(lead).getByRole('heading', { level: 3 })).toHaveTextContent('location-watch');
+    expect(within(lead).getByRole('heading', { level: 2 })).toHaveTextContent('location-watch');
     lead.focus();
     fireEvent.keyDown(document.activeElement!, { key: 'h' });
     const menu = screen.getByRole('menu', { name: 'Later' });
     expect(document.activeElement).toBe(within(menu).getAllByRole('menuitem')[0]);
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+await pass(0);
     expect(document.activeElement).toHaveTextContent(/^This evening/);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-    expect(screen.queryByRole('menu')).toBeNull();
+    await pass(0);
+expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(within(lead).getByRole('button', { name: 'Later' }));
   });
 
   it('the plate offers Later among its quiet actions', async () => {
     setSources({ tasks: [task()] });
     await renderView();
-    fireEvent.click(within(plate()).getByRole('button', { name: 'Later' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /^In 1 hour/ }));
+    pickLater(plate(), /^In 1 hour/);
     expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Later until 12:22');
     expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Later until 12:22: ‘Rotate the API keys’.');
   });
@@ -408,11 +379,11 @@ describe('Dismiss', () => {
     asking('Should I post the notes?');
     setSources();
     const { rerender } = await renderView();
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
 
     fireEvent.click(within(plate()).getByRole('button', { name: 'Dismiss' }));
     const receipt = screen.getByTestId('attention-receipt');
-    expect(receipt).toHaveTextContent('Dismissed ‘Kim’');
+    expect(receipt).toHaveTextContent('Dismissed. Should I post the notes?');
     expect(within(receipt).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
     expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Dismissed ‘Kim’.');
     expect(posts()).toEqual([]);
@@ -420,15 +391,15 @@ describe('Dismiss', () => {
     await pass();
     expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: askKey, wake: 'change', stamp: Number.MAX_SAFE_INTEGER } }]);
     // Dismissed is not later: the headline is clear.
-    expect(heading()).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
 
     // The chat's stamp moves with no new message (a model switch): the question stays out.
     setSessions([FORGE, kim(Date.now())]);
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
-    expect(heading()).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
 
     // Bring back is the way to it again, from the group that says what it holds.
-    fireEvent.click(screen.getByRole('button', { name: 'Dismissed (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismissed, 1' }));
     const line = screen.getByTestId('later-line');
     expect(line).toHaveTextContent('Kim');
     expect(within(line).getByText('dismissed')).toBeInTheDocument();
@@ -438,7 +409,7 @@ describe('Dismiss', () => {
     setSessions([FORGE, kim(Date.now())]);
     asking('Tag the release now?', Date.now());
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
     expect(plate()).toHaveTextContent('Tag the release now?');
   });
 
@@ -452,7 +423,7 @@ describe('Dismiss', () => {
     await pass();
     expect(posts()).toEqual([]);
     expect(plate()).toHaveTextContent('Should I post the notes?');
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
   });
 
   it('a dismissed review is kept under its task version, so a new result brings it back', async () => {
@@ -460,21 +431,21 @@ describe('Dismiss', () => {
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     const { rerender } = await renderView();
     fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Dismiss' }));
-    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed ‘Second review’');
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed. Second review');
     await pass();
     expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: 'tasks:t2:review:v1', wake: 'change', stamp: Number.MAX_SAFE_INTEGER } }]);
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
-    expect(screen.getByRole('button', { name: 'Dismissed (1)' })).toBeInTheDocument();
+    expect(countsInTopBar()).toBe('1 waiting on you');
+    expect(screen.getByRole('button', { name: 'Dismissed, 1' })).toBeInTheDocument();
 
     // The task is only touched (its run's chat, a reorder elsewhere): still out.
     setSessions([FORGE, { key: 'agent:forge:subagent:keys', updatedAt: Date.now() } as Session]);
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
 
     // Sent back and finished again: a new version, a new review.
     setSources({ tasks: [task(), task({ id: 't2', title: 'Second review', version: 2, resultAt: Date.now(), updatedAt: Date.now() })] });
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
-    expect(heading()).toHaveAccessibleName('2 waiting on you');
+    expect(countsInTopBar()).toBe('2 waiting on you');
   });
 
   it('is on reviews and proposals, and not on exec approvals (Deny) or failures (Mark seen)', async () => {
@@ -500,7 +471,7 @@ describe('Dismiss', () => {
     await renderView();
     within(itemOf('Second review')).getByTestId('attention-row').focus();
     fireEvent.keyDown(document.activeElement!, { key: 'e' });
-    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed ‘Second review’');
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed. Second review');
     fireEvent.keyDown(document.activeElement!, { key: 'u' });
     expect(screen.queryByTestId('attention-receipt')).toBeNull();
     await pass();
@@ -522,15 +493,15 @@ describe('Dismiss', () => {
     expect(posts().map((post) => post.body)).toEqual([
       { key: `tasks:t1:review:at${NOW - 90 * MINUTE}`, wake: 'change', stamp: Number.MAX_SAFE_INTEGER },
     ]);
-    expect(heading()).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
 
     // An agent's note and a label: the card is changed, and nothing about it is new to review.
     read({ ...shown, version: 6, updatedAt: NOW, labels: ['ci'], feedback: [{ at: NOW, by: 'agent:forge', note: 'Rebased.' }] });
-    expect(heading()).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
 
     read({ ...shown, version: 7, updatedAt: NOW, result: 'Fixed the second race too.', reviewAt: NOW - 5 * MINUTE });
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
-    expect(screen.getByRole('region', { name: 'Start here' })).toHaveTextContent('Ready 5m ago');
+    expect(countsInTopBar()).toBe('1 waiting on you');
+    expect(screen.getByTestId('attention-lead')).toHaveTextContent('5m ago');
   });
 
   it('with something parked too, the group stays Later and counts only what is parked', async () => {
@@ -541,8 +512,8 @@ describe('Dismiss', () => {
     settledChats();
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     await renderView();
-    expect(heading()).toHaveAccessibleName('Nothing needs you now · 1 later');
-    fireEvent.click(screen.getByRole('button', { name: 'Later (1) · Dismissed (1)' }));
+    expect(countsInTopBar()).toBe('Nothing needs you');
+    fireEvent.click(screen.getByRole('button', { name: 'Later, 1 · Dismissed, 1' }));
     expect(screen.getAllByTestId('later-line').map((line) => line.textContent)).toEqual([
       expect.stringContaining('until 12:22'),
       expect.stringContaining('dismissed'),
@@ -554,10 +525,10 @@ describe('Dismiss', () => {
     asking('Should I post the notes?');
     setSources();
     await renderView({ compact: true });
-    const lead = screen.getByRole('region', { name: 'Start here' });
+    const lead = screen.getByTestId('attention-lead');
     expect(within(lead).getByRole('button', { name: 'Later' })).toBeInTheDocument();
     fireEvent.click(within(lead).getByRole('button', { name: 'Dismiss' }));
-    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed ‘Kim’');
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed. Should I post the notes?');
     await pass();
     expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: askKey, wake: 'change', stamp: Number.MAX_SAFE_INTEGER } }]);
   });
@@ -573,13 +544,13 @@ describe('Mark seen', () => {
     settledChats();
     setSources({ tasks: [failedTask()] });
     await renderView();
-    expect(heading()).toHaveAccessibleName('1 failing');
+    expect(countsInTopBar()).toBe('1 failing');
 
     // Marked on the phone while this page stayed open: the list is read again every two minutes.
     seenOnServer = [FAILED_KEY];
     await pass(2 * MINUTE);
-    expect(heading()).not.toHaveAccessibleName(/failing/);
-    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+    expect(countsInTopBar()).not.toMatch(/failing/);
+    expect(screen.getByRole('button', { name: /seen, 1$/ })).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('nerve:attention:seen') ?? '[]')).toEqual([FAILED_KEY]);
   });
 
@@ -591,7 +562,7 @@ describe('Mark seen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await pass(0);
     expect(seenReads()).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /seen, 1$/ })).toBeInTheDocument();
   });
 
   it('is read again when the window gets focus, but not while the page is hidden', async () => {
@@ -602,7 +573,7 @@ describe('Mark seen', () => {
     act(() => { window.dispatchEvent(new Event('focus')); });
     await pass(0);
     expect(seenReads()).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /seen, 1$/ })).toBeInTheDocument();
 
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     try {
@@ -614,12 +585,14 @@ describe('Mark seen', () => {
     }
   });
 
-  it('Mark seen leaves Failing at once and tells the server', async () => {
+  it('Mark seen takes the failure off the board at once, and tells the server after its time for Undo', async () => {
     setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rebuild the cache' })] });
     await renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Mark Rebuild the index seen' }));
-    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
-    await pass(0);
+    expect(countsInTopBar()).toBe('1 failing');
+    expect(posts()).toEqual([]);
+    await pass();
+    expect(screen.getByRole('button', { name: /seen, 1$/ })).toBeInTheDocument();
     expect(posts()).toEqual([{ url: SEEN_URL, method: 'POST', body: { keys: [FAILED_KEY] } }]);
     expect(seenOnServer).toEqual([FAILED_KEY]);
   });
@@ -627,8 +600,9 @@ describe('Mark seen', () => {
   it('Mark all seen is one request with every key', async () => {
     setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rebuild the cache' })] });
     await renderView();
-    fireEvent.click(screen.getByRole('button', { name: 'Mark all seen' }));
-    await pass(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark both failures as seen' }));
+    expect(countsInTopBar()).not.toMatch(/failing/);
+    await pass(batchUndoWindowMs(2));
     expect(posts()).toEqual([{ url: SEEN_URL, method: 'POST', body: { keys: [FAILED_KEY, `tasks:f2:task-failed:${NOW - 3 * HOUR}`] } }]);
   });
 
@@ -661,8 +635,8 @@ describe('Mark seen', () => {
     fetchMock.mockImplementation(async (url, init) => (url === SEEN_URL && !init?.method ? new Promise<Response>(() => {}) : fakeServer(url, init)));
     setSources({ tasks: [failedTask()] });
     await renderView();
-    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
-    expect(heading()).not.toHaveAccessibleName(/failing/);
+    expect(screen.getByRole('button', { name: /seen, 1$/ })).toBeInTheDocument();
+    expect(countsInTopBar()).not.toMatch(/failing/);
   });
 
   it('a list that cannot be read leaves this browser\'s own marks', async () => {
@@ -670,7 +644,7 @@ describe('Mark seen', () => {
     fetchMock.mockImplementation(async (url, init) => (url === SEEN_URL && !init?.method ? json({ error: 'down' }, 500) : fakeServer(url, init)));
     setSources({ tasks: [failedTask()] });
     await renderView();
-    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /seen, 1$/ })).toBeInTheDocument();
     expect(posts()).toEqual([]);
   });
 });
@@ -682,16 +656,16 @@ describe('folding same-kind requests', () => {
     setSources({ tasks: four() });
     await renderView();
 
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
+    expect(within(plate()).getByRole('heading', { level: 2 })).toHaveTextContent('Rotate the API keys');
     const fold = screen.getByTestId('attention-fold');
-    expect(within(fold).getByTestId('attention-fold-title')).toHaveTextContent('Forge · 3 reviews ready');
+    expect(within(fold).getByTestId('attention-row-title')).toHaveTextContent('Forge has 3 tasks to review');
     expect(fold).toHaveTextContent('Ship the PWA, Tighten backups, Index the archive');
-    expect(within(fold).getByRole('button', { name: 'Approve all 3' }).className).toContain('border-input');
-    expect(screen.queryAllByTestId('attention-row')).toHaveLength(0);
+    expect(within(fold).getByRole('button', { name: 'Approve 3' })).toHaveAttribute('data-variant', 'outline');
+    expect(titlesInOrder()).toHaveLength(2);
 
-    fireEvent.click(within(fold).getByTestId('attention-fold-toggle'));
+    fireEvent.click(within(fold).getByTestId('attention-row'));
     const items = within(fold).getByTestId('attention-fold-items');
-    expect(within(items).getAllByTestId('attention-row-title').map((node) => node.textContent)).toEqual(['Index the archive', 'Tighten backups', 'Ship the PWA']);
+    expect(titlesInOrder().slice(2)).toEqual(['Index the archive', 'Tighten backups', 'Ship the PWA']);
     expect(within(items).getAllByRole('button', { name: 'Approve' })).toHaveLength(3);
   });
 
@@ -705,17 +679,17 @@ describe('folding same-kind requests', () => {
   it('Approve all is one action with one undo receipt, and sends each request when the window closes', async () => {
     const value = setSources({ tasks: four() });
     await renderView();
-    fireEvent.click(screen.getByRole('button', { name: 'Approve all 3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve 3' }));
 
     const receipt = screen.getByTestId('attention-receipt');
     expect(receipt).toHaveTextContent('Approved 3 from Forge');
     expect(within(receipt).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
-    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
     expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Approved 3 from Forge. 1 left');
     expect(posts()).toEqual([]);
 
     // The receipt opens to list what it covers.
-    const toggle = within(receipt).getByRole('button', { name: /Approved 3 from Forge/ });
+    const toggle = within(receipt).getByRole('button', { name: 'Show them' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -725,7 +699,6 @@ describe('folding same-kind requests', () => {
     // A group's window is longer than one action's: 6s and 2s per item.
     await pass();
     expect(posts()).toEqual([]);
-    expect(screen.getByTestId('receipt-countdown')).toHaveTextContent('6s');
     await pass(batchUndoWindowMs(3) - UNDO_WINDOW_MS);
     expect(posts().map((call) => call.url)).toEqual(['/api/kanban/tasks/t2/approve', '/api/kanban/tasks/t3/approve', '/api/kanban/tasks/t4/approve']);
     expect(value.refresh).toHaveBeenCalledTimes(1);
@@ -736,11 +709,11 @@ describe('folding same-kind requests', () => {
     failing = new Set(['/api/kanban/tasks/t3/approve']);
     setSources({ tasks: four() });
     await renderView();
-    fireEvent.click(screen.getByRole('button', { name: 'Approve all 3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve 3' }));
     await pass(batchUndoWindowMs(3));
 
     expect(screen.queryByTestId('attention-fold')).toBeNull();
-    expect(screen.getAllByTestId('attention-row-title').map((node) => node.textContent)).toEqual(['Tighten backups']);
+    expect(titlesInOrder()).toEqual(['Rotate the API keys', 'Tighten backups']);
     expect(itemOf('Tighten backups')).toHaveTextContent('Could not approve: Task changed');
     expect(within(itemOf('Tighten backups')).getByRole('button', { name: 'Approve' })).toBeEnabled();
   });
@@ -748,7 +721,7 @@ describe('folding same-kind requests', () => {
   it('a on a closed fold opens it first; a second a approves them all', async () => {
     setSources({ tasks: four() });
     await renderView();
-    const toggle = within(screen.getByTestId('attention-fold')).getByTestId('attention-fold-toggle');
+    const toggle = within(screen.getByTestId('attention-fold')).getAllByTestId('attention-row')[0];
     toggle.focus();
     fireEvent.keyDown(toggle, { key: 'a' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -762,9 +735,9 @@ describe('folding same-kind requests', () => {
   it('Undo gives the fold back whole', async () => {
     setSources({ tasks: four() });
     await renderView();
-    fireEvent.click(screen.getByRole('button', { name: 'Approve all 3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve 3' }));
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect(screen.getByRole('button', { name: 'Approve all 3' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve 3' })).toBeInTheDocument();
     // Past the batch's own send time, so a send Undo failed to cancel would show.
     await pass(batchUndoWindowMs(3) + 1_000);
     expect(posts()).toEqual([]);
@@ -784,12 +757,12 @@ describe('folding same-kind requests', () => {
     await pass(0);
 
     const fold = screen.getByTestId('attention-fold');
-    expect(fold).toHaveTextContent('Forge · 3 git commands to allow');
-    expect(within(fold).queryByRole('button', { name: /^Allow all/ })).toBeNull();
-    fireEvent.click(within(fold).getByTestId('attention-fold-toggle'));
-    expect(within(fold).getByRole('button', { name: 'Allow all 3' })).toBeInTheDocument();
+    expect(fold).toHaveTextContent('Forge has 3 git commands to allow');
+    expect(within(fold).queryByRole('button', { name: /^Allow \d/ })).toBeNull();
+    fireEvent.click(within(fold).getByRole('button', { name: 'Open' }));
+    expect(within(fold).getByRole('button', { name: 'Allow 3' })).toBeInTheDocument();
     // Deny is never the fold's action.
-    expect(within(fold).queryByRole('button', { name: /^Deny all/ })).toBeNull();
+    expect(within(fold).queryByRole('button', { name: /^Deny \d/ })).toBeNull();
   });
 
   it("a fold with a command its row cannot show whole holds Allow all; a opens that item, then a takes them all", async () => {
@@ -807,22 +780,23 @@ describe('folding same-kind requests', () => {
     await pass(0);
 
     const fold = screen.getByTestId('attention-fold');
-    const toggle = within(fold).getByTestId('attention-fold-toggle');
+    const toggle = within(fold).getAllByTestId('attention-row')[0];
     toggle.focus();
     fireEvent.keyDown(toggle, { key: 'a' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     // The long command's row is collapsed, so Allow all waits and a does not close the fold.
-    expect(within(fold).queryByRole('button', { name: /^Allow all/ })).toBeNull();
+    expect(within(fold).queryByRole('button', { name: /^Allow \d/ })).toBeNull();
+    expect(within(fold).getByRole('button', { name: 'Show in full' })).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'a' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(within(fold).getByText(long, { selector: 'pre, code, [data-testid="attention-command"]' })).toBeInTheDocument();
-    expect(within(fold).getByRole('button', { name: 'Allow all 3' })).toBeInTheDocument();
+    expect(within(fold).getByRole('button', { name: 'Allow 3' })).toBeInTheDocument();
   });
 
   it('a held key acts once: its repeats never take what the first press only opened', async () => {
     setSources({ tasks: four() });
     await renderView();
-    const toggle = within(screen.getByTestId('attention-fold')).getByTestId('attention-fold-toggle');
+    const toggle = within(screen.getByTestId('attention-fold')).getAllByTestId('attention-row')[0];
     toggle.focus();
     fireEvent.keyDown(toggle, { key: 'a' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -858,7 +832,7 @@ describe('phone swipe', () => {
     expect(within(row).getByTestId('swipe-front').style.transform).toBe('translateX(190px)');
     fireEvent.pointerUp(row, { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 102 });
 
-    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Approved ‘Second review’');
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Approved. Second review is done.');
     // The buttons stay.
     expect(within(plate()).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
   });
@@ -913,7 +887,7 @@ describe('phone swipe', () => {
     fireEvent.pointerDown(approve, { pointerId: 3, pointerType: 'touch', clientX: 250, clientY: 100 });
     fireEvent.pointerUp(approve, { pointerId: 3, pointerType: 'touch', clientX: 250, clientY: 100 });
     fireEvent.click(approve);
-    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Approved ‘Second review’');
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Approved. Second review is done.');
   });
 
   it('a vertical drag across the rows does nothing: scrolling wins', async () => {
@@ -978,25 +952,23 @@ describe('since you looked, as one line', () => {
   it('back after being away, says what changed in place of the day paragraph, each clause a jump', async () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
     setSources({ tasks: [task(), review('t2', 'Second review', 20), failedTask()] });
-    await renderView();
+    settledChats();
+await renderView();
 
     const line = screen.getByTestId('attention-since-line');
     expect(line).toHaveTextContent('Since 09:22: Forge sent 2 reviews, Rebuild the index started failing. Done');
-    expect(screen.queryByTestId('day-paragraph')).toBeNull();
-    // The slot takes only the line's own height, not the paragraph's four lines.
-    expect(screen.getByTestId('attention-day-slot')).toContainElement(line);
-    expect(screen.getByTestId('attention-day-slot').className).not.toContain('min-h-');
+    expect(screen.queryByTestId('today-paragraph')).toBeNull();
 
     fireEvent.click(within(line).getByRole('button', { name: 'Forge sent 2 reviews' }));
-    expect(plate()).toHaveClass('attention-hit');
-    expect(itemOf('Second review')).toHaveClass('attention-hit');
-    expect(itemOf('Rebuild the index')).not.toHaveClass('attention-hit');
+    expect(plate()).toHaveClass('desk-hit');
+    expect(itemOf('Second review')).toHaveClass('desk-hit');
+    expect(itemOf('Rebuild the index')).not.toHaveClass('desk-hit');
     act(() => { vi.advanceTimersByTime(2_000); });
-    expect(plate()).not.toHaveClass('attention-hit');
+    expect(plate()).not.toHaveClass('desk-hit');
 
     fireEvent.click(within(line).getByRole('button', { name: 'Done' }));
     expect(screen.queryByTestId('attention-since-line')).toBeNull();
-    expect(screen.getByTestId('day-paragraph')).toBeInTheDocument();
+    expect(screen.getByTestId('today-paragraph')).toBeInTheDocument();
   });
 
   it('counts the tasks agents closed while the operator was away', async () => {
@@ -1010,11 +982,12 @@ describe('since you looked, as one line', () => {
   it('gives way once the operator acts on an item', async () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
-    await renderView();
+    settledChats();
+await renderView();
     expect(screen.getByTestId('attention-since-line')).toBeInTheDocument();
     fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Approve' }));
     expect(screen.queryByTestId('attention-since-line')).toBeNull();
-    expect(screen.getByTestId('day-paragraph')).toBeInTheDocument();
+    expect(screen.getByTestId('today-paragraph')).toBeInTheDocument();
   });
 
   it('gives way once the operator marks all seen', async () => {
@@ -1022,7 +995,7 @@ describe('since you looked, as one line', () => {
     setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rebuild the cache' })] });
     await renderView();
     expect(screen.getByTestId('attention-since-line')).toHaveTextContent('Rebuild the index started failing, Rebuild the cache started failing');
-    fireEvent.click(screen.getByRole('button', { name: 'Mark all seen' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark both failures as seen' }));
     expect(screen.queryByTestId('attention-since-line')).toBeNull();
   });
 
@@ -1038,9 +1011,10 @@ describe('since you looked, as one line', () => {
   it('says nothing after a short absence', async () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 10 * MINUTE));
     setSources({ tasks: [task(), review('t2', 'Second review', 5)] });
-    await renderView();
+    settledChats();
+await renderView();
     expect(screen.queryByTestId('attention-since-line')).toBeNull();
-    expect(screen.getByTestId('day-paragraph')).toBeInTheDocument();
+    expect(screen.getByTestId('today-paragraph')).toBeInTheDocument();
   });
 
   /** The tab goes to the background or comes back, as the browser reports it. */
@@ -1084,7 +1058,7 @@ describe('since you looked, as one line', () => {
     await pass(0);
 
     expect(screen.getByTestId('attention-since-line')).toHaveTextContent('Since 11:27: Forge sent a review.');
-    expect(screen.queryByTestId('day-paragraph')).toBeNull();
+    expect(screen.queryByTestId('today-paragraph')).toBeNull();
   });
 
   it('a new look brings the line back for an operator who had already dismissed it', async () => {
@@ -1108,7 +1082,8 @@ describe('since you looked, as one line', () => {
   it('a short hop to another tab keeps the look and asks the sources for nothing', async () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 10 * MINUTE));
     const sources = setSources({ tasks: [task()] });
-    const { rerender } = await renderView();
+    settledChats();
+const { rerender } = await renderView();
     sources.refresh.mockClear();
 
     vi.setSystemTime(NOW + 5 * MINUTE);
@@ -1121,59 +1096,41 @@ describe('since you looked, as one line', () => {
     await pass(0);
 
     expect(screen.queryByTestId('attention-since-line')).toBeNull();
-    expect(screen.getByTestId('day-paragraph')).toBeInTheDocument();
+    expect(screen.getByTestId('today-paragraph')).toBeInTheDocument();
   });
 });
 
 describe('the phone first screen', () => {
-  it('leads with the counts, then the decision, what else waits, In motion and Free now, in one scroll', async () => {
+  it('has the decision, what else waits, what runs and who is at rest, in one scroll', async () => {
     setSessions([FORGE, KIM], { 'agent:forge:main': true });
     setSources({ tasks: [task(), failedTask()] });
     await renderView({ compact: true });
     const page = screen.getByTestId('attention-phone');
-    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-    const sections = [...page.querySelectorAll('h2')].map((node) => node.textContent?.replace(/\d+$/, ''));
-    expect(sections).toEqual(['Needs you', 'Also needs you', 'Working', 'Idle']);
-    // The heading wraps between counts, never inside one.
-    const counts = [...heading().querySelectorAll('.whitespace-nowrap')].map((node) => node.textContent?.replace(/^·/, ''));
-    expect(counts).toEqual(['1 failing', '1 waiting on you', '1 working']);
-    for (const node of heading().querySelectorAll('.whitespace-nowrap')) {
-      expect(node.firstElementChild).toHaveAttribute('aria-hidden', 'true');
-    }
-
-    // The decision leads on the warm plate; the failure waits under it as a card with one button.
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
-    expect(itemOf('Rebuild the index').className).toContain('attention-card');
-    // In motion holds Forge's slot; Free now names who could take work.
+    expect([...page.querySelectorAll('h2, h3')].map((node) => bare(node.textContent))).toEqual(['Needs you', 'Rotate the API keys', 'Working', 'Idle', 'Done today']);
+    expect(countsInTopBar()).toBe('1 failing · 1 waiting on you · 1 working');
+    expect(titlesInOrder()).toEqual(['Rotate the API keys', 'Rebuild the index']);
     const motion = screen.getByTestId('attention-slots');
     expect(within(motion).getAllByTestId('working-slot')).toHaveLength(1);
     const free = screen.getByTestId('slot-idle-roster');
-    expect(motion.compareDocumentPosition(free) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(free).toHaveTextContent('Kim');
     expect(within(free).getByRole('button', { name: 'Give Kim work' })).toBeInTheDocument();
   });
 });
 
-describe('the desktop Working slots rack', () => {
-  it('groups active slots by agent on Plate cards and folds idle agents into one quiet footer', async () => {
+describe('Working on the desktop', () => {
+  it('has a row for each run, and one line for who is at rest', async () => {
     setSessions([FORGE, KIM], { 'agent:forge:main': true });
     setSources();
     await renderView();
-    const rack = screen.getByTestId('attention-slots');
-    expect(within(rack).getByTestId('attention-slots-count')).toHaveTextContent(/^1$/);
-    const groups = within(rack).getAllByTestId('slot-agent-group');
-    expect(groups).toHaveLength(1);
-    expect(groups[0]).toHaveTextContent('Forge');
-    // One thing running needs no count beside the agent.
-    expect(groups[0]).not.toHaveTextContent(/1 running|\bslots?\b/);
-    expect(within(groups[0]).getAllByTestId('working-slot')).toHaveLength(1);
-    expect(within(rack).getByTestId('slot-idle-roster')).toHaveTextContent('1 idle:');
-    expect(within(rack).getByTestId('slot-idle-roster')).toHaveTextContent('Kim');
+    const working = screen.getByTestId('attention-slots');
+    expect(within(working).getAllByTestId('working-slot')).toHaveLength(1);
+    expect(within(working).getByTestId('working-slot')).toHaveTextContent('Forge');
+    expect(within(working).getByTestId('slot-idle-roster')).toHaveTextContent('Idle: Kim');
   });
 });
 
-describe('Desk fault tolerance: Later/Seen degraded source line and 04:00 clock rollover', () => {
-  it('surfaces Later HTTP 500 in the quiet SourceLine while preserving parked entries and localStorage, and clears on recovery', async () => {
+describe('Later and seen that cannot be read, and the start of the working day', () => {
+  it('names Later when it cannot be read, while preserving parked entries and localStorage, and clears on recovery', async () => {
     parked = [{ key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE }];
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     await renderView();
@@ -1188,16 +1145,16 @@ describe('Desk fault tolerance: Later/Seen degraded source line and 04:00 clock 
     ));
 
     await pass(2 * MINUTE + 100);
-    expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/later/i);
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent('What is set aside');
     expect(localStorage.getItem('nerve:attention:later')).toContain('tasks:t1:review');
-    expect(screen.getByRole('button', { name: 'Later (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Later, 1' })).toBeInTheDocument();
 
     failLater = false;
     await pass(2 * MINUTE + 100);
     expect(screen.queryByTestId('attention-source-line')).toBeNull();
   });
 
-  it('surfaces Seen HTTP 500 in the quiet SourceLine and clears on recovery', async () => {
+  it('names what was marked as seen when it cannot be read, and clears on recovery', async () => {
     setSources({ tasks: [failedTask()] });
     await renderView();
     expect(screen.queryByTestId('attention-source-line')).toBeNull();
@@ -1236,13 +1193,13 @@ describe('Desk fault tolerance: Later/Seen degraded source line and 04:00 clock 
     });
     await renderView();
 
-    expect(screen.getByRole('button', { name: 'Later (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Later, 1' })).toBeInTheDocument();
     expect(document.querySelector('[data-nav-group="work"]')?.textContent).not.toContain('Parked audit report');
 
     // Advance only 12s (03:59:50 -> 04:00:02), well short of TICK_MS (30s), with no kanban poll updates
     await pass(12_000);
 
-    expect(screen.queryByRole('button', { name: /^Later \(/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Later, / })).toBeNull();
     expect(document.querySelector('[data-nav-group="work"]')?.textContent).toContain('Parked audit report');
     expect(screen.queryByTestId('attention-new-pill')).toBeNull();
   });
@@ -1264,8 +1221,7 @@ describe('Desk fault tolerance: Later/Seen degraded source line and 04:00 clock 
     const ACTION_TIME = START + 4 * MINUTE;
     vi.setSystemTime(ACTION_TIME);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /In 1 hour/i }));
+    pickLater(document.body, /^In 1 hour/);
     await pass();
 
     const req = parked.at(-1);

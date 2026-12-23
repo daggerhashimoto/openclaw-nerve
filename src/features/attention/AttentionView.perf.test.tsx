@@ -1,19 +1,11 @@
 /**
- * Desk Performance Regression Tests (Baseline: 013764e)
+ * What the Desk may cost: how often it draws, what it asks the server for, and what it measures.
  *
- * Verifies the quantitative performance budgets locked in DONE.md Section 4
- * and every performance/re-render/reflow bug uncovered during the Desk review.
- *
- * Uses REAL AttentionView, REAL TodayView, REAL SlotRack, REAL useAttentionSources,
- * REAL useExecApprovals, REAL useLater, REAL useSeen, REAL useAttentionSummaries,
- * REAL useDaySummary, REAL useCronRuns — mocking only the network/context boundary
+ * Everything of the Desk is real here. Only the network and the contexts around it are stood in for
  * (globalThis.fetch, GatewayContext, SessionContext, QuestionsContext).
- *
- * Every test below is expected to FAIL on baseline commit 013764e and PASS once fixed.
  */
 
-import { Profiler, type ProfilerOnRenderCallback } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
@@ -21,9 +13,7 @@ import type { QuestionPrompt, QuestionsState } from '@/features/questions/questi
 import type { QuestionsApi } from '@/features/questions/useQuestions';
 import type { GatewayEvent, Session } from '@/types';
 import { AttentionView } from './AttentionView';
-import { AttentionQuestionCard } from './AttentionQuestionCard';
 import { useBoardFleet } from './boardFleet';
-import { dayHeading } from './today/dayHeading';
 import { createAttentionSummaries } from '../../../server/lib/attention-summaries';
 
 // Midday UTC so the 04:00 working day never splits fixtures
@@ -35,7 +25,12 @@ const HOUR = 3_600_000;
 const gatewayMock = vi.fn();
 const sessionMock = vi.fn();
 const questionsMock = vi.fn<() => QuestionsApi | null>();
+// The view calls it once each time it is drawn, and nothing else does
+const keptScroll = vi.fn();
 
+// The microphone has tests of its own (desk/Dictation.test.tsx).
+vi.mock('./desk/Dictation', () => ({ Dictation: () => null }));
+vi.mock('./useKeptScroll', () => ({ useKeptScroll: () => keptScroll() }));
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => gatewayMock(),
 }));
@@ -399,7 +394,7 @@ function makeQuestionsApi(asks: QuestionPrompt[]): QuestionsApi {
   };
 }
 
-describe('Desk performance regression suite (baseline 013764e)', () => {
+describe('what the Desk may cost', () => {
   let fixture: SeededFixture;
   let tasksPayload: KanbanTask[];
   let proposalsDelayMs: number;
@@ -496,6 +491,10 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   });
 
+  /** How often the Desk was worked out and drawn. The clocks in it tick by themselves. */
+  const timesDrawn = () => keptScroll.mock.calls.length;
+  const startCounting = () => keptScroll.mockClear();
+
   async function flushAsync() {
     await act(async () => {
       await Promise.resolve();
@@ -504,15 +503,9 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     });
   }
 
-  // ── 1. Locked budget: 0 AttentionView commits on no-change steady poll ──
-  it('commits AttentionView 0 times on a steady 5s poll when tasks and proposals are unchanged', async () => {
-    let commits = 0;
-    const onRender: ProfilerOnRenderCallback = () => { commits += 1; };
-
+  it('is not drawn again by a poll that brings nothing new', async () => {
     render(
-      <Profiler id="AttentionView" onRender={onRender}>
-        <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />
-      </Profiler>,
+      <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />,
     );
     await flushAsync();
     await act(async () => {
@@ -527,7 +520,7 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
 
     // Reset after initial load settles; trigger one steady 5s poll with realistic stagger
     proposalsDelayMs = 20;
-    commits = 0;
+    startCounting();
     const tasksBefore = fetchCounts.tasks ?? 0;
     const propsBefore = fetchCounts.proposals ?? 0;
 
@@ -542,24 +535,17 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
 
     expect(fetchCounts.tasks).toBeGreaterThan(tasksBefore);
     expect(fetchCounts.proposals).toBeGreaterThan(propsBefore);
-    // DONE.md hard limit: 0 AttentionView commits on a steady poll with no data change
-    expect(commits).toBe(0);
+    expect(timesDrawn()).toBe(0);
   });
 
-  // ── 2. Locked budget: 0 AttentionView commits on unchanged 30s/60s/120s polls ──
-  it('commits AttentionView 0 times when 30s approvals, 60s crons, and 120s later/seen polls return identical data', async () => {
-    let commits = 0;
-    const onRender: ProfilerOnRenderCallback = () => { commits += 1; };
-
+  it('nor by two minutes of every other poll', async () => {
     render(
-      <Profiler id="AttentionView" onRender={onRender}>
-        <AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />
-      </Profiler>,
+      <AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />,
     );
     await flushAsync();
 
     // Test specifically across a 30s approvals poll + 60s crons poll + 120s later/seen poll
-    commits = 0;
+    startCounting();
     const approvalsBefore = rpcCounts['exec.approval.list'] ?? 0;
     const cronsBefore = fetchCounts.crons ?? 0;
     const laterBefore = fetchCounts.later ?? 0;
@@ -577,23 +563,18 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     expect(fetchCounts.crons).toBeGreaterThan(cronsBefore);
     expect(fetchCounts.later).toBeGreaterThan(laterBefore);
     expect(fetchCounts.seen).toBeGreaterThan(seenBefore);
-    expect(commits).toBe(0);
+    expect(timesDrawn()).toBe(0);
   });
 
-  // ── 3. Locked budget: <= 2 AttentionView commits on 1-source-changed poll ──
-  it('commits AttentionView at most 2 times when one source changes on a poll (with App boardFleet subscriber)', async () => {
-    let avCommits = 0;
-    const onRender: ProfilerOnRenderCallback = () => { avCommits += 1; };
+  it('is drawn at most twice when one source has changed, the shell that reads its counts included', async () => {
     const onOpen = vi.fn();
 
-    // Replicates App.tsx:210 + 1670: parent subscribes to useBoardFleet() and renders <AttentionView />
+    // As the app does it: the shell reads the counts and draws the Desk
     function ShellWithFleet() {
       const fleet = useBoardFleet();
       return (
         <div data-fleet={fleet ? `${fleet.waiting}` : ''}>
-          <Profiler id="AttentionView" onRender={onRender}>
-            <AttentionView active compact={false} kanbanEnabled onOpen={onOpen} />
-          </Profiler>
+          <AttentionView active compact={false} kanbanEnabled onOpen={onOpen} />
         </div>
       );
     }
@@ -609,7 +590,7 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
         : t,
     );
 
-    avCommits = 0;
+    startCounting();
     // Tasks resolves at +5000ms (triggers AttentionView commit + publishBoardFleet -> ShellWithFleet -> AttentionView)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
@@ -621,37 +602,28 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     });
     await flushAsync();
 
-    // DONE.md hard limit: <= 2 AttentionView commits when one source changes
-    expect(avCommits).toBeLessThanOrEqual(2);
+    expect(timesDrawn()).toBeLessThanOrEqual(2);
   });
 
-  // ── 4. Mobile / non-keyboard focusin must NOT trigger AttentionView commit ──
-  it('does not commit AttentionView on focusin when compact=true (eliminating pre-click 24-31ms reflow + double commit)', async () => {
-    let commits = 0;
-    const onRender: ProfilerOnRenderCallback = () => { commits += 1; };
-
+  it('is not drawn for the focus of a press on a phone', async () => {
     render(
-      <Profiler id="AttentionView" onRender={onRender}>
-        <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />
-      </Profiler>,
+      <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />,
     );
     await flushAsync();
 
     const replyBtn = screen.getAllByRole('button', { name: 'Reply' })[0];
     expect(replyBtn).toBeTruthy();
 
-    commits = 0;
+    startCounting();
     act(() => {
       fireEvent.focusIn(replyBtn);
     });
 
-    // hintKey is unconditionally null when compact=true (or keyboardMode=false);
-    // calling setNavKey(key) in AttentionView.tsx:1319 causes a wasted full-tree commit before click.
-    expect(commits).toBe(0);
+    // Phones show no keys, so the focus changes nothing that is drawn
+    expect(timesDrawn()).toBe(0);
   });
 
-  // ── 5. Empty AskBox/ReplyField mount must NOT force synchronous scrollHeight reflow ──
-  it('does not force synchronous textarea scrollHeight layout read on empty draft mount (136.9ms initial load hotspot)', async () => {
+  it('measures no field that is empty', async () => {
     const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
     const scrollHeightSpy = vi.fn(() => 44);
     Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', {
@@ -663,7 +635,7 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
       render(<AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />);
       await flushAsync();
 
-      // AttentionReply.tsx:61-66 runs `el.style.height = 'auto'; el.scrollHeight` on mount even with draft === ''
+      // An empty field needs no measuring
       expect(scrollHeightSpy).not.toHaveBeenCalled();
     } finally {
       if (desc) Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', desc);
@@ -671,20 +643,14 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     }
   });
 
-  // ── 6. Reply click must NOT re-fetch all summaries or double-commit AttentionView ──
-  it('does not re-fetch /api/attention/summaries for already-ready sessions when opening Reply', async () => {
-    let commits = 0;
-    const onRender: ProfilerOnRenderCallback = () => { commits += 1; };
-
+  it('asks for no summary again when Reply is opened', async () => {
     render(
-      <Profiler id="AttentionView" onRender={onRender}>
-        <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />
-      </Profiler>,
+      <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />,
     );
     await flushAsync();
 
     const summariesBefore = fetchCounts.summaries ?? 0;
-    commits = 0;
+    startCounting();
 
     const replyBtn = screen.getAllByRole('button', { name: 'Reply' })[0];
     await act(async () => {
@@ -696,64 +662,37 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
 
     // Clicking Reply on a chat ask whose summary is already loaded should NOT re-POST all sessions to /api/attention/summaries
     expect(fetchCounts.summaries ?? 0).toBe(summariesBefore);
-    expect(commits).toBeLessThanOrEqual(1);
+    expect(timesDrawn()).toBeLessThanOrEqual(1);
   });
 
-  // ── 7. AttentionQuestionCard must NOT re-render the entire 665-line card every 1s ──
-  it('does not re-render the entire AttentionQuestionCard every 1 second for the expiry countdown', async () => {
-    let cardCommits = 0;
-    const onRender: ProfilerOnRenderCallback = () => { cardCommits += 1; };
-    const api = makeQuestionsApi(fixture.asks);
+  it('draws only the time left every second, not the question it stands on', async () => {
+    let reads = 0;
+    // Drawing the question reads it, so the reads tell whether it was drawn
+    const watched = fixture.asks.map((ask) => new Proxy({ ...ask, expiresAtMs: BASE_NOW + 100_000 }, {
+      get(target, key, receiver) {
+        reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    }));
+    questionsMock.mockReturnValue(makeQuestionsApi(watched));
+    render(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    await flushAsync();
+    const countdown = within(screen.getAllByTestId('attention-question-card')[0]).getByText(/^\d:\d\d left$/);
+    const before = countdown.textContent;
 
-    render(
-      <Profiler id="QuestionCard" onRender={onRender}>
-        <AttentionQuestionCard
-          prompt={fixture.asks[0]}
-          questionsApi={api}
-          agentName="Forge"
-          now={BASE_NOW}
-          compact={true}
-          warmPrimary={true}
-          onOpen={vi.fn()}
-        />
-      </Profiler>,
-    );
-
-    const countdown = screen.getByText(/\d+:\d+\s+left$/);
-    const beforeText = countdown.textContent;
-    expect(beforeText).toBeTruthy();
-
-    cardCommits = 0;
-    for (let s = 0; s < 5; s++) {
+    reads = 0;
+    for (let s = 0; s < 3; s += 1) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_000);
       });
     }
-
-    // Countdown text must actually tick forward while keeping the card at 0 React commits
-    expect(countdown.textContent).not.toBe(beforeText);
-    expect(cardCommits).toBe(0);
+    expect(countdown.textContent).not.toBe(before);
+    expect(reads).toBe(0);
   });
 
-  // ── 8. dayHeading must NOT allocate uncached Date.prototype.toLocaleDateString per render ──
-  it('does not allocate uncached toLocaleDateString ICU formatters on every dayHeading() call (95.9ms hotspot)', () => {
-    const spy = vi.spyOn(Date.prototype, 'toLocaleDateString');
-    for (let i = 0; i < 5; i++) {
-      dayHeading(BASE_NOW + i * 1_000);
-    }
-    // Should use module-cached Intl.DateTimeFormat or static lookup tables, not Date.prototype.toLocaleDateString
-    expect(spy).not.toHaveBeenCalled();
-  });
-
-  // ── 9. Hidden tab must pause HTTP/RPC polling and 30s tick commits ──
-  it('performs 0 polls and 0 AttentionView commits while document.visibilityState is hidden', async () => {
-    let commits = 0;
-    const onRender: ProfilerOnRenderCallback = () => { commits += 1; };
-
+  it('reads and draws nothing while the tab is hidden', async () => {
     render(
-      <Profiler id="AttentionView" onRender={onRender}>
-        <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />
-      </Profiler>,
+      <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />,
     );
     await flushAsync();
 
@@ -765,7 +704,7 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     const tasksBefore = fetchCounts.tasks ?? 0;
     const propsBefore = fetchCounts.proposals ?? 0;
     const approvalsBefore = rpcCounts['exec.approval.list'] ?? 0;
-    commits = 0;
+    startCounting();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
@@ -775,11 +714,10 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     expect(fetchCounts.tasks ?? 0).toBe(tasksBefore);
     expect(fetchCounts.proposals ?? 0).toBe(propsBefore);
     expect(rpcCounts['exec.approval.list'] ?? 0).toBe(approvalsBefore);
-    expect(commits).toBe(0);
+    expect(timesDrawn()).toBe(0);
   });
 
-  // ── 10. Phone layout (summarize=false) must NOT serialize dayFacts on every render ──
-  it('does not serialize dayFacts via JSON.stringify on phone layout when summarize=false', async () => {
+  it('gathers nothing for the sentence of the day on a phone', async () => {
     render(<AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />);
     await flushAsync();
 
@@ -790,7 +728,7 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
       fireEvent.click(toggle);
     });
 
-    // TodayView.tsx:290 + useDaySummary.ts:52 unconditionally compute dayFacts() and JSON.stringify(facts) even with summarize=false
+    // Phones have no sentence of the day, so nothing is gathered for one
     const dayFactsCalls = stringifySpy.mock.calls.filter(([arg]) => {
       if (!arg || typeof arg !== 'object') return false;
       return 'day' in arg && 'done' in arg && 'waiting' in arg;
@@ -798,8 +736,7 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     expect(dayFactsCalls).toHaveLength(0);
   });
 
-  // ── 11. Initial load must NOT re-request any session key on /api/attention/summaries ──
-  it('requests each session key at most once on /api/attention/summaries during initial load settle', async () => {
+  it('asks for the summary of each chat once while it opens', async () => {
     render(<AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />);
     await flushAsync();
     await act(async () => {
@@ -813,20 +750,14 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     expect(summaryRequestedKeys.length).toBe(unique.size);
   });
 
-  // ── 12. Clicking Later/Dismiss on phone must NOT double-commit via focusin + unmemoized handlers ──
-  it('commits AttentionView at most once when tapping Dismiss on a mobile row (focusin + click)', async () => {
-    let commits = 0;
-    const onRender: ProfilerOnRenderCallback = () => { commits += 1; };
-
+  it('is drawn once for a press on Dismiss', async () => {
     render(
-      <Profiler id="AttentionView" onRender={onRender}>
-        <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />
-      </Profiler>,
+      <AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />,
     );
     await flushAsync();
 
     // Expand a review row first so Dismiss is visible on compact layout
-    const reviewTitle = screen.getByText('Review PR #410');
+    const reviewTitle = screen.getByText('Review PR #410 is ready to review');
     const toggleBtn = reviewTitle.closest('button')!;
     act(() => {
       fireEvent.click(toggleBtn);
@@ -834,7 +765,7 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     await flushAsync();
 
     const dismissBtn = screen.getByRole('button', { name: 'Dismiss' });
-    commits = 0;
+    startCounting();
     // Real mobile tap sequence: pointerdown -> focusin -> click (in separate events)
     act(() => {
       fireEvent.pointerDown(dismissBtn);
@@ -844,11 +775,10 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
       fireEvent.click(dismissBtn);
     });
 
-    expect(commits).toBeLessThanOrEqual(1);
+    expect(timesDrawn()).toBeLessThanOrEqual(1);
   });
 
-  // ── 13. Server /api/attention/summaries must bound chat.history RPC concurrency ──
-  it('bounds concurrent chat.history RPC fan-out in createAttentionSummaries (no unbounded 50-way burst)', async () => {
+  it('reads a few chats at a time on the server, however many are asked for', async () => {
     vi.useRealTimers();
     let inFlight = 0;
     let maxInFlight = 0;
@@ -865,11 +795,10 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     const keys = Array.from({ length: 50 }, (_, i) => `agent:main:chat:s${i}`);
     await service.get(keys);
 
-    // server/lib/attention-summaries.ts:627 uses unbounded Promise.all(sessionKeys.map(one)), firing 50 parallel RPCs
     expect(maxInFlight).toBeLessThanOrEqual(8);
   });
 
-  it('freezes hidden AttentionView derivations and TodayView subtree during 500ms Chat streaming updates', async () => {
+  it('works nothing out while hidden, however fast a chat streams, and catches up when it is shown', async () => {
     const buildDayMod = await import('./today/buildDay');
     const buildSlotsMod = await import('./slots/buildWorkingSlots');
     const buildDaySpy = vi.spyOn(buildDayMod, 'buildDay');

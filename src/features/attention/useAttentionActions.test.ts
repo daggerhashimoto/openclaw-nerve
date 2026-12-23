@@ -48,10 +48,10 @@ function lastCall() {
 }
 
 describe('approval actions', () => {
-  it('rejects a Night approval that expired during Undo before contacting the gateway', async () => {
+  it('an approval that ran out during its time for Undo never reaches the gateway', async () => {
     const rpc = vi.fn();
     const expired = item('approval', { source: 'approvals', deadline: Date.now() - 1 });
-    await expect(postAction(expired, 'allow-once', undefined, rpc, { night: true })).rejects.toThrow('expired');
+    await expect(postAction(expired, 'allow-once', undefined, rpc)).rejects.toThrow('time ran out before it was sent');
     expect(rpc).not.toHaveBeenCalled();
   });
 

@@ -166,15 +166,17 @@ export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) 
   // A page lies over the list, and nobody hears the pointer leave that
   const openRow = useCallback<typeof openPage>((id, event) => { setHeld(0); openPage(id, event); }, [openPage]);
 
-  // What another part of the app asks for shows, also after a search. Each request is handed over once.
+  // What another part of the app asks for shows, also after a search: a cron's page, a new one, or the list.
+  // Each request is handed over once.
   const done = useRef<number>(undefined);
   useEffect(() => {
-    if (!request?.cronId || done.current === request.nonce) return;
+    if (!request || done.current === request.nonce) return;
     done.current = request.nonce;
     setSearch('');
     setWho(null);
-    openPage(request.cronId);
-  }, [request, openPage]);
+    if (request.cronId) openPage(request.cronId);
+    else closePage();
+  }, [request, openPage, closePage]);
 
   // A cron that is gone has no page. It may only be newer than the list, so that is read once more first.
   const missing = loaded && canAsk && pageId !== null

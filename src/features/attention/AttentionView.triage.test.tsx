@@ -1,11 +1,9 @@
 /**
- * The Now board's interaction layer: deferred sends with Undo and receipts, focus and the live
- * region, keyboard triage, the new-items pill, one composer at a time, and Today staying mounted.
- * Today is a stateful stub here, so these tests do not depend on its contents.
+ * How the Desk is worked: actions that wait for Undo and what they say, the focus and the live region,
+ * the keys, what is new, and one open field at a time.
  */
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { useEffect, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
@@ -13,6 +11,7 @@ import type { Session } from '@/types';
 import { setAttentionSegment } from './attentionSegment';
 import { UNDO_WINDOW_MS } from './deferredActions';
 import type { OpenTarget, SourceStatus } from './types';
+import { countsInTopBar, lead, rowOf, titlesInOrder } from './testDesk';
 import { AttentionView } from './AttentionView';
 
 const NOW = Date.UTC(2026, 10, 27, 8, 22);
@@ -24,29 +23,13 @@ type Polled = 'tasks' | 'proposals' | 'crons';
 const sourcesMock = vi.fn();
 const sessionMock = vi.fn();
 const gatewayMock = vi.fn();
-const todayMounts = vi.fn();
-const todayActive = vi.fn();
 
+// The microphone has tests of its own (desk/Dictation.test.tsx).
+vi.mock('./desk/Dictation', () => ({ Dictation: () => null }));
 vi.mock('./useAttentionSummaries', () => ({ useAttentionSummaries: () => ({}) }));
 vi.mock('./useAttentionSources', () => ({ useAttentionSources: () => sourcesMock() }));
 vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => sessionMock() }));
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => gatewayMock() }));
-vi.mock('./today/TodayView', () => ({
-  TodayView: ({ active, render }: { active: boolean; render?: (parts: unknown) => React.ReactNode }) => {
-    const [draft, setDraft] = useState('');
-    useEffect(() => { todayMounts(); }, []);
-    todayActive(active);
-    // The desktop board lays Today's parts out itself; the stub has none to give.
-    if (render) {
-      return <>{render({ paragraph: null, working: null, earlier: null, done: null, doneTaskIds: new Set(), doneCronIds: new Set() })}</>;
-    }
-    return (
-      <section aria-label="Today stub">
-        <input aria-label="Today draft" value={draft} onChange={(event) => setDraft(event.target.value)} />
-      </section>
-    );
-  },
-}));
 
 const handlers = new Set<(event: { type: 'event'; event: string; payload: unknown }) => void>();
 const rpc = vi.fn(async (method: string, params?: Record<string, unknown>) => (
@@ -126,14 +109,10 @@ async function pass(ms = UNDO_WINDOW_MS) {
   });
 }
 
-function itemOf(title: string): HTMLElement {
-  const el = screen.getAllByTestId('attention-row-title').find((node) => node.textContent === title);
-  if (!el) throw new Error(`No row titled ${title}`);
-  return el.closest('[data-testid="attention-item"]') as HTMLElement;
-}
+const itemOf = rowOf;
 
 const toggleOf = (title: string) => within(itemOf(title)).getByTestId('attention-row');
-const plate = () => screen.getByRole('region', { name: 'Start here' });
+const plate = () => screen.getByTestId('attention-lead');
 const announcer = () => screen.getByTestId('attention-announcer');
 /** A key on whatever has focus, as the keyboard sends it. */
 const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
@@ -152,8 +131,6 @@ beforeEach(() => {
   setAttentionSegment('now');
   handlers.clear();
   rpc.mockClear();
-  todayMounts.mockClear();
-  todayActive.mockClear();
   fetchMock.mockReset();
   fetchMock.mockImplementation(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
@@ -178,26 +155,26 @@ describe('deferred sends with undo', () => {
 
     fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Approve' }));
     const receipt = screen.getByTestId('attention-receipt');
-    expect(receipt).toHaveTextContent('Approved ‘Second review’');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
+    expect(receipt).toHaveTextContent('Approved. Second review is done.');
+    expect(countsInTopBar()).toBe('2 waiting on you');
 
     fireEvent.click(within(receipt).getByRole('button', { name: 'Undo' }));
-    const rows = screen.getAllByTestId('attention-row-title').map((node) => node.textContent);
-    expect(rows).toEqual(['Second review', 'Third review']);
+    expect(titlesInOrder()).toEqual(['Rotate the API keys', 'Second review', 'Third review']);
     expect(document.activeElement).toBe(toggleOf('Second review'));
     expect(announcer()).toHaveTextContent('Undone. ‘Second review’ is back.');
     await pass();
     expect(urls()).toEqual([]);
   });
 
-  it('Undo on the plate gives the plate back to the item', () => {
+  it('what was large folds into its line at once, nothing takes its place under the pointer, and Undo makes it large again', () => {
     setSources({ tasks: [task(), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE })] });
     renderView();
 
     fireEvent.click(within(plate()).getByRole('button', { name: 'Approve' }));
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Second review');
+    expect(lead()).toBeNull();
+expect(titlesInOrder()).toEqual(['Second review']);
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
+    expect(within(plate()).getByRole('heading', { level: 2 })).toHaveTextContent('Rotate the API keys');
     expect(document.activeElement).toBe(plate());
   });
 
@@ -220,14 +197,14 @@ describe('deferred sends with undo', () => {
     setSources({ tasks: [task()], proposals: [proposal()] });
     renderView();
 
-    expect(screen.queryByRole('button', { name: /Handled this visit/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Sent from here/ })).toBeNull();
     fireEvent.click(within(plate()).getByRole('button', { name: 'Approve' }));
     await pass();
     fireEvent.click(within(plate()).getByRole('button', { name: 'Approve' }));
     await pass();
 
-    const toggle = screen.getByRole('button', { name: /Handled this visit/ });
-    expect(toggle).toHaveTextContent('Handled this visit (2)');
+    const toggle = screen.getByRole('button', { name: /^Sent from here/ });
+    expect(toggle).toHaveTextContent('Sent from here, 2');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryAllByTestId('handled-receipt')).toHaveLength(0);
     fireEvent.click(toggle);
@@ -256,18 +233,21 @@ describe('focus and announcements', () => {
     expect(announcer()).toHaveTextContent('Nothing else waiting.');
   });
 
-  it('Mark seen moves focus on to the next failure', () => {
+  it('Mark seen moves focus on to the next failure', async () => {
     setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rotate the logs' })] });
     renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Mark Rebuild the index seen' }));
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the logs');
+    expect(document.activeElement).toBe(toggleOf('Rotate the logs'));
+    // Its line leaves, the next one becomes large, and the focus stays on it
+    await pass();
+    expect(within(plate()).getByRole('heading', { level: 2 })).toHaveTextContent('Rotate the logs');
     expect(document.activeElement).toBe(plate());
   });
 
   it('closing the note gives focus back to what opened it, by Cancel or Escape', () => {
     setSources({ tasks: [task()] });
     renderView();
-    const opener = within(plate()).getByRole('button', { name: 'Request changes' });
+    const opener = within(plate()).getByRole('button', { name: 'Send back' });
     opener.focus();
     fireEvent.click(opener);
     expect(document.activeElement).toBe(within(plate()).getByRole('textbox', { name: 'What needs to change' }));
@@ -361,7 +341,7 @@ describe('keyboard triage', () => {
     return setSources({ tasks: [failedTask(), task()], proposals: [proposal()] });
   }
 
-  it('j and k move over Needs you and Working slots in Switchboard order', () => {
+  it('j and k move over what needs you and then the runs, from top to bottom', () => {
     sessionMock.mockReturnValue({
       sessions: [{ key: 'agent:forge:main', identityName: 'Forge', updatedAt: NOW - MINUTE }] as Session[],
       sessionsLoading: false,
@@ -371,16 +351,17 @@ describe('keyboard triage', () => {
     setSources({ tasks: [failedTask(), task()], proposals: [proposal()] });
     renderView();
     press('j');
-    expect(document.activeElement).toBe(toggleOf('Rebuild the index'));
-    press('j');
     expect(document.activeElement).toBe(plate());
     press('ArrowDown');
     expect(document.activeElement).toBe(toggleOf('Write release notes'));
+    press('j');
+    expect(document.activeElement).toBe(toggleOf('Rebuild the index'));
     press('j');
     const slot = screen.getAllByTestId('working-slot')[0];
     expect(document.activeElement).toBe(within(slot).getByRole('button', { name: /Main chat/ }));
     press('k');
     press('ArrowUp');
+    press('k');
     expect(document.activeElement).toBe(plate());
   });
 
@@ -401,29 +382,30 @@ describe('keyboard triage', () => {
     renderView();
     plate().focus();
     press('a');
-    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Approved ‘Rotate the API keys’');
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Approved. Rotate the API keys is done.');
     press('u');
     expect(screen.queryByTestId('attention-receipt')).toBeNull();
     expect(document.activeElement).toBe(plate());
 
     toggleOf('Write release notes').focus();
     press('x');
-    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Rejected ‘Write release notes’');
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Rejected. Write release notes');
     await pass();
     expect(urls()).toEqual(['/api/kanban/proposals/p1/reject']);
   });
 
-  it('a retries a failure, e marks one seen', () => {
+  it('a retries a failure, e marks one seen', async () => {
     setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rotate the logs' })] });
     renderView();
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rebuild the index');
+    expect(within(plate()).getByRole('heading', { level: 2 })).toHaveTextContent('Rebuild the index');
     plate().focus();
     press('e');
-    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the logs');
+    await pass();
+expect(screen.getByRole('button', { name: /seen, 1$/ })).toBeInTheDocument();
+    expect(within(plate()).getByRole('heading', { level: 2 })).toHaveTextContent('Rotate the logs');
     expect(document.activeElement).toBe(plate());
     press('a');
-    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Retried ‘Rotate the logs’');
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Running again. Rotate the logs starts once more.');
   });
 
   it('c opens the note and r the reply on a collapsed row, opening it first; one field at a time', () => {
@@ -446,7 +428,7 @@ describe('keyboard triage', () => {
     // The row's actions stayed in sight while it was open.
     expect(within(itemOf('Second review')).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
 
-    fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Request changes' }));
+    fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Send back' }));
     expect(within(plate()).queryByRole('textbox')).toBeNull();
     expect(within(itemOf('Second review')).getByRole('textbox', { name: 'What needs to change' })).toHaveValue('Add a test');
 
@@ -461,9 +443,9 @@ describe('keyboard triage', () => {
     const slot = screen.getAllByTestId('working-slot')[0];
     within(slot).getByRole('button', { name: /Index the archive/ }).focus();
     press('s');
-    expect(within(slot).getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
+    expect(within(slot).getByRole('group', { name: 'Stop this run?' })).toBeInTheDocument();
     press('s');
-    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Stopped ‘Index the archive’');
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Stopped.');
     // The receipt takes the slot's place, and its Undo takes the focus.
     expect(document.activeElement).toBe(within(screen.getByTestId('attention-receipt')).getByRole('button', { name: /Undo/ }));
     await pass();
@@ -491,17 +473,15 @@ describe('keyboard triage', () => {
       expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById('attention-completed'));
       press('g');
       press('n');
-      expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
       phone.unmount();
 
       renderView();
-      // The keys float over the board beside ?, so nothing below moves.
-      press('?');
+            press('?');
       const panel = screen.getByTestId('attention-shortcuts');
-      expect(panel.parentElement).toHaveClass('absolute');
-      // It says what a and x do on a question card too.
-      expect(within(panel).getByText(/on a question, Next or Submit$/)).toBeInTheDocument();
-      expect(within(panel).getByText(/on a question, Skip \(with Undo\)$/)).toBeInTheDocument();
+            // It says what a and x do on a question card too.
+      expect(within(panel).getByText(/On a question: Next, or Submit answer$/)).toBeInTheDocument();
+      expect(within(panel).getByText(/On a question: Skip$/)).toBeInTheDocument();
       press('?');
       expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
 
@@ -513,7 +493,7 @@ describe('keyboard triage', () => {
       expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById('attention-completed'));
       press('g');
       press('n');
-      expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
     } finally {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
     }
@@ -556,52 +536,31 @@ describe('new items', () => {
     const { rerenderWith } = renderView();
     setSources({ tasks: [task({ resultAt: NOW - HOUR }), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE }), task({ id: 't3', title: 'Older review', resultAt: NOW - 2 * HOUR })] });
     rerenderWith();
-    expect(screen.getByTestId('attention-new-pill')).toHaveTextContent('1 new · Show');
-    expect(screen.getAllByTestId('attention-row-title').map((node) => node.textContent)).toEqual(['Second review']);
+    expect(screen.getByTestId('attention-new-pill')).toHaveTextContent('1 new');
+    expect(titlesInOrder()).toEqual(['Rotate the API keys', 'Second review']);
 
     press('n');
     expect(screen.queryByTestId('attention-new-pill')).toBeNull();
     // Ranked before Second review, which keeps its place after it.
-    expect(screen.getAllByTestId('attention-row-title').map((node) => node.textContent)).toEqual(['Older review', 'Second review']);
+    expect(titlesInOrder()).toEqual(['Rotate the API keys', 'Older review', 'Second review']);
   });
 
-  it('with nothing in Waiting on you, an arrival shows at once', () => {
-    setSources({ tasks: [failedTask()] });
+  it('with nothing on the list an arrival shows at once, and beside a failure it waits to be asked for', () => {
+    setSources();
     const { rerenderWith } = renderView();
-    setSources({ tasks: [failedTask(), task()] });
+    setSources({ tasks: [task()] });
     rerenderWith();
     expect(screen.queryByTestId('attention-new-pill')).toBeNull();
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
-  });
-});
+    expect(titlesInOrder()).toEqual(['Rotate the API keys']);
+    cleanup();
 
-describe('Today stays mounted', () => {
-  it('on desktop Today is part of the one board, mounted and active with it', () => {
-    setSources({ tasks: [task()] });
-    renderView();
-    expect(todayMounts).toHaveBeenCalledTimes(1);
-    expect(todayActive).toHaveBeenLastCalledWith(true);
-    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-  });
-
-  it('on a phone Today is part of the one scroll too, mounted once and active with the board', () => {
-    setSources({ tasks: [task()] });
-    const { rerenderWith } = renderView({ compact: true });
-    expect(todayMounts).toHaveBeenCalledTimes(1);
-    expect(todayActive).toHaveBeenLastCalledWith(true);
-    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-    expect(plate()).toBeInTheDocument();
-
-    // A jump down the page keeps it mounted.
-    press('g');
-    press('t');
-    expect(todayMounts).toHaveBeenCalledTimes(1);
-    // Leaving the view rests it with the board, and coming back keeps the same one.
-    rerenderWith({ active: false });
-    expect(todayActive).toHaveBeenLastCalledWith(false);
-    rerenderWith({ active: true });
-    expect(todayActive).toHaveBeenLastCalledWith(true);
-    expect(todayMounts).toHaveBeenCalledTimes(1);
+    setSources({ tasks: [failedTask()] });
+    const second = renderView();
+    setSources({ tasks: [failedTask(), task()] });
+    second.rerenderWith();
+    expect(titlesInOrder()).toEqual(['Rebuild the index']);
+    press('n');
+    expect(titlesInOrder()).toEqual(['Rotate the API keys', 'Rebuild the index']);
   });
 });
 

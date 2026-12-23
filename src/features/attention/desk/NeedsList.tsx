@@ -1,0 +1,137 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { commandInSight } from '../approvalCommand';
+import type { NeedsProps } from './boardProps';
+import { LeadQuestion, QuestionRow } from './DeskQuestion';
+import { FlagRow } from './FlagRow';
+import { GroupRow } from './GroupRow';
+import { useHeldHeights, type HeldRow } from './heldRows';
+import { ItemRow } from './ItemRow';
+import { LeadItem } from './LeadItem';
+import { PluginRow } from './PluginRow';
+import { lastWords, type DeskRow } from './rows';
+import { GoneRow, SaidRow } from './SaidRow';
+import { saidOf } from './deskWords';
+import { useDeskEnv } from './deskEnv';
+import type { AttentionItem } from '../types';
+
+/** Clicks this soon after the list changed belong to what stood there before. */
+const SETTLE_MS = 350;
+
+interface NeedsListProps extends NeedsProps {
+  shown: readonly HeldRow<DeskRow>[];
+  /** The pointer is over the column. */
+  held: boolean;
+}
+
+/** What needs the operator: the first thing large, the others as rows. */
+export function NeedsList(props: NeedsListProps) {
+  const {
+    now, shown, held, lead, viewOf, laterFor, swipeFor, summaryFor, toggle, toggleKey, revealKeys, isOpen, pendingOf, answered,
+    approveAll, answerQuestion, skipQuestion, questionsHeld, errorOf, jumpOf,
+  } = props;
+  const { person, compact } = useDeskEnv();
+  // Which commands of a group are in view whole, as their rows measured it
+  const [sight, setSight] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const onSight = useCallback((key: string, whole: boolean) => {
+    setSight((before) => (before.get(key) === whole ? before : new Map(before).set(key, whole)));
+  }, []);
+  const inSight = (item: AttentionItem) => sight.get(item.key) ?? commandInSight(item);
+
+  const itemRow = (item: AttentionItem, inGroup = false) => {
+    const { summary, summaryAwaited } = summaryFor(item);
+    const isAnswered = answered.has(item.key);
+    const open = isOpen(item.key);
+    return (
+      <ItemRow
+        key={item.key}
+        item={item}
+        view={viewOf(item)}
+        now={now}
+        onToggle={toggle}
+        later={isAnswered ? undefined : laterFor(item)}
+        swipe={isAnswered ? undefined : swipeFor(item)}
+        summary={open ? summary : undefined}
+        summaryAwaited={open && summaryAwaited}
+        answered={isAnswered}
+        onSight={inGroup ? onSight : undefined}
+      />
+    );
+  };
+
+  const draw = ({ key, row, gone }: HeldRow<DeskRow>) => {
+    if (gone) {
+      const { title, agentId } = lastWords(row);
+      return (
+        <GoneRow
+          key={key}
+          title={title}
+          agentId={agentId}
+          leaving={!held}
+          said={row.type === 'said' ? saidOf(row.entry, person(row.entry.item.ownerId)?.name, row.entry.createdAt) : undefined}
+        />
+      );
+    }
+    switch (row.type) {
+      case 'said': return <div key={key} data-nav-key={key}><SaidRow entry={row.entry} /></div>;
+      case 'plugin': return <PluginRow key={key} row={row.plugin} reload={row.reload} />;
+      case 'flag': return <FlagRow key={key} flag={row.flag} />;
+      case 'question': {
+        const question = {
+          prompt: row.prompt, agentId: row.item.ownerId, held: questionsHeld, onAnswer: answerQuestion, onSkip: skipQuestion,
+          error: errorOf(key), jump: jumpOf(row.prompt),
+        };
+        return key === lead ? <LeadQuestion key={key} {...question} /> : <QuestionRow key={key} {...question} onToggle={toggleKey} />;
+      }
+      case 'item':
+        return key === lead
+          ? <LeadItem key={key} item={row.item} view={viewOf(row.item)} now={now} later={laterFor(row.item)} folded={compact && shown.length > 1} {...summaryFor(row.item)} />
+          : itemRow(row.item);
+      case 'group': {
+        const { fold } = row;
+        return (
+          <GroupRow
+            key={key}
+            fold={fold}
+            inSight={fold.items.every(inSight)}
+            onToggle={() => toggleKey(key)}
+            onReveal={() => revealKeys(fold.items.filter((item) => !inSight(item)).map((item) => item.key))}
+            onAll={approveAll(fold)}
+          >
+            {fold.items.map((item) => {
+              const entry = pendingOf(item.key);
+              return entry ? <div key={item.key} data-nav-key={item.key}><SaidRow entry={entry} /></div> : itemRow(item, true);
+            })}
+          </GroupRow>
+        );
+      }
+    }
+  };
+
+  // The second press of a double press on something that just folded must not land on the row that came up
+  const changedAt = useRef(0);
+  const signature = shown.map(({ key, row, gone }) => `${key}:${row.type}:${gone}`).join('|');
+  useLayoutEffect(() => { changedAt.current = performance.now(); }, [signature]);
+  const [first, ...rest] = shown;
+  const isLarge = first && !first.gone && first.key === lead;
+  // What stood large folds into its line at once; a row keeps its height until the pointer has left
+  const list = useRef<HTMLDivElement>(null);
+  const heightOf = useHeldHeights(list, held);
+  const slot = (entry: HeldRow<DeskRow>) => {
+    const line = entry.gone || entry.row.type === 'said';
+    const height = line ? heightOf(entry.key) : undefined;
+    return <div key={entry.key} data-held-key={entry.key} data-line={line || undefined} style={height ? { minHeight: height } : undefined}>{draw(entry)}</div>;
+  };
+  return (
+    <div
+      data-nav-group="work"
+      onClickCapture={(event) => {
+        if (event.detail < 2 || performance.now() - changedAt.current > SETTLE_MS) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
+      {isLarge && draw(first)}
+      <div ref={list} className="desk-list">{(isLarge ? rest : shown).map(slot)}</div>
+    </div>
+  );
+}

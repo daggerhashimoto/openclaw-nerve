@@ -24,8 +24,11 @@ export type ActionId =
   | 'deny'
   /** Parks the item on the board's Later list; never one of an item's own actions. */
   | 'later'
-  /** Skips an `ask_user` prompt on the board; sent through the questions API, not postAction. */
-  | 'skip-question';
+  /** Skips an `ask_user` prompt, or answers it; both go through the questions API, not postAction. */
+  | 'skip-question'
+  | 'answer-question'
+  /** Takes a failure off the board until it fails again. */
+  | 'mark-seen';
 
 interface ActionCopy {
   label: string;
@@ -36,19 +39,21 @@ interface ActionCopy {
 }
 
 export const ACTION_COPY: Record<ActionId, ActionCopy> = {
-  approve: { label: 'Approve', pending: 'Approving...', done: 'Approved', verb: 'approve' },
-  'request-changes': { label: 'Request changes', pending: 'Sending...', done: 'Changes requested', verb: 'request changes' },
-  'approve-proposal': { label: 'Approve', pending: 'Approving...', done: 'Approved', verb: 'approve' },
-  'reject-proposal': { label: 'Reject', pending: 'Rejecting...', done: 'Rejected', verb: 'reject' },
-  retry: { label: 'Retry', pending: 'Retrying...', done: 'Started', verb: 'retry' },
-  stop: { label: 'Stop', pending: 'Stopping...', done: 'Stopped', verb: 'stop' },
-  'run-cron': { label: 'Run now', pending: 'Starting...', done: 'Started', verb: 'run' },
-  'pause-cron': { label: 'Pause', pending: 'Pausing...', done: 'Paused', verb: 'pause' },
-  'allow-once': { label: 'Allow', pending: 'Allowing...', done: 'Allowed', verb: 'allow' },
-  'allow-always': { label: 'Allow always', pending: 'Allowing...', done: 'Allowed always', verb: 'allow always' },
-  deny: { label: 'Deny', pending: 'Denying...', done: 'Denied', verb: 'deny' },
-  later: { label: 'Later', pending: 'Setting Later...', done: 'Later', verb: 'set Later' },
-  'skip-question': { label: 'Skip', pending: 'Skipping...', done: 'Skipped', verb: 'skip' },
+  approve: { label: 'Approve', pending: 'Approving', done: 'Approved', verb: 'approve' },
+  'request-changes': { label: 'Send back', pending: 'Sending back', done: 'Sent back', verb: 'send back' },
+  'approve-proposal': { label: 'Approve', pending: 'Approving', done: 'Approved', verb: 'approve' },
+  'reject-proposal': { label: 'Reject', pending: 'Rejecting', done: 'Rejected', verb: 'reject' },
+  retry: { label: 'Retry', pending: 'Retrying', done: 'Started', verb: 'retry' },
+  stop: { label: 'Stop', pending: 'Stopping', done: 'Stopped', verb: 'stop' },
+  'run-cron': { label: 'Run now', pending: 'Starting', done: 'Started', verb: 'run' },
+  'pause-cron': { label: 'Pause', pending: 'Pausing', done: 'Paused', verb: 'pause' },
+  'allow-once': { label: 'Allow once', pending: 'Allowing', done: 'Allowed', verb: 'allow' },
+  'allow-always': { label: 'Always allow', pending: 'Allowing', done: 'Always allowed', verb: 'always allow' },
+  deny: { label: 'Deny', pending: 'Denying', done: 'Denied', verb: 'deny' },
+  later: { label: 'Later', pending: 'Setting Later', done: 'Later', verb: 'set Later' },
+  'skip-question': { label: 'Skip', pending: 'Skipping', done: 'Skipped', verb: 'skip' },
+  'answer-question': { label: 'Submit answer', pending: 'Sending', done: 'Answered', verb: 'answer' },
+  'mark-seen': { label: 'Mark seen', pending: 'Marking', done: 'Seen', verb: 'mark as seen' },
 };
 
 /** The board's keyboard shortcut for each action, shown as a faint keycap on desktop. */
@@ -133,6 +138,24 @@ async function cronPost(url: string, body?: unknown, keepalive = false): Promise
   if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`);
 }
 
+/**
+ * Back to its agent with a note. The rejection only returns the card to To do, so a start follows, as
+ * on the board. When that fails the note is with the task all the same, and the words say what is left.
+ */
+async function sendTaskBack(item: AttentionItem, note: string, keepalive: boolean): Promise<string | void> {
+  const path = `/api/kanban/tasks/${encodeURIComponent(item.sourceId)}`;
+  const { version } = item.detail;
+  const res = await fetch(`${path}/reject`, postInit({ note, ...(version === undefined ? {} : { version }) }, keepalive));
+  const returned = await res.json().catch(() => ({})) as { version?: number; creationId?: string | null; assignee?: string; details?: string; error?: string };
+  if (!res.ok) throw new Error(returned.details || returned.error || `HTTP ${res.status}`);
+  if (!returned.assignee?.startsWith('agent:') || returned.version === undefined) return;
+  try {
+    await kanbanPost(`${path}/execute`, { version: returned.version, creationId: returned.creationId ?? null }, keepalive);
+  } catch (error) {
+    return `Sent back ‘${item.title}’, but its agent did not start: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
 type Rpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
 /**
@@ -144,14 +167,14 @@ export async function postAction(
   action: ActionId,
   note?: string,
   rpc?: Rpc,
-  { keepalive = false, night = false }: { keepalive?: boolean; night?: boolean } = {},
-): Promise<void> {
+  { keepalive = false }: { keepalive?: boolean } = {},
+): Promise<string | void> {
   const id = encodeURIComponent(item.sourceId);
   const trimmed = note?.trim();
   const decision = APPROVAL_DECISIONS[action];
   // An approval may expire during the Undo window, after its row left the queue.
-  if (decision && night && item.deadline !== undefined && item.deadline <= Date.now()) {
-    throw new Error('This approval expired. Refresh Desk to see current requests.');
+  if (decision && item.deadline !== undefined && item.deadline <= Date.now()) {
+    throw new Error('time ran out before it was sent');
   }
   if (decision) return resolveApproval(rpc, item.sourceId, decision);
   switch (action) {
@@ -165,7 +188,7 @@ export async function postAction(
     }
     case 'request-changes':
       if (!trimmed) throw new Error('A note is required');
-      return kanbanPost(`/api/kanban/tasks/${id}/reject`, { note: trimmed }, keepalive);
+      return sendTaskBack(item, trimmed, keepalive);
     case 'approve-proposal':
       return kanbanPost(`/api/kanban/proposals/${id}/approve`, undefined, keepalive);
     case 'reject-proposal':
@@ -219,7 +242,6 @@ export interface ItemActionsState {
 }
 
 export interface AttentionActionsConfig {
-  night?: boolean;
   kanbanEnabled: boolean;
   /** Called after a request succeeds, to re-read the sources. */
   onDone: (item: AttentionItem, action: ActionId) => void;
@@ -307,7 +329,7 @@ export function useItemActions(item: AttentionItem, config: AttentionActionsConf
 
   const run = async (action: ActionId) => {
     if (isLocked(action) || !config) return;
-    if (config.night && item.kind === 'approval' && item.deadline !== undefined && item.deadline <= Date.now()) {
+    if (item.kind === 'approval' && item.deadline !== undefined && item.deadline <= Date.now()) {
       setError('This approval expired.');
       return;
     }
@@ -354,7 +376,7 @@ export function useItemActions(item: AttentionItem, config: AttentionActionsConf
 
   const labelOf = (action: ActionId) => {
     if (action === 'retry' && item.detail.resultRunKey) {
-      if (busy === action) return 'Fetching result…';
+      if (busy === action) return 'Fetching result';
       return doneAction === action ? 'Result recovered' : 'Retry result';
     }
     const copy = ACTION_COPY[action];

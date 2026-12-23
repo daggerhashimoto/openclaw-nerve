@@ -10,14 +10,15 @@ interface TimeLeftProps {
 
 /** What is left until something runs out: "11 min left", and "1:48 left" under two minutes. */
 export function TimeLeft({ until, className }: TimeLeftProps) {
-  const [now, setNow] = useState(() => Date.now());
+  // The words, and not the time: they stay the same for a minute, and then nothing is drawn again
+  const [words, setWords] = useState(() => (until === undefined ? '' : formatTimeLeft(until - Date.now())));
   useEffect(() => {
     if (until === undefined) return;
-    const tick = () => setNow(Date.now());
+    const tick = () => setWords(formatTimeLeft(until - Date.now()));
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [until]);
   if (until === undefined) return null;
-  return <span className={cn('type-mono whitespace-nowrap', className)} title="Time left to answer">{formatTimeLeft(until - now)}</span>;
+  return <span className={cn('type-mono whitespace-nowrap', className)} title="Time left to answer">{words}</span>;
 }

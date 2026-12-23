@@ -1,10 +1,10 @@
 /**
- * Swipe on a phone row (Now's Waiting on you and Failing). Right applies the row's main action
+ * Swipe on a phone's row. Right applies the row's main action
  * (Approve, Allow, Run now, Retry; on an agent's question it opens the Reply field), left parks
  * the item Later for an hour. Never Reject, Deny, Stop or Pause: the caller only passes the main
  * action and Later. The buttons stay; the swipe is a shortcut.
  *
- * The row follows the finger with the action's word and pane revealed behind it, commits only
+ * The row follows the finger with the action's word and its lamp revealed behind it, commits only
  * past half the row's width and springs back otherwise. Scrolling always wins: the row is
  * `touch-action: pan-y`, the direction is decided after the first 10px, and a move that is more
  * vertical than horizontal lets go for good. Under reduced motion the row still follows the
@@ -12,10 +12,10 @@
  */
 
 import { useRef, useState } from 'react';
-import { Pane } from '@/components/ui/Pane';
+import { Lamp } from '@/components/ui/Lamp';
 import { cn } from '@/lib/utils';
 
-export interface SwipeAction {
+interface SwipeAction {
   /** The word behind the row: "Approve", "Later". */
   label: string;
   run: () => void;
@@ -29,9 +29,9 @@ export interface SwipeConfig {
 }
 
 /** Movement before the direction is decided. */
-export const SWIPE_SLOP_PX = 10;
+const SWIPE_SLOP_PX = 10;
 /** Past this share of the row's width a release commits. */
-export const SWIPE_COMMIT = 0.5;
+const SWIPE_COMMIT = 0.5;
 
 interface Drag {
   id: number;
@@ -173,9 +173,9 @@ export function SwipeRow({ config, children }: { config: SwipeConfig; children: 
             armed ? 'text-foreground' : 'text-muted-foreground',
           )}
         >
-          {dx > 0 && <Pane state={armed ? 'operator' : 'off'} label="" />}
+          {dx > 0 && <Lamp state={armed ? 'operator' : 'off'} />}
           <span className="font-semibold">{side.label}</span>
-          {dx < 0 && <Pane state="off" label="" />}
+          {dx < 0 && <Lamp state="off" />}
         </div>
       )}
       <div

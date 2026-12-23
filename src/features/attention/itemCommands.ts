@@ -1,9 +1,8 @@
 /**
- * What the board's keys do to one item. Rows, the Start here plate and agent lines answer the
- * same commands; a command the item has no action for does nothing.
+ * What the board's keys do to one item. Rows and the large form answer the same
+ * commands; a command the item has no action for does nothing.
  */
 
-import type { AgentLine } from './buildAgents';
 import type { ItemCommand } from './triage';
 import type { ActionId, ItemActionsState } from './useAttentionActions';
 
@@ -11,9 +10,9 @@ const REJECTS: ActionId[] = ['reject-proposal', 'deny'];
 
 export interface CommandTarget {
   state: ItemActionsState;
-  /** The item is open in full (an open row; the plate always is). */
+  /** The item is open in full (an open row; the large form always is). */
   open: boolean;
-  /** Opens or closes a row in place. Absent on the plate and agent lines. */
+  /** Opens or closes a row in place. Absent where nothing closes. */
   toggle?: () => void;
   /** Opens the item's source, when it has one. */
   openSource?: () => void;
@@ -103,12 +102,10 @@ export function runItemCommand(command: ItemCommand, target: CommandTarget): boo
       if (state.confirming) void state.run('stop');
       else state.begin('stop');
       return true;
+    // The chat beside the Desk is the row's own to open
+    case 'chat':
+      return false;
   }
-}
-
-/** The key an agent line answers the board's keys under. */
-export function agentNavKey(line: Pick<AgentLine, 'agentId' | 'name'>): string {
-  return `agent:${line.agentId ?? line.name}`;
 }
 
 /** The key a pending `ask_user` prompt answers the board's keys under. */

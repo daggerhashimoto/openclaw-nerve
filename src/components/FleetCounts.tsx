@@ -11,9 +11,14 @@ interface FleetCountsProps {
   onShowOnly: (kind: CountKind) => void;
 }
 
-function Count({ state, number, words, name, title, pressed, onClick }: {
+/** What stands in the place of "Nothing waiting on you" while nobody can say so. */
+const NOT_KNOWN = { loading: 'Checking what waits', failed: 'Not known what waits' };
+
+function Count({ state, number, words, name, title, pressed, known = true, onClick }: {
   state: PaneState;
   number: number;
+  /** A zero is a zero, and not only what is known so far. */
+  known?: boolean;
   words: string;
   name: string;
   title: string;
@@ -34,7 +39,7 @@ function Count({ state, number, words, name, title, pressed, onClick }: {
       <span className="fleet-text">
         {number > 0 && number}
         <span className="fleet-words">{number > 0 && ' '}{words}</span>
-        {number === 0 && <span className="fleet-zero">0</span>}
+        {number === 0 && <span className="fleet-zero">{known ? '0' : '?'}</span>}
       </span>
     </button>
   );
@@ -45,14 +50,16 @@ function Count({ state, number, words, name, title, pressed, onClick }: {
  * counts. In a narrow bar the words go and the numbers stay.
  */
 export function FleetCounts({ fleet, only = null, onWaiting, onShowOnly }: FleetCountsProps) {
-  const { waiting, failed, running } = fleet;
+  const { waiting, failed, running, known } = fleet;
+  const none = known ? NOT_KNOWN[known] : 'Nothing waiting on you';
   return (
     <div role="group" aria-label="All agents" className="fleet-counts" data-testid="fleet-counts">
       <Count
         state={waiting > 0 ? 'operator' : 'off'}
         number={waiting}
-        words={waiting > 0 ? 'waiting on you' : 'Nothing waiting on you'}
-        name={waiting > 0 ? `${waiting} waiting on you` : 'Nothing waiting on you'}
+        known={known === undefined}
+        words={waiting > 0 ? 'waiting on you' : none}
+        name={waiting > 0 ? `${waiting} waiting on you` : none}
         title="Open the Desk"
         onClick={onWaiting}
       />

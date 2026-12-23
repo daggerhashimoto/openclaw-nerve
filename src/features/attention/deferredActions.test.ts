@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { batchUndoWindowMs, createDeferredActions, UNDO_WINDOW_MS, useDeferredActions, type ActionSender } from './deferredActions';
+import { answerWindowMs, batchUndoWindowMs, createDeferredActions, LAST_MOMENT_MS, UNDO_WINDOW_MS, useDeferredActions, type ActionSender } from './deferredActions';
 import { postAction } from './useAttentionActions';
 import type { AttentionItem } from './types';
 
@@ -31,6 +31,29 @@ afterEach(() => {
 });
 
 describe('deferred actions', () => {
+  it('an answer waits as long as Undo has, and not at all when its question is about to run out', async () => {
+    const now = Date.now();
+    expect(answerWindowMs(undefined, now)).toBe(UNDO_WINDOW_MS);
+    expect(answerWindowMs(now + 5 * 60_000, now)).toBe(UNDO_WINDOW_MS);
+    expect(answerWindowMs(now + LAST_MOMENT_MS - 1, now)).toBe(0);
+
+    const send = vi.fn<ActionSender>(async () => {});
+    const store = createDeferredActions({ send });
+    store.commit(item('q1'), 'answer-question', undefined, { waitMs: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.pendingOf('q1')).toBeUndefined();
+    expect(store.undo('q1')).toBeNull();
+  });
+
+  it('keeps for the list what the gateway said about it, else the words of the receipt', async () => {
+    const store = createDeferredActions({ send: async ({ key }) => (key === 't1' ? 'Started again as run 2' : undefined) });
+    store.commit(item('t1'), 'retry');
+    store.commit(item('t2'), 'later', undefined, { receipt: 'Later until 18:00' });
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(store.handled().map(({ text }) => text).sort()).toEqual(['Later until 18:00', 'Started again as run 2']);
+  });
+
   it('sends when the window closes, not before', async () => {
     const send = vi.fn<ActionSender>(async () => {});
     const onSent = vi.fn();

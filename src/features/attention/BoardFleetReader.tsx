@@ -221,11 +221,14 @@ function BackgroundReading({ kanbanEnabled }: Omit<BoardFleetReaderProps, 'activ
         Math.max(counts.failed, floor?.failed ?? 0),
       ].join(':')
     : '';
+  const unread = [polled.tasks, polled.proposals, polled.crons, approvals.status].some((status) => status?.state === 'error');
   useEffect(() => {
     if (!id) return;
     const [total, running, waiting, failed] = id.split(':').map(Number);
-    publishBackgroundFleet({ total, running, waiting, failed });
-  }, [id]);
+    publishBackgroundFleet({ total, running, waiting, failed, ...(unread ? { known: 'failed' as const } : {}) });
+  }, [id, unread]);
+  const aside = counts?.aside;
+  useEffect(() => { if (aside) publishSignals({ aside }); }, [aside]);
 
   return null;
 }

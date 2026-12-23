@@ -300,6 +300,17 @@ describe('one list for the whole app', () => {
     expect(desk.current.approvals).toBe(chat.current.approvals);
   });
 
+  it('reads again for a view that opens later, so that it has an answer of its own', async () => {
+    const { chat } = await two([at('a')]);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    const opened = Date.now();
+    const bar = renderHook(() => useExecApprovals({ active: true, connected: true }));
+    await act(async () => {});
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(2);
+    expect(bar.result.current.status.checkedAt).toBeGreaterThanOrEqual(opened);
+    expect(bar.result.current.approvals).toBe(chat.current.approvals);
+  });
+
   it('lets go everywhere at once, and remembers how each request ended', async () => {
     const { chat, desk } = await two([at('a'), at('b'), at('c'), at('d')]);
     await act(async () => { await resolveApproval(gatewayRpcMock, 'a', 'allow-once'); chat.current.forget('a'); });

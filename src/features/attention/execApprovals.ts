@@ -187,6 +187,8 @@ let call: Rpc | undefined;
 let generation = 0;
 /** What events and answers changed while a read was in flight: newer than what it brings. */
 let changedMeanwhile: Set<string> | null = null;
+/** A view joined that has not had an answer of its own yet, so the next one is told even when it brings nothing new. */
+let joined = false;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 const watchers = new Set<(next: Snapshot) => void>();
 
@@ -259,7 +261,8 @@ async function read(force: boolean): Promise<void> {
     const newer = shared.approvals.filter((entry) => changed.has(entry.id) && !isOver(entry, now));
     const next = [...fetched, ...newer];
     const same = sameApprovals(shared.approvals, next);
-    if (same && !force && shared.status.state === 'live') return;
+    if (same && !force && !joined && shared.status.state === 'live') return;
+    joined = false;
     publish(
       { approvals: same ? shared.approvals : next, ended: endedWith(next, now), status: { state: 'live', checkedAt: now } },
       shared.status.state === 'loading',
@@ -286,6 +289,11 @@ let stopClock: (() => void) | null = null;
 function keepCurrent(): () => void {
   readers += 1;
   if (readers === 1) stopClock = startClock();
+  else {
+    // A view may trust only what was read since it opened, such as the counts of the top bar
+    joined = true;
+    if (!changedMeanwhile) void read(true);
+  }
   return () => {
     readers -= 1;
     if (readers > 0) return;

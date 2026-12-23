@@ -486,14 +486,14 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Diagnosis:**
 
-1. Check that the `POST` or `DELETE` to `/api/memories` returned `{ "ok": true, ... }`.
+1. Check that the `POST` to `/api/memories`, or the `PUT` to `/api/memories/text`, returned `{ "ok": true, ... }`.
 2. Check the server log for `[memories]` and `[file-watcher]` lines.
 3. Watch the event stream: `curl -N http://127.0.0.1:3080/api/events` (add your session cookie with auth on).
 
 **Fix:**
 
 - If the watcher does not fire, the memory path may be wrong (see below).
-- Refresh by hand with the Memory tab's refresh button or "Refresh Memory" in the command palette (Cmd+K).
+- Open the Memory tab again, or run "Refresh memory" in the command palette (Cmd+K). The tab also reads by itself once a minute while it is in view.
 
 ### Memory file path is wrong
 

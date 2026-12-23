@@ -925,7 +925,10 @@
 .turn-body > .markdown-content + .markdown-content > :first-child {
   margin-top: calc(14 * var(--u));
 }
-/* The lines of the board's card, half a pixel off the type classes */
+/* Half a pixel off the type classes, as the header and the board's card have it */
+.chat-head > .chat-kind {
+  line-height: calc(19.5 * var(--u));
+}
 .handed .type-card {
   line-height: calc(22.5 * var(--u));
 }

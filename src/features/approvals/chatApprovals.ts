@@ -24,6 +24,7 @@ export function endWords({ end, here }: Pick<EndedApproval, 'end' | 'here'>): st
     case 'denied':
     case 'withdrawn': return `The command was denied${where}.`;
     case 'expired': return 'Time ran out, so the command did not run.';
+    case 'gone': return 'The command no longer waits.';
     default: return `The command was answered${where}.`;
   }
 }

@@ -13,6 +13,7 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { isLostAnswer } from '@/lib/lostAnswer';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { GatewayEvent } from '@/types';
 import type { SourceStatus } from './types';
@@ -131,8 +132,11 @@ export function isUnsupportedError(error: unknown): boolean {
 
 type Rpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
-/** How a request ended. `withdrawn`: denied because the operator asked for something else. `answered`: by somebody, nobody said how. */
-export type ApprovalEnd = 'allowed' | 'denied' | 'withdrawn' | 'expired' | 'answered';
+/**
+ * How a request ended. `withdrawn`: denied because the operator asked for something else. `answered`: by
+ * somebody, nobody said how. `gone`: the gateway does not list it any more, and nobody said why.
+ */
+export type ApprovalEnd = 'allowed' | 'denied' | 'withdrawn' | 'expired' | 'answered' | 'gone';
 
 /** A request that is over, for the chat it stood in. */
 export interface EndedApproval {
@@ -145,6 +149,8 @@ export interface EndedApproval {
 
 /** What this page has answered, until the list no longer holds the request. */
 const answering = new Map<string, ApprovalEnd>();
+/** Those of them whose answer was lost with the line. It may arrive late, or never. */
+const unsure = new Set<string>();
 
 /**
  * Sends one decision. Only `id` and `decision` go out: the gateway's params are a closed object.
@@ -155,10 +161,13 @@ export async function resolveApproval(
 ): Promise<void> {
   if (typeof rpc !== 'function') throw new Error('Not connected');
   answering.set(id, as);
+  unsure.delete(id);
   try {
     await rpc('exec.approval.resolve', { id, decision });
   } catch (error) {
-    answering.delete(id);
+    // The gateway may have taken it. What was pressed here is not to be told as somebody else's
+    if (isLostAnswer(error)) unsure.add(id);
+    else answering.delete(id);
     throw error;
   }
 }
@@ -215,14 +224,23 @@ function dropExpired(): void {
   publish(left.length === shared.approvals.length ? shared : { ...shared, approvals: left, ended: endedWith(left, now) });
 }
 
+/** Whether what the gateway tells is what was pressed here. */
+function agrees(pressed: ApprovalEnd | undefined, heard: ApprovalEnd): boolean {
+  return heard === 'answered' || (pressed === 'withdrawn' ? 'denied' : pressed) === heard;
+}
+
 /** The record of ended requests, with those that `next` no longer holds. */
 function endedWith(next: ExecApproval[], now: number, told?: { id: string; end: ApprovalEnd }): readonly EndedApproval[] {
   const gone = shared.approvals.filter(({ id }) => !next.some((approval) => approval.id === id));
   if (gone.length === 0) return shared.ended;
   const over = gone.map((approval): EndedApproval => {
-    const mine = answering.get(approval.id);
+    const heard = told?.id === approval.id ? told.end : undefined;
+    const pressed = answering.get(approval.id);
+    // An answer that may never have arrived is not what ended it when the gateway tells of another one
+    const mine = unsure.has(approval.id) && heard && !agrees(pressed, heard) ? undefined : pressed;
     answering.delete(approval.id);
-    const end = mine ?? (told?.id === approval.id ? told.end : isOver(approval, now) ? 'expired' : 'answered');
+    unsure.delete(approval.id);
+    const end = mine ?? heard ?? (isOver(approval, now) ? 'expired' : 'gone');
     return { approval, end, at: now, here: mine !== undefined };
   });
   return [...shared.ended, ...over].slice(-MAX_ENDED);
@@ -265,8 +283,10 @@ async function read(force: boolean): Promise<void> {
     const fetched = normalizeApprovalList(answer, now).filter((entry) => !isOver(entry, now) && !changed.has(entry.id));
     const newer = shared.approvals.filter((entry) => changed.has(entry.id) && !isOver(entry, now));
     const next = [...fetched, ...newer];
+    // Still listed after the line came back: whoever pressed is told so. The answer can be on its way all the same
+    const missed = next.some(({ id }) => unsure.has(id));
     const same = sameApprovals(shared.approvals, next);
-    if (same && !force && !joined && shared.status.state === 'live') return;
+    if (same && !force && !joined && !missed && shared.status.state === 'live') return;
     joined = false;
     publish(
       { approvals: same ? shared.approvals : next, ended: endedWith(next, now), status: { state: 'live', checkedAt: now } },
@@ -356,6 +376,7 @@ function watch(watcher: (next: Snapshot) => void): () => void {
       if (watchers.size > 0) return;
       clearTimeout(expiry);
       answering.clear();
+      unsure.clear();
       shared = START;
     });
   };

@@ -28,6 +28,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { TaskStatus } from '@/features/kanban/types';
 import type { PromptDrafts } from '@/features/questions/questionModel';
+import { isLostAnswer } from '@/lib/lostAnswer';
 import type { LaterRequest } from './later';
 import { publishOnTheWay, type OnTheWay, type TaskDecision } from './onTheWay';
 import type { AttentionItem } from './types';
@@ -214,6 +215,7 @@ export function batchReceiptText(action: ActionId, count: number, who: string): 
 }
 
 export function errorText(action: ActionId, err: unknown): string {
+  if (isLostAnswer(err)) return `The line was lost before an answer came, so nobody knows yet whether this was ${ACTION_COPY[action].done.toLowerCase()}.`;
   const message = err instanceof Error ? err.message : String(err);
   return `Could not ${ACTION_COPY[action].verb}: ${message}`;
 }

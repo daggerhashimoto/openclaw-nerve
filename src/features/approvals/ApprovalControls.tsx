@@ -16,6 +16,7 @@ interface CommandOkProps {
   busy?: boolean;
   /** Nothing can be decided now, such as while the line is down. */
   disabled?: boolean;
+  /** Why the last answer did not go through, as a whole sentence. */
   error?: string | null;
   /** Allow once is the one blue button. False where something else is. */
   main?: boolean;
@@ -44,7 +45,7 @@ export function CommandOk({ approval, onDecide, busy = false, disabled = false, 
             </p>
           )}
           {locked && <p className="type-small">{LOCKED}.</p>}
-          {error && <p role="alert" className="type-small text-red-text">The command still waits: {error}</p>}
+          {error && <p role="alert" className="type-small text-red-text">{error}</p>}
         </div>
         <div className="ok-buttons">
           {decisions.includes('deny') && <Button disabled={busy || disabled} onClick={() => onDecide('deny')}>Deny</Button>}

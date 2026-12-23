@@ -70,6 +70,7 @@ import { systemNotice } from '@/features/chat/types';
 import { reconcileComposerDelivery } from '@/features/chat/composerDrafts';
 import { chatErrorText } from '@/features/chat/operations/chatError';
 import { SESSIONS_STALE_MESSAGE } from '@/features/sessions/staleSessions';
+import { isLostAnswer } from '@/lib/lostAnswer';
 import { isSessionLive } from '@/lib/paneState';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RetryResult, RunReport, RunState, SentPrompt } from '@/features/chat/operations';
@@ -192,8 +193,6 @@ function showsRunGoing(classified: NonNullable<ReturnType<typeof classifyStreamE
   return true;
 }
 
-/** What the socket rejects a request with when it went out and its answer was lost (see useWebSocket). */
-const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected', 'Timeout']);
 const MAX_RESET_RUNS = 128;
 const NO_SESSIONS: Session[] = [];
 /** Rooms whose last message is kept with its files, for a turn that fails. */
@@ -1671,7 +1670,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e);
 
-      if (runOnScreen && UNCONFIRMED_SEND_ERRORS.has(errMsg)) track(idempotencyKey);
+      // The message went out and its answer was lost: the gateway may have taken it.
+      const unconfirmed = isLostAnswer(e);
+      if ((runOnScreen || !onScreen) && unconfirmed) track(idempotencyKey);
       // The Gateway may have taken the prompt while the answer was lost with the connection.
       // Read the session's history for the row the send key records before calling it a
       // failure: the reply can already be on its way, and sending it again would run it twice.
@@ -1737,8 +1738,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         voiceRunRef.current = null;
       }
 
-      // The message went out and its answer was lost: the gateway may have taken it.
-      const unconfirmed = UNCONFIRMED_SEND_ERRORS.has(errMsg);
       if (quiet && !unconfirmed && sendSession === currentSessionRef.current) {
         const others = (m: ChatMsg) => m.tempId !== tempId;
         msgHook.setAllMessages(prev => prev.filter(others));

@@ -116,7 +116,7 @@ export function PartsBox() {
         </Plate>
         <Plate name="command with a warning, and a long one">
           <NeedFrame agent={AGENT} state="operator" title="Nora wants to run a command"><CommandOk approval={command('a', 'rm -r old-backups', { warning: 'It cannot be undone.' })} onDecide={nothing} main={false} /></NeedFrame>
-          <NeedFrame agent={AGENT} state="operator" title="Nora wants to run a command"><CommandOk approval={command('b', LONG, { cwd: '/home/nora', host: 'gateway' })} onDecide={nothing} error="timeout" /></NeedFrame>
+          <NeedFrame agent={AGENT} state="operator" title="Nora wants to run a command"><CommandOk approval={command('b', LONG, { cwd: '/home/nora', host: 'gateway' })} onDecide={nothing} error="The command still waits: timeout" /></NeedFrame>
         </Plate>
         <div>
           <LampStrip />

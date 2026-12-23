@@ -328,6 +328,32 @@ describe('one list for the whole app', () => {
     expect(chat.current.ended.map(({ end, here }) => [end, here])).toEqual([['answered', false]]);
   });
 
+  it('remembers what was pressed here when the line was lost before the answer', async () => {
+    const list = [at('a'), at('b'), at('c'), at('d')];
+    const { chat } = await two(list);
+    const lost = async () => { throw new Error('WebSocket disconnected'); };
+    await expect(resolveApproval(lost, 'a', 'allow-once')).rejects.toThrow('WebSocket disconnected');
+    await expect(resolveApproval(lost, 'b', 'allow-once')).rejects.toThrow('WebSocket disconnected');
+    await expect(resolveApproval(lost, 'c', 'allow-once')).rejects.toThrow('WebSocket disconnected');
+    // The next list says that one arrived, and another waits on. The gateway tells of a third that somebody said no
+    list.splice(0, 1);
+    emit('exec.approval.resolved', { id: 'c', decision: 'deny' });
+    list.splice(1, 1);
+    await act(async () => { chat.current.reload(); });
+    expect(chat.current.approvals.map(({ id }) => id)).toEqual(['b', 'd']);
+    // It was only late
+    emit('exec.approval.resolved', { id: 'b', decision: 'allow-once' });
+    expect(chat.current.ended.map(({ approval, end, here }) => [approval.id, end, here])).toEqual([['c', 'denied', false], ['a', 'allowed', true], ['b', 'allowed', true]]);
+  });
+
+  it('says of a request that is gone without a word only that it is gone', async () => {
+    const list = [at('a')];
+    const { chat } = await two(list);
+    list.length = 0;
+    await act(async () => { chat.current.reload(); });
+    expect(chat.current.ended.map(({ end, here }) => [end, here])).toEqual([['gone', false]]);
+  });
+
   it('drops a request at the moment its time is over', async () => {
     vi.useFakeTimers();
     try {

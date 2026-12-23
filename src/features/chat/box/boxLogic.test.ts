@@ -97,6 +97,7 @@ describe('OKs of a chat', () => {
     expect(endWords({ end: 'denied', here: false })).toBe('The command was denied elsewhere.');
     expect(endWords({ end: 'allowed', here: true })).toBe('The command was allowed.');
     expect(endWords({ end: 'answered', here: false })).toBe('The command was answered elsewhere.');
+    expect(endWords({ end: 'gone', here: false })).toBe('The command no longer waits.');
     expect(endWords({ end: 'expired', here: false })).toBe('Time ran out, so the command did not run.');
   });
 });

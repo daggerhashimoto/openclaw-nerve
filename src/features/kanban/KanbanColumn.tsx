@@ -57,7 +57,7 @@ export const KanbanColumn = memo(function KanbanColumn({
 
   return (
     <section className="board-lane" data-lane={status} data-over={over ? '' : undefined} aria-label={title}>
-      <div className="lane-head">
+      <div className="lane-head" data-column-head="">
         <RuleNode className="left-[-0.5px] top-full [.board-lane:first-child_&]:hidden" />
         <h2 className="type-card min-w-0 flex-1 truncate" title={title}>{title}</h2>
         <span className="type-mono shrink-0" aria-hidden="true">{cards.length}</span>

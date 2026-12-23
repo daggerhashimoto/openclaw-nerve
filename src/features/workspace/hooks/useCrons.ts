@@ -222,6 +222,12 @@ const CRONS_POLL_MS = 30_000;
 /** How long after Run now the jobs are loaded again. The gateway answers when the run is queued, so the reload straight after still shows the run before. */
 const CRONS_RUN_REFRESH_MS = 5_000;
 
+/**
+ * Every reader of crons in this window hears of a run that one of them started, so that a cron's page
+ * and the message box of its chat say the same.
+ */
+const readers = new Set<(id: string, run: StartedRun, byAnother: boolean) => void>();
+
 /** The job in the answer to a save, when the gateway sent it along. */
 function jobOf(result: unknown): CronJob | undefined {
   const raw = isRecord(result) && isRecord(result.job) ? result.job : result;
@@ -321,6 +327,21 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
 
   useEffect(() => () => clearTimeout(runRefreshRef.current), []);
 
+  const hearStart = useCallback((id: string, run: StartedRun, byAnother: boolean) => {
+    setStarted(prev => ({ ...prev, [id]: run }));
+    if (!active) return;
+    // Whoever started it reads the jobs again by itself
+    if (byAnother) void loadJobs(true);
+    // Acceptance only queues a run. Keep the previous outcome and its
+    // timestamp together until the gateway reports the new run.
+    clearTimeout(runRefreshRef.current);
+    runRefreshRef.current = setTimeout(() => { void loadJobs(true); }, CRONS_RUN_REFRESH_MS);
+  }, [active, loadJobs]);
+  useEffect(() => {
+    readers.add(hearStart);
+    return () => { readers.delete(hearStart); };
+  }, [hearStart]);
+
   const toggleJob = useCallback(async (id: string, enabled: boolean, onRefused?: (reason: string) => void) => {
     try {
       const res = await fetch(`/api/crons/${encodeURIComponent(id)}/toggle`, {
@@ -355,18 +376,14 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
           : `The job was not started${data.reason ? ` (${data.reason})` : ''}.`);
       }
       const runId = isRecord(data.result) && typeof data.result.runId === 'string' ? data.result.runId : undefined;
-      setStarted(prev => ({ ...prev, [id]: { at, ...(runId ? { runId } : {}) } }));
-      // Acceptance only queues a run. Keep the previous outcome and its
-      // timestamp together until the gateway reports the new run.
-      clearTimeout(runRefreshRef.current);
-      runRefreshRef.current = setTimeout(() => { void loadJobs(true); }, CRONS_RUN_REFRESH_MS);
+      for (const hear of [...readers]) hear(id, { at, ...(runId ? { runId } : {}) }, hear !== hearStart);
       return true;
     } catch (err) {
       const reason = setErrorState(err);
       onRefused?.(reason);
       return false;
     }
-  }, [loadJobs, setErrorState]);
+  }, [hearStart, setErrorState]);
 
   const fetchRuns = useCallback(async (id: string, onCoverage?: (note: string) => void): Promise<CronRun[]> => {
     try {

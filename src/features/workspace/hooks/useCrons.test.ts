@@ -189,6 +189,19 @@ describe('useCrons runJob', () => {
     vi.unstubAllGlobals();
   });
 
+  it('tells every other reader of a run that was started here', async () => {
+    const fetchMock = mockFetch({ ok: true, result: { ok: true, enqueued: true, runId: 'run-1' } });
+    const box = renderHook(() => useCrons({ active: true }));
+    const panel = renderHook(() => useCrons({ active: true }));
+    const away = renderHook(() => useCrons());
+    await waitFor(() => expect(panel.result.current.jobs).toHaveLength(1));
+    fetchMock.mockClear();
+    await act(async () => { await box.result.current.runJob('cron-1'); });
+    // The panel reads the jobs again at once, and a hidden one when it is next in view
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/crons')).toHaveLength(1);
+    for (const { result } of [box, panel, away]) expect(result.current.started['cron-1']).toMatchObject({ runId: 'run-1' });
+  });
+
   it('keeps the last completed timestamp and status together while a rerun is queued', async () => {
     const lastRunAtMs = Date.now() - 60_000;
     mockFetch({ ok: true, result: { ok: true, enqueued: true, runId: 'run-1' } }, { lastRunAtMs, lastStatus: 'ok' });

@@ -96,7 +96,8 @@ describe('the command it names', () => {
     [['bash', '-lc', 'npm test -- parser'], '`npm test -- parser`'],
     [`/bin/bash -lc "git status --short"`, '`git status --short`'],
     ['CI=1 TOKEN=abc npm test', '`npm test`'],
-    ['# look first\ncat /home/u/app/a.ts\nls', '`cat ~/app/a.ts`'],
+    ['npm test; echo "exit $?"', '`npm test`'],
+    ['git commit -m "one; two && three"', '`git commit -m "one; two && three"`'],
     ["python3 - <<'PY'\nprint(1)\nPY", '`python3 -`'],
     ['curl -H "Authorization: Bearer abc" https://example.com', '`curl -H "Authorization: [REDACTED]"…`'],
     ['cd /home/u/app', '`cd ~/app`'],
@@ -105,6 +106,15 @@ describe('the command it names', () => {
     const text = run(command);
     if (label.endsWith('…`')) expect(text).toMatch(/^Ran `curl -H "Authorization: \[REDACTED\]".*`$/);
     else expect(text).toBe(`Ran ${label}`);
+  });
+
+  it.each([
+    ['# look first\ncat /home/u/app/a.ts\nls', 'cat ~/app/a.ts …'],
+    ['git status --short && rm -rf ./cache', 'git status --short …'],
+    ['cd /work/app\nset -e\nnpm ci # once\nnpm test', 'npm ci …'],
+    ["cat <<'EOF' > a.txt\nrm -rf /\nEOF\nnpm test", 'cat …'],
+  ])('and says that there was more in %j', (command, label) => {
+    expect(run(command)).toBe(`Ran \`${label}\``);
   });
 
   it('cuts a long one', () => {
@@ -134,6 +144,23 @@ describe('the same work under other names', () => {
   it('counts waiting for a command as part of running it', () => {
     expect(said(call('exec', { command: 'npm test' }), call('process', { action: 'poll' }), call('process', { action: 'log' }))).toBe('Ran npm test');
     expect(said(call('process', { action: 'poll' }), call('write_stdin', { chars: '' }))).toBe('Checked on a running command twice');
+  });
+
+  it('says what was really done with a running command', () => {
+    expect(said(call('process', { action: 'kill', sessionId: 'a' }))).toBe('Stopped a running command');
+    expect(said(call('exec', { command: 'npm start' }), call('process', { action: 'log' }), call('process', { action: 'kill' }))).toBe('Ran npm start, stopped a running command');
+    expect(said(call('process', { action: 'submit' }), call('write_stdin', { chars: 'y\n' }))).toBe('Typed into a running command twice');
+    expect(said(call('process', { action: 'remove' }))).toBe('Cleared away an old command');
+  });
+
+  it('claims nothing of a call that never came back, was refused, or only asked', () => {
+    const ended = (end: ToolCall['end'], name: string, input: Record<string, unknown> = {}): ToolCall => ({ ...call(name, input, end === 'refused'), end });
+    expect(said(ended('open', 'write', { path: 'src/billing.ts' }))).toBe('Started to change billing.ts');
+    expect(said(ended('open', 'message', { action: 'send' }))).toBe('Started to send a message');
+    expect(said(call('exec', { command: 'npm test' }), ended('open', 'exec', { command: 'npm run build' }))).toBe('Ran npm test, started to run npm run build');
+    expect(said(ended('refused', 'exec', { command: 'git push --force' }))).toBe('Did not run git push --force');
+    expect(said(ended('refused', 'exec', { command: 'a' }), ended('refused', 'exec', { command: 'b' }), call('exec', { command: 'c' }, true))).toBe('Did not run 2 commands, ran c, 1 failed');
+    expect(said(ended('asked', 'exec', { command: 'npm run deploy' }))).toBe('Asked to run npm run deploy');
   });
 
   it('does not say that a cron changed when the agent only looked', () => {

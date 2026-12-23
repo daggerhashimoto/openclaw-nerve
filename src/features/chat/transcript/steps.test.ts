@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ActivityLogEntry } from '@/contexts/ChatContext';
 import type { ChatMsg } from '../types';
 import { toolCallText } from '../operations/loadHistory';
-import { diamondsOf, isRunning, sentenceOf, stepsOf, subjectOf, withLiveCalls } from './steps';
+import { decisionsFor, diamondsOf, isRunning, sentenceOf, stepsOf, subjectOf, withLiveCalls, withOpenEnds } from './steps';
 
 const row = (more: Partial<ChatMsg>): ChatMsg => ({ msgId: 'h-1', role: 'tool', rawText: '', html: '', timestamp: new Date(1000), ...more });
 const read = (path: string, more: Partial<ChatMsg> = {}) => row({ rawText: toolCallText('read', { path }), html: `reading ${path}`, ...more });
@@ -89,4 +89,48 @@ describe('words', () => {
     expect(subject('web_fetch', { url: 'https://example.com/docs/' })).toBe('example.com/docs');
     expect(subject('memory_search', {}, 'memory_search: limits')).toBe('limits');
   });
+});
+
+describe('the decision on a command', () => {
+  const ran = (id: string, at: number, command = 'git push') => row({ msgId: id, rawText: toolCallText('exec', { command }), timestamp: new Date(at) });
+  const MIN = 60_000;
+
+  it('belongs to the call that asked for it, also when the same command is asked for again', () => {
+    const steps = stepsOf([ran('h-1', MIN), ran('h-2', 5 * MIN)]);
+    const denied = { command: 'git push', at: MIN + 500, state: 'denied' as const };
+    expect(decisionsFor(steps, [denied, { command: 'git push', at: 5 * MIN + 500, state: 'waiting' }])).toEqual(new Map([['h-1', 'denied'], ['h-2', 'waiting']]));
+    // Allowed the second time: nothing is said of that step, and the no stays where it was said
+    expect(decisionsFor(steps, [denied, { command: 'git push', at: 5 * MIN + 500, state: 'over' }])).toEqual(new Map([['h-1', 'denied']]));
+    // Run again without asking
+    expect(decisionsFor(steps.slice(1), [denied]).size).toBe(0);
+  });
+
+  it('goes to the newest call of a command that waits, whatever the clocks say', () => {
+    expect(decisionsFor(stepsOf([ran('h-1', 9 * MIN)]), [{ command: 'git push', at: MIN, state: 'waiting' }])).toEqual(new Map([['h-1', 'waiting']]));
+    expect(decisionsFor(stepsOf([ran('h-1', 9 * MIN)]), [{ command: 'git push', at: MIN, state: 'denied' }]).size).toBe(0);
+  });
+});
+
+describe('calls that never came back', () => {
+  const ends = (rows: ChatMsg[], followed = false) => withOpenEnds(stepsOf(rows), followed).map((step) => step.call?.end);
+
+  it('are the last ones of work without an answer', () => {
+    const rows = [read('a.ts', { msgId: 'h-1' }), read('b.ts', { msgId: 'h-2', toolResult: 'x' }), read('c.ts', { msgId: 'h-3' }), read('d.ts', { msgId: 'h-4' })];
+    expect(ends(rows)).toEqual([undefined, undefined, 'open', 'open']);
+    expect(ends(rows, true)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(ends([...rows, row({ msgId: 'h-5', role: 'system', stopped: 'you' })]).slice(2, 4)).toEqual(['open', 'open']);
+    expect(ends([...rows, row({ msgId: 'h-5', role: 'assistant', intermediate: true })]).slice(2, 4)).toEqual([undefined, undefined]);
+  });
+
+  it('are none of those that came back without a word', () => {
+    expect(ends([read('a.ts', { toolCameBack: true })])).toEqual([undefined]);
+    const [step] = withLiveCalls(stepsOf([read('a.ts', { callId: 'c1' })]), [entry('c1', { phase: 'completed' })]);
+    expect(withOpenEnds([step], false)[0].call?.end).toBeUndefined();
+  });
+});
+
+it('means the latest call when an id comes again', () => {
+  const steps = stepsOf([read('a.ts', { msgId: 'h-1', callId: 'exec:0', toolResult: 'x' }), read('a.ts', { msgId: 'h-2', callId: 'exec:0' })]);
+  expect(withLiveCalls(steps, [entry('exec:0')]).map(isRunning)).toEqual([false, true]);
+  expect(withLiveCalls(steps, [entry('exec:0', { phase: 'completed' })])).toHaveLength(2);
 });

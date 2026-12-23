@@ -17,7 +17,7 @@ import { agentNameFrom, useTranscriptEnv } from './env';
 import { Reading } from './Reading';
 import type { StepDecision } from './run';
 import { timeTaken, useChanges } from './stepDetails';
-import { isRunning, subjectOf, thoughtWords, type WorkStep } from './steps';
+import { didNotFinish, isRunning, subjectOf, thoughtWords, type WorkStep } from './steps';
 import { useDisclosure } from './useDisclosure';
 
 /** A call shorter than this shows no clock, so quick ones do not flash 0:00. */
@@ -155,12 +155,12 @@ function CallStep({ step, search, decision, onOpened }: StepRowProps) {
     )
     : undefined;
   // The start of the error stands on the line; the whole of it is inside
-  const error = step.failed ? firstLine(step.result) : '';
+  const error = step.failed ? firstLine(step.result) : step.call?.end === 'refused' ? refusalWords(step.result ?? '') : '';
   const parts = step.call ? describeFinishedCall({ ...step.call, failed: step.failed }, { agentName: agentNameFrom(describeParty) }) : [];
   // The first words are the control, so a file named after them can be a link of its own
   const [first, ...rest] = parts.length > 0 ? parts : [{ kind: 'text' as const, text: step.preview }];
   return (
-    <Openable step={step} state={step.failed ? 'failed' : 'done'} time={time} reveal={reveal} title={step.preview} onOpened={onOpened}
+    <Openable step={step} state={step.failed ? 'failed' : didNotFinish(step) ? 'stopped' : 'done'} time={time} reveal={reveal} title={step.preview} onOpened={onOpened}
       words={<Words parts={[{ ...first, text: first.text.trimEnd() }]} query={query} asLinks={false} />}
       on={rest.length > 0 || error ? <><Words parts={rest} query={query} />{error && <> <span className="type-small">{error}</span></>}</> : undefined}
       under={edits.length > 0 ? <Edits step={step} /> : undefined}

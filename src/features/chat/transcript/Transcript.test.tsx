@@ -306,7 +306,7 @@ describe('the running turn', () => {
   it.each([
     ['waiting', 'needs', 'needs your OK'], ['denied', 'stopped', 'you said no'], ['withdrawn', 'stopped', 'not run'],
   ] as const)('marks a command that is %s', (state, diamond, words) => {
-    show([ask('go'), call('exec', { command: 'make deploy' }, { toolResult: 'Approval required' }), reply('Ready.')], { waits: { commands: [{ command: 'make deploy', state }] } });
+    show([ask('go'), call('exec', { command: 'make deploy' }, { toolResult: 'Approval required' }), reply('Ready.')], { waits: { commands: [{ at: NOW, command: 'make deploy', state }] } });
     const step = screen.getByRole('listitem');
     expect(step).toHaveAttribute('data-state', diamond);
     expect(step).toHaveTextContent(`Run make deploy ${words}`);
@@ -357,8 +357,47 @@ describe('the running turn', () => {
   });
 
   it('still says on its line that it was stopped once the chat went on', () => {
-    show([ask('go'), call('read', { path: 'a.ts' }), row('system', 'You stopped it', { stopped: 'you' }), ask('again'), reply('done')]);
+    show([ask('go'), call('read', { path: 'a.ts' }, { toolResult: 'x' }), row('system', 'You stopped it', { stopped: 'you' }), ask('again'), reply('done')]);
     expect(screen.getByRole('button', { name: 'Read a.ts, stopped' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('says of a call nothing ever came back from only that it began', () => {
+    show([ask('go'), call('write', { path: 'src/billing.ts', content: 'x' }), ask('again'), reply('done')]);
+    expect(screen.getByRole('button', { name: 'Started to change billing.ts' })).toBeInTheDocument();
+  });
+
+  it('says of a refused command that it did not run, and of one that waits for an OK that it asked', () => {
+    show([
+      ask('go'), call('exec', { command: 'git push --force' }, { toolResult: 'Exec denied (gateway id=1, user-denied): git push --force', toolError: true }), reply('You said no.'),
+      ask('and this'), call('exec', { command: 'npm run deploy' }, { toolResult: 'Approval required (id 1a, full 1a2b).' }), reply('It waits.'),
+    ]);
+    expect(screen.getByRole('button', { name: /^Did not run git push --force,/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Asked to run npm run deploy,/ })).toBeInTheDocument();
+  });
+
+  it('shows the whole command first in the opened step, and what was searched for', () => {
+    show([ask('go'), call('exec', { command: 'git status --short && rm -rf ./cache' }, { toolResult: 'M a.ts' }), call('web_search', { query: 'when the tests ran' }, { toolResult: '3 hits' }), reply('Done.')]);
+    fireEvent.click(screen.getByRole('button', { name: /^Ran git status --short …, searched the web,/ }));
+    const [first, second] = screen.getAllByRole('listitem');
+    fireEvent.click(within(first).getByRole('button', { name: 'Ran' }));
+    expect(within(first).getByRole('group', { name: 'Result' }).textContent).toBe('git status --short && rm -rf ./cacheM a.ts');
+    fireEvent.click(within(second).getByRole('button', { name: 'Searched the web' }));
+    expect(within(second).getByLabelText('What it was given')).toHaveTextContent('when the tests ran');
+  });
+
+  it('keeps what was added to the reply in sight: beside the plan, and under the line once the work folds', () => {
+    const rows = [ask('go'), call('read', { path: 'a.ts' }, { toolResult: 'x' }), row('user', 'Use the staging key', { tempId: 'k1' })];
+    const { rerender } = show(rows, { run: running(), plan: planOf(), steered: new Set(['k1']) });
+    const steps = screen.getAllByRole('listitem').map((step) => step.textContent);
+    expect(steps.filter((words) => words?.includes('You added Use the staging key'))).toHaveLength(1);
+    expect(steps).toHaveLength(4);
+    vi.useFakeTimers();
+    rerender(<Transcript messages={[...rows, reply('Done.')]} env={env} steered={new Set(['k1'])} />);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByRole('button', { name: /^Read a.ts/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Use the staging key')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /^Read a.ts/ }));
+    expect(screen.getAllByText('Use the staging key')).toHaveLength(1);
   });
 
   it('keeps the last words of a run with its own turn, not with a message that went in after it', () => {

@@ -7,7 +7,6 @@ import { RunRetryText } from '@/features/sessions/RunRetryText';
 import { motionMs } from '@/lib/motion';
 import { formatDuration } from '@/lib/timeWords';
 import type { WorkPart } from '@/utils/finishedWork';
-import { commandText } from '@/utils/helpers';
 import type { ChatMsg } from '../types';
 import { holdsQuery } from '../useMessageSearch';
 import { runStateLabel } from '../utils';
@@ -44,6 +43,8 @@ interface WorkProps {
   waits?: TranscriptWaits;
   /** This is how the chat stands: the steps show without a line to press when they ended badly. */
   last: boolean;
+  /** Something came after this work, so every call of it came back. */
+  followed: boolean;
   search?: TurnSearch;
 }
 
@@ -53,11 +54,12 @@ function useStepSearch(search: TurnSearch | undefined): (step: WorkStep) => Step
 
 
 /** The work behind an answer: open while the agent works, one line once it is done. */
-export const Work = memo(function Work({ id, rows, elapsed, run, plan, waits, last, search }: WorkProps) {
+export const Work = memo(function Work({ id, rows, elapsed, run, plan, waits, last, followed, search }: WorkProps) {
   const recorded = stepsOf(rows);
-  const steps = run ? withLiveCalls(recorded, run.activityLog) : recorded;
-  const decisions = decisionsFor(steps, waits?.commands);
   const [phase, setPhase] = useState<'rest' | 'run' | 'fold'>(run ? 'run' : 'rest');
+  // While the run is on, and for the moment until its last words are in, nobody can say that a call never came back
+  const steps = run ? withLiveCalls(recorded, run.activityLog) : withOpenEnds(recorded, followed || phase !== 'rest');
+  const decisions = decisionsFor(steps, waits?.commands);
   const [opened, setOpened] = useState(false);
   // When the answer is complete the steps fold into the line, unless somebody opened one
   if (run && phase !== 'run') setPhase('run');

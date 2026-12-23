@@ -6,6 +6,7 @@
  */
 
 import type { ActivityLogEntry } from '@/contexts/ChatContext';
+import { outcomeOf } from '@/utils/callOutcome';
 import { canonicalTool, filePathOf } from '@/utils/explainToolUse';
 import { describeFinishedWork, type FinishedWork, type ToolCall, type WorkNames } from '@/utils/finishedWork';
 import { commandText, redactSecrets, unwrapShell } from '@/utils/helpers';
@@ -34,6 +35,8 @@ export interface WorkStep {
   /** What the call does, as the tool names it. For a tooltip, and for a result without its call. */
   preview: string;
   result?: string;
+  /** It came back without words, or the live run saw its end before history had it. */
+  cameBack?: boolean;
   failed: boolean;
   /** The live run's own word of it. */
   live?: ActivityLogEntry;
@@ -57,21 +60,41 @@ function readSteps(row: ChatMsg): WorkStep[] {
     result: row.toolResult,
     error: row.toolError,
     callId: row.callId,
+    cameBack: row.toolCameBack,
     at: base.at,
   }];
-  return calls.map(({ rawText, preview, result, error, callId, at = base.at }, i) => ({
-    ...base,
-    at,
-    key: i === 0 ? key : `${key}#${i}`,
-    kind: 'call' as const,
-    callId,
-    call: toolCallOf(rawText, error === true),
-    rawText,
-    preview: preview || rawText.slice(0, 80).replace(/\s+/g, ' '),
-    result,
-    failed: error === true,
-  }));
+  return calls.map(({ rawText, preview, result, error, callId, cameBack, at = base.at }, i) => {
+    const end = outcomeOf(result);
+    // What was refused, or only asked, did not fail: it did not run
+    const failed = error === true && !end;
+    const call = toolCallOf(rawText, failed);
+    return {
+      ...base,
+      at,
+      key: i === 0 ? key : `${key}#${i}`,
+      kind: 'call' as const,
+      callId,
+      call: call && end ? { ...call, end } : call,
+      rawText,
+      preview: preview || rawText.slice(0, 80).replace(/\s+/g, ' '),
+      result,
+      ...(cameBack ? { cameBack } : {}),
+      failed,
+    };
+  });
 }
+
+/** Steps that are like another one but for a word more, once for each: the same step gives the same object. */
+function variantOf(change: (step: WorkStep) => WorkStep): (step: WorkStep) => WorkStep {
+  const known = new WeakMap<WorkStep, WorkStep>();
+  return (step) => {
+    const variant = known.get(step) ?? change(step);
+    known.set(step, variant);
+    return variant;
+  };
+}
+const asCameBack = variantOf((step) => ({ ...step, cameBack: true }));
+const asOpen = variantOf((step) => ({ ...step, call: step.call && { ...step.call, end: 'open' as const } }));
 
 /** The steps of some rows. The same row gives the same steps, so that they are not drawn again. */
 export function stepsOf(rows: readonly ChatMsg[]): WorkStep[] {
@@ -139,8 +162,9 @@ export function withLiveCalls(steps: readonly WorkStep[], log: readonly Activity
   return [
     ...steps.map((step, i) => {
       const entry = recorded.get(i);
+      if (!entry || step.result !== undefined) return step;
       // A row can come before its result. Until that is in, the live run knows better.
-      return entry && entry.phase === 'running' && step.result === undefined ? { ...liveStep(entry), key: step.key, row: step.row } : step;
+      return entry.phase === 'running' ? { ...liveStep(entry), key: step.key, row: step.row } : asCameBack(step);
     }),
     ...news,
   ];
@@ -220,9 +244,12 @@ export function sentenceOf(steps: readonly WorkStep[], names: WorkNames = {}): F
   return { parts: [{ kind: 'text', text }], text, failed: 0 };
 }
 
+/** The call was refused, or nothing ever came back from it. */
+export const didNotFinish = ({ call }: WorkStep) => call?.end === 'open' || call?.end === 'refused';
+
 /** Up to five diamonds for the line, a failed step and a stop always among them. */
 export function diamondsOf(steps: readonly WorkStep[], most = 5): ('done' | 'failed' | 'stopped')[] {
-  const stateOf = (step: WorkStep): 'done' | 'failed' | 'stopped' => (step.failed ? 'failed' : step.kind === 'stopped' ? 'stopped' : 'done');
+  const stateOf = (step: WorkStep): 'done' | 'failed' | 'stopped' => (step.failed ? 'failed' : step.kind === 'stopped' || didNotFinish(step) ? 'stopped' : 'done');
   const places = steps.map((step, i) => ({ i, state: stateOf(step) }));
   const chosen = [...places.filter(({ state }) => state !== 'done'), ...places.filter(({ state }) => state === 'done')].slice(0, most);
   return chosen.sort((a, b) => a.i - b.i).map(({ state }) => state);

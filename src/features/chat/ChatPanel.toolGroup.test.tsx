@@ -47,7 +47,7 @@ function entry(id: string, seq: number, message: Omit<ChatMessage, '__openclaw'>
 function toolCall(id: string, seq: number, command: string): ChatMessage {
   return entry(id, seq, {
     role: 'assistant',
-    content: [{ type: 'toolCall', name: 'exec', arguments: { command } }],
+    content: [{ type: 'toolCall', name: 'exec', arguments: { command } }, { type: 'toolResult', content: 'done' }],
   } as Omit<ChatMessage, '__openclaw'>);
 }
 

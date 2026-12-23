@@ -101,8 +101,8 @@ describe('a claude-cli turn in the panel', () => {
   it('shows a call with no result yet as a step', () => {
     const { container } = render(panel(processChatMessages(turn.slice(0, 3))));
 
-    openWork();
-    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    // Nothing runs and nothing came after it, so all that is known is that it began
+    expect(screen.getByRole('listitem')).toHaveTextContent('Started to');
     expect(answers(container)).toHaveLength(0);
   });
 

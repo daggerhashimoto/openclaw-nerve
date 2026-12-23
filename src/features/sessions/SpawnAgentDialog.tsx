@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ArrowLeft, ArrowRight, Bot, GitBranch } from 'lucide-react';
-import { cn } from '@/lib/utils';
 import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported, useSubagentSpawnAbsent } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
-import { Pane } from '@/components/ui/Pane';
+import { Lamp } from '@/components/ui/Lamp';
+import { TextBox } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -39,9 +39,9 @@ const AFTER_RUN_OPTIONS: InlineSelectOption[] = [
 const INHERITED_MODEL_VALUE = 'primary';
 
 // Flat choice plates: neutral hover, no lift, no glow
-const CHOICE_CARD = 'flex min-h-[200px] flex-col gap-3 rounded-[3px] border border-border bg-card p-4 text-left transition-colors duration-[120ms] hover:bg-raised';
-const CHOICE_ICON = 'flex size-8 shrink-0 items-center justify-center rounded-[3px] border border-border text-muted-foreground';
-const CHOICE_POINTS = 'grid list-disc gap-x-4 gap-y-0.5 pl-4 text-[0.8rem] text-muted-foreground marker:text-pane-edge sm:grid-cols-2';
+const CHOICE_CARD = 'surface-plate flex min-h-[13.3333rem] cursor-pointer flex-col gap-[0.8rem] p-[1.0667rem] text-left disabled:cursor-default disabled:opacity-[0.42]';
+const CHOICE_ICON = 'flex size-[2.1333rem] shrink-0 items-center justify-center rounded-[0.2667rem] border border-edge-soft text-muted-foreground';
+const CHOICE_POINTS = 'type-small grid list-disc gap-x-4 gap-y-0.5 pl-4 marker:text-edge sm:grid-cols-2';
 const SELECT_TRIGGER = 'w-full';
 
 type ModelThinkingLevel = { id: string; label?: string };
@@ -340,10 +340,10 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
         {mode === null ? (
           <>
             <DialogHeader>
-              <DialogTitle className="text-[1.2rem] font-semibold text-foreground">
+              <DialogTitle>
                 Choose the kind of agent you want to start
               </DialogTitle>
-              <DialogDescription className="max-w-[60ch] text-[0.867rem] leading-relaxed text-muted-foreground">
+              <DialogDescription className="max-w-[60ch]">
                 Pick whether this is a new top-level agent with its own chat and subagents, or a focused subagent that plugs into an existing top-level agent.
               </DialogDescription>
             </DialogHeader>
@@ -354,19 +354,20 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                 onClick={() => setMode('root')}
                 disabled={createAgentAbsent}
                 title={createAgentAbsent ? 'Not available on this gateway' : undefined}
-                className={cn(CHOICE_CARD, 'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-card')}
+                data-lift="near"
+                className={CHOICE_CARD}
               >
                 <div className="flex items-center gap-3">
                   <span className={CHOICE_ICON}>
                     <Bot size={16} aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-[0.933rem] font-semibold text-foreground">New agent</div>
-                    <div className="text-[0.8rem] text-muted-foreground">Top-level agent, independent</div>
+                    <div className="type-card">New agent</div>
+                    <div className="type-small">Top-level agent, independent</div>
                   </div>
                 </div>
 
-                <p className="text-[0.867rem] leading-relaxed text-muted-foreground">
+                <p className="type-text text-muted-foreground">
                   Create another top-level agent with its own chat, its own subagents, and its own scheduled work.
                 </p>
 
@@ -377,9 +378,9 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                   <li>Good for separate roles</li>
                 </ul>
 
-                <div className="mt-auto flex items-center justify-between border-t border-border pt-2.5 text-[0.867rem]">
+                <div className="mt-auto flex items-center justify-between border-t border-border pt-[0.6667rem]">
                   <span className="text-muted-foreground">Start a new top-level agent</span>
-                  <span className="flex items-center gap-1 font-medium text-foreground">
+                  <span className="flex items-center gap-1 text-heading">
                     Continue
                     <ArrowRight size={14} aria-hidden="true" />
                   </span>
@@ -394,19 +395,20 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                 }}
                 disabled={!hasRootAgents || subagentAbsent}
                 title={subagentAbsent ? 'Not available on this gateway' : undefined}
-                className={cn(CHOICE_CARD, 'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-card')}
+                data-lift="near"
+                className={CHOICE_CARD}
               >
                 <div className="flex items-center gap-3">
                   <span className={CHOICE_ICON}>
                     <GitBranch size={16} aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-[0.933rem] font-semibold text-foreground">New subagent</div>
-                    <div className="text-[0.8rem] text-muted-foreground">Attached child, focused</div>
+                    <div className="type-card">New subagent</div>
+                    <div className="type-small">Attached child, focused</div>
                   </div>
                 </div>
 
-                <p className="text-[0.867rem] leading-relaxed text-muted-foreground">
+                <p className="type-text text-muted-foreground">
                   Spin up a focused subagent under an existing top-level agent so the result stays attached to that agent.
                 </p>
 
@@ -415,18 +417,18 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                   <li>Best for audits, one-off tasks, and parallel help</li>
                 </ul>
 
-                <div className="mt-auto flex items-center justify-between border-t border-border pt-2.5 text-[0.867rem]">
+                <div className="mt-auto flex items-center justify-between border-t border-border pt-[0.6667rem]">
                   <span className="text-muted-foreground">
                     {hasRootAgents ? 'Attach work to an existing agent' : 'Needs a top-level agent first'}
                   </span>
-                  <span className="flex items-center gap-1 font-medium text-foreground">
+                  <span className="flex items-center gap-1 text-heading">
                     {hasRootAgents ? 'Continue' : 'Locked'}
                     <ArrowRight size={14} aria-hidden="true" />
                   </span>
                 </div>
 
                 {!hasRootAgents && (
-                  <div className="cockpit-note">
+                  <div className="type-small">
                     Create a top-level agent first, then come back here to launch attached subagents.
                   </div>
                 )}
@@ -434,7 +436,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
             </div>
 
             <DialogFooter className="items-center justify-between gap-3 sm:flex-row">
-              <p className="text-[0.8rem] leading-relaxed text-muted-foreground">
+              <p className="type-small">
                 Top-level agents are full sessions. Subagents are short-lived specialists that stay under one of those agents.
               </p>
               <Button type="button" variant="outline" onClick={handleCancel}>
@@ -446,15 +448,15 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
           <>
             <DialogHeader>
               <div className="flex items-center gap-2">
-                <Button type="button" variant="quiet" size="small" onClick={handleBack} disabled={spawning} className="text-[0.8rem]">
+                <Button type="button" variant="quiet" size="small" onClick={handleBack} disabled={spawning}>
                   <ArrowLeft size={14} aria-hidden="true" />
                   Back
                 </Button>
               </div>
-              <DialogTitle className="text-[1.2rem] font-semibold text-foreground">
+              <DialogTitle>
                 {mode === 'root' ? 'Configure new agent' : 'Configure subagent'}
               </DialogTitle>
-              <DialogDescription className="text-[0.867rem] text-muted-foreground">
+              <DialogDescription>
                 {mode === 'root'
                   ? 'Name the new top-level agent, then give it the opening task and runtime defaults.'
                   : 'Choose which top-level agent should own the new subagent, then set the task and runtime defaults.'}
@@ -464,21 +466,21 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
             <div className="flex flex-col gap-3">
               {mode === 'root' ? (
                 <div>
-                  <label className="cockpit-field-label mb-1.5 block">Agent name</label>
+                  <label className="type-small mb-[0.4rem] block">Agent name</label>
                   <input
                     type="text"
                     value={agentNameInput}
                     onChange={(e) => setAgentNameInput(e.target.value)}
                     placeholder="e.g. reviewer"
-                    className="cockpit-input"
+                    className="field"
                   />
-                  <p className="cockpit-field-hint mt-1.5">
+                  <p className="type-small mt-[0.4rem]">
                     This becomes the top-level session label and the stable agent identity for its subagents.
                   </p>
                 </div>
               ) : (
                 <div>
-                  <label className="cockpit-field-label mb-1.5 block">Parent agent</label>
+                  <label className="type-small mb-[0.4rem] block">Parent agent</label>
                   <InlineSelect
                     value={parentRootKey}
                     onChange={setParentRootKey}
@@ -488,41 +490,42 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                     triggerClassName={SELECT_TRIGGER}
                     inline
                   />
-                  <p className="cockpit-field-hint mt-1.5">
+                  <p className="type-small mt-[0.4rem]">
                     Subagents stay attached to the selected top-level agent and report back into that session.
                   </p>
                 </div>
               )}
 
               <div>
-                <label className="cockpit-field-label mb-1.5 block">
+                <label className="type-small mb-[0.4rem] block">
                   {mode === 'root' ? `Opening task for ${rootNamePreview}` : 'Task / prompt'}
                 </label>
-                <textarea
+                <TextBox
                   value={task}
                   onChange={(e) => setTask(e.target.value)}
                   placeholder={mode === 'root' ? 'What should this new agent start working on?' : 'What should this subagent do?'}
                   rows={3}
-                  className="cockpit-textarea min-h-[132px]"
+                  className="min-h-[8.8rem]"
                 />
               </div>
 
               {mode === 'subagent' && (
                 <div>
-                  <label className="cockpit-field-label mb-1.5 block">Label (optional)</label>
+                  <label className="type-small mb-[0.4rem] block">Label (optional)</label>
                   <input
                     type="text"
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
                     placeholder="e.g. audit-auth-flow"
-                    className="cockpit-input cockpit-input-mono"
+                    data-face="mono"
+                    className="field"
                   />
                 </div>
               )}
 
               {mode === 'subagent' && (
                 <div>
-                  <label className="cockpit-field-label mb-1.5 block">After run</label>
+                  <label className="type-small mb-[0.4rem] block">After run</label>
                   <InlineSelect
                     value={cleanup}
                     onChange={(value) => setCleanup(value as SubagentCleanupMode)}
@@ -532,7 +535,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                     triggerClassName={SELECT_TRIGGER}
                     inline
                   />
-                  <p className="cockpit-field-hint mt-1.5">
+                  <p className="type-small mt-[0.4rem]">
                     Keep leaves the finished subagent visible. Delete removes it automatically after the run ends.
                   </p>
                 </div>
@@ -540,7 +543,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
 
               <div className="flex gap-3">
                 <div className="flex-1">
-                  <label className="cockpit-field-label mb-1.5 block">Model</label>
+                  <label className="type-small mb-[0.4rem] block">Model</label>
                   <InlineSelect
                     value={model}
                     onChange={setModel}
@@ -553,7 +556,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                   />
                 </div>
                 <div className="flex-1">
-                  <label className="cockpit-field-label mb-1.5 block">Thinking</label>
+                  <label className="type-small mb-[0.4rem] block">Thinking</label>
                   <InlineSelect
                     value={thinking}
                     onChange={(value) => setThinking(value as ThinkingSelection)}
@@ -568,14 +571,14 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
               </div>
 
               {modelLoadError && (
-                <p className="cockpit-note" data-tone="danger">{modelLoadError}</p>
+                <p role="alert" className="type-small text-red-text">{modelLoadError}</p>
               )}
               {spawnError && (
-                <p className="cockpit-note" data-tone="danger">{spawnError}</p>
+                <p role="alert" className="type-small text-red-text">{spawnError}</p>
               )}
               {spawning && (
-                <p className="cockpit-note flex items-center gap-2">
-                  <Pane state="live" size="sm" />
+                <p className="type-small flex items-center gap-[0.5333rem]">
+                  <Lamp state="live" />
                   {mode === 'root' ? 'Bringing the new root agent online...' : 'Waiting for the new subagent to appear...'}
                 </p>
               )}
@@ -585,7 +588,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
               <Button type="button" variant="outline" onClick={handleCancel} disabled={spawning}>
                 Cancel
               </Button>
-              <Button variant="main" onClick={handleLaunch} disabled={disableLaunch && !spawning} busy={spawning} className="min-w-[132px]">
+              <Button variant="main" onClick={handleLaunch} disabled={disableLaunch && !spawning} busy={spawning} className="min-w-[8.8rem]">
                 {mode === 'root' ? 'Create agent' : 'Launch subagent'}
               </Button>
             </DialogFooter>

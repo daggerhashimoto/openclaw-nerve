@@ -88,8 +88,8 @@ function HideRow({ label, hint, checked, disabled = false, indent = false, onChe
   return (
     <div className={indent ? 'flex items-center gap-3 py-2 pl-4' : 'flex items-center gap-3 py-2.5'}>
       <label htmlFor={id} className={disabled ? 'min-w-0 flex-1 cursor-default' : 'min-w-0 flex-1 cursor-pointer'}>
-        <span className={indent ? 'block truncate text-[0.867rem] text-foreground' : 'block text-[0.867rem] font-medium text-foreground'}>{label}</span>
-        {hint && <span className="block text-[0.8rem] text-muted-foreground">{hint}</span>}
+        <span className={indent ? 'type-text block truncate' : 'type-text block text-heading'}>{label}</span>
+        {hint && <span className="type-small block">{hint}</span>}
       </label>
       <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
     </div>
@@ -114,8 +114,8 @@ export function HideRowsDialog({ open, onOpenChange, channels, crons, hidden, on
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-1.067rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] overflow-y-auto overscroll-contain sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-[1.067rem] font-semibold text-foreground">Hide in Agents</DialogTitle>
-          <DialogDescription className="text-[0.867rem] leading-relaxed text-muted-foreground">
+          <DialogTitle>Hide in Agents</DialogTitle>
+          <DialogDescription>
             Hidden rows leave this column only. The Desk and the Crons tab still show them, and a row you have open stays.
           </DialogDescription>
         </DialogHeader>

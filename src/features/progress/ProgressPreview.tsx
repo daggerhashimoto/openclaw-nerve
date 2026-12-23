@@ -33,10 +33,10 @@ function Preview({ sessionKey, startedAt, agentId }: PreviewProps) {
   if (!card || stale || (startedAt && card.updatedAt && card.updatedAt < startedAt)) return null;
   const { headline, done } = summarizeProgress(card);
   return (
-    <div className="mt-1 border-t border-border pt-2 text-[0.8rem]">
+    <div className="type-small mt-[0.4rem] border-t border-border pt-[0.4rem] text-foreground">
       <div className="flex justify-between gap-2 text-muted-foreground">
         Progress
-        {card.steps.length > 0 && <span className="font-mono tabular">{done}/{card.steps.length}</span>}
+        {card.steps.length > 0 && <span className="type-mono">{done}/{card.steps.length}</span>}
       </div>
       <div className="mt-0.5 line-clamp-2 [overflow-wrap:anywhere]">{headline}</div>
     </div>

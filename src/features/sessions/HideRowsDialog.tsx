@@ -149,7 +149,7 @@ export function HideRowsDialog({ open, onOpenChange, channels, crons, hidden, on
                   <HideRow
                     key={cron.key}
                     indent
-                    label={`${cron.agent} · ${jobNames.get(jobIdOf(cron.key)) ?? cron.label}`}
+                    label={`${cron.agent}, ${jobNames.get(jobIdOf(cron.key)) ?? cron.label}`}
                     checked={hidden.crons || hidden.cronKeys.includes(cron.key)}
                     disabled={hidden.crons}
                     onCheckedChange={(checked) => setCron(cron.key, checked)}

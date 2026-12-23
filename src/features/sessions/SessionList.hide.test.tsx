@@ -74,9 +74,9 @@ describe('SessionList hiding', () => {
     const dialog = openDialog();
     await act(async () => {});
     expect(fetchMock).toHaveBeenCalledWith('/api/crons', expect.anything());
-    fireEvent.click(within(dialog).getByRole('switch', { name: 'Lifestyle · location-watch' }));
-    expect(within(dialog).getByRole('switch', { name: 'Lifestyle · location-watch' })).toHaveAttribute('aria-checked', 'true');
-    expect(within(dialog).getByRole('switch', { name: 'Lifestyle · lifestyle-daily-brief' })).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(within(dialog).getByRole('switch', { name: 'Lifestyle, location-watch' }));
+    expect(within(dialog).getByRole('switch', { name: 'Lifestyle, location-watch' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(dialog).getByRole('switch', { name: 'Lifestyle, lifestyle-daily-brief' })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByTitle('1 hidden. Choose what to hide')).toBeInTheDocument();
   });
 
@@ -92,7 +92,7 @@ describe('SessionList hiding', () => {
     );
     const dialog = openDialog();
     await act(async () => {});
-    expect(within(dialog).getByRole('switch', { name: 'Kim · lifestyle-daily-brief' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('switch', { name: 'Kim, lifestyle-daily-brief' })).toBeInTheDocument();
   });
 
   it('all crons covers each cron, whose own switches then read on and locked', async () => {
@@ -100,7 +100,7 @@ describe('SessionList hiding', () => {
     const dialog = openDialog();
     await act(async () => {});
     fireEvent.click(within(dialog).getByRole('switch', { name: /All crons/ }));
-    for (const name of ['Lifestyle · location-watch', 'Lifestyle · lifestyle-daily-brief']) {
+    for (const name of ['Lifestyle, location-watch', 'Lifestyle, lifestyle-daily-brief']) {
       const control = within(dialog).getByRole('switch', { name });
       expect(control).toHaveAttribute('aria-checked', 'true');
       expect(control).toBeDisabled();

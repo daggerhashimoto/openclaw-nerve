@@ -102,7 +102,7 @@ describe('SpawnAgentDialog', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'After run' }));
     fireEvent.pointerDown(screen.getByRole('option', { name: 'Delete' }));
-    fireEvent.click(screen.getByText('Launch subagent'));
+    fireEvent.click(screen.getByText('Start subagent'));
 
     await waitFor(() => {
       expect(onSpawn).toHaveBeenCalledWith(expect.objectContaining({ cleanup: 'delete' }));
@@ -229,7 +229,7 @@ describe('SpawnAgentDialog', () => {
     fireEvent.pointerDown(await screen.findByRole('option', { name: 'gpt-6-luna (primary)' }));
     expect(screen.getByRole('button', { name: 'Select model' })).toHaveTextContent('gpt-6-luna');
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. reviewer'), { target: { value: 'research' } });
+    fireEvent.change(screen.getByPlaceholderText('Reviewer'), { target: { value: 'research' } });
     fireEvent.change(screen.getByPlaceholderText('What should this new agent start working on?'), { target: { value: 'test task' } });
     fireEvent.click(screen.getByText('Create agent'));
 
@@ -285,7 +285,7 @@ describe('SpawnAgentDialog', () => {
     fireEvent.pointerDown(screen.getByRole('option', { name: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)' }));
     expect(screen.getByRole('button', { name: 'Select model' })).toHaveTextContent('OpenCode Go - GPT-6 Luna (go-gpt-6-luna)');
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. reviewer'), { target: { value: 'research' } });
+    fireEvent.change(screen.getByPlaceholderText('Reviewer'), { target: { value: 'research' } });
     fireEvent.change(screen.getByPlaceholderText('What should this new agent start working on?'), { target: { value: 'test task' } });
     fireEvent.click(screen.getByText('Create agent'));
 
@@ -337,7 +337,7 @@ describe('SpawnAgentDialog', () => {
     renderDialog(onSpawn);
 
     fireEvent.click(screen.getByText('New agent'));
-    fireEvent.change(screen.getByPlaceholderText('e.g. reviewer'), { target: { value: 'research' } });
+    fireEvent.change(screen.getByPlaceholderText('Reviewer'), { target: { value: 'research' } });
     fireEvent.change(screen.getByPlaceholderText('What should this new agent start working on?'), { target: { value: 'test task' } });
 
     expect(await screen.findByText('Could not load configured models')).toBeInTheDocument();
@@ -355,7 +355,7 @@ describe('SpawnAgentDialog', () => {
       expect(screen.getByRole('button', { name: 'Select model' })).toHaveTextContent('Primary');
       expect(screen.getByRole('button', { name: 'Select thinking level' })).toHaveTextContent('Default');
     });
-    fireEvent.change(screen.getByPlaceholderText('e.g. reviewer'), { target: { value: 'research' } });
+    fireEvent.change(screen.getByPlaceholderText('Reviewer'), { target: { value: 'research' } });
     fireEvent.change(screen.getByPlaceholderText('What should this new agent start working on?'), { target: { value: 'test task' } });
     fireEvent.click(screen.getByText('Create agent'));
 
@@ -384,7 +384,7 @@ describe('SpawnAgentDialog', () => {
     expect(screen.getByRole('option', { name: 'adaptive' })).toBeInTheDocument();
     fireEvent.pointerDown(screen.getByRole('option', { name: 'adaptive' }));
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. reviewer'), { target: { value: 'research' } });
+    fireEvent.change(screen.getByPlaceholderText('Reviewer'), { target: { value: 'research' } });
     fireEvent.change(screen.getByPlaceholderText('What should this new agent start working on?'), { target: { value: 'test task' } });
     fireEvent.click(screen.getByText('Create agent'));
 
@@ -449,7 +449,7 @@ describe('SpawnAgentDialog', () => {
       'Antigravity chooses its own effort. OpenClaw offers no effort levels for Gemini 4 Neon.',
     );
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. reviewer'), { target: { value: 'research' } });
+    fireEvent.change(screen.getByPlaceholderText('Reviewer'), { target: { value: 'research' } });
     fireEvent.change(screen.getByPlaceholderText('What should this new agent start working on?'), { target: { value: 'test task' } });
     fireEvent.click(screen.getByText('Create agent'));
 
@@ -471,7 +471,7 @@ describe('SpawnAgentDialog', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Select model' })).toHaveTextContent('Primary');
     });
-    fireEvent.change(screen.getByPlaceholderText('e.g. reviewer'), { target: { value: 'research' } });
+    fireEvent.change(screen.getByPlaceholderText('Reviewer'), { target: { value: 'research' } });
     fireEvent.change(screen.getByPlaceholderText('What should this new agent start working on?'), { target: { value: 'test task' } });
     fireEvent.click(screen.getByText('Create agent'));
 
@@ -484,6 +484,6 @@ describe('SpawnAgentDialog', () => {
     });
 
     expect(onOpenChange).not.toHaveBeenCalled();
-    expect(screen.getByText('Configure new agent')).toBeInTheDocument();
+    expect(screen.getByText('New agent')).toBeInTheDocument();
   });
 });

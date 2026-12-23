@@ -93,6 +93,12 @@ new build, only while the browser reports being online and at most once in
 30 seconds, so a chunk that keeps failing shows the error page instead of
 reloading in a loop.
 
+**What such a reload never costs.** No window reloads by itself while text
+that somebody typed stands in a field (`src/pwa/typedText.ts`): the view that
+failed says so and offers Retry. Nor does it reload when code failed that was
+only fetched ahead of its use (`src/pwa/quietImport.ts`, `fetchAhead`): it is
+fetched again when its view opens.
+
 ## What the worker caches
 
 - **Precache (install time):** the build output — `index.html`,

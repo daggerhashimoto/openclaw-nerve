@@ -206,7 +206,7 @@ The `nerve-rich-output` skill documents the chart markers, with the TradingView 
 ### Implementation
 
 - **Parser and validation**: `src/features/charts/extractCharts.ts`, `extractChartMarkers()` (bracket-balanced extraction) and `isValidChartData()`.
-- **Router**: `src/features/charts/InlineChart.tsx` dispatches to the renderer by type. It is lazy-loaded from `src/features/chat/MessageBubble.tsx`, and it renders `bar` and `pie` itself with Recharts.
+- **Router**: `src/features/charts/InlineChart.tsx` dispatches to the renderer by type. It is lazy-loaded from `src/features/chat/transcript/Charts.tsx`. `BarFigure` draws `bar`, and `pie` uses Recharts.
 - **TradingView**: `src/features/charts/TradingViewWidget.tsx` injects TradingView's official embed script.
 - **Lightweight Charts**: `src/features/charts/LightweightChart.tsx` renders `line`, `area` and `candle`.
 
@@ -380,7 +380,7 @@ This form was checked in a browser. Nerve only tests the URL shape, so wrong coo
 
 ### Implementation
 
-- `src/features/markdown/MarkdownRenderer.tsx`, `getGoogleMapsEmbedUrl()`, enabled by the `embedGoogleMaps` prop that `MessageBubble.tsx` passes.
+- `src/features/markdown/MarkdownRenderer.tsx`, `getGoogleMapsEmbedUrl()`, enabled by the `embedGoogleMaps` prop that `src/features/chat/transcript/Reading.tsx` passes.
 - The content security policy allows framing `https://www.google.com` (`server/middleware/security-headers.ts`).
 
 ---

@@ -727,7 +727,7 @@ export function AudioSettings({
                 label="How it sounds"
                 value={config.openai.instructions}
                 onChange={(v) => updateField('openai', 'instructions', v)}
-                placeholder="Describe how the voice should sound"
+                placeholder="Describe the voice"
               />
             </>
           )}
@@ -750,13 +750,13 @@ export function AudioSettings({
                 label="Voice"
                 value={config.qwen.voiceDescription}
                 onChange={(v) => updateField('qwen', 'voiceDescription', v)}
-                placeholder="Describe the character of the voice"
+                placeholder="Describe the voice"
               />
               <ExpandableInput
                 label="Style"
                 value={config.qwen.styleInstruction}
                 onChange={(v) => updateField('qwen', 'styleInstruction', v)}
-                placeholder="Say what mood and style it should have"
+                placeholder="Mood and style"
               />
             </>
           )}

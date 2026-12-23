@@ -1,31 +1,24 @@
-/**
- * The question a task's agent waits with, on the task's page. Everything about answering is in
- * features/questions; this file is the one place where the page meets it.
- */
-import { QuestionDock } from '@/features/questions/QuestionDock';
-import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { QuestionForm, QuestionPlace, QuestionTimeLeft, WaitingArrows } from '@/features/questions/QuestionControls';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
+import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { useQuestionControl } from '@/features/questions/useQuestionControl';
+import { useChanges } from '@/features/workspace/panel';
 
-export function TaskQuestion({ prompts, agentName }: { prompts: QuestionPrompt[]; agentName: string }) {
+/** The question a task's agent waits with, on the task's page. Everything about answering is in features/questions. */
+export function TaskQuestion({ prompts }: { prompts: QuestionPrompt[] }) {
   const questions = useQuestionsContext();
-  if (!questions) return null;
-  const { state } = questions;
+  const held = Boolean(useChanges()['aria-disabled']);
+  const control = useQuestionControl(prompts, { disabled: held || questions?.canResolve === false });
+  if (!control) return null;
+  const { question, prompt, requests } = control;
   return (
-    <QuestionDock
-      prompts={prompts}
-      drafts={state.drafts}
-      steps={state.steps}
-      submitting={state.submitting}
-      errors={state.errors}
-      notices={state.notices}
-      onToggleOption={questions.toggleOption}
-      onFreeText={questions.setFreeText}
-      onStep={questions.setStep}
-      onSubmit={(id) => void questions.submit(id)}
-      onSkip={(id) => void questions.skip(id)}
-      onDismissNotice={questions.dismissNotice}
-      agentName={agentName}
-      disabled={questions.canResolve === false}
-    />
+    <QuestionForm control={control} stacked>
+      <div className="task-question">
+        <p className="task-asked"><QuestionPlace control={control} />{question.question}</p>
+        <QuestionTimeLeft control={control} />
+        <WaitingArrows {...requests} what="question" />
+        {prompt.message && <p className="type-small">{prompt.message}</p>}
+      </div>
+    </QuestionForm>
   );
 }

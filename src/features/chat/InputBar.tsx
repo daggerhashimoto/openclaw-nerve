@@ -744,7 +744,7 @@ export function InputBar({
             placeholder={words}
             aria-label="Message input"
             data-chat-composer=""
-            readOnly={isRecording}
+            readOnly={isRecording || Boolean(answer?.locked)}
             rows={1}
             className="box-text"
             {...noteFocus}

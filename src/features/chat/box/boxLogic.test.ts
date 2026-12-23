@@ -1,14 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { ExecApproval } from '@/features/attention/execApprovals';
 import type { NativeApproval } from '@/features/attention/nativeApproval';
 import { approvalsOfChat, endWords } from '@/features/approvals/chatApprovals';
-import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { PendingInput } from '../intervention';
 import { boxEdge, boxState, fieldWords } from './boxState';
 import { failureNote, failureTitle } from './failureWords';
 import { transcriptWaits } from './needs';
-import { approveTask, sendTaskBack } from './taskCall';
 import { columnOf } from './useColumn';
 import { cronFailure } from './useCronFailure';
 import { waitingWords } from './waitingWords';
@@ -108,42 +106,5 @@ describe('a message that waits, in words', () => {
     expect(row({ note: 'Steer accepted. Waiting for receipt…', reason: 'old' })).toBe('Steer accepted. Waiting for receipt…');
     expect(row({ state: 'waiting', now: 'blocked' })).toBe('This runtime cannot interrupt the wait.');
     expect(row({ state: 'waiting' })).toBe('Waiting for this reply to take it');
-  });
-});
-
-describe('the answer to a task', () => {
-  const task = { id: 'a b', version: 3, creationId: 'born' } as KanbanTask;
-  const calls = (answers: [number, object][]) => {
-    const fetch = vi.fn(async (...request: [string, RequestInit]) => {
-      void request;
-      const [status, body] = answers.shift()!;
-      return new Response(JSON.stringify(body), { status });
-    });
-    vi.stubGlobal('fetch', fetch);
-    return () => fetch.mock.calls.map(([url, init]) => [url, JSON.parse(String(init.body))]);
-  };
-  afterEach(() => { vi.unstubAllGlobals(); });
-
-  it('approves the version that was read', async () => {
-    const sent = calls([[200, {}]]);
-    expect(await approveTask(task)).toBeNull();
-    expect(sent()).toEqual([['/api/kanban/tasks/a%20b/approve', { version: 3 }]]);
-  });
-
-  it('sends back with the note and starts the agent again', async () => {
-    const sent = calls([[200, { version: 4 }], [200, {}]]);
-    expect(await sendTaskBack(task, 'Shorter')).toBeNull();
-    expect(sent()).toEqual([
-      ['/api/kanban/tasks/a%20b/reject', { version: 3, note: 'Shorter' }],
-      ['/api/kanban/tasks/a%20b/execute', { version: 4, creationId: 'born' }],
-    ]);
-  });
-
-  it('says why when it did not go through, and starts nothing then', async () => {
-    const sent = calls([[409, { error: 'version_conflict', details: 'The task changed since you reviewed it' }]]);
-    expect(await sendTaskBack(task, 'Shorter')).toBe('The task was not sent back. The task changed since you reviewed it.');
-    expect(sent()).toHaveLength(1);
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
-    expect(await approveTask(task)).toBe('The task was not approved. Nerve did not answer.');
   });
 });

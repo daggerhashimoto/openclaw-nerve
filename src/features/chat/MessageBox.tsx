@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState, type Ref } from 'react';
 import { Button } from '@/components/ui/button';
 import { RuleNode } from '@/components/ui/Diamond';
+import { Toast } from '@/components/ui/Toast';
 import { useCommandOk } from '@/features/approvals/useCommandOk';
 import type { ApprovalDecision } from '@/features/attention/execApprovals';
 import { useQuestionControl } from '@/features/questions/useQuestionControl';
@@ -109,8 +110,8 @@ export const MessageBox = memo(function MessageBox({
         return { ok: false, said: true, error: 'This was not sent, because the command before it could not be denied.' };
       }
       if (sendBack && !uploadPayload) {
-        const refused = await sendBack(text.replace(/^\[voice\] /, ''));
-        return refused === null ? { ok: true } : { ok: false, said: true, error: refused };
+        const arrived = await sendBack(text.replace(/^\[voice\] /, ''));
+        return arrived ? { ok: true } : { ok: false, said: true, error: 'The task was not sent back. Your words are still here.' };
       }
     }
     return onSend(text, attachments, uploadPayload);
@@ -121,6 +122,7 @@ export const MessageBox = memo(function MessageBox({
     text: control.draft.freeText,
     secret: Boolean(control.question.isSecret),
     busy: control.busy,
+    locked: disconnected,
     ready: control.answered,
     label: control.mainLabel,
     write: control.write,
@@ -135,6 +137,7 @@ export const MessageBox = memo(function MessageBox({
   return (
     <div ref={foot} className="chat-foot" data-state={state}>
       <RuleNode className="left-0 top-0" />
+      {needs.toast && <div className="box-toast"><Toast control={needs.toast} /></div>}
       {state === 'working' && !needsYou && <LampStrip performanceMode={performanceMode} />}
       <div className="box surface-plate" data-line="field" data-edge={needsYou ? 'operator' : boxEdge(state)}>
         {over && !decidedHere.includes(over.approval.id) && <EndedCommand key={over.approval.id} ended={over} />}

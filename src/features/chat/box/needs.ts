@@ -6,6 +6,7 @@ import { useNativeApprovals } from '@/features/attention/useNativeApprovals';
 import { useGateway } from '@/contexts/GatewayContext';
 import { pendingForSession, type QuestionPrompt } from '@/features/questions/questionModel';
 import { useAskedQuestions } from '@/features/questions/QuestionsContext';
+import type { ToastControl } from '@/hooks/useToast';
 import type { TranscriptWaits } from '../transcript/run';
 
 /** A press that can fail: null when it went through, otherwise why not. */
@@ -30,8 +31,10 @@ export interface TaskReview {
   id: string;
   /** The first words of the result. */
   words?: string;
-  approve: Press;
-  sendBack: (note: string) => Promise<string | null>;
+  /** The task goes to Done. The toast says so and has the way back. */
+  approve: () => void;
+  /** The task goes back with a note, and its agent starts again. False when it did not get there. */
+  sendBack: (note: string) => Promise<boolean>;
 }
 
 /** Everything one chat waits for, or has to say, above its field. */
@@ -49,6 +52,8 @@ export interface ChatNeeds {
   reloadPlugins: () => void;
   failure?: RunFailure | null;
   review?: TaskReview | null;
+  /** Says above the box what an answer to a task did, with Undo. */
+  toast?: ToastControl;
 }
 
 const NO_QUESTIONS: readonly QuestionPrompt[] = [];
@@ -60,7 +65,9 @@ export function useChatNeeds(sessionKey: string, active: boolean): ChatNeeds {
   const disconnected = connectionState !== 'connected';
   const { approvals, ended, forget, reload } = useExecApprovals({ active, connected: !disconnected });
   const { plugins } = useNativeApprovals(active);
-  const asked = useMemo(() => (questions && sessionKey ? pendingForSession(questions, sessionKey) : NO_QUESTIONS), [questions, sessionKey]);
+  // A question stays in sight while the line is down, though nobody can answer it then
+  const known = questions?.known;
+  const asked = useMemo(() => (known && sessionKey ? pendingForSession({ prompts: known }, sessionKey) : NO_QUESTIONS), [known, sessionKey]);
   const waiting = useMemo(() => approvalsOfChat(sessionKey, approvals, plugins.rows), [sessionKey, approvals, plugins.rows]);
   const over = useMemo(() => ended.filter(({ approval }) => approval.sessionKey === sessionKey), [ended, sessionKey]);
   const commands = useMemo(() => ({ forget, reload }), [forget, reload]);

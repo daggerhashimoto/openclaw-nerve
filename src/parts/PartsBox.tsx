@@ -126,7 +126,7 @@ export function PartsBox() {
           </Plate>
         </div>
         <Plate name="to review">
-          <ReviewNeed agent={AGENT} review={{ id: 't', words: 'Two files changed, and the backup runs in a minute.', approve: async () => null, sendBack: async () => null }} />
+          <ReviewNeed agent={AGENT} review={{ id: 't', words: 'Two files changed, and the backup runs in a minute.', approve: nothing, sendBack: async () => true }} />
         </Plate>
         <Plate name="failed" edge="error">
           <FailedNeed agent={AGENT} failure={{ what: 'Backup', reason: 'The disk is full', again: { label: 'Run now', press: async () => 'The run did not start. Nothing was changed.' }, see: { label: 'See the cron', press: nothing } }} />

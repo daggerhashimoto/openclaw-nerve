@@ -60,7 +60,7 @@ function Box({ needs, ...props }: Shown) {
       {...props}
       needs={{
         approvals: [], ended: [], commands: { forget, reload }, reloadPlugins: vi.fn(), ...needs,
-        questions: questions ? pendingForSession(questions.state, CHAT) : [],
+        questions: questions ? pendingForSession({ prompts: questions.known ?? questions.state.prompts }, CHAT) : [],
       }}
     />
   );
@@ -155,7 +155,7 @@ describe('what the box is for', () => {
 });
 
 describe('a task to review', () => {
-  const review = (more = {}) => ({ id: 't', words: 'One file changed.', approve: vi.fn(async () => null), sendBack: vi.fn(async () => null), ...more });
+  const review = (more = {}) => ({ id: 't', words: 'One file changed.', approve: vi.fn(), sendBack: vi.fn(async () => true), ...more });
 
   it('approves, or sends back what is written', async () => {
     const task = review();
@@ -172,10 +172,10 @@ describe('a task to review', () => {
   });
 
   it('keeps the words when sending back fails, and still takes a command', async () => {
-    await show({ needs: { review: review({ sendBack: async () => 'The task was not sent back. It changed meanwhile.' }) } });
+    await show({ needs: { review: review({ sendBack: async () => false }) } });
     write('Name the test after the bug');
     press('Enter');
-    expect(await screen.findByText('The task was not sent back. It changed meanwhile.')).toBeInTheDocument();
+    expect(await screen.findByText('The task was not sent back. Your words are still here.')).toBeInTheDocument();
     expect(field()).toHaveValue('Name the test after the bug');
     write('');
     write('/status now');
@@ -292,6 +292,27 @@ describe('a question in the box', () => {
     press('Enter');
     expect(await screen.findByRole('alert')).toHaveTextContent('The answer was not accepted: the socket closed');
     expect(field()).toHaveValue('Medium');
+  });
+
+  it('stays in sight with what was written while the line is down, and can be answered after it', async () => {
+    const gateway = questionGateway([asks([size])] as Record<string, unknown>[]);
+    const at = (connection: 'connected' | 'reconnecting', epoch: number) => (
+      <gateway.Provider sessionKey={CHAT} connection={connection} epoch={epoch}><Box needs={{ disconnected: connection !== 'connected' }} /></gateway.Provider>
+    );
+    const { rerender } = render(at('connected', 1));
+    await screen.findByRole('button', { name: 'Skip' });
+    write('Medium');
+    rerender(at('reconnecting', 1));
+    expect(screen.getByText('How big?')).toBeInTheDocument();
+    expect(field()).toHaveValue('Medium');
+    expect(field()).toHaveAttribute('readonly');
+    expect(screen.getByRole('radio', { name: /Large/ })).toBeDisabled();
+    press('Enter');
+    rerender(at('connected', 2));
+    await waitFor(() => expect(button(/Submit answer/)).toBeEnabled());
+    expect(field()).toHaveValue('Medium');
+    press('Enter');
+    await waitFor(() => expect(gateway.sent()).toEqual([{ id: 'q', answers: { answers: { size: ['Medium'] } } }]));
   });
 
   it('still takes a command after a slash', async () => {

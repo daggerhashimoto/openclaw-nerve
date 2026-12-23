@@ -27,6 +27,30 @@
   .task-note {
     padding: 0 var(--panel-side) calc(18 * var(--u));
   }
+  /* What the agent asks, what it says beside it, and at the right the time left */
+  .task-question {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: calc(5 * var(--u)) calc(16 * var(--u));
+  }
+  .task-question > p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .task-question > .type-small {
+    flex-basis: 100%;
+    white-space: pre-wrap;
+  }
+  .task-asked {
+    flex: 1 1 calc(200 * var(--u));
+    font-family: var(--font-serif);
+    font-size: calc(18.4 * var(--u));
+    line-height: calc(28 * var(--u));
+    letter-spacing: 0;
+    color: var(--color-heading);
+    text-wrap: pretty;
+  }
   .task-title {
     display: block;
     width: 100%;

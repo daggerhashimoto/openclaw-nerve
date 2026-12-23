@@ -53,15 +53,11 @@ export function FailedNeed({ agent, failure }: { agent: BoxAgent; failure: RunFa
 
 /** The result of a task waits for the operator. What to change is written in the field below. */
 export function ReviewNeed({ agent, review }: { agent: BoxAgent; review: TaskReview }) {
-  const { busy, refused, go } = usePress(review.approve);
   return (
     <NeedFrame agent={agent} state="operator" title="Ready for your review" aria-label="Ready for your review" className="is-short">
       <div className="ok-foot">
-        <div className="ok-facts">
-          <p>{review.words}</p>
-          {refused && <p role="alert" className="type-small text-red-text">{refused}</p>}
-        </div>
-        <div className="ok-buttons"><Button variant="main" busy={busy} onClick={go}>Approve</Button></div>
+        <div className="ok-facts"><p>{review.words}</p></div>
+        <div className="ok-buttons"><Button variant="main" onClick={review.approve}>Approve</Button></div>
       </div>
     </NeedFrame>
   );

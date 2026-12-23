@@ -11,6 +11,8 @@ export interface FieldQuestion {
   /** Typed into a masked field, and into nothing else. */
   secret: boolean;
   busy: boolean;
+  /** Nothing can be written either: the store has let go of the question until the line is back. */
+  locked: boolean;
   /** Something is picked or written, or the question may stay empty. */
   ready: boolean;
   label: 'Next' | 'Submit answer';

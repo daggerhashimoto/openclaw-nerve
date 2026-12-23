@@ -20,14 +20,16 @@ export function cronFailure(job: CronJob): Omit<RunFailure, 'again' | 'see'> | n
 }
 
 /** The failed run of the cron whose chat this is. */
-export function useCronFailure(sessionKey: string, { active, running, onOpenCron }: {
+export function useCronFailure(sessionKey: string, { active, running, onOpenCron, shown }: {
   active: boolean;
   running: boolean;
   onOpenCron?: (id: string) => void;
+  /** The cron whose page stands beside the chat: there is no need to lead to it. */
+  shown?: string | null;
 }): RunFailure | null {
   const type = getSessionType(sessionKey);
   const id = type === 'cron' || type === 'cron-run' ? CRON_ID.exec(sessionKey)?.[1] : undefined;
-  const { jobs, runJob, fetchJobs } = useCrons({ active: active && id !== undefined, loadBadge: false });
+  const { jobs, runJob, fetchJobs } = useCrons({ active: active && id !== undefined });
 
   // A run has just ended here, so what is known of the job is from before it
   const [wasRunning, setWasRunning] = useState(running);
@@ -69,7 +71,7 @@ export function useCronFailure(sessionKey: string, { active, running, onOpenCron
           return null;
         },
       },
-      see: onOpenCron && { label: 'See the cron', press: () => onOpenCron(id) },
+      see: onOpenCron && shown !== id ? { label: 'See the cron', press: () => onOpenCron(id) } : undefined,
     };
-  }, [job, id, run, runJob, onOpenCron]);
+  }, [job, id, run, runJob, onOpenCron, shown]);
 }

@@ -160,7 +160,7 @@ function createTestBackNavigator() {
 
 /** The open question as the message box hands it to the field; its text lives with the question. */
 function asked(id: string, more: Partial<FieldQuestion> = {}): FieldQuestion {
-  return { id, text: '', secret: false, busy: false, ready: false, label: 'Submit answer', write: vi.fn(), next: vi.fn(), take: vi.fn(() => true), ...more };
+  return { id, text: '', secret: false, busy: false, locked: false, ready: false, label: 'Submit answer', write: vi.fn(), next: vi.fn(), take: vi.fn(() => true), ...more };
 }
 
 describe('InputBar', () => {

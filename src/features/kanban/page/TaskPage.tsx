@@ -202,7 +202,7 @@ function OpenTask({ task, board, refreshError, onRetry, keep, onClose, onOpenTas
         )}
         {state === 'working' && task.run?.status === 'running' && <SoFar run={task.run} agentName={agentName ?? 'the agent'} />}
         {questions.length > 0 && (
-          <PanelPart name="Question"><TaskQuestion prompts={questions} agentName={agentName ?? 'The agent'} /></PanelPart>
+          <PanelPart name="Question"><TaskQuestion prompts={questions} /></PanelPart>
         )}
         {task.result?.trim() && !working && (
           <PanelPart name="Result"><TaskText text={task.result} className="type-reading" /></PanelPart>

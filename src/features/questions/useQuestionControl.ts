@@ -63,8 +63,10 @@ export function useQuestionControl(prompts: readonly QuestionPrompt[], { selecte
 
   const { state } = api;
   const { id } = prompt;
-  const drafts = state.drafts[id];
-  const at = Math.min(state.steps[id] ?? 0, prompt.questions.length - 1);
+  // While the line is down the store holds what was written apart, until the question is back
+  const kept = state.kept?.[id];
+  const drafts = state.drafts[id] ?? kept?.drafts;
+  const at = Math.min(state.steps[id] ?? kept?.step ?? 0, prompt.questions.length - 1);
   const question = prompt.questions[at];
   const draft = drafts?.[question.questionId] ?? EMPTY_DRAFT;
   const count = prompt.questions.length;

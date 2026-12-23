@@ -1,7 +1,8 @@
 /** A live question store for tests: the real rules, with a gateway made of two functions. */
 import { act } from '@testing-library/react';
-import { useLayoutEffect, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { vi } from 'vitest';
+import { useKept } from '@/features/workspace/panel/useKept';
 import type { GatewayEvent } from '@/types';
 import { QuestionsContext } from './QuestionsContext';
 import { useQuestions, type QuestionsApi } from './useQuestions';
@@ -17,8 +18,17 @@ export function questionGateway(records: Record<string, unknown>[] = [], resolve
   };
   const latest: { api: QuestionsApi | null } = { api: null };
 
-  function Provider({ children, sessionKey, canResolve }: { children: ReactNode; sessionKey: string; canResolve?: boolean }) {
-    const api = useQuestions({ rpc, subscribe, connectionState: 'connected', currentSessionKey: sessionKey, canResolve });
+  function Provider({ children, sessionKey, canResolve, connection = 'connected', epoch }: {
+    children: ReactNode;
+    sessionKey: string;
+    canResolve?: boolean;
+    connection?: 'connected' | 'reconnecting';
+    /** Moves with every new connection. */
+    epoch?: number;
+  }) {
+    const live = useQuestions({ rpc, subscribe, connectionState: connection, connectionEpoch: epoch, viewerEpoch: 1, currentSessionKey: sessionKey, canResolve });
+    const known = useKept(live.state.prompts, connection === 'reconnecting');
+    const api = useMemo(() => ({ ...live, known }), [live, known]);
     useLayoutEffect(() => { latest.api = api; });
     return <QuestionsContext.Provider value={api}>{children}</QuestionsContext.Provider>;
   }

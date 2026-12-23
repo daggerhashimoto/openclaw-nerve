@@ -36,6 +36,16 @@ describe('the failed run of a cron, in its chat', () => {
     expect(other.result.current).toBeNull();
   });
 
+  it('leads to the cron’s page, unless that stands beside the chat already', async () => {
+    const onOpenCron = vi.fn();
+    const { result, rerender } = renderHook(({ shown }) => useCronFailure(CHAT, { active: true, running: false, onOpenCron, shown }), { initialProps: { shown: null as string | null } });
+    await pass(10);
+    result.current!.see!.press();
+    expect(onOpenCron).toHaveBeenCalledWith('job-1');
+    rerender({ shown: 'job-1' });
+    expect(result.current!.see).toBeUndefined();
+  });
+
   it('does not come back with the news of before when a run has just ended well', async () => {
     const { result, rerender } = open();
     await pass(10);

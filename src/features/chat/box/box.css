@@ -15,6 +15,15 @@
     position: relative;
   }
 
+  /* What was just done with a task, above the rule */
+  .box-toast {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    z-index: 5;
+  }
+
   /* === The lamp strip === */
   .lamp-strip {
     position: relative;

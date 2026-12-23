@@ -8,16 +8,18 @@ import type { RunFailure } from './needs';
 import { useCronFailure } from './useCronFailure';
 
 /** The last run of a chat failed: which, when, and how to try it again. */
-export function useRunFailure(sessionKey: string, { active, running, failedTurn, onOpenCron }: {
+export function useRunFailure(sessionKey: string, { active, running, failedTurn, onOpenCron, cronShown }: {
   active: boolean;
   /** A reply is on its way, so nothing before it counts. */
   running: boolean;
   /** The message that can be sent again. */
   failedTurn?: FailedTurn | null;
   onOpenCron?: (id: string) => void;
+  /** The cron whose page is open already. */
+  cronShown?: string | null;
 }): RunFailure | null {
   const { sessions, busyState, agentStatus } = useSessionContext();
-  const cron = useCronFailure(sessionKey, { active, running, onOpenCron });
+  const cron = useCronFailure(sessionKey, { active, running, onOpenCron, shown: cronShown });
   const type = getSessionType(sessionKey);
   const ofCron = type === 'cron' || type === 'cron-run';
   const session = ofCron ? undefined : sessions.find((row) => getSessionKey(row) === sessionKey);

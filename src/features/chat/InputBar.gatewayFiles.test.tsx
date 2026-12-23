@@ -355,7 +355,7 @@ describe('InputBar with a Gateway that takes files', () => {
         <InputBar
           onSend={vi.fn()}
          
-          question={{ id: 'q-secret', text: '', label: 'Submit answer', secret: true, busy: false, ready: false, write: vi.fn(), next: vi.fn(), take: vi.fn(() => true) }}
+          question={{ id: 'q-secret', text: '', label: 'Submit answer', secret: true, busy: false, locked: false, ready: false, write: vi.fn(), next: vi.fn(), take: vi.fn(() => true) }}
         />,
       );
 

@@ -105,6 +105,8 @@ import { sessionsAwaitingAnswer } from '@/features/questions/questionModel';
 import { transcriptWaits, useChatNeeds } from '@/features/chat/box/needs';
 import { useRunFailure } from '@/features/chat/box/useRunFailure';
 import { useTaskReview } from '@/features/chat/box/useTaskReview';
+import { useOpenCronPage } from '@/features/chat/box/useOpenCronPage';
+import { useToast } from '@/hooks/useToast';
 import { fetchGatewayRoute, useGatewayLacks, useSubagentSpawnAbsent, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 // Lazy-loaded features (not needed in initial bundle)
@@ -214,9 +216,11 @@ function LiveChatPanel({ tasks, onOpenCron, ...props }: LiveChatPanelProps) {
   const stream = useChatStream();
   const { roomKey = '', backEnabled = true, isGenerating: running, failedTurn } = props;
   const waiting = useChatNeeds(roomKey, backEnabled);
-  const failure = useRunFailure(roomKey, { active: backEnabled, running, failedTurn, onOpenCron });
-  const review = useTaskReview(roomKey, tasks && backEnabled);
-  const needs = useMemo(() => ({ ...waiting, failure, review }), [waiting, failure, review]);
+  const cronShown = useOpenCronPage();
+  const failure = useRunFailure(roomKey, { active: backEnabled, running, failedTurn, onOpenCron, cronShown });
+  const toast = useToast();
+  const review = useTaskReview(roomKey, tasks && backEnabled, toast.show);
+  const needs = useMemo(() => ({ ...waiting, failure, review, toast }), [waiting, failure, review, toast]);
   const waits = useMemo(() => transcriptWaits(waiting), [waiting]);
   return <ChatPanel {...props} {...stream} waits={waits} needs={needs} />;
 }

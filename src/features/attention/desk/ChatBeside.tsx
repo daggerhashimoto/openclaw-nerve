@@ -10,6 +10,7 @@ import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { describeAgentParty } from '@/features/chat/agentMessages';
 import { transcriptWaits, useChatNeeds } from '@/features/chat/box/needs';
+import { composerDraftFor } from '@/features/chat/composerDrafts';
 import { RunClock } from '@/features/chat/components/RunClock';
 import { HandedChat } from '@/features/chat/HandedChat';
 import { buildUserMessage } from '@/features/chat/operations/sendMessage';
@@ -166,16 +167,18 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
   const { rpc } = useGateway();
   const questions = useQuestionsContext();
   const control = useQuestionControl(needs.questions, { disabled: needs.disconnected || needs.readOnlyQuestions });
-  const asks = control && !needs.readOnlyQuestions ? control : null;
   const busy = useReplyBusy(replies.store, sessionKey);
   const [draft, setDraft] = useState('');
+  // Words that were there before the question came are a message, and stay one
+  const waits = control && !needs.readOnlyQuestions ? control : null;
+  const asks = draft.trim() ? null : waits;
   const [error, setError] = useState<string | null>(null);
   const text = asks ? asks.draft.freeText : draft;
   const command = needs.approvals.find((one) => one.kind === 'command');
   const sending = useRef(false);
   // A press that was on its way when something came up was not meant for it
   const cameAt = useRef(0);
-  const what = `${command?.id} ${asks ? questionStands(asks) : ''}`;
+  const what = `${command?.id} ${waits ? questionStands(waits) : ''}`;
   useEffect(() => { cameAt.current = performance.now(); }, [what]);
   const shown = useRef(true);
   useEffect(() => {
@@ -200,6 +203,18 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
     }
   }
 
+  /** What was not sent stays with its chat: here, or in its own message box once this one was closed. */
+  function giveBack(written: string, why: string) {
+    if (shown.current) {
+      onSending(null);
+      setError(why);
+      return;
+    }
+    const box = composerDraftFor(sessionKey);
+    const { text: before } = box.read();
+    box.update({ text: before.trim() ? `${before}\n\n${written}` : written, attachmentError: why });
+  }
+
   async function sendMessage(isFresh: boolean) {
     setError(null);
     const written = draft;
@@ -207,8 +222,7 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
     // What was decided here goes out in the order it was made, before anything else is said
     const stuck = await replies.store.settle(sessionKey);
     if (stuck !== null) {
-      onSending(null);
-      setError(`This was not sent, because what you decided before it did not go through. ${stuck}`);
+      giveBack(written, `This was not sent, because what you decided before it did not go through. ${stuck}`);
       return;
     }
     // Something else is asked of the agent, so the command it waits with does not run
@@ -217,8 +231,7 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
         await resolveApproval(rpc, command.id, 'deny', 'withdrawn');
         needs.commands.forget(command.id);
       } catch {
-        onSending(null);
-        setError('This was not sent, because the command before it could not be denied.');
+        giveBack(written, 'This was not sent, because the command before it could not be denied.');
         return;
       }
     }
@@ -229,9 +242,7 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
       onSent();
       return;
     }
-    onSending(null);
-    const why = replies.store.get(sessionKey)?.error;
-    setError(why ?? 'This was not sent. Your words are still here.');
+    giveBack(written, replies.store.get(sessionKey)?.error ?? 'This was not sent. Your words are still here.');
   }
 
   // The answer of the run stands in the transcript; the store has nothing more to keep of it
@@ -258,6 +269,7 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
     <div className="desk-beside-foot">
       {asks && <p className="sr-only" role="status">{`${name} waits for an answer: ${asks.question.question}`}</p>}
       {(error ?? asks?.error) && <p role="alert" className="type-small text-red-text">{error ?? asks?.error}</p>}
+      {waits && !asks && <p role="status" className="type-small">{name} asks something. What you wrote goes out as a message, and not as the answer.</p>}
       {asks?.notice && <p role="status" className="type-small text-operator-text">{asks.notice}</p>}
       <form className="surface-plate desk-ask-plate is-reply" data-line="field" data-question={asks?.prompt.id} onSubmit={(event) => {
         event.preventDefault();

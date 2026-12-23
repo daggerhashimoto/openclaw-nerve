@@ -638,7 +638,20 @@ export function FileTreePanel({
     return data;
   }, [onPathChangeStart, workspaceAgentId]);
 
+  /** Gives the focus to a row, after what had it here has gone. Somebody who moved on meanwhile keeps theirs. */
+  const takeFocus = useCallback((path: string | undefined) => {
+    const active = document.activeElement;
+    if (path !== undefined && (!active || active === document.body || active.closest('[data-files], [role="menu"], [role="dialog"]'))) setFocusPath(path);
+  }, []);
+  /** For a row that is about to go: the one beside it takes the focus afterwards. */
+  const focusBeside = useCallback((path: string) => {
+    const at = flatRows.findIndex((row) => row.entry.path === path);
+    const beside = (flatRows[at + 1] ?? flatRows[at - 1])?.entry.path;
+    return () => takeFocus(beside);
+  }, [flatRows, takeFocus]);
+
   const runMove = useCallback(async (sourcePath: string, targetDirPath: string) => {
+    const focusNext = focusBeside(sourcePath);
     try {
       // Dragging onto .trash behaves like explicit trash action.
       if (targetDirPath === '.trash' && !sourcePath.startsWith('.trash/')) {
@@ -649,6 +662,7 @@ export function FileTreePanel({
             targetDirPath: '.trash',
           });
           applyPathChange(result.from, result.to, workspaceAgentId);
+          focusNext();
           onRemapOpenPaths?.(result.from, result.to, workspaceAgentId);
           selectFile(result.to, workspaceAgentId);
           showToastForAgent(workspaceAgentId, { type: 'success', message: `Moved ${basename(result.from)} to .trash` }, 3000);
@@ -658,6 +672,7 @@ export function FileTreePanel({
         const result = await postFileOp<FileOpResult>('/api/files/trash', { path: sourcePath });
         onCloseOpenPaths?.(result.from, workspaceAgentId);
         applyPathChange(result.from, result.to, workspaceAgentId);
+        focusNext();
         showToastForAgent(
           workspaceAgentId,
           {
@@ -676,6 +691,7 @@ export function FileTreePanel({
         targetDirPath,
       });
       applyPathChange(result.from, result.to, workspaceAgentId);
+      focusNext();
       onRemapOpenPaths?.(result.from, result.to, workspaceAgentId);
       selectFile(result.to, workspaceAgentId);
       showToastForAgent(workspaceAgentId, { type: 'success', message: `Moved ${basename(result.from)}` }, 3000);
@@ -683,7 +699,7 @@ export function FileTreePanel({
       const message = err instanceof Error ? err.message : 'Move failed';
       showToastForAgent(workspaceAgentId, { type: 'error', message }, 4500);
     }
-  }, [applyPathChange, onCloseOpenPaths, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId, workspaceInfo]);
+  }, [focusBeside, applyPathChange, onCloseOpenPaths, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId, workspaceInfo]);
 
   const canDropToTarget = useCallback((source: TreeEntry, targetDirPath: string): boolean => {
     if (source.path === '.trash') return false;
@@ -828,16 +844,6 @@ export function FileTreePanel({
     }
   }, [applyPathChange, clearRenameIfCurrent, onRemapOpenPaths, postFileOp, renameState, selectFile, showToastForAgent]);
 
-  /** The row beside the one that is about to go takes the focus, unless somebody has moved on by then. */
-  const focusBeside = useCallback((path: string) => {
-    const at = flatRows.findIndex((row) => row.entry.path === path);
-    const beside = (flatRows[at + 1] ?? flatRows[at - 1])?.entry.path;
-    return () => {
-      const active = document.activeElement;
-      if (beside !== undefined && (!active || active === document.body || active.closest('[data-files], [role="menu"], [role="dialog"]'))) setFocusPath(beside);
-    };
-  }, [flatRows]);
-
   const moveToTrash = useCallback(async (entry: TreeEntry) => {
     const targetAgentId = workspaceAgentId;
     const originatingContextMenu = visibleContextMenu?.entry.path === entry.path
@@ -912,12 +918,13 @@ export function FileTreePanel({
       applyPathChange(result.from, result.to, targetAgentId);
       onRemapOpenPaths?.(result.from, result.to, targetAgentId);
       selectFile(result.to, targetAgentId);
+      takeFocus(result.to);
       showToastForAgent(targetAgentId, { type: 'success', message: `Restored ${basename(result.to)}` }, 3000);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Restore failed';
       showToastForAgent(targetAgentId, { type: 'error', message }, 4500);
     }
-  }, [applyPathChange, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId]);
+  }, [takeFocus, applyPathChange, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId]);
 
   const handleUndoToast = useCallback(async () => {
     if (!visibleToast || visibleToast.type !== 'undo') return;

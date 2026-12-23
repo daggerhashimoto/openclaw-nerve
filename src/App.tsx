@@ -428,9 +428,9 @@ export default function App({ onLogout }: AppProps) {
     filesToolPressed.current = true;
     toggleFiles();
   }, [toggleFiles]);
-  /** Hides Files, or shows them. What had the focus in them goes, so the way back to them takes it. */
+  /** Hides Files, or shows them. Whatever had the focus and goes with that hands it to the way back. */
   const changeFiles = useCallback((shown: boolean) => {
-    if (!shown && document.activeElement?.closest('[data-files]')) filesToolPressed.current = true;
+    if (document.activeElement?.closest(shown ? '[data-files-tool]' : '[data-files]')) filesToolPressed.current = true;
     setFilesShown(shown);
   }, [setFilesShown]);
   const toggleFilesByKey = useCallback(() => changeFiles(!filesShown), [changeFiles, filesShown]);

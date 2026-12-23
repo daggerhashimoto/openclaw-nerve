@@ -1428,6 +1428,29 @@ describe('FileTreePanel', () => {
   });
 
   describe('workspace-scoped ephemeral state', () => {
+    it.each([
+      ['Enter', 'GUIDE.md'],
+      ['Escape', 'README.md'],
+    ])('gives the focus back to the row when a rename ends with %s', async (key, name) => {
+      const entries = (file: string) => [
+        { name: file, path: file, type: 'file' as const, children: null },
+        { name: 'src', path: 'src', type: 'directory' as const, children: null },
+      ];
+      mockUseFileTree.mockReturnValue({ ...defaultMockHook, entries: entries('README.md') });
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        mockUseFileTree.mockReturnValue({ ...defaultMockHook, entries: entries('GUIDE.md') });
+        return new Response(JSON.stringify({ ok: true, from: 'README.md', to: 'GUIDE.md' }));
+      }));
+      render(<FileTreePanel workspaceAgentId="agent-a" onOpenFile={mockOnOpenFile} onRemapOpenPaths={mockOnRemapOpenPaths} onCloseOpenPaths={mockOnCloseOpenPaths} collapsed={false} onHide={vi.fn()} />);
+      fireEvent.contextMenu(screen.getByText('README.md'), new MouseEvent('contextmenu', { bubbles: true }));
+      fireEvent.click(await screen.findByText('Rename'));
+      const field = screen.getByDisplayValue('README.md');
+      field.focus();
+      fireEvent.change(field, { target: { value: 'GUIDE.md' } });
+      fireEvent.keyDown(field, { key });
+      await waitFor(() => expect(document.querySelector(`[data-tree-path="${name}"]`)).toHaveFocus());
+    });
+
     it('drops an in-progress rename immediately when switching to another workspace with the same path', async () => {
       mockUseFileTree.mockReturnValue({
         ...defaultMockHook,

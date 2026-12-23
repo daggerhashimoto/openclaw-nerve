@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { Loader2, Mic, Square, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { Pane } from '@/components/ui/Pane';
+import { Keycap } from '@/components/ui/Keycap';
+import { ToolButton } from '@/components/ui/ToolButton';
+import { WordButton } from '@/components/ui/WordButton';
 import { useSettings } from '@/contexts/SettingsContext';
 import { isVoiceCallActive, subscribeVoiceCallActive } from '@/features/voice-call/voiceCallActive';
 import { useVoiceInput } from '@/features/voice/useVoiceInput';
@@ -135,7 +138,7 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
     : recording ? 'Stop dictating'
     : transcribing ? 'Transcribing'
     : 'Dictate';
-  const error = failed ? 'Could not save this note. Your text is still here, so try again in a moment.' : voice.error;
+  const error = failed ? 'The note was not saved. Your text is still here, so try again in a moment.' : voice.error;
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -146,7 +149,7 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
         // leaves visible. With a mouse and room for it, it opens at the command palette's height
         // (keep the media query in step with useKeyboardCenter).
         style={keyboardCenter}
-        className="flex flex-col scratchpad-scroll gap-0 rounded-[4px] p-0 top-[var(--note-center,calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2))] max-h-[calc(var(--note-room,100dvh)-2rem-env(safe-area-inset-top,0px)-var(--note-bottom-inset,env(safe-area-inset-bottom,0px)))] sm:max-w-[36rem] [@media(min-width:640px)_and_(pointer:fine)]:top-[max(4rem,15vh)] [@media(min-width:640px)_and_(pointer:fine)]:max-h-[calc(100dvh-max(4rem,15vh)-1rem-env(safe-area-inset-bottom,0px))] [@media(min-width:640px)_and_(pointer:fine)]:translate-y-0"
+        className="note-window flex flex-col gap-0 p-0 top-[var(--note-center,calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2))] max-h-[calc(var(--note-room,100dvh)-2rem-env(safe-area-inset-top,0px)-var(--note-bottom-inset,env(safe-area-inset-bottom,0px)))] sm:max-w-[36rem] [@media(min-width:640px)_and_(pointer:fine)]:top-[max(4rem,15vh)] [@media(min-width:640px)_and_(pointer:fine)]:max-h-[calc(100dvh-max(4rem,15vh)-1rem-env(safe-area-inset-bottom,0px))] [@media(min-width:640px)_and_(pointer:fine)]:translate-y-0"
         onOpenAutoFocus={(event) => {
           // Earlier than this, focus can still be in the command palette that opened the box.
           const active = document.activeElement;
@@ -175,39 +178,37 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
           readOnly={saving}
           label="Note"
           placeholder="Write a note"
-          className="flex min-h-0 flex-auto flex-col"
+          bare
+          className="min-h-0 flex-auto"
           // Shrink cleanly inside the flex dialog on short keyboard viewports so Save never scrolls off.
-          textClassName="max-h-[40dvh] min-h-[clamp(0px,calc(var(--note-room,100dvh)-11rem),4.8rem)] text-[1rem] leading-normal"
+          textClassName="max-h-[40dvh] min-h-[clamp(0px,calc(var(--note-room,100dvh)-11rem),5.2rem)]"
           header={(
-            <div className="flex min-h-[var(--row-unit)] shrink-0 items-center gap-2 pl-3 pr-1 pt-1 max-sm:min-h-[44px]">
-              <Pane state="off" size="sm" className="nerve-window-pane" />
-              <DialogTitle className="text-[0.867rem] font-semibold leading-normal">New note</DialogTitle>
+            <div className="note-head">
+              <DialogTitle className="type-card whitespace-nowrap">New note</DialogTitle>
               {onShowNotes && (
-                <button
-                  type="button"
+                <WordButton
+                  className="type-small ml-auto whitespace-nowrap"
                   onClick={() => {
                     onShowNotes(returnTo.current);
                     if (!dictating) returnTo.current = null;
                   }}
-                  className="scratchpad-text-action ml-auto"
                 >
                   All notes
-                </button>
+                </WordButton>
               )}
-              <button type="button" onClick={onClose} aria-label="Close" className={`shell-icon-button ${onShowNotes ? '' : 'ml-auto'}`}>
-                <X size={16} aria-hidden="true" />
-              </button>
+              <ToolButton icon={X} label="Close" className={onShowNotes ? undefined : 'ml-auto'} onClick={onClose} />
             </div>
           )}
         >
           {recording && voice.interimTranscript && (
-            <p className="max-h-[6rem] overflow-y-auto scratchpad-scroll px-3 pb-2 text-[0.867rem] text-muted-foreground">{voice.interimTranscript}</p>
+            <p className="type-small max-h-[6rem] overflow-y-auto px-(--note-side) pb-[0.5333rem] [scrollbar-gutter:auto]!">{voice.interimTranscript}</p>
           )}
-          {error && <p role="alert" className="shrink-0 px-3 pb-2 text-[0.8rem] text-destructive">{error}</p>}
+          {error && <p role="alert" className="type-small shrink-0 px-(--note-side) pb-[0.5333rem] text-red-text">{error}</p>}
           <LengthNote length={length} />
-          <div className="flex shrink-0 items-center gap-2 px-1 pb-1">
-            <button
-              type="button"
+          <div className="note-foot shrink-0">
+            <ToolButton
+              icon={recording ? Square : transcribing || voice.isStarting ? Loader2 : Mic}
+              label={micLabel}
               // The caret stays in the note, where Enter ends the recording.
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
@@ -216,33 +217,29 @@ export function CaptureDialog({ agentName, suspended = false, onClose, onShowNot
                 else if (!saving) void voice.startRecording();
               }}
               disabled={saving || callActive || transcribing || voice.isStarting}
-              aria-label={micLabel}
-              aria-pressed={recording}
-              title={micLabel}
-              data-active={recording ? 'true' : undefined}
-              className={`shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-60 ${recording ? 'text-operator-text' : ''}`}
-            >
-              {transcribing || voice.isStarting ? <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-                : recording ? <Square size={14} fill="currentColor" aria-hidden="true" />
-                : <Mic size={16} aria-hidden="true" />}
-            </button>
-            <span role="status" className="min-w-0 truncate text-[0.8rem] text-muted-foreground">
-              {recording ? 'Recording. Enter puts the words in the note.' : transcribing ? 'Transcribing' : ''}
+              pressed={recording}
+              className={recording ? 'text-live-text [&>svg]:fill-current' : transcribing || voice.isStarting ? '[&>svg]:animate-spin' : undefined}
+            />
+            <span role="status" className="type-small min-w-0 truncate">
+              {recording ? 'Recording. Enter puts the words in the note.' : transcribing ? 'Writing down what you said' : ''}
             </span>
             {!dictating && (
-              <span className="ml-auto hidden shrink-0 items-center gap-2.5 text-[0.8rem] text-muted-foreground sm:inline-flex [@media(pointer:coarse)]:hidden">
-                <span className="inline-flex items-center gap-1"><kbd className="cockpit-kbd">⇧ Enter</kbd> new line</span>
-                <span className="inline-flex items-center gap-1"><kbd className="cockpit-kbd">Esc</kbd> close</span>
+              <span className="type-small ml-auto hidden shrink-0 items-center gap-[0.8rem] sm:inline-flex [@media(pointer:coarse)]:hidden">
+                <span className="inline-flex items-center gap-[0.3333rem]"><Keycap>⇧↵</Keycap>new line</span>
+                <span className="inline-flex items-center gap-[0.3333rem]"><Keycap>Esc</Keycap>close</span>
               </span>
             )}
-            <button
-              type="button"
+            <Button
+              variant="main"
+              size="row"
+              keycap="↵"
+              busy={saving}
+              disabled={!saving && !canSave}
               onClick={() => void save()}
-              disabled={!canSave}
-              className={`send-btn inline-flex min-h-8 shrink-0 items-center rounded-[3px] bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100 max-sm:min-h-[44px] ${dictating ? 'ml-auto' : 'max-sm:ml-auto [@media(pointer:coarse)]:ml-auto'}`}
+              className={dictating ? 'ml-auto' : 'max-sm:ml-auto [@media(pointer:coarse)]:ml-auto'}
             >
               Save
-            </button>
+            </Button>
           </div>
         </NoteField>
       </DialogContent>

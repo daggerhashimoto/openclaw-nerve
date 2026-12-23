@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { WordButton } from '@/components/ui/WordButton';
 import { LengthNote } from './LengthNote';
 import { NoteField } from './NoteField';
 import { editConflicts, notesStore } from './notesStore';
@@ -24,7 +26,7 @@ export function NoteRow({ row, edit, busy, problem }: NoteRowProps) {
         : row.note ? <ReadNote note={row.note} busy={busy} />
         : row.unsent ? <UnsentNote unsent={row.unsent} />
         : null}
-      {problem && <p role="alert" className="pt-1 text-[0.8rem] text-destructive">{problem}</p>}
+      {problem && <p role="alert" className="type-small pt-[0.2667rem] text-red-text">{problem}</p>}
     </li>
   );
 }
@@ -34,13 +36,13 @@ function NoteText({ text }: { text: string }) {
   const long = text.length > LONG_NOTE_CHARS || text.split('\n').length > LONG_NOTE_LINES;
   return (
     <>
-      <p className={`whitespace-pre-wrap break-words text-[0.933rem] leading-normal text-foreground ${long && !whole ? 'line-clamp-[8]' : ''}`}>
+      <p className={`type-text whitespace-pre-wrap break-words leading-[1.4667rem] ${long && !whole ? 'line-clamp-[8]' : ''}`}>
         {text}
       </p>
       {long && (
-        <button type="button" className="scratchpad-text-action" aria-expanded={whole} onClick={() => setWhole(!whole)}>
-          {whole ? 'Show less' : 'Show all'}
-        </button>
+        <p className="type-small">
+          <WordButton aria-expanded={whole} onClick={() => setWhole(!whole)}>{whole ? 'Show less' : 'Show all'}</WordButton>
+        </p>
       )}
     </>
   );
@@ -58,28 +60,28 @@ function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
     <>
       <NoteText text={note.text} />
       <div className="scratchpad-row-foot">
-        <span className="scratchpad-row-meta">
-          <time dateTime={new Date(note.createdAt).toISOString()} className="font-mono tabular">{noteTime(note.createdAt)}</time>
-          {note.pinned && ' · Pinned'}
+        <span className="scratchpad-row-meta type-small">
+          <time dateTime={new Date(note.createdAt).toISOString()} className="type-mono">{noteTime(note.createdAt)}</time>
+          {note.pinned && ', pinned'}
         </span>
         {deleteVersion !== null ? (
           <ConfirmDelete busy={busy} onDelete={() => void confirmDelete()} onKeep={() => setDeleteVersion(null)} />
         ) : (
-          <div className="scratchpad-row-actions">
+          <div className="scratchpad-row-actions type-small">
             {archived ? (
               <>
-                <button type="button" className="scratchpad-text-action" onClick={() => setDeleteVersion(note.version)}>Delete</button>
-                <Button variant="outline" size="small" className="max-sm:h-[44px] max-sm:px-3.5" onClick={() => void notesStore.setArchived(note.id, false)}>
+                <WordButton onClick={() => setDeleteVersion(note.version)}>Delete</WordButton>
+                <Button size="small" onClick={() => void notesStore.setArchived(note.id, false)}>
                   Restore
                 </Button>
               </>
             ) : (
               <>
-                <button type="button" className="scratchpad-text-action" onClick={() => void notesStore.setPinned(note.id, !note.pinned)}>
+                <WordButton onClick={() => void notesStore.setPinned(note.id, !note.pinned)}>
                   {note.pinned ? 'Unpin' : 'Pin'}
-                </button>
-                <button type="button" className="scratchpad-text-action" onClick={() => void notesStore.setArchived(note.id, true)}>Archive</button>
-                <Button variant="outline" size="small" className="max-sm:h-[44px] max-sm:px-3.5" onClick={() => notesStore.startEdit(note.id)}>
+                </WordButton>
+                <WordButton onClick={() => void notesStore.setArchived(note.id, true)}>Archive</WordButton>
+                <Button size="small" onClick={() => notesStore.startEdit(note.id)}>
                   Edit
                 </Button>
               </>
@@ -93,10 +95,10 @@ function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
 
 function ConfirmDelete({ busy, onDelete, onKeep }: { busy: boolean; onDelete: () => void; onKeep: () => void }) {
   return (
-    <div role="group" aria-label="Delete this note for good?" className="ml-auto flex items-center gap-2">
-      <span className="text-[0.8rem] text-foreground">Delete for good?</span>
-      <button type="button" autoFocus disabled={busy} className="scratchpad-text-action" onClick={onKeep}>Keep</button>
-      <Button variant="danger" size="small" className="max-sm:h-[44px] max-sm:px-3.5" disabled={busy} onClick={onDelete}>Delete</Button>
+    <div role="group" aria-label="Delete this note for good?" className="type-small ml-auto flex items-center gap-[0.8rem]">
+      <span className="text-foreground">Delete it for good?</span>
+      <WordButton autoFocus disabled={busy} onClick={onKeep}>Keep</WordButton>
+      <Button variant="danger" size="small" disabled={busy} onClick={onDelete}>Delete</Button>
     </div>
   );
 }
@@ -107,16 +109,16 @@ function UnsentNote({ unsent }: { unsent: NonNullable<PadRow['unsent']> }) {
     <>
       <NoteText text={unsent.text} />
       <div className="scratchpad-row-foot">
-        <span className="scratchpad-row-meta">
-          <time dateTime={new Date(unsent.createdAt).toISOString()} className="font-mono tabular">{noteTime(unsent.createdAt)}</time>
-          {unsent.refused ? ' · Nerve did not accept this note' : unsent.waiting ? ' · Waiting to sync' : ''}
+        <span className="scratchpad-row-meta type-small">
+          <time dateTime={new Date(unsent.createdAt).toISOString()} className="type-mono">{noteTime(unsent.createdAt)}</time>
+          {unsent.refused ? ', Nerve did not accept this note' : unsent.waiting ? ', not sent yet' : ''}
         </span>
         {unsent.refused && (confirming ? (
           <ConfirmDelete busy={false} onDelete={() => void notesStore.remove(unsent.id)} onKeep={() => setConfirming(false)} />
         ) : (
-          <div className="scratchpad-row-actions">
-            <button type="button" className="scratchpad-text-action" onClick={() => setConfirming(true)}>Delete</button>
-            <Button variant="outline" size="small" className="max-sm:h-[44px] max-sm:px-3.5" onClick={() => void notesStore.resend(unsent.id)}>Try again</Button>
+          <div className="scratchpad-row-actions type-small">
+            <WordButton onClick={() => setConfirming(true)}>Delete</WordButton>
+            <Button size="small" onClick={() => void notesStore.resend(unsent.id)}>Try again</Button>
           </div>
         ))}
       </div>
@@ -148,39 +150,33 @@ function EditNote({ id, note, edit, busy }: { id: string; note?: Note; edit: Not
       label="Edit note"
       readOnly={busy}
       autoFocus={autoFocus}
-      textClassName="max-h-[50dvh] text-[0.933rem] leading-normal"
+      textClassName="max-h-[50dvh]"
     >
       <LengthNote length={length} />
       {!settled && (
-        <div role="alert" className="px-3 pb-2 text-[0.867rem] text-foreground">
+        <div role="alert" className="type-text px-(--note-side) pb-[0.5333rem]">
           <p>{newer ? 'This note was changed on another device to:' : 'This note was deleted on another device.'}</p>
           {newer && (
-            <p className="mt-1 max-h-[12rem] overflow-y-auto scratchpad-scroll whitespace-pre-wrap break-words border-l border-pane-edge pl-2 text-muted-foreground">{newer.text}</p>
+            <p className="mt-[0.2667rem] max-h-[12rem] overflow-y-auto whitespace-pre-wrap break-words border-l border-edge pl-[0.6667rem] text-muted-foreground [scrollbar-gutter:auto]!">{newer.text}</p>
           )}
         </div>
       )}
-      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-2 pb-2">
+      <div className="note-foot">
         {activeDeleteVersion !== null ? (
           <ConfirmDelete busy={busy} onDelete={() => void confirmDelete()} onKeep={() => setDeleteVersion(null)} />
         ) : settled ? (
           <>
-            <button type="button" className="scratchpad-text-action mr-auto" onClick={() => setDeleteVersion(note.version)}>Delete</button>
-            <button type="button" className="scratchpad-text-action" onClick={() => notesStore.dropEdit(id)}>Cancel</button>
-            <Button variant="outline" size="small" className="max-sm:h-[44px] max-sm:px-3.5" disabled={!canSave} onClick={() => void notesStore.saveEdit(id)}>
-              Save
-            </Button>
+            <Button variant="main" size="row" keycap="↵" disabled={!canSave} onClick={() => void notesStore.saveEdit(id)}>Save</Button>
+            <Button variant="quiet" size="row" onClick={() => notesStore.dropEdit(id)}>Cancel</Button>
+            <Button variant="quiet" size="row" className="ml-auto" onClick={() => setDeleteVersion(note.version)}><Trash2 aria-hidden="true" />Delete</Button>
           </>
         ) : (
           <>
-            <button type="button" className="scratchpad-text-action" disabled={busy} onClick={() => notesStore.dropEdit(id)}>Discard mine</button>
-            {newer && (
-              <button type="button" className="scratchpad-text-action" disabled={!canSave} onClick={() => void notesStore.saveEditOverNewer(id)}>
-                Replace it with mine
-              </button>
-            )}
-            <Button variant="outline" size="small" className="max-sm:h-[44px] max-sm:px-3.5" disabled={!canSave} onClick={() => void notesStore.saveEditAsNew(id)}>
+            <Button variant="main" size="row" disabled={!canSave} onClick={() => void notesStore.saveEditAsNew(id)}>
               {newer ? 'Keep both' : 'Save as a new note'}
             </Button>
+            {newer && <Button size="row" disabled={!canSave} onClick={() => void notesStore.saveEditOverNewer(id)}>Replace it with mine</Button>}
+            <Button variant="quiet" size="row" disabled={busy} onClick={() => notesStore.dropEdit(id)}>Discard mine</Button>
           </>
         )}
       </div>

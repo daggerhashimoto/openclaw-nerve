@@ -1,5 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Plus, Search, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Choice } from '@/components/ui/Choice';
+import { Input } from '@/components/ui/input';
+import { Keycap } from '@/components/ui/Keycap';
+import { ToolButton } from '@/components/ui/ToolButton';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { isModalDialogOpen } from '@/lib/modalDialog';
@@ -73,7 +78,7 @@ function PadScreen({ onClose, onNewNote, returnFocusRef, filters }: PadViewProps
           restoreFocus(returnFocusRef);
         }}
       >
-        <PadContents filters={filters} onClose={onClose} onNewNote={onNewNote} title={<DialogTitle className="text-[0.867rem] font-semibold leading-normal">Notes</DialogTitle>} />
+        <PadContents filters={filters} onClose={onClose} onNewNote={onNewNote} title={<DialogTitle className="type-card">Notes</DialogTitle>} />
       </DialogContent>
     </Dialog>
   );
@@ -114,13 +119,13 @@ function PadDock({ placement, callActive = false, onClose, onNewNote, returnFocu
         ref={panelRef}
         aria-label="Notes"
         tabIndex={-1}
-        className={`scratchpad-panel ${placement === 'over' ? 'nerve-drawer' : ''}`}
+        className="scratchpad-panel"
         onFocus={(event) => {
           // Coming from the room again: that is the place to return to now.
           rememberFocus(returnFocusRef, event.currentTarget, event.relatedTarget);
         }}
       >
-        <PadContents filters={filters} onClose={onClose} onNewNote={onNewNote} searchRef={searchRef} title={<h2 className="panel-label">Notes</h2>} />
+        <PadContents filters={filters} onClose={onClose} onNewNote={onNewNote} searchRef={searchRef} title={<h2 className="type-card">Notes</h2>} />
       </aside>
     </div>
   );
@@ -155,43 +160,38 @@ function PadContents({ title, onClose, onNewNote, searchRef, filters }: PadConte
 
   return (
     <>
-      <div className="panel-header max-sm:min-h-[2.933rem]">
+      <div className="column-head scratchpad-head" data-column-head="">
         {title}
-        <div className="ml-auto flex items-center gap-1">
-          <button type="button" className="shell-icon-button" onClick={onNewNote} aria-label="New note" title="New note (⌘J)">
-            <Plus size={16} aria-hidden="true" />
-          </button>
-          <button type="button" className="shell-icon-button" onClick={onClose} aria-label="Close notes" title="Close notes">
-            <X size={16} aria-hidden="true" />
-          </button>
+        <div className="ml-auto flex items-center">
+          <ToolButton icon={Plus} label="New note" title="New note (⌘J)" onClick={onNewNote} />
+          <ToolButton icon={X} label="Close notes" onClick={onClose} />
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-        <div className="relative min-w-0 flex-1">
-          <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input
-            ref={searchRef}
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            aria-label={archived ? 'Search archived notes' : 'Search notes'}
-            placeholder="Search"
-            autoComplete="off"
-            className="cockpit-input h-[2.133rem] w-full pl-8 max-sm:h-[44px]"
-          />
-        </div>
-        <div role="group" aria-label="Which notes" className="seg-track shrink-0">
-          <button type="button" className="shell-chip" aria-pressed={!archived} data-active={!archived} onClick={() => setArchived(false)}>Current</button>
-          <button type="button" className="shell-chip" aria-pressed={archived} data-active={archived} onClick={() => setArchived(true)}>Archived</button>
-        </div>
+      <div className="scratchpad-bar">
+        <Input
+          ref={searchRef}
+          icon={Search}
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          aria-label={archived ? 'Search archived notes' : 'Search notes'}
+          placeholder="Search notes"
+          autoComplete="off"
+        />
+        <Choice
+          label="Which notes"
+          value={archived ? 'archived' : 'current'}
+          onChange={(which) => setArchived(which === 'archived')}
+          options={[{ value: 'current', label: 'Current' }, { value: 'archived', label: 'Archived' }]}
+        />
       </div>
 
       <ul
         ref={listRef}
         tabIndex={-1}
         aria-label={archived ? 'Archived notes' : 'Current notes'}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain scratchpad-scroll outline-none"
+        className="scratchpad-list"
         onFocus={(event) => {
           const items = [...event.currentTarget.querySelectorAll('[data-note-row]')];
           const row = items.findIndex((item) => item.contains(event.target));
@@ -216,26 +216,24 @@ function PadMessage({ state, empty, archived, searching }: {
 }) {
   if (state === 'unreadable' || state === 'failed') {
     return (
-      <li role="alert" className="px-3 py-3 text-[0.867rem] text-foreground">
-        <p>{state === 'unreadable' ? 'Nerve cannot read the notes file on the server.' : 'Could not load your notes.'}</p>
-        <p className="text-muted-foreground">
+      <li role="alert" className="scratchpad-row flex flex-col items-start">
+        <p className="type-title">{state === 'unreadable' ? 'The notes file cannot be read' : 'Your notes did not load'}</p>
+        <p className="type-small">
           {state === 'unreadable'
-            ? 'It was left as it is. New notes stay on this device until it is repaired.'
+            ? 'Nerve left it as it is on the server. New notes stay on this device until it is repaired.'
             : 'New notes are kept on this device until Nerve answers.'}
         </p>
-        <button type="button" className="scratchpad-text-action" onClick={() => notesStore.load()}>Try again</button>
+        <Button size="row" className="mt-[0.8rem]" onClick={() => notesStore.load()}>Try again</Button>
       </li>
     );
   }
   if (!empty) return null;
-  if (state !== 'ready') return <li className="px-3 py-3 text-[0.867rem] text-muted-foreground">Loading notes</li>;
+  if (state !== 'ready') return <li className="scratchpad-row type-small">Loading notes</li>;
   return (
-    <li className="px-3 py-3 text-[0.867rem] text-foreground">
-      {searching ? 'No notes match.' : archived ? 'Nothing archived.' : 'No notes yet.'}
+    <li className="scratchpad-row">
+      <p className="type-title">{searching ? 'No note matches' : archived ? 'Nothing is archived' : 'No notes yet'}</p>
       {!searching && !archived && (
-        <p className="text-muted-foreground max-sm:hidden">
-          Press <kbd className="cockpit-kbd">⌘J</kbd> anywhere to write one down.
-        </p>
+        <p className="type-small max-sm:hidden">Press <Keycap>⌘J</Keycap> anywhere to write one down.</p>
       )}
     </li>
   );

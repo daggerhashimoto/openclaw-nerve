@@ -40,7 +40,7 @@ export function ScratchpadButton({ scratchpad }: { scratchpad: Scratchpad }) {
  */
 export function ScratchpadPad({ scratchpad, columns }: { scratchpad: Scratchpad; columns: number }) {
   const { phone, padOpen, closePad, openCapture, returnFocusRef } = scratchpad;
-  const beside = useMediaQuery(`(min-width: ${columns > 0 ? Math.max(1600, columns + 480 + 384) : 1200}px)`);
+  const beside = useMediaQuery(`(min-width: ${columns > 0 ? Math.max(1600, columns + 480 + 360) : 1200}px)`);
   if (!padOpen) return null;
   return (
     <PanelErrorBoundary name="Notes">
@@ -77,12 +77,8 @@ export function ScratchpadCapture({ scratchpad, agentName }: { scratchpad: Scrat
 function SavedNotice() {
   const message = saveNotice(useNotes());
   return (
-    <div role="status" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,2.933rem)+3rem)] z-50 flex justify-center px-2">
-      {message && (
-        <p className="animate-in fade-in-0 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground duration-[120ms] nerve-menu-shadow">
-          {message}
-        </p>
-      )}
+    <div role="status" className="frame-message-place">
+      {message && <p className="frame-message surface-float type-text motion-fade-in text-heading">{message}</p>}
     </div>
   );
 }

@@ -30,7 +30,8 @@ import { Pane } from '@/components/ui/Pane';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
-import { CronReceiptFacts } from '@/features/workspace/CronReceiptFacts';
+import { RunSteps } from '@/features/workspace/crons/RunSteps';
+import { stepContextOf } from '@/features/workspace/crons/cronWords';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { useAgentHues, nameHueStyle } from '@/lib/agentColors';
 import { timeAgo } from '@/lib/formatting';
@@ -1111,8 +1112,8 @@ function Detail({ inset, compact, children }: { inset: number; compact: boolean;
   );
 }
 
-/** A cron run's facts for an open cron row: its last output, how long it took, and the next run. */
-function CronFacts({ row, now }: { row: DayRow; now: number }) {
+/** A cron run's facts for an open cron row: what happened in it, its last output, and the next run. */
+function CronFacts({ row, now, nameOf }: { row: DayRow; now: number; nameOf?: (sessionKey: string) => string | undefined }) {
   const cron = row.cron;
   if (!cron) return null;
   const latest = cron.latest;
@@ -1125,7 +1126,7 @@ function CronFacts({ row, now }: { row: DayRow; now: number }) {
   ].filter(Boolean).join(' · ');
   return (
     <>
-      {latest && <CronReceiptFacts run={latest} />}
+      {latest && <RunSteps run={latest} context={stepContextOf(cron.job, row.agentId ? nameOf?.(`agent:${row.agentId}:main`) ?? row.agentId : 'The agent')} />}
       {cron.error && (
         <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{cron.error}</p>
       )}
@@ -1147,7 +1148,7 @@ function FailingRow({
   onToggle,
   ...common
 }: RowCommon & { row: DayRow; item: AttentionItem; open: boolean; onToggle: () => void }) {
-  const { compact, now, onOpen, actions } = common;
+  const { compact, now, onOpen, actions, nameOf } = common;
   const state = useItemActions(item, actions);
   const primary = state.actions.primary;
   const failures = row.cron?.failedAt.length ?? 0;
@@ -1184,7 +1185,7 @@ function FailingRow({
       </div>
       {open && (
         <Detail inset={titleInset(compact, { time: true })} compact={compact}>
-          {row.cron ? <CronFacts row={row} now={now} /> : error && (
+          {row.cron ? <CronFacts row={row} now={now} nameOf={nameOf} /> : error && (
             <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{error}</p>
           )}
           <ActionStrip state={state} compact={compact} omitPrimary extra={openSource} />
@@ -1272,7 +1273,7 @@ function DoneRowView({
       </button>
       {open && (
         <Detail inset={inset} compact={compact}>
-          {row.kind === 'cron' && <CronFacts row={row} now={now} />}
+          {row.kind === 'cron' && <CronFacts row={row} now={now} nameOf={nameOf} />}
           {/* Six lines in the rail at most; the rest opens in place. */}
           {row.detail && (
             <ClampedText text={row.detail} chars={DONE_DETAIL_CHARS} measure compact={compact} className="max-w-[72ch] text-[0.867rem] leading-relaxed text-foreground" />
@@ -1341,7 +1342,7 @@ function CronsOk({
   onToggleRow: (key: string) => void;
   common: RowCommon;
 }) {
-  const { compact, now } = common;
+  const { compact, now, nameOf } = common;
   const label = `Cron receipts · ${receiptCounts(counts)}${partial ? ' · partial' : ''}`;
   return (
     <div data-testid="today-crons-ok" className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
@@ -1379,7 +1380,7 @@ function CronsOk({
             </button>
             {rowOpen && (
               <Detail inset={titleInset(compact, { time: true })} compact={compact}>
-                <CronFacts row={row} now={now} />
+                <CronFacts row={row} now={now} nameOf={nameOf} />
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <button type="button" onClick={() => common.onOpen({ type: 'cron', id: row.cronId! })} className={variantClass('text', compact)}>Open cron</button>
                 </div>

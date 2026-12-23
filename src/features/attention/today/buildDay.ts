@@ -77,6 +77,7 @@ export interface MergedPr {
 
 /** What a cron row knows about its job today. */
 export interface CronDay extends ReceiptCounts {
+  job: CronJob;
   /** The board lists the job as failing ({@link cronLatestState}). */
   failing: boolean;
   /** Not paused. A one-time job goes off by itself, so it is not paused either. */
@@ -658,6 +659,7 @@ export function buildDay(input: DayInput): Day {
         ? ok.find((entry) => entry.at > lastFailure.at)?.at
         : undefined;
       const cron: CronDay = {
+        job,
         failing: isFailing,
         enabled: job.enabled || ONE_TIME_SCHEDULES.has(job.scheduleKind),
         failedAt: failures.map((entry) => entry.at),

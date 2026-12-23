@@ -141,6 +141,8 @@ interface WorkspacePanelProps {
   onOpenBoard?: () => void;
   /** Open a specific task in the full board view. */
   onOpenTask?: (taskId: string) => void;
+  /** Open a chat beside the panel, such as the one of a cron's run. */
+  onOpenSession?: (sessionKey: string) => void;
   /** Open a cron's model and effort in the Models view. */
   onOpenCronModels?: (cronId: string) => void;
   /** Switch to a tab from outside (and, for crons, focus one row). Each new `nonce` is applied once. */
@@ -167,6 +169,7 @@ export function WorkspacePanel({
   opensAt,
   onOpenBoard,
   onOpenTask,
+  onOpenSession,
   onOpenCronModels,
   focusRequest,
   fileChanges,
@@ -356,18 +359,7 @@ export function WorkspacePanel({
             </div>
           </WithState>
         ))}
-        {show('crons', 'Crons', (
-          <WithState
-            source={{ words: PANEL_WORDS.crons, offered: !crons.unavailable, known: crons.loaded, error: crons.loadError, retry: () => void crons.fetchJobs() }}
-          >
-            <CronsTab
-              crons={crons}
-              focusCronId={request?.tab === 'crons' ? request.cronId ?? null : null}
-              focusNonce={request?.nonce}
-              onOpenModels={onOpenCronModels}
-            />
-          </WithState>
-        ))}
+        {show('crons', 'Crons', <CronsTab crons={crons} onOpenSession={onOpenSession} onOpenModels={onOpenCronModels} />)}
         {kanbanVisible && show('tasks', 'Tasks', (
           <WithState source={{ words: PANEL_WORDS.tasks, known: true }}>
             <KanbanQuickView

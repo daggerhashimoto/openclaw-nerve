@@ -2,7 +2,7 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CronJob } from './hooks/useCrons';
-import { useChanges } from './panel/panelContext';
+import { useChanges, usePanel } from './panel/panelContext';
 import { publishSignals, resetSignals } from './panel/signals';
 import { resetSidePanelState } from './sidePanelState';
 import { WorkspacePanel } from './WorkspacePanel';
@@ -19,9 +19,10 @@ let kanbanVisible = true;
 const mockUseSettings = vi.fn(() => ({ kanbanVisible }));
 
 vi.mock('./tabs', () => ({
-  CronsTab: ({ focusCronId, focusNonce }: { focusCronId?: string | null; focusNonce?: number }) => (
-    <div data-testid="crons-tab" data-focus-cron={focusCronId ?? ''} data-focus-nonce={focusNonce ?? ''}><RunNow /></div>
-  ),
+  CronsTab: () => {
+    const { request } = usePanel();
+    return <div data-testid="crons-tab" data-focus-cron={request?.cronId ?? ''} data-focus-nonce={request?.nonce ?? ''}><RunNow /></div>;
+  },
   ConfigTab: ({ agentId, fileChanges }: { agentId: string; fileChanges?: Array<{ path: string }> }) => {
     configTabRenderLog.push({ agentId });
     return <div data-testid="config-tab" data-changed-path={fileChanges?.map((change) => change.path).join(',') ?? ''}>config:{agentId}</div>;
@@ -288,16 +289,12 @@ describe('WorkspacePanel', () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
-  it('says why a list did not load and what the gateway does not offer', () => {
-    remember('crons');
-    mockUseCrons.mockReturnValue({ ...CRONS, loaded: false, loadError: 'timeout after 10000ms' });
-    const view = render(<WorkspacePanel {...props} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('The crons did not loadThe gateway took longer than 10 seconds to answer.');
+  it('says why the memory did not load, in place of the tab', () => {
+    remember('memory');
+    const onRefreshMemories = vi.fn();
+    render(<WorkspacePanel {...props} workspaceAgentName="Atlas" memoriesFailed memoriesError="timeout after 10000ms" onRefreshMemories={onRefreshMemories} />);
+    expect(screen.getByRole('alert')).toHaveTextContent("Atlas's memory did not loadThe gateway took longer than 10 seconds to answer.");
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(CRONS.fetchJobs).toHaveBeenCalledOnce();
-    mockUseCrons.mockReturnValue({ ...CRONS, loaded: false, unavailable: true });
-    view.rerender(<WorkspacePanel {...props} />);
-    expect(screen.getByRole('heading', { name: 'Crons are not available here' })).toBeInTheDocument();
-    expect(screen.getByTestId('crons-tab')).not.toBeVisible();
+    expect(onRefreshMemories).toHaveBeenCalledOnce();
   });
 });

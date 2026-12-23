@@ -166,7 +166,7 @@ function endStep(run: CronRunEntry, { agent, reminder, noAgent, timeoutSeconds }
     const after = run.durationMs !== undefined && run.durationMs >= 1000 ? ` after ${durationInWords(run.durationMs)}` : '';
     return { state: 'failed', words: ranOut ? `Stopped${after}, its time limit` : `Stopped${after}, with an error`, time };
   }
-  if (!isOkCronStatus(run.status)) return { state: 'stopped', words: `The gateway says “${run.status}”`, time };
+  if (!isOkCronStatus(run.status)) return { state: 'nothing', words: `The gateway says “${run.status}”`, time };
   return { state: 'done', words: reminder ? `Posted in ${agent}'s main chat` : `${who} finished without errors`, time };
 }
 
@@ -176,26 +176,26 @@ function deliveryStep(run: CronRunEntry, { agent, reminder, destination }: StepC
   const delivery = deliveryOf(run);
   if (delivery === 'Delivered') return { state: 'done', words: `Delivered${to}`, time: formatClock(run.at) };
   if (run.deliverySuppressionReason && !run.deliveryError) {
-    return { state: 'stopped', words: NOT_SENT[run.deliverySuppressionReason] ?? `Nothing was sent. The gateway says “${run.deliverySuppressionReason}”` };
+    return { state: 'nothing', words: NOT_SENT[run.deliverySuppressionReason] ?? `Nothing was sent. The gateway says “${run.deliverySuppressionReason}”` };
   }
   // The agent sends it itself, so the gateway cannot say whether it arrived
-  if (destination?.by === 'agent' && !run.deliveryError) return { state: 'stopped', words: `${agent} was asked to send it${to}` };
+  if (destination?.by === 'agent' && !run.deliveryError) return { state: 'nothing', words: `${agent} was asked to send it${to}` };
   if (wasNotDelivered(run)) return { state: 'failed', words: `Not delivered${to}${run.deliveryError ? `. ${sentence(run.deliveryError)}` : ''}` };
-  if (runKind(run) === 'failed') return delivery === 'Not requested' ? { state: 'stopped', words: 'No result, so nothing was sent' } : null;
+  if (runKind(run) === 'failed') return delivery === 'Not requested' ? { state: 'nothing', words: 'No result, so nothing was sent' } : null;
   if (delivery === 'Not requested') {
-    return { state: 'stopped', words: run.result?.outcome === 'no_change' ? 'Nothing changed, so nothing was sent' : 'The result stayed in Nerve' };
+    return { state: 'nothing', words: run.result?.outcome === 'no_change' ? 'Nothing changed, so nothing was sent' : 'The result stayed in Nerve' };
   }
-  return destination && destination.by === 'nobody' ? { state: 'stopped', words: 'The result stayed in Nerve' } : null;
+  return destination && destination.by === 'nobody' ? { state: 'nothing', words: 'The result stayed in Nerve' } : null;
 }
 
 /** What happened in a run, in order. */
 export function runSteps(run: CronRunEntry, context: StepContext): RunStep[] {
   const started: RunStep = { state: 'done', words: context.startedHere ? 'You started it' : 'Started', time: formatClock(startOfRun(run)) };
   const kind = runKind(run);
-  if (kind === 'record') return [started, { state: 'stopped', words: 'How it ended was not recorded' }];
+  if (kind === 'record') return [started, { state: 'nothing', words: 'How it ended was not recorded' }];
   if (kind === 'skipped') {
     const why = sentence(run.error ?? run.summary ?? '');
-    return [{ state: 'stopped', words: why || 'Skipped, without a reason', time: started.time }];
+    return [{ state: 'nothing', words: why || 'Skipped, without a reason', time: started.time }];
   }
   const steps = [started];
   if (run.triggerFired !== undefined) steps.push({ state: 'done', words: run.triggerFired ? 'Its check found something to do' : 'Its check found nothing to do' });
@@ -226,8 +226,7 @@ export function usualTime(runs: readonly CronReceipt[]): number | null {
 
 /** "Mon 23 Nov 10:15, 30s, failed": a run in a few words, for a bar of the chart. */
 export function runInShort(run: CronRunEntry, when: string): string {
-  return joinParts([when, formatDuration(run.durationMs), RUN_WORDS[runKind(run)].toLowerCase()]);
+  const kind = runKind(run);
+  return [when, kind === 'skipped' ? '' : formatDuration(run.durationMs), RUN_WORDS[kind].toLowerCase()].filter(Boolean).join(', ');
 }
-
-const joinParts = (parts: string[]) => parts.filter(Boolean).join(', ');
 

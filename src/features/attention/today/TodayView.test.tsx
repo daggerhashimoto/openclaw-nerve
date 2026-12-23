@@ -900,10 +900,10 @@ describe('Today: done', () => {
     fireEvent.click(rows[0]);
     const failed = screen.getByTestId('today-row-detail');
     expect(failed).toHaveTextContent('Failed run 09:00');
-    expect(failed).toHaveTextContent('Execution: Failed');
-    expect(failed).not.toHaveTextContent('Execution: Completed');
-    expect(failed).toHaveTextContent('Scheduler delivery: Not delivered');
-    expect(failed).not.toHaveTextContent('Scheduler delivery: Delivered');
+    expect(failed).toHaveTextContent('Stopped, with an error');
+    expect(failed).not.toHaveTextContent('finished without errors');
+    expect(failed).toHaveTextContent('Not delivered');
+    expect(failed).not.toHaveTextContent('Delivered to');
     expect(rows[0].querySelector('[data-state]')).toHaveAttribute('data-state', 'off');
   });
 

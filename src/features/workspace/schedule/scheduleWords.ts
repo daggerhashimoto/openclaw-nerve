@@ -174,7 +174,7 @@ export function howOften(schedule: Schedule): string {
 // ─── Two clocks ───
 
 /** A zone as people name it: "New York time", "server time". */
-function clockName(tz: string | undefined): string {
+export function clockName(tz: string | undefined): string {
   if (!tz) return 'server time';
   if (/^(?:Etc\/)?(?:UTC|UCT|GMT|Zulu)$/i.test(tz)) return 'UTC';
   return tz.startsWith('Etc/') || !tz.includes('/') ? `${tz} time` : `${tz.slice(tz.lastIndexOf('/') + 1).replaceAll('_', ' ')} time`;

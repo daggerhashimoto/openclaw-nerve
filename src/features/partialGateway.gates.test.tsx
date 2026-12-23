@@ -60,14 +60,14 @@ describe('Crons tab (cron.list, cron.add)', () => {
     act(() => publishGatewayMethods(methods));
     await renderCrons();
     await waitFor(() => expect(fetched('/api/crons')).toBeGreaterThan(0));
-    expect(screen.getByRole('button', { name: 'Add cron job' })).toBeInTheDocument();
-    expect(screen.queryByText('Not available on this gateway')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New cron' })).toBeInTheDocument();
+    expect(screen.queryByText('Crons are not available here')).not.toBeInTheDocument();
   });
 
   it('asks for nothing and says so when the gateway lists no cron.list', async () => {
     act(() => publishGatewayMethods(ALL_BUT('cron.list')));
     await renderCrons();
-    expect(await screen.findByText('Not available on this gateway')).toBeInTheDocument();
+    expect(await screen.findByText('Crons are not available here')).toBeInTheDocument();
     expect(fetched('/api/crons')).toBe(0);
   });
 
@@ -75,7 +75,7 @@ describe('Crons tab (cron.list, cron.add)', () => {
     act(() => publishGatewayMethods(ALL_BUT('cron.add')));
     await renderCrons();
     await waitFor(() => expect(fetched('/api/crons')).toBeGreaterThan(0));
-    expect(screen.queryByRole('button', { name: 'Add cron job' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New cron' })).not.toBeInTheDocument();
   });
 });
 

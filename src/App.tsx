@@ -1783,6 +1783,10 @@ export default function App({ onLogout }: AppProps) {
           opensAt={compact?.opensAt}
           onOpenBoard={() => setViewMode('kanban')}
           onOpenTask={openTaskInBoard}
+          onOpenSession={(key) => {
+            compact?.close();
+            openAgentChat(key);
+          }}
           onOpenCronModels={canShowModels ? (cronId) => {
             compact?.close();
             openCronModels(cronId);

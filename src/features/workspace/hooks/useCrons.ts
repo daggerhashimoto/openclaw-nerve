@@ -2,7 +2,7 @@
  * useCrons: fetch, toggle, run, add, update, and delete cron jobs.
  */
 
-import { parseReceiptPage, type CronReceipt } from '../cronReceipts';
+import { parseReceiptPage, type CronRunEntry } from '../cronReceipts';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteEpoch, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
@@ -15,6 +15,9 @@ const CRONS_URL = '/api/crons';
 export function cronRunsUrl(id: string): string {
   return `/api/crons/${encodeURIComponent(id)}/runs`;
 }
+
+/** Said about a run history when it could not be read. The runs that are handed over then are none. */
+export const RUNS_NOT_READ = 'Run history could not be read.';
 
 export interface CronDelivery {
   mode: string;
@@ -94,7 +97,7 @@ export interface CronJob {
   lastDeliveryStatus?: string;
 }
 
-export interface CronRun extends CronReceipt {
+export interface CronRun extends CronRunEntry {
   timestamp: string;
   duration?: number;
 }
@@ -376,7 +379,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
       onCoverage?.(page.partial ? 'Partial run history.' : page.hasMore ? 'Recent runs only. Older history omitted.' : '');
       return page.entries.map(run => ({ ...run, timestamp: new Date(run.at).toISOString(), duration: run.durationMs }));
     } catch {
-      onCoverage?.('Run history could not be read.');
+      onCoverage?.(RUNS_NOT_READ);
       return [];
     }
   }, []);

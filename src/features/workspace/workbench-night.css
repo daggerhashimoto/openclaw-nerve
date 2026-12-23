@@ -10,13 +10,6 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
     &[data-compact=false] { --ws-hit: max(24px, var(--row-unit)); }
   }
 
-  /* Underlined tabs like the Settings drawer. The narrowest rail uses icons. */
-
-  & :is(.ws-count, .memory-date, .job-last, .job-next, textarea) {
-    letter-spacing: normal;
-    font-weight: 400;
-  }
-
   & .ws-toolbar {
     padding: 0 4px 0 var(--ws-gap);
     & .shell-chip {
@@ -58,27 +51,7 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
     &::before { content: none; }
     &:has(.memory-main[aria-expanded=true]) { background: var(--color-raised); box-shadow: none; }
   }
-
-  & .job-summary {
-    min-height: var(--row-unit);
-    padding-block: .18rem;
-    background: var(--color-card);
-    border-bottom: 1px solid var(--ws-edge);
-  }
-  & .ws-job { padding-block: .2rem .45rem; }
-  & .ws-job + .ws-job { border-top: 0; }
-  & .job-head .pane, & .quick-task .pane { width: .667rem; height: .933rem; border-radius: 1px; }
-  & .job-name { font: 500 var(--ws-ui)/1.4 var(--font-sans); padding-block: .16rem; }
-  & .job-info { padding-block-start: 0; }
-  @container workspace (width > 11.5rem) {
-    & .job-info { padding-inline-start: 1.167rem; }
-    & .job-history { margin-inline-start: 1.167rem; }
-  }
-  & .job-schedule svg { display: none; }
-  & .job-schedule span:first-child { color: var(--ws-muted); }
-  & .job-switch { border-radius: 2px; box-shadow: none; }
-  & .job-switch::after { border-radius: 1px; }
-  & .job-toggle[data-active=true] .job-switch { background: var(--color-primary); box-shadow: none; }
+  & .quick-task .pane { width: .667rem; height: .933rem; border-radius: 1px; }
 
   & .quick-section { padding-block: .2rem .4rem; }
   & .quick-heading { font-weight: 600; }

@@ -59,10 +59,10 @@ describe('the whole text', () => {
 describe('the steps of a run', () => {
   it('names who said it', () => {
     expect(words(run({ result: { outcome: 'needs_attention' } }))).toEqual([
-      'done | Started | 08:00', 'done | Atlas finished without errors | 1m 08s', 'needs | Atlas says it needs you', 'stopped | The result stayed in Nerve',
+      'done | Started | 08:00', 'done | Atlas finished without errors | 1m 08s', 'needs | Atlas says it needs you', 'nothing | The result stayed in Nerve',
     ]);
     expect(words(run({ result: { outcome: 'no_change' } }))).toEqual([
-      'done | Started | 08:00', 'done | Atlas finished without errors | 1m 08s', 'done | Atlas says nothing changed', 'stopped | Nothing changed, so nothing was sent',
+      'done | Started | 08:00', 'done | Atlas finished without errors | 1m 08s', 'done | Atlas says nothing changed', 'nothing | Nothing changed, so nothing was sent',
     ]);
   });
 
@@ -72,7 +72,7 @@ describe('the steps of a run', () => {
 
   it('tells a time limit from an error', () => {
     const failed = run({ status: 'error', error: 'x', durationMs: 30_000 });
-    expect(words(failed, { timeoutSeconds: 30 })).toEqual(['done | Started | 08:00', 'failed | Stopped after 30 seconds, its time limit | 30s', 'stopped | No result, so nothing was sent']);
+    expect(words(failed, { timeoutSeconds: 30 })).toEqual(['done | Started | 08:00', 'failed | Stopped after 30 seconds, its time limit | 30s', 'nothing | No result, so nothing was sent']);
     expect(words(failed)[1]).toBe('failed | Stopped after 30 seconds, with an error | 30s');
     expect(words(run({ status: 'timeout', durationMs: undefined }))[1]).toBe('failed | Stopped, its time limit');
   });
@@ -82,23 +82,23 @@ describe('the steps of a run', () => {
     const asked = { destination: { by: 'agent' as const, to: '#daily on Slack' } };
     expect(words(run({ deliveryStatus: 'delivered' }), sent).at(-1)).toBe('done | Delivered to #daily on Slack | 08:01');
     expect(words(run({ deliveryStatus: 'not-delivered', deliveryError: 'Slack did not take it.' }), sent).at(-1)).toBe('failed | Not delivered to #daily on Slack. Slack did not take it');
-    expect(words(run(), asked).at(-1)).toBe('stopped | Atlas was asked to send it to #daily on Slack');
+    expect(words(run(), asked).at(-1)).toBe('nothing | Atlas was asked to send it to #daily on Slack');
     expect(words(run({ delivered: true, deliveryStatus: undefined }), asked).at(-1)).toBe('done | Delivered to #daily on Slack | 08:01');
-    expect(words(run({ deliveryStatus: 'not-delivered', deliverySuppressionReason: 'silent' }), sent).at(-1)).toBe('stopped | There was nothing to say, so nothing was sent');
+    expect(words(run({ deliveryStatus: 'not-delivered', deliverySuppressionReason: 'silent' }), sent).at(-1)).toBe('nothing | There was nothing to say, so nothing was sent');
     // Nothing is known about its delivery, so nothing is said
     expect(words(run({ deliveryStatus: undefined }), sent)).toHaveLength(2);
   });
 
   it('says why a run was skipped, and what an old record lacks', () => {
-    expect(words(run({ status: 'skipped', error: 'The gateway was restarting.' }))).toEqual(['stopped | The gateway was restarting | 08:00']);
-    expect(words(run({ manual: true, status: 'unknown' }))).toEqual(['done | Started | 08:00', 'stopped | How it ended was not recorded']);
+    expect(words(run({ status: 'skipped', error: 'The gateway was restarting.' }))).toEqual(['nothing | The gateway was restarting | 08:00']);
+    expect(words(run({ manual: true, status: 'unknown' }))).toEqual(['done | Started | 08:00', 'nothing | How it ended was not recorded']);
   });
 
   it('keeps the check of a trigger, a status it does not know, and the gateway’s own verdict', () => {
     expect(words(run({ triggerFired: true, completionStatus: 'failed' }))).toEqual([
-      'done | Started | 08:00', 'done | Its check found something to do', 'done | Atlas finished without errors | 1m 08s', 'stopped | The result stayed in Nerve', 'failed | The gateway counts the run as failed',
+      'done | Started | 08:00', 'done | Its check found something to do', 'done | Atlas finished without errors | 1m 08s', 'nothing | The result stayed in Nerve', 'failed | The gateway counts the run as failed',
     ]);
-    expect(words(run({ status: 'paused' }))[1]).toBe('stopped | The gateway says “paused” | 1m 08s');
+    expect(words(run({ status: 'paused' }))[1]).toBe('nothing | The gateway says “paused” | 1m 08s');
   });
 
   it('posts a reminder, and runs a command without an agent', () => {

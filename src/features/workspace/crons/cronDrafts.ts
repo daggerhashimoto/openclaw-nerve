@@ -46,8 +46,22 @@ export function useKeptDraft(form: string): CronDraft | null {
   return useSyncExternalStore(watch, () => draftFor(form), () => null);
 }
 
+const saving = new Set<string>();
+
+/** While a form is on its way to the gateway it takes no other word and no second press, also when it was left meanwhile. */
+export function setSaving(form: string, on: boolean): void {
+  if (on) saving.add(form);
+  else saving.delete(form);
+  for (const listener of listeners) listener();
+}
+
+export function useSaving(form: string): boolean {
+  return useSyncExternalStore(watch, () => saving.has(form), () => false);
+}
+
 /** Read what is stored again (tests). */
 export function resetDrafts(): void {
   drafts.clear();
+  saving.clear();
   for (const listener of listeners) listener();
 }

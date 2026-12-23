@@ -7,7 +7,7 @@ export {
 } from './runs';
 export { daysOfExpression, expressionOfDays, type DaysSchedule } from './scheduleForm';
 export {
-  everyMsOf, firstRunsSentence, howOften, intervalOf, nextRunsSentence, runDay, runLabel, scheduleInWords, scheduleOnTwoClocks,
+  clockName, everyMsOf, firstRunsSentence, howOften, intervalOf, nextRunsSentence, runDay, runLabel, scheduleInWords, scheduleOnTwoClocks,
   type IntervalUnit, type TimeOfDay, type TwoClocks,
 } from './scheduleWords';
 export { dayRange, daysBetween, isTimeZone, readerTimeZone, wallTime, type WallTime } from './zonedTime';

@@ -14,7 +14,7 @@ import { isFailedCronStatus, isOkCronStatus } from '../cronStatus';
 import { cronTitle } from '../cronTitle';
 import type { CronJob, StartedRun } from '../hooks/useCrons';
 import { instantOfAt, runDay, scheduleOfJob, scheduleOnTwoClocks } from '../schedule';
-import { firstSentence, runKind, startOfRun, wasStartedHere } from './cronRun';
+import { firstSentence, runKind, startOfRun, wasStartedHere, type StepContext } from './cronRun';
 import { nextRunOf } from './upNext';
 
 // ─── Where the result goes ───
@@ -51,6 +51,12 @@ export function destinationOf(job: CronJob): Destination {
 
 export function resultInWords(destination: Destination): string {
   return 'to' in destination ? `The result goes to ${destination.to}` : 'The result stays in Nerve';
+}
+
+/** What the steps of a run have to know about its cron. */
+export function stepContextOf(job: CronJob, agent: string): StepContext {
+  const reminder = job.payloadKind === 'systemEvent';
+  return { agent, reminder, noAgent: !reminder && job.runsAgent === false, destination: destinationOf(job), timeoutSeconds: job.timeoutSeconds };
 }
 
 // ─── The state of a cron ───

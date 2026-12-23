@@ -22,9 +22,6 @@
     min-height: 0;
     border-left: 1px solid var(--color-border);
   }
-  .columns-right[data-moves] {
-    transition: width var(--motion-columns) var(--motion-ease);
-  }
   .columns-right-content {
     position: relative;
     display: flex;
@@ -87,4 +84,9 @@
   .column-edge:is(:hover, :focus-visible, [data-dragging])::after {
     opacity: 1;
   }
+}
+
+/* Outside the layer, because the mark the page boots with (.boot-panel) names transitions of its own */
+.columns > .columns-right[data-moves] {
+  transition: width var(--motion-columns) var(--motion-ease);
 }

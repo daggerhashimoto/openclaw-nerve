@@ -67,19 +67,17 @@ export function ResizablePanels({
   const most = room === null ? Infinity : Math.max(least, Math.floor(column.most(space)));
   const width = Math.max(least, Math.min(most, column.width ?? usual));
 
-  // The column moves only when its width was changed, not when the window was
+  // The column moves only when its width was changed, not when the window was. The mark for it comes
+  // with the width in one render: set later, the browser could have taken the new width already.
   const wanted = `${column.width ?? 'usual'}`;
-  const lastWanted = useRef(wanted);
+  const [standsAt, setStandsAt] = useState(wanted);
+  const moves = standsAt !== wanted;
   useEffect(() => {
-    const element = aside.current;
-    if (!element || lastWanted.current === wanted) return;
-    lastWanted.current = wanted;
-    const timer = setTimeout(() => { delete element.dataset.moves; }, MOTION.columns);
+    if (!moves) return;
+    // A transition begins with the next frame that is drawn, so its end comes a little after its time
+    const timer = setTimeout(() => setStandsAt(wanted), MOTION.columns + 120);
     return () => clearTimeout(timer);
-  }, [wanted]);
-  useLayoutEffect(() => {
-    if (aside.current && lastWanted.current !== wanted) aside.current.dataset.moves = '';
-  }, [wanted]);
+  }, [moves, wanted]);
 
   const frame = useRef(0);
   const dragged = useRef<number | null>(null);
@@ -88,10 +86,11 @@ export function ResizablePanels({
     if (aside.current && dragged.current !== null) aside.current.style.setProperty('--column-width', String(dragged.current));
   }, []);
   const drag = useCallback((next: number) => {
+    // The edge follows the pointer at once, also when the column was still on its way
+    if (dragged.current === null) setStandsAt(wanted);
     dragged.current = next;
-    if (aside.current) delete aside.current.dataset.moves;
     frame.current ||= requestAnimationFrame(write);
-  }, [write]);
+  }, [wanted, write]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const { onChange } = column;
   const change = useCallback((to: number) => {
@@ -100,7 +99,7 @@ export function ResizablePanels({
       // Let go: the column already stands there, so it must not move once more
       write();
       dragged.current = null;
-      lastWanted.current = String(next);
+      setStandsAt(String(next));
     }
     onChange?.(next);
   }, [onChange, write]);
@@ -108,7 +107,7 @@ export function ResizablePanels({
   return (
     <div ref={container} className="columns" data-whole={whole ? '' : undefined}>
       <div className={`columns-left ${leftClassName}`}>{left}</div>
-      <div ref={aside} className={`columns-right ${rightClassName}`} style={{ '--column-width': width } as React.CSSProperties}>
+      <div ref={aside} className={`columns-right ${rightClassName}`} data-moves={moves && !whole ? '' : undefined} style={{ '--column-width': width } as React.CSSProperties}>
         {!whole && nodes}
         {!whole && onChange && room !== null && (
           <ColumnEdge

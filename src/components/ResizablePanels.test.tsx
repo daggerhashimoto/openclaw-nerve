@@ -90,7 +90,7 @@ describe('ResizablePanels', () => {
     const { update } = renderPanels({ column: column({ width: 360 }) });
     update({ column: column({ width: 608 }) });
     expect(aside().dataset.moves).toBe('');
-    act(() => { vi.advanceTimersByTime(180); });
+    act(() => { vi.advanceTimersByTime(300); });
     expect(aside().dataset.moves).toBeUndefined();
 
     fireEvent.pointerDown(edge(), { button: 0, pointerId: 1, clientX: 832 });

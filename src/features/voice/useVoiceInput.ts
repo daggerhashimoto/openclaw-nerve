@@ -674,6 +674,11 @@ export function useVoiceInput(
       return;
     }
     if (stateRef.current === 'recording' || stateRef.current === 'transcribing' || isStartingRef.current) return;
+    // A private answer is typed into its masked field. Spoken, it would go to whoever transcribes it.
+    if (currentPrivate.current) {
+      wakeTriggeredRef.current = false;
+      return;
+    }
     setError(null);
 
     if (typeof window !== 'undefined' && window.isSecureContext === false) {

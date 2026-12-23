@@ -4,6 +4,7 @@ import {
   firstUnansweredIndex,
   isQuestionAnswered,
   optionValue,
+  setFreeText,
   type QuestionDraft,
   type QuestionItem,
   type QuestionPrompt,
@@ -42,9 +43,11 @@ export interface QuestionControl {
   /** Pick an option by its place, from 1. A single answer goes on to the next question by itself. */
   pick: (number: number) => void;
   write: (text: string) => void;
+  /** Speech for this question: it joins the own answer and stands to be checked. False when it cannot. */
+  hear: (text: string) => boolean;
   goTo: (at: number) => void;
-  /** The main button: on to the next question, or out with the answer. */
-  next: () => void;
+  /** The main button: on to the next question, or out with the answer. `typed` is what a field holds that has not told yet. */
+  next: (typed?: string) => void;
   skip: () => void;
   /** Several requests wait in the same place. */
   requests: { at: number; count: number; show: (at: number) => void };
@@ -91,17 +94,22 @@ export function useQuestionControl(prompts: readonly QuestionPrompt[], { selecte
       if (notice) api.dismissNotice(id);
       api.setFreeText(id, question.questionId, text);
     },
-    next() {
-      if (busy || api.readTyped(id)) return;
+    next(typed) {
+      if (busy) return;
+      const told = typed === undefined || typed === draft.freeText;
+      if (!told) api.setFreeText(id, question.questionId, typed);
+      if (api.readTyped(id)) return;
+      const now = told ? drafts : { ...drafts, [question.questionId]: setFreeText(question, draft, typed) };
       if (!last) {
-        if (answered) goTo(at + 1);
-      } else if (canSubmitPrompt(prompt, drafts)) {
+        if (isQuestionAnswered(question, now?.[question.questionId])) goTo(at + 1);
+      } else if (canSubmitPrompt(prompt, now)) {
         void api.submit(id);
       } else {
-        const missing = firstUnansweredIndex(prompt, drafts);
+        const missing = firstUnansweredIndex(prompt, now);
         if (missing !== at) goTo(missing);
       }
     },
+    hear: (text) => !busy && api.hear(id, text),
     skip() {
       if (!busy) void api.skip(id);
     },

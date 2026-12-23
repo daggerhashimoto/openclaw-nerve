@@ -18,8 +18,6 @@ interface ChatHeaderProps {
   onReset?: () => void;
   /** The commands this chat has running in the background, behind a button of their own. */
   processes?: ReactNode;
-  /** The model and effort menus, until they stand in the message box. */
-  menus?: ReactNode;
   /** Brings the files back when they are put away. */
   onToggleFileBrowser?: () => void;
   isFileBrowserCollapsed?: boolean;
@@ -30,7 +28,7 @@ interface ChatHeaderProps {
 
 /** The head of a chat, 60 high: its name, what it is, and what can be done with it. */
 export function ChatHeader({
-  title, kind, agentName = 'the agent', onSearch, searching = false, onCall, onReset, processes, menus,
+  title, kind, agentName = 'the agent', onSearch, searching = false, onCall, onReset, processes,
   onToggleFileBrowser, isFileBrowserCollapsed = true, onToggleMobileTopBar, isMobileTopBarHidden = false,
 }: ChatHeaderProps) {
   // Tools whose gateway method is known to be absent are not offered at all
@@ -47,7 +45,6 @@ export function ChatHeader({
       <h1 className="type-title min-w-0 truncate" title={title}>{title}</h1>
       {kind && <span className="chat-kind type-small truncate" title={kind}>{kind}</span>}
       <div className="chat-tools">
-        {menus}
         {processes}
         {onSearch && <ToolButton icon={Search} label="Search this chat" title="Search this chat (Ctrl+F)" pressed={searching || undefined} onClick={onSearch} />}
         {onCall && !callAbsent && <ToolButton icon={Phone} label={`Call ${agentName}`} data-testid="chat-call-button" onClick={onCall} />}

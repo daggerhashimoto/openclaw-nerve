@@ -83,14 +83,6 @@
     justify-content: space-between;
   }
 
-  .model-menus {
-    display: flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    align-items: center;
-    gap: calc(6 * var(--u));
-    margin-right: calc(6 * var(--u));
-  }
   .chat-view {
     position: relative;
     display: flex;
@@ -130,13 +122,6 @@
     position: relative;
     flex: none;
     border-top: 1px solid var(--color-border);
-  }
-  .chat-stop {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: calc(12 * var(--u));
-    padding: calc(10 * var(--u)) calc(24 * var(--u)) 0;
   }
   .btn.chat-latest {
     position: absolute;

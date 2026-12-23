@@ -5,7 +5,7 @@ import { useSessionContext } from '@/contexts/SessionContext';
 import { useKept } from '@/features/workspace/panel/useKept';
 import { useQuestions, type QuestionsApi } from './useQuestions';
 
-const QuestionsContext = createContext<QuestionsApi | null>(null);
+export const QuestionsContext = createContext<QuestionsApi | null>(null);
 
 /** OpenClaw ask_user questions for every session, answered from the dock above the composer. */
 export function QuestionsProvider({ children }: { children: ReactNode }) {

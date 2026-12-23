@@ -258,6 +258,9 @@ html[data-theme="light"] {
   .btn-face > .keycap {
     color: inherit;
   }
+  .btn[data-variant="outline"] > .keycap {
+    color: var(--color-muted-foreground);
+  }
   .btn[data-variant="main"] .keycap {
     border-color: color-mix(in srgb, currentColor 41%, transparent);
   }

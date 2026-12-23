@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { GatewayEvent } from '@/types';
 import { useQuestions, type UseQuestionsInput } from './useQuestions';
-import { pendingForSession, resolvedForSession } from './questionModel';
+import { leftForSession, pendingForSession, resolvedForSession, type QuestionsState } from './questionModel';
 import { lifestyleRecord } from './testFixtures';
 
 const SESSION = 'agent:lifestyle:main';
@@ -547,10 +547,32 @@ describe('requester-scoped questions', () => {
     });
 
     const [first, ...rest] = asked.questions as Array<Record<string, unknown>>;
+    /** The words wait for the message box of the chat, and are in no question. */
+    const waitsForTheBox = (state: QuestionsState) => {
+      expect(leftForSession(state, SESSION)).toEqual([{ id: 'q-1', text: 'Tuesday, after the release' }]);
+      expect(JSON.stringify([state.prompts, state.drafts, state.kept])).not.toContain('Tuesday');
+    };
+    const inNoQuestion = (state: QuestionsState) => {
+      for (const draft of Object.values(state.drafts['q-1'] ?? {})) expect(draft).toEqual({ selected: [], freeText: '' });
+      expect(state.steps['q-1'] ?? 0).toBe(0);
+    };
+
     it.each([
       ['is gone', []],
       ['has other options', [lifestyleRecord({ questions: [{ ...first, options: [{ label: 'Nights' }] }, ...rest] })]],
       ['has other fields', [lifestyleRecord({ questions: [first, secretKey] })]],
+    ])('leaves its words to the message box when the question %s', async (_name, list) => {
+      const { hook, back, calls, options } = await writeThenDrop();
+      options.list = list;
+      back();
+      await settled(calls, 3);
+      waitsForTheBox(hook.result.current.state);
+      inNoQuestion(hook.result.current.state);
+      act(() => { hook.result.current.takeLeft('q-1'); });
+      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+    });
+
+    it.each([
       ['became private', [lifestyleRecord({ questions: [{ ...first, isSecret: true }, ...rest] })]],
       ['belongs to another chat', [{ ...asked, sessionKey: 'agent:lifestyle:other' }]],
     ])('is dropped when the question %s', async (_name, list) => {
@@ -559,17 +581,16 @@ describe('requester-scoped questions', () => {
       back();
       await settled(calls, 3);
       expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
-      for (const draft of Object.values(hook.result.current.state.drafts['q-1'] ?? {})) expect(draft).toEqual({ selected: [], freeText: '' });
-      expect(hook.result.current.state.steps['q-1'] ?? 0).toBe(0);
+      inNoQuestion(hook.result.current.state);
     });
 
-    it('is dropped when the question was answered elsewhere before the list came', async () => {
+    it('leaves its words to the message box when the question was answered elsewhere before the list came', async () => {
       const { hook, back, emit } = await writeThenDrop();
       back();
       emit('question.resolved', { id: 'q-1', status: 'answered', answers: { answers: { use_moment: ['Mornings (Recommended)'] } } });
-      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+      waitsForTheBox(hook.result.current.state);
       await act(async () => {});
-      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+      waitsForTheBox(hook.result.current.state);
     });
 
     it('stays when the line drops again before the list came, whatever else was asked meanwhile', async () => {

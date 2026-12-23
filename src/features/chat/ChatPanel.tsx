@@ -11,7 +11,7 @@ import { replyIndex, type ReplyMarker } from '@/features/sessions/replyMarkers';
 import type { OlderHistoryStatus } from '@/hooks/useChatMessages';
 import type { RunRetry } from '@/types';
 import { ChatHeader } from './components/ChatHeader';
-import { ModelEffortMenus } from './components/ModelEffortMenus';
+import type { ChatNeeds } from './box/needs';
 import type { FailedTurn } from './components/RetryTurn';
 import { RunClock } from './components/RunClock';
 import { HandedChat } from './HandedChat';
@@ -30,7 +30,7 @@ import { isPinned, useMessagePins } from './transcript/useMessagePins';
 import { useReadingPlace } from './transcript/useReadingPlace';
 import { useTurns } from './transcript/useTurns';
 import { useVisibleReply } from './transcript/useVisibleReply';
-import type { ChatMsg, ComposerQuestion, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
+import type { ChatMsg, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
 import type { Intervention } from './useIntervention';
 import { useCronWords } from './useCronWords';
 import { useMessageSearch } from './useMessageSearch';
@@ -130,9 +130,8 @@ interface ChatPanelProps {
   renderPlanSource?: (onPlan: (plan: SessionPlan | null) => void) => ReactNode;
   /** What this chat waits for: a command that needs an OK, an open question. */
   waits?: TranscriptWaits;
-  /** The agent's pending ask_user questions, docked above the composer. */
-  questionDock?: ReactNode;
-  question?: ComposerQuestion;
+  /** What stands above the field of the message box: questions, OKs, a failed run, a task to review. */
+  needs?: ChatNeeds;
 }
 
 export interface ChatPanelHandle {
@@ -164,7 +163,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   onShowFullMessage, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false,
   onToggleFileBrowser, isFileBrowserCollapsed = true, onToggleMobileTopBar, isMobileTopBarHidden = false,
   onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId,
-  showCommandPaletteButton = false, onOpenCommandPalette, backEnabled = true, onCall, renderPlanSource, waits, questionDock, question,
+  showCommandPaletteButton = false, onOpenCommandPalette, backEnabled = true, onCall, renderPlanSource, waits, needs,
 }, ref) {
   const inputBarRef = useRef<InputBarHandle>(null);
   useImperativeHandle(ref, () => ({
@@ -358,7 +357,6 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         onCall={onCall}
         onReset={onReset}
         processes={intervention?.processes && <ProcessList target={intervention.processes} moment={`${isGenerating} ${activityLog.length}`} />}
-        menus={<ModelEffortMenus />}
         onToggleFileBrowser={onToggleFileBrowser}
         isFileBrowserCollapsed={isFileBrowserCollapsed}
         onToggleMobileTopBar={onToggleMobileTopBar}
@@ -452,12 +450,13 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       <MessageBox
         ref={inputBarRef}
         agentName={agentName}
+        agentLetters={agentLetters}
+        agentId={agentId}
         onSend={onSend}
         onAbort={onAbort}
         isGenerating={isGenerating}
         intervention={intervention}
-        questionDock={questionDock}
-        question={question}
+        needs={needs}
         onWakeWordState={onWakeWordState}
         showCommandPaletteButton={showCommandPaletteButton}
         onOpenCommandPalette={onOpenCommandPalette}

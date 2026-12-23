@@ -59,12 +59,11 @@ import { parseAppDeepLink, takeAppDeepLink, type AppDeepLink } from '@/pwa/deepL
 import { fleetCounts, isSessionLive, sessionPaneState } from '@/lib/paneState';
 import { SessionPlanProvider, SessionPlanSource } from '@/features/progress/SessionPlan';
 import { useBoardFleet } from '@/features/attention/boardFleet';
-import { shadeFor, useAgentHues } from '@/lib/agentColors';
+import { useAgentHues } from '@/lib/agentColors';
 import { isModalDialogOpen } from '@/lib/modalDialog';
-import { getChatRoomNames, getRootAgentId, getSessionAgentId, getTopLevelAgentSessions, isSubagentSessionKey, isTopLevelAgentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
+import { getChatRoomNames, getRootAgentId, getSessionAgentId, getTopLevelAgentSessions, isTopLevelAgentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
 import { agentKeyLetters } from '@/lib/agentKeys';
 import { chatNames } from '@/features/chat/chatNames';
-import { useExecApprovals } from '@/features/attention/execApprovals';
 import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/sessions/agentSwitch';
 import { buildAgentSidebarTree, flattenAllTreeNodes } from '@/features/sessions/sessionTree';
 import { pruneHiddenRows, useHiddenRows } from '@/features/sessions/hiddenRows';
@@ -102,8 +101,10 @@ import { notesStore, ScratchpadButton, ScratchpadCapture, ScratchpadPad, useScra
 import type { ServerEvent } from '@/hooks/useServerEvents';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { questionTranscript } from '@/features/questions/questionSummaryRows';
-import { pendingForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
-import type { ComposerQuestion } from '@/features/chat/types';
+import { sessionsAwaitingAnswer } from '@/features/questions/questionModel';
+import { transcriptWaits, useChatNeeds } from '@/features/chat/box/needs';
+import { useRunFailure } from '@/features/chat/box/useRunFailure';
+import { useTaskReview } from '@/features/chat/box/useTaskReview';
 import { fetchGatewayRoute, useGatewayLacks, useSubagentSpawnAbsent, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 // Lazy-loaded features (not needed in initial bundle)
@@ -131,7 +132,6 @@ const TabbedContentArea = lazy(() => {
 const WorkspaceSwitchDialog = lazy(() => import('@/components/WorkspaceSwitchDialog').then(m => ({ default: m.WorkspaceSwitchDialog })));
 const SpawnAgentDialog = lazy(() => import('@/features/sessions/SpawnAgentDialog').then(m => ({ default: m.SpawnAgentDialog })));
 const IncomingCallSheet = lazy(() => import('@/features/calls/IncomingCallSheet').then(m => ({ default: m.IncomingCallSheet })));
-const QuestionDock = lazy(() => import('@/features/questions/QuestionDock').then(m => ({ default: m.QuestionDock })));
 const KanbanPanel = lazy(() => import('@/features/kanban/KanbanPanel').then(m => ({ default: m.KanbanPanel })));
 const ModelsView = lazy(() => import('@/features/models/ModelsView').then(m => ({ default: m.ModelsView })));
 const VoiceCallOverlay = lazy(() => import('@/features/voice-call/VoiceCallOverlay').then(m => ({ default: m.VoiceCallOverlay })));
@@ -203,17 +203,22 @@ const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
 const CANVAS_SHARE = 0.53;
 /** Recent file changes kept for the tree and the Config tab; each handles those it has not seen yet. */
 const MAX_RECENT_FILE_CHANGES = 500;
-/** The chat panel with what changes on every streamed frame, read here so the shell does not render with it. */
-function LiveChatPanel({ asks, ...props }: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue | 'waits'> & { asks: boolean }) {
+type LiveChatPanelProps = Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue | 'waits' | 'needs'> & {
+  /** Tasks are shown in this app, so a chat can hold one to review. */
+  tasks: boolean;
+  onOpenCron: (id: string) => void;
+};
+
+/** The chat panel with what changes on every streamed frame, and what the chat waits for, read here so the shell does not render with it. */
+function LiveChatPanel({ tasks, onOpenCron, ...props }: LiveChatPanelProps) {
   const stream = useChatStream();
-  const { connectionState } = useGateway();
-  const { roomKey, backEnabled = true } = props;
-  const approvals = useExecApprovals({ active: backEnabled, connected: connectionState === 'connected' }).approvals;
-  const waits = useMemo(() => ({
-    asks,
-    commands: approvals.filter((approval) => approval.sessionKey === roomKey).map(({ command }) => ({ command, state: 'waiting' as const })),
-  }), [asks, approvals, roomKey]);
-  return <ChatPanel {...props} {...stream} waits={waits} />;
+  const { roomKey = '', backEnabled = true, isGenerating: running, failedTurn } = props;
+  const waiting = useChatNeeds(roomKey, backEnabled);
+  const failure = useRunFailure(roomKey, { active: backEnabled, running, failedTurn, onOpenCron });
+  const review = useTaskReview(roomKey, tasks && backEnabled);
+  const needs = useMemo(() => ({ ...waiting, failure, review }), [waiting, failure, review]);
+  const waits = useMemo(() => transcriptWaits(waiting), [waiting]);
+  return <ChatPanel {...props} {...stream} waits={waits} needs={needs} />;
 }
 
 export default function App({ onLogout }: AppProps) {
@@ -240,7 +245,7 @@ export default function App({ onLogout }: AppProps) {
     showResetConfirm, confirmReset, cancelReset,
   } = useChatState();
 
-  // OpenClaw ask_user questions: the dock above the composer, summaries in the transcript,
+  // OpenClaw ask_user questions: open in the message box, summaries in the transcript,
   // and the agents column lit for every session whose agent waits on an answer.
   const questions = useQuestionsContext();
   const questionState = questions?.state;
@@ -254,25 +259,10 @@ export default function App({ onLogout }: AppProps) {
     () => (shownQuestions ? sessionsAwaitingAnswer(shownQuestions) : NO_AWAITING_SESSIONS),
     [shownQuestions],
   );
-  const pendingQuestions = useMemo(
-    () => (shownQuestions ? pendingForSession(shownQuestions, currentSession) : []),
-    [shownQuestions, currentSession],
-  );
   const { chatMessages, searchRowsAbove } = useMemo(
     () => questionTranscript(messages, rowsAbove, shownQuestions, currentSession),
     [messages, rowsAbove, shownQuestions, currentSession],
   );
-  // The dock and composer address the same request, even when more than one is waiting.
-  const [selectedQuestion, setSelectedQuestion] = useState<{ room: string; id: string } | null>(null);
-  const activeQuestion = pendingQuestions.find((p) => selectedQuestion?.room === currentSession && p.id === selectedQuestion.id)
-    ?? pendingQuestions[0];
-  // Only one the gateway still holds can take a typed answer
-  const composerQuestion: ComposerQuestion | undefined = activeQuestion && questions?.state.prompts[activeQuestion.id] && questions.canResolve !== false ? {
-    id: activeQuestion.id,
-    busy: Boolean(questions.state.submitting[activeQuestion.id]),
-    secret: activeQuestion.questions.some((q) => q.isSecret),
-    route: (text) => questions.routeComposerMessage(currentSession, text, activeQuestion.id),
-  } : undefined;
 
   // The top bar counts what the Desk's heading counts, on every view: the
   // Desk publishes its counts while it is on screen and BoardFleetReader keeps them current
@@ -291,7 +281,6 @@ export default function App({ onLogout }: AppProps) {
     [currentSession, sessions, agentName, identityNames],
   );
 
-  // Identity hue of the open session's agent family, for the chat header and transcript panes.
   const openChat = useMemo(
     () => chatNames(currentSession, sessions, agentName, identityNames),
     [currentSession, sessions, agentName, identityNames],
@@ -299,9 +288,6 @@ export default function App({ onLogout }: AppProps) {
   const currentRootAgentId = chatRoomNames.agentId;
   const currentRootIds = useMemo(() => (currentRootAgentId ? [currentRootAgentId] : []), [currentRootAgentId]);
   const { hueFor } = useAgentHues(currentRootIds);
-  const currentAgentHue = currentRootAgentId
-    ? shadeFor(hueFor(currentRootAgentId), isSubagentSessionKey(currentSession) ? 1 : 0)
-    : undefined;
 
   // A call targets the agent's own main session, so speech, transcripts and
   // consult work land in the same conversation the agent uses everywhere else.
@@ -1666,7 +1652,6 @@ export default function App({ onLogout }: AppProps) {
             id="main-chat"
             messages={chatMessages}
             onSend={handleSend}
-            question={composerQuestion}
             onAbort={handleAbort}
             intervention={intervention}
             failedTurn={failedTurn}
@@ -1682,7 +1667,8 @@ export default function App({ onLogout }: AppProps) {
             agentLetters={currentRootAgentId ? agentLetters.get(currentRootAgentId) : undefined}
             agentId={currentRootAgentId ?? undefined}
             kind={openChat.kind}
-            asks={pendingQuestions.length > 0}
+            tasks={kanbanVisible}
+            onOpenCron={openCronsTab}
             onSearchOpen={openSearch}
             describeParty={describeParty}
             onOpenSession={openAgentChat}
@@ -1723,29 +1709,6 @@ export default function App({ onLogout }: AppProps) {
                 onPlan={onPlan}
               />
             )}
-            questionDock={questions && pendingQuestions.length > 0 ? (
-              <Suspense fallback={null}>
-              <QuestionDock
-                prompts={pendingQuestions}
-                selectedId={activeQuestion?.id}
-                onSelectRequest={(id) => setSelectedQuestion({ room: currentSession, id })}
-                drafts={questions.state.drafts}
-                steps={questions.state.steps}
-                submitting={questions.state.submitting}
-                errors={questions.state.errors}
-                notices={questions.state.notices}
-                onToggleOption={questions.toggleOption}
-                onFreeText={questions.setFreeText}
-                onStep={questions.setStep}
-                onSubmit={questions.submit}
-                onSkip={questions.skip}
-                onDismissNotice={questions.dismissNotice}
-                agentName={chatRoomNames.agentName}
-                agentHue={currentAgentHue}
-                disabled={connectionState !== 'connected'}
-              />
-              </Suspense>
-            ) : undefined}
           />
         </PanelErrorBoundary>
       }

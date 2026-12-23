@@ -524,7 +524,7 @@ function askedAs(prompt: QuestionPrompt): string {
 export function suspendPending(state: QuestionsState, keepDrafts: boolean): QuestionsState {
   const all = Object.values(state.prompts);
   const stale = all.filter((p) => p.status === 'pending' || p.requesterSessionKey);
-  if (!stale.length) return keepDrafts || !state.kept ? state : { ...state, kept: undefined };
+  if (!stale.length) return keepDrafts || (!state.kept && !state.left) ? state : { ...state, kept: undefined, left: undefined };
   const written = stale.filter((p) => p.status === 'pending').map((p): [string, KeptDraft] => {
     const open = p.questions.filter((q) => !q.isSecret && state.drafts[p.id]?.[q.questionId]);
     return [p.id, {
@@ -564,9 +564,11 @@ export function applyRequested(state: QuestionsState, prompt: QuestionPrompt): Q
   if (prompt.status !== 'pending') return state;
   const kept = state.kept?.[prompt.id];
   const back = kept?.asked === askedAs(prompt) ? kept : undefined;
+  // What was written may be the private answer already
+  const becamePrivate = prompt.questions.some((q) => q.isSecret && kept?.drafts[q.questionId]);
   const sameChats = kept?.left?.sessionKey === prompt.sessionKey && kept?.left?.requesterSessionKey === prompt.requesterSessionKey;
   return {
-    ...withLeft(withoutKept(state, prompt.id), prompt.id, back || !sameChats ? undefined : kept?.left),
+    ...withLeft(withoutKept(state, prompt.id), prompt.id, back || !sameChats || becamePrivate ? undefined : kept?.left),
     prompts: { ...state.prompts, [prompt.id]: prompt },
     drafts: state.drafts[prompt.id] ? state.drafts : { ...state.drafts, [prompt.id]: { ...initialDrafts(prompt), ...back?.drafts } },
     steps: prompt.id in state.steps ? state.steps : { ...state.steps, [prompt.id]: back?.step ?? 0 },

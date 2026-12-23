@@ -81,6 +81,11 @@ export interface QuestionsApi {
    * label picks it. True when it said something else than its words, which now stands to be checked.
    */
   readTyped: (promptId: string) => boolean;
+  /**
+   * Speech for the question on show: it joins the own answer, is read as a typed message is, and
+   * stands to be checked. False when the question is gone or being sent.
+   */
+  hear: (promptId: string, text: string) => boolean;
   /** The message box has put the words left over from an ended question into its field. */
   takeLeft: (promptId: string) => void;
   refresh: () => Promise<void>;
@@ -183,7 +188,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
       if (snapshots.current.has(changed) && /scope|permission|denied|forbidden|unauthorized|not authorized/i.test(String(err))) {
         snapshots.current.clear();
         generation.current++;
-        update(s => applyPendingList(s, []));
+        update(s => ({ ...applyPendingList(s, []), left: undefined }));
       }
     } finally {
       snapshots.current.delete(changed);
@@ -261,6 +266,22 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     return true;
   }, [update]);
 
+  const hear = useCallback((promptId: string, text: string): boolean => {
+    const s = stateRef.current;
+    const prompt = s.prompts[promptId];
+    if (!canResolve || prompt?.status !== 'pending' || s.submitting[promptId] || !text.trim()) return false;
+    const at = s.steps[promptId] ?? 0;
+    const question = prompt.questions[at];
+    const draft = s.drafts[promptId]?.[question.questionId];
+    const joined = [draft?.freeText.trim() ? draft.freeText : '', text].filter(Boolean).join(question.isSecret ? '' : ' ');
+    const drafts = { ...s.drafts[promptId], [question.questionId]: setFreeTextDraft(question, draft, joined) };
+    const read = readTypedAnswer(prompt, drafts, at);
+    update((st) => showRead(st, prompt, read ?? { drafts, filled: [question.questionId] }, read
+      ? 'Your words picked an answer. Check it, then submit.'
+      : 'Your words are in the answer below. Check them, then submit.'));
+    return true;
+  }, [canResolve, update]);
+
   // ── Resolve ──
   const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip'): Promise<boolean> => {
     if (connectionState !== 'connected') return false;
@@ -328,7 +349,8 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     routeComposerMessage,
     dismissNotice,
     readTyped,
+    hear,
     takeLeft,
     refresh,
-  }), [state, canResolve, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, readTyped, takeLeft, refresh]);
+  }), [state, canResolve, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, readTyped, hear, takeLeft, refresh]);
 }

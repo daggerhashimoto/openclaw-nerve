@@ -187,7 +187,7 @@ export function QuestionForm({
           keycap={everywhere ? '⌘⏎' : undefined}
           title="Ctrl or ⌘ with Enter"
           disabled={busy || (!last && !answered) || (last && control.count === 1 && !answered)}
-          onClick={control.next}
+          onClick={() => control.next()}
         >
           {control.mainLabel}
         </Button>

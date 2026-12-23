@@ -108,17 +108,10 @@ export interface OutgoingUploadPayload {
  * What a send came to, for a composer that keeps its draft when the Gateway refused it.
  * `unconfirmed`: the message went out but its answer was lost (the connection dropped, or no
  * answer came in time), so the Gateway may have taken it.
+ * `said`: `error` is a whole sentence, and nothing went to the Gateway as a message.
  */
-export type SendResult = { ok: true } | { ok: false; error: string; unconfirmed?: true; sendKey?: string };
+export type SendResult = { ok: true } | { ok: false; error: string; unconfirmed?: true; sendKey?: string; said?: true };
 export const UNKNOWN_DELIVERY = 'Delivery unknown · Check chat before resending';
-
-/** The prompt displayed beside the composer. A refused route keeps the original draft. */
-export interface ComposerQuestion {
-  id: string;
-  busy: boolean;
-  secret: boolean;
-  route: (text: string) => boolean;
-}
 
 export type ChatMsgRole = 'user' | 'assistant' | 'tool' | 'toolResult' | 'system' | 'event';
 

@@ -1,24 +1,40 @@
-import type { ReactNode, Ref } from 'react';
+import { memo, useCallback, useMemo, useRef, useState, type Ref } from 'react';
 import { Button } from '@/components/ui/button';
 import { RuleNode } from '@/components/ui/Diamond';
-import { InputBar, type InputBarHandle } from './InputBar';
-import { InputQueue } from './InterventionControls';
-import { LiveHorizon } from './LiveHorizon';
+import { useCommandOk } from '@/features/approvals/useCommandOk';
+import type { ApprovalDecision } from '@/features/attention/execApprovals';
+import { useQuestionControl } from '@/features/questions/useQuestionControl';
+import { ApprovalNeed, EndedCommand, FoldedApproval } from './box/ApprovalNeed';
+import { boxEdge, boxState } from './box/boxState';
+import './box/box.css';
+import type { FieldQuestion, SendMessage } from './box/field';
+import { LampStrip } from './box/LampStrip';
+import { ModelMenus, ModelNotes } from './box/ModelMenus';
+import type { BoxAgent } from './box/NeedFrame';
+import type { ChatNeeds } from './box/needs';
+import { FoldedQuestion, QuestionNeed } from './box/QuestionNeed';
+import { FailedNeed, ReviewNeed } from './box/RunNeeds';
+import { useColumn } from './box/useColumn';
+import { useLeftAnswers } from './box/useLeftAnswers';
+import { WaitingMessages } from './box/WaitingMessages';
 import { RunTime } from './components/RunClock';
-import type { ComposerQuestion, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
+import { useModelEffort } from './components/useModelEffort';
+import { InputBar, type InputBarHandle } from './InputBar';
 import type { Intervention } from './useIntervention';
 
 export interface MessageBoxProps {
   ref?: Ref<InputBarHandle>;
   agentName: string;
-  onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
+  /** The letters of the agent's key, told apart from every other agent's. */
+  agentLetters?: string;
+  agentId?: string;
+  onSend: SendMessage;
   /** Stops the reply on screen. */
   onAbort: () => void;
   isGenerating: boolean;
   intervention?: Intervention;
-  /** The agent's pending questions, and what the field needs to know of the one that is open. */
-  questionDock?: ReactNode;
-  question?: ComposerQuestion;
+  /** What this chat waits for: questions, OKs, a failed run, a task to review. */
+  needs?: ChatNeeds;
   onWakeWordState?: (enabled: boolean, toggle: () => void) => void;
   showCommandPaletteButton?: boolean;
   onOpenCommandPalette?: () => void;
@@ -27,34 +43,145 @@ export interface MessageBoxProps {
   performanceMode?: boolean;
 }
 
+const NO_NEEDS: ChatNeeds = {
+  questions: [], approvals: [], ended: [], commands: { forget: () => {}, reload: () => {} }, reloadPlugins: () => {},
+};
+
 /** The whole foot of a chat: what the agent needs, what waits, and the field to write in. */
-export function MessageBox({
-  ref, agentName, onSend, onAbort, isGenerating, intervention, questionDock, question, onWakeWordState,
-  showCommandPaletteButton, onOpenCommandPalette, backEnabled, performanceMode,
+export const MessageBox = memo(function MessageBox({
+  ref, agentName, agentLetters, agentId, onSend, onAbort, isGenerating, intervention, needs = NO_NEEDS, onWakeWordState,
+  showCommandPaletteButton = false, onOpenCommandPalette, backEnabled = true, performanceMode,
 }: MessageBoxProps) {
+  const foot = useRef<HTMLDivElement>(null);
+  const bar = useRef<InputBarHandle | null>(null);
+  const attachBar = useCallback((handle: InputBarHandle | null) => {
+    bar.current = handle;
+    if (typeof ref === 'function') ref(handle);
+    else if (ref) ref.current = handle;
+  }, [ref]);
+  const focusField = useCallback(() => bar.current?.focus(), []);
+  const column = useColumn(foot);
+  const model = useModelEffort();
+  const agent = useMemo<BoxAgent>(() => ({ name: agentName, letters: agentLetters ?? (agentName.trim().charAt(0).toUpperCase() || 'A'), id: agentId }), [agentName, agentLetters, agentId]);
+  useLeftAnswers();
+
+  // ─── What is open ─────────────────────────────────────────────────────────
+  // An OK comes before a question, and one thing is open at a time. The others stand as one line each.
+  const { questions, approvals, ended, failure, review, readOnlyQuestions = false, disconnected = false } = needs;
+  const [pickedQuestion, setPickedQuestion] = useState<string>();
+  const [folded, setFolded] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+  const control = useQuestionControl(questions, { selectedId: pickedQuestion, onSelect: setPickedQuestion, disabled: disconnected || readOnlyQuestions });
+  const questionId = control?.prompt.id;
+
+  const [pickedApproval, setPickedApproval] = useState<string>();
+  const place = Math.max(0, approvals.findIndex(({ id }) => id === pickedApproval));
+  const waiting = approvals.at(place);
+  const command = useCommandOk(waiting?.kind === 'command' ? waiting.command : null, needs.commands);
+  const [decidedHere, setDecidedHere] = useState<readonly string[]>([]);
+  const decide = useCallback(async (decision: ApprovalDecision, withdrawn = false) => {
+    if (!command) return true;
+    const { id } = command.approval;
+    setDecidedHere((ids) => [...ids.slice(-20), id]);
+    return command.decide(decision, withdrawn ? 'withdrawn' : undefined);
+  }, [command]);
+  const over = ended.at(-1);
+
+  const questionFirst = Boolean(waiting && questionId && opened === questionId);
+  const asks = Boolean(control) && folded !== questionId && (!waiting || questionFirst);
+  const wantsOk = Boolean(waiting) && !questionFirst;
+  const state = boxState({ working: isGenerating, ok: wantsOk, asks, review: Boolean(review), failed: Boolean(failure) });
+  const needsYou = Boolean(waiting || control);
+  const openQuestion = () => {
+    if (!questionId) return;
+    setFolded(null);
+    setOpened(questionId);
+  };
+
+  // ─── Sending ──────────────────────────────────────────────────────────────
+  const denies = wantsOk && waiting?.kind === 'command' && waiting.command.decisions.includes('deny');
+  const sendBack = state === 'review' ? review?.sendBack : undefined;
+  const send = useCallback<SendMessage>(async (text, attachments, uploadPayload) => {
+    // A start with a slash is a command, whatever the box is open for
+    if (!text.startsWith('/')) {
+      if (denies && !await decide('deny', true)) {
+        return { ok: false, said: true, error: 'This was not sent, because the command before it could not be denied.' };
+      }
+      if (sendBack && !uploadPayload) {
+        const refused = await sendBack(text.replace(/^\[voice\] /, ''));
+        return refused === null ? { ok: true } : { ok: false, said: true, error: refused };
+      }
+    }
+    return onSend(text, attachments, uploadPayload);
+  }, [denies, decide, sendBack, onSend]);
+
+  const field: FieldQuestion | undefined = asks && control && !readOnlyQuestions ? {
+    id: control.prompt.id,
+    text: control.draft.freeText,
+    secret: Boolean(control.question.isSecret),
+    busy: control.busy,
+    ready: control.answered,
+    label: control.mainLabel,
+    write: control.write,
+    next: control.next,
+    take: control.hear,
+  } : undefined;
+
+  const canStop = isGenerating && intervention?.canStop === true;
+  const commands = showCommandPaletteButton ? onOpenCommandPalette : undefined;
+  const quietMain = wantsOk || (state === 'review') || (state === 'failed' && failure?.again !== undefined);
+
   return (
-    <div className="chat-foot">
+    <div ref={foot} className="chat-foot" data-state={state}>
       <RuleNode className="left-0 top-0" />
-      <LiveHorizon active={isGenerating} performanceMode={performanceMode} />
-      {intervention && <InputQueue value={intervention} />}
-      {questionDock}
-      {isGenerating && intervention?.canStop && (
-        <div className="chat-stop">
-          <span className="type-mono text-live-text"><RunTime /></span>
-          <Button size="small" aria-label="Stop this reply" title="Stops this reply. Background processes are separate." onClick={onAbort}>Stop</Button>
-        </div>
-      )}
-      <InputBar
-        ref={ref}
-        onSend={onSend}
-        question={question}
-        isGenerating={isGenerating}
-        onWakeWordState={onWakeWordState}
-        agentName={agentName}
-        showCommandPaletteButton={showCommandPaletteButton}
-        onOpenCommandPalette={onOpenCommandPalette}
-        backEnabled={backEnabled}
-      />
+      {state === 'working' && !needsYou && <LampStrip performanceMode={performanceMode} />}
+      <div className="box surface-plate" data-line="field" data-edge={needsYou ? 'operator' : boxEdge(state)}>
+        {over && !decidedHere.includes(over.approval.id) && <EndedCommand key={over.approval.id} ended={over} />}
+        {waiting && (wantsOk ? (
+          <ApprovalNeed
+            agent={agent}
+            waiting={waiting}
+            command={command}
+            onDecide={(decision) => { void decide(decision); }}
+            place={{ at: place, count: approvals.length, show: (to) => setPickedApproval(approvals[to]?.id) }}
+            reloadPlugins={needs.reloadPlugins}
+          />
+        ) : <FoldedApproval agent={agent} waiting={waiting} onOpen={() => setOpened(null)} />)}
+        {control && (asks ? (
+          <QuestionNeed
+            control={control}
+            agent={agent}
+            readOnly={readOnlyQuestions}
+            enabled={backEnabled}
+            opened={opened === questionId}
+            onFold={() => { setFolded(control.prompt.id); setOpened(null); }}
+            onLeave={focusField}
+          />
+        ) : <FoldedQuestion control={control} agent={agent} onOpen={openQuestion} />)}
+        {state === 'review' && review && <ReviewNeed key={review.id} agent={agent} review={review} />}
+        {state === 'failed' && failure && <FailedNeed key={`${failure.what} ${failure.at}`} agent={agent} failure={failure} />}
+        {intervention && <WaitingMessages value={intervention} />}
+        <ModelNotes model={model} />
+        <InputBar
+          ref={attachBar}
+          onSend={send}
+          question={field}
+          state={state === 'ok' && !denies ? (isGenerating ? 'working' : 'rest') : state}
+          quietMain={quietMain}
+          narrow={column !== 'wide'}
+          menus={<ModelMenus model={model} column={column} onCommands={commands} />}
+          running={canStop && (
+            <>
+              <span className="box-clock type-mono text-live-text"><RunTime /></span>
+              <Button aria-label="Stop this reply" title="Stops this reply. Background processes are separate." onClick={onAbort}>Stop</Button>
+            </>
+          )}
+          onWakeWordState={onWakeWordState}
+          agentName={agentName}
+          onOpenCommandPalette={commands}
+          backEnabled={backEnabled}
+        />
+      </div>
     </div>
   );
-}
+});

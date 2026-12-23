@@ -19,14 +19,14 @@ function renderComposer() {
   let resolve!: (result: SendResult) => void;
   const pending = new Promise<SendResult>((done) => { resolve = done; });
   const onSend = vi.fn(() => pending);
-  const { unmount, rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
+  const { unmount, rerender } = render(<InputBar onSend={onSend} />);
   const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
   return {
     input,
     unmount,
     switchRoom: (next: string) => {
       room.current = next;
-      rerender(<InputBar onSend={onSend} isGenerating={false} />);
+      rerender(<InputBar onSend={onSend} />);
     },
     onSend,
     type: (value: string) => fireEvent.input(input, { target: { value } }),

@@ -16,9 +16,9 @@ import { WorkspaceTabs, type TabLamps } from '@/features/workspace/WorkspaceTabs
 import type { PanelTab } from '@/features/workspace/sidePanelState';
 import '@/features/workspace/panel/panel.css';
 
-const NAMES = ['Atlas', 'Forge', 'Scout', 'Arrow', 'Mira', 'Kai', 'Studio', 'Juno', 'Echo', 'Lumen', 'Orbit', 'Pixel'];
+const NAMES = ['Ada', 'Bruno', 'Nora', 'Alma', 'Mira', 'Kai', 'Studio', 'Juno', 'Echo', 'Lumen', 'Orbit', 'Pixel'];
 const FLEET = NAMES.map((name) => ({ id: name.toLowerCase(), name }));
-const ROWS = ['Nightly backup', 'Log cleanup', 'Price check', 'Weekly digest'];
+const ROWS = ['Nightly backup', 'Old downloads', 'Price check', 'Weekly digest'];
 
 const LOADED: PanelSource = { words: PANEL_WORDS.crons, known: true };
 
@@ -76,13 +76,13 @@ function Content({ source, agents }: { source: PanelSource; agents: { id: string
           </PanelBar>
           <PanelScroll>
             <PanelTitle
-              agentKey={<AgentKey size={36} name="Atlas" letters="A" decorative />}
+              agentKey={<AgentKey size={36} name="Ada" letters="A" decorative />}
               title={id}
               action={<Button variant="main" {...changes}>Run now</Button>}
             >
               One sentence on where it stands, and on what comes next.
             </PanelTitle>
-            <PanelPart name="Task"><p className="type-title">Delete logs older than two weeks, and say how much room that made.</p></PanelPart>
+            <PanelPart name="Task"><p className="type-title">Delete downloads nobody opened for a month, and say how much room that made.</p></PanelPart>
             <PanelPart name="Runs" margin={<p className="type-small">Usually 12s</p>}><p className="type-text leading-[1.8667rem]">Nothing to delete</p></PanelPart>
           </PanelScroll>
         </>
@@ -145,12 +145,12 @@ export function PartsPanel() {
       <h2 className="type-card">Side panel</h2>
       <div className="parts-panels">
         <Sample name="loading" width={608} source={{ words: PANEL_WORDS.crons, known: false }} lamps={{ tasks: FAILED.tasks }} />
-        <Sample name="failed" width={608} source={{ words: PANEL_WORDS.memory('Atlas'), known: false, error: 'timeout after 10000ms', retry: () => {} }} lamps={FAILED} />
+        <Sample name="failed" width={608} source={{ words: PANEL_WORDS.memory('Ada'), known: false, error: 'timeout after 10000ms', retry: () => {} }} lamps={FAILED} />
         <Sample name="absent" width={608} source={{ words: PANEL_WORDS.crons, known: false, offered: false }} lamps={{ tasks: FAILED.tasks }} />
         <Sample name="cut" width={608} since={since} lamps={FAILED} />
         <Sample name="stale" width={608} source={{ words: PANEL_WORDS.crons, known: true, error: 'Timed out', retry: () => {} }} />
         <Sample name="list" width={608} lamps={FAILED} />
-        <Sample name="page" width={608} page="Log cleanup" />
+        <Sample name="page" width={608} page="Old downloads" />
         <Sample name="many agents" width={608} fleet={12} />
         <Sample name="narrow" width={440} fleet={12} />
         <Sample name="side by side" width={1240} fleet={12} />

@@ -36,10 +36,10 @@ import type { PaneState } from '@/lib/paneState';
 
 const STATES: readonly PaneState[] = ['off', 'live', 'operator', 'error'];
 const FLEET = [
-  { id: 'atlas', name: 'Atlas' },
-  { id: 'arrow', name: 'Arrow' },
-  { id: 'forge', name: 'Forge' },
-  { id: 'scout', name: 'Scout' },
+  { id: 'ada', name: 'Ada' },
+  { id: 'alma', name: 'Alma' },
+  { id: 'bruno', name: 'Bruno' },
+  { id: 'nora', name: 'Nora' },
 ];
 const DIAMONDS: readonly DiamondState[] = ['done', 'now', 'needs', 'failed', 'next', 'stopped', 'steered', 'nothing', 'picked', 'mark'];
 
@@ -125,14 +125,14 @@ export function PartsStates() {
         {([22, 28, 36] as const).map((size) => (
           <State key={size} name={`${size}: rests, works, waits, failed, picked`}>
             <span className="parts-pieces">
-              {STATES.map((state) => <AgentKey key={state} name="Forge" size={size} state={state} />)}
-              <AgentKey name="Forge" size={size} picked />
+              {STATES.map((state) => <AgentKey key={state} name="Bruno" size={size} state={state} />)}
+              <AgentKey name="Bruno" size={size} picked />
             </span>
           </State>
         ))}
         <State name="two letters">
           <span className="parts-pieces">
-            {([22, 28, 36] as const).map((size) => <AgentKey key={size} name="Atlas" letters="At" size={size} />)}
+            {([22, 28, 36] as const).map((size) => <AgentKey key={size} name="Ada" letters="Ad" size={size} />)}
           </span>
         </State>
         <State name="keys that filter">
@@ -143,7 +143,7 @@ export function PartsStates() {
             ))}
           </span>
         </State>
-        <State name="one that acts, under the pointer"><AgentKeyButton name="Atlas" letters="At" act={<Play />} aria-label="Run Atlas's cron" /></State>
+        <State name="one that acts, under the pointer"><AgentKeyButton name="Ada" letters="Ad" act={<Play />} aria-label="Run Ada's cron" /></State>
         <State name="something new"><KeyWordButton dashed aria-label="New agent"><Plus aria-hidden="true" /></KeyWordButton></State>
       </Group>
       <Group name="Diamonds and nodes">
@@ -167,11 +167,11 @@ export function PartsStates() {
       <Group name="Steps">
         <State name="every state" wide>
           <Steps label="Every state">
-            <Step state="done" on="src/api/signup.ts" mono time="8s">Read the signup handler</Step>
+            <Step state="done" on="src/import/csv.ts" mono time="8s">Read the importer</Step>
             <Step state="failed" time="30s">Stopped after 30 seconds, its time limit</Step>
             <Step state="steered">Use the same limit for password resets</Step>
-            <Step state="needs" on="needs your OK">Deploy to staging</Step>
-            <Step state="now" on="npm test -- signup" mono time="0:41">Test the limiter</Step>
+            <Step state="needs" on="needs your OK">Empty the old table</Step>
+            <Step state="now" on="npm test -- csv" mono time="0:41">Test the importer</Step>
             <Step state="stopped">You stopped it</Step>
             <Step state="next">Open the pull request, once the words are long enough to need a second line beside their diamond</Step>
           </Steps>
@@ -187,19 +187,19 @@ export function PartsStates() {
             <Lamp state="off" label="Rests" />
           </span>
         </State>
-        <State name="arriving text"><span className="type-reading arriving">The limit holds at 5 signups</span></State>
+        <State name="arriving text"><span className="type-reading arriving">The importer takes 5 files</span></State>
       </Group>
       <Group name="Options">
         <State name="44, one answer" wide>
-          <OptionList size={44} labelWidth={210} label="Which database?">
-            <Option number={1} label="Stay on Postgres" description="Nothing new to run." picked={one === 1} onClick={() => setOne(1)} />
-            <Option number={2} label="Add pgvector now" recommended description="An extension on the database you have." picked={one === 2} onClick={() => setOne(2)} />
-            <Option number={3} label="Hosted vector database" description="Best filtering, about $70 a month." picked={one === 3} disabled />
+          <OptionList size={44} labelWidth={210} label="Where to?">
+            <Option number={1} label="On this disk" description="Nothing to set up." picked={one === 1} onClick={() => setOne(1)} />
+            <Option number={2} label="On the old laptop" recommended description="Safe when this disk fails." picked={one === 2} onClick={() => setOne(2)} />
+            <Option number={3} label="In the cloud" description="A few cents a month." picked={one === 3} disabled />
           </OptionList>
         </State>
         <State name="50, several answers, with the hard shadow" wide>
-          <OptionList multiple print label="What may it change?">
-            {['The schema', 'The seed data', 'The docs'].map((label, index) => (
+          <OptionList multiple print label="What goes along?">
+            {['Pictures', 'Films', 'Notes'].map((label, index) => (
               <Option
                 key={label}
                 number={index + 1}
@@ -213,8 +213,8 @@ export function PartsStates() {
         <State name="number keys"><span className="parts-pieces"><NumberKey>1</NumberKey><NumberKey picked>2</NumberKey></span></State>
       </Group>
       <Group name="Chips, choice, switch">
-        <State name="only shows"><Chip>launch</Chip></State>
-        <State name="can go"><Chip onRemove={() => undefined} removeLabel="Remove launch">launch</Chip></State>
+        <State name="only shows"><Chip>garden</Chip></State>
+        <State name="can go"><Chip onRemove={() => undefined} removeLabel="Remove garden">garden</Chip></State>
         <State name="off"><ChipButton disabled>High</ChipButton></State>
         <State name="adds"><ChipButton dashed><Plus aria-hidden="true" />label</ChipButton></State>
         <State name="one part off">
@@ -241,11 +241,11 @@ export function PartsStates() {
         <State name="range at 0"><input type="range" className="range" defaultValue={0} data-off="" aria-label="Volume, off" /></State>
       </Group>
       <Group name="Fields">
-        <State name="32"><Input className="parts-field" defaultValue="Daily brief" aria-label="Name" /></State>
+        <State name="32"><Input className="parts-field" defaultValue="Garden news" aria-label="Name" /></State>
         <State name="36"><Input size={36} className="parts-field" placeholder="Name" aria-label="Name, 36" /></State>
         <State name="wrong"><Input invalid mono className="parts-field" defaultValue="0 25 * * *" aria-label="Expression" /></State>
         <State name="off"><Input disabled icon={Search} className="parts-field" placeholder="Search" aria-label="Search, off" /></State>
-        <State name="with an end"><Input icon={Search} className="parts-field" defaultValue="launch" aria-label="Find" end={<span className="type-mono">9</span>} /></State>
+        <State name="with an end"><Input icon={Search} className="parts-field" defaultValue="garden" aria-label="Find" end={<span className="type-mono">9</span>} /></State>
         <State name="a box to write in" wide><TextBox aria-label="Task" defaultValue="Draft the changelog post from the changes merged since last Monday. Lead with what people asked for." /></State>
       </Group>
       <Group name="In a sentence">
@@ -278,7 +278,7 @@ export function PartsStates() {
           <Table>
             <thead><tr><th scope="col">Day</th><th scope="col">What happened</th><th scope="col" data-number="">Signups</th></tr></thead>
             <tbody>
-              <tr><td>Thursday</td><td>The launch post went out</td><td data-number="">512</td></tr>
+              <tr><td>Thursday</td><td>The newsletter went out</td><td data-number="">512</td></tr>
               <tr><td>Friday</td><td>It settled</td><td data-number="">208</td></tr>
             </tbody>
           </Table>
@@ -302,12 +302,12 @@ export function PartsStates() {
           </div>
         </State>
         <State name="the message box: a field's line" wide>
-          <div className="surface-plate parts-card" data-line="field" data-edge="live"><span className="type-reading text-muted-foreground">Follow up with Forge</span></div>
+          <div className="surface-plate parts-card" data-line="field" data-edge="live"><span className="type-reading text-muted-foreground">Write to Bruno</span></div>
         </State>
         <State name="graph paper, a card in the hand, and its place">
           <div className="parts-board paper-graph">
             <div className="paper-hatch" />
-            <div className="surface-plate parts-card" data-lift="hand" data-edge="live"><span className="type-card">Light theme screenshots</span></div>
+            <div className="surface-plate parts-card" data-lift="hand" data-edge="live"><span className="type-card">Labels for the photo boxes</span></div>
           </div>
         </State>
         <State name="the wash"><div className="parts-board paper-wash" /></State>
@@ -344,7 +344,7 @@ export function PartsStates() {
             <DialogTrigger asChild><Button size="row">Open a window</Button></DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Remove Scout?</DialogTitle>
+                <DialogTitle>Remove Nora?</DialogTitle>
                 <DialogDescription>Its 12 chats go with it. This cannot be undone.</DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -361,7 +361,7 @@ export function PartsStates() {
           <div className="parts-place">
             <span className="parts-pieces parts-pad">
               <Button size="row" onClick={() => toast.show({ text: 'Moved to Backlog.', undo: () => undefined })}>With Undo</Button>
-              <Button size="row" onClick={() => toast.show({ text: 'Sent back. Forge is on it again.' })}>Without</Button>
+              <Button size="row" onClick={() => toast.show({ text: 'Sent back. Bruno is on it again.' })}>Without</Button>
             </span>
             <Toast control={toast} />
           </div>

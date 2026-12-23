@@ -63,7 +63,7 @@ export function PartsSheet() {
   const [on, setOn] = useState(true);
   const [off, setOff] = useState(false);
   const [high, setHigh] = useState(true);
-  const [agent, setAgent] = useState('atlas');
+  const [agent, setAgent] = useState('ada');
   const [when, setWhen] = useState('weekdays');
 
   return (
@@ -104,19 +104,19 @@ export function PartsSheet() {
         <Shown caption="keycap, 18" left={574}><Keycap>⌘K</Keycap></Shown>
       </Row>
       <Row name="Agent keys" height={106} nameTop={26.75}>
-        <Shown caption="rests" left={0}><AgentKey name="Atlas" /></Shown>
-        <Shown caption="works" left={62}><AgentKey name="Forge" state="live" /></Shown>
-        <Shown caption="waits" left={124}><AgentKey name="Scout" state="operator" /></Shown>
-        <Shown caption="failed" left={186}><AgentKey name="Atlas" state="error" /></Shown>
-        <Shown caption="picked" left={255}><AgentKey name="Atlas" picked /></Shown>
+        <Shown caption="rests" left={0}><AgentKey name="Ada" /></Shown>
+        <Shown caption="works" left={62}><AgentKey name="Bruno" state="live" /></Shown>
+        <Shown caption="waits" left={124}><AgentKey name="Nora" state="operator" /></Shown>
+        <Shown caption="failed" left={186}><AgentKey name="Ada" state="error" /></Shown>
+        <Shown caption="picked" left={255}><AgentKey name="Ada" picked /></Shown>
         <Shown caption="22, 28, 36" left={324}>
-          <AgentKey name="Forge" size={22} />
-          <AgentKey name="Forge" />
-          <AgentKey name="Forge" size={36} />
+          <AgentKey name="Bruno" size={22} />
+          <AgentKey name="Bruno" />
+          <AgentKey name="Bruno" size={36} />
         </Shown>
         <Shown caption="same first letter" left={456}>
-          <AgentKey name="Atlas" letters="At" />
-          <AgentKey name="Arrow" letters="Ar" />
+          <AgentKey name="Ada" letters="Ad" />
+          <AgentKey name="Alma" letters="Al" />
         </Shown>
       </Row>
       <Row name="Lamps" height={77} nameTop={26.75}>
@@ -129,21 +129,21 @@ export function PartsSheet() {
       </Row>
       <Row name="Steps" height={158} nameTop={26.75}>
         <Steps className="parts-steps" label="Standing" gap={32} indent={17}>
-          <Step state="done">Read the handler</Step>
-          <Step state="now" below={<div className="type-mono">npm test -- signup</div>}>Test the limiter</Step>
+          <Step state="done">Read the importer</Step>
+          <Step state="now" below={<div className="type-mono">npm test -- csv</div>}>Test the importer</Step>
           <Step state="next">Update the docs</Step>
         </Steps>
         <Steps className="parts-steps-timed" label="Standing, with times" gap={29}>
           <Step state="done" time="58s">Ran the tests</Step>
-          <Step state="needs" on="needs your OK">Deploy to staging</Step>
+          <Step state="needs" on="needs your OK">Empty the old table</Step>
           <Step state="failed" on="new mail, no answer" time="30s">Read</Step>
         </Steps>
         <StepLine className="parts-step-line" steps={['done', 'done', 'now', 'next', 'next']} label="Step 3 of 5" />
       </Row>
       <Row name="Options, toast" height={143} nameTop={26.75}>
-        <OptionList label="Which database should search use?" labelWidth={170} className="parts-options">
-          <Option number={1} label="Stay on Postgres" recommended description="Nothing new." picked={option === 1} onClick={() => setOption(1)} />
-          <Option number={2} label="Add pgvector now" description="An extension." picked={option === 2} onClick={() => setOption(2)} />
+        <OptionList label="Where should the photos go?" labelWidth={170} className="parts-options">
+          <Option number={1} label="On this disk" recommended description="Nothing to set up." picked={option === 1} onClick={() => setOption(1)} />
+          <Option number={2} label="On the old laptop" description="Safe when it fails." picked={option === 2} onClick={() => setOption(2)} />
         </OptionList>
         <div className="toast surface-float type-text parts-toast text-heading">
           Forgotten.
@@ -153,7 +153,7 @@ export function PartsSheet() {
       <Row name="Choosing" height={106} nameTop={26.75}>
         <Shown caption="chips, 28" left={0}>
           <ChipButton picked={high} onClick={() => setHigh(!high)}>High</ChipButton>
-          <ChipButton>launch</ChipButton>
+          <ChipButton>garden</ChipButton>
           <ChipButton dashed>label</ChipButton>
         </Shown>
         <Shown caption="one of a few, 32" left={224}>
@@ -171,14 +171,14 @@ export function PartsSheet() {
       </Row>
       <Row name="Fields" height={194} nameTop={26.75}>
         <Shown caption="at rest" left={0}><Input icon={Search} placeholder="Search" aria-label="Search" className="parts-field" /></Shown>
-        <Shown caption="in use" left={234}><Input icon={Search} defaultValue="launch" aria-label="Search, in use" className="parts-field" onChange={nothing} /></Shown>
+        <Shown caption="in use" left={234}><Input icon={Search} defaultValue="garden" aria-label="Search, in use" className="parts-field" onChange={nothing} /></Shown>
         <div className="parts-sentence">
           <span className="type-title">
             <SentenceSetting
               label="Agent"
               value={agent}
               onChange={setAgent}
-              options={[{ value: 'atlas', label: 'Atlas' }, { value: 'forge', label: 'Forge' }, { value: 'scout', label: 'Scout' }]}
+              options={[{ value: 'ada', label: 'Ada' }, { value: 'bruno', label: 'Bruno' }, { value: 'nora', label: 'Nora' }]}
             />
             {' runs it '}
             <SentenceSetting

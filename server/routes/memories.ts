@@ -2,6 +2,7 @@
  * Memory API Routes
  *
  * GET  /api/memories     — Parsed memory data from MEMORY.md + daily files
+ * GET  /api/memories/text — MEMORY.md and the daily files as they are written
  * POST /api/memories     — Store a new memory via gateway RPC
  * DELETE /api/memories   — Delete a memory via gateway RPC
  *
@@ -11,6 +12,7 @@
 import { Hono, type Context } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
+import type { Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
@@ -401,6 +403,175 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
   }
 
   return c.json(memories);
+});
+
+/** Daily files sent when the request names no first day. */
+const NEWEST_DAILY_FILES = 14;
+/** Bytes of one daily file that are sent. */
+const MAX_DAILY_TEXT_BYTES = 100_000;
+/** Bytes of the whole answer. */
+const MAX_TEXT_ANSWER_BYTES = 2_000_000;
+
+interface DailyText {
+  /** The day the file name starts with, or null when it starts with none. */
+  date: string | null;
+  /** The file name without `.md`: what the other routes here take as `date`. */
+  file: string;
+  content: string;
+  /** Only the first MAX_DAILY_TEXT_BYTES were sent. */
+  cut?: true;
+}
+
+interface MemoryTextAnswer {
+  ok: true;
+  memory: string | null;
+  days: DailyText[];
+  older: boolean;
+  daily: 'ok' | 'unavailable';
+}
+
+function isCalendarDay(day: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day);
+}
+
+function dayOfFile(name: string): string | null {
+  const day = /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(name)?.[0];
+  return day && isCalendarDay(day) ? day : null;
+}
+
+/** A file's text, or its first `maxBytes` when it is longer: never part of a character, and not read further than that. */
+async function readTextStart(filePath: string, maxBytes: number): Promise<{ content: string; cut: boolean }> {
+  const file = await fs.open(filePath, 'r');
+  try {
+    let bytes: Buffer;
+    if ((await file.stat()).size <= maxBytes) {
+      // To its end, also when it has grown since
+      bytes = await file.readFile();
+    } else {
+      bytes = Buffer.alloc(maxBytes + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+        if (bytesRead === 0) break;
+        length += bytesRead;
+      }
+      bytes = bytes.subarray(0, length);
+    }
+    if (bytes.length <= maxBytes) return { content: bytes.toString('utf8'), cut: false };
+
+    // A byte 10xxxxxx continues the character before it, and a character has at most three of them.
+    let end = maxBytes;
+    while (end > maxBytes - 3 && (bytes[end] & 0xc0) === 0x80) end -= 1;
+    return { content: bytes.toString('utf8', 0, end), cut: true };
+  } finally {
+    await file.close();
+  }
+}
+
+function answerBytes(part: MemoryTextAnswer | DailyText): number {
+  return Buffer.byteLength(JSON.stringify(part));
+}
+
+/** The files of the memory folder by name, each with the day it belongs to. */
+async function listDailyFiles(memoryDir: string): Promise<Array<{ file: string; date: string | null }>> {
+  let entries: Dirent[];
+  try {
+    entries = await fs.readdir(memoryDir, { withFileTypes: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+  const names = entries
+    .filter((entry) => (entry.isFile() || entry.isSymbolicLink())
+      && entry.name.length > '.md'.length && entry.name.endsWith('.md') && SAFE_FILENAME.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  return names.map((name) => ({ file: name.slice(0, -'.md'.length), date: dayOfFile(name) }));
+}
+
+/**
+ * GET /api/memories/text — MEMORY.md and the daily files as they are written
+ *
+ * Query params:
+ *   - from: The oldest day to send (YYYY-MM-DD). Without it, the newest 14 daily files
+ *
+ * Returns: { ok: true, memory, days, older, daily }. Nothing in a text is changed. A file that cannot
+ * be read is an error that names it, never a shorter answer.
+ */
+app.get('/api/memories/text', rateLimitGeneral, async (c) => {
+  const from = c.req.query('from');
+  if (from !== undefined && !isCalendarDay(from)) {
+    return c.json({ ok: false, error: 'Invalid from date' }, 400);
+  }
+
+  const workspace = resolveWorkspaceOrResponse(c, c.req.query('agentId'));
+  if (workspace instanceof Response) return workspace;
+
+  const unreadable = (name: string, err: unknown, status: 500 | 502 = 500) => {
+    console.warn(`[memories] Failed to read ${name}:`, (err as Error).message);
+    return c.json({ ok: false, error: `Could not read ${name}. Try again.` }, status);
+  };
+  const tooLarge = () => c.json({ ok: false, error: 'MEMORY.md is too large to show (max 2MB)' }, 413);
+
+  const answer: MemoryTextAnswer = { ok: true, memory: null, days: [], older: false, daily: 'ok' };
+
+  if (!await isWorkspaceLocal(path.dirname(workspace.memoryPath))) {
+    answer.daily = 'unavailable';
+    try {
+      answer.memory = (await gatewayFilesGet(workspace.agentId, 'MEMORY.md'))?.content ?? null;
+    } catch (err) {
+      const missing = unsupportedRequirement(err);
+      if (missing) return gatewayUnsupportedRead(c, missing, { ...answer });
+      return unreadable('MEMORY.md', err, 502);
+    }
+    return answerBytes(answer) > MAX_TEXT_ANSWER_BYTES ? tooLarge() : c.json(answer);
+  }
+
+  try {
+    const memory = await readTextStart(workspace.memoryPath, MAX_TEXT_ANSWER_BYTES);
+    if (memory.cut) return tooLarge();
+    answer.memory = memory.content;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return unreadable('MEMORY.md', err);
+  }
+  let size = answerBytes(answer);
+  if (size > MAX_TEXT_ANSWER_BYTES) return tooLarge();
+
+  let files: Awaited<ReturnType<typeof listDailyFiles>>;
+  try {
+    files = await listDailyFiles(workspace.memoryDir);
+  } catch (err) {
+    return unreadable('the memory folder', err);
+  }
+  const dated = files.filter(({ date }) => date !== null).reverse();
+  const undated = files.filter(({ date }) => date === null);
+  const wanted = from === undefined ? dated.slice(0, NEWEST_DAILY_FILES) : dated.filter(({ date }) => date !== null && date >= from);
+  answer.older = wanted.length < dated.length;
+
+  // A file without a day is no older or newer than the others, so it is always sent
+  for (const { file, date } of [...wanted, ...undated]) {
+    let text: Awaited<ReturnType<typeof readTextStart>>;
+    try {
+      text = await readTextStart(path.join(workspace.memoryDir, `${file}.md`), MAX_DAILY_TEXT_BYTES);
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      // Deleted since the folder was listed, or a link to a folder: no daily file
+      if (code === 'ENOENT' || code === 'EISDIR') continue;
+      return unreadable(`memory/${file}.md`, err);
+    }
+    const day: DailyText = { date, file, content: text.content, ...(text.cut ? { cut: true } : {}) };
+    // And the comma before it
+    size += answerBytes(day) + 1;
+    if (size > MAX_TEXT_ANSWER_BYTES) {
+      answer.older = true;
+      break;
+    }
+    answer.days.push(day);
+  }
+
+  return c.json(answer);
 });
 
 /**

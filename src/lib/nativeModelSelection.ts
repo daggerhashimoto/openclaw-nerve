@@ -64,14 +64,6 @@ export function nativeEffortText(harness: string | null, modelName: string): str
   return `${harness ?? 'The native agent'} chooses its own effort. OpenClaw offers no effort levels for ${modelName}.`;
 }
 
-export type RuntimeRestrictionReason =
-  | 'sandbox-required'
-  | 'sandbox'
-  | 'workspace-only'
-  | 'permission-mode'
-  | 'remote-execution'
-  | 'tool-policy';
-
 /** The gateway's `AGENT_RUNTIME_RESTRICTED` details: why a native agent cannot run in this session. */
 export interface RuntimeRestriction {
   runtimeId: string;

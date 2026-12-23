@@ -358,17 +358,6 @@ export interface AgentToolStreamData {
   isError?: boolean;
 }
 
-/** Payload for 'cron' events */
-export interface CronEventPayload {
-  name?: string;
-}
-
-/** Payload for error events */
-export interface ErrorEventPayload {
-  message?: string;
-  error?: string;
-}
-
 /** Sessions list RPC response */
 export interface SessionsListResponse {
   sessions?: Session[];

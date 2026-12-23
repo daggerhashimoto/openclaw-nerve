@@ -140,15 +140,6 @@ export function resolveParentSessionKey(session: Session, knownKeys?: Set<string
   return null;
 }
 
-export function isSessionDescendantOf(sessionKey: string, ancestorKey: string): boolean {
-  let current = inferParentSessionKey(sessionKey);
-  while (current) {
-    if (current === ancestorKey) return true;
-    current = inferParentSessionKey(current);
-  }
-  return false;
-}
-
 export function isRootChildSession(sessionKey: string, rootSessionKey: string): boolean {
   return getRootAgentSessionKey(sessionKey) === rootSessionKey && sessionKey !== rootSessionKey;
 }

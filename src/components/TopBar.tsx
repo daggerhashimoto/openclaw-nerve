@@ -133,7 +133,7 @@ const VIEWS = [
 ] as const satisfies readonly { mode: ViewMode; name: string }[];
 
 /**
- * Top navigation bar for the Nerve cockpit.
+ * The top bar.
  *
  * From the left: the mark, the views with a diamond under the open one, the three counts of the
  * whole fleet, and after a short rule the tools. Its lower rule is drawn by the columns below it,

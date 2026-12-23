@@ -40,6 +40,19 @@ describe('ResizablePanels', () => {
     expect(width()).toBe(920);
   });
 
+  it('keeps what stands at the left when the column goes: a window that got narrow', () => {
+    const { update } = renderPanels({ left: <input aria-label="Message" /> });
+    const field = screen.getByLabelText('Message');
+    act(() => field.focus());
+    update({ right: null });
+    expect(screen.queryByText('panel')).toBeNull();
+    expect(screen.getByLabelText('Message')).toBe(field);
+    expect(field).toHaveFocus();
+    update({});
+    expect(width()).toBe(608);
+    expect(field).toHaveFocus();
+  });
+
   it('counts in design pixels, so a larger text leaves less room for the column', () => {
     renderPanels({ textSize: 24, column: column({ width: 608 }) });
     // 1440 at a text size of 24 are 900 design pixels: too few for both, so the column is as narrow as it gets

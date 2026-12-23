@@ -34,6 +34,7 @@ import { warmSounds } from '@/features/voice/audio-feedback';
 import { useGatewayRestart } from '@/hooks/useGatewayRestart';
 import { BootMark } from '@/components/BootMark';
 import { ConnectionMessages } from '@/components/ConnectionMessages';
+import { LayoutFocus } from '@/components/LayoutFocus';
 import { TopBar } from '@/components/TopBar';
 import { SilentBoundary } from '@/components/SilentBoundary';
 import { StatusBar } from '@/components/StatusBar';
@@ -2140,14 +2141,10 @@ export default function App({ onLogout }: AppProps) {
             </PanelErrorBoundary>
           </div>
         )}
+        <LayoutFocus compact={isCompactLayout} />
         <SessionPlanProvider>
-          {chatMounted && (isCompactLayout ? (
-            <div className={`relative flex-1 min-w-0 min-h-0 overflow-hidden boot-panel${fullAreaView ? ' hidden' : ''}`}>
-              <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
-              {inColumn && chatInView && connectionMessages}
-              {preview}
-            </div>
-          ) : (
+          {/* One tree for both layouts: a window that gets narrow keeps the chat, its text and the focus in it */}
+          {chatMounted && (
             <div style={{ display: fullAreaView ? 'none' : 'contents' }}>
               <ResizablePanels
                 column={preview ? {
@@ -2176,15 +2173,16 @@ export default function App({ onLogout }: AppProps) {
                     <RuleNode className="left-[-0.5px] top-[calc(100%+0.5px)]" />
                   </>
                 )}
-                leftClassName="boot-panel"
+                leftClassName={isCompactLayout ? 'boot-panel overflow-hidden' : 'boot-panel'}
                 rightClassName="boot-panel"
                 left={(
                   <>
                     <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
                     {inColumn && chatInView && connectionMessages}
+                    {isCompactLayout && preview}
                   </>
                 )}
-                right={(
+                right={isCompactLayout ? null : (
                   <>
                     {preview}
                     <div className={preview ? 'hidden' : 'contents'}>{renderRightPanels()}</div>
@@ -2192,7 +2190,7 @@ export default function App({ onLogout }: AppProps) {
                 )}
               />
             </div>
-          ))}
+          )}
         </SessionPlanProvider>
         <ScratchpadPad
           scratchpad={scratchpad}

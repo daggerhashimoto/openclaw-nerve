@@ -360,6 +360,7 @@ export function TopBar({
               icon={Users}
               label="Toggle sessions panel"
               title="Sessions"
+              data-opens="agents"
               aria-expanded={visiblePanel === "sessions"}
               aria-haspopup="true"
               aria-controls="topbar-panel"
@@ -371,6 +372,7 @@ export function TopBar({
               icon={Brain}
               label="Toggle workspace panel"
               title="Workspace"
+              data-opens="panel"
               aria-expanded={visiblePanel === "workspace"}
               aria-haspopup="true"
               aria-controls="topbar-panel"

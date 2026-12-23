@@ -16,7 +16,8 @@ export interface RightColumn {
 
 interface ResizablePanelsProps {
   left: ReactNode;
-  right: ReactNode;
+  /** Null where there is only the chat: the compact layout. The chat stays mounted over the change. */
+  right: ReactNode | null;
   column: RightColumn;
   /** The right column has the whole room. The left one stays mounted, out of sight. */
   whole?: boolean;
@@ -107,23 +108,25 @@ export function ResizablePanels({
   return (
     <div ref={container} className="columns" data-whole={whole ? '' : undefined}>
       <div className={`columns-left ${leftClassName}`}>{left}</div>
-      <div ref={aside} className={`columns-right ${rightClassName}`} data-moves={moves && !whole ? '' : undefined} style={{ '--column-width': width } as React.CSSProperties}>
-        {!whole && nodes}
-        {!whole && onChange && room !== null && (
-          <ColumnEdge
-            side="left"
-            label={edgeLabel}
-            width={width}
-            least={least}
-            most={most}
-            usual={Math.max(least, Math.min(most, usual))}
-            textSize={textSize}
-            onDrag={drag}
-            onChange={change}
-          />
-        )}
-        <div className="columns-right-content">{right}</div>
-      </div>
+      {right !== null && (
+        <div ref={aside} className={`columns-right ${rightClassName}`} data-moves={moves && !whole ? '' : undefined} style={{ '--column-width': width } as React.CSSProperties}>
+          {!whole && nodes}
+          {!whole && onChange && room !== null && (
+            <ColumnEdge
+              side="left"
+              label={edgeLabel}
+              width={width}
+              least={least}
+              most={most}
+              usual={Math.max(least, Math.min(most, usual))}
+              textSize={textSize}
+              onDrag={drag}
+              onChange={change}
+            />
+          )}
+          <div className="columns-right-content">{right}</div>
+        </div>
+      )}
     </div>
   );
 }

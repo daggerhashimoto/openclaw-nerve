@@ -39,11 +39,21 @@
     padding-inline: calc(24 * var(--u)) calc(16 * var(--u));
   }
   .top-bar-mark {
+    position: relative;
     display: inline-flex;
     flex: none;
     align-items: center;
     border-radius: calc(4 * var(--u));
     cursor: pointer;
+  }
+  /* The mark is 22 high and wide. A finger finds it over the room around it, too. */
+  @media (pointer: coarse) {
+    .top-bar-mark::after {
+      content: '';
+      position: absolute;
+      inset-block: min(0px, (100% - 44px) / 2);
+      inset-inline: calc(-12 * var(--u));
+    }
   }
   .top-bar-views {
     display: flex;
@@ -204,15 +214,7 @@
       padding-inline: calc(12 * var(--u)) calc(6 * var(--u));
     }
     .top-bar-mark {
-      position: relative;
       height: max(calc(48 * var(--u)), 44px);
-    }
-    /* The mark is 22 wide. A finger finds it over the room beside it, too. */
-    .top-bar-mark::after {
-      content: '';
-      position: absolute;
-      inset-block: 0;
-      inset-inline: calc(-12 * var(--u));
     }
     .top-bar-views {
       order: 3;

@@ -426,7 +426,7 @@ export function InlineSelect({
             aria-selected={active}
             data-highlighted={highlighted ? '' : undefined}
             className={cn(
-              'menu-item min-h-[44px] flex items-center sm:min-h-[2rem]',
+              'menu-item max-sm:min-h-[44px] flex items-center',
             )}
             onPointerDown={(e) => handleOptionPointerDown(e, index)}
             onPointerMove={handleOptionPointerMove}

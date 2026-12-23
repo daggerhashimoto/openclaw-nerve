@@ -147,7 +147,7 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            className="tool absolute top-2 right-2 min-h-[44px] min-w-[44px] sm:top-3 sm:right-3 sm:min-h-0 sm:min-w-0"
+            className="tool absolute top-2 right-2 max-sm:min-h-[44px] max-sm:min-w-[44px] sm:top-3 sm:right-3"
           >
             <XIcon />
             <span className="sr-only">Close</span>

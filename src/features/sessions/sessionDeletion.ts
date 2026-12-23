@@ -18,3 +18,18 @@ export function getSessionDeleteRefusal(sessionKeys: readonly string[]): string 
   if (!blocked) return null;
   return `Nothing was deleted: ${blocked} is an agent main session, and the gateway does not allow deleting it.`;
 }
+
+const deleted = new Set<string>();
+
+/** Remembers which chats were deleted here, for what was still on its way to them. */
+export function noteDeletedChats(sessionKeys: readonly string[]): void {
+  for (const key of sessionKeys) deleted.add(key);
+}
+
+/**
+ * Whether this chat was deleted here. The gateway starts a chat anew for a message to one it does not have,
+ * so what waited for something else to be answered first must not go out to it any more.
+ */
+export function isDeletedChat(sessionKey: string): boolean {
+  return deleted.has(sessionKey);
+}

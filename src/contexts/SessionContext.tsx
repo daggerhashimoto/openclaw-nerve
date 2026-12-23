@@ -14,7 +14,7 @@ import { ReplyTurns, type ReplyMarker, type ReplySource, type ReplyTiming } from
 const sameIds = (a: readonly string[] | undefined, b: readonly string[]) =>
   a?.length === b.length && a.every(id => b.includes(id));
 import { buildSessionTree } from '@/features/sessions/sessionTree';
-import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
+import { getSessionDeleteRefusal, noteDeletedChats } from '@/features/sessions/sessionDeletion';
 import { SESSIONS_STALE_MESSAGE, withoutViewerFields } from '@/features/sessions/staleSessions';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
 import { changesAccess } from '@/lib/interventionAccess';
@@ -1813,6 +1813,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // session when it was one of them.
   const forgetDeletedSessions = useCallback((deletedKeys: string[]) => {
     if (deletedKeys.length === 0) return;
+    noteDeletedChats(deletedKeys);
     // A refresh still in flight may hold a snapshot from before these deletes and would bring the rows back.
     for (const key of deletedKeys) deletedBeforeRefreshRef.current.set(key, refreshStartedRef.current);
     const shouldReplaceCurrent = deletedKeys.includes(currentSessionRef.current);

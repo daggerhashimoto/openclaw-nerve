@@ -1402,6 +1402,20 @@ describe('ChatContext when coming back to a room mid-run', () => {
       expect(t.calls('chat.send').at(-1)?.[1]?.sessionKey).toBe(LINUS);
     });
 
+    it('does not bring a chat back that was deleted before the message went out', async () => {
+      const t = await setup(MAIN);
+      const { handleSend } = t.getChat();
+      await t.goTo(LINUS);
+      const { noteDeletedChats } = await import('@/features/sessions/sessionDeletion');
+      noteDeletedChats([MAIN]);
+
+      let result: unknown;
+      await act(async () => { result = await handleSend('Written in main'); });
+
+      expect(result).toEqual({ ok: false, error: 'The chat was deleted before this went out.' });
+      expect(t.calls('chat.send')).toEqual([]);
+    });
+
     it('says why a message from another chat was not taken, and leaves the one on screen alone', async () => {
       const t = await setup(MAIN);
       const { handleSend } = t.getChat();

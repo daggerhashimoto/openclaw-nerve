@@ -28,6 +28,7 @@ import { questionTranscript } from '@/features/questions/questionSummaryRows';
 import { SecretField } from '@/features/questions/SecretField';
 import { questionStands, useQuestionControl } from '@/features/questions/useQuestionControl';
 import { replyIndex } from '@/features/sessions/replyMarkers';
+import { isDeletedChat } from '@/features/sessions/sessionDeletion';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { FRESH } from '@/lib/freshPress';
 import { isComposing } from '@/lib/isComposing';
@@ -235,6 +236,7 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
         return;
       }
     }
+    if (!shown.current && isDeletedChat(sessionKey)) return;
     const started = startSend(replies, sessionKey, false, written, 'chat');
     const accepted = started && await started;
     if (accepted) {

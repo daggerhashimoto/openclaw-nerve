@@ -18,6 +18,7 @@ import { createContext, useContext, useCallback, useRef, useEffect, useLayoutEff
 import { useIntervention, type Intervention } from '@/features/chat/useIntervention';
 import { useGateway } from './GatewayContext';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { isDeletedChat } from '@/features/sessions/sessionDeletion';
 import { replyExcerpt } from '@/features/sessions/replyMarkers';
 import { useSessionContext } from './SessionContext';
 import { useSettings } from './SettingsContext';
@@ -1571,6 +1572,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // the transcript gets no "Not sent" copy that would stay there after it is sent again.
     if (connectionStateRef.current === 'reconnecting') return { ok: false, error: 'Not connected' };
     const onScreen = sendSession === currentSessionRef.current;
+    if (!onScreen && isDeletedChat(sendSession)) return { ok: false, error: 'The chat was deleted before this went out.' };
     const isVoice = onScreen && text.startsWith('[voice] ');
     const sendSeq = onScreen ? ++voiceSendSeqRef.current : null;
     if (onScreen) {

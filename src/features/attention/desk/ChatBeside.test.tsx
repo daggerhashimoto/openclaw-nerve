@@ -1,7 +1,9 @@
 /** The chat beside the Desk: what it reads, what it follows, where its words go, and that it leaves Chat alone. */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearComposerDrafts, composerDraftFor } from '@/features/chat/composerDrafts';
 import { EMPTY_QUESTIONS_STATE, type QuestionPrompt } from '@/features/questions/questionModel';
+import { noteDeletedChats } from '@/features/sessions/sessionDeletion';
 import type { GatewayEvent } from '@/types';
 import { NOTHING_ON_THE_WAY, publishOnTheWay } from '../onTheWay';
 import { createInlineReplies } from '../useInlineReplies';
@@ -170,6 +172,29 @@ describe('the chat beside the Desk', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('This was not sent, because what you decided before it did not go through. Could not allow: not connected');
     expect(asked('chat.send')).toEqual([]);
     expect(field()).toHaveValue('Tell me when it is up.');
+  });
+
+  it('gives the words to the message box of their chat when it was closed meanwhile, and nothing to a deleted chat', async () => {
+    const { env, unmount } = show();
+    await screen.findByText('Two steps lose most people.');
+    const settled = vi.fn<(why: string | null) => void>();
+    env.replies.store.setBefore(() => new Promise((done) => { settled.mockImplementation(done); }));
+    write('Tell me when it is up.');
+    await act(async () => { await Promise.resolve(); });
+    unmount();
+    await act(async () => { settled('Could not allow: not connected'); });
+    expect(composerDraftFor(CHAT).read()).toMatchObject({ text: 'Tell me when it is up.', attachmentError: expect.stringContaining('This was not sent') });
+    clearComposerDrafts();
+
+    const again = show();
+    await screen.findByText('Two steps lose most people.');
+    again.env.replies.store.setBefore(() => new Promise((done) => { settled.mockImplementation(done); }));
+    write('And this.');
+    await act(async () => { await Promise.resolve(); });
+    again.unmount();
+    noteDeletedChats([CHAT]);
+    await act(async () => { settled(null); });
+    expect(asked('chat.send')).toEqual([]);
   });
 
   it('closes on Escape from anywhere in it, and with its button', async () => {

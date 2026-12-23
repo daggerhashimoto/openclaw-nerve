@@ -11,7 +11,7 @@ import path from 'node:path';
 const CHANGED = 'File was modified since you loaded it';
 const DELETED = 'File was deleted since you loaded it';
 
-interface Saved { ok: boolean; mtime?: number | null; error?: string; currentMtime?: number; remoteWorkspace?: boolean }
+interface Saved { ok: boolean; mtime?: number | null; error?: string; currentMtime?: number; remoteWorkspace?: boolean; content?: string }
 
 describe('saving a workspace file over the version that was read', () => {
   let homeDir: string;
@@ -275,6 +275,15 @@ describe('saving a workspace file over the version that was read', () => {
       expect(saved).toEqual({ status: 200, body: { ok: true, remoteWorkspace: true, mtime: null } });
       expect((await save(app, 'four', saved.body.mtime)).status).toBe(409);
       expect(remote.content()).toBe('theirs');
+    });
+
+    it('answers the text the gateway stored when it writes a file in its own form', async () => {
+      const remote = gateway('one');
+      const app = await mount({ remote: true, ...remote });
+      remote.gatewayFilesSet.mockImplementationOnce(async () => remote.write('two, in its own form'));
+      expect(await save(app, 'two', 1001)).toEqual({
+        status: 200, body: { ok: true, remoteWorkspace: true, mtime: 1002, content: 'two, in its own form' },
+      });
     });
 
     it('saves nothing, and says so, on a gateway that lacks a method', async () => {

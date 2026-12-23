@@ -228,7 +228,9 @@ app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {
       ? await gatewayFilesSet(workspace.agentId, filename, body.content, expectedHash)
       : await gatewayFilesSet(workspace.agentId, filename, body.content);
     const mtime = await savedGatewayVersion(workspace.agentId, filename, body.content, written);
-    return c.json({ ok: true, remoteWorkspace: true, mtime });
+    // Hermes writes a memory file down in its own form
+    const rewritten = written?.content !== undefined && written.content !== body.content;
+    return c.json({ ok: true, remoteWorkspace: true, mtime, ...(rewritten ? { content: written.content } : {}) });
   } catch (err) {
     // Somebody wrote between the check and the save, and the gateway kept their text
     if (err instanceof Error && 'fileConflict' in err && err.fileConflict === true) {

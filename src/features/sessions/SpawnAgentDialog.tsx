@@ -334,7 +334,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
         className={
           mode === null
             ? 'max-h-[calc(100dvh-1.067rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] overflow-y-auto overscroll-contain sm:max-h-[min(100dvh-4rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px),54rem)] sm:overflow-y-auto sm:max-w-[min(48rem,calc(100%-2rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))]'
-            : 'max-h-[calc(100dvh-1.067rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] overflow-y-auto overscroll-contain sm:max-h-[min(100dvh-4rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px),48rem)] sm:overflow-y-auto sm:max-w-[min(36rem,calc(100%-2rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))]'
+            : 'max-h-[calc(100dvh-1.067rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] overflow-y-auto overscroll-contain sm:max-h-[min(100dvh-4rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px),54rem)] sm:overflow-y-auto sm:max-w-[min(36rem,calc(100%-2rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))]'
         }
       >
         {mode === null ? (
@@ -447,7 +447,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
         ) : (
           <>
             <DialogHeader>
-              <div className="flex items-center gap-2">
+              <div className="-ml-[0.6rem] flex items-center gap-2">
                 <Button type="button" variant="quiet" size="small" onClick={handleBack} disabled={spawning}>
                   <ArrowLeft size={14} aria-hidden="true" />
                   Back

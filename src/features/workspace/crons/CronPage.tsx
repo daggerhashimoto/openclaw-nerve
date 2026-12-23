@@ -97,7 +97,7 @@ export function CronPage({
           </PanelBarEnd>
         </PanelBar>
       )}
-      <PanelScroll>
+      <PanelScroll className="crons">
         <PanelTitle
           agentKey={<AgentKey size={36} name={agent.name} letters={agent.letters} agentId={agent.id} state={standing.state} />}
           title={name}

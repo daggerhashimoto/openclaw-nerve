@@ -4,6 +4,9 @@
  *
  * A cell is a place on the reader's clock, taken at the time of the run. So 08:00 stands under 08
  * also on the days when the clocks change.
+ *
+ * A failure is red while the cron stands failed. Once a later run went well it is history: as high as
+ * before, so the day still tells it, and grey.
  */
 
 import { runLabel, wallTime } from '../schedule';
@@ -12,10 +15,10 @@ import { runKind, startOfRun, type RunKind } from './cronRun';
 
 export const CELLS = 48;
 
-export type CellMark = 'live' | 'failed' | 'needs' | 'ran' | 'skipped' | 'planned';
+export type CellMark = 'live' | 'failed' | 'recovered' | 'needs' | 'ran' | 'skipped' | 'planned';
 
 /** Where several runs share a cell, the first of these shows. */
-const ORDER: readonly CellMark[] = ['live', 'failed', 'needs', 'ran', 'skipped', 'planned'];
+const ORDER: readonly CellMark[] = ['live', 'failed', 'recovered', 'needs', 'ran', 'skipped', 'planned'];
 
 const MARK: Record<RunKind, CellMark> = {
   failed: 'failed', needs: 'needs', skipped: 'skipped', ran: 'ran', quiet: 'ran', lost: 'ran', record: 'ran',
@@ -49,17 +52,26 @@ export function placeInDay(instant: number, zone: string): number {
 
 const clockOf = (instant: number, zone: string) => runLabel(instant, instant, zone);
 
-export function dayRuns({ runs, runningAt, planned, day, zone }: {
+/** When the last run began that did not fail. What failed before it has been made up for. */
+function lastGoodRun(runs: readonly CronRunEntry[]): number {
+  return Math.max(-Infinity, ...runs.filter((run) => !['failed', 'skipped', 'record'].includes(runKind(run))).map(startOfRun));
+}
+
+export function dayRuns({ runs, failing, runningAt, planned, day, zone }: {
   runs: readonly CronRunEntry[];
+  /** The cron stands failed. */
+  failing: boolean;
   runningAt: number | undefined;
   planned: readonly number[];
   day: { start: number; end: number };
   zone: string;
 }): DayRun[] {
+  const good = lastGoodRun(runs);
+  const markOf = (kind: RunKind, at: number) => (kind === 'failed' && (!failing || at < good) ? 'recovered' : MARK[kind]);
   const inDay = (at: number) => at >= day.start && at < day.end;
   const place = (at: number, mark: CellMark, word: string): DayRun => ({ at, mark, cell: Math.floor(placeInDay(at, zone)), name: clockOf(at, zone) + word });
   return [
-    ...runs.map((run) => ({ at: startOfRun(run), kind: runKind(run) })).filter(({ at }) => inDay(at)).map(({ at, kind }) => place(at, MARK[kind], NAMED[kind])),
+    ...runs.map((run) => ({ at: startOfRun(run), kind: runKind(run) })).filter(({ at }) => inDay(at)).map(({ at, kind }) => place(at, markOf(kind, at), NAMED[kind])),
     ...(runningAt !== undefined && inDay(runningAt) ? [place(runningAt, 'live', ', running')] : []),
     ...planned.filter(inDay).map((at) => place(at, 'planned', ' to come')),
   ];

@@ -89,11 +89,11 @@ export function CronRuns({ history, context, started, now, zone, onOpenChat }: C
     <>
       <PanelPart name="Runs" className="cron-past" margin={usual !== null && <p className="type-small">Usually {formatDuration(usual)}</p>} aria-busy={!known && !note && !unavailable}>
         {chart.length >= CHART_FROM && <RunBars runs={chart} timeoutSeconds={context.timeoutSeconds} open={open} now={now} onOpen={showRun} />}
-        {runs.length === 0 && notes.map((text, index) => <p key={index} className="type-small leading-[1.8667rem]">{text}</p>)}
+        {runs.length === 0 && notes.map((text, index) => <p key={index} className="type-small">{text}</p>)}
       </PanelPart>
       {days.map((day, index) => (
         <div key={day.name} className="panel-part cron-daypart" data-last={index === days.length - 1 ? '' : undefined}>
-          <h4 className="type-small leading-[2.4667rem]">{day.name}</h4>
+          <h4 className="type-small">{day.name}</h4>
           <ol className="min-w-0">
             {day.runs.map((run) => {
               const key = runKey(run);

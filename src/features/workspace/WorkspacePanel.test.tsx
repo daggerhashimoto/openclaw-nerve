@@ -2,7 +2,9 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CronJob } from './hooks/useCrons';
-import { useChanges, usePanel } from './panel/panelContext';
+import { useChanges, usePanel, usePanelLoad } from './panel/panelContext';
+import { PANEL_WORDS } from './panel/panelLoad';
+import { PanelLead } from './panel/PanelParts';
 import { publishSignals, resetSignals } from './panel/signals';
 import { resetSidePanelState } from './sidePanelState';
 import { WorkspacePanel } from './WorkspacePanel';
@@ -21,7 +23,8 @@ const mockUseSettings = vi.fn(() => ({ kanbanVisible }));
 vi.mock('./tabs', () => ({
   CronsTab: () => {
     const { request } = usePanel();
-    return <div data-testid="crons-tab" data-focus-cron={request?.cronId ?? ''} data-focus-nonce={request?.nonce ?? ''}><RunNow /></div>;
+    const load = usePanelLoad({ words: PANEL_WORDS.crons, known: true });
+    return <div data-testid="crons-tab" data-focus-cron={request?.cronId ?? ''} data-focus-nonce={request?.nonce ?? ''}><PanelLead load={load} /><RunNow /></div>;
   },
   ConfigTab: ({ agentId, fileChanges }: { agentId: string; fileChanges?: Array<{ path: string }> }) => {
     configTabRenderLog.push({ agentId });
@@ -289,11 +292,11 @@ describe('WorkspacePanel', () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
-  it('says why the memory did not load, in place of the tab', () => {
+  it('says why the memory did not load, in place of the tab', async () => {
     remember('memory');
     const onRefreshMemories = vi.fn();
     render(<WorkspacePanel {...props} workspaceAgentName="Atlas" memoriesFailed memoriesError="timeout after 10000ms" onRefreshMemories={onRefreshMemories} />);
-    expect(screen.getByRole('alert')).toHaveTextContent("Atlas's memory did not loadThe gateway took longer than 10 seconds to answer.");
+    expect(await screen.findByRole('alert')).toHaveTextContent("Atlas's memory did not loadThe gateway took longer than 10 seconds to answer.");
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRefreshMemories).toHaveBeenCalledOnce();
   });

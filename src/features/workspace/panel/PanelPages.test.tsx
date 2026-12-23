@@ -33,7 +33,10 @@ function Crons() {
       {(id) => (
         <>
           <PanelBar><PanelBack onClick={page.close}>All crons</PanelBack></PanelBar>
-          <PanelScroll data-testid="page">page of {id}</PanelScroll>
+          <PanelScroll data-testid="page">
+            page of {id}
+            <button type="button" onClick={() => page.open(`edit:${id}`)}>Edit</button>
+          </PanelScroll>
         </>
       )}
     </PanelPages>
@@ -55,6 +58,16 @@ function scrollTo(element: HTMLElement, top: number) {
 }
 
 describe('PanelPages', () => {
+  it('keeps the focus in the page when one gives way to another, as a page does to its form', () => {
+    render(panel());
+    fireEvent.click(screen.getByRole('button', { name: 'triage' }));
+    const edit = screen.getByRole('button', { name: 'Edit' });
+    edit.focus();
+    fireEvent.click(edit);
+    expect(screen.getByTestId('page')).toHaveTextContent('page of edit:triage');
+    expect(screen.getByRole('button', { name: 'All crons' })).toHaveFocus();
+  });
+
   beforeEach(() => {
     sessionStorage.clear();
     resetPages();

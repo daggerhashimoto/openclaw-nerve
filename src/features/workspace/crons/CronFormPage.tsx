@@ -82,7 +82,7 @@ export function CronFormPage({
         <p className="type-small text-red-text" role="alert">{stuck}</p>
         <Button {...changes} type="submit" variant="main" size="row" busy={saving}>{opened ? 'Save' : 'Create cron'}</Button>
       </PanelBar>
-      <PanelScroll>
+      <PanelScroll className="crons">
         <div className="panel-title pb-[1.2rem]">
           <input
             type="text"
@@ -106,7 +106,7 @@ export function CronFormPage({
             <TextBox
               ref={task}
               rows={3}
-              className="resize-none [field-sizing:content]"
+              className="min-h-[6.9333rem] resize-none [field-sizing:content]"
               aria-label={reminder ? 'What the reminder says' : `What ${who} should do`}
               placeholder={reminder ? 'Standup in 10 minutes.' : `What should ${who} do?`}
               invalid={Boolean(taskProblem)}

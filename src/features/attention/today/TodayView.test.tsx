@@ -917,9 +917,9 @@ describe('Today: done', () => {
     fireEvent.click(within(fold).getByRole('button', { name: 'Cron receipts · 11 completed · 1 failed' }));
     fireEvent.click(within(fold).getByTestId('today-cron-ok-row'));
     const detail = within(fold).getByTestId('today-row-detail');
-    expect(detail).toHaveTextContent('Trigger did not fire');
-    expect(detail).toHaveTextContent('Scheduler delivery: Unknown');
-    expect(detail).toHaveTextContent('Result: Unknown');
+    expect(detail).toHaveTextContent('Its check found nothing to do');
+    // Neither a report nor a delivery is known, so there is no word about them
+    expect(detail).not.toHaveTextContent(/deliver|says/i);
   });
 
   it('folds successful cron runs into one line that opens to a row per job with its last run', async () => {
@@ -941,10 +941,9 @@ describe('Today: done', () => {
     fireEvent.click(jobs[1]);
     const detail = within(fold).getByTestId('today-row-detail');
     expect(within(detail).getByTestId('today-cron-output')).toHaveTextContent('Brief sent to Telegram');
-    expect(detail).toHaveTextContent('Execution: Completed');
-    expect(detail).toHaveTextContent('Result: Reported done · unverified');
-    expect(detail).toHaveTextContent('Scheduler delivery: Not delivered');
-    expect(detail).toHaveTextContent('Overall completion: failed');
+    expect(detail).toHaveTextContent('finished without errors');
+    expect(detail).toHaveTextContent('says it is done');
+    expect(detail).toHaveTextContent('Not delivered');
     expect(detail).toHaveTextContent('Last run 07:00 · took 4s · next 19:00');
   });
 

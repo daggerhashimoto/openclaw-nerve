@@ -5,6 +5,7 @@ import { learnModels } from '@/lib/knownModels';
 import { rawJob, SEND_LINE, type Raw } from '../cronJobs.testdata';
 import { resetDrafts } from '../crons/cronDrafts';
 import { normalizeCronJob, type CronJob, type CronRun, type CronSave, type CronsState } from '../hooks/useCrons';
+import { resetServerZone } from '../hooks/useServerZone';
 import { PanelContext, type PanelRequest, type PanelValue } from '../panel/panelContext';
 import { openPageOf, resetPages } from '../panel/panelPages';
 import { CronsTab } from './CronsTab';
@@ -79,6 +80,7 @@ beforeEach(() => {
   sessionStorage.clear();
   resetPages();
   resetDrafts();
+  resetServerZone();
   // What a menu needs that jsdom does not have
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = vi.fn();
@@ -202,6 +204,25 @@ describe('the day', () => {
     expect(toggleJob).toHaveBeenCalledWith('Inbox triage', false, expect.any(Function));
     await waitFor(() => expect(tell).toHaveBeenCalledWith({ text: 'Not allowed' }));
     expect(openPageOf('crons')).toBeNull();
+  });
+});
+
+describe('two clocks', () => {
+  it('names the clock of a schedule that is not the reader’s, and says both on its page', async () => {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    resetServerZone();
+    const server = here === 'Asia/Tokyo' ? 'America/New_York' : 'Asia/Tokyo';
+    vi.mocked(fetch).mockImplementation(async (url) => ({ ok: true, status: 200, json: async () => (url === '/api/server-info' ? { timezone: server } : { ok: true, result: { entries: [], partial: false, hasMore: false } }) }) as Response);
+    render(draw(cronsWith([brief, triage])));
+    await settle();
+    expect(rowOf('Morning brief')).toHaveTextContent('Weekdays at 08:00, server time');
+    // An interval is the same on every clock
+    expect(rowOf('Inbox triage')).not.toHaveTextContent('server time');
+    openRow('Morning brief');
+    expect(page().getByText(/^Weekdays at 08:00, server time\. Here that is \d\d:\d\d(?: the (?:day before|next day))?\.$/)).toBeVisible();
+    press('Edit');
+    await settle();
+    expect(page().getByText(/Here that is \d\d:\d\d/)).toBeVisible();
   });
 });
 
@@ -351,6 +372,23 @@ describe('one cron', () => {
     await waitFor(() => expect(tell).toHaveBeenCalledWith({ text: 'Inbox triage deleted.' }));
     expect(crons.deleteJob).toHaveBeenCalledWith('Inbox triage', expect.any(Function));
     expect(openPageOf('crons')).toBeNull();
+  });
+
+  it('puts the focus on a row that is left after a cron was deleted, and on the page after a save', async () => {
+    const crons = cronsWith([triage, brief]);
+    const { rerender } = render(draw(crons));
+    openRow('Morning brief');
+    press('Edit');
+    await settle();
+    screen.getByRole('button', { name: 'Save' }).focus();
+    press('Save');
+    await settle();
+    expect(screen.getByRole('button', { name: 'All crons' })).toHaveFocus();
+    press('Delete this cron');
+    press('Delete');
+    await settle();
+    rerender(draw({ ...crons, jobs: [triage] }));
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it('goes back with Escape before the panel hears of it', async () => {

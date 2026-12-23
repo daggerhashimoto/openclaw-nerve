@@ -71,7 +71,7 @@ export function CronWhenFields({ draft, update, now, zone, serverZone, tried }: 
       onStep={(direction) => update({ time: stepTime(draft.time, direction) })}
     />
   );
-  const evenTime = () => { if (time) update({ time: clockOf(time) }); };
+  const evenTime = () => { if (time && clockOf(time) !== draft.time) update({ time: clockOf(time) }); };
 
   const pick = (when: When) => {
     if (when !== 'expression' || draft.expr.trim()) return update({ when });
@@ -211,7 +211,7 @@ function Preview({ draft, kept, now, zone, serverZone }: Pick<WhenFieldsProps, '
   const { first, between } = comingRuns(draft, schedule, kept, now, serverZone ?? '');
   if (first.length === 0) return null;
   const range = dayRange(first[0], zone);
-  const marks = laneMarks(dayRuns({ runs: [], runningAt: undefined, planned: between(Math.max(range.start, now + 1), range.end), day: range, zone }));
+  const marks = laneMarks(dayRuns({ runs: [], failing: false, runningAt: undefined, planned: between(Math.max(range.start, now + 1), range.end), day: range, zone }));
   return (
     <>
       <div className="cron-preview">
@@ -219,7 +219,7 @@ function Preview({ draft, kept, now, zone, serverZone }: Pick<WhenFieldsProps, '
         <div className="cron-lane" role="img" aria-label="The first day it runs, by the half hour"><LaneMarks marks={marks} /></div>
         <p className="cron-preview-ends type-mono" aria-hidden="true"><span>00</span><span>12</span><span>24</span></p>
       </div>
-      <p className="type-small" aria-live="polite">{firstRunsSentence(first, now, zone, untilInWords(first[0], now))}</p>
+      <p className="type-small" aria-live="polite">{firstRunsSentence(first, now, zone, untilInWords(first[0], now), schedule.kind === 'at')}</p>
     </>
   );
 }

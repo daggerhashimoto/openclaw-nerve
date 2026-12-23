@@ -93,7 +93,7 @@ interface AgentKeyButtonProps extends KeyLook, Omit<ComponentProps<'button'>, 'n
   picked?: boolean;
   /** One of a radio group instead of a filter that is pressed. */
   radio?: boolean;
-  /** What stands in place of the letters under the pointer and the focus, for a key that acts: a play mark. */
+  /** What stands in place of the letters under the pointer and the focus, for a key that acts: a play mark. With the class key-acts around it, a whole row does. */
   act?: ReactNode;
 }
 

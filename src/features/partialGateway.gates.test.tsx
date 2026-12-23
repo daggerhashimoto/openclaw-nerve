@@ -15,7 +15,7 @@ vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => ({ connectionState: 'connected', rpc: gatewayMock.rpc, subscribe: gatewayMock.subscribe }),
 }));
 vi.mock('@/contexts/SessionContext', () => ({
-  useSessionContext: () => ({ refreshSessions: vi.fn() }),
+  useSessionContext: () => ({ sessions: [], agentName: 'Atlas', currentSession: '', refreshSessions: vi.fn() }),
 }));
 vi.mock('@/features/dashboard/useLimits', () => ({
   useLimits: () => ({ codexLimits: null, claudeLimits: null, codexLastChecked: null, claudeLastChecked: null }),

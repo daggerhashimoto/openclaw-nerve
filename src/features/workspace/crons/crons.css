@@ -2,6 +2,25 @@
  * The Crons panel: a day with one lane per cron, one cron's page, and the form that reads as a
  * sentence. --u is one pixel of the design at a text size of 15; --cell is half an hour of a lane.
  */
+
+/*
+ * Small type stands on lines of 19.5 here and the names of the starters on 22.5, half a pixel off the
+ * type classes, or a long day would drift from its measure. Outside the layers, so that it reaches the
+ * classes.
+ */
+.crons .type-small {
+  line-height: calc(19.5 * var(--u));
+}
+.crons .cron-starter .type-card {
+  line-height: calc(22.5 * var(--u));
+}
+.crons .cron-daypart > h4 {
+  line-height: calc(37 * var(--u));
+}
+.crons .cron-week[data-head] {
+  line-height: calc(20 * var(--u));
+}
+
 @layer components {
   /* What a cron says of itself, in serif 18.4 on 28 */
   .cron-said {
@@ -40,7 +59,7 @@
     height: calc(5 * var(--u));
     color: color-mix(in srgb, var(--color-muted-foreground) 75%, var(--color-background));
   }
-  .cron-mark:is([data-mark="failed"], [data-mark="needs"], [data-mark="live"]) {
+  .cron-mark:is([data-mark="failed"], [data-mark="recovered"], [data-mark="needs"], [data-mark="live"]) {
     height: calc(24 * var(--u));
   }
   .cron-mark[data-mark="failed"] {
@@ -169,6 +188,10 @@
   .cron-trouble .btn {
     position: relative;
   }
+  /* Not connected, a key still says whose cron it is and how it stands. Pressing it says why nothing runs. */
+  .side-panel[data-cut] .cron-job > .agent-key {
+    opacity: 1;
+  }
   .cron-job[data-off] .cron-open {
     color: var(--color-muted-foreground);
   }
@@ -211,7 +234,6 @@
     border-radius: calc(3 * var(--u));
     background-color: var(--color-popover);
     box-shadow: 3px 3px 0 0 var(--color-lift-shadow);
-    color: var(--color-heading);
     white-space: nowrap;
     transform: translateX(-50%);
     pointer-events: none;
@@ -231,23 +253,6 @@
     flex: 1 1 auto;
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-  @media (hover: hover) {
-    .cron-job:hover > .agent-key:not([data-state="live"], [aria-disabled="true"]),
-    .cron-job > .agent-key:not([data-state="live"], [aria-disabled="true"]):focus-visible {
-      border-color: var(--color-live);
-      background-color: var(--color-live);
-      box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
-      color: var(--color-primary-foreground);
-    }
-    .cron-job:hover > .agent-key:not([data-state="live"], [aria-disabled="true"]) > .agent-key-letters,
-    .cron-job > .agent-key:not([data-state="live"], [aria-disabled="true"]):focus-visible > .agent-key-letters {
-      display: none;
-    }
-    .cron-job:hover > .agent-key:not([data-state="live"], [aria-disabled="true"]) > .agent-key-act,
-    .cron-job > .agent-key:not([data-state="live"], [aria-disabled="true"]):focus-visible > .agent-key-act {
-      display: block;
-    }
   }
   /* Without a pointer a key cannot show that it runs the cron, so a tap on it opens the page. */
   @media (hover: none) {
@@ -585,6 +590,17 @@
   }
   .cron-starter > :nth-child(3) {
     grid-column: 1 / -1;
+  }
+
+  /* === Touch: what is pressed is 44 high === */
+  @media (pointer: coarse) {
+    .cron-run-row {
+      min-height: calc(44 * var(--u));
+    }
+    .cron-date,
+    .cron-date-cell {
+      height: calc(44 * var(--u));
+    }
   }
 
   /* === Widths === */

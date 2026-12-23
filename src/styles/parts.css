@@ -360,9 +360,24 @@ html[data-theme="light"] {
     background: transparent;
     box-shadow: none;
   }
-  /* A key that acts shows what it does under the pointer and the focus, solid as what is pressed */
+  /* A key that acts shows what it does under the pointer and the focus, solid as what is pressed. In
+     an element of class key-acts the pointer may be anywhere on it. */
   .agent-key-act {
     display: none;
+  }
+  @media (hover: hover) {
+    :is(.key-acts:hover > .agent-key, .agent-key:hover, .agent-key:focus-visible):has(> .agent-key-act):not([data-state="live"], [aria-disabled="true"]) {
+      border-color: var(--color-live);
+      background-color: var(--color-live);
+      box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
+      color: var(--color-primary-foreground);
+      & > .agent-key-letters {
+        display: none;
+      }
+      & > .agent-key-act {
+        display: block;
+      }
+    }
   }
   .agent-key-act svg {
     display: block;

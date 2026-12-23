@@ -270,27 +270,28 @@ export function nextRunsSentence(runs: readonly number[], now: number, zone: str
   if (runs.every(today)) return `Next at ${joinWords(runs.map(at))}.`;
   const near = (run: number) => ({ 0: 'today', 1: 'tomorrow' })[daysBetween(now, run, zone)] ?? runDay(run, now, zone);
   const bare = saysTime && runs.every((run) => at(run) === at(runs[0]));
-  const words = runs.map((run) => (bare ? near(run) : `${near(run)} at ${at(run)}`));
+  const words = runs.map((run, i) => (bare ? near(run) : i > 0 && daysBetween(runs[i - 1], run, zone) === 0 ? at(run) : `${near(run)} at ${at(run)}`));
   return `Next ${/^(?:today|tomorrow)/.test(words[0]) ? '' : 'on '}${joinWords(words)}.`;
 }
 
 /**
- * The line under a new schedule: "First run at 18:30, in 2 hours. Then Thu 3 Dec and Thu 10 Dec." With a
- * single run it is "Runs on Thursday 3 December at 18:30." `until` is the "in 2 hours", from the shared
- * formatting.
+ * The line under a new schedule: "First run at 18:30, in 2 hours. Then Thu 3 Dec and Thu 10 Dec." For
+ * one that runs `once` it is "Runs on Thursday 3 December at 18:30." `until` is the "in 2 hours", from
+ * the shared formatting.
  */
-export function firstRunsSentence(runs: readonly number[], now: number, zone: string, until?: string): string {
+export function firstRunsSentence(runs: readonly number[], now: number, zone: string, until?: string, once = runs.length === 1): string {
   if (runs.length === 0) return '';
   const [first, ...rest] = runs;
   const firstClock = clock(wallTime(first, zone));
   const today = daysBetween(now, first, zone) === 0;
   const ending = until ? `, ${until}` : '';
-  if (rest.length === 0) return `Runs ${today ? '' : `on ${longDay(first, now, zone)} `}at ${firstClock}${ending}.`;
+  if (rest.length === 0) return `${once ? 'Runs' : 'First run'} ${today ? '' : `on ${longDay(first, now, zone)} `}at ${firstClock}${ending}.`;
   const day = today ? '' : `on ${runDay(first, now, zone)} `;
-  const later = rest.map((run) => {
+  const steady = rest.every((run) => clock(wallTime(run, zone)) === firstClock);
+  const later = rest.map((run, i) => {
     const at = clock(wallTime(run, zone));
-    if (daysBetween(first, run, zone) === 0) return at;
-    return at === firstClock ? runDay(run, now, zone) : `${runDay(run, now, zone)} at ${at}`;
+    if (daysBetween(runs[i], run, zone) === 0) return at;
+    return steady ? runDay(run, now, zone) : `${runDay(run, now, zone)} at ${at}`;
   });
   return `First run ${day}at ${firstClock}${ending}. Then ${joinWords(later)}.`;
 }

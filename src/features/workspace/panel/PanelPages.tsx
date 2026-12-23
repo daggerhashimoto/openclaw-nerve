@@ -4,6 +4,12 @@ import { ShownContext, usePanel, type PanelPage } from './panelContext';
 
 const FOCUSABLE = 'button:not(:disabled), a[href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex="-1"])';
 
+/** The way back, or where that is not shown the first thing that takes the focus. */
+function focusFirst(view: HTMLElement): void {
+  view.querySelector<HTMLElement>('[data-panel-back]')?.focus();
+  if (!view.contains(document.activeElement)) view.querySelector<HTMLElement>(`:is(${FOCUSABLE}):not([data-panel-back])`)?.focus();
+}
+
 interface PanelPagesProps {
   page: PanelPage;
   /** The bar and the PanelScroll of the list. It stays mounted behind a page. */
@@ -24,6 +30,16 @@ export function PanelPages({ page, list, children }: PanelPagesProps) {
   const over = page.id !== null && !wide;
   const wasOver = useRef(over);
 
+  // One page gave way to another, such as a form to the page it belongs to, and took the focus along
+  const wasShown = useRef(page.id);
+  useEffect(() => {
+    const before = wasShown.current;
+    wasShown.current = page.id;
+    if (before === null || page.id === null || before === page.id || !active || document.activeElement !== document.body) return;
+    const view = root.current?.querySelector<HTMLElement>('.panel-view');
+    if (view) focusFirst(view);
+  }, [page.id, active]);
+
   useEffect(() => {
     if (wasOver.current === over) return;
     wasOver.current = over;
@@ -32,11 +48,13 @@ export function PanelPages({ page, list, children }: PanelPagesProps) {
     if (over) {
       if (!page.last.current.byKeyboard) return;
       const view = root.current.querySelector<HTMLElement>('.panel-view');
-      (view?.querySelector<HTMLElement>('[data-panel-back]') ?? view?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+      if (view) focusFirst(view);
       return;
     }
     const id = page.last.current.id;
-    const row = Array.from(root.current.querySelectorAll<HTMLElement>('[data-row]')).find((el) => el.dataset.row === id);
+    const rows = Array.from(root.current.querySelectorAll<HTMLElement>('[data-row]'));
+    // What was opened may be gone, deleted on its page
+    const row = rows.find((el) => el.dataset.row === id) ?? rows[0];
     const target = row?.matches(FOCUSABLE) ? row : row?.querySelector<HTMLElement>(FOCUSABLE);
     target?.focus({ preventScroll: true });
   }, [over, active, wide, page.last]);

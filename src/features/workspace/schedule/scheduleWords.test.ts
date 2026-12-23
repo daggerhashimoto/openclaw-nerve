@@ -141,6 +141,7 @@ describe('run times', () => {
     expect(nextRunsSentence([at('2026-11-24T08:00'), at('2026-11-25T08:00')], NOW, 'UTC')).toBe('Next tomorrow and Wed 25 Nov.');
     expect(nextRunsSentence([at('2026-11-27T08:00'), at('2026-11-30T08:00')], NOW, 'UTC')).toBe('Next on Fri 27 Nov and Mon 30 Nov.');
     expect(nextRunsSentence([at('2026-11-23T22:00'), at('2026-11-24T10:00')], NOW, 'UTC')).toBe('Next today at 22:00 and tomorrow at 10:00.');
+    expect(nextRunsSentence([at('2026-11-23T13:00'), at('2026-11-24T09:00'), at('2026-11-24T13:00')], NOW, 'UTC')).toBe('Next today at 13:00, tomorrow at 09:00 and 13:00.');
     // A quoted expression does not say the time, so each run does
     expect(nextRunsSentence([at('2026-11-24T08:00'), at('2026-11-25T08:00')], NOW, 'UTC', false)).toBe('Next tomorrow at 08:00 and Wed 25 Nov at 08:00.');
     expect(nextRunsSentence([], NOW, 'UTC')).toBe('');
@@ -150,6 +151,9 @@ describe('run times', () => {
     const mondays = [at('2026-11-23T18:30'), at('2026-11-30T18:30'), at('2026-12-07T18:30')];
     expect(firstRunsSentence(mondays, NOW, 'UTC', 'in 8 hours')).toBe('First run at 18:30, in 8 hours. Then Mon 30 Nov and Mon 7 Dec.');
     expect(firstRunsSentence([at('2026-11-24T09:00'), at('2026-11-24T13:00'), at('2026-11-25T09:30')], NOW, 'UTC')).toBe('First run on Tue 24 Nov at 09:00. Then 13:00 and Wed 25 Nov at 09:30.');
+    // A time is left out only when all of them have it
+    expect(firstRunsSentence([at('2026-11-23T13:00'), at('2026-11-24T09:00'), at('2026-11-24T13:00')], NOW, 'UTC')).toBe('First run at 13:00. Then Tue 24 Nov at 09:00 and 13:00.');
+    expect(firstRunsSentence([at('2026-11-24T09:00')], NOW, 'UTC', '', false)).toBe('First run on Tuesday 24 November at 09:00.');
     expect(firstRunsSentence([], NOW, 'UTC')).toBe('');
   });
 

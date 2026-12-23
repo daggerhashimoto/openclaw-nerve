@@ -66,8 +66,7 @@ function goneNotice(parts: string[]): string {
 /** "First run at 14:00, in 3 hours 34 minutes." */
 function createdWords(at: number, once: boolean, zone: string): string {
   const now = Date.now();
-  const words = firstRunsSentence([at], now, zone, untilInWords(at, now));
-  return once ? words : words.replace(/^Runs/, 'First run');
+  return firstRunsSentence([at], now, zone, untilInWords(at, now), once);
 }
 
 /** Off, or without a time, comes last. */
@@ -164,6 +163,8 @@ export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) 
   const page = usePanelPage((items.find(({ job }) => standsFailed(job)) ?? items[0])?.job.id ?? null);
   const { id: pageId, open: openPage, close: closePage } = page;
   const jobOf = (id: string) => jobs.find((job) => job.id === id);
+  // A page lies over the list, and nobody hears the pointer leave that
+  const openRow = useCallback<typeof openPage>((id, event) => { setHeld(0); openPage(id, event); }, [openPage]);
 
   // What another part of the app asks for shows, also after a search. Each request is handed over once.
   const done = useRef<number>(undefined);
@@ -280,7 +281,7 @@ export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) 
           {canAdd && <Button {...changes} size="row" data-row={NEW} onClick={(event) => openPage(NEW, event)}><Plus aria-hidden="true" />New cron</Button>}
         </PanelBar>
       )}
-      <PanelScroll>
+      <PanelScroll className="crons">
         {nothing
           ? <PanelLead load={load} title="Nothing runs by itself yet" note="A cron gives an agent a task on a schedule, or posts a reminder." />
           : items.length === 0
@@ -330,6 +331,7 @@ export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) 
             </div>
             <div
               onPointerEnter={hold}
+              onPointerMove={hold}
               onPointerLeave={(event) => { if (!event.currentTarget.contains(document.activeElement)) letGo(); }}
               onFocus={hold}
               onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) letGo(); }}
@@ -348,7 +350,7 @@ export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) 
                   started={started[job.id]}
                   starting={starting.has(job.id)}
                   picked={page.shown === job.id || page.shown === EDIT + job.id}
-                  onOpen={openPage}
+                  onOpen={openRow}
                   onRun={onRun}
                   onToggle={onToggle}
                 />

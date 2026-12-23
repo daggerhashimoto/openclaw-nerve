@@ -55,10 +55,11 @@ export const CronRow = memo(function CronRow({
   const name = cronTitle(job);
   const next = nextRunOf(job);
   const standing = useMemo(() => cronStanding(job, { runs, started, agent: agent.name, now }), [job, runs, started, agent.name, now]);
+  const failing = standing.state === 'error';
   const inDay = useMemo(() => {
     const planned = plannedRuns(job, now, serverZone, day.start, day.end);
-    return dayRuns({ runs: runs ?? [], runningAt: job.runningAtMs, planned, day, zone });
-  }, [job, runs, now, day, zone, serverZone]);
+    return dayRuns({ runs: runs ?? [], failing, runningAt: job.runningAtMs, planned, day, zone });
+  }, [job, runs, failing, now, day, zone, serverZone]);
   const marks = useMemo(() => laneMarks(inDay), [inDay]);
   const later = day.now !== null && next !== undefined && daysBetween(now, next, zone) > 0 ? runLabel(next, now, zone) : '';
   const gap = NOT_READ[read];
@@ -77,7 +78,7 @@ export const CronRow = memo(function CronRow({
 
   return (
     <article
-      className="cron-row cron-job"
+      className="cron-row cron-job key-acts"
       aria-label={name}
       data-off={job.enabled ? undefined : ''}
       data-more={standing.trouble || gap ? '' : undefined}
@@ -107,7 +108,7 @@ export const CronRow = memo(function CronRow({
         <LaneMarks marks={marks} until={cellsBefore(later)} />
         {later && <span className="cron-later type-mono">{later}</span>}
         {day.now !== null && <i className="cron-now" style={{ '--at': day.now.toFixed(2) } as CSSProperties} />}
-        {probe && <span className="cron-probe type-mono" style={{ left: `${probe.x / 15}rem` }}>{probe.name}</span>}
+        {probe && <span className="cron-probe type-mono text-heading" style={{ left: `${probe.x / 15}rem` }}>{probe.name}</span>}
       </div>
       <Switch {...changes} checked={job.enabled} aria-label={name} onCheckedChange={(on) => onToggle(job.id, on)} />
       {standing.trouble && (

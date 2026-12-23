@@ -320,9 +320,9 @@ Then reload the page.
 
 ### Crons tab shows an error
 
-**Symptom:** The Crons tab shows a red error note instead of the job list, or a job's run fails.
+**Symptom:** The Crons tab says “The crons did not load” with a reason, or a run does not start.
 
-**Cause:** Cron jobs are managed through the gateway's `cron.*` RPC methods over the server's own gateway connection. The note shows that connection's error:
+**Cause:** Cron jobs are managed through the gateway's `cron.*` RPC methods over the server's own gateway connection. The line under the headline is that connection's error, a timeout in plain words:
 
 | Error | Meaning and fix |
 |-------|-----------------|

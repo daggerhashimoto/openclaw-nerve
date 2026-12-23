@@ -30,6 +30,7 @@ import { Pane } from '@/components/ui/Pane';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { agentOfJob } from '@/features/workspace/cronForm';
 import { RunSteps } from '@/features/workspace/crons/RunSteps';
 import { stepContextOf } from '@/features/workspace/crons/cronWords';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
@@ -1118,6 +1119,8 @@ function CronFacts({ row, now, nameOf }: { row: DayRow; now: number; nameOf?: (s
   if (!cron) return null;
   const latest = cron.latest;
   const output = latest?.summary;
+  const agentId = row.agentId ?? agentOfJob(cron.job);
+  const who = (agentId && nameOf?.(`agent:${agentId}:main`)) || agentId || 'The agent';
   const failureRow = row.failed || row.key.endsWith(':failed');
   const line = [
     latest ? `${failureRow ? 'Failed run' : latest.manual ? 'Manual record' : 'Last run'} ${formatDayClock(latest.at, now)}` : undefined,
@@ -1126,7 +1129,7 @@ function CronFacts({ row, now, nameOf }: { row: DayRow; now: number; nameOf?: (s
   ].filter(Boolean).join(' · ');
   return (
     <>
-      {latest && <RunSteps run={latest} context={stepContextOf(cron.job, row.agentId ? nameOf?.(`agent:${row.agentId}:main`) ?? row.agentId : 'The agent')} />}
+      {latest && <RunSteps run={latest} context={stepContextOf(cron.job, who)} />}
       {cron.error && (
         <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{cron.error}</p>
       )}

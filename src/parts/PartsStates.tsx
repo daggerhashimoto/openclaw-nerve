@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Mic, MoreHorizontal, Paperclip, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Mic, MoreHorizontal, Paperclip, Pencil, Play, Plus, Search, Trash2 } from 'lucide-react';
 import { AgentKey, AgentKeyButton, KeyWordButton } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
 import { Chip, ChipButton } from '@/components/ui/Chip';
@@ -39,7 +39,7 @@ const FLEET = [
   { id: 'forge', name: 'Forge' },
   { id: 'scout', name: 'Scout' },
 ];
-const DIAMONDS: readonly DiamondState[] = ['done', 'now', 'needs', 'failed', 'next', 'stopped', 'steered', 'picked', 'mark'];
+const DIAMONDS: readonly DiamondState[] = ['done', 'now', 'needs', 'failed', 'next', 'stopped', 'steered', 'nothing', 'picked', 'mark'];
 
 function Group({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -129,6 +129,7 @@ export function PartsStates() {
             ))}
           </span>
         </State>
+        <State name="one that acts, under the pointer"><AgentKeyButton name="Atlas" letters="At" act={<Play />} aria-label="Run Atlas's cron" /></State>
         <State name="something new"><KeyWordButton dashed aria-label="New agent"><Plus aria-hidden="true" /></KeyWordButton></State>
       </Group>
       <Group name="Diamonds and nodes">

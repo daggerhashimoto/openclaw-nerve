@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { applyTheme, themeNames, themes, type ThemeName } from '@/lib/themes';
 import { Choice } from '@/components/ui/Choice';
 import { Switch } from '@/components/ui/switch';
+import { PartsBox } from './PartsBox';
 import { PartsSheet } from './PartsSheet';
 import { PartsPanel } from './PartsPanel';
 import { PartsStates } from './PartsStates';
@@ -49,6 +50,7 @@ export function PartsPage() {
       </div>
       <PartsStates />
       <PartsPanel />
+      <PartsBox />
     </div>
   );
 }

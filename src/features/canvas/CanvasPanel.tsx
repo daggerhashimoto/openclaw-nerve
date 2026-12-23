@@ -5,7 +5,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { demoTiming } from './catalog';
 
 const demoUrl = '/api/canvas/' + demoTiming.digest;
-const control = 'rounded-sm px-3 py-2 text-sm text-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-primary max-[900px]:min-h-11';
+const control = 'rounded-sm px-3 py-2 text-sm text-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-heading max-[900px]:min-h-11';
 
 function failure(response: Response) {
   if (response.status === 401) return 'Session expired. Sign in again to preview.';

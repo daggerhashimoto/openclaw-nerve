@@ -13,7 +13,7 @@
 .night-file-tab[data-current] {
   background: var(--color-background);
   color: var(--color-foreground);
-  box-shadow: inset 0 2px var(--color-primary);
+  box-shadow: inset 0 2px var(--color-info);
 }
 .night-file-tab button, .night-file-bar button, .night-file-bar nav,
 .night-file-bar nav span, .night-file-bar > div {
@@ -47,7 +47,7 @@
   z-index: 1;
   background: var(--color-card);
 }
-.night-file-tab i { width: .42rem; height: .42rem; flex: none; background: var(--color-primary); border-radius: 50%; }
+.night-file-tab i { width: .42rem; height: .42rem; flex: none; background: var(--color-info); border-radius: 50%; }
 .night-file-tab svg, .night-file-bar svg { flex: none; }
 .night-file-tab button:is(:hover, :focus-visible), .night-file-bar button:is(:hover, :focus-visible, [aria-pressed=true]) {
   background: var(--color-raised);
@@ -61,7 +61,7 @@
 .night-file-bar nav strong { font-weight: 500; color: var(--color-foreground); }
 .night-file-bar nav[data-expanded] { flex-wrap: wrap; flex-basis: 100%; max-height: 25vh; overflow-y: auto; }
 .night-file-bar nav[data-expanded] :is(strong, button) { white-space: normal; overflow-wrap: anywhere; }
-.night-file-bar [data-dirty] { color: var(--color-primary); }
+.night-file-bar [data-dirty] { color: var(--color-info); }
 .night-file-bar > div { margin-left: auto; flex-wrap: wrap; }
 .night-file-bar > div button { min-height: 1.95rem; padding: .25rem .55rem; border: 1px solid var(--color-border); border-radius: 4px; }
 .night-file-bar > div button:last-child { color: var(--color-primary-foreground); background: var(--color-primary); border-color: transparent; font-weight: 600; }

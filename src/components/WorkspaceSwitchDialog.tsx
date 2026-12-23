@@ -51,10 +51,10 @@ export function WorkspaceSwitchDialog({
             Cancel
           </Button>
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
-            <Button type="button" variant="secondary" onClick={onDiscardAndSwitch} disabled={busy}>
+            <Button type="button" variant="outline" onClick={onDiscardAndSwitch} disabled={busy}>
               {pendingAction === 'discard' ? 'Discarding...' : 'Discard and switch'}
             </Button>
-            <Button type="button" onClick={onSaveAndSwitch} disabled={busy}>
+            <Button variant="main" type="button" onClick={onSaveAndSwitch} disabled={busy}>
               {pendingAction === 'save' ? 'Saving...' : 'Save and switch'}
             </Button>
           </div>

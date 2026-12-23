@@ -32,7 +32,7 @@ function OlderHistoryError({ error, onRetry }: { error: string | null; onRetry?:
           <button
             type="button"
             onClick={onRetry}
-            className="cursor-pointer rounded-sm text-foreground underline underline-offset-2 transition-colors duration-[120ms] hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            className="cursor-pointer rounded-sm text-foreground underline underline-offset-2 transition-colors duration-[120ms] hover:text-heading focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             Retry
           </button>

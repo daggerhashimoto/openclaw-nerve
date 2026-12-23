@@ -13,7 +13,7 @@ import { useSessionFilters } from './SessionFilters';
 import type { ReplyMarker } from './replyMarkers';
 import { SessionNode } from './SessionNode';
 import { getRootAgentId } from './sessionKeys';
-import { setAgentHue, shadeFor, useAgentHues } from '@/lib/agentColors';
+import { shadeFor, useAgentHues } from '@/lib/agentColors';
 import type { GranularAgentState } from '@/types';
 import {
   Dialog,
@@ -547,7 +547,6 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               granularStatus={agentStatus?.[sessionKey]}
               hue={hueForNode(node)}
               agentId={getRootAgentId(sessionKey)}
-              onPickColor={setAgentHue}
               onSelect={onSelect}
               onPrefetch={onPrefetch}
               onToggleExpand={filters?.visible ? filters.toggle : handleToggleExpand}
@@ -602,7 +601,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
             </Button>
             <Button
               type="button"
-              variant="destructive"
+              variant="danger"
               onClick={handleDelete}
               disabled={deleting}
             >
@@ -667,7 +666,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
             </Button>
             <Button
               type="button"
-              variant="destructive"
+              variant="danger"
               onClick={handleRemoveAgent}
               disabled={removing || Boolean(removeTarget?.info?.isOnlyAgent)}
             >

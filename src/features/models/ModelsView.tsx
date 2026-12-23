@@ -355,7 +355,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
                 <div role="alert" className="models-empty">
                   <p>Could not read the model settings.</p>
                   <p className="text-muted-foreground">{state.error}</p>
-                  <Button variant="outline" size="sm" onClick={() => { void store.load({ again: true }); }}>Retry</Button>
+                  <Button variant="outline" size="row" onClick={() => { void store.load({ again: true }); }}>Retry</Button>
                 </div>
               ) : <LoadingRows />}
           </div>

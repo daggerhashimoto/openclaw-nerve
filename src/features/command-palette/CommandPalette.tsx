@@ -337,7 +337,7 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div className="space-y-1">
                   <div className="cockpit-kicker">
-                    <CommandIcon size={14} className="text-primary" />
+                    <CommandIcon size={14} className="text-info" />
                     Command Palette
                   </div>
                   <p className="text-sm text-muted-foreground" aria-live={workspace ? 'polite' : undefined}>

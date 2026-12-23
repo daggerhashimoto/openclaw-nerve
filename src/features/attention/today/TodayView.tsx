@@ -769,7 +769,7 @@ export const TodayView = memo(function TodayView({
                   onClick={() => onFact(fact.id)}
                   className={cn(
                     TEXT_BUTTON,
-                    'decoration-transparent hover:decoration-operator',
+                    'decoration-transparent hover:decoration-current',
                     compact && 'inline-block min-h-[2.933rem] min-w-[2.933rem] leading-[2.933rem]',
                     filter === fact.id && 'text-foreground decoration-foreground',
                   )}

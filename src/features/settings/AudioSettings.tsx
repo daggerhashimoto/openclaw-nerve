@@ -48,10 +48,7 @@ const EDGE_ENGLISH_VOICE_OPTIONS: EdgeVoiceOption[] = [
   { value: 'en-IE-EmilyNeural', label: 'Emily (IE)' },
 ];
 
-const INLINE_SELECT_TRIGGER_CLASS =
-  'min-h-11 w-full justify-between rounded-[3px] border-transparent bg-raised px-2 py-1 text-left text-[0.867rem] font-sans text-foreground sm:min-h-[var(--row-unit)] sm:py-0 sm:text-[0.867rem] sm:w-auto';
-const INLINE_SELECT_MENU_CLASS =
-  'rounded-[3px] border-border bg-popover py-1 nerve-menu-shadow';
+const INLINE_SELECT_TRIGGER_CLASS = 'w-full sm:w-auto';
 
 function getEdgeVoiceOptions(
   lang: string,
@@ -298,7 +295,7 @@ function SttModelSelector({ model, onModelChange }: { model: string; onModelChan
           ]}
           ariaLabel="STT Model"
           triggerClassName={`${INLINE_SELECT_TRIGGER_CLASS} min-w-[188px]`}
-          menuClassName={`${INLINE_SELECT_MENU_CLASS} min-w-[250px]`}
+          menuClassName="min-w-[250px]"
           dropUp
         />
       </div>
@@ -314,7 +311,7 @@ function SttModelSelector({ model, onModelChange }: { model: string; onModelChan
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-border/40">
             <div
-              className="h-full rounded-full bg-primary transition-all duration-300"
+              className="h-full rounded-full bg-live transition-all duration-300"
               style={{ width: `${download.percent}%` }}
             />
           </div>
@@ -662,7 +659,7 @@ export function AudioSettings({
               }))}
               ariaLabel="Voice Language"
               triggerClassName={`${INLINE_SELECT_TRIGGER_CLASS} w-full justify-between`}
-              menuClassName={`${INLINE_SELECT_MENU_CLASS} min-w-[220px] max-w-[calc(100vw-2rem)]`}
+              menuClassName="min-w-[220px] max-w-[calc(100vw-2rem)]"
             />
           </div>
 
@@ -870,7 +867,7 @@ export function AudioSettings({
             options={models}
             ariaLabel="TTS Model"
             triggerClassName={`${INLINE_SELECT_TRIGGER_CLASS} min-w-[188px]`}
-            menuClassName={`${INLINE_SELECT_MENU_CLASS} min-w-[200px]`}
+            menuClassName="min-w-[200px]"
           />
         </div>
       )}
@@ -897,7 +894,7 @@ export function AudioSettings({
                   options={OPENAI_VOICES}
                   ariaLabel="OpenAI Voice"
                   triggerClassName={`${INLINE_SELECT_TRIGGER_CLASS} min-w-[220px]`}
-                  menuClassName={`${INLINE_SELECT_MENU_CLASS} min-w-[260px]`}
+                  menuClassName="min-w-[260px]"
                 />
               </div>
               <ExpandableInput
@@ -921,7 +918,7 @@ export function AudioSettings({
                 options={edgeVoicesForLang}
                 ariaLabel="Edge Voice"
                 triggerClassName={`${INLINE_SELECT_TRIGGER_CLASS} min-w-[188px]`}
-                menuClassName={`${INLINE_SELECT_MENU_CLASS} min-w-[180px]`}
+                menuClassName="min-w-[180px]"
               />
             </div>
           )}
@@ -960,7 +957,7 @@ export function AudioSettings({
                   ]}
                   ariaLabel="Xiaomi Voice"
                   triggerClassName={`${INLINE_SELECT_TRIGGER_CLASS} min-w-[188px]`}
-                  menuClassName={`${INLINE_SELECT_MENU_CLASS} min-w-[188px]`}
+                  menuClassName="min-w-[188px]"
                 />
               </div>
               <ExpandableInput
@@ -1064,7 +1061,7 @@ export function AudioSettings({
               ]}
               ariaLabel="STT Input Mode"
               triggerClassName={`${INLINE_SELECT_TRIGGER_CLASS} w-full shrink-0 sm:w-[132px]`}
-              menuClassName={`${INLINE_SELECT_MENU_CLASS} min-w-[140px]`}
+              menuClassName="min-w-[140px]"
             />
           </div>
           <span className="cockpit-field-hint px-1">

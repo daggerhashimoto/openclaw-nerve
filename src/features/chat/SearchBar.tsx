@@ -101,7 +101,7 @@ export function SearchBar({
         <button
           type="button"
           onClick={onSearchOlder}
-          className="shrink-0 cursor-pointer rounded-sm font-mono text-[0.8rem] text-foreground underline underline-offset-2 transition-colors duration-[120ms] hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="shrink-0 cursor-pointer rounded-sm font-mono text-[0.8rem] text-foreground underline underline-offset-2 transition-colors duration-[120ms] hover:text-heading focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           Search older
         </button>

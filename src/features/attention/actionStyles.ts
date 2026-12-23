@@ -12,7 +12,7 @@ export const OUTLINE_BUTTON = 'relative z-10 inline-flex shrink-0 cursor-pointer
 // The underline is the muted text at half strength, so a text action reads as an action on every
 // ground (the rule colour all but vanishes on Workbench Night's warm plate). It reads the base
 // variable, which the warm plate redefines along with the token.
-export const TEXT_BUTTON = 'relative z-10 cursor-pointer text-[0.867rem] text-muted-foreground underline decoration-[color:color-mix(in_srgb,var(--muted-foreground)_50%,transparent)] underline-offset-4 transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:text-foreground hover:decoration-operator disabled:cursor-default disabled:opacity-50';
+export const TEXT_BUTTON = 'relative z-10 cursor-pointer text-[0.867rem] text-muted-foreground underline decoration-[color:color-mix(in_srgb,var(--muted-foreground)_50%,transparent)] underline-offset-4 transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:text-foreground hover:decoration-current disabled:cursor-default disabled:opacity-50';
 const CHIP_BUTTON = 'shell-chip relative z-10 shrink-0 cursor-pointer text-[0.8rem] disabled:cursor-default disabled:opacity-50';
 
 export type Variant = 'primary' | 'outline' | 'chip' | 'text';

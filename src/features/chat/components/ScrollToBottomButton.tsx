@@ -20,7 +20,7 @@ export function ScrollToBottomButton({ onClick, unreadCount }: ScrollToBottomBut
     >
       <ArrowDown size={14} aria-hidden="true" />
       {unreadCount > 0 && (
-        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-operator px-1 font-mono text-[0.733rem] font-semibold tabular text-primary-foreground" aria-hidden="true">
+        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-operator px-1 font-mono text-[0.733rem] font-semibold tabular text-operator-foreground" aria-hidden="true">
           {unreadCount}
         </span>
       )}

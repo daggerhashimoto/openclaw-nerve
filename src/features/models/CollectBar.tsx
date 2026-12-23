@@ -15,7 +15,7 @@ export function CollectBar({ count, onClear, onChange }: CollectBarProps) {
         <Pane state={count > 0 ? 'operator' : 'off'} />
         <span className="models-bar-words" role="status"><strong>{count === 0 ? 'Select what to change' : `${count} selected`}</strong></span>
         {count > 0 && <button type="button" className="models-text" onClick={onClear}>Clear</button>}
-        <Button size="sm" variant="outline" disabled={count === 0} onClick={onChange}>Change</Button>
+        <Button size="row" variant="outline" disabled={count === 0} onClick={onChange}>Change</Button>
       </div>
     </div>
   );

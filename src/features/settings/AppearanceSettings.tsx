@@ -7,10 +7,7 @@ import { useSettings } from '@/contexts/SettingsContext';
 import { themes, themeNames, type ThemeName } from '@/lib/themes';
 import { fonts, fontNames, type FontName } from '@/lib/fonts';
 
-const INLINE_SELECT_TRIGGER_CLASS =
-  'min-h-11 w-full justify-between rounded-[3px] border-transparent bg-raised px-2 py-1 text-left text-[0.867rem] font-sans text-foreground sm:min-h-[var(--row-unit)] sm:min-w-[148px] sm:py-0 sm:text-[0.867rem]';
-const INLINE_SELECT_MENU_CLASS =
-  'rounded-[3px] border-border bg-popover py-1 nerve-menu-shadow';
+const INLINE_SELECT_TRIGGER_CLASS = 'w-full sm:min-w-[148px]';
 
 const EDITOR_FONT_SIZE_OPTIONS = [
   { value: '10', label: '10px' },
@@ -89,7 +86,7 @@ export function AppearanceSettings() {
     <div ref={section} className="space-y-0">
       {theme === 'workbench-night' && (
         <NightAppearance sizes={FONT_SIZE_OPTIONS} onThemeApplied={restoreThemeFocus}
-          triggerClassName={INLINE_SELECT_TRIGGER_CLASS} menuClassName={INLINE_SELECT_MENU_CLASS} />
+          triggerClassName={INLINE_SELECT_TRIGGER_CLASS} />
       )}
       {/* Performance mode */}
       <div className="settings-row items-start justify-between">
@@ -124,7 +121,6 @@ export function AppearanceSettings() {
               options={themeNames.map((name) => ({ value: name, label: themes[name].label }))}
               ariaLabel="Select theme"
               triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
-              menuClassName={INLINE_SELECT_MENU_CLASS}
             />
           </div>
         </div>
@@ -145,7 +141,6 @@ export function AppearanceSettings() {
               options={fontNames.map((name) => ({ value: name, label: fonts[name].label }))}
               ariaLabel="Select font"
               triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
-              menuClassName={INLINE_SELECT_MENU_CLASS}
             />
           </div>
         </div>
@@ -166,7 +161,6 @@ export function AppearanceSettings() {
               options={FONT_SIZE_OPTIONS}
               ariaLabel="Select font size"
               triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
-              menuClassName={INLINE_SELECT_MENU_CLASS}
             />
           </div>
         </div>
@@ -188,7 +182,6 @@ export function AppearanceSettings() {
             options={EDITOR_FONT_SIZE_OPTIONS}
             ariaLabel="Select editor font size"
             triggerClassName={INLINE_SELECT_TRIGGER_CLASS}
-            menuClassName={INLINE_SELECT_MENU_CLASS}
           />
         </div>
       </div>

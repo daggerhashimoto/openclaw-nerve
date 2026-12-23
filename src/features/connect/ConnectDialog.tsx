@@ -145,10 +145,10 @@ export function ConnectDialog({
               Keep Nerve bound to localhost unless you explicitly want remote access.
             </p>
             <Button
+              variant="main"
               type="submit"
               disabled={!canConnect}
-              size="lg"
-              className="w-full text-[0.867rem] font-semibold sm:h-9 sm:w-auto sm:min-w-[180px]"
+              className="w-full sm:w-auto sm:min-w-[12rem]"
             >
               {connecting ? 'Connecting' : 'Connect to gateway'}
             </Button>

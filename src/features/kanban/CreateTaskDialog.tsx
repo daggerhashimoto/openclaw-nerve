@@ -310,10 +310,10 @@ export function CreateTaskDialog({ open, onOpenChange, onCreate, columns }: Crea
         </div>
 
         <DialogFooter className="mt-1 gap-2">
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <Button variant="outline" size="row" onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>
-          <Button size="sm" onClick={handleSubmit} disabled={!isValid || submitting}>
+          <Button variant="main" size="row" onClick={handleSubmit} disabled={!isValid || submitting}>
             {submitting && <Loader2 size={14} className="animate-spin" />}
             Create task
           </Button>

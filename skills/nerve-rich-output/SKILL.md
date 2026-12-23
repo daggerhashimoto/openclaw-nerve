@@ -56,7 +56,7 @@ One visual per idea. Say the point in a sentence first; the visual backs it up. 
 - Label the unit, in `unit` or in the title.
 - Add a `note` when the figures are approximate, estimated or from different years.
 - Cite `sources` when the numbers came from the web or a document; use the page title and the real URL. Only `http` and `https` URLs are kept.
-- A `color` is `#RGB`, `#RRGGBB` or a token (`accent` for the warm highlight, `chart-1` to `chart-5`, `muted`). Use it to point at one or two items, such as the one the question is about; leave the rest neutral. Any other value is ignored.
+- A `color` is `#RGB`, `#RRGGBB` or a token (`accent` for the highlight, `chart-1` to `chart-5`, `muted`). Use it to point at one or two items, such as the one the question is about; leave the rest neutral. Any other value is ignored.
 
 **Limits:**
 - Invalid JSON, a missing `items`, a value below 0 or not a number, a label over 80 characters or more than 30 items shows the plain code block. Unknown fields are ignored.

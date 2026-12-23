@@ -194,7 +194,7 @@ export const KanbanBoard = memo(function KanbanBoard({
         <div className="max-w-[420px] text-center">
           <p className="mb-1 text-[0.933rem] font-semibold text-foreground">Couldn't load tasks</p>
           <p className="mb-4 text-[0.8rem] text-muted-foreground">{error}</p>
-          <Button size="sm" variant="outline" onClick={onRetry}>
+          <Button size="row" variant="outline" onClick={onRetry}>
             Retry
           </Button>
         </div>
@@ -223,7 +223,7 @@ export const KanbanBoard = memo(function KanbanBoard({
           <p className="mb-4 text-[0.867rem] text-muted-foreground">
             Nothing fits the search or priority you set.
           </p>
-          <Button size="sm" variant="outline" onClick={onClearFilters}>
+          <Button size="row" variant="outline" onClick={onClearFilters}>
             Clear filters
           </Button>
         </div>
@@ -240,7 +240,7 @@ export const KanbanBoard = memo(function KanbanBoard({
           <p className="mb-4 text-[0.867rem] text-muted-foreground">
             Create the first one, or ask an agent to propose it.
           </p>
-          <Button size="sm" onClick={onCreateTask}>
+          <Button variant="main" size="row" onClick={onCreateTask}>
             New task
           </Button>
         </div>

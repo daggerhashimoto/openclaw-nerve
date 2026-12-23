@@ -647,7 +647,7 @@ function TaskForm({ task, night, boardRows, onRelatedTask, onOpenRun, columns, r
                     onKeyDown={e => { if (e.key === 'Enter') handleReject(); if (e.key === 'Escape') { e.preventDefault(); setShowRejectInput(false); setRejectNote(''); } }}
                     autoFocus
                   />
-                  <Button size="sm" variant="outline" onClick={() => { setShowRejectInput(false); setRejectNote(''); }}>
+                  <Button size="row" variant="outline" onClick={() => { setShowRejectInput(false); setRejectNote(''); }}>
                     Cancel
                   </Button>
                 </div>
@@ -660,18 +660,18 @@ function TaskForm({ task, night, boardRows, onRelatedTask, onOpenRun, columns, r
               )}
               <div className="flex flex-wrap items-center gap-1.5">
                 {(task.status === 'todo' || task.status === 'backlog') && task.run?.resultUnavailable && onRetryResult ? (
-                  <Button size="sm" onClick={handleRetryResult} disabled={dirty || saving || workflowLoading !== null}>
+                  <Button variant="main" size="row" onClick={handleRetryResult} disabled={dirty || saving || workflowLoading !== null}>
                     {workflowLoading === 'retry' && <Loader2 size={14} className="animate-spin" />}
                     Result unavailable · Retry
                   </Button>
                 ) : (task.status === 'backlog' || task.status === 'todo') && onExecute && (
-                  <Button size="sm" onClick={handleExecute} disabled={task.summary || dirty || saving || editVersion !== task.version || workflowLoading !== null}>
+                  <Button variant="main" size="row" onClick={handleExecute} disabled={task.summary || dirty || saving || editVersion !== task.version || workflowLoading !== null}>
                     {workflowLoading === 'execute' ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                     Execute
                   </Button>
                 )}
                 {task.status === 'in-progress' && task.run?.status === 'running' && onAbort && (
-                  <Button size="sm" variant="outline" onClick={handleAbort} disabled={workflowLoading !== null}>
+                  <Button size="row" variant="outline" onClick={handleAbort} disabled={workflowLoading !== null}>
                     {workflowLoading === 'abort' ? <Loader2 size={14} className="animate-spin" /> : <StopCircle size={14} />}
                     Abort
                   </Button>
@@ -679,13 +679,13 @@ function TaskForm({ task, night, boardRows, onRelatedTask, onOpenRun, columns, r
                 {task.status === 'review' && (
                   <>
                     {onApprove && (
-                      <Button size="sm" onClick={handleApprove} disabled={workflowLoading !== null}>
+                      <Button variant="main" size="row" onClick={handleApprove} disabled={workflowLoading !== null}>
                         {workflowLoading === 'approve' ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
                         Approve
                       </Button>
                     )}
                     {onReject && (
-                      <Button size="sm" variant="outline" onClick={handleReject} disabled={workflowLoading !== null || (showRejectInput && !rejectNote.trim())}>
+                      <Button size="row" variant="outline" onClick={handleReject} disabled={workflowLoading !== null || (showRejectInput && !rejectNote.trim())}>
                         {workflowLoading === 'reject' ? <Loader2 size={14} className="animate-spin" /> : <XCircle size={14} />}
                         Reject
                       </Button>
@@ -699,15 +699,15 @@ function TaskForm({ task, night, boardRows, onRelatedTask, onOpenRun, columns, r
                   <span className="inline-flex items-center gap-1.5">
                     <span className="text-[0.8rem] text-destructive">Delete this task?</span>
                     <Button
-                      size="sm"
-                      variant="destructive"
+                      size="row"
+                      variant="danger"
                       onClick={handleDelete}
                       disabled={deleting}
                     >
                       {deleting ? <Loader2 size={14} className="animate-spin" /> : 'Yes'}
                     </Button>
                     <Button
-                      size="sm"
+                      size="row"
                       variant="outline"
                       onClick={() => setConfirmDelete(false)}
                       disabled={deleting}
@@ -717,8 +717,8 @@ function TaskForm({ task, night, boardRows, onRelatedTask, onOpenRun, columns, r
                   </span>
                 ) : (
                   <Button
-                    size="sm"
-                    variant="ghost"
+                    size="row"
+                    variant="quiet"
                     onClick={() => setConfirmDelete(true)}
                     className="hover:text-destructive"
                   >
@@ -728,9 +728,9 @@ function TaskForm({ task, night, boardRows, onRelatedTask, onOpenRun, columns, r
                 )}
 
                 <Button
-                  size="sm"
+                  size="row"
                   data-clean-save={night && !dirty && !saving || undefined}
-                  variant={night && !dirty ? 'outline' : 'default'}
+                  variant={night && !dirty ? 'outline' : 'main'}
                   onClick={handleSave}
                   disabled={!dirty || saving}
                 >

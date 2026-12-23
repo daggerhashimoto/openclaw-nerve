@@ -65,8 +65,8 @@
   transition: border-color var(--switch-duration) var(--switch-ease);
 }
 .models-field:focus-within {
-  border-color: var(--color-ring);
-  outline: 1px solid var(--color-ring);
+  border-color: var(--color-info);
+  outline: none;
 }
 .models-field input {
   flex: 1;
@@ -206,13 +206,13 @@ html[data-world="workbench"] .models-head h2 {
   background: var(--color-raised);
 }
 :is(.models-cell, .models-cron)[data-picked="true"] {
-  background: var(--color-raised);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 55%, var(--color-border));
+  background: var(--color-picked);
+  box-shadow: inset 0 0 0 1px var(--color-picked-edge);
 }
 :is(.models-cell, .models-cron)[data-drafted="true"] {
-  background: var(--color-message-user);
-  /* Muted text is tinted toward the foreground on the warm plate, as on every operator plate. */
-  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
+  background: color-mix(in srgb, var(--color-operator) 12%, var(--color-plate));
+  /* Muted words on this warmer ground lean toward the ink, so they hold their contrast. */
+  --color-muted-foreground: color-mix(in srgb, var(--muted-foreground) 70%, var(--color-foreground));
 }
 :is(.models-cell, .models-cron)[data-drafted="true"]:not([data-picked="true"]) {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 14%, var(--color-border));
@@ -474,9 +474,9 @@ html[data-theme="light"] .models-setter[data-drafted="true"] .models-step[data-u
   box-shadow: inset 0 0 0 1px var(--color-border);
 }
 .models-setter[data-drafted="true"] :is(.models-used-row, .models-option):has(:checked) {
-  background: var(--color-message-user);
+  background: color-mix(in srgb, var(--color-operator) 12%, var(--color-plate));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 45%, var(--color-border));
-  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
+  --color-muted-foreground: color-mix(in srgb, var(--muted-foreground) 70%, var(--color-foreground));
 }
 :is(.models-step, .models-used-row, .models-option):has(:focus-visible) {
   outline: 2px solid var(--color-ring);
@@ -525,10 +525,10 @@ html[data-theme="light"] .models-setter[data-drafted="true"] .models-step[data-u
   margin: 0 auto 14px;
   border-radius: 4px;
   overflow: hidden;
-  background: var(--color-message-user);
+  background: color-mix(in srgb, var(--color-operator) 12%, var(--color-plate));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 55%, var(--color-border));
   animation: models-bar-in 220ms var(--arrive-ease);
-  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
+  --color-muted-foreground: color-mix(in srgb, var(--muted-foreground) 70%, var(--color-foreground));
 }
 .models-bar[data-settled="true"] {
   background: var(--color-plate);

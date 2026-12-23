@@ -589,10 +589,10 @@ function CronDialogForm({ open, onClose, onSubmit, mode, initialData }: CronDial
                 {deliverySummary(form)}
               </p>
               <div className="flex items-center justify-end gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={handleClose} disabled={submitting}>
+                <Button type="button" variant="outline" size="row" onClick={handleClose} disabled={submitting}>
                   Cancel
                 </Button>
-                <Button type="submit" size="sm" disabled={submitting} className="sm:shrink-0">
+                <Button variant="main" type="submit" size="row" disabled={submitting} className="sm:shrink-0">
                   {submitting ? (isEdit ? 'Saving' : 'Creating') : (isEdit ? 'Save changes' : 'Create cron')}
                 </Button>
               </div>

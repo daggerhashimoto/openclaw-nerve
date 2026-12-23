@@ -22,6 +22,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { ToolButton } from '@/components/ui/ToolButton';
 
 interface VoicePhrasesModalProps {
   open: boolean;
@@ -78,16 +79,11 @@ function PhraseList({
             dir="auto"
           />
           {phrases.length > 1 && (
-            <Button
-              type="button"
+            <ToolButton
+              icon={Trash2}
               onClick={() => onRemove(i)}
-              aria-label={`Remove ${placeholder.toLowerCase()} ${i + 1}`}
-              variant="ghost"
-              size="icon-xs"
-              className="size-8 text-muted-foreground hover:text-destructive"
-            >
-              <Trash2 size={12} />
-            </Button>
+              label={`Remove ${placeholder.toLowerCase()} ${i + 1}`}
+            />
           )}
         </div>
       ))}
@@ -95,7 +91,7 @@ function PhraseList({
         type="button"
         onClick={onAdd}
         variant="outline"
-        size="xs"
+        size="small"
         className="w-fit"
       >
         <Plus size={14} /> Add
@@ -241,7 +237,7 @@ export function VoicePhrasesModal({
                 <Button
                   type="button"
                   variant="outline"
-                  size="xs"
+                  size="small"
                   onClick={() => setRetryNonce((n) => n + 1)}
                 >
                   Retry
@@ -309,16 +305,17 @@ export function VoicePhrasesModal({
             type="button"
             onClick={onClose}
             variant="outline"
-            size="sm"
+            size="row"
             disabled={saving}
           >
             Cancel
           </Button>
           <Button
+            variant="main"
             type="button"
             onClick={handleSave}
             disabled={saving || !loaded}
-            size="sm"
+            size="row"
             className="min-w-[132px]"
           >
             {saving && <Loader2 size={14} className="animate-spin" />}

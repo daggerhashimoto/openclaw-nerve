@@ -42,7 +42,7 @@ export function RetryTurn({ turn }: { turn: FailedTurn }) {
         </p>
       )}
       {(!missing || rest) && (
-        <Button type="button" variant="outline" size="xs" className="max-sm:h-11" disabled={busy} onClick={() => void send(missing !== null)}>
+        <Button type="button" variant="outline" size="small" className="max-sm:h-11" disabled={busy} onClick={() => void send(missing !== null)}>
           {busy ? 'Sending' : missing ? `Send without ${one ? 'it' : 'them'}` : 'Try again'}
         </Button>
       )}

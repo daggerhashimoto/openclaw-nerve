@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { Session } from '@/types';
 import { SessionList } from './SessionList';
-import { AGENT_HUES, resetAgentHues } from '@/lib/agentColors';
 
 vi.mock('@/components/skeletons', () => ({
   SessionSkeletonGroup: ({ count = 4 }: { count?: number }) => (
@@ -94,33 +93,19 @@ describe('SessionList empty state', () => {
     expect(container.querySelector('.animate-pulse')).toBeNull();
   });
 
-  it('tints each row pane with the agent family hue, shaded for children, and lets the operator pick one', () => {
-    resetAgentHues();
-    const sessions: Session[] = [
-      { sessionKey: 'agent:main:main', label: 'Main' },
-      { sessionKey: 'agent:main:subagent:scan', label: 'Scan' },
-      { sessionKey: 'agent:ops:main', label: 'Ops' },
-    ];
-    const [mint, lilac, aqua] = AGENT_HUES.map((hue) => hue.hex);
+  it('gives no agent a color of its own: every row at rest has the same hollow lamp', () => {
+    const { container } = renderSessionList({
+      sessions: [
+        { sessionKey: 'agent:main:main', label: 'Main' },
+        { sessionKey: 'agent:main:subagent:scan', label: 'Scan' },
+        { sessionKey: 'agent:ops:main', label: 'Ops' },
+      ],
+    });
 
-    const { container } = renderSessionList({ sessions });
-
-    // Rows in tree order: Main, its subagent Scan (a lighter shade), then Ops
-    const rowHues = () => Array.from(container.querySelectorAll<HTMLElement>('.pane-hued'))
-      .map((pane) => pane.style.getPropertyValue('--pane-hue'));
-    expect(rowHues()).toEqual([mint, `color-mix(in srgb, ${mint} 62%, white)`, lilac]);
-
-    // Root rows offer a colour action; children do not
-    const colourButtons = screen.getAllByRole('button', { name: 'Agent colour' });
-    expect(colourButtons).toHaveLength(2);
-
-    fireEvent.click(colourButtons[1]);
-    const swatches = within(screen.getByRole('group', { name: 'Agent colour' })).getAllByRole('button');
-    expect(swatches).toHaveLength(AGENT_HUES.length);
-    fireEvent.click(within(screen.getByRole('group', { name: 'Agent colour' })).getByRole('button', { name: 'Aqua' }));
-
-    expect(rowHues()[2]).toBe(aqua);
-    expect(JSON.parse(localStorage.getItem('nerve:agent-hue-picks') ?? '{}')).toEqual({ ops: aqua });
+    const lamps = Array.from(container.querySelectorAll<HTMLElement>('.lamp'));
+    expect(lamps.map((lamp) => lamp.dataset.state)).toEqual(['off', 'off', 'off']);
+    expect(lamps.every((lamp) => !lamp.getAttribute('style'))).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Agent colour' })).toBeNull();
   });
 
   it('shows the loading skeleton when loading and all sessions are filtered out', () => {

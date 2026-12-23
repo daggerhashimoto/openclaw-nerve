@@ -124,7 +124,7 @@ function MediaPlayer({ name, src, audio, active }: MediaPlayerProps) {
         <div className="max-w-full truncate text-[0.867rem] text-foreground">Can't play {name}</div>
         <div className="max-w-sm text-[0.8rem]">{failure.message}</div>
         {failure.downloadable && (
-          <Button asChild size="sm" variant="outline" className="mt-1">
+          <Button asChild size="row" variant="outline" className="mt-1">
             <a href={src} download={name}>
               <Download size={14} />
               Download

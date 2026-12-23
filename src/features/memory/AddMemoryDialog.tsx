@@ -189,6 +189,7 @@ export function AddMemoryDialog({ open, onOpenChange, onAdd, sections = [], isLo
               Cancel
             </Button>
             <Button
+              variant="main"
               type="submit"
               disabled={!text.trim() || submitting || isLoading}
               className="min-w-[124px]"

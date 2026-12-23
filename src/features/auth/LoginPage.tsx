@@ -91,6 +91,7 @@ export function LoginPage({ onLogin, error, usesGatewayToken }: LoginPageProps) 
                   <span>sign in</span>
                 </span>
                 <Button
+                  variant="main"
                   type="submit"
                   disabled={!canSubmit}
                   className="send-btn ml-auto min-h-[44px] sm:ml-0"

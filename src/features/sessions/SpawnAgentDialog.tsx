@@ -42,8 +42,7 @@ const INHERITED_MODEL_VALUE = 'primary';
 const CHOICE_CARD = 'flex min-h-[200px] flex-col gap-3 rounded-[3px] border border-border bg-card p-4 text-left transition-colors duration-[120ms] hover:bg-raised';
 const CHOICE_ICON = 'flex size-8 shrink-0 items-center justify-center rounded-[3px] border border-border text-muted-foreground';
 const CHOICE_POINTS = 'grid list-disc gap-x-4 gap-y-0.5 pl-4 text-[0.8rem] text-muted-foreground marker:text-pane-edge sm:grid-cols-2';
-const SELECT_TRIGGER = 'w-full min-h-11 justify-between rounded-[3px] border-input bg-background px-2.5 py-1.5 font-sans text-[0.867rem] text-foreground sm:min-h-[2.133rem] sm:px-2.5 sm:py-0 sm:text-[0.867rem]';
-const SELECT_MENU = 'p-1';
+const SELECT_TRIGGER = 'w-full';
 
 type ModelThinkingLevel = { id: string; label?: string };
 type ModelEntry = ModelLabelSource & {
@@ -447,7 +446,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
           <>
             <DialogHeader>
               <div className="flex items-center gap-2">
-                <Button type="button" variant="ghost" size="xs" onClick={handleBack} disabled={spawning} className="text-[0.8rem]">
+                <Button type="button" variant="quiet" size="small" onClick={handleBack} disabled={spawning} className="text-[0.8rem]">
                   <ArrowLeft size={14} aria-hidden="true" />
                   Back
                 </Button>
@@ -487,7 +486,6 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                     ariaLabel="Select parent agent"
                     disabled={spawning || rootOptions.length === 0}
                     triggerClassName={SELECT_TRIGGER}
-                    menuClassName={SELECT_MENU}
                     inline
                   />
                   <p className="cockpit-field-hint mt-1.5">
@@ -532,7 +530,6 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                     ariaLabel="After run"
                     disabled={spawning}
                     triggerClassName={SELECT_TRIGGER}
-                    menuClassName={SELECT_MENU}
                     inline
                   />
                   <p className="cockpit-field-hint mt-1.5">
@@ -552,7 +549,6 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                     ariaLabel="Select model"
                     disabled={spawning || modelOptions.length === 0}
                     triggerClassName={SELECT_TRIGGER}
-                    menuClassName={SELECT_MENU}
                     inline
                   />
                 </div>
@@ -566,7 +562,6 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                     title={thinkingDefaultHint}
                     disabled={spawning || Boolean(nativeEffortReason)}
                     triggerClassName={SELECT_TRIGGER}
-                    menuClassName={SELECT_MENU}
                     inline
                   />
                 </div>
@@ -590,13 +585,8 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
               <Button type="button" variant="outline" onClick={handleCancel} disabled={spawning}>
                 Cancel
               </Button>
-              <Button type="button" onClick={handleLaunch} disabled={disableLaunch} className="min-w-[132px]">
-                {spawning ? (
-                  <span className="flex items-center gap-1.5">
-                    <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-primary-foreground/30 border-t-primary-foreground" />
-                    Launching...
-                  </span>
-                ) : mode === 'root' ? 'Create agent' : 'Launch subagent'}
+              <Button variant="main" onClick={handleLaunch} disabled={disableLaunch && !spawning} busy={spawning} className="min-w-[132px]">
+                {mode === 'root' ? 'Create agent' : 'Launch subagent'}
               </Button>
             </DialogFooter>
           </>

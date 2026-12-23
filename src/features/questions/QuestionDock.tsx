@@ -222,7 +222,7 @@ export function QuestionDock({
             <span className="shrink-0">{agentLabel}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground">{question.question}</span>
             {requestNav}
-            <Button size="sm" variant="outline" className="max-sm:min-h-[44px] max-sm:min-w-[44px]" onClick={() => setCollapsed(false)} aria-label="Open the question">
+            <Button size="row" variant="outline" className="max-sm:min-h-[44px] max-sm:min-w-[44px]" onClick={() => setCollapsed(false)} aria-label="Open the question">
               <ChevronUp aria-hidden="true" />
               Answer
             </Button>
@@ -403,8 +403,8 @@ export function QuestionDock({
           {/* Actions */}
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3 py-1.5">
             <Button
-              size="sm"
-              variant="ghost"
+              size="row"
+              variant="quiet"
               disabled={busy}
               onClick={() => onSkip(prompt.id)}
               title="Decline every question in this request"
@@ -426,12 +426,13 @@ export function QuestionDock({
             )}
             <span className="ml-auto flex items-center gap-2">
               {step > 0 && (
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => onStep(prompt.id, step - 1)} className="max-sm:min-h-[44px] max-sm:min-w-[44px]">
+                <Button size="row" variant="outline" disabled={busy} onClick={() => onStep(prompt.id, step - 1)} className="max-sm:min-h-[44px] max-sm:min-w-[44px]">
                   Back
                 </Button>
               )}
               <Button
-                size="sm"
+                variant="main"
+                size="row"
                 disabled={primaryDisabled}
                 onClick={goNext}
                 className="font-semibold max-sm:min-h-[44px] max-sm:min-w-[44px]"

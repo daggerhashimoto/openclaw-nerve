@@ -60,7 +60,7 @@ describe('SessionList live rows', () => {
     expect(metaLines(container)[0]).toHaveTextContent('thinking');
   });
 
-  it('shows a writing row as a pill named Writing, with the status word beside the name', () => {
+  it('shows a writing row with a lamp named Writing, with the status word beside the name', () => {
     const { container } = renderList({
       busyState: { [MAIN.sessionKey!]: true },
       agentStatus: { [MAIN.sessionKey!]: at({ status: 'STREAMING' }) },
@@ -71,7 +71,7 @@ describe('SessionList live rows', () => {
     expect(metaLines(container)[0]).toHaveTextContent('streaming');
   });
 
-  it('shows a tool run as a gauge named for the tool, with the tool and what it does', () => {
+  it('shows a tool run with a lamp named for the tool, with the tool and what it does', () => {
     const { container } = renderList({
       busyState: { [MAIN.sessionKey!]: true },
       agentStatus: { [MAIN.sessionKey!]: at({ status: 'THINKING', toolName: 'read', toolDescription: 'reading src/types.ts', toolSeq: 1 }) },
@@ -93,7 +93,6 @@ describe('SessionList live rows', () => {
       agentStatus: { [MAIN.sessionKey!]: first },
     });
     expect(metaLines(container)[0]).toHaveTextContent('read reading a.ts');
-    const firstFill = container.querySelector('.pane-fill');
 
     update({
       busyState: { [MAIN.sessionKey!]: true },
@@ -102,8 +101,6 @@ describe('SessionList live rows', () => {
 
     const lines = metaLines(container);
     expect(lines[lines.length - 1]).toHaveTextContent('read reading b.ts');
-    expect(container.querySelector('.pane-fill')).not.toBe(firstFill);
-    expect(container.querySelector('.pane-pop')).toHaveAttribute('data-pop', 'a');
     expect(screen.getByRole('img', { name: 'Running read' })).toBeInTheDocument();
   });
 

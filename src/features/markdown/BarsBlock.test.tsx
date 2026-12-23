@@ -102,7 +102,7 @@ describe('BarsBlock', () => {
     expect(hex.style.backgroundColor).toBe('rgb(228, 30, 43)');
     expect(shortHex.style.backgroundColor).toBe('rgb(170, 187, 204)');
     expect(chart.getAttribute('style')).toContain('var(--color-chart-3)');
-    expect(accent.getAttribute('style')).toContain('var(--color-primary)');
+    expect(accent.getAttribute('style')).toContain('var(--color-live)');
     expect(muted.getAttribute('style')).toContain('var(--color-muted-foreground)');
   });
 

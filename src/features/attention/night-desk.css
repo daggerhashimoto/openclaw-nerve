@@ -18,8 +18,6 @@
   [data-night-desk] .attention-quiet-open { display: none; }
 }
 [data-night-desk] [aria-label="Start here"] {
-  border: 1px solid color-mix(in srgb, var(--color-operator) 25%, var(--color-border));
-  background: color-mix(in srgb, var(--color-operator) 7%, var(--color-plate));
   gap: .55rem;
 }
 [data-night-desk] [data-testid="slot-agent-group"] { background: transparent; box-shadow: none; border: 1px solid var(--color-border); }

@@ -113,9 +113,9 @@ export const TASK_STATUS_TONE: Record<
     statClass: 'border-info/24 bg-info/8 text-info',
   },
   'in-progress': {
-    textClass: 'text-primary',
-    badgeClass: 'border-primary/30 bg-primary/10 text-primary',
-    statClass: 'border-primary/24 bg-primary/8 text-primary',
+    textClass: 'text-live-text',
+    badgeClass: 'border-live/30 bg-live/10 text-live-text',
+    statClass: 'border-live/24 bg-live/8 text-live-text',
   },
   review: {
     textClass: 'text-orange',

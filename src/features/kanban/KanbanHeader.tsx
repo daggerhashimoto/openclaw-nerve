@@ -229,7 +229,7 @@ export const KanbanHeader = memo(function KanbanHeader({
           </div>
 
           {/* Create */}
-          <Button size="sm" onClick={onCreateTask} aria-label="New task" className="shrink-0 max-sm:min-h-[44px] max-sm:min-w-[44px]">
+          <Button variant="main" size="row" onClick={onCreateTask} aria-label="New task" className="shrink-0 max-sm:min-h-[44px] max-sm:min-w-[44px]">
             <Plus size={14} />
             <span className="hidden sm:inline">New task</span>
           </Button>

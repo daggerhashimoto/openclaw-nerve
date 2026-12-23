@@ -9,7 +9,7 @@
 [data-night-palette] > :first-child p { font-size: .82rem; line-height: 1.4; }
 [data-night-palette] input { min-width: 0; height: 2.8rem; }
 [data-night-palette] .night-search-older {
-  color: var(--color-primary);
+  color: var(--color-info);
   font-size: .85rem;
   font-weight: 550;
   text-align: left;
@@ -35,7 +35,7 @@
   padding: .45rem 1rem;
 }
 [data-night-palette] .cockpit-command-item[data-selected=true] {
-  border-left-color: var(--color-primary);
+  border-left-color: var(--color-info);
   background: var(--color-raised);
 }
 [data-night-palette] .cockpit-command-item > span:first-of-type {

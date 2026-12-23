@@ -161,7 +161,7 @@ export function HideRowsDialog({ open, onOpenChange, channels, crons, hidden, on
         </div>
 
         <DialogFooter>
-          <Button type="button" onClick={() => onOpenChange(false)}>Done</Button>
+          <Button variant="main" type="button" onClick={() => onOpenChange(false)}>Done</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

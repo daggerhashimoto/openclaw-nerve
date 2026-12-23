@@ -47,7 +47,7 @@ export function PdfViewer({ file, agentId }: PdfViewerProps) {
         <div className="max-w-sm text-[0.8rem]">
           Open the file directly for your browser's native PDF handling.
         </div>
-        <Button asChild size="sm" variant="outline" className="mt-1">
+        <Button asChild size="row" variant="outline" className="mt-1">
           <a href={src} target="_blank" rel="noopener noreferrer">
             <ExternalLink size={14} />
             Open PDF

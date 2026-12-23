@@ -107,7 +107,7 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
   & .job-schedule span:first-child { color: var(--ws-muted); }
   & .job-switch { border-radius: 2px; box-shadow: none; }
   & .job-switch::after { border-radius: 1px; }
-  & .job-toggle[data-active=true] .job-switch { background: color-mix(in srgb, var(--color-operator) 30%, transparent); box-shadow: none; }
+  & .job-toggle[data-active=true] .job-switch { background: var(--color-primary); box-shadow: none; }
 
   & .quick-section { padding-block: .2rem .4rem; }
   & .quick-heading { font-weight: 600; }

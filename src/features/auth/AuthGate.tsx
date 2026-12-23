@@ -76,7 +76,7 @@ export function AuthGate() {
               : 'Check that the Nerve service is running and reachable, then try again.'}
           </p>
           <div className="mt-6">
-            <Button type="button" className="min-h-[44px]" disabled={working} onClick={() => { void retry(); }}>
+            <Button variant="main" type="button" className="min-h-[44px]" disabled={working} onClick={() => { void retry(); }}>
               <RefreshCw size={14} aria-hidden="true" />
               {locked ? 'Retry sign-out' : 'Retry'}
             </Button>

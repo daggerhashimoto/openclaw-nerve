@@ -12,8 +12,8 @@
   --ws-ink: var(--color-foreground);
   --ws-muted: var(--color-muted-foreground);
   --ws-face: var(--font-sans);
-  --ws-accent: var(--color-operator-text);
-  --ws-wash: color-mix(in srgb, var(--color-operator) 10%, transparent);
+  --ws-accent: var(--color-info);
+  --ws-wash: var(--color-picked);
   --ws-radius: 3px;
   --ws-gap: .8rem;
   --ws-hit: max(30px, 2rem);
@@ -112,7 +112,7 @@
       &:hover { background: var(--ws-wash); }
     }
     & .ws-new { background: var(--ws-wash); }
-    & .ws-new:hover { background: color-mix(in srgb, var(--color-operator) 18%, transparent); }
+    & .ws-new:hover { background: var(--color-hover); }
     & .ws-picker { margin-left: -.4rem; padding-inline: .4rem; min-height: var(--ws-hit); font-weight: 600; }
   }
   & .ws-filter {

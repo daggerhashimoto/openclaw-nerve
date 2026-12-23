@@ -20,10 +20,10 @@ export function WorkspaceEditorBar({ dirty, label, saving, saveDisabled, onCance
         <span className="truncate">{dirty ? 'Unsaved changes' : label ? `Editing ${label}` : 'Editing'}</span>
       </span>
       <div className="flex items-center gap-1.5">
-        <Button onClick={onCancel} disabled={saving} variant="outline" size="sm" title="Esc" className="text-[0.8rem] sm:h-6 sm:px-2">
+        <Button onClick={onCancel} disabled={saving} variant="outline" size="row" title="Esc" className="text-[0.8rem] sm:h-6 sm:px-2">
           <X size={14} /> Cancel
         </Button>
-        <Button onClick={onSave} disabled={saveDisabled} size="sm" title="Ctrl+S" className="text-[0.8rem] sm:h-6 sm:px-2">
+        <Button variant="main" onClick={onSave} disabled={saveDisabled} size="row" title="Ctrl+S" className="text-[0.8rem] sm:h-6 sm:px-2">
           {saving ? <Loader2 size={14} className="motion-safe:animate-spin" /> : <Save size={14} />}
           Save
         </Button>

@@ -175,7 +175,7 @@ export function ConfirmDeleteDialog({
             type="button"
             onClick={handleConfirm}
             disabled={isLoading}
-            variant="destructive"
+            variant="danger"
           >
             {isLoading ? 'Deleting…' : (isSection ? 'Delete section' : isDaily ? 'Delete entry' : 'Delete')}
           </Button>

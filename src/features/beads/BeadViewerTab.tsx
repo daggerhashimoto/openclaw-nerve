@@ -49,7 +49,7 @@ function RelationList({
           <button
             key={item.id}
             type="button"
-            className="flex w-full items-start justify-between gap-3 rounded-2xl border border-border/60 bg-card/60 px-3 py-3 text-left transition-colors hover:border-primary/40 hover:bg-card disabled:cursor-default disabled:opacity-75"
+            className="flex w-full items-start justify-between gap-3 rounded-2xl border border-border/60 bg-card/60 px-3 py-3 text-left transition-colors hover:border-edge hover:bg-card disabled:cursor-default disabled:opacity-75"
             onClick={() => onOpenBeadId?.({ beadId: item.id })}
             disabled={!onOpenBeadId}
           >
@@ -168,7 +168,7 @@ export function BeadViewerTab({ beadTarget, onOpenBeadId, onOpenWorkspacePath, p
             </div>
             <button
               type="button"
-              className="flex w-full items-start justify-between gap-3 rounded-2xl border border-border/60 bg-card/60 px-4 py-4 text-left transition-colors hover:border-primary/40 hover:bg-card disabled:cursor-default disabled:opacity-75"
+              className="flex w-full items-start justify-between gap-3 rounded-2xl border border-border/60 bg-card/60 px-4 py-4 text-left transition-colors hover:border-edge hover:bg-card disabled:cursor-default disabled:opacity-75"
               onClick={() => {
                 void openLinkedPlan().catch((error) => {
                   console.error('Failed to open linked plan:', error);

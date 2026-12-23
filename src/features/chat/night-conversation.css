@@ -53,7 +53,7 @@
 }
 .msg:hover .night-pin, .night-pin:is(:focus-visible,[aria-pressed=true]) { opacity: 1; }
 .night-pin:is(:hover,:focus-visible), .night-outline-trigger:hover { color: var(--color-foreground); background: var(--color-raised); }
-.night-pin[aria-pressed=true] { color: var(--color-operator-text); }
+.night-pin[aria-pressed=true] { color: var(--color-info); }
 .night-new .nerve-divider { color: var(--color-operator-text); }
 .night-new .nerve-divider::before, .night-new .nerve-divider::after { background: color-mix(in srgb, var(--color-operator-text) 40%, transparent); }
 .night-activity, .night-stats { margin-left: 1.5rem; font-size: .8rem; color: var(--color-muted-foreground); }

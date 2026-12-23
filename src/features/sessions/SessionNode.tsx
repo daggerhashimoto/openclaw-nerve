@@ -9,9 +9,8 @@ import { MorphPane } from '@/components/ui/MorphPane';
 import { paneActivity, paneActivityLabel, paneStateLabel, sessionPaneState, type PaneState } from '@/lib/paneState';
 import { getStatusMeta } from './statusUtils';
 import { RunRetryText } from './RunRetryText';
-import { ChevronRight, ChevronDown, EllipsisVertical, MailCheck, Palette, PenLine, Pin, PinOff, SlidersHorizontal, Square, Trash2 } from 'lucide-react';
+import { ChevronRight, ChevronDown, EllipsisVertical, MailCheck, PenLine, Pin, PinOff, SlidersHorizontal, Square, Trash2 } from 'lucide-react';
 import { SessionInfoPanel } from './SessionInfoPanel';
-import { AGENT_HUES } from '@/lib/agentColors';
 
 /** How long the pointer rests on a row before its room starts loading; passing over rows loads nothing. */
 const PREFETCH_HOVER_MS = 80;
@@ -52,9 +51,8 @@ interface SessionNodeProps {
   granularStatus?: GranularAgentState;
   /** Identity hue for this row's pane (already shaded for depth). */
   hue?: string;
-  /** Root agent id this row belongs to; root rows can pick the family's hue. */
+  /** Root agent id this row belongs to. */
   agentId?: string | null;
-  onPickColor?: (agentId: string, hex: string) => void;
   onSelect: (key: string) => void;
   /** The row is about to be chosen: its room can start loading. */
   onPrefetch?: (key: string) => void;
@@ -142,7 +140,6 @@ export const SessionNode = memo(function SessionNode({
   granularStatus,
   hue,
   agentId,
-  onPickColor,
   onSelect,
   onPrefetch,
   onToggleExpand,
@@ -216,83 +213,12 @@ export const SessionNode = memo(function SessionNode({
   const hasAbortAction = Boolean(onAbort && running);
   const hasRenameAction = canRename && !isRenaming;
   const hasDeleteAction = canDelete;
-  const hasColorAction = Boolean(isRootAgent && agentId && onPickColor);
   // Pins live in this browser, so every row can be pinned.
   const hasPinAction = Boolean(onTogglePin);
   const hasModelsAction = Boolean(isRootAgent && agentId && onOpenModels);
-  const hasActions = hasAbortAction || hasRenameAction || hasDeleteAction || hasColorAction || hasPinAction || hasModelsAction || (night && isUnread && onMarkRead);
-
-  // Agent colour: a strip of the seven identity hues, opened from a root row's actions
-  const [hueOpen, setHueOpen] = useState(false);
-  const hueRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!hueOpen) return;
-    const handleOutside = (event: MouseEvent) => {
-      if (hueRef.current?.contains(event.target as Node)) return;
-      setHueOpen(false);
-    };
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      // Used up here, so the app's own Escape (which stops a running reply) stands down.
-      event.preventDefault();
-      setHueOpen(false);
-    };
-    document.addEventListener('mousedown', handleOutside);
-    // Capture phase, so a menu open inside a panel or drawer closes before it.
-    document.addEventListener('keydown', handleKey, true);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleKey, true);
-    };
-  }, [hueOpen]);
-
-  const handleHueToggle = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-    setHueOpen(prev => !prev);
-  }, []);
-
-  const handlePickHue = useCallback((e: React.MouseEvent, hex: string) => {
-    e.stopPropagation();
-    if (agentId) onPickColor?.(agentId, hex);
-    setHueOpen(false);
-    setActionsOpen(false);
-  }, [agentId, onPickColor]);
-
-  const hueSwatches = (
-    <div ref={hueRef} role="group" aria-label="Agent colour" className="flex items-center gap-1 px-1">
-      {AGENT_HUES.map((option) => {
-        const current = hue === option.hex;
-        return (
-          <button
-            key={option.hex}
-            type="button"
-            title={option.name}
-            aria-label={current ? `${option.name}, current` : option.name}
-            aria-pressed={current}
-            className={cn('hue-swatch', current && 'hue-swatch-current')}
-            style={{ '--swatch': option.hex } as React.CSSProperties}
-            onClick={(e) => handlePickHue(e, option.hex)}
-          />
-        );
-      })}
-    </div>
-  );
+  const hasActions = hasAbortAction || hasRenameAction || hasDeleteAction || hasPinAction || hasModelsAction || (night && isUnread && onMarkRead);
 
   const pinLabel = isPinned ? 'Unpin session' : 'Pin session';
-
-  const colorButton = hasColorAction && (
-    <button
-      type="button"
-      onClick={handleHueToggle}
-      title="Agent colour"
-      aria-label="Agent colour"
-      aria-expanded={hueOpen}
-      className={GHOST_ACTION}
-    >
-      <Palette size={14} aria-hidden="true" />
-    </button>
-  );
 
   const modelsButton = hasModelsAction && (
     <button
@@ -417,12 +343,10 @@ export const SessionNode = memo(function SessionNode({
     <>
     <div
       className={cn(
-        '@container group relative flex w-full items-center text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised',
+        '@container group relative flex w-full items-center text-[0.867rem] transition-colors duration-[120ms] hover:bg-hover',
         compact ? 'min-h-8' : 'min-h-[var(--row-unit)]',
-        isActive && 'bg-raised',
+        isActive && 'bg-picked',
       )}
-      /* The open room's row takes a tint of its family colour */
-      style={isActive && hue ? { backgroundColor: `color-mix(in srgb, ${hue} 14%, var(--color-raised))` } : undefined}
     >
       {treeGuide}
       {night && depth > 0 && <span aria-hidden="true" className="night-branch" style={{ left: indent - 5 }} />}
@@ -579,7 +503,7 @@ export const SessionNode = memo(function SessionNode({
       {compact ? (
         hasActions && (
           <div ref={actionsRef} className="flex shrink-0 items-center gap-0.5 pr-1">
-            {actionsOpen && (hueOpen ? hueSwatches : (
+            {actionsOpen && (
               <>
                 {hasAbortAction && (
                   <button
@@ -593,7 +517,6 @@ export const SessionNode = memo(function SessionNode({
                 )}
                 {readAction}
                 {modelsButton}
-                {colorButton}
                 {hasPinAction && (
                   <button
                     type="button"
@@ -626,7 +549,7 @@ export const SessionNode = memo(function SessionNode({
                   </button>
                 )}
               </>
-            ))}
+            )}
 
             <button
               type="button"
@@ -642,11 +565,7 @@ export const SessionNode = memo(function SessionNode({
         )
       ) : (
         /* Hover and focus actions; abort is available for all running sessions */
-        <div className={cn(
-          'absolute top-1/2 right-1 z-10 flex -translate-y-1/2 items-center gap-0.5 rounded-[3px] bg-raised opacity-0 transition-opacity duration-[120ms] group-focus-within:opacity-100 group-hover:opacity-100',
-          hueOpen && 'opacity-100',
-        )}>
-          {hueOpen ? hueSwatches : (<>
+        <div className="absolute top-1/2 right-1 z-10 flex -translate-y-1/2 items-center gap-0.5 rounded-[3px] bg-raised opacity-0 transition-opacity duration-[120ms] group-focus-within:opacity-100 group-hover:opacity-100">
           {hasAbortAction && (
             <button
               type="button"
@@ -659,7 +578,6 @@ export const SessionNode = memo(function SessionNode({
           )}
           {readAction}
           {modelsButton}
-          {colorButton}
           {hasPinAction && (
             <button
               type="button"
@@ -691,7 +609,6 @@ export const SessionNode = memo(function SessionNode({
               <Trash2 size={14} aria-hidden="true" />
             </button>
           )}
-          </>)}
         </div>
       )}
     </div>

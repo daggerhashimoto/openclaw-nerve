@@ -1,28 +1,29 @@
 import { useState } from 'react';
 import { ChevronRight, Search } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 import { modelDisplay } from '@/lib/modelLabels';
 import { useBoard } from './board';
-import { PlacePane } from './places';
+import { PlaceLamp } from './places';
 import { canUse, modelHarness, modelName, modelsInUse, ownerWords, settingWords, type ModelUse, type Setting } from './settings';
 import type { SettingsModel } from './types';
 
-/** One model something runs on: its name, what runs it, and a pane for every place that does. */
+/** One model something runs on: its name, what runs it, and a lamp for every place that does. */
 function UsedModel({ use: { ref, keys } }: { use: ModelUse }) {
-  const { board, nameOf, hot } = useBoard();
+  const { board, nameOf, hot, picked } = useBoard();
   const harness = board.models.has(ref) ? modelHarness(board, ref) : 'not in the catalog';
   return (
     <>
       <span className="models-used-line">
-        <span className="models-model">{modelName(board, ref)}</span>
-        <span className="models-used-harness">{board.twins.has(ref) ? ref : harness}</span>
-        <span className="font-mono tabular">{keys.length}</span>
+        <span className="models-model type-mono">{modelName(board, ref)}</span>
+        <span className="models-used-harness type-small">{board.twins.has(ref) ? ref : harness}</span>
+        <span className="type-mono">{keys.length}</span>
       </span>
       <span className="models-panes" aria-hidden="true">
         {keys.map((key) => {
           const setting = board.settings.get(key);
           return setting && (
-            <span key={key} data-place={key} data-hot={hot.has(key)} title={`${ownerWords(setting, nameOf)}, ${settingWords(setting, nameOf)}`}>
-              <PlacePane setting={setting} />
+            <span key={key} data-place={key} data-hot={hot.has(key) || picked.has(key)} title={`${ownerWords(setting, nameOf)}, ${settingWords(setting, nameOf)}`}>
+              <PlaceLamp setting={setting} />
             </span>
           );
         })}
@@ -36,7 +37,7 @@ export function InUse() {
   const { board, drafts, pick, setHot } = useBoard();
   return (
     <section aria-label="In use">
-      <div className="models-head"><h2>In use</h2></div>
+      <div className="models-head"><h2 className="type-card">In use</h2></div>
       <div className="models-used">
         {modelsInUse(board, drafts).map((use) => {
           const { ref, keys } = use;
@@ -44,7 +45,7 @@ export function InUse() {
             <button
               key={ref}
               type="button"
-              className="models-used-row"
+              className="models-used-row focus-inside"
               disabled={keys.length === 0}
               title={keys.length === 1 ? 'Select it' : `Select all ${keys.length}`}
               aria-label={`${modelName(board, ref)}, ${keys.length} ${keys.length === 1 ? 'setting' : 'settings'}. Select ${keys.length === 1 ? 'it' : 'them all'}`}
@@ -97,7 +98,7 @@ export function ModelPicker({ settings, model, onPick }: ModelPickerProps) {
   const groups = byHarness(found, used.map(({ ref }) => harnessOf(board.models.get(ref)!)));
 
   if (usable.length === 0) {
-    return <div className="models-picker"><p className="models-note">OpenClaw lists no models to pick from.</p></div>;
+    return <div className="models-picker"><p className="models-note type-small">OpenClaw lists no models to pick from.</p></div>;
   }
 
   return (
@@ -112,10 +113,16 @@ export function ModelPicker({ settings, model, onPick }: ModelPickerProps) {
           ))}
         </div>
       )}
-      <label className="models-field">
-        <Search size={14} aria-hidden="true" />
-        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search all ${usable.length} models`} aria-label="Search all models" autoComplete="off" />
-      </label>
+      <Input
+        type="search"
+        icon={Search}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={`Search all ${usable.length} models`}
+        aria-label="Search all models"
+        autoComplete="off"
+        className="models-find"
+      />
       <div role="radiogroup" aria-label="All models">
         {groups.map(([harness, models]) => {
           const shown = words.length > 0 || open.has(harness);
@@ -123,7 +130,7 @@ export function ModelPicker({ settings, model, onPick }: ModelPickerProps) {
             <div key={harness}>
               <button
                 type="button"
-                className="models-fold"
+                className="models-fold focus-inside"
                 aria-expanded={shown}
                 onClick={() => setOpen((before) => {
                   const next = new Set(before);
@@ -131,21 +138,21 @@ export function ModelPicker({ settings, model, onPick }: ModelPickerProps) {
                   return next;
                 })}
               >
-                <ChevronRight size={14} aria-hidden="true" />
+                <ChevronRight aria-hidden="true" />
                 {harness}
-                <span className="font-mono tabular">{models.length}</span>
+                <span className="type-mono">{models.length}</span>
               </button>
               {shown && models.map((entry) => (
                 <label key={entry.id} className="models-option" title={entry.id}>
                   <input type="radio" name="models-all" className="sr-only" checked={model === entry.id} onChange={() => onPick(entry.id)} />
-                  <span className="models-model">{modelDisplay(entry).name}</span>
-                  {board.twins.has(entry.id) && <>{' '}<span className="models-used-harness">{entry.id}</span></>}
+                  <span className="models-model type-mono">{modelDisplay(entry).name}</span>
+                  {board.twins.has(entry.id) && <>{' '}<span className="models-used-harness type-small">{entry.id}</span></>}
                 </label>
               ))}
             </div>
           );
         })}
-        {found.length === 0 && <p className="models-note">No model matches “{query.trim()}”.</p>}
+        {found.length === 0 && <p className="models-note type-small">No model matches “{query.trim()}”.</p>}
       </div>
     </div>
   );

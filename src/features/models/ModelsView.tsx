@@ -2,14 +2,19 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { Search } from 'lucide-react';
 import './models.css';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Lamp } from '@/components/ui/Lamp';
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
+import { WordButton } from '@/components/ui/WordButton';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getAgentDisplayName, isPlaceholderIdentityName } from '@/features/sessions/sessionKeys';
 import { buildAgentSidebarTree } from '@/features/sessions/sessionTree';
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { useBackHandler } from '@/hooks/useBackHandler';
-import { useAgentHues } from '@/lib/agentColors';
+import { agentKeyLetters } from '@/lib/agentKeys';
 import { useGatewayRouteEpoch } from '@/lib/gatewayMethods';
+import { isStill, motionMs, MOTION_EASE } from '@/lib/motion';
 import { isSessionLive } from '@/lib/paneState';
 import { getSessionKey } from '@/types';
 import { AgentsTable } from './AgentsTable';
@@ -71,11 +76,6 @@ function useRoomWidth(room: React.RefObject<HTMLElement | null>): Width {
   return width;
 }
 
-function isStill(): boolean {
-  return document.documentElement.dataset.performance === 'on'
-    || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-}
-
 /** A button in the bar is about to go or to be switched off: let go of the focus first, so it can be given back. */
 function leaveBar(): void {
   const focused = document.activeElement;
@@ -132,8 +132,6 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   );
   const orderKey = agentOrder.join(' ');
   const board = useMemo(() => view && buildBoard(view, orderKey.split(' ')), [view, orderKey]);
-  const agentIds = useMemo(() => view?.agents.map(({ id }) => id) ?? [], [view]);
-  const { hueFor } = useAgentHues(agentIds);
   const sessionsByKey = useMemo(() => new Map(sessions.map((session) => [getSessionKey(session), session])), [sessions]);
   const nameOf = useCallback((id: string) => {
     const session = sessionsByKey.get(`agent:${id}:main`);
@@ -142,6 +140,8 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     if (configured && !(identity && !isPlaceholderIdentityName(identity)) && !isPlaceholderIdentityName(configured)) return configured;
     return getAgentDisplayName(session, id, agentName);
   }, [agentName, sessionsByKey, view]);
+  const letters = useMemo(() => agentKeyLetters(view?.agents.map(({ id }) => ({ id, name: nameOf(id) })) ?? []), [nameOf, view]);
+  const lettersOf = useCallback((id: string) => letters.get(id), [letters]);
   const isLive = useCallback((setting: Setting) => {
     const key = setting.chatKey ?? (setting.cron ? `agent:${setting.agentId}:cron:${setting.cron.id}` : null);
     const session = key ? sessionsByKey.get(key) : undefined;
@@ -268,7 +268,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
       const from = before.get(pane.dataset.place!);
       const to = pane.getBoundingClientRect();
       if (!from || (from.x === to.x && from.y === to.y)) continue;
-      pane.animate?.([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+      pane.animate?.([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'none' }], { duration: motionMs('page'), easing: MOTION_EASE });
     }
   }, [drafts]);
 
@@ -340,26 +340,22 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   }, [board, drafts, nameOf, words]);
 
   const context = useMemo<BoardContextValue | null>(
-    () => board && { board, drafts, picked, hot, nameOf, hueOf: hueFor, isLive, pick, setHot },
-    [board, drafts, picked, hot, nameOf, hueFor, isLive, pick, setHot],
+    () => board && { board, drafts, picked, hot, nameOf, lettersOf, isLive, pick, setHot },
+    [board, drafts, picked, hot, nameOf, lettersOf, isLive, pick, setHot],
   );
 
   if (!context || !board) {
     return (
-      <div ref={root} className="models-view nerve-room-plate isolate" data-width={width}>
-        <div className="models-scroll nerve-room">
-          <div className="models-sheet">
-            <header className="models-title"><h1 className="nerve-nameplate">Models</h1></header>
-            {state.unavailable ? <GatewayUnavailable what="model settings" className="py-16" />
-              : state.error ? (
-                <div role="alert" className="models-empty">
-                  <p>Could not read the model settings.</p>
-                  <p className="text-muted-foreground">{state.error}</p>
-                  <Button variant="outline" size="row" onClick={() => { void store.load({ again: true }); }}>Retry</Button>
-                </div>
-              ) : <LoadingRows />}
-          </div>
-        </div>
+      <div ref={root} className="models-view" data-width={width}>
+        <header className="models-strip paper-wash" data-column-head=""><h1 className="type-heading">Models</h1></header>
+        {state.unavailable ? <GatewayUnavailable what="model settings" className="px-[1.6rem] py-[1.6rem] text-left" />
+          : state.error ? (
+            <div role="alert" className="models-empty">
+              <p className="type-title flex items-baseline gap-[0.7333rem]"><Lamp state="error" />The model settings did not load</p>
+              <p className="type-small">{state.error}</p>
+              <Button variant="main" onClick={() => { void store.load({ again: true }); }}>Retry</Button>
+            </div>
+          ) : <LoadingStatus label="Loading model settings" fill />}
       </div>
     );
   }
@@ -390,7 +386,12 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   );
   const tables = (
     <div key="tables" className="models-tables">
-      {nothingFound ? <p className="models-empty">Nothing matches “{query.trim()}”.</p> : (
+      {nothingFound ? (
+        <div className="models-empty">
+          <p className="type-title">Nothing matches “{query.trim()}”</p>
+          <p className="type-small">Try the name of an agent, a cron or a model.</p>
+        </div>
+      ) : (
         <>
           <AgentsTable shows={shows} />
           <CronsTable shows={shows} finding={words !== ''} />
@@ -401,39 +402,47 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
 
   return (
     <BoardContext.Provider value={context}>
-      <div ref={root} className="models-view nerve-room-plate isolate" data-width={width}>
-        <div className="models-scroll nerve-room" inert={isOver} onFocus={rememberFocus}>
-          <div className="models-sheet">
-            <header className="models-title">
-              <h1 className="nerve-nameplate">Models</h1>
-              {state.error ? (
-                <p role="alert" className="models-title-words text-destructive">
-                  Could not refresh. {state.error}{' '}
-                  <button type="button" className="models-text" onClick={() => { void store.load({ again: true }); }}>Retry</button>
-                </p>
-              ) : (
-                <p className="models-title-words font-mono tabular">{inUse} in use, {activeCount} settings</p>
-              )}
-              {width !== 'wide' && (
-                <button type="button" className="models-text" aria-pressed={isCollecting} onClick={() => (isCollecting ? close() : setCollects(true))}>
-                  {isCollecting ? 'Cancel' : 'Select'}
-                </button>
-              )}
-              <label className="models-field">
-                <Search size={14} aria-hidden="true" />
-                <input ref={findRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a setting" aria-label="Find an agent, cron or model" autoComplete="off" />
-              </label>
-            </header>
-            {view?.partial && <p className="models-note">Nerve has no admin access to this gateway, so some values may be missing here.</p>}
-            <div className="models-columns">
-              {width === 'wide' ? [tables, side] : [side, tables]}
-            </div>
+      <div ref={root} className="models-view" data-width={width}>
+        <header className="models-strip paper-wash" data-column-head="" inert={isOver} onFocus={rememberFocus}>
+          <div className="models-title">
+            <h1 className="type-heading">Models</h1>
+            {state.error ? (
+              <p role="alert" className="type-small text-red-text">
+                These settings did not refresh. {state.error}{' '}
+                <WordButton onClick={() => { void store.load({ again: true }); }}>Retry</WordButton>
+              </p>
+            ) : (
+              <p className="type-small">{inUse} in use, {activeCount} settings</p>
+            )}
+          </div>
+          {width !== 'wide' && (
+            <Button aria-pressed={isCollecting} onClick={() => (isCollecting ? close() : setCollects(true))}>
+              {isCollecting ? 'Cancel' : 'Select'}
+            </Button>
+          )}
+          <Input
+            ref={findRef}
+            type="search"
+            size={36}
+            icon={Search}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Find a setting"
+            aria-label="Find an agent, cron or model"
+            autoComplete="off"
+            className="models-search"
+          />
+        </header>
+        <div className="models-scroll" inert={isOver} onFocus={rememberFocus}>
+          {view?.partial && <p className="models-partial type-small">Nerve has no admin access to this gateway, so some values may be missing here.</p>}
+          <div className="models-columns">
+            {width === 'wide' ? [tables, side] : [side, tables]}
           </div>
         </div>
         {!isOver && bar}
         {isOver && (
           <>
-            <div className="models-scrim" onClick={close} />
+            <div className="models-scrim motion-fade-in" onClick={close} />
             <div ref={setterRef} className="models-over" role="dialog" aria-modal="true" aria-label="Set model and effort">
               {setter}
               {bar}
@@ -477,14 +486,4 @@ function wrapFocus(setter: HTMLElement | null, from: HTMLElement, isBack: boolea
   const end = isBack ? controls.at(-1) : controls[0];
   (controls.find((control) => end && isGroup(control, end.name) && (control as HTMLInputElement).checked) ?? end)?.focus();
   return true;
-}
-
-/** The page's rows before its first answer, quiet bars where the text will stand. */
-function LoadingRows() {
-  return (
-    <div className="models-loading nerve-loading" role="status">
-      <span className="sr-only">Loading model settings</span>
-      {Array.from({ length: 8 }, (_, index) => <span key={index} aria-hidden="true" style={{ width: `${88 - (index % 4) * 11}%` }} />)}
-    </div>
-  );
 }

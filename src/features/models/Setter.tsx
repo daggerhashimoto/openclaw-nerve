@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
-import { Pane } from '@/components/ui/Pane';
-import { nameHueStyle } from '@/lib/agentColors';
+import { AgentKey } from '@/components/ui/AgentKey';
+import { ToolButton } from '@/components/ui/ToolButton';
+import { WordButton } from '@/components/ui/WordButton';
 import { cn } from '@/lib/utils';
 import { useBoard, type PickedAs } from './board';
 import { ModelPicker } from './ModelList';
@@ -29,7 +30,7 @@ function shared<T>(values: readonly T[]): T | null {
 
 /** Pick an effort and a model for whatever is selected. Nothing is written before Save. */
 export function Setter({ settings, as, moved, saving, onPick, onClose, onOpenChat, onOpenCron }: SetterProps) {
-  const { board, drafts, nameOf, hueOf, isLive, pick } = useBoard();
+  const { board, drafts, nameOf, lettersOf, isLive, pick } = useBoard();
   const keys = settings.map(({ key }) => key);
   const one = settings.length === 1 ? settings[0] : null;
   const runs = settings.map(({ key }) => effective(board, key, drafts));
@@ -69,19 +70,14 @@ export function Setter({ settings, as, moved, saving, onPick, onClose, onOpenCha
   return (
     <section className="models-setter" data-drafted={isDrafted} data-follows={follows && canFollow.length > 0} aria-label={`${who}, ${what}`}>
       <div className="models-setter-head">
-        <Pane state="operator" />
-        <h2>
-          <span
-            className={cn('truncate', as?.isModel ? 'font-mono' : 'font-display font-semibold', agentId && 'name-hued')}
-            style={agentId ? nameHueStyle(hueOf(agentId)) : undefined}
-          >
-            {who}
-          </span>
-          <span className="truncate">{what}</span>
+        {agentId && <AgentKey name={who} letters={lettersOf(agentId)} decorative />}
+        <h2 className="flex min-w-0 flex-1 items-baseline gap-[0.5333rem]">
+          <span className={cn('truncate', as?.isModel ? 'type-reading text-heading' : 'type-title')}>{who}</span>
+          <span className="type-small truncate">{what}</span>
         </h2>
-        <button type="button" className="shell-icon-button" onClick={onClose} aria-label="Close" title="Close (Esc)"><X size={14} aria-hidden="true" /></button>
+        <ToolButton icon={X} label="Close" title="Close (Esc)" onClick={onClose} />
       </div>
-      <p className={cn('models-note', moved && 'text-operator-text')} role={moved ? 'status' : undefined}>{note()}</p>
+      <p className={cn('models-note type-small', moved && 'text-live-text')} role={moved ? 'status' : undefined}>{note()}</p>
       <fieldset className="contents" disabled={saving}>
         {levels.length > 0 ? (
           <div className="models-steps" role="radiogroup" aria-label="Effort">
@@ -91,25 +87,25 @@ export function Setter({ settings, as, moved, saving, onPick, onClose, onOpenCha
                 <span className="models-stack" aria-hidden="true">
                   {Array.from({ length: effortHeight(level) }, (_, index) => <i key={index} />)}
                 </span>
-                <span>{level === 'persistent' ? 'persist' : level}</span>
+                <span className="type-small">{level === 'persistent' ? 'persist' : level}</span>
               </label>
             ))}
           </div>
         ) : (
-          <p className="models-note models-no-steps">{model !== null && board.models.has(model) ? 'This model has no effort to set.' : 'Pick a model to set its effort.'}</p>
+          <p className="models-note models-no-steps type-small">{model !== null && board.models.has(model) ? 'This model has no effort to set.' : 'Pick a model to set its effort.'}</p>
         )}
-        <div className="models-acts">
+        <div className="models-acts type-small">
           {canFollow.length > 0 && !follows && (
-            <button type="button" className="models-text" onClick={() => onPick(canFollow.map(({ key }) => key), { model: null, effort: null })}>
+            <WordButton onClick={() => onPick(canFollow.map(({ key }) => key), { model: null, effort: null })}>
               {followAction(one, nameOf, everyonesSubIsSet(effective(board, EVERYONE_SUB, drafts)))}
-            </button>
+            </WordButton>
           )}
-          {chatKey && <button type="button" className="models-text" onClick={() => onOpenChat(chatKey)}>Open chat</button>}
-          {one?.cron && <button type="button" className="models-text" onClick={() => onOpenCron(one.cron!.id)}>Open cron</button>}
+          {chatKey && <WordButton onClick={() => onOpenChat(chatKey)}>Open chat</WordButton>}
+          {one?.cron && <WordButton onClick={() => onOpenCron(one.cron!.id)}>Open cron</WordButton>}
           {one?.agentId && crons.length > 1 && (
-            <button type="button" className="models-text" onClick={() => pick(crons, { who, what: `${crons.length} crons`, agentId: one.agentId ?? undefined })}>
+            <WordButton onClick={() => pick(crons, { who, what: `${crons.length} crons`, agentId: one.agentId ?? undefined })}>
               Select all {crons.length} of {who}’s crons
-            </button>
+            </WordButton>
           )}
         </div>
         <ModelPicker settings={settings} model={model} onPick={(ref) => onPick(keys, { model: ref })} />

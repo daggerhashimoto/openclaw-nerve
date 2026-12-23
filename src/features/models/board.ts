@@ -10,7 +10,8 @@ export interface BoardContextValue {
   /** Places to raise because the pointer is on their model, or on their place in a model's list. */
   hot: ReadonlySet<string>;
   nameOf: AgentNamer;
-  hueOf: (agentId: string) => string;
+  /** What stands on an agent's key. */
+  lettersOf: (agentId: string) => string | undefined;
   /** Whether what a place runs is at work right now. */
   isLive: (setting: Setting) => boolean;
   /** Pick these places. `add` adds them to what is picked, or takes them out when all of them are. */
@@ -22,7 +23,7 @@ export interface BoardContextValue {
 export interface PickedAs {
   who: string;
   what: string;
-  /** The agent whose settings these are, for its colour. */
+  /** The agent whose settings these are, for its key. */
   agentId?: string;
   /** `who` is a model, not an agent. */
   isModel?: boolean;

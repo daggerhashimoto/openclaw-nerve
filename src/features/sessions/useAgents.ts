@@ -34,3 +34,8 @@ export function useAgents(): KnownAgent[] {
   const next = useMemo(() => knownAgents(sessions, identityNames, agentName), [sessions, identityNames, agentName]);
   return next;
 }
+
+/** Whether `useAgents` names all of them. Before the first list is in, one that is missing may still come. */
+export function useAgentsKnown(): boolean {
+  return useSessionContext().sessionsReady;
+}

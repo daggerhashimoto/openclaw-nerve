@@ -296,7 +296,7 @@ describe('TabbedContentArea', () => {
   describe('the save failure notice', () => {
     const failed: OpenFile = { ...file, content: '# Mine', dirty: true, saveError: 'Network error' };
 
-    function renderArea(activeTab: string, openFiles: OpenFile[], onSaveFile = vi.fn(), onDismissDiskChange = vi.fn()) {
+    function renderArea(activeTab: string, openFiles: OpenFile[], onSaveFile = vi.fn(), onDismissDiskChange = vi.fn(), more: Partial<React.ComponentProps<typeof TabbedContentArea>> = {}) {
       return (
         <TabbedContentArea
           activeTab={activeTab}
@@ -309,6 +309,7 @@ describe('TabbedContentArea', () => {
           onRetryFile={vi.fn()}
           onDismissDiskChange={onDismissDiskChange}
           chatPanel={<div>chat</div>}
+          {...more}
         />
       );
     }
@@ -337,10 +338,10 @@ describe('TabbedContentArea', () => {
     });
 
     it('gives way to the conflict notice when the file also changed on disk', () => {
-      render(renderArea('docs/guide.md', [{ ...failed, changedOnDisk: true }]));
+      render(renderArea('docs/guide.md', [{ ...failed, changedOnDisk: true }], vi.fn(), vi.fn(), { onGoOnFromDisk: vi.fn(), onReloadFile: vi.fn() }));
 
-      expect(screen.getByText(/^changed on disk\.$/).closest('[role="status"]')).toHaveTextContent('guide.md changed on disk.');
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('docs/guide.md has a newer version');
+      expect(screen.queryByText(/Could not save/)).not.toBeInTheDocument();
     });
   });
 

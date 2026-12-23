@@ -15,7 +15,8 @@ import { ConfigTab } from './ConfigTab';
 
 const AGENTS = [{ id: 'alpha', name: 'Alpha', letters: 'A' }, { id: 'bravo', name: 'Bravo', letters: 'B' }];
 const atWork = vi.hoisted(() => ({ agent: '' }));
-vi.mock('@/features/sessions/useAgents', () => ({ useAgents: () => AGENTS }));
+const agentList = vi.hoisted(() => ({ complete: true }));
+vi.mock('@/features/sessions/useAgents', () => ({ useAgents: () => AGENTS, useAgentsKnown: () => agentList.complete }));
 vi.mock('@/features/sessions/useAgentAtWork', () => ({ useAgentAtWork: (agent: string) => atWork.agent === agent }));
 vi.mock('@/features/markdown/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 
@@ -190,6 +191,18 @@ describe('ConfigTab', () => {
       expect(screen.queryByRole('button', { name: /^Create/ })).toBeNull();
     });
 
+    it('stays readable without a connection, and Create changes nothing then', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = render(tab());
+      expect(await screen.findByRole('heading', { name: 'Alpha runs on one file' })).toBeInTheDocument();
+      rerender(tab({}, { lost: { since: new Date().setHours(0, 4, 0, 0), trying: false, tryNow: vi.fn() } }));
+      expect(screen.getByRole('alert')).toHaveTextContent('Not connected since 00:04This is how things were then.');
+      await userEvent.click(screen.getByRole('button', { name: 'Create USER.md' }));
+      await openFile('SOUL.md');
+      expect(await screen.findByRole('heading', { name: 'Soul' })).toBeInTheDocument();
+      expect(server.saves).toEqual([]);
+    });
+
     it('asks for nothing while another tab is in view', async () => {
       const server = mockServer({ 'alpha/SOUL.md': SOUL });
       const { rerender } = render(tab({}, { active: false }));
@@ -292,10 +305,14 @@ describe('ConfigTab', () => {
       expect(screen.getByRole('button', { name: /^Save/ })).toHaveAttribute('aria-disabled', 'true');
     });
 
-    it('is gone from the panel when its agent or file is no more', async () => {
-      mockServer({ 'alpha/SOUL.md': SOUL });
-      sessionStorage.setItem('nerve-panel-page:config', 'edit:soul@charlie');
-      render(tab());
+    it('is gone from the panel when its agent is no more, and waits until all agents are known', async () => {
+      mockServer({ 'alpha/SOUL.md': SOUL, 'charlie/SOUL.md': '# Soul of Charlie\n' });
+      sessionStorage.setItem('nerve-panel-page:config', 'file:soul@charlie');
+      agentList.complete = false;
+      const { rerender } = render(tab());
+      expect(await screen.findByRole('heading', { name: 'Soul of Charlie' })).toBeInTheDocument();
+      agentList.complete = true;
+      rerender(tab({ resync: 1 }));
       expect(await row('SOUL.md')).toBeVisible();
       expect(screen.queryByRole('button', { name: 'Config' })).toBeNull();
     });

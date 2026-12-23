@@ -276,7 +276,7 @@ describe('WorkspacePanel', () => {
     expect(gateway.retryNow).toHaveBeenCalledOnce();
     expect(screen.getByRole('alert')).toHaveTextContent('Trying now.');
 
-    fireEvent.click(tab('Config'));
+    fireEvent.click(tab('Tasks'));
     expect(screen.getAllByRole('alert')).toHaveLength(1);
 
     gateway.connectionState = 'connected';

@@ -11,7 +11,7 @@ import '../config/config.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
 import { useAgentAtWork } from '@/features/sessions/useAgentAtWork';
-import { useAgents } from '@/features/sessions/useAgents';
+import { useAgents, useAgentsKnown } from '@/features/sessions/useAgents';
 import { forgetGatewayRouteAnswer, useGatewayLacks, useGatewayRouteUnsupported, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 import { ConfigEditor } from '../config/ConfigEditor';
 import { ConfigIndex } from '../config/ConfigIndex';
@@ -56,7 +56,9 @@ export function ConfigTab({ agentId: chatAgentId, fileChanges = NO_FILE_CHANGES,
 
   // ── A page that names nothing there is any more ──
   const { id: openId, open: openPage, close: closePage } = page;
-  const lost = openId !== null && (readConfigPage(openId) === null || (agents.length > 0 && !agents.some((known) => known.id === who)));
+  const allKnown = useAgentsKnown();
+  const nobody = allKnown && who !== chatAgentId && !agents.some((known) => known.id === who);
+  const lost = openId !== null && (readConfigPage(openId) === null || nobody);
   useEffect(() => {
     if (lost) closePage();
   }, [lost, closePage]);

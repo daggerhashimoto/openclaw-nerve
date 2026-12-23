@@ -3004,7 +3004,7 @@ describe('useOpenFiles', () => {
     const { mock } = createLocalStorageMock();
     vi.stubGlobal('localStorage', mock);
 
-    const writes: Array<{ content: string; expectedMtime?: number }> = [];
+    const writes: Array<{ content: string; expectedMtime?: number | null }> = [];
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = getRequestUrl(input);
       if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
@@ -4050,7 +4050,7 @@ describe('useOpenFiles', () => {
       vi.stubGlobal('localStorage', mock);
 
       let deleted = false;
-      const writes: Array<{ content: string; expectedMtime?: number }> = [];
+      const writes: Array<{ content: string; expectedMtime?: number | null }> = [];
       vi.mocked(fetch).mockImplementation(async (input, init) => {
         const url = getRequestUrl(input);
         if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
@@ -4084,15 +4084,18 @@ describe('useOpenFiles', () => {
       expect(plainSave).toEqual({ ok: false, conflict: true });
       expect(result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, changedOnDisk: true });
 
-      let overwrite!: { ok: boolean; conflict?: boolean };
+      act(() => { result.current.goOnFromDisk('notes.md', { content: '', mtime: null }); });
+      expect(result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, changedOnDisk: false });
+      let recreated!: { ok: boolean; conflict?: boolean };
       await act(async () => {
-        overwrite = await result.current.saveFile('notes.md', { overwrite: true });
+        recreated = await result.current.saveFile('notes.md');
       });
 
-      expect(overwrite).toEqual({ ok: true });
+      expect(recreated).toEqual({ ok: true });
+      // Only while there is still no such file
       expect(writes).toEqual([
         { content: 'mine', expectedMtime: 1 },
-        { content: 'mine', expectedMtime: undefined },
+        { content: 'mine', expectedMtime: null },
       ]);
       expect(result.current.openFiles[0]).toMatchObject({
         content: 'mine',

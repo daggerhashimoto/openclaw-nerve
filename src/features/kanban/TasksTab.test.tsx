@@ -421,8 +421,9 @@ describe('the page of a task', () => {
     expect(await screen.findByRole('button', { name: 'Stop' })).toBeInTheDocument();
     server.tasks = [{ ...atWork(), version: 2, status: 'todo', run: { ...running, status: 'error', error: 'The model did not answer.' } }];
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(await screen.findByText('The model did not answer.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    // The board behind the page knows it first; the page reads the whole task again
+    expect(await within(page()!).findByText('The model did not answer.')).toBeInTheDocument();
+    await user.click(await within(page()!).findByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(server.what()).toEqual(['POST w/execute']));
   });
 

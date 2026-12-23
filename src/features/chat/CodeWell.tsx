@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import './well.css';
 
 interface CodeWellProps {
   /** A path, or the language. */
@@ -18,7 +19,7 @@ export function CodeWell({ title, side, label, children }: CodeWellProps) {
       {(title || side) && (
         <div className="well-head">
           <span className="min-w-0 flex-1 truncate" title={typeof title === 'string' ? title : undefined}>{title}</span>
-          {side && <span className="shrink-0">{side}</span>}
+          {side && <span className="well-side">{side}</span>}
         </div>
       )}
       {/* The lines scroll sideways, so the keyboard has to reach them */}

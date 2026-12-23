@@ -9,7 +9,7 @@ describe('DiffView', () => {
     const { container } = render(<DiffView oldText={'a\nb\nc'} newText={'a\nx\nc\nd'} filePath="src/a.ts" />);
     expect(lines(container)).toEqual([' a', '-b', '+x', ' c', '+d']);
     expect([...container.querySelectorAll<HTMLElement>('.well-line')].map((line) => line.dataset.change)).toEqual([undefined, 'removed', 'added', undefined, 'added']);
-    expect(screen.getByLabelText('2 added, 1 removed')).toHaveTextContent('+2 -1');
+    expect(screen.getByLabelText('2 added, 1 removed')).toHaveTextContent('+2-1');
     expect(screen.getByText('src/a.ts')).toBeInTheDocument();
   });
 

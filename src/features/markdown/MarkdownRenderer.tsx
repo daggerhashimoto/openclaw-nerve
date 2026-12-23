@@ -16,6 +16,8 @@ import { parseBarsSpec } from './barsSpec';
 import { FlowBlock } from './FlowBlock';
 import { parseFlowSpec } from './flowSpec';
 import { parseBeadLinkHref, type BeadLinkTarget } from '@/features/beads';
+import { DiffBlock } from '@/features/chat/DiffView';
+import { parsePatch } from '@/features/chat/patch';
 import { renderInlinePathReferences } from './inlineReferences';
 import { remarkDetails } from './remarkDetails';
 import { remarkTexMath } from './remarkTexMath';
@@ -407,6 +409,11 @@ function hasBarsLanguageClass(className: string): boolean {
   return /(?:^|\s)language-bars(?:\s|$)/.test(className);
 }
 
+/** A diff, by either of the names it is written under. */
+function hasDiffLanguageClass(className: string): boolean {
+  return /(?:^|\s)language-(?:diff|patch)(?:\s|$)/.test(className);
+}
+
 function CodeBlock({ code, language, highlightedHtml, arriving = false }: {
   code: string;
   language: string;
@@ -440,6 +447,16 @@ function BarsFence({ code, renderText }: { code: string; renderText: (text: stri
   const parsed = parseBarsSpec(code);
   if (!parsed.ok) return <CodeBlock code={code} language="bars" />;
   return <BarsBlock spec={parsed.spec} renderText={renderText} />;
+}
+
+/** A ```diff fence is drawn as the changes of each file it names. Without a changed line it is a code block. */
+function DiffFence({ code, language, arriving }: { code: string; language: string; arriving: boolean }) {
+  const files = useMemo(() => parsePatch(code), [code]);
+  if (!files) return <CodeBlock code={code} language={language} arriving={arriving} />;
+  return files.map(({ path, rows, source }, i) => (
+    <DiffBlock key={i} path={path} rows={rows} arriving={arriving && i === files.length - 1}
+      tools={<CodeBlockActions code={source} language={language} />} />
+  ));
 }
 
 /** Render markdown content with syntax highlighting, search highlighting, inline path refs, and in-doc anchors. */
@@ -562,14 +579,14 @@ export function MarkdownRenderer({
       },
       // FlowBlock and BarsBlock are figures, not code plates. Drop react-markdown's
       // outer <pre> only for flow and bars fences so its padding/background cannot
-      // wrap the figure; every other fence keeps the default <pre>.
+      // wrap the figure, nor a diff, which brings its own; every other fence keeps the default <pre>.
       pre: ({ children, node, ...props }: PreProps) => {
         void node;
         const child = React.Children.toArray(children)[0];
         const childClassName = React.isValidElement<{ className?: string }>(child)
           ? child.props.className ?? ''
           : '';
-        if (hasFlowLanguageClass(childClassName) || hasBarsLanguageClass(childClassName)) {
+        if (hasFlowLanguageClass(childClassName) || hasBarsLanguageClass(childClassName) || hasDiffLanguageClass(childClassName)) {
           return <>{children}</>;
         }
         return <pre {...props}>{children}</pre>;
@@ -587,6 +604,10 @@ export function MarkdownRenderer({
 
         if (!inline && hasBarsLanguageClass(codeClassName || '')) {
           return <BarsFence code={codeString} renderText={(text) => highlightText(text, childOptions.searchQuery ?? '')} />;
+        }
+
+        if (!inline && hasDiffLanguageClass(codeClassName || '')) {
+          return <DiffFence code={codeString} language={lang} arriving={writing} />;
         }
 
         if (!inline && lang) {

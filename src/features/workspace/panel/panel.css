@@ -193,7 +193,8 @@
     flex-wrap: wrap;
     align-items: center;
     gap: calc(12 * var(--u)) calc(16 * var(--u));
-    min-height: calc(84 * var(--u));
+    /* Lines of 23.92 and 19.5: the parts below stand where they stand on the screens, to the half pixel */
+    min-height: calc(83.42 * var(--u));
     padding: calc(22 * var(--u)) var(--panel-side) calc(18 * var(--u));
   }
   /* Where a button has no room beside the words, it goes below them rather than break the headline */
@@ -204,7 +205,7 @@
   .loading-cells {
     position: relative;
     height: calc(12 * var(--u));
-    margin: calc(5 * var(--u)) 0 calc(3 * var(--u));
+    margin: calc(5 * var(--u)) 0 calc(2.5 * var(--u));
     overflow: hidden;
     background-color: var(--color-cell-off);
     mask: repeating-linear-gradient(90deg, black 0 calc(9 * var(--u)), transparent calc(9 * var(--u)) calc(10 * var(--u)));

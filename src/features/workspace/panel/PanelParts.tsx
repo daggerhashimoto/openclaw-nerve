@@ -115,10 +115,10 @@ export function PanelLead({ load, title, note, action, className }: PanelLeadPro
     return (
       <header className={cn('panel-lead', className)}>
         <div>
-          {title && <h2 className="type-title text-balance">{title}</h2>}
-          {note && <p className="type-small">{note}</p>}
+          {title && <h2 className="type-title leading-[1.5947rem] text-balance">{title}</h2>}
+          {note && <p className="type-small leading-[1.3rem]">{note}</p>}
           {stale && (
-            <p className="type-small" role="status">
+            <p className="type-small leading-[1.3rem]" role="status">
               Could not refresh. {stale}{' '}
               {load?.retry && <WordButton onClick={load.retry}>Retry</WordButton>}
             </p>
@@ -132,11 +132,11 @@ export function PanelLead({ load, title, note, action, className }: PanelLeadPro
   return (
     <header className={cn('panel-lead', className)} role={alarming ? 'alert' : 'status'} data-state={state}>
       <div>
-        <h2 className="type-title">
+        <h2 className="type-title leading-[1.5947rem]">
           {alarming && <Lamp state="error" className="mr-[0.7333rem] align-[0.0667rem]" />}
           {load?.title}
         </h2>
-        {load?.note && <p className="type-small">{load.note}</p>}
+        {load?.note && <p className="type-small leading-[1.3rem]">{load.note}</p>}
         {state === 'loading' && <LoadingCells />}
       </div>
       {state === 'failed' && load?.retry && <Button variant="main" size="row" onClick={load.retry}>Try again</Button>}

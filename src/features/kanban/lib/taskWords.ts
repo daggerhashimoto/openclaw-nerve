@@ -40,7 +40,7 @@ export function dayWords(at: number, now: number): string {
   return days === 0 ? 'Today' : days === -1 ? 'Yesterday' : formatDate(at, now);
 }
 
-/** When a task was added and by whom: "Today, by you", "20 November, by Forge". */
+/** When a task was added and by whom: "Today, by you", "20 November, by Ada". */
 export function addedWords(task: Pick<KanbanTask, 'createdAt' | 'createdBy'>, now: number, nameOf: (id: string) => string): string {
   const by = task.createdBy === 'operator' ? 'you' : nameOf(task.createdBy.replace(/^agent:/, '').split(':')[0]);
   return `${dayWords(task.createdAt, now)}, by ${by}`;

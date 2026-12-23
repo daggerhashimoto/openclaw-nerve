@@ -122,7 +122,7 @@ export function KanbanBoard({ board, onOpen, selectedId, reveal, onCreateTask, n
         </div>
       </div>
       <p id={HELP_ID} className="sr-only">Press Space to pick the card up, the arrow keys to move it, Space to drop it and Escape to put it back.</p>
-      <p className="sr-only" role="status" aria-live="assertive">{said}</p>
+      <p className="sr-only" aria-live="assertive">{said}</p>
     </DndContext>
   );
 }

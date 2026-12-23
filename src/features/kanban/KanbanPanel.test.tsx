@@ -61,7 +61,7 @@ describe('the board', () => {
     await open([task('a'), task('b', { columnOrder: 1 }), task('c', { status: 'done' })]);
     expect(screen.getAllByRole('region').map((one) => one.getAttribute('aria-label'))).toEqual(['Backlog', 'To do', 'In progress', 'Review', 'Done']);
     expect(cards('To do')).toEqual(['Task a', 'Task b']);
-    expect(within(lane('To do')).getByLabelText('2 tasks')).toHaveTextContent('2');
+    expect(within(lane('To do')).getByText('2 tasks')).toBeInTheDocument();
   });
 
   it('shows an own column’s title exactly as typed, and names one without a title from its key', async () => {
@@ -76,7 +76,7 @@ describe('the board', () => {
   it('shows 50 cards of a lane at a time, with its whole count', async () => {
     const { user } = await open(Array.from({ length: 51 }, (_, i) => task(`n${i}`, { columnOrder: i })));
     expect(cards('To do')).toHaveLength(50);
-    expect(within(lane('To do')).getByLabelText('51 tasks')).toBeInTheDocument();
+    expect(within(lane('To do')).getByText('51 tasks')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show 1 more' }));
     expect(cards('To do')).toHaveLength(51);
   });

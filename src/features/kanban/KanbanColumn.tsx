@@ -60,7 +60,8 @@ export const KanbanColumn = memo(function KanbanColumn({
       <div className="lane-head">
         <RuleNode className="left-[-0.5px] top-full [.board-lane:first-child_&]:hidden" />
         <h2 className="type-card min-w-0 flex-1 truncate" title={title}>{title}</h2>
-        <span className="type-mono shrink-0" aria-label={`${cards.length} ${cards.length === 1 ? 'task' : 'tasks'}`}>{cards.length}</span>
+        <span className="type-mono shrink-0" aria-hidden="true">{cards.length}</span>
+        <span className="sr-only">{cards.length} {cards.length === 1 ? 'task' : 'tasks'}</span>
       </div>
       <div className="lane-cards paper-graph" data-list="" data-before={start} data-count={cards.length}>
         {first}

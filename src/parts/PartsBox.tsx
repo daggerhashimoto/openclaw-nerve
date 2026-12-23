@@ -18,7 +18,7 @@ import type { PendingInput } from '@/features/chat/intervention';
 import type { Intervention } from '@/features/chat/useIntervention';
 import { QuestionForm } from '@/features/questions/QuestionControls';
 import { pendingForSession } from '@/features/questions/questionModel';
-import { QuestionsContext, useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { ProvideQuestions, useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { useQuestionControl } from '@/features/questions/useQuestionControl';
 import { useQuestions } from '@/features/questions/useQuestions';
 
@@ -48,7 +48,7 @@ function Asked({ questions, children }: { questions: object[]; children: ReactNo
     throw new Error('this page has no gateway');
   }, [record]);
   const api = useQuestions({ rpc, subscribe: listen, connectionState: 'connected', currentSessionKey: CHAT });
-  return <QuestionsContext.Provider value={api}>{children}</QuestionsContext.Provider>;
+  return <ProvideQuestions api={api}>{children}</ProvideQuestions>;
 }
 
 function useControl() {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isAhead, useOnTheWay } from '@/features/attention/onTheWay';
 import type { ToastMessage } from '@/hooks/useToast';
 import type { FetchTasksOutcome } from './useBoardPoll';
 import type { KanbanTask, TaskStatus } from '../types';
@@ -61,7 +62,14 @@ export function useTaskMoves({ rows, filtered, fetchTasks, laneTitle, nameOf, ca
   const [refusesStarts, setRefusesStarts] = useState(false);
   const [returned, setReturned] = useState<ReadonlyMap<string, KanbanTask>>(() => new Map());
   const canStart = gatewayStarts && !refusesStarts;
-  const shown = useMemo(() => withPending(rows, pending), [rows, pending]);
+  // What was decided on the Desk and is on its way there stands on the board already, as a move of one's own does
+  const decided = useOnTheWay('tasks');
+  const fromDesk = useMemo(() => rows.flatMap(({ id, creationId, version, status }): PendingMove[] => {
+    const decision = decided.get(id);
+    if (!isAhead(decision, version) || decision.to === status) return [];
+    return [{ key: 0, id, creationId, to: { status: decision.to, index: laneOf(rows, decision.to).length }, how: decision.how, version: decision.version }];
+  }), [rows, decided]);
+  const shown = useMemo(() => withPending(withPending(rows, fromDesk), pending), [rows, fromDesk, pending]);
 
   // A move ends in a render later than the one it was made in, and needs what is known by then
   const latest = useRef({ shown, filtered, fetchTasks, laneTitle, nameOf, canStart, tell });
@@ -149,7 +157,7 @@ export function useTaskMoves({ rows, filtered, fetchTasks, laneTitle, nameOf, ca
   }, []);
 
   // The last one counts: a card can be moved again before the first move is through
-  const underWay = useCallback((id: string) => pending.filter((one) => one.id === id && one.version === undefined).at(-1), [pending]);
+  const underWay = useCallback((id: string) => [...fromDesk, ...pending].filter((one) => one.id === id && one.version === undefined).at(-1), [fromDesk, pending]);
   const effect = useCallback((task: ShownTask, status: TaskStatus) => effectOf(task, status, canStart), [canStart]);
   const words = useCallback(
     (task: ShownTask, status: TaskStatus) => dropWords(effectOf(task, status, canStart), nameOf(taskAgentId(task) ?? ''), workedBefore(task)),
@@ -226,6 +234,12 @@ export function useTaskMoves({ rows, filtered, fetchTasks, laneTitle, nameOf, ca
       onGone: sendNow,
     });
   }, [drop, versionOf]);
+
+  // The server has it, and the rows do not yet
+  const behind = fromDesk.some(({ version }) => version !== undefined);
+  useEffect(() => {
+    if (behind) void latest.current.fetchTasks({ silent: true });
+  }, [behind]);
 
   useEffect(() => {
     const flush = () => {

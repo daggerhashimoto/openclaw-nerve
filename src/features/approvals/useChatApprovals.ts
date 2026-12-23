@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useExecApprovals, type EndedApproval, type ExecApprovalsState } from '@/features/attention/execApprovals';
+import { stillOpen, useOnTheWay } from '@/features/attention/onTheWay';
 import { useNativeApprovals } from '@/features/attention/useNativeApprovals';
 import { approvalsOfChat, type WaitingApproval } from './chatApprovals';
 
@@ -19,7 +20,12 @@ export function useChatApprovals(sessionKey: string, active: boolean): ChatAppro
   const { connectionState } = useGateway();
   const { approvals: all, ended: over, forget, reload } = useExecApprovals({ active, connected: connectionState === 'connected' });
   const { plugins: { rows: plugins, reload: readPlugins } } = useNativeApprovals(active);
-  const approvals = useMemo(() => approvalsOfChat(sessionKey, all, plugins), [sessionKey, all, plugins]);
+  // One that was answered on the Desk waits there for Undo, and is not asked again
+  const decided = useOnTheWay('commands');
+  const approvals = useMemo(
+    () => approvalsOfChat(sessionKey, stillOpen(all, decided, ({ id }) => id), plugins),
+    [sessionKey, all, decided, plugins],
+  );
   const ended = useMemo(() => over.filter(({ approval }) => approval.sessionKey === sessionKey), [over, sessionKey]);
   const commands = useMemo(() => ({ forget, reload }), [forget, reload]);
   const reloadPlugins = useCallback(() => readPlugins(), [readPlugins]);

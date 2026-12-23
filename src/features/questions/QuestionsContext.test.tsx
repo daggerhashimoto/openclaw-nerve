@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { NOTHING_ON_THE_WAY, publishOnTheWay } from '@/features/attention/onTheWay';
 import { EMPTY_QUESTIONS_STATE, type QuestionPrompt } from './questionModel';
-import { QuestionsProvider, useQuestionsContext } from './QuestionsContext';
+import { QuestionsProvider, useAskedQuestions, useQuestionsContext } from './QuestionsContext';
 
 const gateway = vi.fn();
 const store = vi.fn();
@@ -51,4 +52,19 @@ it('knows what was asked for as long as the line is down, and no longer', () => 
   at('disconnected', {});
   rerender(tree());
   expect(screen.getByText('none of none')).toBeInTheDocument();
+});
+
+it('leaves out for everybody but the Desk what was answered there and is on its way', () => {
+  function Asked() {
+    const { prompts, known } = useAskedQuestions()!;
+    return <p>asked: {Object.keys(prompts).join() || 'none'}, {Object.keys(known).join() || 'none'}</p>;
+  }
+  at('connected', { ...asked, q2: { id: 'q2', status: 'pending' } as QuestionPrompt, q3: { id: 'q3', status: 'answered' } as QuestionPrompt });
+  render(<QuestionsProvider><Known /><Asked /></QuestionsProvider>);
+  act(() => publishOnTheWay({ ...NOTHING_ON_THE_WAY, questions: new Set(['q1', 'q3']) }));
+  expect(screen.getByText('asked: q2,q3, q2,q3')).toBeInTheDocument();
+  expect(screen.getByText('q1,q2,q3 of q1,q2,q3')).toBeInTheDocument();
+  // It did not go through, so it is asked again
+  act(() => publishOnTheWay(NOTHING_ON_THE_WAY));
+  expect(screen.getByText('asked: q1,q2,q3, q1,q2,q3')).toBeInTheDocument();
 });

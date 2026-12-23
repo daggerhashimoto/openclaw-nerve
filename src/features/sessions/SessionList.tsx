@@ -9,7 +9,7 @@ import { useKnownModel } from '@/lib/knownModels';
 import { shortModelName } from '@/lib/modelLabels';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useFleetThings, type FleetThing } from '@/features/attention/boardFleet';
-import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { useAskedQuestions, useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { PanelLead, PanelScroll } from '@/features/workspace/panel/PanelParts';
 import { useChanges, usePanel, usePanelLoad } from '@/features/workspace/panel/panelContext';
 import { PANEL_WORDS } from '@/features/workspace/panel/panelLoad';
@@ -479,11 +479,11 @@ export function SessionList({
 
   // A question that is simple enough is answered under its row, unless its chat is the open one
   const questions = useQuestionsContext();
-  const questionState = questions?.state;
+  const open = useAskedQuestions()?.prompts;
   const canAnswer = questions !== null && questions.canResolve !== false;
   const quick = useMemo(
-    () => (questionState && canAnswer ? quickQuestions(questionState, (key) => listed.has(key)) : null),
-    [questionState, canAnswer, listed],
+    () => (open && canAnswer ? quickQuestions({ prompts: open }, (key) => listed.has(key)) : null),
+    [open, canAnswer, listed],
   );
   const asked = useKept(quick, cut);
 

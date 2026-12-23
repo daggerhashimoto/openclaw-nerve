@@ -1,4 +1,5 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
+import { stillOpen, useOnTheWay } from '@/features/attention/onTheWay';
 import { useBoardPoll } from './useBoardPoll';
 import { proposalReads, PENDING_PROPOSALS } from '../lib/boardReads';
 
@@ -28,8 +29,11 @@ async function answerFailure(res: Response): Promise<Error | null> {
 
 /** What agents propose. `active` is false while nobody sees it: then the server is not asked. */
 export function useProposals({ active = true }: { active?: boolean } = {}) {
-  const { rows: proposals, setRows: setProposals, loading, error, refresh: fetchProposals, cancel } =
+  const { rows, setRows: setProposals, loading, error, refresh: fetchProposals, cancel } =
     useBoardPoll(proposalReads, PENDING_PROPOSALS, active);
+  // One that was answered on the Desk is not asked again while its answer is on the way
+  const decided = useOnTheWay('proposals');
+  const proposals = useMemo(() => stillOpen(rows, decided, ({ id }) => id), [rows, decided]);
 
   const removeHandled = useCallback((id: string) => {
     cancel();

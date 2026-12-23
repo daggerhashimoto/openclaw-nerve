@@ -18,7 +18,7 @@ const world = vi.hoisted(() => ({
 }));
 
 vi.mock('@/features/questions/QuestionsContext', () => ({
-  useQuestionsContext: () => ({ state: { prompts: Object.fromEntries((world.prompts as QuestionPrompt[]).map((prompt) => [prompt.id, prompt])) } }),
+  useAskedQuestions: () => ({ known: Object.fromEntries((world.prompts as QuestionPrompt[]).map((prompt) => [prompt.id, prompt])) }),
 }));
 vi.mock('@/features/progress/useProgressCard', () => ({
   useProgressCard: (key: string) => {

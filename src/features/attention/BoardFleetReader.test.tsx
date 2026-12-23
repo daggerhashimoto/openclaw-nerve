@@ -87,7 +87,7 @@ vi.mock('@/contexts/SessionContext', () => ({
   }),
 }));
 vi.mock('@/features/questions/QuestionsContext', () => ({
-  useQuestionsContext: () => null,
+  useAskedQuestions: () => null,
 }));
 
 import { BACKGROUND_KANBAN_POLL_MS, BoardFleetReader } from './BoardFleetReader';

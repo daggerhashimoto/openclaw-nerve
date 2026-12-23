@@ -20,20 +20,21 @@
  * and which tabs need a lamp (panel/signals.ts), so the panel asks nobody a second time.
  */
 
-import { useNativeApprovals } from './useNativeApprovals';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
-import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { useAskedQuestions } from '@/features/questions/QuestionsContext';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { readLastLook } from './attentionStorage';
 import { backgroundFleet } from './backgroundFleet';
 import { publishBackgroundFleet, useBoardFleet, useFleetThings, type FleetThings } from './boardFleet';
 import { useCarriedAsks } from './carriedAsks';
 import { useExecApprovals } from './execApprovals';
+import { stillOpen, tasksAsDecided, useOnTheWay } from './onTheWay';
 import type { AttentionSources, SourceStatus } from './types';
 import { useAttentionSources } from './useAttentionSources';
 import { useLater } from './useLater';
+import { useNativeApprovals } from './useNativeApprovals';
 import { useSeen } from './useSeen';
 import { failingCrons, publishSignals, taskSignals } from '@/features/workspace/panel/signals';
 
@@ -71,21 +72,32 @@ function BackgroundReading({ kanbanEnabled }: Omit<BoardFleetReaderProps, 'activ
   // When this reading began. An answer older than it was read before the Desk left the screen.
   const [since] = useState(() => Date.now());
 
-  const { tasks, proposals, crons, sources: polled } = useAttentionSources({
+  const { tasks: readTasks, proposals: readProposals, crons, sources: polled } = useAttentionSources({
     active: true,
     kanbanEnabled,
     kanbanPollMs: BACKGROUND_KANBAN_POLL_MS,
     countsOnly: true,
   });
   const { sessions, sessionsLoading, agentStatus, busyState } = useSessionContext();
-  const questions = useQuestionsContext();
+  const questions = useAskedQuestions();
   const { connectionState, viewerEpoch } = useGateway();
   const connected = connectionState === 'connected';
   const native = useNativeApprovals(true);
-  const approvals = useExecApprovals({ active: true, connected });
+  const readApprovals = useExecApprovals({ active: true, connected });
   const later = useLater({ active: true });
   const { seen, status: seenStatus } = useSeen({ active: true });
   const carried = useCarriedAsks();
+
+  // What was decided on the Desk as it left the screen no longer waits, though the server may not know yet
+  const decidedTasks = useOnTheWay('tasks');
+  const decidedProposals = useOnTheWay('proposals');
+  const decidedCommands = useOnTheWay('commands');
+  const tasks = useMemo(() => tasksAsDecided(readTasks, decidedTasks), [readTasks, decidedTasks]);
+  const proposals = useMemo(() => stillOpen(readProposals, decidedProposals, ({ id }) => id), [readProposals, decidedProposals]);
+  const approvals = useMemo(
+    () => ({ status: readApprovals.status, approvals: stillOpen(readApprovals.approvals, decidedCommands, ({ id }) => id) }),
+    [readApprovals.status, readApprovals.approvals, decidedCommands],
+  );
 
   // The side panel shows some of this per chat and per tab. A source that fails for a moment leaves
   // its last word; one that is off has nothing to say.
@@ -163,7 +175,7 @@ function BackgroundReading({ kanbanEnabled }: Omit<BoardFleetReaderProps, 'activ
     answeredSince(later.status, since) &&
     answeredSince(seenStatus, since);
 
-  const prompts = questions?.state.prompts;
+  const prompts = questions?.prompts;
   const counts = useMemo(() => {
     if (!ready) return null;
     const now = Math.max(

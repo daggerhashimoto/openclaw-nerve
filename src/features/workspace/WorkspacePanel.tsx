@@ -16,7 +16,7 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 import { useToast } from '@/hooks/useToast';
 import { isModalDialogOpen } from '@/lib/modalDialog';
 import { countsInWords } from '@/lib/text/lists';
-import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { useAskedQuestions } from '@/features/questions/QuestionsContext';
 import { sessionsAwaitingAnswer } from '@/features/questions/questionModel';
 import { PanelContext, ShownContext, type PanelRequest, type PanelValue } from './panel/panelContext';
 import { failingCrons, needsOnBoard, needsYou, publishSignals, usePanelSignals } from './panel/signals';
@@ -191,7 +191,7 @@ export function WorkspacePanel({
   }, [focusRequest, openTab]);
 
   // ── Lamps ──
-  const questions = useQuestionsContext()?.state;
+  const questions = useAskedQuestions();
   const asking = useKept(useMemo(() => (questions ? sessionsAwaitingAnswer(questions) : NOBODY), [questions]), cut);
   const signals = usePanelSignals();
   const lamps = useMemo<TabLamps>(() => {

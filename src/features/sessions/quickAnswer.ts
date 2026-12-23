@@ -15,7 +15,7 @@ export function isQuickQuestion(prompt: QuestionPrompt): boolean {
  * The question to show under each chat's row: the oldest one that waits in it, when it is simple. A
  * question that two chats show stands under the one whose agent asked, if that is in the list.
  */
-export function quickQuestions(state: QuestionsState, listed: (key: string) => boolean): ReadonlyMap<string, QuestionPrompt> {
+export function quickQuestions(state: Pick<QuestionsState, 'prompts'>, listed: (key: string) => boolean): ReadonlyMap<string, QuestionPrompt> {
   const oldest = new Map<string, QuestionPrompt>();
   const waiting = Object.values(state.prompts)
     .filter((prompt) => prompt.status === 'pending')

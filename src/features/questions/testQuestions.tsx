@@ -4,7 +4,7 @@ import { useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { vi } from 'vitest';
 import { useKept } from '@/features/workspace/panel/useKept';
 import type { GatewayEvent } from '@/types';
-import { QuestionsContext } from './QuestionsContext';
+import { ProvideQuestions } from './QuestionsContext';
 import { useQuestions, type QuestionsApi } from './useQuestions';
 
 type Answer = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -30,7 +30,7 @@ export function questionGateway(records: Record<string, unknown>[] = [], resolve
     const known = useKept(live.state.prompts, connection === 'reconnecting');
     const api = useMemo(() => ({ ...live, known }), [live, known]);
     useLayoutEffect(() => { latest.api = api; });
-    return <QuestionsContext.Provider value={api}>{children}</QuestionsContext.Provider>;
+    return <ProvideQuestions api={api}>{children}</ProvideQuestions>;
   }
   const subscribe = (listener: (event: GatewayEvent) => void) => {
     listeners.add(listener);

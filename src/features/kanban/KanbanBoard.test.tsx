@@ -9,7 +9,7 @@ vi.mock('@/contexts/SessionContext', () => ({
   useSessionContext: () => ({ sessions: [], agentStatus: {}, agentName: 'Agent', identityNames: { ada: 'Ada' }, currentSession: 'agent:ada:main' }),
 }));
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => ({ methods: null, connectionState: 'connected' }) }));
-vi.mock('@/features/questions/QuestionsContext', () => ({ useQuestionsContext: () => null }));
+vi.mock('@/features/questions/QuestionsContext', () => ({ useQuestionsContext: () => null, useAskedQuestions: () => null }));
 vi.mock('@/features/progress/useProgressCard', () => ({ useProgressCard: () => ({ card: null }) }));
 
 import { KanbanPanel } from './KanbanPanel';

@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NOTHING_ON_THE_WAY, publishOnTheWay } from '@/features/attention/onTheWay';
 import type { ToastMessage } from '@/hooks/useToast';
 import { makeTask, running } from '../testTasks';
 import { laneOf } from '../lib/boardRows';
@@ -251,5 +252,33 @@ describe('deleting', () => {
     await act(async () => { board.toasts[0].onGone!(); });
     await waitFor(() => expect(said(board.toasts).at(-1)).toBe('The task was not deleted. Nerve did not answer.'));
     expect(board.lane('todo')).toBe('a');
+  });
+});
+
+describe('what was decided on the Desk', () => {
+  afterEach(() => act(() => publishOnTheWay(NOTHING_ON_THE_WAY)));
+  const decide = (id: string, decision: { to: string; how: 'moves' | 'starts' | 'stops'; version?: number }) =>
+    act(async () => publishOnTheWay({ ...NOTHING_ON_THE_WAY, tasks: new Map([[id, decision]]) }));
+
+  it('stands on the board while it is on its way, and goes back when it was not sent', async () => {
+    const board = setUp([task('a', { status: 'review' })]);
+    await decide('a', { to: 'done', how: 'moves' });
+    expect(board.lane('review')).toBe('');
+    expect(board.lane('done')).toBe('a');
+    expect(board.moves().underWay('a')).toMatchObject({ to: { status: 'done' }, how: 'moves' });
+    expect(board.fetchTasks).not.toHaveBeenCalled();
+    act(() => publishOnTheWay(NOTHING_ON_THE_WAY));
+    expect(board.lane('review')).toBe('a');
+  });
+
+  it('has the board read again once the server has it, and then leaves the row alone', async () => {
+    const board = setUp([task('a', { status: 'review' })]);
+    board.server.rows = [task('a', { status: 'done', version: 2 })];
+    await decide('a', { to: 'done', how: 'moves', version: 2 });
+    expect(board.fetchTasks).toHaveBeenCalledTimes(1);
+    expect(board.card('a')).toMatchObject({ status: 'done', version: 2 });
+    expect(board.card('a').pending).toBeUndefined();
+    await act(async () => board.show([task('a', { status: 'backlog', version: 3 })]));
+    expect(board.lane('backlog')).toBe('a');
   });
 });

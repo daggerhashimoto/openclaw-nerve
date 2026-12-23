@@ -256,6 +256,17 @@ describe('WorkspacePanel', () => {
     expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true);
   });
 
+  it('leaves Escape alone while another view is in front, and is still whole after it', () => {
+    const { rerender } = render(<WorkspacePanel {...props} />);
+    fireEvent.click(tab('Crons'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use the whole window' }));
+    rerender(<WorkspacePanel {...props} inView={false} />);
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true);
+    expect(screen.getByRole('button', { name: 'Back beside the chat' })).toBeInTheDocument();
+    rerender(<WorkspacePanel {...props} />);
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false);
+  });
+
   it('leads from the two buttons of the compact layout to Agents and to the wide tab that was open last', () => {
     const first = render(<WorkspacePanel {...props} compact />);
     fireEvent.click(tab('Config'));

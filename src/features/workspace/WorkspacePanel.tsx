@@ -110,6 +110,8 @@ interface WorkspacePanelProps {
   workspaceAgentId: string;
   /** The panel under the top bar of a phone or a narrow window. */
   compact?: boolean;
+  /** False while another view is in front of it: it stays as it is then, and takes no keys. */
+  inView?: boolean;
   /** Which button of the compact layout opened it: the one for Agents, or the one for the other tabs. */
   opensAt?: 'agents' | 'wide';
   /** Switch the app to full kanban board view. */
@@ -132,6 +134,7 @@ export function WorkspacePanel({
   agents,
   workspaceAgentId,
   compact = false,
+  inView = true,
   opensAt,
   onOpenBoard,
   onOpenSession,
@@ -210,9 +213,10 @@ export function WorkspacePanel({
     setWhole(false);
     wholeButton.current?.focus({ preventScroll: true });
   }, [setWhole]);
-  useBackHandler(whole, leaveWhole);
+  const wholeInView = whole && inView;
+  useBackHandler(wholeInView, leaveWhole);
   useEffect(() => {
-    if (!whole) return;
+    if (!wholeInView) return;
     // It lies over the chat, so Escape is its own and does not reach a reply nobody sees
     const press = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || isModalDialogOpen()) return;
@@ -223,7 +227,7 @@ export function WorkspacePanel({
     };
     document.addEventListener('keydown', press);
     return () => document.removeEventListener('keydown', press);
-  }, [whole, leaveWhole]);
+  }, [wholeInView, leaveWhole]);
 
   // ── Not connected: what would change something says why it does not ──
   const refuse = (event: SyntheticEvent) => {

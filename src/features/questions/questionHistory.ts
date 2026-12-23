@@ -115,6 +115,8 @@ export class QuestionHistory {
     if (!tool) {
       // An explicit generic call can classify its own ID, never a neighbouring result.
       if (id && (name || block.name === 'tool')) this.otherCalls.add(id);
+      // Some providers number the calls of every reply from 0 again. The question that had this id is answered
+      if (id && this.calls.get(id) === null) this.calls.delete(id);
       return block;
     }
     const args = json(block.input ?? block.arguments);
@@ -141,7 +143,7 @@ export class QuestionHistory {
     });
     if (id) {
       const duplicate = tool === 'ask_user' && new Set(questions.map((q) => q.questionId)).size !== questions.length;
-      const invalid = this.calls.has(id) || duplicate || source.__openclaw?.truncated
+      const invalid = Boolean(this.calls.get(id)) || duplicate || source.__openclaw?.truncated
         || (source.role !== 'assistant' && source.role !== 'custom');
       const prompt = invalid ? null : parseQuestionRecord({
         id: `history:${tool}:${id}`, questions, message: args.message, runId: source.__openclaw?.runId,

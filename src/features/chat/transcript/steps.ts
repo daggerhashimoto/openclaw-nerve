@@ -146,7 +146,8 @@ export function withLiveCalls(steps: readonly WorkStep[], log: readonly Activity
   const news: WorkStep[] = [];
   const recorded = new Map<number, ActivityLogEntry>();
   for (const entry of log) {
-    let at = steps.findIndex((step, i) => !taken.has(i) && isSameCall(step, entry));
+    // An id that comes again means the latest call that has it
+    let at = steps.map((step, i) => !taken.has(i) && isSameCall(step, entry)).lastIndexOf(true);
     // Rows of a harness that keeps no ids: the same call by its words, from the newest up.
     if (at < 0) {
       const same = steps.flatMap((step, i) => (!taken.has(i) && step.kind === 'call' && step.callId === undefined && step.preview === entry.description ? [i] : []));

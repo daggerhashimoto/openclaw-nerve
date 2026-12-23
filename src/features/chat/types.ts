@@ -155,6 +155,8 @@ export interface ToolGroupEntry {
   result?: string;
   /** The result said the tool failed (see ChatMsg.toolError). */
   error?: boolean;
+  /** See ChatMsg.toolCameBack. */
+  cameBack?: boolean;
   /** Transcript id of the entry this call came from, when the gateway gave one. */
   entryId?: string;
   /** The call's own id: what the live run names it by (see ChatMsg.callId). */
@@ -246,6 +248,8 @@ export interface ChatMsg {
   toolResult?: string;
   /** On a tool call row: the result marked the call as failed (`isError`, `is_error`). */
   toolError?: boolean;
+  /** On a tool call row without a result: it came back, and there was nothing to show of it. */
+  toolCameBack?: boolean;
   /** On a tool call row: the call's own id, which the live run's frames carry too. */
   callId?: string;
   /** Intermediate assistant message (narration between tool calls, not the final answer) */

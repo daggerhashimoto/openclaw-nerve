@@ -230,6 +230,8 @@ export interface ContentBlock {
   /** On a tool result block: whether the tool failed (`is_error` is the Anthropic spelling). */
   isError?: boolean;
   is_error?: boolean;
+  /** On a tool call block, set while a read is prepared: its result came and said nothing more than that it worked. */
+  cameBack?: boolean;
   /** On a tool result block: the tool that produced it (OpenClaw nested tool entries say so). */
   toolName?: string;
   /** On a `tool_reference` part of a ToolSearch result: the tool it loaded. */

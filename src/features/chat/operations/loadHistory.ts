@@ -388,18 +388,8 @@ function isHeartbeatToolCall(block: ContentBlock): boolean {
   return isToolCallBlock(block) && toolDisplayName(block.name ?? '') === HEARTBEAT_TOOL;
 }
 
-function isHeartbeatResultBlock(block: ContentBlock, callIds: Set<string>): boolean {
-  if (!isToolResultBlock(block)) return false;
-  if (toolResultName(block) === HEARTBEAT_TOOL) return true;
-  const callId = toolBlockId(block);
-  return callId !== undefined && callIds.has(callId);
-}
-
-function isHeartbeatResultMessage(message: ChatMessage, callIds: Set<string>): boolean {
-  if (message.role !== 'tool' && message.role !== 'toolResult') return false;
-  if (message.toolName === HEARTBEAT_TOOL) return true;
-  return message.toolCallId !== undefined && callIds.has(message.toolCallId);
-}
+/** The results of a heartbeat's own call: whole entries, and blocks inside others. */
+type HeartbeatResults = ReadonlySet<ChatMessage | ContentBlock>;
 
 function isUnnamedResultBlock(block: ContentBlock): boolean {
   return isToolResultBlock(block) && !toolResultName(block) && !toolBlockId(block);
@@ -411,17 +401,30 @@ function isUnnamedResultMessage(message: ChatMessage): boolean {
     && !message.toolCallId;
 }
 
-/** Every heartbeat call id in history, so a result can be found even when it is unnamed. */
-function heartbeatCallIds(messages: ChatMessage[]): Set<string> {
-  const callIds = new Set<string>();
+/**
+ * Every heartbeat result in history, by the tool's name or by its call. An id can stand for several calls,
+ * one after the other, so a result belongs to the last call before it that had its id.
+ */
+function heartbeatResults(messages: ChatMessage[]): HeartbeatResults {
+  const results = new Set<ChatMessage | ContentBlock>();
+  // Whether the last call of an id was a heartbeat's
+  const calls = new Map<string, boolean>();
   for (const message of messages) {
+    if (message.role === 'tool' || message.role === 'toolResult') {
+      if (message.toolName ? message.toolName === HEARTBEAT_TOOL : message.toolCallId !== undefined && calls.get(message.toolCallId)) results.add(message);
+    }
     if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
-      const callId = toolBlockId(block);
-      if (isHeartbeatToolCall(block) && callId) callIds.add(callId);
+      const id = toolBlockId(block);
+      if (isToolCallBlock(block)) {
+        if (id) calls.set(id, isHeartbeatToolCall(block));
+      } else if (isToolResultBlock(block)) {
+        const name = toolResultName(block);
+        if (name ? name === HEARTBEAT_TOOL : id !== undefined && calls.get(id)) results.add(block);
+      }
     }
   }
-  return callIds;
+  return results;
 }
 
 /**
@@ -430,14 +433,14 @@ function heartbeatCallIds(messages: ChatMessage[]): Set<string> {
  * an empty message is dropped later by filterMessage.
  */
 export function stripHeartbeatToolCalls(messages: ChatMessage[], onHeartbeat?: (at: number | null) => void): ChatMessage[] {
-  const callIds = heartbeatCallIds(messages);
+  const results = heartbeatResults(messages);
   // An older gateway can omit both the call id and the result's tool name/id.
   // The only link is then recorded order: the result belongs to the call just
   // before it, in the same message or the one that follows.
   let previousLastCallWasHeartbeat = false;
 
   return messages.map((message) => {
-    if (isHeartbeatResultMessage(message, callIds)) {
+    if (results.has(message)) {
       onHeartbeat?.(messageTimeMs(message));
       previousLastCallWasHeartbeat = false;
       return { ...message, content: [], text: '' };
@@ -470,7 +473,7 @@ export function stripHeartbeatToolCalls(messages: ChatMessage[], onHeartbeat?: (
         lastCall = 'other';
         continue;
       }
-      if (isHeartbeatResultBlock(block, callIds)) {
+      if (results.has(block)) {
         onHeartbeat?.(messageTimeMs(message));
         lastCall = null;
         changed = true;
@@ -509,12 +512,12 @@ function messageTimeMs(message: ChatMessage): number | null {
 
 /** Newest heartbeat call or result time in history, or null when there is none. */
 export function latestHeartbeatAt(messages: ChatMessage[]): number | null {
-  const callIds = heartbeatCallIds(messages);
+  const results = heartbeatResults(messages);
   let latest: number | null = null;
   for (const message of messages) {
     const isHeartbeat = (Array.isArray(message.content)
-      && message.content.some((block) => isHeartbeatToolCall(block) || isHeartbeatResultBlock(block, callIds)))
-      || isHeartbeatResultMessage(message, callIds);
+      && message.content.some((block) => isHeartbeatToolCall(block) || results.has(block)))
+      || results.has(message);
     if (!isHeartbeat) continue;
     const at = messageTimeMs(message);
     if (at != null && (latest == null || at > latest)) latest = at;
@@ -648,6 +651,7 @@ function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
     timestamp,
     streaming: false,
     ...(callId ? { callId } : {}),
+    ...(block.cameBack ? { toolCameBack: true } : {}),
   };
 }
 
@@ -1041,6 +1045,7 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
           ...(t.toolError ? { error: true } : {}),
           ...(t.msgId ? { entryId: t.msgId } : {}),
           ...(t.callId ? { callId: t.callId } : {}),
+          ...(t.toolCameBack ? { cameBack: true } : {}),
           at: t.timestamp.getTime(),
         };
       });
@@ -1309,48 +1314,36 @@ function holdsChanges(result: string): boolean {
  * Move each tool result to the entry that holds its call. Claude Code records a call
  * and its result as separate entries (a result is a `user` entry, or the next
  * `assistant` entry when the call stood alone), and parallel calls come before any
- * of their results. A result with the id of an earlier call goes right after that
- * call block, so the call's row carries it, whichever entries the two came in and
- * wherever a turn is cut.
+ * of their results. A result goes right after the nearest call before it that has its id,
+ * so the call's row carries it, whichever entries the two came in and wherever a turn is
+ * cut. The nearest one, because some providers number the calls of every reply from 0
+ * again: then one id stands for many calls, and only the order tells whose result it is.
  *
  * The entry a result leaves stays in place (empty, so it is not shown) and keeps
  * its place among the turns. A result whose call is not in the read stays where
  * it is, and shows as a result row. An entry that is itself a tool result (role
  * `toolResult` or `tool`) gives its words to its call, and keeps its pictures, which the
- * next reply shows. A call with a result already beside it is left alone.
+ * next reply shows. A call that has its result takes no other one.
  */
 function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
-  const callEntry = new Map<string, number>();
-  messages.forEach((message, index) => {
-    if (message.role !== 'assistant' || !Array.isArray(message.content)) return;
-    for (const block of message.content) {
-      const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
-      // A question ends at its result. Keep that entry's position, id and timestamp.
-      if (!id || questionTool(block.name) || callEntry.has(id)) continue;
-      callEntry.set(id, index);
-    }
-  });
-  if (callEntry.size === 0) return messages;
+  // The last call of each id that still waits for its result
+  const waiting = new Map<string, { block: ContentBlock; index: number }>();
+  // Null for a result that says nothing the call does not show: the call came back all the same
+  const answers = new Map<ContentBlock, ContentBlock | null>();
+  const callFor = (id: string | undefined) => (id ? waiting.get(id) : undefined);
 
-  // A call answered inside its own entry has its result; a later one is not another answer
-  const answered = new Set<string>();
-  messages.forEach((message, index) => {
-    if (!Array.isArray(message.content)) return;
-    for (const block of message.content) {
-      const id = isToolResultBlock(block) ? toolBlockId(block) : undefined;
-      if (id && callEntry.get(id) === index) answered.add(id);
-    }
-  });
-
-  const moved = new Map<string, ContentBlock>();
   const result = messages.map((message, index) => {
-    const { toolCallId } = message;
-    if (toolCallId && (message.role === 'toolResult' || message.role === 'tool')
-      && (callEntry.get(toolCallId) ?? index) < index && !answered.has(toolCallId)) {
+    if (message.toolCallId && (message.role === 'toolResult' || message.role === 'tool')) {
+      const { toolCallId } = message;
+      const call = callFor(toolCallId);
+      if (!call) return message;
+      waiting.delete(toolCallId);
       const words = extractText(message);
-      if ((saysOnlyThatItWorked(words.trim()) && !message.isError) || holdsChanges(words)) return message;
-      answered.add(toolCallId);
-      moved.set(toolCallId, { type: 'toolResult', toolCallId, content: words, isError: message.isError });
+      if ((saysOnlyThatItWorked(words.trim()) && !message.isError) || holdsChanges(words)) {
+        answers.set(call.block, null);
+        return message;
+      }
+      answers.set(call.block, { type: 'toolResult', toolCallId, content: words, isError: message.isError });
       const pictures = Array.isArray(message.content)
         ? message.content.filter((block) => block.type === 'image' || block.type === 'attachment')
         : [];
@@ -1358,27 +1351,32 @@ function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
     }
     if ((message.role !== 'user' && message.role !== 'assistant') || !Array.isArray(message.content)) return message;
     const kept = message.content.filter((block) => {
-      const id = isToolResultBlock(block) ? toolBlockId(block) : undefined;
-      const callIndex = id ? callEntry.get(id) : undefined;
-      if (!id || callIndex === undefined || callIndex >= index || answered.has(id)) return true;
-      answered.add(id);
-      moved.set(id, block);
+      const id = toolBlockId(block);
+      if (isToolCallBlock(block)) {
+        if (!id || message.role !== 'assistant') return true;
+        // A question ends at its result. Keep that entry's position, id and timestamp.
+        if (questionTool(block.name)) waiting.delete(id);
+        else waiting.set(id, { block, index });
+        return true;
+      }
+      const call = isToolResultBlock(block) ? callFor(id) : undefined;
+      if (!call) return true;
+      waiting.delete(id!);
+      // Beside its call already
+      if (call.index === index) return true;
+      answers.set(call.block, block);
       return false;
     });
     return kept.length === message.content.length ? message : { ...message, content: kept };
   });
-  if (moved.size === 0) return messages;
+  if (answers.size === 0) return messages;
 
-  return result.map((message, index) => {
-    if (message.role !== 'assistant' || !Array.isArray(message.content)) return message;
-    if (!message.content.some((block) => {
-      const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
-      return id !== undefined && callEntry.get(id) === index && moved.has(id);
-    })) return message;
+  return result.map((message) => {
+    if (message.role !== 'assistant' || !Array.isArray(message.content) || !message.content.some((block) => answers.has(block))) return message;
     const content = message.content.flatMap((block) => {
-      const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
-      const answer = id !== undefined && callEntry.get(id) === index ? moved.get(id) : undefined;
-      return answer ? [block, answer] : [block];
+      const answer = answers.get(block);
+      if (answer === undefined) return [block];
+      return answer ? [block, answer] : [{ ...block, cameBack: true }];
     });
     return { ...message, content };
   });
@@ -1406,11 +1404,17 @@ function searchDetails(result: ChatMessage): Record<string, unknown> | null {
  * onto the call so its row says what was searched.
  */
 function withSearchQueries(messages: ChatMessage[]): ChatMessage[] {
-  const found = new Map<string, Record<string, unknown>>();
+  // An id can stand for several calls, one after the other: the result belongs to the last one before it
+  const calls = new Map<string, ContentBlock>();
+  const found = new Map<ContentBlock, Record<string, unknown>>();
   for (const message of messages) {
+    if (message.role === 'assistant' && Array.isArray(message.content)) {
+      for (const block of message.content) if (block.id && isToolCallBlock(block)) calls.set(block.id, block);
+    }
     if (message.role !== 'toolResult' || message.toolName !== 'web_search' || !message.toolCallId) continue;
-    const details = searchDetails(message);
-    if (details) found.set(message.toolCallId, details);
+    const call = calls.get(message.toolCallId);
+    const details = call?.name === 'web_search' ? searchDetails(message) : null;
+    if (call && details) found.set(call, details);
   }
   if (found.size === 0) return messages;
 
@@ -1418,7 +1422,7 @@ function withSearchQueries(messages: ChatMessage[]): ChatMessage[] {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) return message;
     let changed = false;
     const content = message.content.map((block) => {
-      const details = block.id && block.name === 'web_search' ? found.get(block.id) : undefined;
+      const details = found.get(block);
       if (!details) return block;
       changed = true;
       const known: Record<string, unknown> = { ...(typeof block.arguments === 'object' && block.arguments ? block.arguments : {}) };

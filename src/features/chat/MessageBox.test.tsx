@@ -333,12 +333,17 @@ describe('a question in the box', () => {
     expect(screen.getByText('How big?')).toBeInTheDocument();
     expect(field()).toHaveValue('Medium');
     expect(screen.getByRole('radio', { name: /Large/ })).toBeDisabled();
+    expect(screen.getByText('Not connected. You can write on, and send your answer once the line is back.')).toBeInTheDocument();
+    // What is written meanwhile stays with the rest
+    write('Medium, please');
+    expect(field()).toHaveValue('Medium, please');
     press('Enter');
     rerender(at('connected', 2));
     await waitFor(() => expect(button(/Submit answer/)).toBeEnabled());
-    expect(field()).toHaveValue('Medium');
+    expect(field()).toHaveValue('Medium, please');
+    expect(screen.queryByText(/^Not connected/)).toBeNull();
     press('Enter');
-    await waitFor(() => expect(gateway.sent()).toEqual([{ id: 'q', answers: { answers: { size: ['Medium'] } } }]));
+    await waitFor(() => expect(gateway.sent()).toEqual([{ id: 'q', answers: { answers: { size: ['Medium, please'] } } }]));
   });
 
   it('still takes a command after a slash', async () => {

@@ -494,7 +494,7 @@ function writtenIn(questions: QuestionItem[], drafts: PromptDrafts | undefined):
   }).join('\n\n');
 }
 
-function leftOf({ questions, sessionKey, requesterSessionKey }: QuestionPrompt, drafts: PromptDrafts | undefined): LeftAnswer | undefined {
+function leftOf({ questions, sessionKey, requesterSessionKey }: KeptDraft['prompt'], drafts: PromptDrafts | undefined): LeftAnswer | undefined {
   const text = writtenIn(questions, drafts);
   return text ? { sessionKey, requesterSessionKey, text } : undefined;
 }
@@ -545,6 +545,7 @@ export function suspendPending(state: QuestionsState, keepDrafts: boolean): Ques
     const open = p.questions.filter((q) => !q.isSecret && state.drafts[p.id]?.[q.questionId]);
     return [p.id, {
       asked: askedAs(p),
+      prompt: p,
       drafts: Object.fromEntries(open.map((q) => [q.questionId, state.drafts[p.id][q.questionId]])),
       step: state.steps[p.id] ?? 0,
       left: leftOf(p, state.drafts[p.id]),
@@ -556,6 +557,15 @@ export function suspendPending(state: QuestionsState, keepDrafts: boolean): Ques
     historyRedactions: [...(state.historyRedactions ?? []), ...stale.flatMap(questionRedactions)],
     ...(keepDrafts ? { kept: { ...state.kept, ...Object.fromEntries(written) }, left: state.left } : {}),
   };
+}
+
+/** Words for a question the line has taken away. They wait with the others until it is back. */
+export function writeKept(state: QuestionsState, id: string, questionId: string, text: string): QuestionsState {
+  const kept = state.kept?.[id];
+  const question = kept?.prompt.questions.find((q) => q.questionId === questionId);
+  if (!kept || !question || question.isSecret) return state;
+  const drafts = { ...kept.drafts, [questionId]: setFreeText(question, kept.drafts[questionId], text) };
+  return { ...state, kept: { ...state.kept, [id]: { ...kept, drafts, left: leftOf(kept.prompt, drafts) } } };
 }
 
 function withoutKept(state: QuestionsState, id: string): QuestionsState {

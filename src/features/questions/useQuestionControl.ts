@@ -40,6 +40,10 @@ export interface QuestionControl {
   missing: number;
   /** The words of the main button. */
   mainLabel: 'Next' | 'Submit answer';
+  /** The line is down and the question is shown as it was. Its own answer can be written on all the same. */
+  cut: boolean;
+  /** The own answer takes words now. */
+  writable: boolean;
   /** Pick an option by its place, from 1. A single answer goes on to the next question by itself. */
   pick: (number: number, byKey?: boolean) => void;
   write: (text: string) => void;
@@ -77,6 +81,9 @@ export function useQuestionControl(prompts: readonly QuestionPrompt[], { selecte
   const count = prompt.questions.length;
   const last = at === count - 1;
   const busy = disabled || Boolean(state.submitting[id]);
+  const cut = state.prompts[id]?.status !== 'pending';
+  // Private words are never kept, so without the line there is nowhere to put them
+  const writable = api.canResolve !== false && !state.submitting[id] && !(cut && question.isSecret);
   const answered = isQuestionAnswered(question, draft);
   const notice = state.notices[id] ?? null;
   const goTo = (to: number) => {
@@ -85,7 +92,7 @@ export function useQuestionControl(prompts: readonly QuestionPrompt[], { selecte
   };
 
   return {
-    prompt, question, draft, at, count, busy, answered, notice, goTo,
+    prompt, question, draft, at, count, busy, answered, notice, goTo, cut, writable,
     error: state.errors[id] ?? null,
     missing: prompt.questions.filter((q) => !isQuestionAnswered(q, drafts?.[q.questionId])).length,
     mainLabel: last ? 'Submit answer' : 'Next',

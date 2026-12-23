@@ -31,6 +31,7 @@ import {
   takeLeft as takeLeftWords,
   toggleOption as toggleOptionDraft,
   updateDraft,
+  writeKept,
   type PromptDrafts,
   type QuestionPrompt,
   type QuestionsState,
@@ -251,7 +252,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   const setFreeText = useCallback((promptId: string, questionId: string, text: string) => {
     update((s) => {
       const question = s.prompts[promptId]?.questions.find((q) => q.questionId === questionId);
-      if (!question) return s;
+      if (!question) return writeKept(s, promptId, questionId, text);
       return updateDraft(s, promptId, questionId, setFreeTextDraft(question, s.drafts[promptId]?.[questionId], text));
     });
   }, [update]);

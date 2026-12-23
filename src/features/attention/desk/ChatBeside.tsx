@@ -265,7 +265,7 @@ function ReplyTo({ sessionKey, name, needs, onAnswer, onSending, onSent }: Reply
         else void send();
       }}>
         {asks?.question.isSecret
-          ? <SecretField key={asks.question.questionId} value={text} onValue={asks.write} disabled={asks.busy} {...shared} />
+          ? <SecretField key={asks.question.questionId} value={text} onValue={asks.write} disabled={!asks.writable} {...shared} />
           : <textarea rows={1} value={text} maxLength={20000} onChange={(event) => (asks ? asks.write(event.target.value) : setDraft(event.target.value))} {...shared} />}
         {!replies.connected
           ? <span className="type-small whitespace-nowrap" role="status">{replies.connecting ? 'Connecting' : 'Not connected'}</span>

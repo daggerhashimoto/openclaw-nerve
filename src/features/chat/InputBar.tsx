@@ -733,7 +733,7 @@ export function InputBar({
             className="box-text"
             value={answer.text}
             onValue={answer.write}
-            disabled={answer.busy}
+            disabled={answer.busy || answer.locked}
             {...noteFocus}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;

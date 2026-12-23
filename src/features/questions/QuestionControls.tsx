@@ -102,15 +102,20 @@ export function QuestionOptions({ control, size = 50, labelWidth, stacked, print
 
 /** What stands under the options: what to check, what is left, and why the last try was refused. */
 export function QuestionNotes({ control, onDismiss, className }: Shown & { onDismiss?: () => void; className?: string }) {
-  const { notice, error, at, count, missing } = control;
+  const { notice, error, at, count, missing, cut, writable } = control;
   const open = at === count - 1 && missing > 0 && count > 1;
-  if (!notice && !error && !open) return null;
+  if (!notice && !error && !open && !cut) return null;
   return (
     <div className={cn('ask-notes', className)}>
       {notice && (
         <p role="status" className="type-small text-operator-text">
           <span>{notice}</span>
           {onDismiss && <ToolButton icon={X} label="Dismiss note" onClick={onDismiss} />}
+        </p>
+      )}
+      {cut && (
+        <p role="status" className="type-small text-operator-text">
+          {writable ? 'Not connected. You can write on, and send your answer once the line is back.' : 'Not connected. You can answer once the line is back.'}
         </p>
       )}
       {open && <p className="type-small">{missing} still to answer</p>}
@@ -129,9 +134,9 @@ const OWN = 'Or write your own answer';
 
 /** The own answer as the last row of the options. Masked when the answer is private. */
 export function OwnAnswer({ control, number, ref }: OwnAnswerProps) {
-  const { question, draft, busy, write } = control;
+  const { question, draft, writable, write } = control;
   const words = question.options.length > 0 ? OWN : 'Write your answer';
-  const shared = { className: 'ask-own-text', 'aria-label': question.options.length > 0 ? 'Your own answer' : 'Your answer', placeholder: words, disabled: busy };
+  const shared = { className: 'ask-own-text', 'aria-label': question.options.length > 0 ? 'Your own answer' : 'Your answer', placeholder: words, disabled: !writable };
   return (
     <label className="option ask-own" data-alone={question.options.length === 0 ? '' : undefined}>
       {question.options.length > 0 && <NumberKey picked={draft.freeText.trim() !== ''}>{number && number < 10 ? number : ''}</NumberKey>}

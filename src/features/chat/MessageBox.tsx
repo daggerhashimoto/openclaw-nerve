@@ -128,7 +128,7 @@ export const MessageBox = memo(function MessageBox({
     text: control.draft.freeText,
     secret: Boolean(control.question.isSecret),
     busy: control.busy,
-    locked: disconnected,
+    locked: !control.writable,
     ready: control.answered,
     label: control.mainLabel,
     write: control.write,

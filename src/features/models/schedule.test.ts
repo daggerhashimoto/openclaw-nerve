@@ -28,6 +28,8 @@ describe('scheduleWords', () => {
 
   it('gives a single run its date, and nothing for what it cannot read', () => {
     expect(scheduleWords({ kind: 'at', at: '2026-12-10T10:05:00.000Z' }, null, 'Europe/Istanbul')).toMatch(/^Once, .*13:05$|10 Dec/);
+    // A date without a zone is UTC to the gateway, wherever this browser stands
+    expect(scheduleWords({ kind: 'at', at: '2026-12-10T10:05:00' }, null, 'Europe/Istanbul')).toBe(scheduleWords({ kind: 'at', at: '2026-12-10T10:05:00Z' }, null, 'Europe/Istanbul'));
     expect(scheduleWords({ kind: 'at' })).toBe('');
     expect(scheduleWords(null)).toBe('');
   });

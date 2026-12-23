@@ -546,7 +546,7 @@ than two minutes from arrival. Worst cases, with the default 45-second ring:
 | Do Not Disturb | Silenced unless the channel may override DND. |
 | Full-screen intent denied | Heads-up call notification with Answer and Decline. |
 | Foreground service refused | Insistent notification on the fallback channel. |
-| Logout in the web UI | From app 0.1.9 the phone is removed from Nerve and registers again at the next sign-in. An older app stays registered: unregister from the setup screen. |
+| Logout in the web UI | From app 0.1.9 the phone is removed from Nerve (best effort) and registers again at the next sign-in. If the removal fails, Nerve may keep the old record, but the phone can't open pushes sent for it, and the next registration replaces it. An older app stays registered: unregister from the setup screen. |
 
 ## What needs a real device
 

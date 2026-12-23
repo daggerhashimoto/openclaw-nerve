@@ -81,7 +81,7 @@ describe('SpawnAgentDialog', () => {
     fireEvent.click(screen.getByText('New subagent'));
     const subagentContent = view.container.querySelector('[class*="sm:max-h-"]') as HTMLElement;
     expect(subagentContent.className).toContain(
-      'sm:max-h-[min(100dvh-4rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px),48rem)]',
+      'sm:max-h-[min(100dvh-4rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px),54rem)]',
     );
   });
 

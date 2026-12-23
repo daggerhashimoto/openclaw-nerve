@@ -505,6 +505,70 @@
     }
   }
 
+  /* === What a button of the top bar opens: a window under it === */
+  .top-panel {
+    position: absolute;
+    top: calc(100% + 8 * var(--u));
+    right: calc(8 * var(--u));
+    /* Of the bar, not of the window: a classic scroll bar takes room inside that */
+    max-width: calc(100% - 16 * var(--u));
+    overflow: hidden;
+  }
+  /* The tabs of the side panel are drawn for the bare sheet, so the sheet is their ground here too */
+  .top-panel:is([data-panel='sessions'], [data-panel='workspace']) {
+    background-color: var(--color-background);
+  }
+  /* Their tabs scroll by themselves */
+  .top-panel:is([data-panel='sessions'], [data-panel='workspace']) > .top-panel-body {
+    overflow: hidden;
+  }
+  .top-panel[data-panel='sessions'] {
+    width: calc(440 * var(--u));
+  }
+  .top-panel[data-panel='sessions'] > .top-panel-body {
+    height: 65dvh;
+  }
+  .top-panel[data-panel='workspace'] {
+    width: calc(600 * var(--u));
+  }
+  .top-panel[data-panel='workspace'] > .top-panel-body {
+    height: 70dvh;
+  }
+  /* Its head and the limits of the plans hold still and only its rows scroll. Where the screen is too short for
+     that, all of it scrolls. */
+  .top-panel[data-panel='usage'] {
+    width: calc(480 * var(--u));
+  }
+  .top-panel[data-panel='usage'] > .top-panel-body {
+    display: flex;
+    flex-direction: column;
+    max-height: min(calc(520 * var(--u)), 75dvh);
+    overflow-y: auto;
+  }
+  /* On a phone it is a page: everything under the bar, down to the edge of the screen */
+  .top-panel[data-page] {
+    --panel-ground: var(--color-background);
+    /* Under the rule of the bar */
+    top: calc(100% + 1px);
+    inset-inline: 0;
+    width: auto;
+    max-width: none;
+    height: calc(100dvh - env(safe-area-inset-top, 0px) - var(--topbar-height, 0px) - 1px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border: 0;
+    border-radius: 0;
+    background-color: var(--color-background);
+    box-shadow: none;
+    animation: surface-in var(--motion-page) var(--motion-ease);
+  }
+  .top-panel[data-page] > .top-panel-body {
+    height: 100%;
+    max-height: none;
+  }
+  .top-panel[data-page] .side-panel {
+    --panel-ground: var(--color-background);
+  }
+
   /* === What the connection has to say === */
   .frame-message-place {
     position: fixed;

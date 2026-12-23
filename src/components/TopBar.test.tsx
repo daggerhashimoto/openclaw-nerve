@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TopBar } from './TopBar';
 
@@ -355,6 +356,45 @@ describe('TopBar', () => {
     renderTopBar(props);
 
     expect(screen.getByRole('button', { name: /toggle workspace panel/i })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  describe('on a phone, where what it opens is a page', () => {
+    const views = () => within(screen.getByRole('navigation', { name: 'Views' })).getAllByRole('button');
+    const current = () => views().filter((view) => view.getAttribute('aria-current') === 'page').map((view) => view.textContent);
+    const bar = (more: Partial<ComponentProps<typeof TopBar>> = {}) => (
+      <TopBar onSettings={() => {}} tokenData={null} viewMode="chat" onViewModeChange={() => {}} showKanbanView mobilePanelButtonsVisible sessionsPanel={<p>All agents</p>} workspacePanel={<p>What it remembers</p>} {...more} />
+    );
+
+    it('has no open view while a page stands in its place, and one page takes the place of another', async () => {
+      render(bar({ asPages: true }));
+      expect(current()).toEqual(['Chat']);
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle sessions panel' }));
+      expect(await screen.findByText('All agents')).toBeInTheDocument();
+      expect(document.getElementById('topbar-panel')).toHaveAttribute('data-page');
+      expect(current()).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle workspace panel' }));
+      expect(await screen.findByText('What it remembers')).toBeInTheDocument();
+      expect(screen.queryByText('All agents')).toBeNull();
+    });
+
+    it('goes back with the view that was open, also without a pointer', async () => {
+      const onViewModeChange = vi.fn();
+      render(bar({ asPages: true, onViewModeChange }));
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle sessions panel' }));
+      await screen.findByText('All agents');
+      fireEvent.click(screen.getByRole('button', { name: 'Switch to chat view' }));
+      expect(screen.queryByText('All agents')).toBeNull();
+      expect(onViewModeChange).toHaveBeenCalledWith('chat');
+      expect(current()).toEqual(['Chat']);
+    });
+
+    it('stays a window under the bar where there is room, with the view still marked', async () => {
+      render(bar());
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle sessions panel' }));
+      await screen.findByText('All agents');
+      expect(document.getElementById('topbar-panel')).not.toHaveAttribute('data-page');
+      expect(current()).toEqual(['Chat']);
+    });
   });
 
   it('tells which panel shows, and when none does, so usage is read only while it is on screen', () => {

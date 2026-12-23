@@ -39,39 +39,6 @@ type PanelId =
   | "workspace"
   | null;
 
-type PanelConfig = {
-  boxClass: string;
-  heightClass: string;
-  contentClass: string;
-};
-
-const PANEL_CONFIG: Record<Exclude<PanelId, null> | "default", PanelConfig> = {
-  // The two lists of the side panel are drawn for the bare sheet, so the sheet is their ground here too
-  sessions: {
-    boxClass: "bg-background w-[29.333rem] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[70dvh] opacity-100",
-    contentClass: "max-h-[65dvh] overflow-y-auto",
-  },
-  workspace: {
-    boxClass: "bg-background w-[40rem] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[75dvh] opacity-100",
-    contentClass: "h-[70dvh] max-h-[70dvh] overflow-hidden",
-  },
-  // A flex column with a bounded height, so the usage panel's header and plan
-  // limits hold still and only its provider rows scroll. On a screen too short
-  // for that (the panel stops shrinking there), this wrapper scrolls it whole.
-  usage: {
-    boxClass: "w-[32rem] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[min(34.667rem,75dvh)] opacity-100",
-    contentClass: "flex max-h-[min(34.667rem,75dvh)] flex-col overflow-y-auto",
-  },
-  default: {
-    boxClass: "w-[32rem] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[26.667rem] opacity-100",
-    contentClass: "max-h-[26.667rem] overflow-y-auto",
-  },
-};
-
 /** The last panel request the bar applied. Module scope, so a bar that mounts afresh (it is
  *  unmounted while the compact top bar is hidden) does not replay a request already handled. */
 let lastOpenedPanelNonce: number | null = null;
@@ -113,6 +80,8 @@ interface TopBarProps {
   back?: { label: string; onClick: () => void } | null;
   /** Open a compact-layout panel from outside. Each new `nonce` opens it once, as a tap on its launcher would. */
   openPanelRequest?: { panel: "workspace"; nonce: number } | null;
+  /** On a phone what the buttons open is a page: everything under the bar, in place of the view. */
+  asPages?: boolean;
   /** Extra controls placed before Settings (for example, missed calls). */
   extraActions?: ReactNode;
   /** A control at the end of the view chips' row on a phone, where the first row has no room left. */
@@ -152,6 +121,7 @@ export function TopBar({
   onShowOnly,
   back,
   openPanelRequest,
+  asPages = false,
   extraActions,
   phoneAction,
   onPanelChange,
@@ -270,16 +240,8 @@ export function TopBar({
     return () => document.removeEventListener("keydown", handleKey);
   }, [visiblePanel]);
 
-  const panelConfig = useMemo(() => {
-    if (!visiblePanel) return PANEL_CONFIG.default;
-    return PANEL_CONFIG[visiblePanel] ?? PANEL_CONFIG.default;
-  }, [visiblePanel]);
-
-  const panelBoxClass = panelConfig.boxClass;
-  const panelHeightClass = visiblePanel
-    ? panelConfig.heightClass
-    : "max-h-0 opacity-0 pointer-events-none";
-  const panelContentClass = panelConfig.contentClass;
+  /** A panel that is a page stands in place of the view, so no view is the open one, and each leads back to itself. */
+  const pageOpen = asPages && visiblePanel !== null;
 
   const showOnly = (kind: "failed" | "working") => {
     onShowOnly?.(kind);
@@ -304,14 +266,17 @@ export function TopBar({
         {onViewModeChange && (
           <nav aria-label="Views" className="top-bar-views">
             {views.map(({ mode, name }) => {
-              const open = viewMode === mode;
+              const open = viewMode === mode && !pageOpen;
               const action = `Switch to ${name.toLowerCase()} view`;
               return (
                 <button
                   key={mode}
                   type="button"
                   className="view-tab"
-                  onClick={() => onViewModeChange(mode)}
+                  onClick={() => {
+                    if (pageOpen) closePanel();
+                    onViewModeChange(mode);
+                  }}
                   title={`${name} view`}
                   aria-label={action}
                   aria-pressed={open}
@@ -396,16 +361,18 @@ export function TopBar({
         </div>
       </header>
 
-      {/* Expandable dropdown panel */}
+      {/* What a button of the bar opens: a window under it, on a phone a page (see .top-panel) */}
       <div
         ref={panelRef}
         id="topbar-panel"
         role="region"
         aria-label={visiblePanel ? `${visiblePanel} panel` : undefined}
         hidden={!visiblePanel}
-        className={`surface-float absolute right-2 top-full mt-2 overflow-hidden ${panelBoxClass} ${panelHeightClass}`}
+        className="top-panel surface-float"
+        data-panel={visiblePanel ?? undefined}
+        data-page={pageOpen || undefined}
       >
-        <div className={panelContentClass}>
+        <div className="top-panel-body">
           <Suspense
             fallback={
               <div className="type-small p-[0.8rem]">Loading…</div>

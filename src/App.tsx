@@ -412,6 +412,8 @@ export default function App({ onLogout }: AppProps) {
 
   // Compact layout: the chat fills the window, Files are a drawer and the panels open from the top bar
   const isCompactLayout = useMediaQuery(`(max-width: ${compactUpTo(fontSize)}px)`);
+  // On a phone, upright or on its side, what the top bar opens is a page and no window over the chat
+  const panelsArePages = useMediaQuery('(max-width: 639px), (max-width: 950px) and (max-height: 500px)');
   const sidePanel = useSidePanelState();
   const panelOpen = sidePanel.tab !== 'agents';
   const {
@@ -1809,7 +1811,10 @@ export default function App({ onLogout }: AppProps) {
   const compactSessionsPanel = (close: () => void) => renderSidePanel({ opensAt: 'agents', close });
   const compactWorkspacePanel = (close: () => void) => renderSidePanel({ opensAt: 'wide', close });
 
-  // Attention, Tasks and Models take the whole main area: no file column, chat or side panels
+  /** A page from the top bar covers the view and the status bar, so nothing in them can be reached. */
+  const pageOpen = panelsArePages && (usageOpen || compactPanelOpen);
+
+  // Attention and Tasks take the whole main area: no file column, chat or side panels
   const fullAreaView = viewMode !== 'chat';
   const showTopBar = !isCompactLayout || !isMobileTopBarHidden || fullAreaView;
   const showCompactFileBrowser = isCompactLayout && !fullAreaView && filesShown;
@@ -1843,6 +1848,7 @@ export default function App({ onLogout }: AppProps) {
   const compactFileBrowserSwipeEnabled =
     isCompactLayout &&
     !fullAreaView &&
+    !pageOpen &&
     !filesShown &&
     !paletteOpen;
   const compactFileBrowserSwipe = useEdgeSwipeToOpen({
@@ -1922,6 +1928,7 @@ export default function App({ onLogout }: AppProps) {
             tokenRange={tokenRange}
             onTokenRangeChange={setTokenRange}
             mobilePanelButtonsVisible={isCompactLayout}
+            asPages={panelsArePages}
             sessionsPanel={compactSessionsPanel}
             workspacePanel={compactWorkspacePanel}
             viewMode={viewMode}
@@ -2011,6 +2018,7 @@ export default function App({ onLogout }: AppProps) {
         id="main-content"
         tabIndex={-1}
         className="frame-columns"
+        inert={pageOpen}
         data-files-beside={filesBeside || undefined}
         data-strip={openFiles.length > 0 || visibleOpenBeads.length > 0 || undefined}
       >
@@ -2206,7 +2214,7 @@ export default function App({ onLogout }: AppProps) {
       {/* Not on a phone's Desk: the room is short, and the shell's own padding keeps the Desk clear of
           the home indicator. The context belongs to the open chat, so it shows with the chat. */}
       {!(isCompactLayout && viewMode === 'attention') && (
-        <div data-testid="statusbar-slot" className="status-place boot-panel" style={{ transitionDelay: '200ms' }}>
+        <div data-testid="statusbar-slot" className="status-place boot-panel" inert={pageOpen} style={{ transitionDelay: '200ms' }}>
           <StatusBar
             connectionState={connectionState}
             contextTokens={viewMode === 'chat' ? contextTokens : undefined}

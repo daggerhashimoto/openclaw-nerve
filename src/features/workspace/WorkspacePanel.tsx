@@ -260,7 +260,7 @@ export function WorkspacePanel({
 
   return (
     <section
-      className={`side-panel ${compact ? (opensAt === 'agents' ? 'h-[65dvh]' : 'h-full') : ''}`}
+      className={`side-panel ${compact ? 'h-full' : ''}`}
       aria-label="Side panel"
       data-tab={tab}
       data-compact={compact ? '' : undefined}

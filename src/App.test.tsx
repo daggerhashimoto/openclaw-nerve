@@ -388,7 +388,11 @@ vi.mock('@/components/TopBar', () => ({
     back,
     only,
     onShowOnly,
+    asPages,
+    onPanelChange,
   }: {
+    asPages?: boolean;
+    onPanelChange?: (panel: 'usage' | null) => void;
     back?: { label: string; onClick: () => void } | null;
     only?: 'failed' | 'working' | null;
     onShowOnly?: (kind: 'failed' | 'working') => void;
@@ -417,6 +421,8 @@ vi.mock('@/components/TopBar', () => ({
         <button type="button" data-testid="show-failed" aria-pressed={only === 'failed'} onClick={() => onShowOnly?.('failed')}>Failed count</button>
         <button type="button" onClick={() => onViewModeChange?.('attention')}>Attention chip</button>
         <span data-testid="unsaved-models">{unsavedModels}</span>
+        <button type="button" onClick={() => onPanelChange?.('usage')}>{asPages ? 'Open a page' : 'Open a window'}</button>
+        <button type="button" onClick={() => onPanelChange?.(null)}>Close what is open</button>
         {mobilePanelButtonsVisible && workspaceOpen && typeof workspacePanel === 'function' && (
           <div data-testid="topbar-workspace-panel">{workspacePanel(() => setWorkspaceOpen(false))}</div>
         )}
@@ -2295,6 +2301,37 @@ describe('App compact Sessions panel', () => {
 
     expect(await screen.findByRole('button', { name: 'Select Bravo' })).toBeInTheDocument();
     expect(screen.queryByTestId('topbar-sessions-panel')).not.toBeInTheDocument();
+  });
+});
+
+describe('App pages from the top bar', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+  });
+  const main = () => document.getElementById('main-content');
+  const on = (...queries: string[]) => {
+    mockViewport(false);
+    vi.mocked(window.matchMedia).mockImplementation((query) => ({
+      matches: queries.includes(query), media: query, onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    }) as unknown as MediaQueryList);
+  };
+
+  it('puts what is under a page out of reach on a phone, and back when it closes', async () => {
+    on('(max-width: 900px)', '(max-width: 639px), (max-width: 950px) and (max-height: 500px)');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open a page' }));
+    expect(main()).toHaveAttribute('inert');
+    fireEvent.click(screen.getByRole('button', { name: 'Close what is open' }));
+    expect(main()).not.toHaveAttribute('inert');
+  });
+
+  it('leaves the view in reach where a window opens over it', async () => {
+    on('(max-width: 900px)');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open a window' }));
+    expect(main()).not.toHaveAttribute('inert');
   });
 });
 

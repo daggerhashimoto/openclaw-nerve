@@ -233,6 +233,31 @@ describe('ConfigTab', () => {
       expect(await row('SOUL.md')).toHaveFocus();
     });
 
+    it('says whose it is beside another agent’s chat, as do its editor and the skills', async () => {
+      mockServer({ 'alpha/SOUL.md': SOUL, 'bravo/SOUL.md': SOUL }).answers(({ path }) => (path === '/api/skills'
+        ? json({ ok: true, skills: [{ name: 'pdf', description: 'Reads PDF files', eligible: true, source: 'openclaw-bundled' }] })
+        : undefined));
+      const { rerender } = render(tab());
+      await openFile('SOUL.md');
+      await screen.findByRole('heading', { name: 'Soul' });
+      expect(screen.getByText('SOUL.md', { selector: '.config-file' })).toBeInTheDocument();
+      rerender(tab({ agentId: 'bravo' }));
+      expect(screen.getByText("Alpha's SOUL.md")).toBeInTheDocument();
+      await edit();
+      await editor();
+      expect(screen.getByText('Alpha')).toBeInTheDocument();
+      rerender(tab({ agentId: 'alpha' }));
+      expect(screen.queryByText('Alpha')).toBeNull();
+
+      await back('SOUL.md');
+      await back('Config');
+      await userEvent.click(await screen.findByRole('button', { name: /^One ready/ }));
+      expect(await screen.findByRole('heading', { name: 'One skill is ready for Alpha' })).toBeInTheDocument();
+      expect(screen.queryByText("Alpha's skills")).toBeNull();
+      rerender(tab({ agentId: 'bravo' }));
+      expect(screen.getByText("Alpha's skills")).toBeInTheDocument();
+    });
+
     it('finds the heading again in text that was typed in since', async () => {
       writePersistedDraft('config-editor:soul', 'alpha', { text: SOUL.replace('Plain and short.', 'Plain.\n\nAnd short.'), base: SOUL });
       mockServer({ 'alpha/SOUL.md': SOUL });

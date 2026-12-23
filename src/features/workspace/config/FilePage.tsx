@@ -22,6 +22,8 @@ const MarkdownRenderer = lazy(loadMarkdown);
 interface FilePageProps {
   file: ConfigFile;
   agent: { id: string; name: string };
+  /** The agent's name, where it is not the one whose chat is open. */
+  whose?: string;
   /** The file as it was read. Null while that is another one's. */
   state: ReturnType<typeof useWorkspaceFile> | null;
   onBack: () => void;
@@ -35,7 +37,7 @@ interface FilePageProps {
   onOpenPath?: (path: string, basePath?: string) => void | Promise<void>;
 }
 
-export function FilePage({ file, agent, state, onBack, onRetry, onEdit, onCreate, creating, cameFrom, onOpenPath }: FilePageProps) {
+export function FilePage({ file, agent, whose, state, onBack, onRetry, onEdit, onCreate, creating, cameFrom, onOpenPath }: FilePageProps) {
   const { wide } = usePanel();
   const changing = useChanges();
   const root = useRef<HTMLDivElement>(null);
@@ -80,7 +82,7 @@ export function FilePage({ file, agent, state, onBack, onRetry, onEdit, onCreate
     <div className="config-page" ref={root} data-owns-escape={wide ? undefined : ''} onKeyDown={onKeyDown}>
       <PanelBar>
         <PanelBack onClick={onBack}>Config</PanelBack>
-        <span className="type-mono config-file text-foreground">{file.name}</span>
+        <span className="type-mono config-file text-foreground">{whose ? `${whose}'s ${file.name}` : file.name}</span>
         <PanelBarEnd>
           {canEdit && <ToolButton icon={Pencil} label="Edit" word data-edit="null" {...editing} onClick={() => onEdit()} />}
         </PanelBarEnd>

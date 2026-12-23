@@ -22,10 +22,15 @@
     margin-inline-start: calc(-10 * var(--u));
   }
   .editor-name,
+  .editor-whose,
   .editor-place {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .editor-whose {
+    flex: 0 1 auto;
+    min-width: 0;
   }
   .editor-place {
     flex: 1 1 0;

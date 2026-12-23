@@ -34,7 +34,9 @@ export interface EditorPageProps {
   onBack: () => void;
   /** Its name for screen readers: "Text of SOUL.md". */
   label: string;
-  /** Beside the way back, in mono: the file that a section is from. */
+  /** The agent it belongs to, beside the way back. Only where that is not the one whose chat is open. */
+  whose?: string;
+  /** After that, in mono: the file that a section is from. */
   place?: string;
   /** Between Discard and Save, while nothing has changed: Memory's bin. */
   tools?: ReactNode;
@@ -54,7 +56,7 @@ export interface EditorPageProps {
 }
 
 export function EditorPage({
-  edit, back, onBack, label, place, tools, startAt, refusal, readOnly = false, changed, what, gone = false, ref,
+  edit, back, onBack, label, whose, place, tools, startAt, refusal, readOnly = false, changed, what, gone = false, ref,
 }: EditorPageProps) {
   const { tell } = usePanel();
   const changing = useChanges();
@@ -127,6 +129,7 @@ export function EditorPage({
     <div className="editor-page" data-owns-escape="" onKeyDown={onKeyDown}>
       <PanelBar className="editor-bar">
         <ToolButton icon={ChevronLeft} label={back} word={<span className="editor-name">{back}</span>} className="editor-back" data-panel-back="" onClick={onBack} />
+        {whose && <span className="type-mono editor-whose text-foreground">{whose}</span>}
         {place && <span className="type-mono editor-place text-foreground">{place}</span>}
         <span className={`type-small editor-word ${dirty ? 'text-live-text' : ''}`} role="status">
           {word.split(/ (?=changed$)/).map((part, i) => <span key={part}>{i > 0 && ' '}{part}</span>)}

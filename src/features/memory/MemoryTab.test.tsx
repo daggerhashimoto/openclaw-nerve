@@ -531,6 +531,18 @@ describe('editing as text', () => {
     expect(screen.getByText('Prices hold until June')).toBeInTheDocument();
   });
 
+  it('says whose notes they are beside another agent’s chat', async () => {
+    const user = userEvent.setup();
+    const { rerender } = await open();
+    await user.click(part('Prices').getByRole('button', { name: 'Edit as text' }));
+    await openEditor('Text of Prices');
+    expect(screen.getByText('MEMORY.md, Prices')).toBeInTheDocument();
+    expect(screen.queryByText('Ada')).toBeNull();
+    rerender(<Panel agentId="bo" />);
+    expect(screen.getByText('Ada')).toBeInTheDocument();
+    expect(screen.getByText('MEMORY.md, Prices')).toBeInTheDocument();
+  });
+
   it('opens at a table that was pressed, and goes on under a new name when the heading is changed', async () => {
     const user = userEvent.setup();
     await open();

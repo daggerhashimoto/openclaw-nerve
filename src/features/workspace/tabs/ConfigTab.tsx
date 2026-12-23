@@ -52,6 +52,8 @@ export function ConfigTab({ agentId: chatAgentId, fileChanges = NO_FILE_CHANGES,
   // An open page stays the agent's it was opened for, also when another chat opens
   const who = view?.agentId ?? home;
   const agent = useMemo(() => ({ id: who, name: agents.find((known) => known.id === who)?.name ?? who }), [agents, who]);
+  /** Whose page it is, for a reader beside another agent's chat. */
+  const whose = who === chatAgentId ? undefined : agent.name;
   const working = useAgentAtWork(who);
 
   // ── A page that names nothing there is any more ──
@@ -210,7 +212,7 @@ export function ConfigTab({ agentId: chatAgentId, fileChanges = NO_FILE_CHANGES,
       {(id) => {
         const shown = readConfigPage(id);
         if (!shown) return null;
-        if (shown.kind === 'skills') return <SkillsPage agentName={agent.name} skills={skills} onBack={back} />;
+        if (shown.kind === 'skills') return <SkillsPage agentName={agent.name} whose={whose} skills={skills} onBack={back} />;
         const wanted = configFile(shown.key);
         if (!wanted) return null;
         if (shown.kind === 'edit') {
@@ -218,7 +220,7 @@ export function ConfigTab({ agentId: chatAgentId, fileChanges = NO_FILE_CHANGES,
             <ConfigEditor
               file={wanted}
               agentId={who}
-              whose={who === chatAgentId ? undefined : agent.name}
+              whose={whose}
               state={state}
               save={saveFile}
               startAt={startAt}
@@ -231,6 +233,7 @@ export function ConfigTab({ agentId: chatAgentId, fileChanges = NO_FILE_CHANGES,
           <FilePage
             file={wanted}
             agent={agent}
+            whose={whose}
             state={state}
             onBack={back}
             onRetry={retry}

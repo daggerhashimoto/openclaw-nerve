@@ -417,7 +417,7 @@ export function MemoryTab({ agentId: chatAgentId, onOpenPath }: MemoryTabProps) 
             const text = readTextPage(id);
             if (text) {
               return (
-                <NotesEditor page={text} memories={memories} startAt={startAt} now={time} onBack={closePage} onRenamed={(next) => openPage(textPageId(next))} />
+                <NotesEditor page={text} whose={who === chatAgentId ? undefined : name} memories={memories} startAt={startAt} now={time} onBack={closePage} onRenamed={(next) => openPage(textPageId(next))} />
               );
             }
             return (

@@ -65,7 +65,7 @@ export function ConfigEditor({ file, agentId, whose, state, save, startAt, onRet
       back={file.name}
       onBack={onBack}
       label={`Text of ${file.name}`}
-      place={whose}
+      whose={whose}
       startAt={cursor}
       refusal={refusal}
       changed={state?.changed}

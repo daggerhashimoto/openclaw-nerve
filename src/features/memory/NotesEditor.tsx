@@ -17,6 +17,8 @@ import type { Memories } from './useMemories';
 
 interface NotesEditorProps {
   page: TextPage;
+  /** The agent's name, where it is not the one whose chat is open. */
+  whose?: string;
   memories: Memories;
   /** Where in the text somebody pressed. */
   startAt?: number;
@@ -30,7 +32,7 @@ const sectionOf = (notes: NotesFile, { title, occurrence }: SectionAddress): Not
   notes.sections.find((section) => section.title === title && section.occurrence === occurrence)
 );
 
-export function NotesEditor({ page, memories, startAt, now: time, onBack, onRenamed }: NotesEditorProps) {
+export function NotesEditor({ page, whose, memories, startAt, now: time, onBack, onRenamed }: NotesEditorProps) {
   const { tell } = usePanel();
   const changes = useChanges();
   const { file, section } = page;
@@ -119,6 +121,7 @@ export function NotesEditor({ page, memories, startAt, now: time, onBack, onRena
       back="Memory"
       onBack={onBack}
       label={`Text of ${name}`}
+      whose={whose}
       place={file === null ? `MEMORY.md, ${name}` : `memory/${file}.md`}
       startAt={cursor}
       what={section ? 'section' : 'file'}

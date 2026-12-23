@@ -47,12 +47,14 @@ function SkillRow({ skill, open, onToggle }: { skill: Skill; open: boolean; onTo
 
 interface SkillsPageProps {
   agentName: string;
+  /** The agent's name, where it is not the one whose chat is open. */
+  whose?: string;
   skills: ReturnType<typeof useSkills>;
   onBack: () => void;
 }
 
 /** What an agent can do: the skills that work, and the ones that do not with the reasons. One row is open at a time. */
-export function SkillsPage({ agentName, skills: { skills, known, error, refresh, readAgain, unavailable }, onBack }: SkillsPageProps) {
+export function SkillsPage({ agentName, whose, skills: { skills, known, error, refresh, readAgain, unavailable }, onBack }: SkillsPageProps) {
   const { wide } = usePanel();
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
@@ -88,6 +90,7 @@ export function SkillsPage({ agentName, skills: { skills, known, error, refresh,
       {(load.bar || !wide) && (
         <PanelBar>
           <PanelBack onClick={onBack}>Config</PanelBack>
+          {whose && <span className="type-small config-whose">{whose}'s skills</span>}
           {load.bar && <PanelSearch label="Search skills" value={search} onChange={setSearch} />}
         </PanelBar>
       )}

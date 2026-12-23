@@ -195,7 +195,8 @@ function RunningSteps({ steps, run, plan, waits, ...common }: RunningProps) {
   const instead = stream.isRecovering
     ? <>Resyncing transcript{stream.recoveryReason ? `: ${stream.recoveryReason}` : ''}</>
     : retry ? <RunRetryText retry={retry} /> : undefined;
-  const silence = <RunSilence lastEvent={Math.max(lastEventAt, retry?.retryAt ?? 0)} />;
+  // While it waits for somebody it does not work, so its silence is no news
+  const silence = waiting ? null : <RunSilence lastEvent={Math.max(lastEventAt, retry?.retryAt ?? 0)} />;
 
   if (plan?.card && !plan.over && plan.card.steps.length > 0) {
     return (

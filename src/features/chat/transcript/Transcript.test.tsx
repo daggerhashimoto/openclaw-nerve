@@ -5,6 +5,7 @@ import type { ActivityLogEntry } from '@/contexts/ChatContext';
 import type { SessionPlan } from '@/features/progress/SessionPlan';
 import { toolCallText } from '../operations/loadHistory';
 import type { ChatMsg } from '../types';
+import { RunClock } from '../components/RunClock';
 import { forgetCallTimes, noteCallEnded, noteCallStarted } from './callTimes';
 import type { TranscriptEnv } from './env';
 import type { TranscriptRun } from './run';
@@ -301,6 +302,19 @@ describe('the running turn', () => {
     view.rerender(<Transcript messages={[ask('go')]} env={env} plan={planOf()} run={running({ retry: { message: 'The model is busy', attempt: 1 } as never })} />);
     expect(screen.getAllByRole('listitem')[1]).toHaveTextContent('The model is busy');
     expect(screen.queryByText('Change it')).toBeNull();
+  });
+
+  it('says how long a run was silent, but not that it works while it waits for somebody', () => {
+    const start = Date.now() - 60_000;
+    const run = running({ startedAt: start, lastEventAt: start });
+    const page = (waits?: Parameters<typeof Transcript>[0]['waits']) => (
+      <RunClock start={start} visible><Transcript messages={[ask('go'), call('exec', { command: 'make deploy' })]} env={env} run={run} waits={waits} /></RunClock>
+    );
+    const view = render(page());
+    expect(screen.getByText(/Still working, last update/)).toBeInTheDocument();
+    view.rerender(page({ commands: [{ at: Date.now(), command: 'make deploy', state: 'waiting' }] }));
+    expect(screen.getByText(/needs your OK/)).toBeInTheDocument();
+    expect(screen.queryByText(/Still working/)).toBeNull();
   });
 
   it.each([

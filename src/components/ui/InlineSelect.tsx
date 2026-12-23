@@ -411,7 +411,7 @@ export function InlineSelect({
         overscrollBehavior: 'contain',
       }}
       className={cn(
-        'overflow-auto rounded-[3px] border border-border bg-popover text-foreground nerve-menu-shadow',
+        'surface-float overflow-auto overscroll-contain p-[0.333rem]',
         menuClassName,
       )}
     >
@@ -424,10 +424,9 @@ export function InlineSelect({
             id={`inline-select-option-${option.value}`}
             role="option"
             aria-selected={active}
+            data-highlighted={highlighted ? '' : undefined}
             className={cn(
-              'w-full min-h-[44px] flex items-center text-left px-2 py-1 text-[0.733rem] font-mono cursor-pointer sm:min-h-0 sm:text-[0.667rem]',
-              highlighted ? 'bg-secondary/80 text-foreground' : active ? 'bg-secondary text-foreground' : 'text-foreground/80',
-              'hover:bg-secondary/80 hover:text-foreground'
+              'menu-item min-h-[44px] flex items-center sm:min-h-[2rem]',
             )}
             onPointerDown={(e) => handleOptionPointerDown(e, index)}
             onPointerMove={handleOptionPointerMove}
@@ -480,10 +479,10 @@ export function InlineSelect({
           openWithHighlight();
         }}
         onKeyDown={handleKeyDown}
-        className={cn('text-[0.867rem] bg-transparent text-foreground border border-input rounded-[3px] px-2 py-1.5 outline-none transition-colors duration-[120ms] hover:bg-raised disabled:opacity-50 disabled:cursor-not-allowed inline-flex min-h-11 items-center gap-1 min-w-0 sm:min-h-7 sm:py-0 sm:text-[0.8rem]', triggerClassName)}
+        className={cn('select', triggerClassName)}
       >
         <span className="truncate">{displayLabel ?? selected?.label ?? value}</span>
-        <ChevronDown size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+        <ChevronDown aria-hidden="true" />
       </button>
 
       {menu}

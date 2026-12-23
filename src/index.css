@@ -196,19 +196,6 @@
 @keyframes loading-appear { from { opacity: 0; } to { opacity: 1; } }
 }
 
-/* Animations: state switches, nothing pulses */
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
-}
-
-.animate-pulse-dot { animation: pulse-dot 1.2s steps(2, jump-none) infinite; }
-.animate-blink { animation: blink 1s step-end infinite; }
-.animate-alive { animation: blink 1s step-end infinite; }
 
 /* Send, and every other hand-made main button: the look of .btn[data-variant="main"] */
 .send-btn {
@@ -1155,7 +1142,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-foreground: var(--foreground);
   --color-heading: var(--heading);
   --color-muted-foreground: var(--muted-foreground);
-  --color-card-foreground: var(--card-foreground);
   --color-popover-foreground: var(--popover-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -1167,7 +1153,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-live-text: var(--live-text);
   --color-operator: var(--operator);
   --color-operator-text: var(--operator-text);
-  --color-operator-foreground: var(--operator-foreground);
   --color-red: var(--red);
   --color-red-text: var(--red-text);
   --color-red-edge: var(--red-edge);
@@ -1191,16 +1176,11 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-graph: var(--graph);
   --color-wash: var(--wash);
   --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-green: var(--green);
-  --color-orange: var(--orange);
   --color-purple: var(--purple);
-  --color-message-user: var(--message-user);
   --color-scrollbar: var(--scrollbar);
   --color-scrollbar-hover: var(--scrollbar-hover);
   --color-chart-1: var(--chart-1);

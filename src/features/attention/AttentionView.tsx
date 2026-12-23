@@ -511,7 +511,8 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
 
   // ─── What stands large ────────────────────────────────────────────────────
   const { column, area } = usePointerColumn();
-  const pointed = !compact && column === 'left';
+  // Nothing is held in its place before everything was read once
+  const pointed = !compact && !settling && column === 'left';
   const waitingFirst = [
     ...shownQuestions.map(({ item }) => item).filter(free),
     ...decide.filter((item) => free(item) && !board.answered.has(item.key)),
@@ -1044,7 +1045,8 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
 
   const props: DeskBoardProps = {
     // What was set aside or marked as seen leaves the list without a word once it is known
-    active, now, rows, lead, epoch: `${epoch}:${shown}:${laterList.status.state === 'loading'}:${seenStatus.state === 'loading'}`, pointed: compact ? null : column, area,
+    active, now, rows, lead, epoch: `${decideEpoch}:${shown}:${laterList.status.state === 'loading'}:${seenStatus.state === 'loading'}`,
+    pointed: compact || settling ? null : column, area,
     chat, closeChat, answerQuestion, skipQuestion, isAnswered,
     questionsHeld: !connected,
     errorOf: deferred.errorOf,

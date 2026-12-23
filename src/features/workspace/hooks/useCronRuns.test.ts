@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CronJob } from '@/features/workspace/hooks/useCrons';
-import type { SourceStatus } from '../types';
+import type { CronJob } from './useCrons';
+import type { SourceStatus } from '@/features/attention/types';
 import { MAX_CRON_JOBS, useCronRuns } from './useCronRuns';
 
 const NOW = new Date(2026, 11, 7, 16, 0, 0).getTime();

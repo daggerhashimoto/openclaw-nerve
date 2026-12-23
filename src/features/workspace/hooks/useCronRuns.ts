@@ -1,18 +1,18 @@
 /**
- * Read listed jobs in bounded batches for Today and Now. Each GET has its own timeout.
+ * Read the runs of all listed jobs, 20 at a time, for the lanes of the Crons panel and for the Desk's
+ * Today and Now. Each GET has its own timeout.
  * Re-read when the job or local day changes. Malformed/missing history keeps prior
  * receipts and names the failed job; so does a read the gateway broke off, whose receipts
  * still count. Fetching pauses while hidden or offline.
  */
 
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
-import { cronRunsUrl, type CronJob } from '@/features/workspace/hooks/useCrons';
+import { cronRunsUrl, type CronJob } from './useCrons';
 import { fetchGatewayRoute, gatewayRouteEpochNow, useGatewayRouteEpoch } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
-import type { SourceStatus } from '../types';
-import { parseReceiptPage, toMs, type CronRunEntry, type ReceiptPage } from '@/features/workspace/cronReceipts';
-export { normalizeCronRun } from '@/features/workspace/cronReceipts';
+import type { SourceStatus } from '@/features/attention/types';
+import { parseReceiptPage, toMs, type CronRunEntry, type ReceiptPage } from '../cronReceipts';
 
 /** Legacy export kept for compatibility; all jobs that ran today are now loaded in bounded batches. */
 export const MAX_CRON_JOBS = 30;
@@ -99,6 +99,8 @@ function settled(failures: string[]): SourceStatus {
   return failures.length ? { state: 'error', error: failures.join(', ') } : { state: 'live', checkedAt: Date.now() };
 }
 
+const NONE: readonly string[] = [];
+
 const CRON_RUNS_RETRY_MS = [15_000, 30_000, 60_000] as const;
 
 interface Options {
@@ -107,7 +109,7 @@ interface Options {
   /** The crons list's own status; runs cannot be known before it answers. */
   cronsStatus: SourceStatus;
   dayStart: number;
-  /** The Now board can need a longer lookback than today's receipts. */
+  /** The Now board can need a longer lookback than today's receipts, and the lanes can show an earlier day. */
   since?: number;
   signal?: number;
 }
@@ -120,6 +122,8 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
   dayStatus: SourceStatus;
   /** Jobs whose receipts of today can be incomplete. */
   partialJobs: ReadonlySet<string>;
+  /** Jobs whose history was asked for and not read, by id. Nothing may be said about their runs. */
+  unreadJobs: ReadonlySet<string>;
   missingJobs: boolean;
 } {
   const [pages, setPages] = useState<Record<string, ReceiptPage>>({});
@@ -128,6 +132,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
   const [fetchStatus, setFetchStatus] = useState<SourceStatus>({ state: 'loading' });
   const [dayFetchStatus, setDayFetchStatus] = useState<SourceStatus>({ state: 'loading' });
   const [answered, setAnswered] = useState<string | null>(null);
+  const [unread, setUnread] = useState<readonly string[]>(NONE);
   const liveSignatureRef = useRef<string | null>(null);
   const completedJobSigRef = useRef<Map<string, string>>(new Map());
   // Jobs read as "no run history on this gateway", by the connection that said so. That answer holds
@@ -213,6 +218,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
         const wasInitial = liveSignatureRef.current === null;
         const failures: string[] = [];
         const dayFailures: string[] = [];
+        const notRead: string[] = [];
         const accepted: Record<string, ReceiptPage> = {};
         for (let i = 0; i < pending.length; i += CRON_RUNS_BATCH_SIZE) {
           const batch = pending.slice(i, i + CRON_RUNS_BATCH_SIZE);
@@ -226,6 +232,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
           results.forEach((result, offset) => {
             const { id, name, jobSig, expected } = batch[offset];
             if (result.status === 'rejected') {
+              notRead.push(id);
               failures.push(name);
               dayFailures.push(name);
               return;
@@ -242,6 +249,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
             }
             const { entries, interrupted } = result.value;
             if ((expected && !entries.some((entry) => entry.at >= since)) || (interrupted && !entries.length)) {
+              notRead.push(id);
               failures.push(name);
               dayFailures.push(name);
               return;
@@ -269,6 +277,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
             if (hasAccepted) setPages((prev) => withPages(prev, accepted, since));
             setFetchStatus(settled(failures));
             setDayFetchStatus(settled(dayFailures));
+            setUnread(notRead);
             setAnswered(question);
           };
           if (wasInitial) startTransition(finishError);
@@ -287,6 +296,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
             if (hasAccepted) setPages((prev) => withPages(prev, accepted, since));
             setFetchStatus(settled([]));
             setDayFetchStatus(settled([]));
+            setUnread(NONE);
             setAnswered(question);
           };
           if (wasInitial) startTransition(finishOk);
@@ -352,5 +362,6 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
     return { status: fetchStatus, dayStatus: dayFetchStatus };
   }, [cronsStatus, signature, question, answered, fetchStatus, dayFetchStatus]);
 
-  return { runs, status, dayStatus, partialJobs, missingJobs: missingDay === dayStart };
+  const unreadJobs = useMemo(() => new Set(unread), [unread]);
+  return { runs, status, dayStatus, partialJobs, unreadJobs, missingJobs: missingDay === dayStart };
 }

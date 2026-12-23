@@ -16,7 +16,7 @@ import { TodayView, type TodayParts, type TodayViewProps } from './TodayView';
 import { TODAY_SECTIONS_KEY } from './todaySections';
 import { buildBoard, chatKeysToday } from '../buildBoard';
 import { useAttentionSummaries } from '../useAttentionSummaries';
-import { useCronRuns } from './useCronRuns';
+import { useCronRuns } from '@/features/workspace/hooks/useCronRuns';
 import { startOfLocalDay } from './buildDay';
 
 const NOW = new Date(2026, 10, 28, 15, 0).getTime();

@@ -109,7 +109,7 @@ import { startOfLocalDay, WORKING_DAY_HOUR } from './today/buildDay';
 import { dayHeading } from './today/dayHeading';
 import type { TodaySection } from './today/todaySections';
 import { TodayView, type TodayParts } from './today/TodayView';
-import { useCronRuns } from './today/useCronRuns';
+import { useCronRuns } from '@/features/workspace/hooks/useCronRuns';
 import {
   createComposer,
   createExpandedStore,

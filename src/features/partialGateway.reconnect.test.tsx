@@ -105,7 +105,7 @@ describe('a route answer (Crons tab)', () => {
     routes['/api/crons/j1/runs'] = () => Response.json({ result: { entries: [] }, ...UNSUPPORTED, missing: 'cron.runs' });
     routes['/api/crons/j2/runs'] = () => Response.json({ ok: true, result: { entries: [{ ts: 1, status: 'ok' }] } });
     const { useCrons } = await import('@/features/workspace/hooks/useCrons');
-    const { CRON_RUNS_UNAVAILABLE, loadCronRuns } = await import('@/features/attention/today/useCronRuns');
+    const { CRON_RUNS_UNAVAILABLE, loadCronRuns } = await import('@/features/workspace/hooks/useCronRuns');
     const { result } = renderHook(() => useCrons());
     await flush();
 
@@ -134,7 +134,7 @@ describe('a route answer (Crons tab)', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
       routes['/api/crons/'] = () => Response.json({ result: { entries: [] }, ...UNSUPPORTED, missing: 'cron.runs' });
-      const { useCronRuns } = await import('@/features/attention/today/useCronRuns');
+      const { useCronRuns } = await import('@/features/workspace/hooks/useCronRuns');
       const dayStart = new Date(2026, 11, 10).getTime();
       const job = { id: 'j1', name: 'Morning', enabled: true, lastRun: new Date(dayStart + 3_600_000).toISOString() };
       const { result } = renderHook(() => useCronRuns({
@@ -265,7 +265,7 @@ describe('the Desk\'s run history across a reconnect (review round 6)', () => {
       const dayStart = new Date(2026, 11, 10).getTime();
       let answer: () => Response = () => Response.json({ result: { entries: [] }, ...UNSUPPORTED, missing: 'cron.runs' });
       routes['/api/crons/j1/runs'] = () => answer();
-      const { useCronRuns } = await import('@/features/attention/today/useCronRuns');
+      const { useCronRuns } = await import('@/features/workspace/hooks/useCronRuns');
       const job = { id: 'j1', name: 'Morning', enabled: true, lastRun: new Date(dayStart + 3_600_000).toISOString() };
       const { result } = renderHook(() => useCronRuns({
         active: true, crons: [job] as never, cronsStatus: { state: 'live', checkedAt: dayStart }, dayStart,
@@ -303,7 +303,7 @@ describe('a run-history answer pending at a reconnect (review round 7)', () => {
         }
         return Response.json({ ok: true, result: { entries: [{ ts: dayStart + 3_600_000, status: 'ok' }] } });
       };
-      const { useCronRuns } = await import('@/features/attention/today/useCronRuns');
+      const { useCronRuns } = await import('@/features/workspace/hooks/useCronRuns');
       const job = { id: 'j1', name: 'Morning', enabled: true, lastRun: new Date(dayStart + 3_600_000).toISOString() };
       const { result } = renderHook(() => useCronRuns({
         active: true, crons: [job] as never, cronsStatus: { state: 'live', checkedAt: dayStart }, dayStart,

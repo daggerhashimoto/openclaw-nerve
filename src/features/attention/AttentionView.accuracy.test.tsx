@@ -47,7 +47,7 @@ vi.mock('./execApprovals', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./execApprovals')>();
   return { ...actual, useExecApprovals: () => approvalsMock() };
 });
-vi.mock('./today/useCronRuns', () => ({ useCronRuns: () => cronRunsMock() }));
+vi.mock('@/features/workspace/hooks/useCronRuns', () => ({ useCronRuns: () => cronRunsMock() }));
 
 function makeTask(overrides: Partial<KanbanTask> = {}): KanbanTask {
   return {

@@ -46,7 +46,7 @@ function others(lane: LaneBox, id: string): CardBox[] {
   return lane.cards.filter((card) => card.id !== id);
 }
 
-export function lastIndex(lane: LaneBox, id: string): number {
+function lastIndex(lane: LaneBox, id: string): number {
   return others(lane, id).length;
 }
 

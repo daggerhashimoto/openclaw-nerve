@@ -4,12 +4,12 @@ import { useSessionContext } from '@/contexts/SessionContext';
 import type { ProgressStep, StepState as PlanState } from '@/features/progress/cardModel';
 import { useProgressCard } from '@/features/progress/useProgressCard';
 import { RunRetryText } from '@/features/sessions/RunRetryText';
-import { getStatusMeta } from '@/features/sessions/statusUtils';
 import { isGranularLive } from '@/lib/paneState';
+import { liveWords } from './lib/taskWords';
 import type { TaskRunLink } from './types';
 
 /** More steps than this are said in words, "4 of 12". */
-export const MOST_STEPS = 8;
+const MOST_STEPS = 8;
 
 const DRAWN: Record<PlanState, StepState> = { completed: 'done', in_progress: 'now', pending: 'next' };
 
@@ -50,14 +50,13 @@ function PlanReader({ sessionKey, onSteps }: { sessionKey: string; onSteps: (ste
   return null;
 }
 
-/** The tool an agent uses now, or what it waits for, when its run has no plan. */
+/** What the agent does now, or what it waits for, when its run has no plan. */
 function LiveStep({ run }: { run: TaskRunLink }) {
   const { agentStatus } = useSessionContext();
   const state = (run.childSessionKey && agentStatus[run.childSessionKey]) || agentStatus[run.sessionKey];
   if (!state || !isGranularLive(state)) return null;
   if (state.retry) return <RunRetryText retry={state.retry} short className="type-small truncate" />;
-  const { name, text } = getStatusMeta(state);
-  const words = [name, text].filter(Boolean).join(' ');
+  const words = liveWords(state);
   return <span className="type-small truncate" title={words}>{words}</span>;
 }
 

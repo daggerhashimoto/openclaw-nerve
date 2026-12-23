@@ -11,7 +11,7 @@ import { useBoardPoll } from '../hooks/useBoardPoll';
 import { isFinished, lightOf, taskState } from '../lib/taskState';
 
 /** The server keeps this many links per task. */
-export const MOST_LINKS = 50;
+const MOST_LINKS = 50;
 const SHOWN_MATCHES = 5;
 
 interface TaskLinksProps {

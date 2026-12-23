@@ -1,8 +1,11 @@
 /** The sentences of a task's page: where it stands, and what moving it would do. */
+import { getStatusMeta } from '@/features/sessions/statusUtils';
+import { capitalized } from '@/lib/text/lists';
+import { daysFrom, formatDate } from '@/lib/timeWords';
+import type { GranularAgentState } from '@/types';
 import type { KanbanTask } from '../types';
 import type { TaskPerson } from './people';
 import { doneWhen, type TaskState } from './taskState';
-import { formatDate, daysFrom } from '@/lib/timeWords';
 
 export interface Standing {
   text: string;
@@ -41,4 +44,10 @@ export function dayWords(at: number, now: number): string {
 export function addedWords(task: Pick<KanbanTask, 'createdAt' | 'createdBy'>, now: number, nameOf: (id: string) => string): string {
   const by = task.createdBy === 'operator' ? 'you' : nameOf(task.createdBy.replace(/^agent:/, '').split(':')[0]);
   return `${dayWords(task.createdAt, now)}, by ${by}`;
+}
+
+/** What an agent does now, in the words the tool call came with. The tool's own name only without them. */
+export function liveWords(state: GranularAgentState): string {
+  const { name, text } = getStatusMeta(state);
+  return capitalized(text || name || '');
 }

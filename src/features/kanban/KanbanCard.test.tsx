@@ -99,9 +99,9 @@ describe('a card on the board', () => {
 
   it('shows the tool in use when there is no plan, and how long a run waits for its model', () => {
     const task = { ...working, id: 'plain', run: { ...running, childSessionKey: 'agent:ada:subagent:plain' } };
-    world.agentStatus = { 'agent:ada:subagent:plain': { status: 'THINKING', toolName: 'read', toolDescription: 'notes.md', since: 1 } satisfies GranularAgentState };
+    world.agentStatus = { 'agent:ada:subagent:plain': { status: 'THINKING', toolName: 'read', toolDescription: 'reading notes.md', since: 1 } satisfies GranularAgentState };
     const view = draw({ task });
-    expect(view.container).toHaveTextContent('read notes.md');
+    expect(view.container).toHaveTextContent('Reading notes.md');
     view.unmount();
     world.agentStatus = { 'agent:ada:subagent:plain': { status: 'THINKING', since: 1, retry: { message: 'Too many requests. Trying again.', retryAt: NOW + 30_000 } } };
     expect(draw({ task }).container).toHaveTextContent('Too many requests. Trying again.');

@@ -94,8 +94,9 @@ export function KanbanBoard({ board, onOpen, selectedId, reveal, onCreateTask, n
         // Escape puts the card back, and does nothing else
         data-owns-escape={carried ? '' : undefined}
         onFocus={(event) => {
-          // A card under the page of the open task comes out from under it
-          if (selectedId && !carried && event.target.matches('[data-card-open], [data-grip]')) event.target.closest('[data-card]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+          // Reached by keyboard, a card comes out from under the page of the open task. Under a pointer it stays.
+          if (!selectedId || carried || !event.target.matches(':focus-visible')) return;
+          event.target.closest('[data-card]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         }}
       >
         <div ref={lanes} className="board-lanes" style={{ '--lanes': boardColumns.length } as CSSProperties}>

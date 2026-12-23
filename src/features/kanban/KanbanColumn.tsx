@@ -7,7 +7,7 @@ import { DraggableCard } from './DraggableCard';
 import type { People } from './lib/people';
 import type { ShownTask } from './lib/taskState';
 
-export const CARDS_PER_PAGE = 50;
+const CARDS_PER_PAGE = 50;
 
 interface KanbanColumnProps {
   status: TaskStatus;

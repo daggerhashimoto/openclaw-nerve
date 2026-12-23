@@ -200,13 +200,19 @@ export function useTaskMoves({ rows, filtered, fetchTasks, laneTitle, nameOf, ca
     setPending((moves) => [...moves, { key, id: task.id, creationId: task.creationId, to: null, how: 'moves' }]);
     const sendNow = () => {
       if (!waiting.current.delete(key)) return;
-      taskRequests.remove(task.id).then(
+      // Somebody who starts or changes it while Undo is there keeps it
+      taskRequests.remove(task.id, versionOf(task)).then(
         async () => { if (await latest.current.fetchTasks({ silent: true }) === 'ok') drop(key); },
-        (err: unknown) => {
+        async (err: unknown) => {
+          // The card comes back as it is now, and only then is anything said
+          const read = latest.current.fetchTasks({ silent: true });
+          if (err instanceof TaskRequestError && err.code === 'version_conflict') await read;
           drop(key);
           // It was deleted elsewhere meanwhile, which is what was asked for
           if (err instanceof TaskRequestError && err.status === 404) return;
-          latest.current.tell({ text: refusalOf(err, 'The task was not deleted.').message });
+          latest.current.tell({ text: err instanceof TaskRequestError && err.code === 'version_conflict'
+            ? `“${task.title}” was changed by someone else meanwhile, so it was not deleted.`
+            : refusalOf(err, 'The task was not deleted.').message });
         },
       );
     };
@@ -219,7 +225,7 @@ export function useTaskMoves({ rows, filtered, fetchTasks, laneTitle, nameOf, ca
       },
       onGone: sendNow,
     });
-  }, [drop]);
+  }, [drop, versionOf]);
 
   useEffect(() => {
     const flush = () => {

@@ -939,11 +939,15 @@ export class KanbanStore {
 
   // ── Tasks: Delete ────────────────────────────────────────────────
 
-  async deleteTask(id: string, actor?: string): Promise<KanbanTask> {
+  /** `version`, when given, is the version of the task the operator saw: one that changed since is kept. */
+  async deleteTask(id: string, actor?: string, version?: number): Promise<KanbanTask> {
     return this.withStore(async () => {
       const data = await this.readRaw();
       const idx = data.tasks.findIndex((t) => t.id === id);
       if (idx === -1) throw new TaskNotFoundError(id);
+      if (version !== undefined && data.tasks[idx].version !== version) {
+        throw new VersionConflictError(data.tasks[idx].version, data.tasks[idx]);
+      }
 
       const [deleted] = data.tasks.splice(idx, 1);
       await this.writeRaw(data);

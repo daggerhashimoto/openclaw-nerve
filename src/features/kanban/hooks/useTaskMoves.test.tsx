@@ -35,7 +35,9 @@ function startServer(start: ShownTask[]) {
   vi.spyOn(taskRequests, 'execute').mockImplementation((id, { version }) => change(id, version, { status: 'in-progress', run: running }));
   vi.spyOn(taskRequests, 'approve').mockImplementation((id, { version }) => change(id, version, { status: 'done' }));
   vi.spyOn(taskRequests, 'reject').mockImplementation((id, { version }) => change(id, version, { status: 'todo', run: undefined }));
-  vi.spyOn(taskRequests, 'remove').mockImplementation((id) => {
+  vi.spyOn(taskRequests, 'remove').mockImplementation((id, version) => {
+    const found = server.rows.find((row) => row.id === id);
+    if (found && found.version !== version) return Promise.reject(new TaskRequestError(409, { error: 'version_conflict', latest: found }));
     server.rows = server.rows.filter((row) => row.id !== id);
     return Promise.resolve();
   });
@@ -226,8 +228,20 @@ describe('deleting', () => {
     const board = setUp([task('a')]);
     act(() => board.moves().remove(board.card('a')));
     await act(async () => { window.dispatchEvent(new Event('pagehide')); });
-    expect(taskRequests.remove).toHaveBeenCalledWith('a');
+    expect(taskRequests.remove).toHaveBeenCalledWith('a', 1);
     expect(board.toasts.at(-1)).toEqual({ text: 'Task deleted.' });
+  });
+
+  it('leaves a task that somebody started meanwhile, and says so', async () => {
+    const board = setUp([task('a')]);
+    act(() => board.moves().remove(board.card('a')));
+    const started = task('a', { status: 'in-progress', version: 2, run: running });
+    board.server.rows = [started];
+    await act(async () => { board.show([started]); });
+    expect(board.lane('in-progress')).toBe('');
+    await act(async () => { board.toasts[0].onGone!(); });
+    await waitFor(() => expect(said(board.toasts).at(-1)).toBe('“a” was changed by someone else meanwhile, so it was not deleted.'));
+    expect(board.lane('in-progress')).toBe('a');
   });
 
   it('brings the card back when the server would not', async () => {

@@ -47,7 +47,8 @@ describe('the requests of a task', () => {
 
   it('delete even while the page closes', async () => {
     const sent = answer(200, { ok: true });
-    await taskRequests.remove('one');
+    await taskRequests.remove('one', 3);
+    expect(sent.mock.lastCall?.[0]).toBe('/api/kanban/tasks/one?version=3');
     expect(sent.mock.lastCall?.[1]).toMatchObject({ method: 'DELETE', keepalive: true });
   });
 });

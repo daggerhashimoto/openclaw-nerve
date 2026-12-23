@@ -1117,6 +1117,13 @@ const approveSchema = z.object({
 const rejectSchema = z.object({
   note: z.string().min(1).max(5000),
   version: z.number().int().positive().optional(),
+  /** Starts the task's agent on the note in the same request. */
+  start: z.boolean().optional(),
+});
+
+const deleteQuerySchema = z.object({
+  /** The version of the task the operator saw; a task changed since stays on the board. */
+  version: z.coerce.number().int().positive().optional(),
 });
 
 const abortSchema = z.object({
@@ -1359,13 +1366,27 @@ app.delete('/api/kanban/tasks/:id', rateLimitGeneral, async (c) => {
   const store = getKanbanStore();
   const id = c.req.param('id');
 
+  // Older windows send none, and delete the task as it is now
+  const parsed = deleteQuerySchema.safeParse({ version: c.req.query('version') });
+  if (!parsed.success) {
+    return c.json({ error: 'validation_error', details: 'version: Expected a whole number above 0' }, 400);
+  }
+
   try {
-    const deleted = await store.deleteTask(id, 'operator');
+    const deleted = await store.deleteTask(id, 'operator', parsed.data.version);
     if (deleted.run?.status === 'running') {
       stopAgentOfRun(deleted);
     }
     return c.json({ ok: true });
   } catch (err) {
+    if (err instanceof VersionConflictError) {
+      return c.json({
+        error: 'version_conflict',
+        details: 'The task changed meanwhile, so it was not deleted.',
+        serverVersion: err.serverVersion,
+        latest: err.latest,
+      }, 409);
+    }
     if (err instanceof TaskNotFoundError) {
       return c.json({ error: 'not_found', details: err.message }, 404);
     }

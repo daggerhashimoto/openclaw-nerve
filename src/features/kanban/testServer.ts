@@ -38,7 +38,8 @@ export class TestServer {
     const { pathname, searchParams } = new URL(url, 'http://nerve.test');
     const method = init.method ?? 'GET';
     const [id, action] = pathname.replace(/^\/api\/kanban\/tasks\/?/, '').split('/').map(decodeURIComponent);
-    const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+    const asked = searchParams.get('version');
+    const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : asked ? { version: Number(asked) } : {};
     const what = `${method} ${[id, action].filter(Boolean).join('/')}`.trim();
     const isTask = pathname.startsWith('/api/kanban/tasks');
     if (isTask && method !== 'GET') this.sent.push({ what, body });
@@ -78,6 +79,7 @@ export class TestServer {
     if (!task) return { status: 404, body: { error: 'not_found' } };
     if (method === 'GET') return { status: 200, body: task };
     if (method === 'DELETE') {
+      if (body.version !== undefined && body.version !== task.version) return { status: 409, body: { error: 'version_conflict', latest: task } };
       this.tasks = this.tasks.filter((one) => one !== task);
       return { status: 200, body: { ok: true } };
     }

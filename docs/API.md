@@ -3585,9 +3585,15 @@ Update a task. Requires the current `version` for optimistic concurrency (CAS). 
 
 ### `DELETE /api/kanban/tasks/:id`
 
-Delete a task permanently. Works in any status and needs no `version`. It does not stop a running agent session.
+Delete a task permanently. Works in any status. A run that is under way is stopped, as when its card leaves In progress.
 
 **Rate limit:** General (60/min)
+
+**Query parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `version` | `number` | No | The version of the task you saw. A task that changed since is not deleted. Without it the task is deleted as it is |
 
 **Response:**
 
@@ -3599,6 +3605,8 @@ Delete a task permanently. Works in any status and needs no `version`. It does n
 
 | Status | Body | Condition |
 |--------|------|-------------|
+| 400 | `{ "error": "validation_error", "details": "..." }` | `version` is not a whole number above 0 |
+| 409 | `{ "error": "version_conflict", "details": "...", "serverVersion": 5, "latest": { ... } }` | The task changed since `version` |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
 
 ### `POST /api/kanban/tasks/:id/reorder`

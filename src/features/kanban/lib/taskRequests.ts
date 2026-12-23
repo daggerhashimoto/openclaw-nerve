@@ -111,9 +111,12 @@ export const taskRequests = {
     return send(pathOf(id, '/reject'), 'POST', seen);
   },
 
-  /** Sent when the time for Undo is over, which can be the moment the page closes. */
-  async remove(id: string): Promise<void> {
-    const res = await fetch(pathOf(id), { method: 'DELETE', keepalive: true });
+  /**
+   * Sent when the time for Undo is over, which can be the moment the page closes. A task that somebody
+   * changed after `version` stays.
+   */
+  async remove(id: string, version: number): Promise<void> {
+    const res = await fetch(`${pathOf(id)}?version=${version}`, { method: 'DELETE', keepalive: true });
     if (!res.ok) await answerOf(res);
   },
 };

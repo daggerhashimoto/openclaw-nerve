@@ -752,6 +752,21 @@ describe('DELETE /api/kanban/tasks/:id', () => {
     const res = await app.request('/api/kanban/tasks/missing', { method: 'DELETE' });
     expect(res.status).toBe(404);
   });
+
+  it('keeps a task that changed since the version it was deleted at', async () => {
+    const app = await buildApp();
+    const task = await createTask(app);
+    const changed = await (await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({ version: task.version, priority: 'high' }))).json() as KanbanTask;
+
+    const late = await app.request(`/api/kanban/tasks/${task.id}?version=${task.version}`, { method: 'DELETE' });
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({ error: 'version_conflict', serverVersion: changed.version, latest: { id: task.id, priority: 'high' } });
+    expect((await app.request(`/api/kanban/tasks/${task.id}`)).status).toBe(200);
+
+    expect((await app.request(`/api/kanban/tasks/${task.id}?version=soon`, { method: 'DELETE' })).status).toBe(400);
+    expect((await app.request(`/api/kanban/tasks/${task.id}?version=${changed.version}`, { method: 'DELETE' })).status).toBe(200);
+    expect((await app.request(`/api/kanban/tasks/${task.id}`)).status).toBe(404);
+  });
 });
 
 // ── POST /api/kanban/tasks/:id/reorder ───────────────────────────────

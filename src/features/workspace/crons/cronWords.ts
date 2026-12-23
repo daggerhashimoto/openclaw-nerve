@@ -159,7 +159,7 @@ export function headline(jobs: readonly CronJob[], { started, now }: { started: 
 // ─── When, in words ───
 
 /** When a cron runs that does not go by the clock. */
-export const OTHER_SCHEDULES: Partial<Record<CronJob['scheduleKind'], string>> = {
+const OTHER_SCHEDULES: Partial<Record<CronJob['scheduleKind'], string>> = {
   'on-exit': 'When a command has ended', stream: 'When a watched command reports something', event: 'When an event arrives',
 };
 

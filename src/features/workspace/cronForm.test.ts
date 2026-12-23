@@ -201,6 +201,21 @@ describe('saving an edit', () => {
       expect(save(raw, { deliveryMode: 'none' }).sent).toEqual({ delivery: { mode: 'none' }, payload: { kind: 'agentTurn', message: 'Look at the inbox.' } });
     });
 
+    it.each<[string, string, string, string]>([
+      ['a recipient with parentheses', 'Send the result using the message tool (channel=irc, target=#ops(team)). Keep the message concise. After sending, respond with only: NO_REPLY', 'irc', '#ops(team)'],
+      ['the first wording', 'After completing the task, send the result using the message tool (channel=whatsapp, target=+905551234567)', 'whatsapp', '+905551234567'],
+      ['a shorter wording', 'Send the result using the message tool (channel=slack, target=#daily). Keep the message short.', 'slack', '#daily'],
+    ])('knows the send line in %s, and keeps it word for word', (_, line, channel, to) => {
+      const raw = { ...rawJob('a private run'), payload: agentTurn({ message: `Look at the inbox.\n\n${line}` }) };
+      expect(cronFormOf(normalizeCronJob(raw))).toMatchObject({ message: 'Look at the inbox.', deliveryMode: 'announce', channel, to });
+      expect(save(raw, { message: 'Look twice.' }).sent).toEqual({ payload: { kind: 'agentTurn', message: `Look twice.\n\n${line}` } });
+    });
+
+    it('leaves a send line it cannot read in the prompt', () => {
+      const message = 'Look at the inbox.\n\nSend the result using the message tool to the team chat.';
+      expect(cronFormOf(normalizeCronJob({ ...rawJob('a private run'), payload: agentTurn({ message }) }))).toMatchObject({ message, deliveryMode: 'none' });
+    });
+
     it('takes a send line with other words after it for part of the prompt, so nothing hides or goes', () => {
       const message = 'Look at the inbox.\n\nSend the result using the message tool (channel=telegram, target=@sam). Then update the log file.';
       const raw = { ...rawJob('a private run'), payload: agentTurn({ message }) };

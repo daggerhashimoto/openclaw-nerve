@@ -1,7 +1,7 @@
 @import './workbench-night.css';
 
 /* A classic scrollbar takes space inside the viewport on desktop and small laptops. */
-#topbar-panel:has(.workspace-pane) { max-width: calc(100% - 1.067rem); }
+#topbar-panel:has(.side-panel) { max-width: calc(100% - 1.067rem); }
 
 /* Both the split rail and the phone sheet are sized by the space the workspace has. */
 .workspace-pane {
@@ -29,7 +29,7 @@
     height: 100%;
     max-height: 100%;
   }
-  & [role=tabpanel] { min-width: 0; overflow-wrap: anywhere; }
+  overflow-wrap: anywhere;
   & button:enabled { cursor: pointer; }
   & :is(button, a, [tabindex]):focus-visible { outline: 2px solid var(--color-ring); outline-offset: -2px; }
   & .shell-icon-button { min-width: var(--ws-hit); min-height: var(--ws-hit); padding: 0; }
@@ -48,7 +48,7 @@
     overflow-wrap: anywhere;
     overflow: hidden;
   }
-  & .ws-count, & .ws-tab-count, & .job-next, & .job-last {
+  & .ws-count, & .job-next, & .job-last {
     font: 450 var(--ws-small)/1.4 var(--font-mono);
     color: var(--ws-muted);
     font-variant-numeric: tabular-nums;
@@ -58,38 +58,6 @@
   & .ws-empty button { color: var(--ws-accent); min-height: var(--ws-hit); }
   & .ws-popover { border-radius: var(--ws-radius); }
   & .ws-popover button { min-height: var(--ws-hit); }
-
-  /* Four stable targets. A count changing during a poll must not nudge the other tabs. */
-  & .ws-tabs {
-    display: flex;
-    flex: none;
-    gap: 2px;
-    padding: .4rem .48rem .25rem;
-    background: var(--ws-tools);
-    & button {
-      flex: 1 1 0;
-      min-height: var(--ws-hit);
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: .32rem;
-      padding: .25rem 0;
-      font: 530 .86rem/1.2 var(--ws-face);
-      color: var(--ws-muted);
-      border-radius: var(--ws-radius);
-      transition: color 120ms, background-color 120ms;
-      &:hover { color: var(--ws-ink); background: var(--color-raised); }
-      &[aria-selected=true] {
-        background: var(--color-raised);
-        color: var(--color-foreground);
-        box-shadow: inset 0 0 0 1px var(--ws-edge);
-        font-weight: 640;
-        & svg { color: var(--ws-accent); }
-      }
-    }
-    & .ws-tab-count { font-size: .72rem; }
-  }
   & .ws-toolbar {
     display: flex;
     flex: none;
@@ -350,15 +318,12 @@
 }
 @container workspace (max-width: 23rem) {
   .workspace-pane {
-    & .ws-tabs button { position: relative; flex-direction: column; gap: .2rem; padding-block: .35rem; font-size: .8rem; }
-    & .ws-tab-count { position: absolute; top: .22rem; left: calc(50% + .63rem); font-size: .68rem; }
     & .ws-editor-bar button svg { display: none; }
   }
 }
 @container workspace (max-width: 18rem) {
   .workspace-pane {
     & .job-shortcuts, & .ws-toolbar .ws-new span { display: none; }
-    & .ws-tab-count { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
     & .ws-toolbar .ws-new { min-width: var(--ws-hit); padding: 0; }
     & .ws-editor-bar > div { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
     & .memory-row[data-memory=daily] .memory-main { flex-direction: column; align-items: start; gap: 0; }
@@ -367,8 +332,6 @@
 }
 @container workspace (max-width: 15rem) {
   .workspace-pane > * { --ws-gap: .55rem; }
-  .workspace-pane .ws-tabs { display: grid; grid-template-columns: 1fr 1fr; }
-  .workspace-pane .ws-tabs button { flex-direction: row; }
   .workspace-pane .ws-filter > svg { display: none; }
   .workspace-pane .memory-group { gap: .3rem; }
 }
@@ -379,8 +342,6 @@
     @media (hover: hover) and (pointer: fine) {
       &[data-compact=false] > * { --ws-hit: 34px; }
     }
-    & .ws-tabs { display: flex; }
-    & .ws-tabs button span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
     & .ws-toolbar { position: static; flex-wrap: wrap; justify-content: flex-end; gap: .15rem; }
     & .ws-toolbar > div:first-child, & .quick-total { flex-basis: 100%; }
     & .quick-total:empty { display: none; }

@@ -44,6 +44,7 @@ import { describeAgentParty } from '@/features/chat/agentMessages';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { ViewMode } from '@/features/command-palette/commands';
 import { ResizablePanels } from '@/components/ResizablePanels';
+import { RuleNode } from '@/components/ui/Diamond';
 import { Pane } from '@/components/ui/Pane';
 import { UpdateNotice } from '@/pwa/UpdateNotice';
 import { ConnectDialog } from '@/features/connect/ConnectDialog';
@@ -77,7 +78,7 @@ import type { OpenTarget } from '@/features/attention';
 import { jumpAttention } from '@/features/attention/attentionSegment';
 import { consumeIntroFlag } from '@/features/attention/attentionStorage';
 import { getInitialViewMode } from '@/features/attention/initialViewMode';
-import type { TabId } from '@/features/workspace/WorkspaceTabs';
+import { PANEL_WIDTH, PANEL_LEAST, AGENTS_WIDTH, useSidePanelState, widestPanel, type PanelTab } from '@/features/workspace/sidePanelState';
 import type { OpenSettingsRequest } from '@/features/models/types';
 import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/features/beads';
 import { isRawAssetFile } from '@/features/file-browser/utils/fileTypes';
@@ -191,6 +192,8 @@ function nextOpenRequestNonce(): number {
 }
 
 const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
+/** What a canvas preview takes of the room it shares with the chat, until the operator drags its edge. */
+const CANVAS_SHARE = 0.53;
 /** Recent file changes kept for the tree and the Config tab; each handles those it has not seen yet. */
 const MAX_RECENT_FILE_CHANGES = 500;
 /** The chat panel with what changes on every streamed frame, read here so the shell does not render with it. */
@@ -210,7 +213,7 @@ export default function App({ onLogout }: AppProps) {
 
   // Session state
   const {
-    sessions, sessionsLoading, sessionsReady, sessionsStale, currentSession, setCurrentSession,
+    sessions, sessionsReady, sessionsError, sessionsErrorReason, sessionsStale, currentSession, setCurrentSession,
     busyState, agentStatus, streamedTokens, unreadSessions, markSessionRead, replyMarkers, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     agentName, identityNames, defaultSessionKey,
   } = useSessionContext();
@@ -366,14 +369,15 @@ export default function App({ onLogout }: AppProps) {
     sttProvider, setSttProvider, sttInputMode, setSttInputMode, sttModel, setSttModel,
     wakeWordEnabled, handleToggleWakeWord, handleWakeWordState,
     liveTranscriptionPreview, toggleLiveTranscriptionPreview,
-    panelRatio, setPanelRatio,
     theme, setTheme, setFont,
     kanbanVisible,
     modelsVisible,
     commandPaletteButtonVisible,
     performanceMode,
     showSystemResources,
+    fontSize,
   } = useSettings();
+  const sidePanel = useSidePanelState();
 
   const night = theme === 'workbench-night';
 
@@ -580,7 +584,6 @@ export default function App({ onLogout }: AppProps) {
   useEffect(() => {
     if (!openingChat && uiSoundVolume > 0) warmSounds();
   }, [openingChat, uiSoundVolume]);
-  const [backgroundCronCount, setBackgroundCronCount] = useState<number | null | undefined>(null);
   // Attention stays mounted once it has been shown, so its scroll and frozen order survive a visit elsewhere
   const [attentionMounted, setAttentionMounted] = useState(() => viewMode === 'attention');
   const [chatMounted, setChatMounted] = useState(() => viewMode === 'chat');
@@ -606,7 +609,7 @@ export default function App({ onLogout }: AppProps) {
 
   // Dashboard data (extracted hook) — single SSE connection handles all events.
   // On compact Desk boot, memories and workspace are off-screen until Chat or the workspace drawer opens.
-  const { memories, memoriesLoading, memoriesFailed, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
+  const { memories, memoriesLoading, memoriesFailed, memoriesError, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onServerEvent: handleServerEvent,
@@ -623,7 +626,6 @@ export default function App({ onLogout }: AppProps) {
   const [isMobileTopBarHidden, setIsMobileTopBarHidden] = useState(false);
   const [topBarHeight, setTopBarHeight] = useState<number | null>(null);
   const topBarContainerRef = useRef<HTMLDivElement>(null);
-  const [desktopRightPanelWidth, setDesktopRightPanelWidth] = useState<number | null>(null);
   const chatPanelRef = useRef<ChatPanelHandle>(null);
   const pendingAddToChatRef = useRef<Array<{
     path: string;
@@ -682,7 +684,7 @@ export default function App({ onLogout }: AppProps) {
   // Only an explicit link may open Tasks while its chip is hidden.
   const [forcedKanbanView, setForcedKanbanView] = useState(viewMode === 'kanban' && !kanbanVisible);
   const [workspaceFocusRequest, setWorkspaceFocusRequest] = useState<{
-    tab: TabId; cronId?: string; memory?: { agent: string; item: Memory }; nonce: number;
+    tab: PanelTab; cronId?: string; memory?: { agent: string; item: Memory }; nonce: number;
   } | null>(null);
   if (workspaceFocusRequest?.memory && (!night || workspaceFocusRequest.memory.agent !== workspaceAgentId)) {
     setWorkspaceFocusRequest(null);
@@ -1104,6 +1106,12 @@ export default function App({ onLogout }: AppProps) {
   const canvas = useCanvas(currentSession, currentSessionData?.sessionId, viewMode === 'chat',
     isCompactLayout && (scratchpad.captureOpen || Boolean(incomingCall || voiceCallTarget)), workspaceAgentId);
   const preview = canvas.visible ? <CanvasPanel key={JSON.stringify([canvas.agentId, canvas.path])} path={canvas.path} agentId={canvas.agentId} compact={isCompactLayout} close={canvas.close} /> : null;
+  // The panel fills the window: Files and the chat step out of sight, and stay mounted
+  const wholePanel = sidePanel.whole && !preview && !isCompactLayout;
+  const workspaceAgentName = useMemo(() => {
+    const root = sessions.find((session) => getSessionKey(session) === `agent:${workspaceAgentId}:main`);
+    return getAgentDisplayName(root, workspaceAgentId, agentName);
+  }, [sessions, workspaceAgentId, agentName]);
   const contextTokens = currentSessionData?.totalTokens;
   const contextLimit = currentSessionData?.contextTokens || getContextLimit(model);
 
@@ -1245,14 +1253,17 @@ export default function App({ onLogout }: AppProps) {
     setActiveTab('chat');
   }, [currentSession, workspaceAgentId, setActiveTab]);
 
+  const { setWhole: setWholePanel } = sidePanel;
   const switchSession = useCallback((key: string, showChat = true) => (
     requestWorkspaceTransition(key, getWorkspaceSwitchLabel(key), async () => {
+      // A chat that was opened must be seen
+      if (showChat) setWholePanel(false);
       const sameWorkspace = getWorkspaceAgentId(key) === workspaceAgentId;
       pendingChat.current = showChat && !sameWorkspace ? key : null;
       if (showChat && sameWorkspace) setActiveTab('chat');
       setCurrentSession(key);
     })
-  ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, workspaceAgentId]);
+  ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, setWholePanel, workspaceAgentId]);
 
   // Rows of the transcript keep this one, so it stays the same when the session list changes.
   const switchSessionRef = useRef(switchSession);
@@ -1434,7 +1445,7 @@ export default function App({ onLogout }: AppProps) {
 
   const [hiddenRows] = useHiddenRows();
   const nextUnread = useMemo(() => {
-    if (!night || !Object.keys(unreadSessions ?? {}).length) return;
+    if (!Object.keys(unreadSessions ?? {}).length) return;
     const tree = buildAgentSidebarTree(sessions, { pinnedKeys });
     const rows = flattenAllTreeNodes(pruneHiddenRows(tree, hiddenRows, currentSession).visible);
     const at = rows.findIndex(row => row.key === currentSession);
@@ -1442,8 +1453,7 @@ export default function App({ onLogout }: AppProps) {
       const key = rows[(at + step) % rows.length].key;
       if (key !== currentSession && unreadSessions[key]) return key;
     }
-  }, [night, sessions, pinnedKeys, unreadSessions, currentSession, hiddenRows]);
-  const nightSessions = night ? { night, nextUnread, onMarkRead: markSessionRead, replyMarkers } : {};
+  }, [sessions, pinnedKeys, unreadSessions, currentSession, hiddenRows]);
 
   // Global keyboard shortcuts
   useKeyboardShortcuts([
@@ -1745,122 +1755,75 @@ export default function App({ onLogout }: AppProps) {
     </OpenCanvas.Provider>
   ) : null;
 
-  const renderRightPanels = (onSelect: (key: string) => Promise<void> | void) => (
-    <div className="nerve-right-stack flex-1 flex flex-col min-h-0 bg-background">
-      <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden border-b border-border">
-        <PanelErrorBoundary name="Sessions">
-          <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
-            <SessionList
-              {...nightSessions}
-              sessions={sessions}
-              currentSession={currentSession}
-              busyState={busyState}
-              awaitingSessions={awaitingSessions}
-              agentStatus={agentStatus}
-              streamedTokens={streamedTokens}
-              unreadSessions={unreadSessions}
-              onSelect={onSelect}
-              onPrefetch={prefetchHistory}
-              onRefresh={refreshSessions}
-              onDelete={deleteSession}
-              onRemoveAgent={handleRemoveAgent}
-              getAgentRemovalInfo={getAgentRemovalInfo}
-              onSpawn={handleSpawnSession}
-              onRename={renameSession}
-              onAbort={intervention?.canStop ? handleAbort : undefined}
-              onOpenModels={canShowModels ? openAgentModels : undefined}
-              isLoading={sessionsLoading}
-              isStale={sessionsStale}
-              agentName={agentName}
-            />
-          </Suspense>
-        </PanelErrorBoundary>
-      </div>
-      <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden">
-        <PanelErrorBoundary name="Workspace">
-          <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
-            <WorkspacePanel
-              backgroundCronCount={viewMode === 'chat' ? backgroundCronCount : undefined}
-              workspaceAgentId={workspaceAgentId}
-              memories={memories}
-              onRefreshMemories={refreshMemories}
-              memoriesLoading={memoriesLoading}
-              memoriesFailed={memoriesFailed}
-              remoteWorkspace={remoteWorkspace}
-              onOpenBoard={() => setViewMode('kanban')}
-              onOpenTask={openTaskInBoard}
-              onOpenCronModels={canShowModels ? openCronModels : undefined}
-              focusRequest={workspaceFocusRequest}
-              fileChanges={fileChanges}
-            />
-          </Suspense>
-        </PanelErrorBoundary>
-      </div>
-    </div>
+  const renderAgents = (closePanel?: () => void) => (
+    <SessionList
+      sessions={sessions}
+      currentSession={currentSession}
+      busyState={busyState}
+      awaitingSessions={awaitingSessions}
+      agentStatus={agentStatus}
+      currentRunStartedAt={runStartedAt}
+      streamedTokens={streamedTokens}
+      unreadSessions={unreadSessions}
+      replyMarkers={replyMarkers}
+      onMarkRead={markSessionRead}
+      nextUnread={nextUnread}
+      onSelect={closePanel ? (key) => {
+        closePanel();
+        handleSessionChange(key);
+      } : handleSessionChange}
+      onPrefetch={prefetchHistory}
+      onRetry={refreshSessions}
+      onDelete={deleteSession}
+      onRemoveAgent={handleRemoveAgent}
+      getAgentRemovalInfo={getAgentRemovalInfo}
+      onSpawn={handleSpawnSession}
+      onRename={renameSession}
+      onAbort={intervention?.canStop ? handleAbort : undefined}
+      onOpenModels={!canShowModels ? undefined : closePanel ? (agentId) => {
+        closePanel();
+        openAgentModels(agentId);
+      } : openAgentModels}
+      isReady={sessionsReady}
+      loadError={sessionsError ? sessionsErrorReason || 'Failed to load agents' : null}
+      isStale={sessionsStale}
+      agentName={agentName}
+      compact={Boolean(closePanel)}
+    />
   );
 
-  // What opens another room from a dropdown closes it, so the room is not left under it
-  const compactSessionsPanel = (closePanel: () => void) => (
-    <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
-      <PanelErrorBoundary name="Sessions">
-        <SessionList
-          {...nightSessions}
-          sessions={sessions}
-          currentSession={currentSession}
-          busyState={busyState}
-          awaitingSessions={awaitingSessions}
-          agentStatus={agentStatus}
-          streamedTokens={streamedTokens}
-          unreadSessions={unreadSessions}
-          onSelect={(key) => {
-            closePanel();
-            handleSessionChange(key);
-          }}
-          onPrefetch={prefetchHistory}
-          onRefresh={refreshSessions}
-          onDelete={deleteSession}
-          onRemoveAgent={handleRemoveAgent}
-          getAgentRemovalInfo={getAgentRemovalInfo}
-          onSpawn={handleSpawnSession}
-          onRename={renameSession}
-          onAbort={intervention?.canStop ? handleAbort : undefined}
-          onOpenModels={canShowModels ? (agentId) => {
-            closePanel();
-            openAgentModels(agentId);
-          } : undefined}
-          isLoading={sessionsLoading}
-          isStale={sessionsStale}
-          agentName={agentName}
-          compact
-        />
-      </PanelErrorBoundary>
-    </Suspense>
-  );
-
-  const compactWorkspacePanel = (closePanel: () => void) => (
-    <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
-      <PanelErrorBoundary name="Workspace">
+  /** What opens another room or view from the panel under the top bar closes it, so it is not left over the room. */
+  const renderSidePanel = (compact: { opensAt: 'agents' | 'wide'; close: () => void } | null) => (
+    <PanelErrorBoundary name="Side panel">
+      <Suspense fallback={<div className="flex-1" />}>
         <WorkspacePanel
-          backgroundCronCount={viewMode === 'chat' ? backgroundCronCount : undefined}
+          agents={renderAgents(compact?.close)}
           workspaceAgentId={workspaceAgentId}
+          workspaceAgentName={workspaceAgentName}
           memories={memories}
           onRefreshMemories={refreshMemories}
           memoriesLoading={memoriesLoading}
           memoriesFailed={memoriesFailed}
+          memoriesError={memoriesError}
           remoteWorkspace={remoteWorkspace}
-          compact
+          compact={compact !== null}
+          opensAt={compact?.opensAt}
           onOpenBoard={() => setViewMode('kanban')}
           onOpenTask={openTaskInBoard}
           onOpenCronModels={canShowModels ? (cronId) => {
-            closePanel();
+            compact?.close();
             openCronModels(cronId);
           } : undefined}
           focusRequest={workspaceFocusRequest}
           fileChanges={fileChanges}
         />
-      </PanelErrorBoundary>
-    </Suspense>
+      </Suspense>
+    </PanelErrorBoundary>
   );
+  const renderRightPanels = () => renderSidePanel(null);
+  // Two buttons of the compact top bar lead to the same panel, one of them to its first tab
+  const compactSessionsPanel = (close: () => void) => renderSidePanel({ opensAt: 'agents', close });
+  const compactWorkspacePanel = (close: () => void) => renderSidePanel({ opensAt: 'wide', close });
 
   // Attention, Tasks and Models take the whole main area: no file column, chat or side panels
   const fullAreaView = viewMode !== 'chat';
@@ -2086,7 +2049,7 @@ export default function App({ onLogout }: AppProps) {
       <main id="main-content" tabIndex={-1} className="nerve-shell-main flex-1 flex overflow-hidden min-h-0 outline-none">
         {/* File tree: desktop inline, mobile drawer */}
         {workspaceAgentId && !isCompactLayout && chatMounted && (
-          <div className={`nerve-col-left ${fullAreaView ? 'hidden' : fileBrowserCollapsed ? 'contents' : 'h-full min-h-0 bg-background'}`}>
+          <div className={`nerve-col-left ${fullAreaView || wholePanel ? 'hidden' : fileBrowserCollapsed ? 'contents' : 'h-full min-h-0 bg-background'}`}>
             <PanelErrorBoundary name="File Explorer">
               <Suspense fallback={fileBrowserCollapsed ? null : <LoadingStatus label="Loading files" />}>
               <FileTreePanel
@@ -2161,7 +2124,7 @@ export default function App({ onLogout }: AppProps) {
         {viewMode !== 'attention' && !openingChat && (
           <SilentBoundary name="BoardFleetReader">
             <Suspense fallback={null}>
-              <BoardFleetReader active kanbanEnabled={kanbanVisible} onCronCount={setBackgroundCronCount} />
+              <BoardFleetReader active kanbanEnabled={kanbanVisible} />
             </Suspense>
           </SilentBoundary>
         )}
@@ -2229,19 +2192,34 @@ export default function App({ onLogout }: AppProps) {
           ) : (
             <div style={{ display: fullAreaView ? 'none' : 'contents' }}>
               <ResizablePanels
-                leftPercent={preview ? canvas.ratio : panelRatio}
-                onResize={preview ? canvas.setRatio : setPanelRatio}
-                minLeftPercent={30}
-                maxLeftPercent={85}
-                rightWidthPx={!preview && fileBrowserCollapsed ? desktopRightPanelWidth : null}
-                onRightWidthChange={preview || fileBrowserCollapsed ? undefined : setDesktopRightPanelWidth}
-                leftClassName="nerve-col-center boot-panel overflow-hidden bg-background"
-                rightClassName="nerve-col-right boot-panel flex flex-col bg-background"
+                column={preview ? {
+                  width: canvas.width,
+                  usual: room => room * CANVAS_SHARE,
+                  least: room => room * 0.15,
+                  most: room => room * 0.7,
+                  onChange: canvas.setWidth,
+                } : sidePanel.tab === 'agents' ? {
+                  width: AGENTS_WIDTH, usual: () => AGENTS_WIDTH, least: () => AGENTS_WIDTH, most: () => AGENTS_WIDTH,
+                } : {
+                  width: sidePanel.width, usual: () => PANEL_WIDTH, least: () => PANEL_LEAST, most: widestPanel, onChange: sidePanel.setWidth,
+                }}
+                whole={wholePanel}
+                textSize={fontSize}
+                edgeLabel={preview ? 'Preview width' : 'Panel width'}
+                nodes={(
+                  <>
+                    <RuleNode className="left-[-0.5px] top-[-0.5px]" />
+                    <RuleNode className="left-[-0.5px] top-[calc(59*var(--u)+0.5px)]" />
+                    <RuleNode className="left-[-0.5px] top-[calc(100%+0.5px)]" />
+                  </>
+                )}
+                leftClassName="nerve-col-center boot-panel bg-background"
+                rightClassName="nerve-col-right boot-panel bg-background"
                 left={<Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>}
                 right={(
                   <>
                     {preview}
-                    <div className={preview ? 'hidden' : 'contents'}>{renderRightPanels(handleSessionChange)}</div>
+                    <div className={preview ? 'hidden' : 'contents'}>{renderRightPanels()}</div>
                   </>
                 )}
               />

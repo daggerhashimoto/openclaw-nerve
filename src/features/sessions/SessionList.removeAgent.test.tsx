@@ -28,7 +28,6 @@ function renderSessionList(
       currentSession=""
       busyState={{}}
       onSelect={() => {}}
-      onRefresh={() => {}}
       onDelete={async () => {}}
       onRemoveAgent={onRemoveAgent}
       getAgentRemovalInfo={getAgentRemovalInfo}
@@ -39,7 +38,7 @@ function renderSessionList(
 
 /** The row that shows `label`: its select button's parent holds the row's actions. */
 function rowOf(label: string): HTMLElement {
-  return screen.getByText(label).closest('button')!.parentElement!;
+  return screen.getByText(label).closest<HTMLElement>('.agents-row')!;
 }
 
 function openRemoveFor(label: string) {
@@ -57,7 +56,7 @@ describe('SessionList remove agent', () => {
     renderSessionList(OPS_TREE, vi.fn(async () => {}));
 
     expect(screen.getAllByTitle('Remove agent')).toHaveLength(2);
-    expect(screen.getAllByTitle('Delete session')).toHaveLength(2);
+    expect(screen.getAllByTitle('Delete')).toHaveLength(2);
   });
 
   it('removes the agent keeping its files by default', async () => {
@@ -114,11 +113,11 @@ describe('SessionList remove agent', () => {
       screen.getByRole('button', { name: 'Remove agent' }).click();
     });
     await act(async () => {
-      screen.getByRole('button', { name: 'Removing...' }).click();
+      screen.getByRole('button', { name: 'Remove agent' }).click();
     });
 
     expect(onRemoveAgent).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Removing...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove agent' })).toHaveAttribute('aria-busy', 'true');
   });
 
   it('shows the workspace and says it stays when it sits inside another agent workspace', async () => {
@@ -171,7 +170,7 @@ describe('SessionList remove agent', () => {
     const onRemoveAgent = vi.fn(async () => {});
     renderSessionList(ONE_AGENT_ROW, onRemoveAgent, vi.fn(async () => ({ path: '/home/me/.openclaw/workspace', isOnlyAgent: true })));
 
-    openRemoveFor('Agent (main)');
+    openRemoveFor('Agent');
 
     expect(await screen.findByText(/The only agent cannot be removed/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove agent' })).toBeDisabled();
@@ -182,7 +181,7 @@ describe('SessionList remove agent', () => {
     const getAgentRemovalInfo = vi.fn(async () => ({ path: '/home/me/.openclaw/workspace', isOnlyAgent: false }));
     renderSessionList(ONE_AGENT_ROW, onRemoveAgent, getAgentRemovalInfo);
 
-    openRemoveFor('Agent (main)');
+    openRemoveFor('Agent');
     await waitFor(() => expect(getAgentRemovalInfo).toHaveBeenCalledWith('main'));
     expect(await screen.findByText('/home/me/.openclaw/workspace')).toBeInTheDocument();
     expect(screen.queryByText(/The only agent cannot be removed/)).not.toBeInTheDocument();

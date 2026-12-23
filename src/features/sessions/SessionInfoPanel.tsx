@@ -1,74 +1,55 @@
-import { memo, useState, useRef, useEffect, useCallback } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
 import { contextPercent, fmtK } from '@/lib/formatting';
 import { DEFAULT_CONTEXT_LIMIT } from '@/lib/constants';
 import { cn } from '@/lib/utils';
-import { Pane } from '@/components/ui/Pane';
+import { useMinute } from '@/hooks/useMinute';
+import { formatDayClock } from '@/lib/timeWords';
 import { isSessionLive, paneStateFor, paneStateLabel } from '@/lib/paneState';
 import { getRootAgentId } from './sessionKeys';
 import { getSessionType } from './sessionTree';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 import { ProgressPreview } from '@/features/progress/ProgressPreview';
 
-/* ─── Helpers ────────────────────────────────────────────────────── */
-
-function relativeTime(timestamp: number | string | undefined): string {
-  if (!timestamp) return 'unknown';
-  const ms =
-    typeof timestamp === 'string' ? new Date(timestamp).getTime() : timestamp;
-  const diff = Date.now() - ms;
-  if (diff < 60_000) return 'just now';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-  return `${Math.floor(diff / 86_400_000)}d ago`;
-}
-
-/* ─── Types ──────────────────────────────────────────────────────── */
+/** How long the pointer or the focus rests on a row before its card opens. */
+const OPEN_AFTER_MS = 500;
 
 interface SessionInfoPanelProps {
   session: Session;
   running?: boolean;
-  children: React.ReactNode;
+  /** The start of a reply nobody has read. */
+  preview?: string;
+  /** What it does right now, in words, while it works. */
+  doing?: ReactNode;
+  /** Its tokens with what it has written in this run, when that is more than its total. */
+  tokens?: number;
+  className?: string;
+  children: ReactNode;
 }
 
-/* ─── Row sub-component ──────────────────────────────────────────── */
-
-function InfoRow({
-  label,
-  value,
-  mono = false,
-}: {
-  label: string;
-  value: React.ReactNode;
-  /** Measurements (token counts, times) set in mono with tabular figures. */
-  mono?: boolean;
-}) {
+function InfoRow({ label, value, mono = false }: { label: string; value: ReactNode; /** Counts and times. */ mono?: boolean }) {
   return (
-    <div className="flex min-h-6 items-center justify-between gap-3">
-      <span className="shrink-0 text-[0.8rem] text-muted-foreground">
-        {label}
-      </span>
-      <span className={cn(
-        'truncate text-right text-[0.8rem] text-foreground',
-        mono && 'font-mono tabular',
-      )}>
-        {value}
-      </span>
+    <div className="chat-card-row">
+      <span className="type-small shrink-0">{label}</span>
+      <span className={cn('min-w-0 truncate text-right', mono ? 'type-mono text-foreground' : 'type-small text-foreground')}>{value}</span>
     </div>
   );
 }
 
-/* ─── Main component ─────────────────────────────────────────────── */
-
-/** Detail panel showing metadata for the selected session. */
+/**
+ * A row of the agents list and the card that opens beside the panel when the pointer or the focus
+ * rests on it: the reply nobody has read, its model, its tokens and what it does. The row itself
+ * only has room for one word, so what it leaves out is here.
+ */
 export const SessionInfoPanel = memo(function SessionInfoPanel({
-  session,
-  running: runningProp,
-  children,
+  session, running: runningProp, preview, doing, tokens, className, children,
 }: SessionInfoPanelProps) {
   const [hover, setHover] = useState<'idle' | 'pending' | 'open'>('idle');
+  const now = useMinute();
   const triggerRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const hovering = hover !== 'idle';
   const open = hover === 'open';
   const dismiss = useCallback(() => setHover('idle'), []);
@@ -81,7 +62,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
     if (!pending) return;
     const timer = setTimeout(() => {
       setHover(current => current === 'pending' ? 'open' : current);
-    }, 500);
+    }, OPEN_AFTER_MS);
     return () => clearTimeout(timer);
   }, [pending]);
 
@@ -96,13 +77,46 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
     };
     document.addEventListener('pointermove', handleMove, true);
     document.addEventListener('keydown', handleKey);
+    // The card stands beside a place in the list, so it goes when the list moves
+    const handleScroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(triggerRef.current)) dismiss();
+    };
+    document.addEventListener('scroll', handleScroll, true);
     window.addEventListener('blur', dismiss);
     return () => {
       document.removeEventListener('pointermove', handleMove, true);
       document.removeEventListener('keydown', handleKey);
+      document.removeEventListener('scroll', handleScroll, true);
       window.removeEventListener('blur', dismiss);
     };
   }, [hovering, dismiss]);
+
+  // Beside the panel, level with the row, so it covers no other row. Without room there, under the row.
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    const trigger = triggerRef.current;
+    if (!open || !card || !trigger) return;
+    const place = () => {
+      const row = trigger.getBoundingClientRect();
+      const panel = trigger.closest('.side-panel')?.getBoundingClientRect() ?? row;
+      const { offsetWidth: width, offsetHeight: height } = card;
+      const beside = panel.left - width - 12;
+      const roomBeside = beside >= 8;
+      const left = roomBeside ? beside : Math.max(8, Math.min(row.left, window.innerWidth - width - 8));
+      const top = Math.max(8, Math.min(roomBeside ? row.top - 6 : row.bottom + 4, window.innerHeight - height - 14));
+      // A gutter kept for the page's scrollbar moves the place that left: 0 names
+      card.style.left = '0';
+      card.style.top = '0';
+      const origin = card.getBoundingClientRect();
+      card.style.left = `${left - origin.left}px`;
+      card.style.top = `${top - origin.top}px`;
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(place);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [open]);
 
   /* For cron/subagent sessions, resolve the actual model used */
   const [actualModel, setActualModel] = useState<string | null>(null);
@@ -150,91 +164,55 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
   }, [open, sessionKey, sessionType]);
 
   /* Derived values */
-  const model = actualModel ?? session.model ?? 'unknown';
+  const model = actualModel ?? session.model;
   const thinking = session.thinking ?? session.thinkingLevel;
-  const totalTok = session.totalTokens;
+  const totalTok = session.totalTokens == null ? undefined : Math.max(session.totalTokens, tokens ?? 0);
   const ctxTok = session.contextTokens || DEFAULT_CONTEXT_LIMIT;
   const pct = contextPercent(totalTok, ctxTok);
   const running = runningProp ?? isSessionLive(session);
-  const paneState = paneStateFor({ running });
-  const status = paneStateLabel(paneState);
-  const lastActive = session.updatedAt ?? session.lastActivity;
+  const status = paneStateLabel(paneStateFor({ running }));
+  const lastActivity = session.updatedAt ?? session.lastActivity;
+  const lastActive = lastActivity === undefined ? NaN : new Date(lastActivity).getTime();
 
   return (
     <div
       ref={triggerRef}
-      className="relative flex-1 min-w-0"
+      className={cn('relative min-w-0', className)}
       onMouseEnter={() => setHover(current => current === 'idle' ? 'pending' : current)}
       onMouseLeave={dismiss}
       onPointerCancel={dismiss}
+      onFocus={(event: FocusEvent<HTMLElement>) => {
+        // The keyboard's focus rests here. The one a press leaves behind says nothing.
+        if (event.target.matches(':focus-visible')) setHover(current => current === 'idle' ? 'pending' : current);
+      }}
+      onBlur={dismiss}
     >
-      {/* Trigger */}
-      <div className="cursor-default min-w-0 overflow-hidden">
-        {children}
-      </div>
+      {children}
 
-      {/* Panel */}
-      {open && (
-        <div
-          className="pointer-events-none absolute left-0 top-full z-50 mt-1 w-60 rounded-[3px] border border-border bg-popover text-popover-foreground nerve-menu-shadow"
-        >
-          <div className="px-3 py-2">
-            {/* Model */}
-            <InfoRow label="Model" value={model} />
-
-            {/* Thinking */}
-            {thinking && <InfoRow label="Thinking" value={thinking} />}
-
-            {/* Tokens with a 2px context track (real data, neutral) */}
-            {totalTok != null && pct != null && (
-              <div className="pb-1">
-                <InfoRow
-                  label="Tokens"
-                  mono
-                  value={`${fmtK(totalTok)} / ${fmtK(ctxTok)} (${pct}%)`}
-                />
-                <div className="h-[2px] w-full overflow-hidden rounded-[1px] bg-border" aria-hidden="true">
-                  <div className="h-full bg-muted-foreground" style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-            )}
-
-            {/* Input / Output breakdown */}
-            {(session.inputTokens != null ||
-              session.outputTokens != null) && (
-              <InfoRow
-                label="In / out"
-                mono
-                value={`${session.inputTokens != null ? fmtK(session.inputTokens) : 'n/a'} / ${session.outputTokens != null ? fmtK(session.outputTokens) : 'n/a'}`}
-              />
-            )}
-
-            {/* Last active */}
-            <InfoRow label="Last active" value={relativeTime(lastActive)} />
-
-            {/* Channel */}
-            {session.channel && (
-              <InfoRow label="Channel" value={session.channel} />
-            )}
-
-            {/* Status */}
-            <div className="flex min-h-6 items-center justify-between gap-3">
-              <span className="shrink-0 text-[0.8rem] text-muted-foreground">
-                Status
-              </span>
-              <span
-                className={cn(
-                  'flex items-center gap-1.5 text-[0.8rem]',
-                  running ? 'text-live-text' : 'text-muted-foreground',
-                )}
-              >
-                <Pane state={paneState} size="sm" />
-                {status}
-              </span>
-            </div>
-            {running && sessionType !== 'subagent' && <ProgressPreview session={session} />}
-          </div>
-        </div>
+      {open && createPortal(
+        <div ref={cardRef} className="chat-card surface-float">
+          {preview && <p className="chat-card-reply type-text">{preview}</p>}
+          <InfoRow label="Model" value={model ?? 'Not known'} />
+          {thinking && <InfoRow label="Thinking" value={thinking} />}
+          {totalTok != null && pct != null && (
+            <>
+              <InfoRow label="Tokens" mono value={`${fmtK(totalTok)} / ${fmtK(ctxTok)} (${pct}%)`} />
+              <div className="chat-card-context" aria-hidden="true"><span style={{ width: `${pct}%` }} /></div>
+            </>
+          )}
+          {(session.inputTokens != null || session.outputTokens != null) && (
+            <InfoRow
+              label="In and out"
+              mono
+              value={`${session.inputTokens != null ? fmtK(session.inputTokens) : 'n/a'} / ${session.outputTokens != null ? fmtK(session.outputTokens) : 'n/a'}`}
+            />
+          )}
+          {Number.isFinite(lastActive) && <InfoRow label="Last active" mono value={formatDayClock(lastActive, now)} />}
+          {session.channel && <InfoRow label="Channel" value={session.channel} />}
+          <InfoRow label="Now" value={running && doing ? doing : status} />
+          {running && sessionType !== 'subagent' && <ProgressPreview session={session} />}
+        </div>,
+        document.body,
       )}
     </div>
   );

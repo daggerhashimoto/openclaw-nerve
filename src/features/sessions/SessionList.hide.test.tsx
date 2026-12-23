@@ -25,7 +25,7 @@ const fetchMock = vi.fn<(url: string) => Promise<Response>>();
 
 function renderList(currentSession = '') {
   return render(
-    <SessionList sessions={SESSIONS} currentSession={currentSession} busyState={{}} onSelect={() => {}} onRefresh={() => {}} />,
+    <SessionList sessions={SESSIONS} currentSession={currentSession} busyState={{}} onSelect={() => {}} />,
   );
 }
 
@@ -56,7 +56,7 @@ describe('SessionList hiding', () => {
     const dialog = openDialog();
     fireEvent.click(within(dialog).getByRole('switch', { name: /All subagents/ }));
     expect(screen.queryByText('Scout')).not.toBeInTheDocument();
-    expect(screen.getByText('5 · 1 hidden')).toBeInTheDocument();
+    expect(screen.getByTitle('1 hidden. Choose what to hide')).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(HIDDEN_ROWS_STORAGE_KEY) ?? '{}')).toMatchObject({ subagents: true });
   });
 
@@ -66,7 +66,7 @@ describe('SessionList hiding', () => {
     fireEvent.click(within(dialog).getByRole('switch', { name: /Telegram chats/ }));
     expect(screen.queryByText('On the road')).not.toBeInTheDocument();
     expect(screen.getByText('Scout')).toBeInTheDocument();
-    expect(screen.getByText('5 · 1 hidden')).toBeInTheDocument();
+    expect(screen.getByTitle('1 hidden. Choose what to hide')).toBeInTheDocument();
   });
 
   it('names each cron by its job and hides only the one switched off', async () => {
@@ -77,7 +77,7 @@ describe('SessionList hiding', () => {
     fireEvent.click(within(dialog).getByRole('switch', { name: 'Lifestyle · location-watch' }));
     expect(within(dialog).getByRole('switch', { name: 'Lifestyle · location-watch' })).toHaveAttribute('aria-checked', 'true');
     expect(within(dialog).getByRole('switch', { name: 'Lifestyle · lifestyle-daily-brief' })).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText('5 · 1 hidden')).toBeInTheDocument();
+    expect(screen.getByTitle('1 hidden. Choose what to hide')).toBeInTheDocument();
   });
 
   it('names a cron by its agent, not the agent\'s main chat', async () => {
@@ -87,7 +87,6 @@ describe('SessionList hiding', () => {
         currentSession=""
         busyState={{}}
         onSelect={() => {}}
-        onRefresh={() => {}}
         agentName="Kim"
       />,
     );
@@ -106,13 +105,13 @@ describe('SessionList hiding', () => {
       expect(control).toHaveAttribute('aria-checked', 'true');
       expect(control).toBeDisabled();
     }
-    expect(screen.getByText('4 · 2 hidden')).toBeInTheDocument();
+    expect(screen.getByTitle('2 hidden. Choose what to hide')).toBeInTheDocument();
   });
 
   it('keeps the open session in the column while its kind is hidden', () => {
     localStorage.setItem(HIDDEN_ROWS_STORAGE_KEY, JSON.stringify({ subagents: true }));
     renderList('agent:main:subagent:scout');
     expect(screen.getByText('Scout')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Hide crons and subagents' })).toHaveAttribute('data-active', 'true');
+    expect(screen.getByRole('button', { name: 'Hide crons and subagents' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

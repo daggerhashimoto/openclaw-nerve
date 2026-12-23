@@ -28,17 +28,23 @@
     padding-inline: calc(12 * var(--u)) calc(16 * var(--u));
     border-bottom: 1px solid var(--color-border);
   }
+  /* Where the tabs have no room, on a phone with large text, the row scrolls sideways. It reaches 5
+     below the rule, so the diamond on the rule is not cut off. */
   .panel-tabs {
     position: relative;
     display: flex;
     align-self: stretch;
     min-width: 0;
+    margin-bottom: calc(-5 * var(--u));
+    padding-bottom: calc(5 * var(--u));
+    overflow: auto hidden;
+    scrollbar-width: none;
   }
   .panel-tab {
     display: inline-flex;
     align-items: center;
+    flex: none;
     gap: calc(7 * var(--u));
-    min-width: 0;
     padding: 0 calc(12 * var(--u));
     border: 0;
     background: none;
@@ -48,10 +54,6 @@
     white-space: nowrap;
     cursor: pointer;
     transition: color var(--motion-touch) var(--motion-ease);
-  }
-  .panel-tab > span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .panel-tab:is(:hover, [aria-selected="true"]) {
     color: var(--color-heading);
@@ -63,7 +65,7 @@
   /* The diamond stands on the header's rule and runs along it to the tab that opens */
   .panel-tab-mark {
     position: absolute;
-    bottom: calc(-3.5 * var(--u) - 0.5px);
+    bottom: calc(1.5 * var(--u) - 0.5px);
     left: 0;
     z-index: 3;
     width: calc(7 * var(--u));
@@ -85,6 +87,9 @@
     padding-inline-end: calc(8 * var(--u));
   }
   .side-panel:is([data-tab="agents"], [data-compact]) .panel-tab {
+    padding-inline: calc(8 * var(--u));
+  }
+  .side-panel[data-compact] .panel-head {
     padding-inline: calc(8 * var(--u));
   }
 
@@ -187,10 +192,16 @@
   /* === Headline === */
   .panel-lead {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: calc(16 * var(--u));
+    gap: calc(12 * var(--u)) calc(16 * var(--u));
     min-height: calc(84 * var(--u));
     padding: calc(22 * var(--u)) var(--panel-side) calc(18 * var(--u));
+  }
+  /* Where a button has no room beside the words, it goes below them rather than break the headline */
+  .panel-lead > :first-child {
+    flex: 1 1 calc(240 * var(--u));
+    min-width: 0;
   }
   .loading-cells {
     position: relative;
@@ -264,6 +275,11 @@
     opacity: 0.42;
     cursor: default;
   }
+}
+/* Under the top bar the panel scrolls its own content, so the box around it does not */
+#topbar-panel div:has(> .side-panel) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
 }
 @keyframes loading-light {
   from { transform: translateX(-100%); }

@@ -15,6 +15,9 @@
  * Nothing is published until every source has answered since the Desk left the screen, so a
  * number never comes from a half-read board or from an answer cached before that; until then the
  * Desk's last counts stand. It renders nothing.
+ *
+ * What it reads also tells the side panel which chats hold a command or belong to a task in Review,
+ * and which tabs need a lamp (panel/signals.ts), so the panel asks nobody a second time.
  */
 
 import { useNativeApprovals } from './useNativeApprovals';
@@ -32,6 +35,7 @@ import type { AttentionSources, SourceStatus } from './types';
 import { useAttentionSources } from './useAttentionSources';
 import { useLater } from './useLater';
 import { useSeen } from './useSeen';
+import { failingCrons, publishSignals, taskSignals } from '@/features/workspace/panel/signals';
 
 /** Tasks and proposals off screen: slower than the Desk's own 5 s. */
 export const BACKGROUND_KANBAN_POLL_MS = 15_000;
@@ -53,8 +57,6 @@ export interface BoardFleetReaderProps {
   /** The Desk is not on screen. */
   active: boolean;
   kanbanEnabled: boolean;
-  /** The hidden Crons tab only needs a count. On failure it can read for itself. */
-  onCronCount?: (count: number | undefined) => void;
 }
 
 /**
@@ -65,7 +67,7 @@ export const BoardFleetReader = memo(function BoardFleetReader({ active, ...prop
   return active ? <BackgroundReading {...props} /> : null;
 });
 
-function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReaderProps, 'active'>) {
+function BackgroundReading({ kanbanEnabled }: Omit<BoardFleetReaderProps, 'active'>) {
   // When this reading began. An answer older than it was read before the Desk left the screen.
   const [since] = useState(() => Date.now());
 
@@ -76,19 +78,31 @@ function BackgroundReading({ kanbanEnabled, onCronCount }: Omit<BoardFleetReader
     countsOnly: true,
   });
   const { sessions, sessionsLoading, agentStatus, busyState } = useSessionContext();
-  useEffect(() => {
-    if (polled.crons.state === 'live') onCronCount?.(crons.filter(job => job.enabled).length);
-    if (polled.crons.state === 'off') onCronCount?.(0);
-    if (polled.crons.state === 'error') onCronCount?.(undefined);
-  }, [crons, onCronCount, polled.crons.state]);
   const questions = useQuestionsContext();
-  const { connectionState } = useGateway();
+  const { connectionState, viewerEpoch } = useGateway();
   const connected = connectionState === 'connected';
   const native = useNativeApprovals(true);
   const approvals = useExecApprovals({ active: true, connected });
   const later = useLater({ active: true });
   const { seen, status: seenStatus } = useSeen({ active: true });
   const carried = useCarriedAsks();
+
+  // The side panel shows some of this per chat and per tab. A source that fails for a moment leaves
+  // its last word; one that is off has nothing to say.
+  useEffect(() => () => publishSignals({ approvals: null }), [viewerEpoch]);
+  useEffect(() => {
+    if (polled.crons.state === 'live') publishSignals({ failingCrons: failingCrons(crons) });
+    if (polled.crons.state === 'off') publishSignals({ failingCrons: 0 });
+  }, [crons, polled.crons.state, viewerEpoch]);
+  useEffect(() => {
+    if (polled.tasks.state === 'live') publishSignals({ tasks: taskSignals(tasks) });
+    if (polled.tasks.state === 'off') publishSignals({ tasks: [] });
+  }, [tasks, polled.tasks.state, viewerEpoch]);
+  useEffect(() => {
+    if (!connected || !native.ready || (approvals.status.state !== 'live' && approvals.status.state !== 'off')) return;
+    const waiting = [...approvals.approvals, ...native.plugins.rows, ...native.system.rows];
+    publishSignals({ approvals: waiting.flatMap(({ sessionKey }) => (sessionKey ? [sessionKey] : [])) });
+  }, [connected, native.ready, native.plugins.rows, native.system.rows, approvals.approvals, approvals.status.state, viewerEpoch]);
 
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {

@@ -40,8 +40,6 @@ interface SettingsContextValue {
   liveTranscriptionPreview: boolean;
   toggleLiveTranscriptionPreview: () => void;
   speak: (text: string) => Promise<void>;
-  panelRatio: number;
-  setPanelRatio: (ratio: number) => void;
   telemetryVisible: boolean;
   toggleTelemetry: () => void;
   showHiddenWorkspaceEntries: boolean;
@@ -78,9 +76,6 @@ const LEGACY_TOPBAR_COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showTopBarComman
 const LEGACY_COMPACT_COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showFloatingCommandPaletteButton';
 const UI_SOUND_VOLUME_STORAGE_KEY = 'nerve:uiSoundVolume';
 const WAKE_WORD_STORAGE_KEY = 'nerve:wakeWordEnabled';
-const DEFAULT_PANEL_RATIO = 75;
-const MIN_PANEL_RATIO = 30;
-const MAX_PANEL_RATIO = 85;
 
 function readStorage(key: string): string | null {
   try {
@@ -96,11 +91,6 @@ function writeStorage(key: string, value: string): void {
   } catch {
     // Ignore storage errors (private browsing, blocked storage, quota exceeded)
   }
-}
-
-function normalizePanelRatio(ratio: number): number {
-  if (!Number.isFinite(ratio)) return DEFAULT_PANEL_RATIO;
-  return Math.max(MIN_PANEL_RATIO, Math.min(MAX_PANEL_RATIO, ratio));
 }
 
 const ALLOWED_FONT_SIZES = new Set([10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24]);
@@ -185,10 +175,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [liveTranscriptionPreview, setLiveTranscriptionPreview] = useState(() => {
     const saved = readStorage('nerve:liveTranscriptionPreview');
     return saved === 'true';
-  });
-  const [panelRatio, setPanelRatioState] = useState(() => {
-    const saved = readStorage('oc-panel-ratio');
-    return saved !== null && saved.trim() !== '' ? normalizePanelRatio(Number(saved)) : DEFAULT_PANEL_RATIO;
   });
   const [telemetryVisible, setTelemetryVisible] = useState(() => {
     const saved = readStorage('oc-telemetry-visible');
@@ -385,13 +371,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const setPanelRatio = useCallback((ratio: number) => {
-    if (!Number.isFinite(ratio)) return;
-    const normalized = normalizePanelRatio(ratio);
-    setPanelRatioState(normalized);
-    writeStorage('oc-panel-ratio', String(normalized));
-  }, []);
-
   const toggleTelemetry = useCallback(() => {
     setTelemetryVisible(prev => {
       const next = !prev;
@@ -528,8 +507,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     liveTranscriptionPreview,
     toggleLiveTranscriptionPreview,
     speak,
-    panelRatio,
-    setPanelRatio,
     telemetryVisible,
     toggleTelemetry,
     showHiddenWorkspaceEntries,
@@ -559,7 +536,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     sttProvider, changeSttProvider, sttInputMode, changeSttInputMode, sttModel, changeSttModel,
     wakeWordEnabled, handleToggleWakeWord, handleWakeWordState,
     liveTranscriptionPreview, toggleLiveTranscriptionPreview,
-    speak, panelRatio, setPanelRatio, telemetryVisible, toggleTelemetry,
+    speak, telemetryVisible, toggleTelemetry,
     showHiddenWorkspaceEntries, toggleShowHiddenWorkspaceEntries,
     commandPaletteButtonVisible, toggleCommandPaletteButtonVisible,
     theme, setTheme, applyAppearance, font, setFont,

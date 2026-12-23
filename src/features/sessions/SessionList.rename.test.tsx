@@ -1,7 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Session } from '@/types';
+import userEvent from '@testing-library/user-event';
 import { SessionList } from './SessionList';
+
+// What Radix asks of a browser and jsdom does not have
+beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollIntoView = () => {};
+  Element.prototype.hasPointerCapture = () => false;
+});
 
 const SESSIONS: Session[] = [
   { sessionKey: 'agent:ops:main', label: 'Ops' },
@@ -16,7 +24,6 @@ function renderSessionList(onRename: (sessionKey: string, label: string) => Prom
       currentSession=""
       busyState={{}}
       onSelect={() => {}}
-      onRefresh={() => {}}
       onDelete={async () => {}}
       onRename={onRename}
       compact={compact}
@@ -32,7 +39,7 @@ function rowFor(label: string): HTMLElement {
 
 /** Open the rename field on a row, type a name and press Enter. */
 async function renameTo(rowLabel: string, name: string) {
-  fireEvent.click(within(rowFor(rowLabel)).getByTitle('Rename session'));
+  fireEvent.click(within(rowFor(rowLabel)).getByTitle('Rename'));
   const field = screen.getByDisplayValue(rowLabel);
   fireEvent.change(field, { target: { value: name } });
   await act(async () => {
@@ -128,7 +135,7 @@ describe('SessionList rename failures', () => {
     await renameTo('Telegram DM', 'Ops');
     expect(await screen.findByRole('alert')).toBeInTheDocument();
 
-    fireEvent.click(within(rowFor('Discord ops')).getByTitle('Rename session'));
+    fireEvent.click(within(rowFor('Discord ops')).getByTitle('Rename'));
 
     const other = screen.getByDisplayValue('Discord ops');
     expect(other).not.toHaveAttribute('aria-invalid');
@@ -139,8 +146,9 @@ describe('SessionList rename failures', () => {
   it('shows the reason under the field in the compact column too', async () => {
     renderSessionList(vi.fn().mockRejectedValueOnce(new Error('label already in use: Ops')), true);
 
-    fireEvent.click(within(rowFor('Telegram DM')).getByRole('button', { name: 'Session actions' }));
-    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Rename session'));
+    const user = userEvent.setup();
+    await user.click(within(rowFor('Telegram DM')).getByRole('button', { name: 'Actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Rename' }));
     const field = screen.getByDisplayValue('Telegram DM');
     fireEvent.change(field, { target: { value: 'Ops' } });
     await act(async () => {

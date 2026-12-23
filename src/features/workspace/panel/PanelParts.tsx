@@ -114,7 +114,7 @@ export function PanelLead({ load, title, note, action, className }: PanelLeadPro
     if (!title && !stale) return null;
     return (
       <header className={cn('panel-lead', className)}>
-        <div className="min-w-0 flex-1">
+        <div>
           {title && <h2 className="type-title text-balance">{title}</h2>}
           {note && <p className="type-small">{note}</p>}
           {stale && (
@@ -131,7 +131,7 @@ export function PanelLead({ load, title, note, action, className }: PanelLeadPro
   const alarming = state === 'failed' || state === 'cut';
   return (
     <header className={cn('panel-lead', className)} role={alarming ? 'alert' : 'status'} data-state={state}>
-      <div className="min-w-0 flex-1">
+      <div>
         <h2 className="type-title">
           {alarming && <Lamp state="error" className="mr-[0.7333rem]" />}
           {load?.title}

@@ -218,8 +218,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     handleWakeWordState: vi.fn(),
     liveTranscriptionPreview: false,
     toggleLiveTranscriptionPreview: vi.fn(),
-    panelRatio: 60,
-    setPanelRatio: vi.fn(),
+    fontSize: 15,
     toggleTelemetry: vi.fn(),
     theme: localStorage.getItem('oc-theme'),
     setTheme: vi.fn(),
@@ -622,8 +621,11 @@ vi.mock('@/features/sessions/SessionList', () => ({
 }));
 
 vi.mock('@/features/workspace/WorkspacePanel', () => ({
-  WorkspacePanel: ({ onOpenCronModels }: { onOpenCronModels?: (cronId: string) => void }) => (
-    onOpenCronModels ? <button type="button" onClick={() => onOpenCronModels('c1')}>Model of a cron</button> : null
+  WorkspacePanel: ({ agents, onOpenCronModels }: { agents: ReactNode; onOpenCronModels?: (cronId: string) => void }) => (
+    <>
+      {agents}
+      {onOpenCronModels && <button type="button" onClick={() => onOpenCronModels('c1')}>Model of a cron</button>}
+    </>
   ),
 }));
 
@@ -2312,9 +2314,8 @@ describe('App compact Sessions panel', () => {
   it('closes the dropdown when a session is picked, and shows that session', async () => {
     mockViewport(true);
     render(<App />);
-    expect(screen.getByTestId('topbar-sessions-panel')).toBeInTheDocument();
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Select Bravo' }));
+    // Both buttons of the compact bar lead to the panel, and this stand-in for the bar has both open
+    fireEvent.click(await within(screen.getByTestId('topbar-sessions-panel')).findByRole('button', { name: 'Select Bravo' }));
 
     expect(screen.queryByTestId('topbar-sessions-panel')).not.toBeInTheDocument();
     await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main'));

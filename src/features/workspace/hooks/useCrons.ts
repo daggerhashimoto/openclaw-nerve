@@ -4,7 +4,7 @@
 
 import { parseReceiptPage, type CronReceipt } from '../cronReceipts';
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteEpoch, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
 const CRONS_URL = '/api/crons';
@@ -211,11 +211,15 @@ const CRONS_RUN_REFRESH_MS = 5_000;
  * While `active` (the Crons tab is in view) the jobs are loaded again on a timer, so a run's result,
  * a failure and the next-run times do not go stale. Nothing is asked while the page is hidden.
  */
-export function useCrons({ active = false, loadBadge = true }: { active?: boolean; loadBadge?: boolean } = {}) {
+export function useCrons({ active = false }: { active?: boolean } = {}) {
   const [jobs, setJobs] = useState<CronJob[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fetchedRef = useRef(false);
+  /** The list was read at least once from this gateway, even if it was empty. */
+  const [loaded, setLoaded] = useState(false);
+  /** Why the last read of the list failed, apart from what a change to a cron ran into. */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadedRef = useRef(false);
   const inFlightRef = useRef(0);
   /** The message of the last failed load, so a later good one takes down that banner and no other. */
   const loadErrorRef = useRef<string | null>(null);
@@ -248,6 +252,9 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
       }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
       setJobs(decodeCronJobs(data.result));
+      loadedRef.current = true;
+      setLoaded(true);
+      setLoadError(null);
       const failed = loadErrorRef.current;
       if (failed !== null) {
         loadErrorRef.current = null;
@@ -255,6 +262,7 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
       }
     } catch (err) {
       loadErrorRef.current = err instanceof Error ? err.message : String(err);
+      setLoadError(loadErrorRef.current);
       setErrorState(err);
     } finally {
       inFlightRef.current -= 1;
@@ -265,21 +273,15 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
   // Takes no argument, so it can sit straight on an onClick
   const fetchJobs = useCallback(() => loadJobs(false), [loadJobs]);
 
-  // An off-screen board reader may already be supplying the badge.
-  useEffect(() => {
-    if ((active || loadBadge) && !fetchedRef.current && !unavailable) {
-      fetchedRef.current = true;
-      fetchJobs();
-    }
-  }, [active, loadBadge, fetchJobs, unavailable]);
-
-  // While the tab is in view: load now, then every 30 s, and again when the page comes back. A hidden
-  // page asks for nothing, and a request still waiting is waited for rather than queued behind.
+  // While the tab is in view: load now, then every 30 s, and again when the page or the connection
+  // comes back. A hidden page asks for nothing, and a request still waiting is waited for rather than
+  // queued behind.
+  const connection = useGatewayRouteEpoch();
   useEffect(() => {
     if (!active || unavailable) return;
     const poll = () => {
       if (document.visibilityState === 'hidden' || inFlightRef.current > 0) return;
-      void loadJobs(true);
+      void loadJobs(loadedRef.current);
     };
     poll();
     const timer = setInterval(poll, CRONS_POLL_MS);
@@ -291,7 +293,7 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [active, unavailable, loadJobs]);
+  }, [active, unavailable, connection, loadJobs]);
 
   useEffect(() => () => clearTimeout(runRefreshRef.current), []);
 
@@ -406,7 +408,7 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
   const activeCount = jobs.filter(j => j.enabled).length;
 
   return {
-    jobs, isLoading, error, activeCount, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob,
+    jobs, isLoading, error, loaded, loadError, activeCount, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob,
     /** The gateway does not offer crons: the tab says so instead of listing. */
     unavailable,
   };

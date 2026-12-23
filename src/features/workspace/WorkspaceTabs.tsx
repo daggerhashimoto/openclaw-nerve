@@ -1,86 +1,102 @@
-/**
- * WorkspaceTabs: the workspace's shared section switcher.
- * Roving focus follows selection. Layout responds to the column, not the window.
- */
+import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { Lamp } from '@/components/ui/Lamp';
+import type { PanelTab } from './sidePanelState';
+import { tabId, tabPanelId } from './tabIds';
 
-import { useCallback } from 'react';
-import { BookOpen, Clock3, Columns3, SlidersHorizontal, type LucideIcon } from 'lucide-react';
-
-export type TabId = 'memory' | 'crons' | 'config' | 'kanban';
-
-interface Tab {
-  id: TabId;
+/** What a tab reports before it is opened. A tab has a lamp, never a number. */
+export interface TabLamp {
+  state: 'error' | 'operator';
   label: string;
-  icon: LucideIcon;
 }
 
-const TABS: Tab[] = [
-  { id: 'memory', label: 'Memory', icon: BookOpen },
-  { id: 'crons', label: 'Crons', icon: Clock3 },
-  { id: 'kanban', label: 'Tasks', icon: Columns3 },
-  { id: 'config', label: 'Config', icon: SlidersHorizontal },
+export type TabLamps = Partial<Record<PanelTab, TabLamp | null>>;
+
+const TABS: { id: PanelTab; name: string }[] = [
+  { id: 'agents', name: 'Agents' },
+  { id: 'memory', name: 'Memory' },
+  { id: 'crons', name: 'Crons' },
+  { id: 'tasks', name: 'Tasks' },
+  { id: 'config', name: 'Config' },
 ];
 
 interface WorkspaceTabsProps {
-  activeTab: TabId;
-  onTabChange: (tab: TabId) => void;
-  cronCount?: number;
-  kanbanCount?: number;
-  showKanban?: boolean;
+  activeTab: PanelTab;
+  onTabChange: (tab: PanelTab) => void;
+  lamps: TabLamps;
+  /** Tasks is left out when the board is turned off in Settings. */
+  showTasks?: boolean;
 }
 
-/** Horizontal tab bar for workspace sections (Memory, Crons, Tasks, Config). */
-export function WorkspaceTabs({ activeTab, onTabChange, cronCount, kanbanCount, showKanban = true }: WorkspaceTabsProps) {
-  const tabs = showKanban ? TABS : TABS.filter(tab => tab.id !== 'kanban');
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    const current = Math.max(0, tabs.findIndex(t => t.id === activeTab));
-    let index: number;
-    switch (e.key) {
-      case 'ArrowRight':
-      case 'ArrowDown': index = (current + 1) % tabs.length; break;
-      case 'ArrowLeft':
-      case 'ArrowUp': index = (current + tabs.length - 1) % tabs.length; break;
-      case 'Home': index = 0; break;
-      case 'End': index = tabs.length - 1; break;
-      default: return;
-    }
-    e.preventDefault();
-    onTabChange(tabs[index].id);
-    e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index]?.focus();
-  }, [activeTab, onTabChange, tabs]);
+/**
+ * The tabs of the side panel. A diamond on the rule below them marks the open one and slides to the
+ * next. Left, Right, Home and End move through them, and one Tab press leaves them.
+ */
+export function WorkspaceTabs({ activeTab, onTabChange, lamps, showTasks = true }: WorkspaceTabsProps) {
+  const list = useRef<HTMLDivElement>(null);
+  const mark = useRef<HTMLSpanElement>(null);
+  const tabs = showTasks ? TABS : TABS.filter((tab) => tab.id !== 'tasks');
+
+  const place = useCallback(() => {
+    const open = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!open || !mark.current || open.offsetWidth === 0) return;
+    const middle = open.offsetLeft + open.offsetWidth / 2 - mark.current.offsetWidth / 2;
+    mark.current.style.setProperty('--panel-tab-at', `${middle}px`);
+    const row = list.current!;
+    if (open.offsetLeft < row.scrollLeft) row.scrollLeft = open.offsetLeft;
+    else row.scrollLeft = Math.max(row.scrollLeft, open.offsetLeft + open.offsetWidth - row.clientWidth);
+  }, []);
+
+  useLayoutEffect(place, [place, activeTab, lamps, tabs.length]);
+  useEffect(() => {
+    // From now on it moves. The first time it is simply there.
+    const first = requestAnimationFrame(() => { if (mark.current) mark.current.dataset.moves = ''; });
+    // Fonts that arrive, and another text size
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    for (const tab of Array.from(list.current?.querySelectorAll('[role="tab"]') ?? [])) observer?.observe(tab);
+    return () => {
+      cancelAnimationFrame(first);
+      observer?.disconnect();
+    };
+  }, [place, tabs.length]);
+
+  const press = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const now = Math.max(0, tabs.findIndex((tab) => tab.id === activeTab));
+    const next = event.key === 'ArrowRight' ? (now + 1) % tabs.length
+      : event.key === 'ArrowLeft' ? (now + tabs.length - 1) % tabs.length
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? tabs.length - 1
+      : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    onTabChange(tabs[next].id);
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+  };
 
   return (
-    <div
-      className="ws-tabs"
-      role="tablist"
-      aria-label="Workspace tabs"
-      onKeyDown={handleKeyDown}
-    >
-      {tabs.map((tab) => {
-        const isActive = tab.id === activeTab;
-        const badge = tab.id === 'crons' && cronCount ? cronCount
-          : tab.id === 'kanban' && kanbanCount ? kanbanCount
-          : undefined;
+    <div ref={list} className="panel-tabs" role="tablist" aria-label="Side panel" onKeyDown={press}>
+      {tabs.map(({ id, name }) => {
+        const open = id === activeTab;
+        const lamp = lamps[id];
         return (
           <button
-            key={tab.id}
+            key={id}
             type="button"
             role="tab"
-            title={tab.label}
-            aria-selected={isActive}
-            aria-controls={`workspace-tabpanel-${tab.id}`}
-            id={`workspace-tab-${tab.id}`}
-            tabIndex={isActive ? 0 : -1}
-            onClick={() => onTabChange(tab.id)}
+            id={tabId(id)}
+            className="panel-tab"
+            aria-selected={open}
+            aria-controls={tabPanelId(id)}
+            tabIndex={open ? 0 : -1}
+            onClick={() => onTabChange(id)}
           >
-            <tab.icon size={15} aria-hidden="true" />
-            <span>{tab.label}</span>
-            {badge !== undefined && (
-              <span className="ws-tab-count">{badge}</span>
-            )}
+            <span>{name}</span>
+            {/* A space, so its name does not run into the tab's */}
+            {lamp && <>{' '}<Lamp state={lamp.state} label={lamp.label} /></>}
           </button>
         );
       })}
+      <span ref={mark} className="panel-tab-mark" aria-hidden="true" />
     </div>
   );
 }

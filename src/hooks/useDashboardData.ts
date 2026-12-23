@@ -62,6 +62,8 @@ export interface DashboardDataState {
   memories: Memory[];
   memoriesLoading: boolean;
   memoriesFailed: boolean;
+  /** Why the last read failed, as the server or the browser said it. */
+  memoriesError: string | null;
   tokenData: TokenData | null;
   /** The date range `tokenData` covers; the usage panel and the top bar share it. */
   tokenRange: TokenRange;
@@ -101,6 +103,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const [memories, setMemories] = useState<Memory[]>([]);
   const [memoriesLoading, setMemoriesLoading] = useState(true);
   const [memoriesFailed, setMemoriesFailed] = useState(false);
+  const [memoriesError, setMemoriesError] = useState<string | null>(null);
   const [memoryOwner, setMemoryOwner] = useState(activeAgentId);
   const [tokenData, setTokenData] = useState<TokenData | null>(null);
   const [tokenRange, setTokenRangeState] = useState<TokenRange>('30d');
@@ -127,10 +130,14 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     const params = new URLSearchParams({ agentId: requestAgentId });
     const current = () => !signal?.aborted && agentIdRef.current === requestAgentId && isLatestMemoryRevision(requestAgentId, rev);
     let received = false;
+    let reason: string | null = null;
 
     try {
       const res = await fetch(`/api/memories?${params.toString()}`, { signal });
-      if (res.ok && current()) {
+      if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: unknown } | null;
+        reason = typeof body?.error === 'string' ? body.error : `HTTP ${res.status}`;
+      } else if (current()) {
         const data: unknown = await res.json();
         if (current() && Array.isArray(data)) {
           received = true;
@@ -140,11 +147,15 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       }
     } catch (err) {
       if (err instanceof Error && err.name !== 'AbortError') {
+        reason = err.message;
         console.debug('[DashboardData] Failed to refresh memories:', err.message);
       }
     } finally {
       if (!signal?.aborted && request === memoryRequestRef.current && agentIdRef.current === requestAgentId) {
-        if (current()) setMemoriesFailed(!received);
+        if (current()) {
+          setMemoriesFailed(!received);
+          setMemoriesError(received ? null : reason);
+        }
         setMemoriesLoading(false);
       }
     }
@@ -324,6 +335,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     memories,
     memoriesLoading,
     memoriesFailed,
+    memoriesError,
     tokenData,
     tokenRange,
     setTokenRange,

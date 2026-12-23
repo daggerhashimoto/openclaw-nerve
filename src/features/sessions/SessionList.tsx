@@ -1,19 +1,30 @@
-import { LoadingStatus } from '@/components/ui/LoadingStatus';
-import { useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback } from 'react';
+import { Fragment, useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback, type ComponentProps, type KeyboardEvent } from 'react';
 import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
 import type { AgentRemovalInfo, RemoveAgentOpts, SpawnSessionOpts } from '@/contexts/SessionContext';
 import { cn } from '@/lib/utils';
+import { agentKeyLetters } from '@/lib/agentKeys';
 import { DEFAULT_CONTEXT_LIMIT } from '@/lib/constants';
-import { SessionSkeletonGroup } from '@/components/skeletons';
+import { useKnownModel } from '@/lib/knownModels';
+import { shortModelName } from '@/lib/modelLabels';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { PanelLead, PanelScroll } from '@/features/workspace/panel/PanelParts';
+import { useChanges, usePanel, usePanelLoad } from '@/features/workspace/panel/panelContext';
+import { PANEL_WORDS } from '@/features/workspace/panel/panelLoad';
+import { chatsInReview, usePanelSignals } from '@/features/workspace/panel/signals';
+import { useKept } from '@/features/workspace/panel/useKept';
+import { showEverything, useSidePanelState } from '@/features/workspace/sidePanelState';
 import { buildAgentSidebarTree, buildSessionTree, defaultSessionExpanded, flattenTree, getSessionType, type TreeNode } from './sessionTree';
-import { isSessionLive, sessionPaneState } from '@/lib/paneState';
-import { getSessionDisplayLabel, isTopLevelAgentSessionKey } from './sessionKeys';
-import { useSessionFilters } from './SessionFilters';
+import { isSessionLive, lastRunEnd, runStart } from '@/lib/paneState';
+import { getAgentDisplayName, getRootAgentId, getSessionDisplayLabel, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from './sessionKeys';
 import type { ReplyMarker } from './replyMarkers';
+import { onlyThese } from './onlyThese';
+import { QuickQuestion } from './QuickQuestion';
+import { quickQuestions } from './quickAnswer';
+import { foldedNote, rowNote, type RowNote } from './rowNote';
 import { SessionNode } from './SessionNode';
-import { getRootAgentId } from './sessionKeys';
-import { shadeFor, useAgentHues } from '@/lib/agentColors';
+import './agents-list.css';
 import type { GranularAgentState } from '@/types';
 import {
   Dialog,
@@ -24,8 +35,10 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { ToolButton } from '@/components/ui/ToolButton';
+import { WordButton } from '@/components/ui/WordButton';
 import { useGatewayLacks, useSubagentSpawnAbsent } from '@/lib/gatewayMethods';
-import { AlertTriangle, ArrowDownToLine, EyeOff, Plus, RefreshCw } from 'lucide-react';
+import { ArrowDownToLine, Eye, EyeOff, Plus } from 'lucide-react';
 import { SpawnAgentDialog } from './SpawnAgentDialog';
 import { isUndeletableSessionKey } from './sessionDeletion';
 import { usePinnedSessions } from './pinnedSessions';
@@ -37,10 +50,11 @@ interface SessionListProps {
   currentSession: string;
   busyState: Record<string, boolean>;
   agentStatus?: Record<string, GranularAgentState>;
+  /** When the run of the open chat began, before the gateway's list says so. */
+  currentRunStartedAt?: number | null;
   /** Tokens each session has written in its current run, added to its total while it writes. */
   streamedTokens?: Record<string, number>;
   unreadSessions?: Record<string, boolean>;
-  night?: boolean;
   replyMarkers?: ReadonlyMap<string, ReplyMarker | undefined>;
   onMarkRead?: (key: string) => void;
   nextUnread?: string;
@@ -49,7 +63,8 @@ interface SessionListProps {
   onSelect: (key: string) => void;
   /** Called when a row is about to be chosen (pointer on it, focus), so its room can start loading. */
   onPrefetch?: (key: string) => void;
-  onRefresh: () => void;
+  /** Reads the list again after a read failed. The list follows the gateway's events by itself. */
+  onRetry?: () => void;
   onDelete?: (sessionKey: string) => Promise<void>;
   /** Removes a top-level agent through agents.delete; offered on top-level agent rows when given. */
   onRemoveAgent?: (agentId: string, opts: RemoveAgentOpts) => Promise<void>;
@@ -60,12 +75,34 @@ interface SessionListProps {
   onAbort?: (sessionKey: string) => Promise<void>;
   /** Opens an agent's models and efforts. */
   onOpenModels?: (agentId: string) => void;
-  isLoading?: boolean;
+  /** The gateway has answered with a list, even an empty one. */
+  isReady?: boolean;
+  /** Why the last read of the list failed. */
+  loadError?: string | null;
   /** The rows are from before the line dropped; the gateway has not listed them again yet. */
   isStale?: boolean;
   agentName?: string;
-  /** Render in compact dropdown mode (chat-first topbar panel). */
+  /** The list in the panel under the top bar of a phone or a narrow window. */
   compact?: boolean;
+}
+
+const NO_KEYS: ReadonlySet<string> = new Set();
+/** More chats than this below another chat start folded. An agent's own chats always show. */
+const MANY_BELOW = 5;
+
+/** The model of an agent, in as few words as tell it apart. */
+function modelRefOf(session: Session): string {
+  if (!session.model) return '';
+  return session.model.includes('/') || !session.modelProvider ? session.model : `${session.modelProvider}/${session.model}`;
+}
+
+/** What a row is called: an agent by its own name, a chat by its title. */
+function rowLabel(session: Session, agentName: string): string {
+  const key = getSessionKey(session);
+  if (!isTopLevelAgentSessionKey(key)) return getSessionDisplayLabel(session, agentName);
+  const given = session.label?.trim();
+  const generic = !given || isPlaceholderIdentityName(given) || ['main', 'heartbeat'].includes(given.toLowerCase());
+  return generic ? getAgentDisplayName(session, getRootAgentId(key) ?? '', agentName) : given;
 }
 
 /** Every node in row order, ignoring collapse: used to find every agent family present. */
@@ -144,8 +181,22 @@ function findAncestorKeys(nodes: TreeNode[], targetKey: string): string[] {
   return [];
 }
 
-/** Sidebar list of agent sessions with tree structure and context menus. */
-export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, night = false, replyMarkers, onMarkRead, nextUnread, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp, onAbort, onOpenModels, isLoading, isStale = false, agentName = 'Agent', compact = false }: SessionListProps) {
+/**
+ * The Agents tab: every agent with its chats below it. Each row says the one thing it has to say,
+ * so the list can be read without opening anything, and a simple question is answered in it.
+ */
+export function SessionList({
+  sessions, currentSession, busyState, agentStatus, currentRunStartedAt, streamedTokens, unreadSessions, replyMarkers, onMarkRead, nextUnread, awaitingSessions,
+  onSelect, onPrefetch, onRetry, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp,
+  onAbort, onOpenModels, isReady = true, loadError, isStale = false, agentName = 'Agent', compact = false,
+}: SessionListProps) {
+  const { lost } = usePanel();
+  const cut = lost.since !== null;
+  const { only } = useSidePanelState();
+  const touch = useMediaQuery('(pointer: coarse)');
+  const menu = compact || touch;
+  const changes = useChanges();
+  const load = usePanelLoad({ words: PANEL_WORDS.agents, known: isReady || sessions.length > 0, error: loadError, retry: onRetry });
   // An action whose gateway method is known to be absent is not offered: the row loses that control.
   // A new session is a top-level agent (agents.create) or a subagent (see useSubagentSpawnAbsent).
   const deleteAbsent = useGatewayLacks('sessions.delete');
@@ -330,9 +381,9 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     [visibleTree, currentSession],
   );
   // A long family of idle subagents should not push the rest of the fleet off the panel.
-  const largeBranches = useMemo(() => new Set(night
-    ? flattenAll(visibleTree).filter(node => node.children.length > 5).map(node => node.key)
-    : []), [night, visibleTree]);
+  const largeBranches = useMemo(() => new Set(flattenAll(visibleTree)
+    .filter(node => node.depth > 0 && node.children.length > MANY_BELOW)
+    .map(node => node.key)), [visibleTree]);
   useEffect(() => {
     activeAncestorsRef.current = activeAncestorKeys;
     largeBranchesRef.current = largeBranches;
@@ -346,12 +397,63 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     for (const key of largeBranches) next[key] ??= false;
     return next;
   }, [activeAncestorKeys, expandedState, largeBranches]);
-  const filters = useSessionFilters(night, visibleTree, { busyState, agentStatus, unreadSessions, awaitingSessions, growingSessions });
-  const normalRows = useMemo(
-    () => flattenTree(visibleTree, effectiveExpandedState),
-    [visibleTree, effectiveExpandedState],
+
+  // What each chat has to say. Without a connection every note stands as it was when the line went.
+  const signals = usePanelSignals();
+  const listed = useMemo(() => new Set(sessions.map(getSessionKey)), [sessions]);
+  const reviews = useMemo(() => chatsInReview(signals, (key) => listed.has(key)), [signals, listed]);
+  const approvals = useMemo(() => (signals.approvals ? new Set(signals.approvals) : NO_KEYS), [signals.approvals]);
+  const live = useMemo(() => {
+    const now = Date.now();
+    const notes = new Map<string, RowNote | null>();
+    const working = new Set<string>();
+    for (const session of sessions) {
+      const key = getSessionKey(session);
+      const type = getSessionType(key);
+      const status = type === 'cron' || type === 'cron-run' ? undefined : agentStatus;
+      const grows = type === 'subagent' && growingSessions[key] && !status?.[key];
+      const works = isSessionLive(session, busyState, status) || (grows && !unreadSessions?.[key]);
+      const end = works ? null : lastRunEnd(session, busyState, status);
+      const failed = Boolean(end?.failed);
+      if (works) working.add(key);
+      notes.set(key, rowNote({
+        failed: failed ? { at: end?.at } : null,
+        asks: awaitingSessions?.[key],
+        approves: approvals.has(key),
+        works: works ? { since: runStart(session) ?? (key === currentSession ? currentRunStartedAt ?? undefined : undefined) } : null,
+        reviews: reviews.has(key),
+        replied: unreadSessions?.[key],
+      }, now));
+    }
+    return { notes, working };
+  }, [sessions, agentStatus, busyState, unreadSessions, awaitingSessions, approvals, reviews, growingSessions, currentSession, currentRunStartedAt]);
+  const { notes, working } = useKept(live, cut);
+
+  const filtered = useMemo(
+    () => (only ? onlyThese(visibleTree, (key) => notes.get(key)?.kind === (only === 'failed' ? 'failed' : 'works')) : null),
+    [only, visibleTree, notes],
   );
-  const flatNodes = filters?.visible ?? normalRows;
+  const rows = useMemo(
+    () => filtered?.rows ?? flattenTree(visibleTree, effectiveExpandedState),
+    [filtered, visibleTree, effectiveExpandedState],
+  );
+
+  // A question that is simple enough is answered under its row, unless its chat is the open one
+  const questions = useQuestionsContext();
+  const questionState = questions?.state;
+  const canAnswer = questions !== null && questions.canResolve !== false;
+  const quick = useMemo(
+    () => (questionState && canAnswer ? quickQuestions(questionState, (key) => listed.has(key)) : null),
+    [questionState, canAnswer, listed],
+  );
+  const asked = useKept(quick, cut);
+
+  // Letters come from every agent in the list, so none changes its letters when others are hidden
+  const letters = useMemo(() => agentKeyLetters(tree.flatMap((root) => {
+    const id = getRootAgentId(root.key);
+    return id ? [{ id, name: rowLabel(root.session, agentName) }] : [];
+  })), [tree, agentName]);
+
   const cronOptions = useMemo<CronRowOption[]>(() => {
     const options: CronRowOption[] = [];
     const walk = (nodes: TreeNode[], agent: string) => {
@@ -377,25 +479,6 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     }
     return channels;
   }, [tree]);
-
-  // One identity hue per agent family, assigned on first sight and remembered; children take lighter shades.
-  const rootAgentIds = useMemo(() => {
-    const ids: string[] = [];
-    for (const node of flattenAll(tree)) {
-      const id = getRootAgentId(node.key);
-      if (id && !ids.includes(id)) ids.push(id);
-    }
-    return ids;
-  }, [tree]);
-  const { hueFor } = useAgentHues(rootAgentIds);
-  const hueForNode = useCallback((node: TreeNode): string | undefined => {
-    const id = getRootAgentId(node.key);
-    return id ? shadeFor(hueFor(id), node.depth) : undefined;
-  }, [hueFor]);
-  const sessionCount = useMemo(
-    () => visibleTree.reduce((total, root) => total + 1 + countDescendants(root), 0),
-    [visibleTree],
-  );
 
   const handleSetDeleteTarget = useCallback((key: string, label: string) => {
     const currentDelete = onDeleteRef.current;
@@ -428,153 +511,148 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     void onAbortRef.current?.(key);
   }, []);
 
+  // Up and Down go from row to row, Left and Right fold and unfold
+  const handleKeys = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(event.target instanceof HTMLElement)) return;
+    const row = event.target.matches('input') ? null : event.target.closest('.agents-row')?.querySelector<HTMLElement>('[data-row]');
+    if (!row) return;
+    const all = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-row]'));
+    const at = all.indexOf(row);
+    const next = event.key === 'ArrowDown' ? all[at + 1]
+      : event.key === 'ArrowUp' ? all[at - 1]
+      : event.key === 'Home' ? all[0]
+      : event.key === 'End' ? all[all.length - 1]
+      : undefined;
+    if (next) {
+      event.preventDefault();
+      next.focus();
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const fold = row.closest('.agents-row')?.querySelector<HTMLElement>('.row-fold');
+    if (fold?.getAttribute('aria-expanded') !== String(event.key === 'ArrowLeft')) return;
+    event.preventDefault();
+    fold.click();
+  }, []);
+
   return (
-    <div data-night-agents={night ? (compact ? 'compact' : 'desktop') : undefined} className={compact ? 'flex flex-col max-h-[65vh]' : 'h-full flex flex-col min-h-0'}>
-      <div className="panel-header">
-        <span className="panel-label">Agents</span>
-        {sessionCount > 0 && (
-          <span className="font-mono text-[0.8rem] tabular text-muted-foreground">
-            {sessionCount}
-            {hiddenCount > 0 && ` · ${hiddenCount} hidden`}
-          </span>
+    <>
+      <PanelScroll className="agents-list" onKeyDown={handleKeys}>
+        <PanelLead
+          load={load}
+          title={tree.length === 0 ? 'No agents yet' : undefined}
+          note={tree.length === 0 && onSpawn ? 'Make the first one below. Its chats stand here under its name.' : undefined}
+        />
+        {only && load.readable && (
+          <div className="flex items-baseline gap-[0.8rem] px-[1.3333rem] pt-[0.5333rem] pb-[0.8rem]" role="status">
+            <span className="type-small">
+              {filtered?.matches
+                ? `Only what ${only === 'failed' ? 'failed' : 'is working'}`
+                : only === 'failed' ? 'Nothing failed' : 'Nobody is working'}
+            </span>
+            <span className="type-small"><WordButton onClick={showEverything}>Show all</WordButton></span>
+          </div>
         )}
-        <div className="ml-auto flex items-center">
-          {night && nextUnread && (
-            <button type="button" onClick={() => onSelect(nextUnread)} aria-label="Next unread reply"
-              title="Next unread reply (Alt + ↓)" className="shell-icon-button">
-              <ArrowDownToLine size={14} />
-            </button>
-          )}
-          {onSpawn && (
-            <button
-              type="button"
-              onClick={() => setSpawnOpen(true)}
-              aria-label="Create session"
-              title="Create session"
-              className="shell-icon-button px-0"
-            >
-              <Plus size={14} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setHideOpen(true)}
-            aria-label="Hide crons and subagents"
-            title="Hide crons and subagents"
-            data-active={anythingHidden(hidden) ? 'true' : undefined}
-            className="shell-icon-button px-0"
-          >
-            <EyeOff size={14} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={onRefresh}
-            aria-label="Refresh sessions"
-            title="Refresh sessions"
-            className="shell-icon-button px-0"
-          >
-            <RefreshCw size={14} aria-hidden="true" className={isLoading ? 'animate-spin' : undefined} />
-          </button>
-        </div>
-      </div>
-      {filters?.controls}
-      <div className={compact ? 'overflow-y-auto' : 'flex-1 overflow-y-auto'}>
-        {isLoading && flatNodes.length === 0 ? (
-          <>
-            <LoadingStatus label="Loading sessions" />
-            <SessionSkeletonGroup count={4} />
-          </>
-        ) : flatNodes.length === 0 ? (
-          <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">{filters?.visible ? 'No ' + filters.selected.toLowerCase() + ' sessions' : 'No active sessions'}</div>
-        ) : flatNodes.map((node) => {
+        {rows.map((node, index) => {
           const sessionKey = node.key;
-          const sessionType = getSessionType(sessionKey);
-          const isSubagent = sessionType === 'subagent';
-          const isCron = sessionType === 'cron';
-          const isCronRun = sessionType === 'cron-run';
           const isRootAgent = isTopLevelAgentSessionKey(sessionKey);
-          const label = getSessionDisplayLabel(node.session, agentName);
-          const isGrowing = growingSessions[sessionKey] ?? false;
-          const rowAgentStatus = (isCron || isCronRun) ? undefined : agentStatus;
-          const rowLive = isSessionLive(node.session, busyState, rowAgentStatus);
-          const rowPaneState = sessionPaneState(node.session, {
-            busyState,
-            unreadSessions,
-            agentStatus: rowAgentStatus,
-            awaitingSessions,
-          });
-          const running = rowLive || (rowPaneState === 'off' && isGrowing && isSubagent && !rowAgentStatus?.[sessionKey]);
-          const paneState = rowPaneState === 'off' && running ? 'live' : rowPaneState;
+          const agentId = getRootAgentId(sessionKey);
           const isActive = sessionKey === currentSession;
-          // The writing animation can use deltas alone, but they are not a session total.
-          const activityTokens = (node.session.totalTokens ?? 0) + (streamedTokens?.[sessionKey] ?? 0);
-          const isExpanded = filters?.visible ? !filters.folded.has(sessionKey) : effectiveExpandedState[sessionKey] ?? node.isExpanded;
-          const childCount = filters?.visible ? node.children.filter(child => filters.included.has(child.key)).length : node.children.length;
+          const isExpanded = filtered ? true : effectiveExpandedState[sessionKey] ?? node.isExpanded;
+          const folded = !filtered && !isExpanded && node.children.length > 0;
+          const ownNote = notes.get(sessionKey) ?? null;
+          const inside = folded && !ownNote ? foldedNote(flattenAll(node.children).map((child) => notes.get(child.key) ?? null)) : null;
+          const type = getSessionType(sessionKey);
+          const label = rowLabel(node.session, agentName);
           // A top-level agent leaves through agents.delete; every other row keeps its session Delete.
           const isRemovableAgent = isRootAgent && Boolean(onRemoveAgent);
           const rowDelete = isRemovableAgent
             ? handleSetRemoveTarget
             : onDelete && !isUndeletableSessionKey(sessionKey) ? handleSetDeleteTarget : undefined;
+          const prompt = isActive ? undefined : asked?.get(sessionKey);
 
           return (
-            <SessionNode
-              key={sessionKey}
-              node={node}
-              isActive={isActive}
-              isGrowing={isGrowing}
-              running={running}
-              paneState={paneState}
-              activityTokens={activityTokens}
-              label={label}
-              isExpanded={isExpanded}
-              hasChildren={childCount > 0}
-              night={night}
-              childCount={night ? childCount : undefined}
-              branchSummary={isExpanded ? undefined : filters?.summaries.get(sessionKey)}
-              preview={night ? replyMarkers?.get(sessionKey)?.preview : undefined}
-              onMarkRead={night ? onMarkRead : undefined}
-              isRootAgent={isRootAgent}
-              isSubagent={isSubagent}
-              isCron={isCron}
-              isCronRun={isCronRun}
-              isUnread={unreadSessions?.[sessionKey] ?? false}
-              isAwaitingAnswer={awaitingSessions?.[sessionKey] ?? false}
-              isPinned={pinnedKeys.has(sessionKey)}
-              isRenaming={renamingKey === sessionKey}
-              renameValue={renameValue}
-              renameError={renamingKey === sessionKey ? renameError : null}
-              renameInputRef={renameInputRef}
-              granularStatus={agentStatus?.[sessionKey]}
-              hue={hueForNode(node)}
-              agentId={getRootAgentId(sessionKey)}
-              onSelect={onSelect}
-              onPrefetch={onPrefetch}
-              onToggleExpand={filters?.visible ? filters.toggle : handleToggleExpand}
-              onDelete={rowDelete}
-              deleteLabel={isRemovableAgent ? 'Remove agent' : undefined}
-              onStartRename={onRename ? startRename : undefined}
-              onTogglePin={togglePin}
-              onOpenModels={onOpenModels}
-              onAbort={isActive && onAbort ? handleAbortSession : undefined}
-              onRenameChange={handleRenameChange}
-              onRenameCommit={commitRename}
-              onRenameBlur={blurRename}
-              onRenameCancel={cancelRename}
-              compact={compact}
-            />
+            <Fragment key={sessionKey}>
+              {node.depth === 0 && index > 0 && <div className="agents-rule" />}
+              <AgentRow
+                node={node}
+                isActive={isActive}
+                note={ownNote ?? inside}
+                noteIsFolded={inside !== null}
+                running={working.has(sessionKey)}
+                label={label}
+                agentId={isRootAgent ? agentId : null}
+                letters={agentId ? letters.get(agentId) : undefined}
+                isExpanded={isExpanded}
+                childCount={filtered ? 0 : node.children.length}
+                isUnread={unreadSessions?.[sessionKey] ?? false}
+                isPinned={pinnedKeys.has(sessionKey)}
+                isRenaming={renamingKey === sessionKey}
+                renameValue={renameValue}
+                renameError={renamingKey === sessionKey ? renameError : null}
+                renameInputRef={renameInputRef}
+                granularStatus={type === 'cron' || type === 'cron-run' ? undefined : agentStatus?.[sessionKey]}
+                preview={replyMarkers?.get(sessionKey)?.preview}
+                // The writing agent's own count moves between two totals, but it is no total by itself
+                activityTokens={(node.session.totalTokens ?? 0) + (streamedTokens?.[sessionKey] ?? 0)}
+                onSelect={onSelect}
+                onPrefetch={onPrefetch}
+                onToggleExpand={handleToggleExpand}
+                onMarkRead={onMarkRead}
+                onDelete={rowDelete}
+                deleteLabel={isRemovableAgent ? 'Remove agent' : undefined}
+                onStartRename={onRename ? startRename : undefined}
+                onTogglePin={togglePin}
+                onOpenModels={onOpenModels}
+                onAbort={isActive && onAbort ? handleAbortSession : undefined}
+                onRenameChange={handleRenameChange}
+                onRenameCommit={commitRename}
+                onRenameBlur={blurRename}
+                onRenameCancel={cancelRename}
+                menu={menu}
+              />
+              {prompt && questions && (
+                <QuickQuestion
+                  prompt={prompt}
+                  questions={questions}
+                  agentName={getAgentDisplayName(tree.find((root) => getRootAgentId(root.key) === agentId)?.session, agentId ?? '', agentName)}
+                  level={Math.max(0, Math.min(node.depth, 5) - 1)}
+                />
+              )}
+            </Fragment>
           );
         })}
-      </div>
+        {load.readable && !filtered && (
+          <>
+            {rows.length > 0 && <div className="agents-rule" />}
+            <div className="agents-foot">
+              {onSpawn ? (
+                <button type="button" className="new-agent focus-inside" {...changes} onClick={() => setSpawnOpen(true)}>
+                  <span className="agent-key" data-state="off" data-dashed="" aria-hidden="true"><Plus /></span>
+                  New agent
+                </button>
+              ) : <span className="flex-1" />}
+              {nextUnread && (
+                <ToolButton icon={ArrowDownToLine} label="Next unread reply" title="Next unread reply (Alt + ↓)" onClick={() => onSelect(nextUnread)} />
+              )}
+              <ToolButton
+                icon={anythingHidden(hidden) ? EyeOff : Eye}
+                label="Hide crons and subagents"
+                title={hiddenCount > 0 ? `${hiddenCount} hidden. Choose what to hide` : 'Hide crons and subagents'}
+                pressed={anythingHidden(hidden)}
+                onClick={() => setHideOpen(true)}
+              />
+            </div>
+          </>
+        )}
+      </PanelScroll>
 
       {/* Delete confirmation dialog */}
       <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && !deleting && setDeleteTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <AlertTriangle size={16} className="text-destructive" aria-hidden="true" />
-              {deleteTarget?.descendantCount ? 'Delete session tree' : 'Delete session'}
-            </DialogTitle>
-            <DialogDescription className="text-[0.867rem] text-muted-foreground">
+            <DialogTitle>{deleteTarget?.descendantCount ? 'Delete session tree' : 'Delete session'}</DialogTitle>
+            <DialogDescription>
               {deleteTarget?.isRootAgent
                 ? 'This will permanently delete this root session and any nested child sessions attached to it.'
                 : deleteTarget?.descendantCount
@@ -582,13 +660,12 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
                 : 'This will permanently delete the session and archive its transcript.'}
             </DialogDescription>
             {deleteTarget?.error && (
-              <p role="alert" className="text-[0.8rem] text-destructive break-words">{deleteTarget.error}</p>
+              <p role="alert" className="type-small text-red-text break-words">{deleteTarget.error}</p>
             )}
           </DialogHeader>
-          <div className="rounded-[3px] border border-border bg-background px-3 py-2">
-            <p className="mb-0.5 text-[0.8rem] text-muted-foreground">Session</p>
-            <p className="text-[0.867rem] text-foreground">{deleteTarget?.label}</p>
-            <p className="mt-0.5 break-all font-mono text-[0.8rem] text-muted-foreground">{deleteTarget?.key}</p>
+          <div className="border-y border-border py-[0.6667rem]">
+            <p className="type-card [overflow-wrap:anywhere]">{deleteTarget?.label}</p>
+            <p className="type-mono break-all">{deleteTarget?.key}</p>
           </div>
           <DialogFooter className="gap-2">
             <Button
@@ -603,9 +680,9 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               type="button"
               variant="danger"
               onClick={handleDelete}
-              disabled={deleting}
+              busy={deleting}
             >
-              {deleting ? 'Deleting...' : 'Delete'}
+              Delete
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -615,22 +692,19 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
       <Dialog open={!!removeTarget} onOpenChange={(open) => !open && !removing && setRemoveTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <AlertTriangle size={16} className="text-destructive" aria-hidden="true" />
-              Remove agent
-            </DialogTitle>
-            <DialogDescription className="text-[0.867rem] text-muted-foreground">
+            <DialogTitle>Remove agent</DialogTitle>
+            <DialogDescription>
               Remove {removeTarget?.label} from OpenClaw. Its cron jobs and sessions go with it.
             </DialogDescription>
             {removeTarget?.info && (
-              <p className="break-all font-mono text-[0.8rem] text-muted-foreground">{removeTarget.info.path}</p>
+              <p className="type-mono break-all">{removeTarget.info.path}</p>
             )}
             {/* The gateway counts configured agents; the tree only shows the ones with a session. */}
             {removeTarget?.info?.isOnlyAgent && (
-              <p className="text-[0.8rem] text-foreground">The only agent cannot be removed: OpenClaw needs at least one.</p>
+              <p className="type-small text-foreground">The only agent cannot be removed: OpenClaw needs at least one.</p>
             )}
             {removeTarget?.error && (
-              <p role="alert" className="text-[0.8rem] text-destructive break-words">{removeTarget.error}</p>
+              <p role="alert" className="type-small text-red-text break-words">{removeTarget.error}</p>
             )}
           </DialogHeader>
           <fieldset className="m-0 min-w-0 border-0 p-0" disabled={removing}>
@@ -638,7 +712,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
             {REMOVE_MODES.map((mode, index) => (
               <label
                 key={mode.value}
-                className={cn('flex cursor-pointer items-start gap-3 py-2.5', index > 0 && 'border-t border-border')}
+                className={cn('flex cursor-pointer items-start gap-[0.8rem] py-[0.6667rem]', index > 0 && 'border-t border-border')}
               >
                 <input
                   type="radio"
@@ -646,11 +720,11 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
                   value={mode.value}
                   checked={removeMode === mode.value}
                   onChange={() => setRemoveMode(mode.value)}
-                  className="mt-[3px] shrink-0 accent-primary"
+                  className="mt-[0.2667rem] shrink-0 accent-primary"
                 />
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-[0.867rem] font-semibold text-foreground">{mode.label}</span>
-                  <span className="text-[0.8rem] text-muted-foreground">{removeModeHint(mode.value, removeTarget?.info)}</span>
+                  <span className="type-text text-heading">{mode.label}</span>
+                  <span className="type-small">{removeModeHint(mode.value, removeTarget?.info)}</span>
                 </span>
               </label>
             ))}
@@ -668,9 +742,10 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               type="button"
               variant="danger"
               onClick={handleRemoveAgent}
-              disabled={removing || Boolean(removeTarget?.info?.isOnlyAgent)}
+              busy={removing}
+              disabled={Boolean(removeTarget?.info?.isOnlyAgent)}
             >
-              {removing ? 'Removing...' : 'Remove agent'}
+              Remove agent
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -693,6 +768,15 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
           onSpawn={onSpawn}
         />
       )}
-    </div>
+    </>
   );
+}
+
+/** A row with the model of its agent in words, which only an agent's row shows. */
+function AgentRow({ agentId, letters, ...row }: Omit<ComponentProps<typeof SessionNode>, 'agent'> & { agentId: string | null; letters?: string }) {
+  const ref = agentId ? modelRefOf(row.node.session) : '';
+  const known = useKnownModel(ref || null);
+  const model = ref ? shortModelName(ref, known) : '';
+  const agent = useMemo(() => (agentId ? { id: agentId, letters: letters ?? '', model } : undefined), [agentId, letters, model]);
+  return <SessionNode {...row} agent={agent} />;
 }

@@ -262,6 +262,8 @@ interface SessionContextValue {
   sessionsReady: boolean;
   /** A failed list refresh leaves the last known rows in place. */
   sessionsError?: string | null;
+  /** What that refresh ran into, as the gateway or the connection said it. */
+  sessionsErrorReason?: string | null;
   /** How old the rows are when they are not current: the last good list when a refresh failed, else the drop of the line. */
   sessionsUpdatedAt?: number | null;
   currentSession: string;
@@ -321,7 +323,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // The last list of this connection, and the one the rows on screen came from.
   const lastGoodSessionsAt = useRef<number | null>(null);
   const rowsListedAt = useRef<number | null>(null);
-  const [sessionsFailure, setSessionsFailure] = useState<{ updatedAt: number | null } | null>(null);
+  const [sessionsFailure, setSessionsFailure] = useState<{ updatedAt: number | null; reason: string } | null>(null);
   // The rows outlive a dropped line, so the screen does not come apart with it. A new connection can
   // still be another viewer's: rows it has not listed are marked stale until its first list replaces
   // them, and they go at once when the operator connects or disconnects, when the gateway refuses the
@@ -1195,7 +1197,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (!mountedRef.current || refreshId <= refreshLandedRef.current) return;
       if (refreshId === refreshStartedRef.current) retryDiscovery.current = !answer || answer.discoveryFailed;
       if (!answer) {
-        if (refreshId === refreshStartedRef.current) setSessionsFailure({ updatedAt: rowsListedAt.current });
+        if (refreshId === refreshStartedRef.current) setSessionsFailure({ updatedAt: rowsListedAt.current, reason: '' });
         return;
       }
       refreshLandedRef.current = refreshId;
@@ -1305,7 +1307,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.debug('[SessionContext] Failed to refresh sessions:', err);
       if (mountedRef.current && refreshId === refreshStartedRef.current) {
-        setSessionsFailure({ updatedAt: rowsListedAt.current });
+        setSessionsFailure({ updatedAt: rowsListedAt.current, reason: err instanceof Error ? err.message : String(err) });
       }
     } finally {
       refreshingRef.current.delete(refreshId);
@@ -2059,6 +2061,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     sessionsLoading,
     sessionsReady,
     sessionsError: sessionsFailure ? 'Can’t load agents' : null,
+    sessionsErrorReason: sessionsFailure?.reason ?? null,
     sessionsUpdatedAt: sessionsFailure ? sessionsFailure.updatedAt : staleSince,
     currentSession,
     finishOpeningHistory,

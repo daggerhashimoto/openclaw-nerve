@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { Session } from '@/types';
 import { SessionList } from './SessionList';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from './pinnedSessions';
@@ -34,7 +35,6 @@ function renderSessionList(
       currentSession=""
       busyState={{}}
       onSelect={() => {}}
-      onRefresh={() => {}}
       onDelete={vi.fn(async () => {})}
       onRename={vi.fn(async () => {})}
       {...props}
@@ -64,6 +64,13 @@ function storedPins(): unknown {
 
 const ORIGINAL_ORDER = ['Fleet lead', 'Alpha', 'Ops', 'Anvil', 'Bellows', 'Chisel'];
 
+// What Radix asks of a browser and jsdom does not have
+beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollIntoView = () => {};
+  Element.prototype.hasPointerCapture = () => false;
+});
+
 beforeEach(() => {
   localStorage.clear();
   resetPinnedSessionsCache();
@@ -75,20 +82,20 @@ describe('SessionList pins', () => {
     expect(rowOrder()).toEqual(ORIGINAL_ORDER);
     expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
 
-    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Pin session' }));
+    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Pin' }));
 
     expect(rowOrder()).toEqual(['Fleet lead', 'Alpha', 'Ops', 'Chisel', 'Anvil', 'Bellows']);
     expect(isMarkedPinned('Chisel')).toBe(true);
     expect(within(rowFor('Chisel')).getByTitle('Pinned')).toBeInTheDocument();
     expect(isMarkedPinned('Anvil')).toBe(false);
-    expect(within(rowFor('Chisel')).getByRole('button', { name: 'Unpin session' })).toBeInTheDocument();
+    expect(within(rowFor('Chisel')).getByRole('button', { name: 'Unpin' })).toBeInTheDocument();
     expect(storedPins()).toEqual(['agent:ops:subagent:chisel']);
   });
 
   it('moves a pinned root above the other roots, main included, with its children still under it', () => {
     renderSessionList();
 
-    fireEvent.click(within(rowFor('Ops')).getByRole('button', { name: 'Pin session' }));
+    fireEvent.click(within(rowFor('Ops')).getByRole('button', { name: 'Pin' }));
 
     expect(rowOrder()).toEqual(['Ops', 'Anvil', 'Bellows', 'Chisel', 'Fleet lead', 'Alpha']);
     expect(isMarkedPinned('Ops')).toBe(true);
@@ -96,12 +103,12 @@ describe('SessionList pins', () => {
 
   it('restores the original order when the pin is taken off', () => {
     renderSessionList();
-    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Pin session' }));
-    fireEvent.click(within(rowFor('Alpha')).getByRole('button', { name: 'Pin session' }));
+    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Pin' }));
+    fireEvent.click(within(rowFor('Alpha')).getByRole('button', { name: 'Pin' }));
     expect(rowOrder()).toEqual(['Alpha', 'Fleet lead', 'Ops', 'Chisel', 'Anvil', 'Bellows']);
 
-    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Unpin session' }));
-    fireEvent.click(within(rowFor('Alpha')).getByRole('button', { name: 'Unpin session' }));
+    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Unpin' }));
+    fireEvent.click(within(rowFor('Alpha')).getByRole('button', { name: 'Unpin' }));
 
     expect(rowOrder()).toEqual(ORIGINAL_ORDER);
     expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
@@ -110,7 +117,7 @@ describe('SessionList pins', () => {
 
   it('keeps pins across a remount, read back from localStorage', () => {
     const { unmount } = renderSessionList();
-    fireEvent.click(within(rowFor('Bellows')).getByRole('button', { name: 'Pin session' }));
+    fireEvent.click(within(rowFor('Bellows')).getByRole('button', { name: 'Pin' }));
     unmount();
 
     // Forget the page's copy, as a reload would, so the next mount has only storage to go on
@@ -133,7 +140,7 @@ describe('SessionList pins', () => {
 
   it('keeps a pinned session pinned through a rename, since the rename keeps its key', () => {
     const { rerender } = renderSessionList();
-    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Pin session' }));
+    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Pin' }));
 
     const renamed = SESSIONS.map((session) => (session === CHISEL ? { ...session, label: 'Zebra' } : session));
     rerender(
@@ -142,8 +149,7 @@ describe('SessionList pins', () => {
         currentSession=""
         busyState={{}}
         onSelect={() => {}}
-        onRefresh={() => {}}
-        onDelete={vi.fn(async () => {})}
+          onDelete={vi.fn(async () => {})}
         onRename={vi.fn(async () => {})}
       />,
     );
@@ -152,19 +158,19 @@ describe('SessionList pins', () => {
     expect(isMarkedPinned('Zebra')).toBe(true);
   });
 
-  it('offers Pin and Unpin from the compact actions menu and closes the menu', () => {
+  it('offers Pin and Unpin in the menu of the compact layout', async () => {
+    const user = userEvent.setup();
     renderSessionList(SESSIONS, { compact: true });
+    const choose = async (action: string) => {
+      await user.click(within(rowFor('Chisel')).getByRole('button', { name: 'Actions' }));
+      await user.click(screen.getByRole('menuitem', { name: action }));
+    };
 
-    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Session actions' }));
-    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Pin session' }));
-
+    await choose('Pin');
     expect(rowOrder()).toEqual(['Fleet lead', 'Alpha', 'Ops', 'Chisel', 'Anvil', 'Bellows']);
     expect(isMarkedPinned('Chisel')).toBe(true);
-    expect(within(rowFor('Chisel')).queryByRole('button', { name: 'Unpin session' })).toBeNull();
 
-    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Session actions' }));
-    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Unpin session' }));
-
+    await choose('Unpin');
     expect(rowOrder()).toEqual(ORIGINAL_ORDER);
   });
 });
@@ -183,8 +189,7 @@ describe('SessionList pins and Nerve delete', () => {
         currentSession={currentSession}
         busyState={busyState}
         onSelect={() => {}}
-        onRefresh={() => {}}
-        onDelete={deleteSession}
+          onDelete={deleteSession}
         onRename={renameSession}
       />
     );
@@ -214,11 +219,11 @@ describe('SessionList pins and Nerve delete', () => {
     render(<SessionProvider><ConnectedSessionList /></SessionProvider>);
     await screen.findByText('Chisel');
 
-    fireEvent.click(within(rowFor('Ops')).getByRole('button', { name: 'Pin session' }));
-    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Pin session' }));
+    fireEvent.click(within(rowFor('Ops')).getByRole('button', { name: 'Pin' }));
+    fireEvent.click(within(rowFor('Chisel')).getByRole('button', { name: 'Pin' }));
     expect(storedPins()).toEqual(['agent:ops:main', 'agent:ops:subagent:chisel']);
 
-    fireEvent.click(within(rowFor('Chisel')).getByTitle('Delete session'));
+    fireEvent.click(within(rowFor('Chisel')).getByTitle('Delete'));
     await act(async () => {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     });

@@ -1,0 +1,318 @@
+/*
+ * The Agents tab. An agent is a row of 44 with its key, its chats are rows of 30 below it with a
+ * lamp under the key. --row-level is how many steps of 16 a chat stands further in than the others.
+ */
+@layer components {
+  .agents-list {
+    padding-block: calc(8 * var(--u));
+  }
+  .agents-rule {
+    height: 1px;
+    margin-block: calc(8 * var(--u));
+    background-color: var(--color-border);
+  }
+  .agents-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: calc(30 * var(--u));
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .agents-row[data-kind="agent"] {
+    height: calc(44 * var(--u));
+  }
+  .agents-row:hover {
+    background-color: var(--color-hover);
+  }
+  .agents-row[data-open] {
+    background-color: var(--color-picked);
+  }
+  .row-face {
+    flex: 1 1 auto;
+    align-self: stretch;
+    display: flex;
+  }
+  .row-main {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    align-self: stretch;
+    gap: calc(22 * var(--u));
+    min-width: 0;
+    padding: 0 calc(20 * var(--u)) 0 calc((30 + 16 * var(--row-level)) * var(--u));
+    border: 0;
+    background: transparent;
+    font-size: calc(14 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-foreground);
+    text-align: start;
+    cursor: pointer;
+  }
+  .agents-row[data-kind="agent"] .row-main {
+    gap: calc(12 * var(--u));
+    padding-inline-start: calc(20 * var(--u));
+  }
+  .agents-row[data-open] .row-main {
+    color: var(--color-heading);
+  }
+  .row-title {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: calc(6 * var(--u));
+    min-width: 0;
+  }
+  .row-pin svg {
+    display: block;
+    width: calc(11 * var(--u));
+    height: calc(11 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .row-note {
+    flex: none;
+    max-width: 60%;
+    white-space: nowrap;
+  }
+  /* A model's name gives way before the agent's does */
+  .row-model {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* A small arrow left of the lamp, or of the key */
+  .row-fold {
+    position: absolute;
+    left: calc((12 + 16 * var(--row-level)) * var(--u));
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: calc(16 * var(--u));
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: calc(3 * var(--u));
+    background: none;
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+  }
+  /* An agent's chats show unless somebody folds them, so its arrow comes with the pointer or the focus */
+  .agents-row[data-kind="agent"] > .row-fold {
+    left: calc(3 * var(--u));
+  }
+  .agents-row[data-kind="agent"]:not(:hover, :focus-within) > .row-fold[aria-expanded="true"] {
+    opacity: 0;
+  }
+  .row-fold svg {
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+  }
+  .row-fold:is(:hover, :focus-visible) {
+    color: var(--color-heading);
+  }
+
+  /* === What can be done with a row stands in place of its note, under the pointer and the focus === */
+  .row-acts {
+    display: none;
+    flex: none;
+    padding-inline-end: calc(12 * var(--u));
+  }
+  .row-act {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: calc(26 * var(--u));
+    height: calc(28 * var(--u));
+    padding: 0;
+    border: 0;
+    border-radius: calc(4 * var(--u));
+    background: none;
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+    transition: color var(--motion-touch) var(--motion-ease);
+  }
+  .row-act svg {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+  }
+  .row-act:is(:hover, :focus-visible, [data-state="open"]) {
+    color: var(--color-heading);
+  }
+  .row-act[data-tone="failed"]:is(:hover, :focus-visible) {
+    color: var(--color-red-text);
+  }
+  .row-act:focus-visible {
+    outline-offset: calc(-3 * var(--u));
+  }
+  .agents-row:is(:hover, :focus-within) > .row-acts {
+    display: flex;
+  }
+  .agents-row:is(:hover, :focus-within):has(> .row-acts) .row-note {
+    display: none;
+  }
+  .agents-row:is(:hover, :focus-within):has(> .row-acts) .row-main {
+    padding-inline-end: calc(8 * var(--u));
+  }
+  .row-menu {
+    width: max(calc(32 * var(--u)), 44px);
+    height: 100%;
+    margin-inline-end: calc(4 * var(--u));
+  }
+  .agents-row:has(> .row-menu) .row-main {
+    padding-inline-end: calc(4 * var(--u));
+  }
+
+  .row-rename {
+    flex: 1 1 auto;
+    height: calc(26 * var(--u));
+    padding-inline: calc(7 * var(--u));
+    margin-inline-start: calc(-8 * var(--u));
+  }
+  .row-error {
+    padding: calc(2 * var(--u)) calc(20 * var(--u)) calc(6 * var(--u)) calc((60 + 16 * var(--row-level)) * var(--u));
+    color: var(--color-red-text);
+    overflow-wrap: anywhere;
+  }
+
+  /* === A simple question, under its row === */
+  .quick-question {
+    margin: calc(4 * var(--u)) calc(20 * var(--u)) calc(10 * var(--u)) calc((60 + 16 * var(--row-level)) * var(--u));
+    border: 1px solid var(--color-border);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-sheet);
+    overflow: hidden;
+  }
+  .quick-question-asked {
+    padding: calc(10 * var(--u)) calc(12 * var(--u));
+    overflow-wrap: anywhere;
+  }
+  .quick-answer {
+    display: flex;
+    align-items: center;
+    gap: calc(10 * var(--u));
+    width: 100%;
+    min-height: calc(36 * var(--u));
+    padding: calc(4 * var(--u)) calc(10 * var(--u));
+    border: 0;
+    border-top: 1px solid var(--color-border);
+    background: transparent;
+    font-size: calc(14 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-foreground);
+    text-align: start;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .quick-answer .number-key {
+    width: calc(20 * var(--u));
+    height: calc(20 * var(--u));
+  }
+  .quick-answer:hover {
+    background-color: var(--color-hover);
+  }
+  .quick-answer:hover:not(:disabled, [aria-disabled="true"]) .number-key {
+    border-color: var(--color-live);
+    background-color: var(--color-live);
+    box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
+    color: var(--color-primary-foreground);
+  }
+  .quick-answer:disabled {
+    cursor: default;
+    opacity: 0.42;
+  }
+  .quick-question-error {
+    padding: calc(8 * var(--u)) calc(12 * var(--u));
+    border-top: 1px solid var(--color-border);
+    color: var(--color-red-text);
+  }
+
+  /* === New agent, and what the list leaves out === */
+  .agents-foot {
+    display: flex;
+    align-items: center;
+    padding-inline-end: calc(14 * var(--u));
+  }
+  .new-agent {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: calc(12 * var(--u));
+    min-width: 0;
+    height: calc(44 * var(--u));
+    padding: 0 calc(20 * var(--u));
+    border: 0;
+    background: transparent;
+    font-size: calc(14 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+    text-align: start;
+    cursor: pointer;
+    transition: background-color var(--motion-touch) var(--motion-ease), color var(--motion-touch) var(--motion-ease);
+  }
+  .new-agent:hover {
+    background-color: var(--color-hover);
+  }
+  .new-agent .agent-key {
+    border-color: var(--color-edge-soft);
+  }
+  .new-agent .agent-key svg {
+    width: calc(13 * var(--u));
+    height: calc(13 * var(--u));
+  }
+
+  /* === The card beside a row === */
+  .chat-card {
+    position: fixed;
+    z-index: 60;
+    width: calc(300 * var(--u));
+    max-width: calc(100vw - 16px);
+    padding: calc(10 * var(--u)) calc(14 * var(--u)) calc(12 * var(--u));
+    pointer-events: none;
+    animation: surface-in var(--motion-state) var(--motion-ease);
+  }
+  .chat-card-reply {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    margin-bottom: calc(8 * var(--u));
+    padding-bottom: calc(10 * var(--u));
+    border-bottom: 1px solid var(--color-border);
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .chat-card-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: calc(12 * var(--u));
+    min-height: calc(24 * var(--u));
+  }
+  .chat-card-context {
+    height: calc(3 * var(--u));
+    margin-block: calc(2 * var(--u)) calc(4 * var(--u));
+    background-color: var(--color-border);
+  }
+  .chat-card-context > span {
+    display: block;
+    height: 100%;
+    background-color: var(--color-info);
+  }
+
+  @media (hover: none) {
+    .agents-row[data-kind="agent"] > .row-fold[aria-expanded="true"]:not(:hover, :focus-within) {
+      opacity: 1;
+    }
+  }
+  /* Easier to hit on touch screens */
+  @media (pointer: coarse) {
+    .agents-row,
+    .agents-row[data-kind="agent"],
+    .new-agent,
+    .quick-answer {
+      height: auto;
+      min-height: max(calc(44 * var(--u)), 44px);
+    }
+  }
+}

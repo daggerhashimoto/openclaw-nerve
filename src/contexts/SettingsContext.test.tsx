@@ -472,7 +472,7 @@ describe('SettingsContext STT provider on load', () => {
   });
 });
 
-describe('SettingsContext storage resilience, panelRatio validation, and wake word fallback', () => {
+describe('SettingsContext storage resilience and wake word fallback', () => {
   beforeEach(() => {
     localStorage.clear();
   });
@@ -491,32 +491,13 @@ describe('SettingsContext storage resilience, panelRatio validation, and wake wo
 
     const { result } = renderHook(() => useSettings(), { wrapper });
 
-    expect(result.current.panelRatio).toBe(75);
     expect(() => act(() => {
       result.current.toggleSound();
-      result.current.setPanelRatio(60);
       result.current.setFontSize(16);
       result.current.setTheme('nerve-light');
       result.current.toggleKanbanVisible();
     })).not.toThrow();
     expect(result.current.soundEnabled).toBe(true);
-    expect(result.current.panelRatio).toBe(60);
-  });
-
-  it('ignores non-finite panelRatio values on load and update', () => {
-    localStorage.setItem('oc-panel-ratio', 'not-a-number');
-    const { result } = renderHook(() => useSettings(), { wrapper });
-
-    expect(result.current.panelRatio).toBe(75);
-
-    act(() => result.current.setPanelRatio(Number.NaN));
-    expect(result.current.panelRatio).toBe(75);
-
-    act(() => result.current.setPanelRatio(120));
-    expect(result.current.panelRatio).toBe(85);
-
-    act(() => result.current.setPanelRatio(10));
-    expect(result.current.panelRatio).toBe(30);
   });
 
   it('persists wake word toggle cleanly before Chat mounts a voice toggle handler', () => {

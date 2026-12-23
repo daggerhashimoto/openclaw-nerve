@@ -11,36 +11,8 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
   }
 
   /* Underlined tabs like the Settings drawer. The narrowest rail uses icons. */
-  & .ws-tabs {
-    padding: 0;
-    gap: 0;
-    border-bottom: 1px solid var(--ws-edge);
-    & button {
-      flex-direction: row;
-      margin-bottom: -1px;
-      padding: 0;
-      gap: .3rem;
-      font: 400 var(--ws-ui)/1.4 var(--font-sans);
-      border-radius: 0;
-      border-bottom: 2px solid transparent;
-      &[aria-selected=true] {
-        background: transparent;
-        box-shadow: none;
-        border-color: currentColor;
-        font-weight: 500;
-        & svg { color: inherit; }
-      }
-    }
-    & .ws-tab-count { font-size: var(--ws-small); }
-    @container workspace (width > 11.5rem) {
-      & button > svg { display: none; }
-    }
-    @container workspace (width > 18rem) {
-      & .ws-tab-count { position: static; }
-    }
-  }
 
-  & :is(.ws-count, .ws-tab-count, .memory-date, .job-last, .job-next, .ws-reader, textarea) {
+  & :is(.ws-count, .memory-date, .job-last, .job-next, .ws-reader, textarea) {
     letter-spacing: normal;
     font-weight: 400;
   }

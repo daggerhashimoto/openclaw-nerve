@@ -192,7 +192,7 @@ describe('useCrons runJob', () => {
   it('keeps the last completed timestamp and status together while a rerun is queued', async () => {
     const lastRunAtMs = Date.now() - 60_000;
     mockFetch({ ok: true, result: { ok: true, enqueued: true, runId: 'run-1' } }, { lastRunAtMs, lastStatus: 'ok' });
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await waitFor(() => expect(result.current.jobs).toHaveLength(1));
 
     let started: boolean | undefined;
@@ -207,7 +207,7 @@ describe('useCrons runJob', () => {
 
   it('leaves lastRun alone and reports it when the job is already running', async () => {
     mockFetch({ ok: true, ran: false, reason: 'already-running', result: { ok: true, ran: false, reason: 'already-running' } });
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await waitFor(() => expect(result.current.jobs).toHaveLength(1));
 
     let started: boolean | undefined;
@@ -222,7 +222,7 @@ describe('useCrons runJob', () => {
 
   it('names the reason when the gateway skipped the run for another cause', async () => {
     mockFetch({ ok: true, ran: false, reason: 'not-due', result: { ok: true, ran: false, reason: 'not-due' } });
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await waitFor(() => expect(result.current.jobs).toHaveLength(1));
 
     let started: boolean | undefined;
@@ -287,9 +287,9 @@ describe('useCrons refreshing', () => {
     vi.unstubAllGlobals();
   });
 
-  it('skips a shared badge read but loads immediately on opening the tab', async () => {
+  it('reads nothing until the tab opens, then at once', async () => {
     const { result, rerender } = renderHook(
-      (active: boolean) => useCrons({ active, loadBadge: false }), { initialProps: false },
+      (active: boolean) => useCrons({ active }), { initialProps: false },
     );
     await advance(POLL_MS);
     expect(jobsCalls()).toBe(0);
@@ -299,27 +299,6 @@ describe('useCrons refreshing', () => {
     expect(result.current.jobs).toHaveLength(1);
     rerender(false);
     await advance(POLL_MS);
-    expect(jobsCalls()).toBe(1);
-  });
-
-  it('fetches its own badge once if the background reader fails', async () => {
-    const { rerender } = renderHook(
-      (loadBadge: boolean) => useCrons({ loadBadge }), { initialProps: false },
-    );
-    expect(jobsCalls()).toBe(0);
-    rerender(true);
-    await advance(0);
-    rerender(false);
-    rerender(true);
-    expect(jobsCalls()).toBe(1);
-  });
-
-  it('loads the jobs once when it is not in view, and never polls', async () => {
-    const { result } = renderHook(() => useCrons());
-    await advance(0);
-    expect(result.current.jobs).toHaveLength(1);
-
-    await advance(POLL_MS * 4);
     expect(jobsCalls()).toBe(1);
   });
 
@@ -357,18 +336,18 @@ describe('useCrons refreshing', () => {
   it('refetches when the tab becomes active, and stops polling when it is left', async () => {
     const { rerender } = renderHook(({ active }) => useCrons({ active }), { initialProps: { active: false } });
     await advance(0);
-    expect(jobsCalls()).toBe(1);
+    expect(jobsCalls()).toBe(0);
 
     rerender({ active: true });
     await advance(0);
-    expect(jobsCalls()).toBe(2);
+    expect(jobsCalls()).toBe(1);
 
     await advance(POLL_MS);
-    expect(jobsCalls()).toBe(3);
+    expect(jobsCalls()).toBe(2);
 
     rerender({ active: false });
     await advance(POLL_MS * 4);
-    expect(jobsCalls()).toBe(3);
+    expect(jobsCalls()).toBe(2);
   });
 
   it('stops polling while the page is hidden and refetches when it is shown again', async () => {
@@ -406,7 +385,7 @@ describe('useCrons refreshing', () => {
   });
 
   it('loads the jobs again a few seconds after Run now, whether or not the tab is in view', async () => {
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await advance(0);
     expect(jobsCalls()).toBe(1);
 
@@ -479,7 +458,7 @@ describe('useCrons refreshing', () => {
   });
 
   it('retains previous jobs and surfaces Unexpected response on a malformed explicit fetchJobs refresh', async () => {
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await advance(0);
     expect(result.current.jobs).toHaveLength(1);
 
@@ -497,7 +476,7 @@ describe('useCrons refreshing', () => {
   it('leaves jobs empty and sets Unexpected response on an initial malformed load, then recovers on a valid load', async () => {
     fetchMock.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, result: { jobs: 'nope' } }) }));
 
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await advance(0);
 
     expect(result.current.jobs).toEqual([]);
@@ -527,7 +506,7 @@ describe('useCrons refreshing', () => {
     const answer = (status: number, body: unknown) => fetchMock.mockImplementationOnce(async () => ({ ok: status < 400, status, json: async () => body }));
 
     it('sends a change with the revision it was made from', async () => {
-      const { result } = renderHook(() => useCrons());
+      const { result } = renderHook(() => useCrons({ active: true }));
       await advance(0);
       answer(200, { ok: true });
       let saved: unknown;
@@ -539,7 +518,7 @@ describe('useCrons refreshing', () => {
     });
 
     it('hands back the job as it is now when somebody changed it, without an error banner', async () => {
-      const { result } = renderHook(() => useCrons());
+      const { result } = renderHook(() => useCrons({ active: true }));
       await advance(0);
       answer(409, { ok: false, error: 'changed', job: { ...rawJob(), name: 'Theirs', configRevision: 'r2' } });
       let saved: unknown;
@@ -549,7 +528,7 @@ describe('useCrons refreshing', () => {
     });
 
     it('says why a save was refused', async () => {
-      const { result } = renderHook(() => useCrons());
+      const { result } = renderHook(() => useCrons({ active: true }));
       await advance(0);
       let saved: unknown;
       answer(502, { ok: false, error: 'bad time zone' });
@@ -569,7 +548,7 @@ describe('useCrons refreshing', () => {
       json: async () => ({ ok: true, result: { details: { jobs: [rawJob()], hasMore: true } } }),
     }));
 
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await advance(0);
 
     expect(result.current.jobs).toHaveLength(1);

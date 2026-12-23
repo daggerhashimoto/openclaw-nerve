@@ -45,16 +45,16 @@ describe('CommandPalette session entries', () => {
   }
 
   function input() {
-    return screen.getByPlaceholderText(/search actions/i) as HTMLInputElement;
+    return screen.getByPlaceholderText(/search commands/i) as HTMLInputElement;
   }
 
-  it('renders a Sessions section header when session commands are present', () => {
+  it('names the group of chats when chat commands are present', () => {
     const commands = [
       staticCommand('search', 'Search messages'),
       sessionCommand('agent:main:main', 'Main'),
     ];
     renderPalette(commands);
-    expect(screen.getByText('Sessions')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Chats' })).toBeInTheDocument();
   });
 
   it('narrows results to matching session commands when typing', () => {
@@ -151,7 +151,7 @@ describe('CommandPalette session entries', () => {
     const reviewerButton = screen.getByText('Reviewer').closest('button')!;
     expect(mainButton).toHaveAttribute('aria-current', 'true');
     expect(reviewerButton).not.toHaveAttribute('aria-current');
-    const badges = screen.getAllByText('current');
+    const badges = screen.getAllByText('open now');
     expect(badges).toHaveLength(1);
     expect(mainButton).toContainElement(badges[0]);
   });
@@ -167,7 +167,7 @@ describe('CommandPalette session entries', () => {
     renderPalette([cmd]);
     const button = screen.getByText('Rogue Command').closest('button')!;
     expect(button).not.toHaveAttribute('aria-current');
-    expect(screen.queryByText('current')).not.toBeInTheDocument();
+    expect(screen.queryByText('open now')).not.toBeInTheDocument();
   });
 
   it('clamps selectedIndex when filtered commands shrink below the cursor', () => {
@@ -256,10 +256,10 @@ describe('CommandPalette session entries', () => {
     ];
     renderPalette(commands);
     fireEvent.change(input(), { target: { value: 'zzzzzzz-no-match' } });
-    expect(screen.getByText(/no matching command/i)).toBeInTheDocument();
+    expect(screen.getByText('Nothing matches')).toBeInTheDocument();
   });
 
-  it('exposes modal dialog semantics, Tasks category label, horizontal mobile search row, Tab trap, and focus restoration', () => {
+  it('exposes modal dialog semantics, Tasks category label, one field with its icon and key, Tab trap, and focus restoration', () => {
     const trigger = document.createElement('button');
     document.body.appendChild(trigger);
     trigger.focus();
@@ -275,8 +275,7 @@ describe('CommandPalette session entries', () => {
     expect(screen.getByText('Tasks')).toBeInTheDocument();
 
     const searchInput = input();
-    expect(searchInput.parentElement?.className).toContain('flex');
-    expect(searchInput.parentElement?.className).not.toContain('cockpit-row');
+    expect(searchInput.parentElement).toHaveClass('field');
 
     const taskBtn = screen.getByRole('button', { name: 'Create task' });
     taskBtn.focus();
@@ -312,7 +311,7 @@ describe('CommandPalette keyboard activation', () => {
         onClose={vi.fn()}
       />,
     );
-    const search = screen.getByPlaceholderText(/search actions/i);
+    const search = screen.getByPlaceholderText(/search commands/i);
     await waitFor(() => expect(search).toHaveFocus());
 
     await user.tab({ shift: true });
@@ -342,7 +341,7 @@ describe('CommandPalette keyboard activation', () => {
       </>,
     );
 
-    const search = screen.getByPlaceholderText(/search actions/i);
+    const search = screen.getByPlaceholderText(/search commands/i);
     const firstCmd = screen.getByRole('button', { name: 'First command' });
     const decline = screen.getByRole('button', { name: 'Decline' });
     const answer = screen.getByRole('button', { name: 'Answer' });

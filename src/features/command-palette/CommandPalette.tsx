@@ -4,12 +4,15 @@ import { taskReads } from '@/features/kanban/lib/boardReads';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { Bot, BookOpen, Command as CommandIcon, FileText, ListChecks, MessageSquare, MessagesSquare, Search } from 'lucide-react';
 import { Dialog, DialogPortal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Keycap } from '@/components/ui/Keycap';
+import { WordButton } from '@/components/ui/WordButton';
 import { MODAL_DIALOG_SELECTOR } from '@/lib/modalDialog';
 import { filterCommands } from './commands';
 import type { Command } from './types';
 import { searchLoaded, type WorkspaceSearch } from './workspaceResults';
 import { coverage, useWorkspaceSources } from './useWorkspaceSources';
-import './night-palette.css';
+import './palette.css';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -19,15 +22,15 @@ interface CommandPaletteProps {
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
-  sessions: 'Sessions',
+  sessions: 'Chats',
   exact: 'Exact matches',
   agents: 'Agents',
   paths: 'Files',
-  memories: 'Memories',
+  memories: 'Memory',
   messages: 'Messages',
   tasks: 'Task titles',
   actions: 'Actions',
-  navigation: 'Navigation',
+  navigation: 'Go to',
   kanban: 'Tasks',
   settings: 'Settings',
   appearance: 'Appearance',
@@ -316,120 +319,99 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
     return { groupedCommands: groups, flatIndexMap: indexMap };
   }, [filtered]);
 
+  const isSearching = Boolean(workspace && sources && (!sources.files || (workspace.showTasks && !sources.tasks)
+    || workspace.memoriesLoading || history?.state === 'loading'));
+
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()} modal={false}>
       <DialogPortal>
-        <div className="nerve-scrim fixed inset-0 z-50 bg-black/38 backdrop-blur-sm" onClick={onClose} />
-        <div data-night-overlay={workspace ? '' : undefined} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto px-safe pt-[max(4rem,calc(env(safe-area-inset-top,0px)+15vh))] pb-safe pointer-events-none">
+        <div className="motion-fade-in fixed inset-0 z-50 bg-background/80" onClick={onClose} />
+        <div className="palette-place">
           <div
             ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Command palette"
-            data-night-palette={workspace ? '' : undefined}
             tabIndex={-1}
-            className="cockpit-command-shell pointer-events-auto w-full max-w-[38rem] outline-none animate-in fade-in-0 zoom-in-95 duration-150"
+            className="palette surface-float"
             onKeyDown={handleKeyDown}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Search input */}
-            <div className="border-b border-border/60 bg-secondary/42 px-4 py-4">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="cockpit-kicker">
-                    <CommandIcon size={14} className="text-info" />
-                    Command Palette
-                  </div>
-                  <p className="text-sm text-muted-foreground" aria-live={workspace ? 'polite' : undefined}>
-                    {workspace && sources ? coverage(workspace, sources) : workspace
-                      ? 'Loaded sessions, this chat, files and memories' + (workspace.showTasks ? ' and shared tasks.' : '.')
-                      : 'Jump to actions, views, and cockpit toggles.'}
-                  </p>
-                </div>
-                <kbd className="cockpit-kbd hidden sm:inline-flex">esc</kbd>
-              </div>
-              <div className="flex items-center gap-3 rounded-[4px] border border-border bg-card pr-2 transition-colors duration-[120ms] hover:bg-raised">
-                <Search size={16} className="ml-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setLimits({});
-                    setChosen(null);
-                    setSelectedIndex(0);
-                  }}
-                  autoComplete="off"
-                  aria-describedby={workspace && selectedIndex >= 0 ? 'night-selected-result' : undefined}
-                  aria-label={workspace ? "Search workspace and commands" : undefined}
-                  placeholder={workspace ? "Search " + workspace.agent + " or run a command" : "Search actions, panels, and settings"}
-                  className="h-12 flex-1 bg-transparent text-[1rem] text-foreground outline-none placeholder:text-muted-foreground"
-                />
-                <span className="hidden text-[0.733rem] text-muted-foreground sm:inline">{workspace ? 'Enter to select' : 'Enter to run'}</span>
-              </div>
+            <div className="palette-head">
+              <Input
+                ref={inputRef}
+                size={36}
+                icon={Search}
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setLimits({});
+                  setChosen(null);
+                  setSelectedIndex(0);
+                }}
+                autoComplete="off"
+                aria-describedby={workspace && selectedIndex >= 0 ? 'palette-selected' : undefined}
+                aria-label={workspace ? 'Search the workspace and commands' : 'Search commands'}
+                placeholder={workspace ? `Search ${workspace.agent} or run a command` : 'Search commands'}
+                end={<Keycap>Esc</Keycap>}
+              />
+              <p className="type-small" aria-live={workspace ? 'polite' : undefined}>
+                {workspace && sources ? coverage(workspace, sources) : workspace
+                  ? `Chats, messages in this one, files, memory${workspace.showTasks ? ', tasks' : ''} and commands.`
+                  : 'Actions, views and settings.'}
+              </p>
+              {sources && history?.more && (
+                <p className="type-small">
+                  <WordButton
+                    tone={history.state === 'error' ? 'failed' : 'info'}
+                    disabled={history.state === 'loading'}
+                    onClick={() => { history.read(); inputRef.current?.focus(); }}
+                  >
+                    {history.state === 'loading' ? 'Reading older messages' : history.state === 'error'
+                      ? 'The older messages did not load. Try again' : 'Search one older page of this chat'}
+                  </WordButton>
+                </p>
+              )}
             </div>
 
-            {sources && history?.more && (
-              <button type="button" className="night-search-older" disabled={history.state === 'loading'}
-                onClick={() => { history.read(); inputRef.current?.focus(); }}>
-                {history.state === 'loading' ? 'Reading older messages…' : history.state === 'error'
-                  ? 'Couldn’t load messages. Retry this page' : 'Search one older page in this chat'}
-              </button>
-            )}
-
-            {/* Command list */}
-            <div ref={listRef} className="max-h-[min(360px,50dvh)] overflow-y-auto overscroll-contain py-2" onMouseMove={handleMouseMove}>
+            <div ref={listRef} className="palette-list" onMouseMove={handleMouseMove}>
               {filtered.length === 0 ? (
-                <div className="px-6 py-10 text-center">
-                  <div className="cockpit-badge mx-auto w-fit" data-tone="primary">
-                    <Search size={12} />
-                    {workspace ? sources && (!sources.files || (workspace.showTasks && !sources.tasks)
-                      || workspace.memoriesLoading || history?.state === 'loading')
-                      ? 'Searching…' : 'No matches in available sources' : 'No matching command'}
-                  </div>
-                  <p className="mt-3 text-sm text-muted-foreground">
-                    Try a broader term like <span className="cockpit-code">settings</span> or <span className="cockpit-code">workspace</span>.
-                  </p>
+                <div className="palette-none">
+                  <p className="type-title">{isSearching ? 'Searching' : 'Nothing matches'}</p>
+                  {!isSearching && <p className="type-small">Try a shorter word, such as settings or files.</p>}
                 </div>
               ) : (
                 Object.entries(groupedCommands).map(([category, cmds]) => (
-                  <div key={category}>
-                    <div className="cockpit-command-section">
-                      {CATEGORY_LABELS[category] || category}
-                    </div>
+                  <div key={category} role="group" aria-label={CATEGORY_LABELS[category] || category}>
+                    <div className="menu-label type-small" aria-hidden="true">{CATEGORY_LABELS[category] || category}</div>
                     {cmds.map((cmd) => {
                       const idx = flatIndexMap.get(cmd.id) ?? -1;
                       const isSelected = idx === selectedIndex;
                       const Icon = (workspace && cmd.category && RESULT_ICONS[cmd.category]) || CommandIcon;
-                      const showActiveAffordance = (cmd.category === 'sessions' || cmd.category === 'agents') && cmd.isActive === true;
+                      const isOpenNow = (cmd.category === 'sessions' || cmd.category === 'agents') && cmd.isActive === true;
                       return (
                         <button
                           key={cmd.id}
-                          id={workspace && isSelected ? 'night-selected-result' : undefined}
+                          type="button"
+                          id={workspace && isSelected ? 'palette-selected' : undefined}
                           data-selected={isSelected}
+                          data-highlighted={isSelected ? '' : undefined}
                           onClick={() => executeCommand(cmd)}
                           onMouseEnter={() => { if (!workspace && !usingKeyboard) select(idx); }}
                           onMouseMove={workspace ? e => {
                             if (lastMousePos.current.x !== e.clientX || lastMousePos.current.y !== e.clientY) select(idx);
                           } : undefined}
-                          data-active={isSelected}
-                          aria-current={showActiveAffordance ? 'true' : undefined}
-                          className="cockpit-command-item"
+                          aria-current={isOpenNow ? 'true' : undefined}
+                          className="menu-item"
                         >
-                          {cmd.icon || <Icon size={15} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
-                          <span className="flex-1 text-[0.933rem] font-medium text-foreground" title={cmd.detail}>
-                            {cmd.label}
-                            {cmd.detail && <small>{cmd.detail}</small>}
+                          {cmd.icon || <Icon aria-hidden="true" />}
+                          <span className="palette-words" title={cmd.detail}>
+                            <span>{cmd.label}</span>
+                            {cmd.detail && <small className="type-mono">{cmd.detail}</small>}
                           </span>
-                          {showActiveAffordance && (
-                            <span className="cockpit-badge" data-tone="primary">current</span>
-                          )}
-                          {cmd.shortcut && (
-                            <kbd className="cockpit-kbd">
-                              {cmd.shortcut}
-                            </kbd>
-                          )}
+                          {isOpenNow && <span className="type-small shrink-0">open now</span>}
+                          {cmd.shortcut && <Keycap>{cmd.shortcut}</Keycap>}
                         </button>
                       );
                     })}
@@ -438,17 +420,10 @@ export function CommandPalette({ open, onClose, commands, workspace: source }: C
               )}
             </div>
 
-            {/* Footer hint */}
-            <div className="flex items-center gap-4 border-t border-border/60 bg-background/45 px-4 py-3 text-[0.733rem] text-muted-foreground">
-              <span className="flex items-center gap-1">
-                <kbd className="cockpit-kbd">↑↓</kbd> navigate
-              </span>
-              <span className="flex items-center gap-1">
-                <kbd className="cockpit-kbd">↵</kbd> {workspace ? 'select' : 'run'}
-              </span>
-              <span className="flex items-center gap-1">
-                <kbd className="cockpit-kbd">esc</kbd> close
-              </span>
+            <div className="palette-foot type-small">
+              <span><Keycap>↑</Keycap><Keycap>↓</Keycap>move</span>
+              <span><Keycap>↵</Keycap>{workspace ? 'open' : 'run'}</span>
+              <span><Keycap>Esc</Keycap>close</span>
             </div>
           </div>
         </div>

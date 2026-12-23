@@ -57,7 +57,7 @@ describe('Night search', () => {
     expect(fetch).toHaveBeenCalledWith('/api/files/paths?agentId=studio', expect.anything());
     expect(screen.queryByText('earlier.txt')).toBeNull();
     expect(screen.getByText('later.txt')).toBeInTheDocument();
-    expect(screen.getByText(/Top-level files/)).toBeInTheDocument();
+    expect(screen.getByText(/files at the top level/)).toBeInTheDocument();
     view.rerender(<CommandPalette open workspace={{ ...source, agent: 'guest' }} commands={[]} onClose={vi.fn()} />);
     expect(screen.queryByText('later.txt')).toBeNull();
     view.unmount();
@@ -101,11 +101,11 @@ describe('Night search', () => {
       const view = render(<CommandPalette open workspace={source} commands={[]} onClose={vi.fn()} />);
       fireEvent.change(screen.getByRole('textbox'), { target: { value: 'launch' } });
       await act(() => vi.advanceTimersByTimeAsync(10_500));
-      expect(screen.getByText(/Tasks unavailable/)).toBeInTheDocument();
+      expect(screen.getByText(/Tasks cannot be read/)).toBeInTheDocument();
       expect(screen.queryByText('Launch meeting')).toBeNull();
       await act(async () => { await read(); });
       expect(screen.getByText('Launch meeting')).toBeVisible();
-      expect(screen.queryByText(/Tasks unavailable/)).toBeNull();
+      expect(screen.queryByText(/Tasks cannot be read/)).toBeNull();
       expect(onChange).toHaveBeenCalledOnce();
       expect(board).toHaveBeenCalledTimes(3);
       view.unmount();
@@ -197,7 +197,7 @@ describe('Night search', () => {
     expect(searchLoaded([], 'Final title', loaded, { tasks: [] })).toEqual([]);
     const rows = results([replacement, latest], 'Final title');
     expect(rows).toHaveLength(1);
-    expect(rows[0].detail).toContain('todo');
+    expect(rows[0].detail).toContain('to do');
     expect(rows[0].id).not.toBe(current.id);
     rows[0].action();
     expect(source.onTask).toHaveBeenCalledWith('work');
@@ -275,12 +275,12 @@ describe('Night search', () => {
     render(<CommandPalette open workspace={source} commands={[]} onClose={close} />);
     const input = screen.getByRole('textbox');
     fireEvent.change(input, { target: { value: 'release' } });
-    expect(screen.getAllByText(/^Editor ·/)).toHaveLength(30);
-    expect(screen.getByText(/^Memory ·/)).toBeVisible();
+    expect(screen.getAllByText(/^File,/)).toHaveLength(30);
+    expect(screen.getByText(/^Memory,/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Show more files' }));
     expect(close).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(input);
-    expect(screen.getAllByText(/^Editor ·/)).toHaveLength(60);
+    expect(screen.getAllByText(/^File,/)).toHaveLength(60);
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(source.onPath).toHaveBeenCalledWith('release-30.ts');
   });

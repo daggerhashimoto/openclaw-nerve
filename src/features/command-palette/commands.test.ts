@@ -171,7 +171,7 @@ describe('createCommands sound command', () => {
     const cmds = createCommands({ ...noopActions(), onToggleSound });
     const sound = cmds.find((c) => c.id === 'sound');
 
-    expect(sound?.label).toBe('Toggle sounds and spoken replies');
+    expect(sound?.label).toBe('Sounds and spoken replies, on or off');
     for (const query of ['sound', 'sound effects', 'spoken', 'tts', 'mute']) {
       expect(filterCommands(cmds, query).some((c) => c.id === 'sound')).toBe(true);
     }
@@ -203,17 +203,17 @@ describe('createCommands view commands', () => {
       }
       desk!.action();
       expect(onSetViewMode).toHaveBeenCalledWith('attention');
-      expect(cmds.some((c) => c.label === 'Open chat view')).toBe(true);
-      expect(cmds.some((c) => c.label === 'Open tasks view')).toBe(canShowKanban);
+      expect(cmds.some((c) => c.label === 'Go to Chat')).toBe(true);
+      expect(cmds.some((c) => c.label === 'Go to Tasks')).toBe(canShowKanban);
     }
   });
 
-  it('Create task runs onCreateTask, which opens Tasks with the create dialog', () => {
+  it('New task runs onCreateTask, which opens Tasks with the create dialog', () => {
     const onSetViewMode = vi.fn();
     const onCreateTask = vi.fn();
     const cmds = createCommands({ ...noopActions(), onSetViewMode, onCreateTask, canShowKanban: true });
     const createTask = cmds.find((c) => c.id === 'create-kanban-task');
-    expect(createTask?.label).toBe('Create task');
+    expect(createTask?.label).toBe('New task');
     expect(createTask?.category).toBe('kanban');
     createTask!.action();
     expect(onCreateTask).toHaveBeenCalledTimes(1);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BOARD_TASKS, taskReads } from '@/features/kanban/lib/boardReads';
+import { capitalized, joinWords } from '@/lib/text/lists';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { WorkspaceSearch } from './workspaceResults';
 
@@ -75,14 +76,30 @@ export function useWorkspaceSources(source?: WorkspaceSearch): Sources | undefin
   return key && key === snapshot.key ? snapshot.rows : undefined;
 }
 
-export function coverage(source: WorkspaceSearch, rows: Sources) {
-  const files = rows.files;
-  const scope = !files ? 'Finding files…' : files === 'denied' ? 'Files unavailable'
-    : files === 'unavailable' ? 'Loaded files only'
-    : (files.scope === 'top-level' ? 'Top-level files' : 'Workspace files') + (files.truncated ? ' (partial)' : '');
+/** What a search goes through, what is still being read, and what cannot be: "Chats, messages in this one, files and memory." */
+export function coverage(source: WorkspaceSearch, rows: Sources): string {
+  const { files, tasks } = rows;
+  const found = ['chats'];
+  const waiting: string[] = [];
+  const closed: string[] = [];
+  if (source.history) found.push(source.history.more ? 'recent messages in this one' : 'messages in this one');
+
+  if (!files) waiting.push('files');
+  else if (files === 'denied') closed.push('Files');
+  else if (files === 'unavailable') found.push('files that are open or were listed');
+  else found.push((files.scope === 'top-level' ? 'files at the top level' : 'files') + (files.truncated ? ' (not all)' : ''));
+
+  if (source.memoriesFailed) closed.push('Memory');
+  else (source.memoriesLoading ? waiting : found).push('memory');
+
+  if (source.showTasks) {
+    if (!tasks) waiting.push('tasks');
+    else if (tasks === 'unavailable') closed.push('Tasks');
+    else found.push('task titles');
+  }
   return [
-    'Loaded sessions', source.history ? (source.history.more ? 'Recent chat' : 'This chat') : null, scope,
-    source.memoriesFailed ? 'Memories unavailable' : source.memoriesLoading ? 'Loading memories…' : 'Memories',
-    !source.showTasks ? null : !rows.tasks ? 'Finding tasks…' : rows.tasks === 'unavailable' ? 'Tasks unavailable' : 'Task titles',
-  ].filter(Boolean).join(' · ');
+    `${capitalized(joinWords(found))}.`,
+    waiting.length > 0 && `Still reading ${joinWords(waiting)}.`,
+    ...closed.map((name) => `${name} cannot be read.`),
+  ].filter(Boolean).join(' ');
 }

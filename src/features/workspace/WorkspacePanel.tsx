@@ -22,7 +22,7 @@ import { PanelContext, ShownContext, type PanelRequest, type PanelValue } from '
 import { failingCrons, needsOnBoard, needsYou, publishSignals, usePanelSignals } from './panel/signals';
 import { useKept } from './panel/useKept';
 import { useLostConnection } from './panel/useLostConnection';
-import { useSidePanelState, type PanelTab } from './sidePanelState';
+import { lastWideTab, useSidePanelState, type PanelTab } from './sidePanelState';
 import { tabId, tabPanelId } from './tabIds';
 import { WorkspaceTabs, type TabLamps } from './WorkspaceTabs';
 import { CronsTab, ConfigTab } from './tabs';
@@ -47,9 +47,6 @@ const NOBODY: Readonly<Record<string, boolean>> = {};
 /** The last focus request this panel applied. Module scope, so a panel that mounts afresh (the compact
  *  one does on every open) does not replay a request that is still set but already handled. */
 let lastAppliedFocusNonce: number | null = null;
-
-/** The wide tab that was open last, for the button of the compact layout that leads past Agents. */
-let lastWideTab: PanelTab = 'memory';
 
 /** Whether `element` is wide enough for a list and a page beside each other. */
 function useWide(): [boolean, (element: HTMLDivElement | null) => void] {
@@ -165,14 +162,11 @@ export function WorkspacePanel({
     if (!kanbanVisible && panel.tab === 'tasks') openTab('agents');
   }, [kanbanVisible, panel.tab, openTab]);
 
-  useEffect(() => {
-    if (tab !== 'agents') lastWideTab = tab;
-  }, [tab]);
   const openedAt = useRef(opensAt);
   useLayoutEffect(() => {
     // A request that waits names its own tab
     if (openedAt.current === 'agents') openTab('agents');
-    else if (openedAt.current === 'wide') openTab(lastWideTab);
+    else if (openedAt.current === 'wide') openTab(lastWideTab());
   }, [openTab]);
 
   useEffect(() => {

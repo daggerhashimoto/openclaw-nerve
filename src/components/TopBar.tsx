@@ -238,6 +238,8 @@ export function TopBar({
         return;
 
       const targetElement = e.target instanceof Element ? e.target : null;
+      // The count that opened the list shows every agent when it is pressed again
+      if (visiblePanel === "sessions" && targetElement?.closest(".fleet-count[aria-pressed]")) return;
       // Keep topbar panel open while interacting with modal/portal content
       // launched from inside the panel (e.g., Spawn Agent, Add Memory dialogs).
       if (

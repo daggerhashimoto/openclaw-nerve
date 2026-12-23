@@ -437,7 +437,10 @@ export default function App({ onLogout }: AppProps) {
   useEffect(() => {
     if (!filesToolPressed.current) return;
     filesToolPressed.current = false;
-    document.querySelector<HTMLElement>(`${filesShown ? '[data-files]' : '#main-chat'} [data-files-tool]`)?.focus();
+    const tool = document.querySelector<HTMLElement>(`${filesShown ? '[data-files]' : '#main-chat'} [data-files-tool]`);
+    // With a file open the chat's header is out of sight, and the open tab stands for it
+    if (tool?.closest('[hidden], .hidden')) document.querySelector<HTMLElement>('#main-content [role="tab"][aria-selected="true"]')?.focus();
+    else tool?.focus();
   }, [filesShown]);
 
   const workspaceAgentId = useMemo(
@@ -588,8 +591,11 @@ export default function App({ onLogout }: AppProps) {
   const showsModels = viewMode === 'models' && canShowModels;
   if (paletteOpen && !paletteMounted) setPaletteMounted(true);
   const [usageOpen, setUsageOpen] = useState(false);
+  /** The side panel is open under the compact top bar. */
+  const [compactPanelOpen, setCompactPanelOpen] = useState(false);
   const handleTopBarPanelChange = useCallback((panel: 'usage' | 'sessions' | 'workspace' | null) => {
     setUsageOpen(panel === 'usage');
+    setCompactPanelOpen(panel === 'sessions' || panel === 'workspace');
   }, []);
 
   // Dashboard data (extracted hook) — single SSE connection handles all events.
@@ -743,16 +749,6 @@ export default function App({ onLogout }: AppProps) {
       : deskChatOpen ? { label: 'Back to Desk', onClick: backToAttention }
         : null
   ), [backToAttention, backToTask, deskChatOpen, returningFromRun]);
-
-  // A count in the top bar shows what it counts in the list of agents. Pressed again while that list
-  // is on screen it shows every agent; from another view it only brings the list back.
-  const listsAgents = isCompactLayout || (viewMode === 'chat' && !panelOpen);
-  const { only: shownOnly, showOnly: narrowAgents } = sidePanel;
-  const showOnly = useCallback((kind: 'failed' | 'working') => {
-    if (listsAgents || shownOnly !== kind) narrowAgents(kind);
-    else sidePanel.openTab('agents');
-    if (!isCompactLayout) chooseViewMode('chat');
-  }, [chooseViewMode, isCompactLayout, listsAgents, narrowAgents, shownOnly, sidePanel]);
 
   // Android hardware back, in closing order. Nested drawers and dialogs register
   // themselves; here the compact file drawer and the search bar yield first, then the
@@ -1111,6 +1107,20 @@ export default function App({ onLogout }: AppProps) {
   // Its shortcuts leave a chat alone that is out of sight
   const chatInView = viewMode === 'chat' && !wholePanel;
 
+  // A count in the top bar shows what it counts in the list of agents. Pressed again while that list
+  // is on screen it shows every agent; from anywhere else it only brings the list back.
+  const listsAgents = !panelOpen && (isCompactLayout ? compactPanelOpen : viewMode === 'chat' && !preview);
+  const { only: shownOnly, showOnly: narrowAgents } = sidePanel;
+  const closePreview = canvas.close;
+  const showOnly = useCallback((kind: 'failed' | 'working') => {
+    if (listsAgents || shownOnly !== kind) narrowAgents(kind);
+    else sidePanel.openTab('agents');
+    if (isCompactLayout) return;
+    // The list stands behind a preview
+    closePreview();
+    chooseViewMode('chat');
+  }, [chooseViewMode, closePreview, isCompactLayout, listsAgents, narrowAgents, shownOnly, sidePanel]);
+
   const handleCtrlC = useCallback(() => {
     // Ctrl+C stops a reply only on Apple keyboards, where copy is Cmd+C. On Windows and Linux
     // Ctrl+C is copy, so it never stops a run there; Escape and the stop button do.
@@ -1323,6 +1333,7 @@ export default function App({ onLogout }: AppProps) {
   // nothing while kanban is hidden (the brief does not offer them then).
   const openCronsTab = useCallback((cronId?: string) => {
     setViewMode('chat');
+    closePreview();
     const nonce = nextOpenRequestNonce();
     setWorkspaceFocusRequest({ tab: 'crons', cronId, nonce });
     if (isCompactLayout) {
@@ -1330,7 +1341,7 @@ export default function App({ onLogout }: AppProps) {
       setIsMobileTopBarHidden(false);
       setTopBarPanelRequest({ panel: 'workspace', nonce });
     }
-  }, [isCompactLayout, setViewMode]);
+  }, [closePreview, isCompactLayout, setViewMode]);
 
   // Rows of the Sessions list keep the function they were first given, so this one never changes.
   const openModelsRef = useRef<(open: { agentId: string } | { cronId: string }) => void>(() => {});
@@ -1536,6 +1547,7 @@ export default function App({ onLogout }: AppProps) {
       },
       onMemory: item => {
         chooseViewMode('chat');
+        closePreview();
         const nonce = nextOpenRequestNonce();
         setWorkspaceFocusRequest({ tab: 'memory', memory: { agent: workspaceAgentId, item }, nonce });
         if (isCompactLayout) {
@@ -1552,7 +1564,7 @@ export default function App({ onLogout }: AppProps) {
   }, [paletteOpen, sessions, hiddenRows, currentSession, workspaceAgentId, chatMessages, searchRowsAbove,
     memories, memoriesFailed, memoriesLoading,
     historyLoaded, olderHistory, readOlderHistory, treeCache, openFiles, kanbanVisible, openSearch,
-    chooseViewMode, isCompactLayout, openFile, openTaskInBoard]);
+    chooseViewMode, closePreview, isCompactLayout, openFile, openTaskInBoard]);
 
   const handleSpawnSession = useCallback((opts: SpawnSessionOpts) => {
     const targetSessionKey = opts.kind === 'root'

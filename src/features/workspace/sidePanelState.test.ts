@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { resetSidePanelState, showEverything, useSidePanelState, widestPanel } from './sidePanelState';
+import { lastWideTab, resetSidePanelState, showEverything, useSidePanelState, widestPanel } from './sidePanelState';
 
 function panel() {
   return renderHook(() => useSidePanelState()).result;
@@ -44,6 +44,17 @@ describe('useSidePanelState', () => {
     localStorage.setItem('nerve-panel-width', stored);
     resetSidePanelState();
     expect(panel().current.width).toBe(608);
+  });
+
+  it('knows the last tab after Agents, also in a page that was loaded again', () => {
+    expect(lastWideTab()).toBe('memory');
+    const state = panel();
+    act(() => state.current.openTab('crons'));
+    act(resetSidePanelState);
+    expect(lastWideTab()).toBe('crons');
+    act(() => state.current.openTab('agents'));
+    act(resetSidePanelState);
+    expect(lastWideTab()).toBe('crons');
   });
 
   it('never gets narrower than 440', () => {

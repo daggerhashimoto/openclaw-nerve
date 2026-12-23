@@ -31,6 +31,8 @@ export const PANEL_LEAST = 440;
 export const ROOM_FOR_CHAT = 520;
 
 const TAB_KEY = 'nerve-workspace-tab';
+/** The tab other than Agents that was open last. */
+const WIDE_TAB_KEY = 'nerve-workspace-wide-tab';
 const WIDTH_KEY = 'nerve-panel-width';
 const WHOLE_KEY = 'nerve-panel-whole';
 
@@ -46,6 +48,19 @@ function readTab(): PanelTab {
     /* ignore storage errors */
   }
   return 'agents';
+}
+
+/** Where the button of the compact layout leads that stands for the tabs after Agents. */
+export function lastWideTab(): PanelTab {
+  const { tab } = current();
+  if (tab !== 'agents') return tab;
+  try {
+    const stored = localStorage.getItem(WIDE_TAB_KEY) as PanelTab;
+    if (stored !== 'agents' && TABS.includes(stored)) return stored;
+  } catch {
+    /* ignore storage errors */
+  }
+  return 'memory';
 }
 
 function readWidth(): number {
@@ -87,6 +102,7 @@ function change(next: Partial<SidePanelState>): void {
 
 function openTab(tab: PanelTab): void {
   write(() => localStorage, TAB_KEY, tab);
+  if (tab !== 'agents') write(() => localStorage, WIDE_TAB_KEY, tab);
   // The list of agents is a column beside the chat and never fills the window
   if (tab === 'agents') write(() => sessionStorage, WHOLE_KEY, 'false');
   change(tab === 'agents' ? { tab, whole: false } : { tab });

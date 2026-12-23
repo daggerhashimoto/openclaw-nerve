@@ -29,6 +29,7 @@ import type { Turn } from './transcript/turns';
 import { isPinned, useMessagePins } from './transcript/useMessagePins';
 import { useReadingPlace } from './transcript/useReadingPlace';
 import { useTurns } from './transcript/useTurns';
+import { bringIntoLine, lightWords, rangeOfWords } from './transcript/wordsInPlace';
 import { useVisibleReply } from './transcript/useVisibleReply';
 import type { ChatMsg, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
 import type { Intervention } from './useIntervention';
@@ -301,17 +302,33 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       mark.setAttribute('data-current', '');
       goTo(mark);
     };
-    const observer = new MutationObserver(scrollToMark);
+    // Code and diffs carry no marks. Their words are lit in place, until a mark comes after all
+    let unlight = () => {};
+    const lightInPlace = () => {
+      if (marksOf()) return;
+      const range = rangeOfWords(row, settledQuery) ?? rangeOfWords(turn, settledQuery);
+      if (!range?.startContainer.parentElement) return;
+      unlight();
+      unlight = lightWords(range);
+      goTo(range.startContainer.parentElement);
+      bringIntoLine(range);
+    };
+    const look = () => {
+      scrollToMark();
+      lightInPlace();
+    };
+    const observer = new MutationObserver(look);
     const stop = () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
       clearTimeout(giveUp);
     };
     observer.observe(turn, { childList: true, subtree: true });
-    const frame = requestAnimationFrame(scrollToMark);
+    const frame = requestAnimationFrame(look);
     const giveUp = setTimeout(stop, SEARCH_MARK_WAIT_MS);
     return () => {
       stop();
+      unlight();
       turn.querySelectorAll('mark[data-current]').forEach((mark) => mark.removeAttribute('data-current'));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a visit happens once, however often the rows change meanwhile. A turn that a page had cut in two is drawn anew with its prompt, and is gone to again.

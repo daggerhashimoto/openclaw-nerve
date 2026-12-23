@@ -12,8 +12,12 @@
  */
 
 import { useState, useMemo, useCallback, useEffect } from 'react';
+import { inputOf } from '@/utils/callInput';
+import { describeFinishedCall } from '@/utils/finishedWork';
 import { agentMessageText } from './agentMessages';
+import { extractEditBlocks, extractWriteBlocks } from './edit-blocks';
 import { shownText } from './transcript/rows';
+import { stepsOf } from './transcript/steps';
 import type { ChatMsg } from './types';
 
 export interface MessageMatch {
@@ -44,22 +48,29 @@ export interface UseMessageSearchReturn {
   clear: () => void;
 }
 
-/**
- * The text a search looks in: the words of the message as the transcript shows them, and the
- * results a tool row holds (its own, or its group entries'). A result is kept apart from
- * rawText, which stays the call for copy, diffs and file previews.
- */
+const callTexts = new WeakMap<ChatMsg, string[]>();
+
+/** The words of the calls in a row as their steps show them: the line, what each was given or wrote, what came back. */
+function textsOfCalls(msg: ChatMsg): string[] {
+  let texts = callTexts.get(msg);
+  if (!texts) {
+    texts = stepsOf([msg]).flatMap(({ call, preview, rawText, result = '' }) => [
+      ...extractEditBlocks(rawText).flatMap(({ oldText, newText }) => [oldText, newText]),
+      ...extractWriteBlocks(rawText).map(({ content }) => content),
+      call ? describeFinishedCall(call).map((part) => part.text).join('') : preview, call ? inputOf(call.name, call.input) : '', result,
+    ]).filter(Boolean);
+    callTexts.set(msg, texts);
+  }
+  return texts;
+}
+
+/** The text a search looks in: the words of the message as the transcript shows them. */
 function searchableTexts(msg: ChatMsg): string[] {
   if (msg.agentMessage) {
     const { summary = '', reply = '', problem } = msg.agentMessage;
     return [agentMessageText(msg), summary, reply, problem?.reason ?? ''];
   }
-  const texts = [shownText(msg)];
-  if (msg.toolResult !== undefined) texts.push(msg.toolResult);
-  for (const entry of msg.toolGroup ?? []) {
-    if (entry.result !== undefined) texts.push(entry.result);
-  }
-  return texts;
+  return msg.role === 'tool' || msg.role === 'toolResult' ? textsOfCalls(msg) : [shownText(msg)];
 }
 
 /** Whether a message holds the query, ignoring case. */

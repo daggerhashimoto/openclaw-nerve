@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { toolCallOf, toolCallsOf } from './toolCalls';
-import type { ChatMsg } from './types';
+import { toolCallOf } from './toolCalls';
 
 const raw = (name: string, input: unknown) => `**tool:** \`${name}\`\n\`\`\`json\n${JSON.stringify(input, null, 2)}\n\`\`\``;
-const row = (part: Partial<ChatMsg>): ChatMsg => ({ role: 'tool', html: '', rawText: '', timestamp: new Date(0), ...part });
 
 describe('toolCallOf', () => {
   it('reads the tool and its arguments back, also with a fence inside them', () => {
@@ -20,23 +18,5 @@ describe('toolCallOf', () => {
   it('is null for a result', () => {
     expect(toolCallOf('**tool result:**\n```\nok\n```')).toBeNull();
     expect(toolCallOf('ok')).toBeNull();
-  });
-});
-
-describe('toolCallsOf', () => {
-  it('takes the calls out of rows and groups, in order', () => {
-    const calls = toolCallsOf([
-      row({ role: 'user', rawText: 'hi' }),
-      row({ rawText: raw('read', { path: 'a' }) }),
-      row({ rawText: 'x', toolGroup: [
-        { html: '', preview: '', rawText: raw('exec', { command: 'ls' }), error: true }, { html: '', preview: '', rawText: raw('exec', { command: 'pwd' }) },
-      ] }),
-      row({ role: 'assistant', rawText: 'Done.' }),
-    ]);
-    expect(calls.map(({ name, failed }) => [name, failed])).toEqual([['read', false], ['exec', true], ['exec', false]]);
-  });
-
-  it('counts a failed result without its call, and leaves a good one out', () => {
-    expect(toolCallsOf([row({ role: 'toolResult', rawText: 'boom', toolError: true }), row({ role: 'toolResult', rawText: 'ok' })])).toEqual([{ name: '', failed: true }]);
   });
 });

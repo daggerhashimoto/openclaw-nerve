@@ -188,6 +188,12 @@
   color: var(--color-primary-foreground);
 }
 
+/* The same in code and diffs, whose pieces are lit in place (transcript/wordsInPlace.ts) */
+::highlight(search-current) {
+  background-color: var(--color-live);
+  color: var(--color-primary-foreground);
+}
+
 /* Boot: panels are simply there; the first paint fades in once */
 [data-booted="false"] .boot-panel {
   opacity: 0;

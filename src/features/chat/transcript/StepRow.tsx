@@ -1,7 +1,9 @@
-import { memo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { ArrowUpRight, ChevronRight } from 'lucide-react';
 import { Step, type StepState } from '@/components/ui/Steps';
 import { WordButton } from '@/components/ui/WordButton';
+import { inputOf } from '@/utils/callInput';
+import { refusalWords } from '@/utils/callOutcome';
 import { explainToolUse } from '@/utils/explainToolUse';
 import { describeFinishedCall, type WorkPart } from '@/utils/finishedWork';
 import { cn } from '@/lib/utils';
@@ -102,13 +104,16 @@ function Openable({ step, state, words, on, time, inside, under, reveal, title, 
   );
 }
 
-/** What a tool gave back, as written: never read as markup. */
-function Result({ text, failed, query }: { text: string; failed: boolean; query?: string }) {
+/**
+ * What a call was given, whole, and what it gave back, as written: never read as markup. One box holds
+ * both, and it scrolls by itself, so the keyboard has to reach it.
+ */
+function CallText({ input, result, failed, query }: { input: string; result?: string; failed: boolean; query?: string }) {
   return (
-    // The box scrolls by itself, so the keyboard has to reach it
-    <pre className="step-result" data-failed={failed || undefined} tabIndex={0} aria-label={failed ? 'Error' : 'Result'}>
-      {text.trim() ? <SearchHighlight text={text} query={query} /> : 'Nothing came back.'}
-    </pre>
+    <div className="step-text" data-failed={failed || undefined} tabIndex={0} role="group" aria-label={failed ? 'Error' : result === undefined ? 'What it was given' : 'Result'}>
+      {input && <pre className="step-input" aria-label="What it was given"><SearchHighlight text={input} query={query} /></pre>}
+      {result !== undefined && <pre className="step-result">{result.trim() ? <SearchHighlight text={result} query={query} /> : 'Nothing came back.'}</pre>}
+    </div>
   );
 }
 
@@ -124,7 +129,9 @@ function CallStep({ step, search, decision, onOpened }: StepRowProps) {
   const { edits, files } = useChanges(step);
   const running = isRunning(step);
   const query = search?.query;
-  const holds = Boolean(query?.trim() && step.result?.toLowerCase().includes(query.toLowerCase()));
+  const input = useMemo(() => inputOf(step.call?.name ?? '', step.call?.input), [step.call]);
+  // Its line is marked as it stands. Only what is inside has to be opened for the search
+  const holds = Boolean(query?.trim() && [input, step.result ?? '', ...files.map(({ content }) => content)].some((text) => text.toLowerCase().includes(query.toLowerCase())));
   const reveal = holds ? search?.reveal ?? null : null;
   const subject = subjectOf(step);
   const time = running && step.live
@@ -134,23 +141,26 @@ function CallStep({ step, search, decision, onOpened }: StepRowProps) {
   if (decision) {
     return (
       <Openable step={step} state={decision === 'waiting' ? 'needs' : 'stopped'} reveal={reveal} title={step.preview}
+        inside={input && <CallText input={input} failed={false} query={query} />}
         words="Run" on={<><span className="step-subject">{subject}</span> <span className="type-small">{DECIDED[decision]}</span></>} />
     );
   }
   if (running) {
     const asks = /^ask_?user/i.test(step.call?.name.replace(/^mcp__\w+?__/, '') ?? '');
     return (
-      <Openable step={step} state={asks ? 'needs' : 'now'} time={asks ? undefined : time} reveal={null} title={step.preview}
+      <Openable step={step} state={asks ? 'needs' : 'now'} time={asks ? undefined : time} reveal={null} title={step.preview} onOpened={onOpened}
+        inside={!asks && input && <CallText input={input} failed={false} query={query} />}
         words={<span aria-live="polite">{asks ? 'A question' : explainToolUse(step.call?.name ?? '', step.call?.input)}</span>}
         on={asks ? <span className="type-small">asks you</span> : step.call && /exec|bash|shell|command/.test(step.call.name) && subject ? <span className="step-subject">{subject}</span> : undefined} />
     );
   }
 
-  const inside = files.length > 0 || step.result !== undefined
+  const hasText = Boolean(input) || step.result !== undefined;
+  const inside = files.length > 0 || hasText
     ? (
       <>
         {files.map((file, i) => <FileContentView key={i} content={file.content} filePath={file.filePath} />)}
-        {step.result !== undefined && <Result text={step.result} failed={step.failed} query={query} />}
+        {hasText && <CallText input={input} result={step.result} failed={step.failed} query={query} />}
       </>
     )
     : undefined;
@@ -162,9 +172,9 @@ function CallStep({ step, search, decision, onOpened }: StepRowProps) {
   return (
     <Openable step={step} state={step.failed ? 'failed' : didNotFinish(step) ? 'stopped' : 'done'} time={time} reveal={reveal} title={step.preview} onOpened={onOpened}
       words={<Words parts={[{ ...first, text: first.text.trimEnd() }]} query={query} asLinks={false} />}
-      on={rest.length > 0 || error ? <><Words parts={rest} query={query} />{error && <> <span className="type-small">{error}</span></>}</> : undefined}
+      on={rest.length > 0 || error ? <><Words parts={rest} query={query} />{error && <> <span className="type-small"><SearchHighlight text={error} query={query} /></span></>}</> : undefined}
       under={edits.length > 0 ? <Edits step={step} /> : undefined}
-      inside={error && step.result?.trim() === error ? undefined : inside} />
+      inside={!input && files.length === 0 && error && step.result?.trim() === error ? undefined : inside} />
   );
 }
 

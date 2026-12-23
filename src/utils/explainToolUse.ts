@@ -72,7 +72,7 @@ function explainWebSearch(input: Input): string {
   return withTerm('Searching the web', queries[0] ?? input.query);
 }
 
-const FILE_KEYS = ['path', 'file_path', 'notebook_path', 'filePath', 'absolute_path', 'AbsolutePath'];
+export const FILE_KEYS = ['path', 'file_path', 'notebook_path', 'filePath', 'absolute_path', 'AbsolutePath'];
 
 /** The file a call is about, under whichever name its tool has for it. Empty when it names none. */
 export function filePathOf(input: Input): string {

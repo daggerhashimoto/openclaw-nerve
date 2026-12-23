@@ -518,12 +518,18 @@
     top: calc(3 * var(--u));
     right: 0;
   }
-  .step-result {
+  .step-text {
     max-height: calc(300 * var(--u));
-    margin: 0;
     padding-left: calc(14 * var(--u));
     overflow-y: auto;
     border-left: 1px solid var(--color-edge);
+  }
+  .step-text[data-failed] {
+    border-left-color: var(--color-red);
+  }
+  .step-input,
+  .step-result {
+    margin: 0;
     font-family: var(--font-mono);
     font-size: calc(12 * var(--u));
     line-height: calc(20 * var(--u));
@@ -532,8 +538,15 @@
     overflow-wrap: anywhere;
     color: var(--color-muted-foreground);
   }
-  .step-result[data-failed] {
-    border-left-color: var(--color-red);
+  .step-input {
+    color: var(--color-foreground);
+  }
+  .step-input + .step-result {
+    margin-top: calc(8 * var(--u));
+    padding-top: calc(8 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .step-text[data-failed] > .step-result {
     color: var(--color-red-text);
   }
   .step-thought,

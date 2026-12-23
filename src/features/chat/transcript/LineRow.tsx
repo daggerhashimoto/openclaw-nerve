@@ -65,7 +65,7 @@ function SystemLine({ row, turnAt, searchQuery, reveal }: LineRowProps) {
       {open && (
         <div className="turn-line-text">
           {notice || row.plainText
-            ? <pre className="step-result"><SearchHighlight text={row.rawText} query={searchQuery} /></pre>
+            ? <div className="step-text" tabIndex={0} role="group" aria-label="All of it"><pre className="step-result"><SearchHighlight text={row.rawText} query={searchQuery} /></pre></div>
             : <Reading text={row.rawText} searchQuery={searchQuery} />}
           {row.cutShort && onShowMore && <ShowMoreButton onShowMore={() => onShowMore(row)} />}
         </div>

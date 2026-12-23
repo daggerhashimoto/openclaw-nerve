@@ -40,10 +40,12 @@ export interface WhenFieldsProps {
   serverZone: string | undefined;
   /** Show what is wrong, also what is only not done yet. */
   tried: boolean;
+  /** Off, it has a schedule and no runs to come. */
+  on: boolean;
 }
 
 /** When a cron runs: by days, by an interval, once, or by an expression, with the first day it runs on. */
-export function CronWhenFields({ draft, update, now, zone, serverZone, tried }: WhenFieldsProps) {
+export function CronWhenFields({ draft, update, now, zone, serverZone, tried, on }: WhenFieldsProps) {
   const badId = useId();
   if (draft.when === null) {
     return (
@@ -103,7 +105,7 @@ export function CronWhenFields({ draft, update, now, zone, serverZone, tried }: 
       )}
       {draft.when === 'expression' && <Expression draft={draft} update={update} now={now} zone={zone} invalid={shown !== null} describedBy={describedBy} />}
       {shown && <p id={badId} className="cron-bad type-text text-red-text">{shown}</p>}
-      {(!problem || kept) && <Preview draft={draft} kept={kept} now={now} zone={zone} serverZone={serverZone} />}
+      {(!problem || kept) && <Preview draft={draft} kept={kept} on={on} now={now} zone={zone} serverZone={serverZone} />}
       {(draft.when === 'days' || draft.when === 'expression') && <Zone draft={draft} update={update} now={now} zone={zone} serverZone={serverZone} />}
     </>
   );
@@ -205,7 +207,7 @@ function comingRuns(draft: CronDraft, schedule: Schedule, kept: boolean, now: nu
 }
 
 /** The first day the cron runs, and the first runs in words. All of it on the reader's clock. */
-function Preview({ draft, kept, now, zone, serverZone }: Pick<WhenFieldsProps, 'draft' | 'now' | 'zone' | 'serverZone'> & { kept: boolean }) {
+function Preview({ draft, kept, on, now, zone, serverZone }: Pick<WhenFieldsProps, 'draft' | 'on' | 'now' | 'zone' | 'serverZone'> & { kept: boolean }) {
   const schedule = scheduleOfDraft(draft);
   if (!schedule) return null;
   const { first, between } = comingRuns(draft, schedule, kept, now, serverZone ?? '');
@@ -219,13 +221,13 @@ function Preview({ draft, kept, now, zone, serverZone }: Pick<WhenFieldsProps, '
         <div className="cron-lane" role="img" aria-label="The first day it runs, by the half hour"><LaneMarks marks={marks} /></div>
         <p className="cron-preview-ends type-mono" aria-hidden="true"><span>00</span><span>12</span><span>24</span></p>
       </div>
-      <p className="type-small" aria-live="polite">{firstRunsSentence(first, now, zone, untilInWords(first[0], now), schedule.kind === 'at')}</p>
+      <p className="type-small" aria-live="polite">{firstRunsSentence(first, now, zone, untilInWords(first[0], now), schedule.kind === 'at', on)}</p>
     </>
   );
 }
 
 /** Whose clock the days and the expression follow, and what that is on the reader's. */
-function Zone({ draft, update, now, zone, serverZone }: Omit<WhenFieldsProps, 'tried'>) {
+function Zone({ draft, update, now, zone, serverZone }: Omit<WhenFieldsProps, 'tried' | 'on'>) {
   const own = draft.opened?.scheduleTz?.trim();
   const listed = [...new Set([...ZONES, zone, ...(own ? [own] : [])])];
   const [typing, setTyping] = useState(draft.tz !== '' && !listed.includes(draft.tz));

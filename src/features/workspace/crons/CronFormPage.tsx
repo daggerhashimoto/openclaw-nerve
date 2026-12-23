@@ -22,6 +22,8 @@ interface CronFormPageProps {
   /** Which form this is: one draft each. */
   formId: string;
   draft: CronDraft;
+  /** False for a cron that is switched off now. */
+  on: boolean;
   onChange: (draft: CronDraft) => void;
   agents: readonly KnownAgent[];
   /** The agent that gets the cron while none was picked. */
@@ -39,7 +41,7 @@ interface CronFormPageProps {
 
 /** A new cron, or an old one, as a few sentences whose underlined words are the controls. */
 export function CronFormPage({
-  formId, draft, onChange, agents, defaultAgent, sessionOfAgent, now, zone, serverZone, onSave, onCancel, onLeave,
+  formId, draft, on, onChange, agents, defaultAgent, sessionOfAgent, now, zone, serverZone, onSave, onCancel, onLeave,
 }: CronFormPageProps) {
   const changes = useChanges();
   const saving = useSaving(formId);
@@ -126,7 +128,7 @@ export function CronFormPage({
         )}
 
         <PanelPart name="When">
-          <CronWhenFields draft={draft} update={update} now={now} zone={zone} serverZone={serverZone} tried={draft.tried} />
+          <CronWhenFields draft={draft} update={update} now={now} zone={zone} serverZone={serverZone} tried={draft.tried} on={on} />
         </PanelPart>
 
         {!reminder && <ThenAndWith draft={draft} update={update} who={who} session={known && sessionOfAgent(known.id)} problem={missing('then')} />}

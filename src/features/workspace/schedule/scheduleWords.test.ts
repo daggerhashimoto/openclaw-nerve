@@ -161,6 +161,12 @@ describe('run times', () => {
     expect(wordsNameTime(scheduleOnTwoClocks(schedule, NOW, 'UTC', zone), runs.map(at), zone)).toBe(named);
   });
 
+  it('promises nothing for a cron that is off', () => {
+    const nights = [at('2026-11-23T23:00'), at('2026-11-24T23:00'), at('2026-11-25T23:00')];
+    expect(firstRunsSentence(nights, NOW, 'UTC', 'in 12 hours', false, false)).toBe('Once it is on, it first runs at 23:00. Then Tue 24 Nov and Wed 25 Nov.');
+    expect(firstRunsSentence([at('2026-12-03T18:30')], NOW, 'UTC', '', true, false)).toBe('Once it is on, it runs on Thursday 3 December at 18:30.');
+  });
+
   it('says when a new cron runs first', () => {
     const mondays = [at('2026-11-23T18:30'), at('2026-11-30T18:30'), at('2026-12-07T18:30')];
     expect(firstRunsSentence(mondays, NOW, 'UTC', 'in 8 hours')).toBe('First run at 18:30, in 8 hours. Then Mon 30 Nov and Mon 7 Dec.');

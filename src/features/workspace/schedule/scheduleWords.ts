@@ -284,17 +284,18 @@ export function nextRunsSentence(runs: readonly number[], now: number, zone: str
 }
 
 /**
- * The line under a new schedule: "First run at 18:30, in 2 hours. Then Thu 3 Dec and Thu 10 Dec." For
- * one that runs `once` it is "Runs on Thursday 3 December at 18:30." `until` is the "in 2 hours", from
- * the shared formatting.
+ * The line under a schedule in the form: "First run at 18:30, in 2 hours. Then Thu 3 Dec and Thu 10 Dec."
+ * For one that runs `once` it is "Runs on Thursday 3 December at 18:30." `until` is the "in 2 hours", from
+ * the shared formatting. Nothing is planned for a cron that is off, so there it says "Once it is on, …".
  */
-export function firstRunsSentence(runs: readonly number[], now: number, zone: string, until?: string, once = runs.length === 1): string {
+export function firstRunsSentence(runs: readonly number[], now: number, zone: string, until?: string, once = runs.length === 1, on = true): string {
   if (runs.length === 0) return '';
   const [first, ...rest] = runs;
+  const lead = on ? (once ? 'Runs' : 'First run') : `Once it is on, it ${once ? '' : 'first '}runs`;
   const firstClock = clock(wallTime(first, zone));
   const today = daysBetween(now, first, zone) === 0;
-  const ending = until ? `, ${until}` : '';
-  if (rest.length === 0) return `${once ? 'Runs' : 'First run'} ${today ? '' : `on ${longDay(first, now, zone)} `}at ${firstClock}${ending}.`;
+  const ending = until && on ? `, ${until}` : '';
+  if (rest.length === 0) return `${lead} ${today ? '' : `on ${longDay(first, now, zone)} `}at ${firstClock}${ending}.`;
   const day = today ? '' : `on ${runDay(first, now, zone)} `;
   const steady = rest.every((run) => clock(wallTime(run, zone)) === firstClock);
   const later = rest.map((run, i) => {
@@ -302,5 +303,5 @@ export function firstRunsSentence(runs: readonly number[], now: number, zone: st
     if (daysBetween(runs[i], run, zone) === 0) return at;
     return steady ? runDay(run, now, zone) : `${runDay(run, now, zone)} at ${at}`;
   });
-  return `First run ${day}at ${firstClock}${ending}. Then ${joinWords(later)}.`;
+  return `${lead} ${day}at ${firstClock}${ending}. Then ${joinWords(later)}.`;
 }

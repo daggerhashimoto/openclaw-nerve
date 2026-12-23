@@ -838,6 +838,16 @@ describe('an edit', () => {
     expect(saved(crons)).toEqual([[{ sessionKey: 'agent:forge:main', payload: { kind: 'systemEvent', text: 'Sort the new mail.' }, sessionTarget: 'main' }, 'r1']]);
   });
 
+  it('promises a cron that is off no run, and follows its switch', async () => {
+    const eleven = { schedule: { kind: 'cron', expr: '0 23 * * *', tz: 'UTC' } };
+    const crons = await openEdit(cron('Evening', { ...eleven, enabled: false }));
+    expect(page().getByText(/^Once it is on, it first runs /)).toBeVisible();
+    expect(page().queryByText(/^First run/)).toBeNull();
+    cleanup();
+    render(draw({ ...crons, jobs: [cron('Evening', eleven)] }));
+    expect(page().getByText(/^First run /)).toBeVisible();
+  });
+
   it('counts in the unit of a cron that was set up elsewhere', async () => {
     await openEdit(cron('Fast', { schedule: { kind: 'every', everyMs: 45_000 } }));
     expect(screen.getByRole('textbox', { name: 'How many' })).toHaveValue('45');

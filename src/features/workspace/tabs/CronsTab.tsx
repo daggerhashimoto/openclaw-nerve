@@ -414,7 +414,7 @@ export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) 
   );
 }
 
-type FormProps = Omit<Parameters<typeof CronFormPage>[0], 'draft' | 'onChange' | 'onSave' | 'onCancel' | 'onLeave'> & {
+type FormProps = Omit<Parameters<typeof CronFormPage>[0], 'draft' | 'on' | 'onChange' | 'onSave' | 'onCancel' | 'onLeave'> & {
   job: CronJob | undefined;
   onSave: (draft: CronDraft) => void;
   onBack: () => void;
@@ -432,6 +432,8 @@ function Form({ job, onSave, onBack, ...rest }: FormProps) {
     <CronFormPage
       {...rest}
       draft={draft}
+      // Its switch stands beside the form in a wide panel
+      on={(job ?? draft.opened)?.enabled ?? true}
       onChange={(next) => keepDraft(formId, next)}
       onSave={() => { keepDraft(formId, draft); onSave(draft); }}
       onCancel={() => { keepDraft(formId, null); onBack(); }}

@@ -46,7 +46,7 @@ Decided for the overhaul (2026-10-31):
 
 Decided 2026-11-15 (Workbench):
 
-- Theming: Nerve ships two worlds that share one meaning for colour (blue is agent work, cantaloupe is the operator, red is failure). Workbench, adapted from the Ruled Workbench design system the user made for the Nerve landing page, comes as Workbench Night, the default for every install, and Workbench Paper. The night light identity stays available as Night and Daylight. A browser that stored Night under the old default moves to Workbench Night once; picking Night again sticks.
+- Theming: Nerve ships four palettes of one design: Workbench Night, the default for every install, Workbench Paper, Night and Daylight. They share one meaning for color (blue is agent work or a pick, orange waits for the operator, red is failure) and one layout. A browser that stored Night under the old default moves to Workbench Night once; picking Night again sticks.
 
 Technical constraints:
 

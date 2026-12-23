@@ -2,7 +2,7 @@
 
 Nerve is a local-first web cockpit for OpenClaw agents: chat, voice input, TTS, workspace files, crons, a task board and fleet monitoring in the browser. The browser talks to the OpenClaw gateway over a WebSocket that the Nerve server proxies. Some surfaces also depend on whether the Nerve server can read the agent workspace on its own filesystem.
 
-For UI design rules (colour, type, the pane state marker, row unit, motion), see [DESIGN.md](../DESIGN.md). This document covers code structure and data flow only.
+For UI design rules (color, type, the parts, motion, words), see [DESIGN.md](../DESIGN.md). This document covers code structure and data flow only.
 
 ## System diagram
 
@@ -157,8 +157,9 @@ The workspace scope follows the owning top-level agent:
 
 - `src/components/`: app chrome and shared pieces: `TopBar`, `StatusBar`, `ResizablePanels`, `ContextMeter`, `UpdateBadge`, `ConfirmDialog`, `WorkspaceSwitchDialog`, `ErrorBoundary`, `PanelErrorBoundary`, `NerveLogo`, `skeletons/`.
 - `src/pwa/`, `src/push/` and `src/sw/`: the installed-app layer. `src/pwa/` holds service worker registration and the update state (`register`, `UpdateNotice`), the install prompt (`install`, `InstallAppRow`), Android hardware back (`backNavigation`, `BackNavigationProvider`), entry links (`deepLinks`), the offline state (`online`), sign-out cleanup (`session`) and the check for the Nerve Android app (`nerveAndroid`). `src/push/` is the client side of Web Push (the Settings row, subscribe and unsubscribe, `PushSubscriptionSync`, the contract shared with the worker). `src/sw/` is the worker itself, built by `vite-plugin-pwa`: caching rules (`caching.ts`) and the `push`, `notificationclick` and `pushsubscriptionchange` handlers (`push.ts`). Policy, update flow and the push contract are in [PWA.md](./PWA.md); the Android app is in [ANDROID-APP.md](./ANDROID-APP.md).
-- `src/components/ui/`: primitives (`button`, `card`, `collapsible`, `dialog`, `input`, `switch`, `InlineSelect`, `AnimatedNumber`) and `Pane`, the lit state marker described in DESIGN.md.
-- `src/lib/`: themes (`themes.ts`: Workbench Night, Workbench Paper, Night, Daylight), fonts, agent identity hues (`agentColors.ts`), pane states (`paneState.ts`), constants and context-window limits, formatting, DOMPurify sanitising, `highlight.js` setup, gateway URL comparison, performance mode.
+- `src/components/ui/`: the parts every screen is built from (`button`, `AgentKey`, `Lamp`, `Steps`, `Options`, `Chip`, `Choice`, `switch`, `input`, `SentenceSetting`, `Menu`, `Popover`, `dialog`, `Toast`, `Table` and others), described in DESIGN.md. `/parts` in a build shows them all.
+- `src/styles/`: the type table (`type.css`), motion and stillness (`motion.css`) and the parts' look (`parts.css`), imported by `src/index.css`.
+- `src/lib/`: themes (`themes.ts`: Workbench Night, Workbench Paper, Night, Daylight), fonts, agent identity hues (`agentColors.ts`), pane states (`paneState.ts`), constants and context-window limits, formatting, times and numbers in words (`timeWords.ts`), the letters on agent keys (`agentKeys.ts`), DOMPurify sanitising, `highlight.js` setup, gateway URL comparison, performance mode.
 - `src/types.ts`: gateway frame and payload types shared by the client. `src/utils/helpers.ts`: content extraction and tool-call descriptions.
 - `src/test/`: Vitest setup and a mock gateway.
 

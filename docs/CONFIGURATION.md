@@ -488,7 +488,7 @@ The Settings drawer has five sections: **Connection**, **Audio**, **Appearance**
 | STT provider and model | Audio | Server, `STT_PROVIDER` and `WHISPER_MODEL` in `.env`. One choice for every browser; each browser shows the server's choice when it loads |
 | Performance mode (freezes cosmetic live visuals, slows shell timers) | Appearance | Browser |
 | Theme: Night, Daylight, Workbench Night (default) or Workbench Paper | Appearance | Browser (`oc-theme`) |
-| UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |
+| UI font: Nerve default (iA Writer Quattro), Instrument Sans, Space Grotesk, JetBrains Mono or Atkinson Hyperlegible. It replaces the reading face; titles stay in the serif, and times and code in the mono | Appearance | Browser |
 | Font size, editor font size | Appearance | Browser |
 | Show hidden workspace entries, chatbox Commands button, workspace tasks | Appearance | Browser |
 | Show system resources in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host tab) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |

@@ -6,7 +6,7 @@ Start here for setup, operations and contributor guidance.
 
 - [Project README](../README.md): product overview and quick start
 - [Contributing](../CONTRIBUTING.md): local development, tests and pull requests
-- [Design system](../DESIGN.md): UI source of truth (colour, type, panes, layout, motion)
+- [Design system](../DESIGN.md): UI source of truth (color, type, parts, layout, motion, words)
 - [Changelog](../CHANGELOG.md): release notes
 
 ## Setup and deployment

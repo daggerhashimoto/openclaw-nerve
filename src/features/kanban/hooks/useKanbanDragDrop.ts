@@ -4,6 +4,7 @@ import { KeyboardSensor, PointerSensor, useSensor, useSensors, type DragStartEve
 import type { CardInHand } from '../KanbanCard';
 import type { TaskStatus } from '../types';
 import { Carry, type CarriedTo } from '../lib/carry';
+import { EarlyKeys } from '../lib/earlyKeys';
 import { SIDE_BY_SIDE, type LaneLayout } from '../lib/places';
 import { slideFrom, slidingFrom } from '../lib/slide';
 import type { ShownTask } from '../lib/taskState';
@@ -80,6 +81,7 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
   /** The pointer that carries the card, and where any pointer was last. */
   const carrier = useRef<number | null>(null);
   const pointer = useRef<PointerEvent | null>(null);
+  const early = useRef<EarlyKeys | null>(null);
 
   const placeWords = useCallback((to: CarriedTo) => {
     const effect = task.current && moves.dropWords(task.current, to.status);
@@ -135,6 +137,7 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
     if (!lifted) return;
     carry.current = lifted;
     if (!byPointer) {
+      early.current = new EarlyKeys();
       setSaid(`Picked up. ${placeWords(lifted.to)}`);
       return;
     }
@@ -171,6 +174,21 @@ export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitl
       if (carry.current === held) finish(held, 'Put back.');
     });
   }, [finish]);
+
+  // The drag is drawn now, and dnd-kit listens from the next turn on
+  const byKey = carried?.byKey ?? false;
+  useEffect(() => {
+    if (!byKey) return;
+    const release = () => {
+      early.current?.release();
+      early.current = null;
+    };
+    const timer = setTimeout(release);
+    return () => {
+      clearTimeout(timer);
+      release();
+    };
+  }, [byKey]);
 
   useEffect(() => {
     const follow = (event: PointerEvent) => {

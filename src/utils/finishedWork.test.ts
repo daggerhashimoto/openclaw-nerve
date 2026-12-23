@@ -26,6 +26,8 @@ describe('describeFinishedWork', () => {
     ['memory, often', [call('memory_search'), call('memory_get')], 'Looked in its memory twice'],
     ['sessions_spawn', [call('sessions_spawn', { agentId: 'bo', task: 'x' })], 'Handed one task to Bo'],
     ['sessions_spawn, often', Array.from({ length: 3 }, () => call('sessions_spawn', { agentId: 'bo' })), 'Handed over 3 tasks'],
+    ['ask_user', [call('ask_user', { question: 'Which?' })], 'Asked you a question'],
+    ['ask_user, often', [call('ask_user'), call('AskUserQuestion')], 'Asked you 2 questions'],
     ['cron', [call('cron', { action: 'add' })], 'Changed a cron'],
     ['cron, often', [call('cron', { action: 'update' }), call('automations', { action: 'remove' })], 'Changed 2 crons'],
     ['message', [call('message', { action: 'send' })], 'Sent a message'],
@@ -142,7 +144,7 @@ describe('the same work under other names', () => {
 
   it.each([
     ['gmail_message_send', 'Used Gmail'], ['github_search', 'Used GitHub'], ['mcp__context7__query-docs', 'Used context7'], ['Grep', 'Used grep'],
-    ['progress_card', 'Used progress card'], ['TodoWrite', 'Used todo write'], ['browser', 'Used browser'], ['constructor', 'Used constructor'], ['__', 'Used a tool'],
+    ['progress_card', 'Updated its plan'], ['TodoWrite', 'Updated its plan'], ['browser', 'Used browser'], ['constructor', 'Used constructor'], ['__', 'Used a tool'],
   ])('names %s', (name, expected) => {
     expect(said(call(name))).toBe(expected);
   });

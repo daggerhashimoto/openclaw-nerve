@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QuestionDock } from './QuestionDock';
-import { QuestionSummary } from './QuestionSummary';
+import { Transcript } from '@/features/chat/transcript/Transcript';
 import { withQuestionSummaries } from './questionSummaryRows';
 import {
   EMPTY_QUESTIONS_STATE,
@@ -14,6 +14,7 @@ import {
   setStep,
   toggleOption,
   updateDraft,
+  type QuestionPrompt,
   type QuestionsState,
 } from './questionModel';
 import { lifestyleRecord } from './testFixtures';
@@ -240,6 +241,7 @@ describe('QuestionDock', () => {
 });
 
 describe('question summaries in the transcript', () => {
+  const showSummary = (prompt: QuestionPrompt) => render(<Transcript messages={withQuestionSummaries([], [prompt])} env={{ agentName: 'Scout' }} />);
   const ended = (status: 'answered' | 'cancelled' | 'expired', at: number) => {
     let s = applyRequested(EMPTY_QUESTIONS_STATE, parseQuestionRecord(lifestyleRecord())!);
     s = applyResolved(s, {
@@ -253,9 +255,8 @@ describe('question summaries in the transcript', () => {
   };
 
   it('lists each question beside its answer, in option labels', () => {
-    render(<QuestionSummary prompt={ended('answered', 5_000)} />);
-    expect(screen.getByText('Answered 3 questions')).toBeInTheDocument();
-    expect(screen.getByText('When will you use this most?')).toBeInTheDocument();
+    showSummary(ended('answered', 5_000));
+    expect(screen.getByText(/When will you use this most\?/)).toBeInTheDocument();
     expect(screen.getByText('Weather, Commute')).toBeInTheDocument();
     expect(screen.getByText('Yellowfin')).toBeInTheDocument();
   });
@@ -268,7 +269,7 @@ describe('question summaries in the transcript', () => {
       id: prompt.id, status: 'answered', answers: { code: ['private-example'] },
     }, 5000);
     const resolved = s.prompts[prompt.id];
-    render(<QuestionSummary prompt={resolved} />);
+    showSummary(resolved);
     expect(screen.getByText('Hidden')).toBeInTheDocument();
     expect(JSON.stringify(withQuestionSummaries([], [resolved]))).not.toContain('private-example');
   });
@@ -276,14 +277,13 @@ describe('question summaries in the transcript', () => {
   it('shows a recommended answer by its label, without the suffix', () => {
     let s = applyRequested(EMPTY_QUESTIONS_STATE, parseQuestionRecord(lifestyleRecord())!);
     s = applyResolved(s, { id: 'q-1', status: 'answered', answers: { use_moment: ['Mornings (Recommended)'], glance_job: ['Weather'], tuna_identity: ['Skipjack'] } }, 5_000);
-    render(<QuestionSummary prompt={s.prompts['q-1']} />);
+    showSummary(s.prompts['q-1']);
     expect(screen.getByText('Mornings')).toBeInTheDocument();
   });
 
-  it('keeps the wording of a skipped prompt', () => {
-    render(<QuestionSummary prompt={ended('cancelled', 5_000)} />);
-    expect(screen.getByText('Skipped 3 questions')).toBeInTheDocument();
-    expect(screen.getAllByText('Skipped')).toHaveLength(3);
+  it('says of each skipped question that it was not answered', () => {
+    showSummary(ended('cancelled', 5_000));
+    expect(screen.getAllByText(/not answered/)).toHaveLength(3);
   });
 
   it('places a summary where the prompt ended', () => {

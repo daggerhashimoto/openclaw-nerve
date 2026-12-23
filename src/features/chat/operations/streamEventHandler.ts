@@ -330,7 +330,7 @@ export function extractFinalMessage(chatPayload: ChatEventPayload): FinalMessage
 
 // ─── Activity log helpers ──────────────────────────────────────────────────────
 
-type ToolWords = Pick<ActivityLogEntry, 'description' | 'explanation'>;
+type ToolWords = Partial<Pick<ActivityLogEntry, 'description' | 'explanation' | 'failed'>>;
 
 /**
  * Build an ActivityLogEntry from an agent tool-start event.
@@ -349,6 +349,7 @@ export function buildActivityLogEntry(agentPayload: AgentEventPayload): Activity
     explanation: explainToolUse(data.name, data.args),
     startedAt: Date.now(),
     phase: 'running',
+    ...(data.args && { input: data.args }),
     ...(data.parentToolCallId && { parentId: data.parentToolCallId }),
   };
 }

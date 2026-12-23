@@ -370,6 +370,8 @@ export interface AgentToolStreamData {
   args?: Record<string, unknown>;
   /** On a result: what the tool reported, e.g. a web search's `query` (Codex knows it only then). */
   result?: unknown;
+  /** On a result: whether the tool failed. */
+  isError?: boolean;
 }
 
 /** Payload for 'cron' events */

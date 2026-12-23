@@ -4,7 +4,8 @@ import type { useGateway } from '@/contexts/GatewayContext';
 import type { GatewayEvent, InterventionRead, Session } from '@/types';
 import { readInterventionAccess } from '@/lib/interventionAccess';
 import { actionsFor, reconcileInputs } from './intervention';
-import { InputQueue, ProcessList } from './InterventionControls';
+import { InputQueue } from './InterventionControls';
+import { ProcessList } from './ProcessList';
 import { useIntervention } from './useIntervention';
 
 const key = 'agent:main:main';
@@ -54,6 +55,11 @@ function setup({ viewer = true, relay = false, listed = methods, modern = true }
   };
   return { ...hook, rpc, read, ended, rosterRead, emit: (msg: GatewayEvent) => event(msg), select: (id: string | null) => { run = id; } };
 }
+
+/** The button is there once the first quiet read says that something runs. */
+const openProcesses = async (running: number) => {
+  fireEvent.click(await screen.findByRole('button', { name: running === 1 ? '1 background process' : `${running} background processes` }));
+};
 
 afterEach(() => vi.useRealTimers());
 
@@ -222,6 +228,8 @@ describe('native intervention', () => {
     }]]);
     view.rerender(<InputQueue value={h.result.current.intervention!} />);
     expect(screen.getByText(/Steer accepted/)).toBeInTheDocument();
+    // The transcript puts it into the reply it steered, also after it left this list
+    expect(h.result.current.intervention?.steered).toEqual(new Set(['submission']));
     await h.read({ ...history([]), inputReceipts: [] });
     expect(h.result.current.intervention?.rows[0].state).toBe('unknown');
     expect(h.rpc.mock.calls.at(-1)?.[1]).toMatchObject({ inputRunIds: ['submission'] });
@@ -699,10 +707,11 @@ describe('native intervention', () => {
     const h = setup({ listed: ['sessions.processes.list', 'sessions.processes.stop'] });
     const item = { name: 'Build', status: 'running', processId: 'process', instanceId: 'old', canStop: true };
     h.rpc.mockResolvedValueOnce({ sessionId, processes: [item], truncated: false })
+      .mockResolvedValueOnce({ sessionId, processes: [item], truncated: false })
       .mockResolvedValueOnce({ sessionId, processes: [{ ...item, instanceId: 'new', canStop: false }], truncated: false })
       .mockResolvedValueOnce({ sessionId: 'other', processes: [item], truncated: false });
     render(<ProcessList target={h.result.current.intervention!.processes!} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    await openProcesses(1);
     fireEvent.click(await screen.findByText('Stop process'));
     expect(screen.getByText('Confirm stop')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Refresh'));
@@ -715,19 +724,19 @@ describe('native intervention', () => {
     expect(h.rpc.mock.calls.every(([method]) => method === 'sessions.processes.list')).toBe(true);
   });
 
-  it('lists on demand, requires explicit confirmation and targets exactly one process instance', async () => {
+  it('requires explicit confirmation and targets exactly one process instance', async () => {
     const h = setup({ listed: ['sessions.processes.list', 'sessions.processes.stop'] });
     const item = { name: 'Build', status: 'running', processId: 'process', instanceId: 'instance', canStop: true };
     h.rpc.mockResolvedValueOnce({ sessionId, processes: [item], truncated: true })
+      .mockResolvedValueOnce({ sessionId, processes: [item], truncated: true })
       .mockResolvedValueOnce({ requested: true }).mockResolvedValueOnce({ sessionId, processes: [], truncated: false });
     render(<ProcessList target={h.result.current.intervention!.processes!} />);
-    expect(h.rpc).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    await openProcesses(1);
     fireEvent.click(await screen.findByText('Stop process'));
-    expect(h.rpc).toHaveBeenCalledTimes(1);
+    expect(h.rpc).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByText('Confirm stop'));
-    await waitFor(() => expect(h.rpc).toHaveBeenCalledTimes(3));
-    expect(h.rpc.mock.calls[1]).toEqual(['sessions.processes.stop', {
+    await waitFor(() => expect(h.rpc).toHaveBeenCalledTimes(4));
+    expect(h.rpc.mock.calls[2]).toEqual(['sessions.processes.stop', {
       key, sessionId, processId: 'process', instanceId: 'instance',
     }]);
     expect(await screen.findByText(/Stop requested/)).toBeInTheDocument();
@@ -746,7 +755,7 @@ describe('native intervention', () => {
       return outcome;
     });
     render(<ProcessList target={h.result.current.intervention!.processes!} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    await openProcesses(1);
     fireEvent.click(await screen.findByText('Stop process'));
     fireEvent.click(screen.getByText('Confirm stop'));
     expect(await screen.findByText(/Stop not confirmed/)).toBeInTheDocument();
@@ -801,9 +810,9 @@ describe('native intervention', () => {
     const h = setup({ listed: ['sessions.processes.list', 'sessions.processes.stop'] });
     const build = { name: 'Build', status: 'running', processId: 'p-build', instanceId: 'build', canStop: true };
     const watch = { name: 'Watch', status: 'running', processId: 'p-watch', instanceId: 'watch', canStop: true };
-    h.rpc.mockResolvedValueOnce({ sessionId, processes: [build, watch], truncated: false });
+    h.rpc.mockResolvedValue({ sessionId, processes: [build, watch], truncated: false });
     render(<ProcessList target={h.result.current.intervention!.processes!} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Background processes' }));
+    await openProcesses(2);
     const stopWatch = await screen.findByRole('button', { name: 'Stop process Watch (p-watch)' });
     expect(screen.getByRole('button', { name: 'Stop process Build (p-build)' })).toBeInTheDocument();
     fireEvent.click(stopWatch);

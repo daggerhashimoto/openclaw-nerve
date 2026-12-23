@@ -1,0 +1,119 @@
+/* Charts an agent drew: the values are the point, the ink stands back. --u is one design pixel. */
+@layer components {
+  .chart {
+    margin: 0;
+    min-width: 0;
+  }
+  .chart-body {
+    margin-top: calc(10 * var(--u));
+  }
+  .chart-change {
+    margin-left: calc(8 * var(--u));
+  }
+  .chart-lines {
+    width: 100%;
+    height: calc(320 * var(--u));
+  }
+  .chart-market {
+    width: 100%;
+    height: calc(450 * var(--u));
+  }
+  .chart-names {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(4 * var(--u)) calc(16 * var(--u));
+    margin: calc(6 * var(--u)) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .chart-names li {
+    display: flex;
+    align-items: center;
+    gap: calc(7 * var(--u));
+  }
+  .chart-names i {
+    width: calc(8 * var(--u));
+    height: calc(8 * var(--u));
+    border-radius: 1px;
+    background-color: var(--chart-fill, var(--color-live));
+  }
+  .chart-columns,
+  .chart-labels {
+    display: grid;
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  }
+  .chart-columns {
+    box-sizing: border-box;
+    align-items: end;
+    height: calc((142 + var(--below, 0)) * var(--u));
+    padding-bottom: calc(var(--below, 0) * var(--u));
+    background: linear-gradient(var(--color-edge), var(--color-edge)) 0 calc(100% - var(--below, 0) * var(--u)) / 100% 1px no-repeat;
+  }
+  .chart-column {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: calc(3 * var(--u));
+    min-width: 0;
+    padding-bottom: 1px;
+  }
+  .chart-place {
+    display: flex;
+    flex: 0 1 calc(24 * var(--u));
+    flex-direction: column;
+    align-items: center;
+    gap: calc(4 * var(--u));
+    min-width: 0;
+  }
+  .chart-place > span {
+    white-space: nowrap;
+  }
+  .chart-place[data-below] {
+    position: relative;
+    height: 0;
+  }
+  .chart-place[data-below] > .chart-bar {
+    border-radius: 0 0 2px 2px;
+  }
+  .chart-place[data-below] > span {
+    order: 2;
+  }
+  .chart-bar {
+    flex: none;
+    width: min(100%, calc(24 * var(--u)));
+    height: calc(var(--tall) * var(--u));
+    border-radius: 2px 2px 0 0;
+    background-color: color-mix(in srgb, var(--color-live) 42%, var(--color-background));
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .chart-bar[data-lit],
+  .chart-place:hover > .chart-bar:not([data-series]) {
+    background-color: var(--color-live);
+  }
+  [data-series="0"] { --chart-fill: var(--color-live); }
+  [data-series="1"] { --chart-fill: color-mix(in srgb, var(--color-live) 42%, var(--color-background)); }
+  [data-series="2"] { --chart-fill: var(--color-muted-foreground); }
+  [data-series="3"] { --chart-fill: var(--color-edge); }
+  [data-series="4"] { --chart-fill: var(--color-live-text); }
+  .chart-bar[data-series] {
+    background-color: var(--chart-fill);
+  }
+  .chart-labels {
+    margin-top: calc(8 * var(--u));
+    text-align: center;
+  }
+  .chart-labels > span {
+    overflow: visible;
+    white-space: nowrap;
+  }
+  .chart-tip {
+    padding: calc(7 * var(--u)) calc(12 * var(--u)) calc(9 * var(--u));
+  }
+}
+/* Outside the layer, to win over what a type class brings */
+.chart > figcaption {
+  line-height: calc(19.5 * var(--u));
+}
+.chart [data-lit].type-mono {
+  color: var(--color-heading);
+}

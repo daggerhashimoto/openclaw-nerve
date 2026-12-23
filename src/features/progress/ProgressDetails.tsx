@@ -68,7 +68,7 @@ export function ProgressDetails({ id, card, paused = false }: { id?: string; car
       {steps.length > 0 && <ol className="grid gap-1" aria-label="Steps">
         {steps.map(({ step, status }, i) => (
           <li key={i} ref={i === index ? active : undefined}
-            className={cn('flex gap-2', status === 'in_progress' && !paused ? 'font-medium text-live-text'
+            className={cn('flex gap-2', status === 'in_progress' && !paused ? 'text-live-text'
               : status === 'completed' ? 'text-muted-foreground' : 'text-foreground')}>
             <StepIcon state={status} paused={paused} />
             <span>{step}</span>

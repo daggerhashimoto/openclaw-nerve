@@ -6,7 +6,7 @@ import App from './App';
 import { demoTiming } from './features/canvas/catalog';
 import { PreviewAction } from './features/canvas/PreviewAction';
 import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
-import { AGENT_HUES, resetAgentHues, shadeFor } from '@/lib/agentColors';
+import { resetAgentHues } from '@/lib/agentColors';
 import { publishGatewayMethods } from '@/lib/gatewayMethods';
 import { BackNavigationProvider } from '@/pwa/BackNavigationProvider';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
@@ -497,8 +497,9 @@ vi.mock('@/features/chat/ChatPanel', () => ({
     isMobileTopBarHidden?: boolean;
     onToggleMobileTopBar?: () => void;
     agentName?: string;
-    sessionName?: string;
-    agentHue?: string;
+    title?: string;
+    kind?: string;
+    agentLetters?: string;
   }, ref) => {
     useImperativeHandle(ref, () => (chatPanelRefReady.current ? {
       focusInput: vi.fn(),
@@ -511,8 +512,9 @@ vi.mock('@/features/chat/ChatPanel', () => ({
           data-testid="chat-room-names"
           data-prefixes={props.pathLinkPrefixes?.join(',')}
           data-agent-name={props.agentName ?? ''}
-          data-session-name={props.sessionName ?? ''}
-          data-agent-hue={props.agentHue ?? ''}
+          data-title={props.title ?? ''}
+          data-kind={props.kind ?? ''}
+          data-letters={props.agentLetters ?? ''}
         />
         <PreviewAction href={previewLink.href} />
         {props.showCommandPaletteButton
@@ -1886,7 +1888,7 @@ describe('App kanban visibility gating', () => {
   });
 });
 
-describe('App names the agent, not the session, in the open room', () => {
+describe('App names the open chat', () => {
   const TELEGRAM_DM = 'agent:main:telegram:direct:100200300';
   const DISCORD_CHANNEL = 'agent:ops:discord:channel:1488657713385701408';
   const harnessSessions = sessionContext.sessions;
@@ -1903,7 +1905,7 @@ describe('App names the agent, not the session, in the open room', () => {
     sessionContext.agentName = 'Jen';
     sessionContext.sessions = [
       { key: 'agent:main:main' },
-      { key: TELEGRAM_DM, label: 'Shaun (@shaunfi) id:100200300', displayName: 'Shaun (@shaunfi) id:100200300' },
+      { key: TELEGRAM_DM, label: 'Ada (@ada) id:100200300', displayName: 'Ada (@ada) id:100200300' },
       { key: 'agent:main:subagent:abc', label: 'Release notes' },
       { key: 'agent:ops:main', identityName: 'Varys' },
       { key: DISCORD_CHANNEL, displayName: '#releases' },
@@ -1919,60 +1921,20 @@ describe('App names the agent, not the session, in the open room', () => {
 
   async function roomNames() {
     const el = await screen.findByTestId('chat-room-names');
-    return {
-      agentName: el.getAttribute('data-agent-name'),
-      sessionName: el.getAttribute('data-session-name'),
-      agentHue: el.getAttribute('data-agent-hue'),
-    };
+    return Object.fromEntries(['agent-name', 'title', 'kind', 'letters'].map((name) => [name, el.getAttribute(`data-${name}`)]));
   }
 
-  it('keeps the main room named and hued as its agent', async () => {
-    sessionContext.currentSession = 'agent:main:main';
+  it.each([
+    ['the main chat by its agent', 'agent:main:main', { 'agent-name': 'Jen', title: 'Jen', kind: 'Main chat', letters: 'J' }],
+    ['a direct chat by the one it is with', TELEGRAM_DM, { 'agent-name': 'Jen', title: 'Ada (@ada) id:100200300', kind: 'Jen', letters: 'J' }],
+    ['a channel by its own name, and the agent it belongs to', DISCORD_CHANNEL, { 'agent-name': 'Varys', title: '#releases', kind: 'Varys', letters: 'V' }],
+    ['the chat of a subagent by its task', 'agent:main:subagent:abc', { 'agent-name': 'Jen', title: 'Release notes', kind: 'Jen, subagent', letters: 'J' }],
+  ])('names %s', async (_, sessionKey, names) => {
+    sessionContext.currentSession = sessionKey;
 
     render(<App />);
 
-    expect(await roomNames()).toEqual({ agentName: 'Jen (main)', sessionName: '', agentHue: AGENT_HUES[0].hex });
-  });
-
-  it('gives a Telegram direct session to the main agent, in the family hue, with the peer as the session name', async () => {
-    sessionContext.currentSession = TELEGRAM_DM;
-
-    render(<App />);
-
-    expect(await roomNames()).toEqual({
-      agentName: 'Jen (main)',
-      sessionName: 'Shaun (@shaunfi) id:100200300',
-      agentHue: AGENT_HUES[0].hex,
-    });
-  });
-
-  it('gives a Discord channel session to its agent family, in that family\'s hue', async () => {
-    sessionContext.currentSession = 'agent:ops:main';
-    const { unmount } = render(<App />);
-    const opsRoot = await roomNames();
-    unmount();
-
-    sessionContext.currentSession = DISCORD_CHANNEL;
-    render(<App />);
-
-    expect(await roomNames()).toEqual({
-      agentName: 'Varys (ops)',
-      sessionName: '#releases',
-      agentHue: opsRoot.agentHue,
-    });
-    expect(opsRoot.agentHue).toMatch(/^#[0-9A-F]{6}$/i);
-  });
-
-  it('keeps a subagent room named by the subagent, in the lighter family shade', async () => {
-    sessionContext.currentSession = 'agent:main:subagent:abc';
-
-    render(<App />);
-
-    expect(await roomNames()).toEqual({
-      agentName: 'Release notes',
-      sessionName: '',
-      agentHue: shadeFor(AGENT_HUES[0].hex, 1),
-    });
+    expect(await roomNames()).toEqual(names);
   });
 });
 

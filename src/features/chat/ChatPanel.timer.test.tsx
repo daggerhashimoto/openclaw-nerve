@@ -67,14 +67,8 @@ describe('ChatPanel thinking elapsed timer', () => {
     expect(screen.getByText(/Nothing said/)).toBeInTheDocument();
   });
 
-  const clocks = () => {
-    const header = screen.getByTestId('chat-run-state');
-    const indicator = screen.getByRole('group', { name: 'Jen is working' });
-    return {
-      header: within(header).getByText(/^\d{2}:\d{2}$/).textContent,
-      indicator: within(indicator).getByText(/^\d{2}:\d{2}$/).textContent,
-    };
-  };
+  /** The clock of the step that is under way. */
+  const clocks = () => within(screen.getByRole('group', { name: /is working$/ })).getByText(/^\d:\d{2}$/).textContent;
 
   it('ticks without rendering the panel and suspends the clock behind another view', () => {
     const view = (visible: boolean) => (
@@ -84,12 +78,12 @@ describe('ChatPanel thinking elapsed timer', () => {
     composerRender.mockClear();
     act(() => { vi.advanceTimersByTime(3000); });
     expect(composerRender).not.toHaveBeenCalled();
-    expect(clocks().header).toBe('00:04');
+    expect(clocks()).toBe('0:04');
     rerender(view(false));
     act(() => { vi.advanceTimersByTime(3000); });
-    expect(clocks().header).toBe('00:04');
+    expect(clocks()).toBe('0:04');
     rerender(view(true));
-    expect(clocks().header).toBe('00:07');
+    expect(clocks()).toBe('0:07');
   });
 
   it.each(['', '<p>Answer</p>'])('pauses tool time offscreen and catches up on return (stream %j)', (html) => {
@@ -106,33 +100,32 @@ describe('ChatPanel thinking elapsed timer', () => {
         backEnabled={visible}
       />
     );
-    const toolTime = () => within(screen.getByRole('group', { name: 'Current tool call' }))
-      .getByText(/^\d{2}:\d{2}$/).textContent;
+    const toolTime = () => within(screen.getByRole('listitem')).getByText(/^\d:\d{2}$/).textContent;
     const { rerender } = render(view(true));
-    expect(toolTime()).toBe('00:02');
+    expect(toolTime()).toBe('0:02');
     act(() => { vi.advanceTimersByTime(1000); });
-    expect(toolTime()).toBe('00:03');
+    expect(toolTime()).toBe('0:03');
     rerender(view(false));
     act(() => { vi.advanceTimersByTime(4000); });
-    expect(toolTime()).toBe('00:03');
+    expect(toolTime()).toBe('0:03');
     rerender(view(true));
-    expect(toolTime()).toBe('00:07');
+    expect(toolTime()).toBe('0:07');
 
     const visibility = vi.spyOn(document, 'visibilityState', 'get');
     try {
       visibility.mockReturnValue('hidden');
       act(() => { document.dispatchEvent(new Event('visibilitychange')); });
       act(() => { vi.advanceTimersByTime(5000); });
-      expect(toolTime()).toBe('00:07');
+      expect(toolTime()).toBe('0:07');
       visibility.mockReturnValue('visible');
       act(() => { document.dispatchEvent(new Event('visibilitychange')); });
-      expect(toolTime()).toBe('00:12');
+      expect(toolTime()).toBe('0:12');
     } finally {
       visibility.mockRestore();
     }
   });
 
-  it('holds the tool line in place when the first words arrive', () => {
+  it('holds the step in place when the first words arrive', () => {
     const activityLog = [
       { id: 'read', toolName: 'read', description: 'reading a.ts', explanation: 'Reading a.ts', startedAt: NOW, phase: 'running' as const },
     ];
@@ -140,9 +133,9 @@ describe('ChatPanel thinking elapsed timer', () => {
       <ChatPanel {...baseProps} stream={{ html }} isGenerating runStartedAt={NOW} activityLog={activityLog} />
     );
     const { rerender } = render(view(''));
-    const line = screen.getByRole('group', { name: 'Current tool call' });
+    const line = screen.getByRole('listitem');
     rerender(view('<p>Answer</p>'));
-    expect(screen.getByRole('group', { name: 'Current tool call' })).toBe(line);
+    expect(screen.getByRole('listitem')).toBe(line);
   });
 
   it('shows the elapsed duration immediately from runStartedAt without a 00:00 flash', () => {
@@ -156,12 +149,12 @@ describe('ChatPanel thinking elapsed timer', () => {
       />,
     );
 
-    expect(clocks()).toEqual({ header: '00:45', indicator: '00:45' });
+    expect(clocks()).toEqual('0:45');
 
     act(() => {
       vi.advanceTimersByTime(3_000);
     });
-    expect(clocks()).toEqual({ header: '00:48', indicator: '00:48' });
+    expect(clocks()).toEqual('0:48');
   });
 
   it('does not reset when switching to an idle room and returning to a thinking room', () => {
@@ -174,7 +167,7 @@ describe('ChatPanel thinking elapsed timer', () => {
         roomKey="agent:main:subagent:research"
       />,
     );
-    expect(clocks()).toEqual({ header: '00:30', indicator: '00:30' });
+    expect(clocks()).toEqual('0:30');
 
     // Switch away to an idle room for 12 seconds.
     rerender(
@@ -198,7 +191,7 @@ describe('ChatPanel thinking elapsed timer', () => {
         roomKey="agent:main:subagent:research"
       />,
     );
-    expect(clocks()).toEqual({ header: '00:42', indicator: '00:42' });
+    expect(clocks()).toEqual('0:42');
   });
 
   it('preserves elapsed time across unmount and remount while runStartedAt stays set', () => {
@@ -211,7 +204,7 @@ describe('ChatPanel thinking elapsed timer', () => {
         roomKey="agent:main:main"
       />,
     );
-    expect(clocks()).toEqual({ header: '00:20', indicator: '00:20' });
+    expect(clocks()).toEqual('0:20');
 
     first.unmount();
     act(() => {
@@ -226,7 +219,7 @@ describe('ChatPanel thinking elapsed timer', () => {
         roomKey="agent:main:main"
       />,
     );
-    expect(clocks()).toEqual({ header: '00:35', indicator: '00:35' });
+    expect(clocks()).toEqual('0:35');
   });
 
   it('does not bleed a fallback start from one room into another when runStartedAt is omitted', () => {
@@ -241,7 +234,7 @@ describe('ChatPanel thinking elapsed timer', () => {
     act(() => {
       vi.advanceTimersByTime(10_000);
     });
-    expect(clocks()).toEqual({ header: '00:10', indicator: '00:10' });
+    expect(clocks()).toEqual('0:10');
 
     rerender(
       <ChatPanel
@@ -251,7 +244,7 @@ describe('ChatPanel thinking elapsed timer', () => {
         roomKey="agent:bravo:main"
       />,
     );
-    expect(clocks()).toEqual({ header: '00:00', indicator: '00:00' });
+    expect(clocks()).toEqual('0:00');
   });
 
   it('ticks when both runStartedAt and roomKey are omitted', () => {
@@ -261,12 +254,12 @@ describe('ChatPanel thinking elapsed timer', () => {
         isGenerating
       />,
     );
-    expect(clocks()).toEqual({ header: '00:00', indicator: '00:00' });
+    expect(clocks()).toEqual('0:00');
 
     act(() => {
       vi.advanceTimersByTime(4_000);
     });
-    expect(clocks()).toEqual({ header: '00:04', indicator: '00:04' });
+    expect(clocks()).toEqual('0:04');
   });
 
   it('keeps elapsed time continuous when hidden behind another Nerve view and shown again', () => {
@@ -280,7 +273,7 @@ describe('ChatPanel thinking elapsed timer', () => {
         backEnabled
       />,
     );
-    expect(clocks()).toEqual({ header: '00:15', indicator: '00:15' });
+    expect(clocks()).toEqual('0:15');
 
     // Switch to another page in Nerve (Desk / Tasks hides the Chat pane: backEnabled = false).
     rerender(
@@ -305,6 +298,6 @@ describe('ChatPanel thinking elapsed timer', () => {
         backEnabled
       />,
     );
-    expect(clocks()).toEqual({ header: '00:40', indicator: '00:40' });
+    expect(clocks()).toEqual('0:40');
   });
 });

@@ -57,11 +57,14 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { BACK_PRIORITY_RETURN, BACK_PRIORITY_VIEW } from '@/pwa/backNavigation';
 import { parseAppDeepLink, takeAppDeepLink, type AppDeepLink } from '@/pwa/deepLinks';
 import { fleetCounts, isSessionLive, sessionPaneState } from '@/lib/paneState';
-import { ChatProgress, ChatProgressProvider } from '@/features/progress/ChatProgress';
+import { SessionPlanProvider, SessionPlanSource } from '@/features/progress/SessionPlan';
 import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
 import { isModalDialogOpen } from '@/lib/modalDialog';
-import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, isTopLevelAgentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
+import { getChatRoomNames, getRootAgentId, getSessionAgentId, getTopLevelAgentSessions, isSubagentSessionKey, isTopLevelAgentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
+import { agentKeyLetters } from '@/lib/agentKeys';
+import { chatNames } from '@/features/chat/chatNames';
+import { useExecApprovals } from '@/features/attention/execApprovals';
 import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/sessions/agentSwitch';
 import { buildAgentSidebarTree, flattenAllTreeNodes } from '@/features/sessions/sessionTree';
 import { pruneHiddenRows, useHiddenRows } from '@/features/sessions/hiddenRows';
@@ -201,9 +204,16 @@ const CANVAS_SHARE = 0.53;
 /** Recent file changes kept for the tree and the Config tab; each handles those it has not seen yet. */
 const MAX_RECENT_FILE_CHANGES = 500;
 /** The chat panel with what changes on every streamed frame, read here so the shell does not render with it. */
-function LiveChatPanel(props: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue>) {
+function LiveChatPanel({ asks, ...props }: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue | 'waits'> & { asks: boolean }) {
   const stream = useChatStream();
-  return <ChatPanel {...props} {...stream} />;
+  const { connectionState } = useGateway();
+  const { roomKey, backEnabled = true } = props;
+  const approvals = useExecApprovals({ active: backEnabled, connected: connectionState === 'connected' }).approvals;
+  const waits = useMemo(() => ({
+    asks,
+    commands: approvals.filter((approval) => approval.sessionKey === roomKey).map(({ command }) => ({ command, state: 'waiting' as const })),
+  }), [asks, approvals, roomKey]);
+  return <ChatPanel {...props} {...stream} waits={waits} />;
 }
 
 export default function App({ onLogout }: AppProps) {
@@ -276,6 +286,10 @@ export default function App({ onLogout }: AppProps) {
   );
 
   // Identity hue of the open session's agent family, for the chat header and transcript panes.
+  const openChat = useMemo(
+    () => chatNames(currentSession, sessions, agentName, identityNames),
+    [currentSession, sessions, agentName, identityNames],
+  );
   const currentRootAgentId = chatRoomNames.agentId;
   const currentRootIds = useMemo(() => (currentRootAgentId ? [currentRootAgentId] : []), [currentRootAgentId]);
   const { hueFor } = useAgentHues(currentRootIds);
@@ -316,11 +330,12 @@ export default function App({ onLogout }: AppProps) {
   }, [agentName, hueFor, sessions]);
 
   // Both ends of an agent-to-agent message in the open chat.
-  const describeParty = useCallback<DescribeParty>((who) => {
-    const party = describeAgentParty(who, sessions, agentName);
-    const hue = party.agentId && shadeFor(hueFor(party.agentId), who.sessionKey && isSubagentSessionKey(who.sessionKey) ? 1 : 0);
-    return { ...party, hue };
-  }, [agentName, hueFor, sessions]);
+  const describeParty = useCallback<DescribeParty>((who) => describeAgentParty(who, sessions, agentName), [agentName, sessions]);
+  // Every agent the app knows, so that two with one first letter are told apart wherever a key stands.
+  const agentLetters = useMemo(() => agentKeyLetters(getTopLevelAgentSessions(sessions).flatMap((root) => {
+    const id = getSessionAgentId(getSessionKey(root));
+    return id ? [{ id, name: getAgentDisplayName(root, id, agentName) }] : [];
+  })), [agentName, sessions]);
 
   const startCallForRequest = useCallback((request: CallRequest, mode: 'answer' | 'call-back') => {
     const identity = describeCallingAgent(request.agentId);
@@ -1656,9 +1671,13 @@ export default function App({ onLogout }: AppProps) {
             searchOpen={searchOpen}
             searchTarget={searchTarget}
             onSearchClose={closeSearch}
-            agentName={chatRoomNames.agentName}
-            sessionName={chatRoomNames.sessionName}
-            agentHue={currentAgentHue}
+            agentName={openChat.agentName}
+            title={openChat.title}
+            agentLetters={currentRootAgentId ? agentLetters.get(currentRootAgentId) : undefined}
+            agentId={currentRootAgentId ?? undefined}
+            kind={openChat.kind}
+            asks={pendingQuestions.length > 0}
+            onSearchOpen={openSearch}
             describeParty={describeParty}
             onOpenSession={openAgentChat}
             loadMore={loadMore}
@@ -1672,7 +1691,6 @@ export default function App({ onLogout }: AppProps) {
             hasMore={hasMore}
             historyLoaded={historyLoaded}
             roomKey={currentSession}
-            night
             replyMarker={replyMarkers?.get(currentSession)}
             onReadReply={markSessionRead}
             performanceMode={performanceMode}
@@ -1688,16 +1706,17 @@ export default function App({ onLogout }: AppProps) {
             onOpenCommandPalette={handleOpenPalette}
             backEnabled={viewMode === 'chat'}
             onCall={currentRootAgentId ? handleCallAgent : undefined}
-            progressCard={
-              <ChatProgress
-                active={viewMode === 'chat' && activeTab === 'chat' && pendingQuestions.length === 0}
+            renderPlanSource={(onPlan) => (
+              <SessionPlanSource
+                chatKey={currentSession}
+                active={viewMode === 'chat' && activeTab === 'chat'}
                 session={sessionsStale ? undefined : currentSessionData}
                 agentId={currentRootAgentId}
                 runStartedAt={runStartedAt}
-                compact={isCompactLayout}
                 running={isGenerating || (!!currentSessionData && isSessionLive(currentSessionData, busyState, agentStatus))}
+                onPlan={onPlan}
               />
-            }
+            )}
             questionDock={questions && pendingQuestions.length > 0 ? (
               <Suspense fallback={null}>
               <QuestionDock
@@ -2152,7 +2171,7 @@ export default function App({ onLogout }: AppProps) {
             </PanelErrorBoundary>
           </div>
         )}
-        <ChatProgressProvider>
+        <SessionPlanProvider>
           {chatMounted && (isCompactLayout ? (
             <div className={`relative flex-1 min-w-0 min-h-0 overflow-hidden boot-panel${fullAreaView ? ' hidden' : ''}`}>
               <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
@@ -2205,7 +2224,7 @@ export default function App({ onLogout }: AppProps) {
               />
             </div>
           ))}
-        </ChatProgressProvider>
+        </SessionPlanProvider>
         <ScratchpadPad
           scratchpad={scratchpad}
           columns={viewMode === 'chat' ? (panelOpen ? sidePanel.width : AGENTS_WIDTH) + (filesBeside ? filesWidth : 0) : 0}

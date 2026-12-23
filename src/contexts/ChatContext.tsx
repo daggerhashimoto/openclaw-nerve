@@ -98,6 +98,10 @@ export interface ActivityLogEntry {
   startedAt: number;
   completedAt?: number;
   phase: 'running' | 'completed';
+  /** Its arguments, for its step: the file it changed, the command it ran. */
+  input?: Record<string, unknown>;
+  /** The result said that the call failed. */
+  failed?: true;
   /** The call whose script made this one. */
   parentId?: string;
   /** Frames were lost while it ran, so it may have ended since; a snapshot that lists it settles that. */
@@ -106,6 +110,8 @@ export interface ActivityLogEntry {
 
 export interface ChatStreamState {
   html: string;
+  /** The same words as Markdown, as the finished reply will have them. */
+  text?: string;
   runId?: string;
   isRecovering?: boolean;
   recoveryReason?: RecoveryReason | null;
@@ -286,6 +292,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (well && (sent.key === runId || sent.failed)) sentRef.current.delete(room);
     else if (!well && sent.key === runId) sentRef.current.set(room, { ...sent, failed: true });
   }, []);
+  // Stop was pressed in this tab for the run on screen.
+  const stopPressedRef = useRef(false);
   const voiceSendSeqRef = useRef(0);
   const voiceRunRef = useRef<{ runId: string } | null>(null);
   const lastGatewaySeqRef = useRef<number | null>(null);
@@ -611,6 +619,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // is kept under the snapshot's id, which its end frames may not name.
   useEffect(() => {
     if (isGenerating) return;
+    stopPressedRef.current = false;
     heardRunRef.current = false;
     readProgressRef.current = '';
     setLastFrameAt(0);
@@ -1193,7 +1202,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (type === 'agent_tool_result') {
           const completedId = ap.data?.toolCallId;
           if (completedId) {
-            completeActivityEntry(completedId, describeToolResult(ap.data));
+            completeActivityEntry(completedId, { ...describeToolResult(ap.data), ...(ap.data?.isError === true ? { failed: true } : {}) });
             completedToolsRef.current.set(completedId, Date.now());
           }
           scheduleHistoryRefresh();
@@ -1423,6 +1432,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
 
         if (isActiveRun) {
+          // History keeps no word of who stopped a run, so the transcript is told here.
+          const stopped = stopPressedRef.current ? 'you' as const : 'elsewhere' as const;
+          const notice = systemNotice(stopped === 'you' ? 'You stopped it' : 'Stopped');
+          applyMessageWindow([...getAllMessages(), { ...notice, stopped, keepThroughRecovery: true }]);
+          stopPressedRef.current = false;
           runClocks.clearForFrame(classified.sessionKey, currentSk);
           setIsGenerating(false);
           setRunStartedAt(null);
@@ -1558,12 +1572,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     voiceRunRef.current = null;
     ttsHook.trackVoiceMessage(text);
 
-    const { msg: userMsg, tempId } = buildUserMessage({ text, images, uploadPayload });
     // A message sent while a run is on screen goes into that run or after it (OpenClaw
     // steers it in, or queues it), and the ack cannot say which. The reply streaming
     // stays, and that run ends with its own frames; a run that follows starts with its own.
     const sendSession = currentSessionRef.current;
     const runOnScreen = isGeneratingRef.current || activeRunIdRef.current !== null;
+    const { msg: userMsg, tempId } = buildUserMessage({ text, images, uploadPayload, midRun: runOnScreen });
 
     incrementGeneration();
     runEpochRef.current += 1;
@@ -1750,7 +1764,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const canStop = intervention?.canStop === true;
   const handleAbort = useCallback(async () => {
     // A run that ends in an error after a Stop did not fail the operator: nothing is offered for it.
-    if (canStop) sentRef.current.delete(currentSessionRef.current);
+    if (canStop) {
+      sentRef.current.delete(currentSessionRef.current);
+      stopPressedRef.current = true;
+    }
     await stopRun();
   }, [canStop, stopRun]);
 

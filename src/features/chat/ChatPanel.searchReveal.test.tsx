@@ -68,8 +68,8 @@ const group: ChatMsg = {
   timestamp: at(5),
   toolGroup: [
     { html: 'running command', rawText: '**tool:** `exec`', preview: 'running command', result: 'nothing to see' },
-    { html: 'reading log.md', rawText: CALL, preview: 'reading log.md', result: 'the needle delta in the log' },
-    { html: 'reading old.md', rawText: CALL, preview: 'reading old.md', result: 'a second needle golf' },
+    { html: 'reading log.md', rawText: CALL.replace('notes', 'log'), preview: 'reading log.md', result: 'the needle delta in the log' },
+    { html: 'reading old.md', rawText: CALL.replace('notes', 'old'), preview: 'reading old.md', result: 'a second needle golf' },
   ],
 };
 const strip: ChatMsg = {
@@ -102,6 +102,14 @@ const searchFor = (query: string) =>
   fireEvent.change(screen.getByRole('textbox', { name: 'Search messages' }), { target: { value: query } });
 const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next match' }));
 const prev = () => fireEvent.click(screen.getByRole('button', { name: 'Previous match' }));
+
+/** The lines of finished work, which open to their steps. */
+const work = () => screen.getAllByRole('button', { name: /^(?:Read|Ran) / }).filter((button) => button.classList.contains('work-press'));
+/** The step that read this file, once its work is open. */
+const step = (file: string) => {
+  const link = screen.getAllByText(file).find((el) => el.closest('li'));
+  return link?.closest('li')?.querySelector('button[aria-expanded]') as HTMLElement;
+};
 
 /** Only this row's matching text is on screen; every other row's is still folded away. */
 async function expectOnlyShown(container: HTMLElement, shown: (typeof ROWS)[number] | null) {
@@ -144,7 +152,7 @@ describe('search reveals its match inside folded rows', () => {
     searchFor('charlie');
 
     await waitFor(() => {
-      const mark = container.querySelector('.tool-result mark.search-highlight');
+      const mark = container.querySelector('.step-result mark.search-highlight');
       expect(mark?.textContent).toBe('charlie');
       expect(scrollIntoView.mock.contexts).toContain(mark);
     });
@@ -169,9 +177,9 @@ describe('search reveals its match inside folded rows', () => {
 
   it('never folds what the operator opened by hand', async () => {
     const { container } = render(panel(transcript));
-    fireEvent.click(screen.getByRole('button', { name: /reading\s*notes\.md/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Used 3 tools/ }));
-    fireEvent.click(screen.getByRole('button', { name: /reading\s*log\.md/ }));
+    work().forEach((line) => fireEvent.click(line));
+    fireEvent.click(step('notes.md'));
+    fireEvent.click(step('log.md'));
     expect(container.textContent).toContain('needle charlie');
     expect(container.textContent).toContain('needle delta');
 
@@ -188,7 +196,7 @@ describe('search reveals its match inside folded rows', () => {
     searchFor('needle');
     await expectOnlyShown(container, 'needle alpha');
 
-    const header = screen.getByText('System').closest('[role="button"]') as HTMLElement;
+    const header = screen.getByRole('button', { name: 'Gateway notice' });
     fireEvent.click(header);
     expect(header).toHaveAttribute('aria-expanded', 'false');
     await expectOnlyShown(container, null);
@@ -201,7 +209,8 @@ describe('search reveals its match inside folded rows', () => {
 
   it('folds an operator-opened row with one click while it is the current match', async () => {
     const { container } = render(panel(transcript));
-    const row = screen.getByRole('button', { name: /reading\s*notes\.md/ });
+    fireEvent.click(work()[0]);
+    const row = step('notes.md');
     fireEvent.click(row);
     searchFor('charlie');
     expect(container.textContent).toContain('needle charlie');
@@ -212,18 +221,16 @@ describe('search reveals its match inside folded rows', () => {
     expect(container.textContent).not.toContain('needle charlie');
   });
 
-  it('opens a row the operator folded while it is the current match, then folds it back', async () => {
+  it('opens finished work the operator folded while it holds the current match, then folds it back', async () => {
     const intermediate: ChatMsg = {
       msgId: 'i-1', role: 'assistant', intermediate: true, html: '', rawText: 'Short first line\nthen the needle hotel', timestamp: at(1),
     };
     const call: ChatMsg = { msgId: 'tool-2', role: 'tool', html: 'reading a.md', rawText: CALL, timestamp: at(2) };
     const later: ChatMsg = { msgId: 'a-2', role: 'assistant', html: '', rawText: 'Another needle india', timestamp: at(3) };
     const { container } = render(panel([prompt, intermediate, call, later]));
-    // Intermediate narration starts open; the operator folds it
+    fireEvent.click(work()[0]);
     await waitFor(() => expect(container.textContent).toContain('needle hotel'));
-    const toggle = [...container.querySelectorAll<HTMLElement>('[role="button"][aria-expanded]')]
-      .find((el) => el.textContent?.includes('needle hotel'));
-    fireEvent.click(toggle as HTMLElement);
+    fireEvent.click(work()[0]);
     expect(container.textContent).not.toContain('needle hotel');
 
     searchFor('needle');

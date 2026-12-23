@@ -58,22 +58,28 @@ const calls = [
   toolCall('t-3', 3, 'ls src'),
 ];
 
-function panel(raw: ChatMessage[]) {
+function panel(raw: ChatMessage[], isGenerating = false) {
   return (
     <ChatPanel
       messages={processChatMessages(raw)}
       onSend={vi.fn()}
       onAbort={vi.fn()}
-      isGenerating
+      isGenerating={isGenerating}
       stream={{ html: '', text: '' } as never}
       historyLoaded
     />
   );
 }
 
-const groupButton = (count: number) => screen.getByRole('button', { name: new RegExp(`Used ${count} tools`) });
+const groupButton = (count: number) => screen.getByRole('button', { name: `Ran ${count} commands` });
 
-describe('ChatPanel tool group while the agent works', () => {
+describe('ChatPanel work line as calls are added', () => {
+  it('stands open while the agent works, with nothing to press', () => {
+    render(panel([prompt, ...calls], true));
+    expect(screen.queryByRole('button', { name: /^Ran 3 commands/ })).toBeNull();
+    expect(screen.getAllByRole('listitem').map((step) => step.dataset.state)).toEqual(['done', 'done', 'done', 'now']);
+  });
+
   it('opens on the first click', () => {
     render(panel([prompt, calls[0], calls[1]]));
     const group = groupButton(2);

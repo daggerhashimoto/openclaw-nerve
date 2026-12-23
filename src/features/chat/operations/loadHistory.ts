@@ -28,7 +28,7 @@ import { extractImages } from '@/features/chat/extractImages';
 import { isClaudeCliImport, isImportedPromptCopy, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
 import { mediaAttachmentChips } from './inboundMedia';
 import { CUT_MARKER, isCutShort } from './oversizedRows';
-import { AGENT_SEND_TOOL, receivedAgentMessage, sentAgentMessage, withSendResult } from '@/features/chat/agentMessages';
+import { receivedAgentMessage, sentAgentMessage, withSendResult } from '@/features/chat/agentMessages';
 import type { MessageImage } from '@/features/chat/types';
 
 function toArray<T>(value: T | T[] | undefined): T[] {
@@ -342,6 +342,11 @@ function hasVisibleContent(message: ChatMessage, trimmedText: string): boolean {
   );
 }
 
+/** The result of an edit or a write that went well: the diff already shows it. */
+function saysOnlyThatItWorked(result: string): boolean {
+  return /^Successfully replaced text in .+\.$/.test(result) || /^Successfully wrote \d+ bytes to .+\.$/.test(result);
+}
+
 /** Determine whether a history message should be shown in the chat UI. */
 export function filterMessage(m: ChatMessage): boolean {
   const text = extractText(m);
@@ -371,10 +376,7 @@ export function filterMessage(m: ChatMessage): boolean {
 
   // Hide redundant tool results for Edit/Write operations
   // (diff view already shows the changes: only hide exact success patterns)
-  if (m.role === 'tool' || m.role === 'toolResult') {
-    if (/^Successfully replaced text in .+\.$/.test(trimmedText)) return false;
-    if (/^Successfully wrote \d+ bytes to .+\.$/.test(trimmedText)) return false;
-  }
+  if ((m.role === 'tool' || m.role === 'toolResult') && saysOnlyThatItWorked(trimmedText)) return false;
 
   return true;
 }
@@ -624,6 +626,11 @@ function sentMessageParts(name: string, args: Record<string, unknown>): Partial<
   };
 }
 
+/** A call as a row's text: its name and its arguments, which the diffs and file views are read from. */
+export function toolCallText(name: string, args: Record<string, unknown>): string {
+  return `**tool:** \`${name}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``;
+}
+
 /** A tool call block as a tool row: what the call does, with its arguments kept for diffs and file views. */
 function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
   const rawArgs = block.input || block.arguments || {};
@@ -632,13 +639,15 @@ function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
     : rawArgs;
   const name = toolDisplayName(block.name || 'unknown');
   const desc = describeToolUse(name, args) || name;
+  const callId = toolBlockId(block);
   return {
     ...sentMessageParts(name, args),
     role: 'tool',
     html: renderMarkdown(desc),
-    rawText: `**tool:** \`${name}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``,
+    rawText: toolCallText(name, args),
     timestamp,
     streaming: false,
+    ...(callId ? { callId } : {}),
   };
 }
 
@@ -1031,6 +1040,8 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
           ...(t.toolResult !== undefined ? { result: t.toolResult } : {}),
           ...(t.toolError ? { error: true } : {}),
           ...(t.msgId ? { entryId: t.msgId } : {}),
+          ...(t.callId ? { callId: t.callId } : {}),
+          at: t.timestamp.getTime(),
         };
       });
       grouped.push({
@@ -1253,7 +1264,7 @@ export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
  */
 export function prepareTurns(messages: ChatMessage[], onHeartbeat?: (at: number | null) => void): ChatMessage[][] {
   const stripped = stripHeartbeatToolCalls(messages, onHeartbeat);
-  return splitIntoTurns(withSearchQueries(withPairedToolResults(withoutImportedPromptTwins(stripped))));
+  return splitIntoTurns(withPairedToolResults(withSearchQueries(withoutImportedPromptTwins(stripped))));
 }
 
 /**
@@ -1289,6 +1300,11 @@ export function processChatMessages(messages: ChatMessage[], options: { sessionK
   return processTurns(prepareTurns(messages), options).flat();
 }
 
+/** Whether a raw result holds an edit or a file itself; such a row is drawn as one. */
+function holdsChanges(result: string): boolean {
+  return extractEditBlocks(result).length > 0 || extractWriteBlocks(result).length > 0;
+}
+
 /**
  * Move each tool result to the entry that holds its call. Claude Code records a call
  * and its result as separate entries (a result is a `user` entry, or the next
@@ -1299,13 +1315,12 @@ export function processChatMessages(messages: ChatMessage[], options: { sessionK
  *
  * The entry a result leaves stays in place (empty, so it is not shown) and keeps
  * its place among the turns. A result whose call is not in the read stays where
- * it is, and shows as a result row. Entries that are themselves tool results
- * (role `toolResult` or `tool`) and a call with a result already beside it are left alone,
- * except the result of a message to another agent: its row says whether it arrived.
+ * it is, and shows as a result row. An entry that is itself a tool result (role
+ * `toolResult` or `tool`) gives its words to its call, and keeps its pictures, which the
+ * next reply shows. A call with a result already beside it is left alone.
  */
 function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
   const callEntry = new Map<string, number>();
-  const sends = new Set<string>();
   messages.forEach((message, index) => {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) return;
     for (const block of message.content) {
@@ -1313,7 +1328,6 @@ function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
       // A question ends at its result. Keep that entry's position, id and timestamp.
       if (!id || questionTool(block.name) || callEntry.has(id)) continue;
       callEntry.set(id, index);
-      if (toolDisplayName(block.name ?? '') === AGENT_SEND_TOOL) sends.add(id);
     }
   });
   if (callEntry.size === 0) return messages;
@@ -1331,10 +1345,16 @@ function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
   const moved = new Map<string, ContentBlock>();
   const result = messages.map((message, index) => {
     const { toolCallId } = message;
-    if (toolCallId && sends.has(toolCallId) && (callEntry.get(toolCallId) ?? index) < index && !answered.has(toolCallId)) {
+    if (toolCallId && (message.role === 'toolResult' || message.role === 'tool')
+      && (callEntry.get(toolCallId) ?? index) < index && !answered.has(toolCallId)) {
+      const words = extractText(message);
+      if ((saysOnlyThatItWorked(words.trim()) && !message.isError) || holdsChanges(words)) return message;
       answered.add(toolCallId);
-      moved.set(toolCallId, { type: 'toolResult', toolCallId, content: message.content, isError: message.isError });
-      return { ...message, content: [] };
+      moved.set(toolCallId, { type: 'toolResult', toolCallId, content: words, isError: message.isError });
+      const pictures = Array.isArray(message.content)
+        ? message.content.filter((block) => block.type === 'image' || block.type === 'attachment')
+        : [];
+      return { ...message, content: pictures };
     }
     if ((message.role !== 'user' && message.role !== 'assistant') || !Array.isArray(message.content)) return message;
     const kept = message.content.filter((block) => {
@@ -1485,7 +1505,21 @@ function withRunTerminal(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
  */
 function withDelivered(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   if (source.role !== 'assistant' || !(arrivesOnItsOwn(source) || isDeliveryMirror(source))) return parts;
-  return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, delivered: true } : part));
+  const delivery = deliveryOf(source);
+  return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, delivered: true, delivery } : part));
+}
+
+/** Where a delivered entry came from. A post of this chat's own agent is one it made on the way. */
+function deliveryOf(source: ChatMessage): NonNullable<ChatMsg['delivery']> {
+  if (source.subagentCompletions?.length) {
+    const [{ sessionKey, label }] = source.subagentCompletions;
+    return { from: 'subagent', ...(sessionKey ? { sessionKey } : {}), ...(label?.trim() ? { name: label.trim() } : {}) };
+  }
+  if (source.openclawAutomation) return { from: 'cron' };
+  if (source.provenance?.kind !== 'inter_session') return { from: 'post' };
+  const sessionKey = source.senderSession?.sessionKey ?? source.provenance.sourceSessionKey;
+  const name = source.senderSession?.label?.trim();
+  return { from: 'agent', ...(sessionKey ? { sessionKey } : {}), ...(name ? { name } : {}) };
 }
 
 /** Gateways before 2026.7 keep another agent's message as a prompt, with their note to the agent in front. */

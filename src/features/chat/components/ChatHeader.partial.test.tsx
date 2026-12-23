@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { ChatHeader } from './ChatHeader';
+import { ModelEffortMenus } from './ModelEffortMenus';
 import { useModelEffort } from './useModelEffort';
 import { publishGatewayMethods } from '@/lib/gatewayMethods';
 
@@ -26,7 +27,7 @@ function renderHeader(unavailable = false) {
     modelChangeUnavailable: unavailable,
     effortChangeUnavailable: unavailable,
   } as unknown as ReturnType<typeof useModelEffort>);
-  render(<ChatHeader onReset={() => {}} onCall={() => {}} onAbort={() => {}} isGenerating={false} agentName="Stub (main)" />);
+  render(<ChatHeader title="Stub" onReset={() => {}} onCall={() => {}} menus={<ModelEffortMenus />} />);
 }
 
 describe('ChatHeader on a partial gateway', () => {
@@ -38,14 +39,14 @@ describe('ChatHeader on a partial gateway', () => {
   ])('offers Reset and Call when the gateway %s', (_label, methods) => {
     act(() => publishGatewayMethods(methods));
     renderHeader();
-    expect(screen.getByRole('button', { name: 'Reset session' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reset the chat' })).toBeInTheDocument();
     expect(screen.getByTestId('chat-call-button')).toBeInTheDocument();
   });
 
   it('hides Reset without sessions.reset and Call without talk.*, and titles the selects the gateway cannot change', () => {
     act(() => publishGatewayMethods(new Set(['chat.send', 'chat.history'])));
     renderHeader(true);
-    expect(screen.queryByRole('button', { name: 'Reset session' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reset the chat' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('chat-call-button')).not.toBeInTheDocument();
     expect(screen.getAllByTitle('Not available on this gateway').length).toBeGreaterThan(0);
   });

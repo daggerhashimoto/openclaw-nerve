@@ -71,13 +71,13 @@ const searchFor = (query: string) =>
 const scrolledTo = () => scrollIntoView.mock.contexts as Element[];
 
 describe('scrolling to a search match that renders lazily', () => {
-  it('lands immediately on the selected Night result when an older reply shares its text', async () => {
+  it('lands at once on the selected result when an older reply shares its text', async () => {
     const ChatPanel = await freshChatPanel();
     const target: ChatMsg = { ...prompt, msgId: 'chosen', rawText: 'First needle' };
     const later: ChatMsg = { ...prompt, msgId: 'later', rawText: 'Second needle' };
     const { container } = render(
       <ChatPanel messages={[target, prompt, later]} onSend={vi.fn()} onAbort={vi.fn()} isGenerating={false}
-        stream={{ html: '', text: '' } as never} historyLoaded searchOpen night roomKey="studio"
+        stream={{ html: '', text: '' } as never} historyLoaded searchOpen roomKey="studio"
         searchTarget={{ room: 'studio', message: later, query: 'needle', nonce: 1 }} />,
     );
     await waitFor(() => {
@@ -101,8 +101,8 @@ describe('scrolling to a search match that renders lazily', () => {
 
     searchFor(query);
 
-    // The row has opened, but its body is still the renderer's fallback
-    expect(container.textContent).toContain('Loading');
+    // The row has opened, but its body is still the renderer's fallback: the words as written
+    expect(container.querySelector('[data-loading-reply]')).not.toBeNull();
     expect(container.querySelector('mark.search-highlight')).toBeNull();
 
     await waitFor(() => {
@@ -135,13 +135,14 @@ describe('scrolling to a search match that renders lazily', () => {
         stream={{ html: '', text: '' } as never} historyLoaded searchOpen />,
     );
     // Opened by hand, the thinking block stays open, and its text still renders after the match moves on
-    fireEvent.click(screen.getByText('Thinking').closest('[role="button"]') as HTMLElement);
+    fireEvent.click(document.querySelector('.work-press') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Thought' }));
 
     searchFor('needle');
     fireEvent.click(screen.getByRole('button', { name: 'Next match' }));
 
-    await waitFor(() => expect(container.querySelector('.tool-result mark.search-highlight')).not.toBeNull());
-    const current = container.querySelector('.tool-result mark.search-highlight');
+    await waitFor(() => expect(container.querySelector('.step-result mark.search-highlight')).not.toBeNull());
+    const current = container.querySelector('.step-result mark.search-highlight');
     await waitFor(() => expect(scrolledTo()).toContain(current));
 
     // The thinking block's text renders later, with its own mark: no scroll goes there

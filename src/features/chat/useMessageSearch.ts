@@ -7,12 +7,13 @@
  *   // In render:
  *   {search.isActive && <SearchBar {...search} />}
  *   
- *   // Pass to the MessageBubble of a row that holds the query:
- *   <MessageBubble searchQuery={search.settledQuery} ... />
+ *   // What the transcript marks and opens:
+ *   <TurnList search={{ query: search.settledQuery, at: search.currentMatch?.message ?? null, visit }} ... />
  */
 
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { agentMessageText } from './agentMessages';
+import { shownText } from './transcript/rows';
 import type { ChatMsg } from './types';
 
 export interface MessageMatch {
@@ -44,16 +45,16 @@ export interface UseMessageSearchReturn {
 }
 
 /**
- * The text a search looks in: the message text, and the results a tool row
- * holds (its own, or its group entries'). A result is kept apart from rawText,
- * which stays the call for copy, diffs and file previews.
+ * The text a search looks in: the words of the message as the transcript shows them, and the
+ * results a tool row holds (its own, or its group entries'). A result is kept apart from
+ * rawText, which stays the call for copy, diffs and file previews.
  */
 function searchableTexts(msg: ChatMsg): string[] {
   if (msg.agentMessage) {
     const { summary = '', reply = '', problem } = msg.agentMessage;
     return [agentMessageText(msg), summary, reply, problem?.reason ?? ''];
   }
-  const texts = [msg.rawText];
+  const texts = [shownText(msg)];
   if (msg.toolResult !== undefined) texts.push(msg.toolResult);
   for (const entry of msg.toolGroup ?? []) {
     if (entry.result !== undefined) texts.push(entry.result);

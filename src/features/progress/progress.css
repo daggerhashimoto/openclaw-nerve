@@ -1,78 +1,3 @@
-.task-progress {
-  container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  overflow-y: auto;
-  border-radius: 3px;
-  color: var(--color-foreground);
-  background: var(--color-plate);
-  box-shadow: var(--plate-shadow);
-  font-size: 0.867rem;
-}
-
-.progress-toggle,
-.progress-ask {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.267rem;
-  cursor: pointer;
-  border-radius: 3px;
-  transition: background-color var(--switch-duration) var(--switch-ease);
-}
-
-.progress-toggle {
-  flex: 1;
-  min-width: 0;
-  justify-content: flex-start;
-  gap: 0.533rem;
-  padding-inline: 0.4rem;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.progress-title,
-.progress-ask {
-  flex-shrink: 0;
-}
-
-.progress-ask {
-  width: 2.267rem;
-  color: var(--color-muted-foreground);
-}
-
-.progress-request span { display: none; }
-
-@container (width >= 36rem) {
-  .progress-request {
-    width: auto;
-    gap: 0.4rem;
-    padding-inline: 0.533rem;
-    font-size: 0.8rem;
-  }
-
-  .progress-request span { display: inline; }
-}
-
-.progress-ask:disabled {
-  cursor: wait;
-  color: var(--color-live-text);
-}
-
-.progress-toggle:hover,
-.progress-ask:hover:enabled {
-  background-color: var(--color-raised);
-  color: var(--color-foreground);
-}
-
-.progress-time {
-  flex: none;
-  padding-inline: 0.4rem;
-  font-size: 0.8rem;
-}
-
 .progress-details {
   max-height: min(27dvh, 14rem);
   overflow-y: auto;
@@ -80,12 +5,6 @@
   overflow-wrap: anywhere;
   font-size: 0.867rem;
   line-height: 1.5;
-}
-
-.task-progress .progress-details {
-  margin-inline: 0.8rem;
-  border-top: 1px solid var(--color-border);
-  padding-block: 0.6rem;
 }
 
 .progress-details > * + *,
@@ -121,20 +40,3 @@
 .progress-measure::-webkit-progress-bar { background-color: var(--color-border); }
 .progress-measure::-webkit-progress-value { background-color: var(--color-live); }
 .progress-measure::-moz-progress-bar { background-color: var(--color-live); }
-
-@container (width < 28rem) {
-  .progress-toggle[aria-expanded="false"] .progress-title,
-  .progress-time { display: none; }
-}
-
-@container (width < 21rem) {
-  .progress-title > span,
-  .progress-toggle:has(.progress-paused) .progress-title { display: none; }
-  .progress-title::first-letter { text-transform: uppercase; }
-  .progress-toggle { gap: 0.4rem; }
-}
-
-@media (pointer: coarse), (max-width: 639px) {
-  .progress-toggle, .progress-ask { min-height: 44px; }
-  .progress-ask { min-width: 44px; }
-}

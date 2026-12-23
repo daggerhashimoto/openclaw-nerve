@@ -63,8 +63,10 @@ function panel(messages: ChatMsg[]) {
   );
 }
 
-/** Who speaks in each message header, in order: a reply with a body has the agent's name there. */
-const speakers = (container: HTMLElement) => [...container.querySelectorAll('.msg-speaker')].map((el) => el.textContent);
+const answers = (container: HTMLElement) => container.querySelectorAll('.turn-answer');
+const openWork = () => fireEvent.click(document.querySelector('.work-press') as HTMLElement);
+/** The control of the nth step. */
+const stepAt = (n: number) => screen.getAllByRole('listitem')[n].querySelector('button[aria-expanded]') as HTMLElement;
 
 const turn = [
   prompt,
@@ -76,31 +78,32 @@ const turn = [
 ];
 
 describe('a claude-cli turn in the panel', () => {
-  it('shows the calls as one named group, no empty reply bubble and no unnamed result row', () => {
+  it('says the calls in one line, with no empty reply and no unnamed result', () => {
     const { container } = render(panel(processChatMessages(turn)));
 
-    expect(screen.getByRole('button', { name: /Used 2 tools/ })).toBeInTheDocument();
-    expect(container.querySelector('.msg-assistant')).toBeNull();
-    expect(speakers(container)).toEqual(['You']);
+    openWork();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(answers(container)).toHaveLength(0);
     expect(container.textContent).not.toMatch(/tool result/);
   });
 
   it('opens a call to its result, a ToolSearch result reading as the tools it loaded', () => {
     const { container } = render(panel(processChatMessages(turn)));
 
-    fireEvent.click(screen.getByRole('button', { name: /Used 2 tools/ }));
-    fireEvent.click(screen.getByRole('button', { name: /searching sessions\s*preview port/ }));
-    expect(container.querySelector('.tool-result')?.textContent).toBe('{"results":[]}');
+    openWork();
+    fireEvent.click(stepAt(0));
+    expect(container.querySelector('.step-result')?.textContent).toBe('{"results":[]}');
 
-    fireEvent.click(screen.getByRole('button', { name: /using ToolSearch/ }));
-    expect([...container.querySelectorAll('.tool-result')].map((el) => el.textContent)).toContain('Loaded tools: gateway');
+    fireEvent.click(stepAt(1));
+    expect([...container.querySelectorAll('.step-result')].map((el) => el.textContent)).toContain('Loaded tools: gateway');
   });
 
-  it('shows a call with no result yet as a tool row', () => {
+  it('shows a call with no result yet as a step', () => {
     const { container } = render(panel(processChatMessages(turn.slice(0, 3))));
 
-    expect(screen.getByRole('button', { name: /searching sessions\s*preview port/ })).toBeInTheDocument();
-    expect(container.querySelector('.msg-assistant')).toBeNull();
+    openWork();
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    expect(answers(container)).toHaveLength(0);
   });
 
   it('marks a failed call', () => {
@@ -111,10 +114,11 @@ describe('a claude-cli turn in the panel', () => {
     ];
     render(panel(processChatMessages(failed)));
 
-    expect(screen.getByRole('img', { name: 'Failed' })).toBeInTheDocument();
+    expect(screen.getByRole('listitem')).toHaveAttribute('data-state', 'failed');
+    expect(screen.getByRole('listitem')).toHaveTextContent('config path not found');
   });
 
-  it('shows a finished subagent as a notification strip', () => {
+  it('shows a finished subagent as a notice in one line', () => {
     const rows = processChatMessages([
       prompt,
       entry('s-1', 1, {
@@ -127,7 +131,7 @@ describe('a claude-cli turn in the panel', () => {
     const { container } = render(panel(rows));
 
     expect(screen.getByRole('button', { name: /Subagent completed: search smoke test/ })).toBeInTheDocument();
-    expect(container.querySelector('.msg-assistant')).toBeNull();
+    expect(answers(container)).toHaveLength(0);
   });
 });
 
@@ -147,65 +151,49 @@ describe('a reply with nothing in it', () => {
       blank(),
     ]));
 
-    expect(container.querySelector('.msg-assistant')).toBeNull();
-    expect(speakers(container)).toEqual(['You']);
+    expect(answers(container)).toHaveLength(0);
     expect(screen.getByText('hi')).toBeInTheDocument();
   });
 
   it('is drawn once it has an image', () => {
     const { container } = render(panel([blank({ extractedImages: [{ url: '/a.png', alt: 'a.png' }] })]));
 
-    expect(container.querySelector('.msg-assistant')).not.toBeNull();
+    expect(answers(container)).toHaveLength(1);
   });
 
-  describe('among the day dividers', () => {
-    const said = (id: string, role: 'user' | 'assistant', at: Date): ChatMsg => ({
-      msgId: id,
-      role,
-      html: id,
-      rawText: id,
-      timestamp: at,
-    });
+  describe('among the day lines', () => {
+    const said = (id: string, role: 'user' | 'assistant', at: Date): ChatMsg => ({ msgId: id, role, html: id, rawText: id, timestamp: at });
     const nov29 = new Date(2026, 10, 29, 12, 0);
     const nov30 = new Date(2026, 10, 30, 12, 0);
+    const days = () => screen.getAllByRole('separator').map((line) => line.textContent);
 
-    it('opens no day on its own: a hidden reply of a later day leaves no divider with nothing under it', () => {
-      render(panel([said('user-1', 'user', nov29), blank({ timestamp: nov30 })]));
+    it('opens no day on its own: a hidden reply of a later day leaves no line with nothing under it', () => {
+      render(panel([said('user-1', 'user', nov29), blank({ timestamp: nov30 }), said('user-2', 'user', new Date(2026, 10, 29, 13, 0))]));
 
-      expect(screen.queryAllByRole('separator')).toHaveLength(0);
+      expect(days()).toEqual(['Sunday 29 November']);
     });
 
-    it('does not make a single visible day span two', () => {
-      render(panel([
-        said('user-1', 'user', nov29),
-        blank({ timestamp: nov30 }),
-        said('user-2', 'user', new Date(2026, 10, 29, 13, 0)),
-      ]));
-
-      expect(screen.queryAllByRole('separator')).toHaveLength(0);
-    });
-
-    it('does not split a day in two: the day is labelled once, where its first visible row is', () => {
+    it('does not split a day in two: it is named once, where its first visible row is', () => {
       const { container } = render(panel([
         said('user-1', 'user', nov29),
         blank({ msgId: 'blank-a', timestamp: nov30 }),
-        said('assistant-1', 'assistant', nov30),
+        said('user-2', 'user', nov30),
         blank({ msgId: 'blank-b', timestamp: nov30 }),
-        said('user-2', 'user', new Date(2026, 10, 30, 13, 0)),
+        said('user-3', 'user', new Date(2026, 10, 30, 13, 0)),
       ]));
 
-      const rows = [...container.querySelectorAll('[role="separator"], .msg-speaker')];
-      expect(rows.map((el) => el.getAttribute('role') ?? 'row')).toEqual(['separator', 'row', 'separator', 'row', 'row']);
+      const lines = [...container.querySelectorAll('[role="separator"], [data-turn]')].map((el) => el.getAttribute('role') ?? 'turn');
+      expect(lines).toEqual(['separator', 'turn', 'separator', 'turn', 'turn']);
     });
 
-    it('leaves each visible row its place in the list, so a tool group after it still opens', () => {
+    it('leaves each visible row its place in the list, so work after it still opens', () => {
       const rows = processChatMessages(turn);
       rows.splice(1, 0, blank({ msgId: 'blank-1', timestamp: new Date(T0 + 500) }));
       const { container } = render(panel(rows));
 
-      fireEvent.click(screen.getByRole('button', { name: /Used 2 tools/ }));
-      fireEvent.click(screen.getByRole('button', { name: /searching sessions\s*preview port/ }));
-      expect(container.querySelector('.tool-result')?.textContent).toBe('{"results":[]}');
+      openWork();
+      fireEvent.click(stepAt(0));
+      expect(container.querySelector('.step-result')?.textContent).toBe('{"results":[]}');
     });
   });
 });

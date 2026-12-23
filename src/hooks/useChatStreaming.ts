@@ -11,6 +11,7 @@ import {
   markToolCompleted,
   appendActivityEntry,
 } from '@/features/chat/operations';
+import { noteCallEnded, noteCalls, noteCallStarted } from '@/features/chat/transcript/callTimes';
 import type { AgentEventPayload, RunRetry } from '@/types';
 import type { ProcessingStage, ActivityLogEntry, ChatStreamState } from '@/contexts/ChatContext';
 
@@ -49,6 +50,9 @@ export function useChatStreaming() {
     return lastRunning ? lastRunning.explanation : null;
   }, [activityLog]);
 
+  // Calls a snapshot brings carry the gateway's own times
+  useEffect(() => { noteCalls(activityLog); }, [activityLog]);
+
   const clearScheduledStreamFlush = useCallback(() => {
     const flush = streamFlushRef.current;
     if (flush.rafId !== null) {
@@ -69,6 +73,7 @@ export function useChatStreaming() {
     setStream(prev => ({
       ...prev,
       html,
+      text: flush.text,
       runId: flush.runId || undefined,
     }));
   }, [clearScheduledStreamFlush]);
@@ -115,12 +120,14 @@ export function useChatStreaming() {
   const addActivityEntry = useCallback((agentPayload: AgentEventPayload) => {
     const entry = buildActivityLogEntry(agentPayload);
     if (entry) {
+      noteCallStarted(entry.id, entry.startedAt);
       setActivityLog(prev => appendActivityEntry(prev, entry));
     }
   }, []);
 
   /** Mark a tool as completed in the activity log, with the result's words when it has better ones. */
   const completeActivityEntry = useCallback((toolCallId: string, words?: Parameters<typeof markToolCompleted>[2]) => {
+    noteCallEnded(toolCallId, Date.now());
     setActivityLog(prev => markToolCompleted(prev, toolCallId, words));
   }, []);
 
@@ -163,7 +170,7 @@ export function useChatStreaming() {
   /** Clear the stream HTML buffer. */
   const clearStreamBuffer = useCallback(() => {
     clearScheduledStreamFlush();
-    setStream(prev => ({ ...prev, html: '', runId: undefined }));
+    setStream(prev => ({ ...prev, html: '', text: '', runId: undefined }));
   }, [clearScheduledStreamFlush]);
 
   /** Reset all streaming state (for session switch). */

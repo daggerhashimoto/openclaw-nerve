@@ -22,6 +22,32 @@ vi.mock('./CodeBlockActions', () => ({
 
 import { MarkdownRenderer } from './MarkdownRenderer';
 
+describe('text that is still arriving', () => {
+  const endOf = (content: string) => {
+    const { container, unmount } = render(<MarkdownRenderer content={content} arriving />);
+    const marked = [...container.querySelectorAll('.arriving')].map((node) => [node.tagName.toLowerCase(), node.textContent?.trim()]);
+    unmount();
+    return marked;
+  };
+
+  it.each([
+    ['plain words', 'One. Two', ['p', 'One. Two']],
+    ['words after code in a line', 'It reads `limit` from the', ['p', 'It reads limit from the']],
+    ['code at the end', 'It reads `limit`', ['p', 'It reads limit']],
+    ['the second paragraph', 'One.\n\nTwo', ['p', 'Two']],
+    ['a list', '- one\n- two', ['li', 'two']],
+    ['a list in a list', '1. one\n   - inner', ['li', 'inner']],
+    ['a heading', 'One.\n\n## Then', ['h2', 'Then']],
+  ])('has its one mark at the true end: %s', (_, content, end) => {
+    expect(endOf(content)).toEqual([end]);
+  });
+
+  it('has none once it is there', () => {
+    const { container } = render(<MarkdownRenderer content="One" />);
+    expect(container.querySelector('.arriving')).toBeNull();
+  });
+});
+
 describe('MarkdownRenderer', () => {
   it('renders basic text', () => {
     render(<MarkdownRenderer content="Hello world" />);

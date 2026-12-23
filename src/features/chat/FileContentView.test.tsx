@@ -9,7 +9,7 @@ describe('FileContentView', () => {
   it('colours every line of a multi-line comment', () => {
     const { container } = render(<FileContentView content={JSDOC} filePath="src/add.ts" />);
 
-    const codes = container.querySelectorAll('.file-content-line code');
+    const codes = container.querySelectorAll('.well-line');
     expect(codes).toHaveLength(5);
     for (let i = 0; i < 4; i++) {
       expect(codes[i].querySelector('.hljs-comment')).not.toBeNull();
@@ -21,13 +21,13 @@ describe('FileContentView', () => {
     const { container } = render(
       <FileContentView content={'const s = "&lt;div&gt;";\nplain &amp; text'} filePath="src/s.ts" />,
     );
-    const codes = container.querySelectorAll('.file-content-line code');
+    const codes = container.querySelectorAll('.well-line');
     expect(codes[0].textContent).toBe('const s = "&lt;div&gt;";');
     expect(codes[1].textContent).toBe('plain &amp; text');
   });
 
   it('shows entity text literally in a file with no known language', () => {
     const { container } = render(<FileContentView content={'a &lt; b & c'} filePath="notes.unknownext" />);
-    expect(container.querySelector('.file-content-line code')?.textContent).toBe('a &lt; b & c');
+    expect(container.querySelector('.well-line')?.textContent).toBe('a &lt; b & c');
   });
 });

@@ -94,7 +94,7 @@ const PLAIN: Record<string, string> = {
   conversations_send: 'Sending a message',
   agents_list: 'Checking which agents are available',
   session_status: 'Checking its own status',
-  progress_card: 'Updating the progress card',
+  progress_card: 'Updating its plan',
   todowrite: 'Updating its plan',
   update_plan: 'Updating its plan',
   toolsearch: 'Finding the right tool',

@@ -107,10 +107,12 @@ const GROUPS: Record<string, Group> = {
     did: 'handed', tried: 'hand',
     rest: ({ about, calls }, { agentName }) => [say(calls > 1 ? `over ${calls} tasks` : about ? `one task to ${agentName?.(about) ?? about}` : 'over one task')],
   },
+  plan: { did: 'updated', tried: 'update', rest: () => [say('its plan')] },
   cron: { did: 'changed', tried: 'change', rest: ({ calls }) => [say(calls === 1 ? 'a cron' : `${calls} crons`)] },
   'cron run': { did: 'started', tried: 'start', rest: ({ calls }) => [say(calls === 1 ? 'a cron' : `${calls} crons`)] },
   'cron look': { did: 'looked', tried: 'look', rest: times('at the crons') },
   message: { did: 'sent', tried: 'send', rest: ({ calls }) => [say(calls === 1 ? 'a message' : `${calls} messages`)] },
+  ask: { did: 'asked', tried: 'ask', rest: ({ calls }) => [say(calls === 1 ? 'you a question' : `you ${calls} questions`)] },
   tend: { did: 'checked', tried: 'check', rest: times('on a running command') },
 };
 
@@ -179,6 +181,11 @@ function deedsOf({ name, input, failed = false }: ToolCall): Deed[] {
     case 'message': return deed(p.action === undefined || SENDS.test(text(p.action)) ? 'message' : `${USED}messages`);
     case 'sessions_send':
     case 'conversations_send': return deed('message');
+    case 'ask_user':
+    case 'askuserquestion': return deed('ask');
+    case 'progress_card':
+    case 'todowrite':
+    case 'update_plan': return deed('plan');
     default: return deed(USED + toolWords(toolDisplayName(name)));
   }
 }

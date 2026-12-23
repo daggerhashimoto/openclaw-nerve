@@ -1,0 +1,197 @@
+import { lazy, Suspense, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { StepLine, Step, Steps, type StepState } from '@/components/ui/Steps';
+import { WordButton } from '@/components/ui/WordButton';
+import type { ProgressCard } from '@/features/progress/cardModel';
+import { summarizeProgress } from '@/features/progress/cardModel';
+import type { SessionPlan } from '@/features/progress/SessionPlan';
+import { formatDayClock, formatDuration } from '@/lib/timeWords';
+import { RunTime } from '../components/RunClock';
+import { measureInWords, placeOnPlan, type PlannedStep } from './planSteps';
+import type { CommandDecision } from './run';
+import { useChanges } from './stepDetails';
+import { Edits, StepRow, type StepSearch } from './StepRow';
+import { isRunning, subjectOf, type WorkStep } from './steps';
+import { ToolInUse } from './ToolInUse';
+import { useDisclosure } from './useDisclosure';
+
+// It strips the HTML and the pictures of whoever wrote the plan
+const ProgressNote = lazy(() => import('@/features/progress/ProgressNote'));
+
+/** A step shows the changes of this many edits by itself; more of them wait inside. */
+const EDITS_SHOWN = 2;
+
+interface PlanStepsProps {
+  plan: SessionPlan & { card: ProgressCard };
+  work: readonly WorkStep[];
+  searchOf: (step: WorkStep) => StepSearch | undefined;
+  decisionOf: (step: WorkStep) => CommandDecision['state'] | undefined;
+  /** Words in place of the current step while the line or the model recovers. */
+  instead?: React.ReactNode;
+  waiting?: 'command' | 'question';
+  onOpened: () => void;
+}
+
+/** The running turn's steps when the agent wrote a plan: the plan's own, with the work done under each. */
+export function PlanSteps({ plan, work, searchOf, decisionOf, instead, waiting, onOpened }: PlanStepsProps) {
+  const { card, seen } = plan;
+  const { steps, before } = placeOnPlan(card.steps, work, seen);
+  return (
+    <div className="work-steps" aria-live="off">
+      {before.length > 0 && <Earlier steps={before} searchOf={searchOf} decisionOf={decisionOf} onOpened={onOpened} />}
+      {steps.length > 0 && (
+        <Steps label="Plan">
+          {steps.map((step) => (
+            <Planned key={step.key} step={step} searchOf={searchOf} decisionOf={decisionOf} instead={instead} waiting={waiting} onOpened={onOpened} />
+          ))}
+        </Steps>
+      )}
+      <PlanNotes card={card} />
+      <PlanTrouble plan={plan} />
+      <PlanActions plan={plan} />
+    </div>
+  );
+}
+
+type PlannedProps = Omit<PlanStepsProps, 'plan' | 'work'> & { step: PlannedStep };
+
+function Planned({ step, searchOf, decisionOf, instead, waiting, onOpened }: PlannedProps) {
+  const now = step.status === 'in_progress';
+  const done = step.work.filter((entry) => !isRunning(entry));
+  const running = step.work.filter(isRunning);
+  const reveal = done.map((entry) => searchOf(entry)?.reveal).find(Boolean) ?? null;
+  const { open, toggle } = useDisclosure(false, reveal);
+  const edits = done.filter((entry) => /edit|patch|replace/i.test(entry.call?.name ?? ''));
+  const state: StepState = !now ? (step.status === 'completed' ? 'done' : 'next') : waiting ? 'needs' : 'now';
+  const [only] = done;
+  const subject = done.length === 1 && edits.length === 0 ? subjectOf(only) : '';
+  const time = now
+    ? (step.startedAt !== undefined ? <RunTime startedAt={step.startedAt} /> : running.length > 0 && running[0].live && <RunTime startedAt={running[0].live.startedAt} />)
+    : step.startedAt !== undefined && step.endedAt !== undefined ? formatDuration(step.endedAt - step.startedAt) : undefined;
+
+  const on = now
+    ? waiting
+      ? <span className="type-small">{waiting === 'command' ? 'needs your OK' : 'asks you'}</span>
+      : <ToolInUse calls={running} />
+    : subject && !open ? <span className="step-subject">{subject}</span> : undefined;
+  return (
+    <Step state={state} className="turn-step" time={time || undefined}
+      below={(open || (edits.length > 0 && edits.length <= EDITS_SHOWN)) && (
+        <div className="step-below">
+          {open
+            ? <Steps label={`What was done for ${step.text}`}>{done.map((entry) => <StepRow key={entry.key} step={entry} search={searchOf(entry)} decision={decisionOf(entry)} onOpened={onOpened} />)}</Steps>
+            : edits.map((entry) => <EditsAlone key={entry.key} step={entry} />)}
+        </div>
+      )}>
+      {now && instead
+        ? <span className="text-live-text">{instead}</span>
+        : done.length > 0
+          ? <button type="button" className="step-open" aria-expanded={open} onClick={() => { onOpened(); toggle(); }}>{step.text}</button>
+          : step.text}
+      {on && !(now && instead) && <> {on}</>}
+      {done.length > 0 && <ChevronRight className="step-arrow" data-open={open || undefined} aria-hidden="true" />}
+    </Step>
+  );
+}
+
+/** The changes of one edit; an edit that failed says so when the step is opened. */
+function EditsAlone({ step }: { step: WorkStep }) {
+  const { edits } = useChanges(step);
+  return edits.length > 0 && !step.failed ? <Edits step={step} /> : null;
+}
+
+/** Steps from further up, folded to their number. */
+export function Earlier({ steps, searchOf, decisionOf, onOpened }: Pick<PlanStepsProps, 'searchOf' | 'decisionOf' | 'onOpened'> & { steps: readonly WorkStep[] }) {
+  const reveal = steps.map((step) => searchOf(step)?.reveal).find(Boolean) ?? null;
+  const { open, toggle } = useDisclosure(false, reveal);
+  return (
+    <div className="work-earlier" data-open={open || undefined}>
+      <WordButton onClick={() => { onOpened(); toggle(); }} aria-expanded={open}>
+        {steps.length} earlier {steps.length === 1 ? 'step' : 'steps'}
+      </WordButton>
+      {open && (
+        <Steps label="Earlier steps">
+          {steps.map((step) => <StepRow key={step.key} step={step} search={searchOf(step)} decision={decisionOf(step)} onOpened={onOpened} />)}
+        </Steps>
+      )}
+    </div>
+  );
+}
+
+/** What the agent wrote under its plan, and what it counts. */
+function PlanNotes({ card: { note, measure } }: { card: ProgressCard }) {
+  if (!note && !measure) return null;
+  return (
+    <div className="plan-notes">
+      {measure && <p>{measureInWords(measure)}</p>}
+      {note && <Suspense fallback={<span className="whitespace-pre-wrap">{note}</span>}><ProgressNote text={note} /></Suspense>}
+    </div>
+  );
+}
+
+/** What became of asking for an update, and a plan that could not be read. */
+function PlanTrouble({ plan }: { plan: SessionPlan }) {
+  const { ask, stale, reload, card } = plan;
+  if (!stale && !ask?.message) return null;
+  return (
+    <p role="status" className="plan-notes">
+      {stale ? <>{card ? 'The plan may be out of date.' : 'The plan could not be read.'} <WordButton onClick={reload}>Retry</WordButton></> : ask?.message}
+    </p>
+  );
+}
+
+/** What one can do about a plan: ask for an update, dismiss it. It shows with the pointer or the focus. */
+function PlanActions({ plan }: { plan: SessionPlan }) {
+  const { ask, clears, dismiss } = plan;
+  return (
+    <span className="plan-actions">
+      {ask && (
+        <WordButton onClick={ask.send} disabled={ask.disabled}
+          aria-label={ask.busy ? 'Waiting for an update of the plan' : ask.again ? 'Ask again for an update of the plan' : 'Ask the agent for an update of the plan'}>
+          {ask.busy ? 'Waiting' : ask.again ? 'Ask again' : 'Ask for an update'}
+        </WordButton>
+      )}
+      <WordButton onClick={dismiss} aria-label="Dismiss the plan" title={clears ? 'Clears this plan on all your devices' : 'Hides this plan'}>Dismiss</WordButton>
+    </span>
+  );
+}
+
+const PAUSED: Record<ProgressCard['steps'][number]['status'], StepState> = { completed: 'done', in_progress: 'stopped', pending: 'next' };
+
+/** The unfinished plan of a run that is over: one line that opens to its steps. */
+export function PausedPlan({ plan }: { plan: SessionPlan }) {
+  const [open, setOpen] = useState(false);
+  const [openedAt] = useState(() => Date.now());
+  const { card } = plan;
+  if (!card) return <PlanTrouble plan={plan} />;
+  const { done, current, headline } = summarizeProgress(card);
+  const word = plan.paused ? 'Paused' : 'Plan';
+  const states = card.steps.map((step) => PAUSED[step.status]);
+  const count = card.steps.length > 0 ? `${done} of ${card.steps.length} done` : '';
+  return (
+    <section className="turn-plan" aria-label={plan.paused ? 'Paused plan' : 'Plan'}>
+      <div className="work-head">
+        <button type="button" className="work-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {states.length > 0 && states.length <= 8 && <StepLine steps={states} gap={9} still />}
+          <span className="min-w-0 truncate">{word}{headline && <>, {headline}</>}</span>
+          {count && <span className="type-mono shrink-0">{count}</span>}
+          <ChevronRight className="work-arrow" data-open={open || undefined} aria-hidden="true" />
+        </button>
+        <PlanActions plan={plan} />
+      </div>
+      <span className="sr-only" role="status">{[word, count, current?.step].filter(Boolean).join('. ')}</span>
+      {open && (
+        <div className="work-steps">
+          {card.steps.length > 0 && (
+            <Steps label="Plan">
+              {card.steps.map(({ step, status }, i) => <Step key={i} state={PAUSED[status]} className="turn-step">{step}</Step>)}
+            </Steps>
+          )}
+          <PlanNotes card={card} />
+          {card.updatedAt !== undefined && <p className="plan-notes">Updated {formatDayClock(card.updatedAt, openedAt)}</p>}
+        </div>
+      )}
+      <PlanTrouble plan={plan} />
+    </section>
+  );
+}

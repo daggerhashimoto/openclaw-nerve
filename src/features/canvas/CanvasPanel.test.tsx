@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { demoTiming as page } from '../../../server/lib/demo-timing';
-import { MessageBubble } from '../chat/MessageBubble';
+import { Transcript } from '../chat/transcript/Transcript';
 import type { ChatMsg } from '../chat/types';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer';
 import { CanvasPanel } from './CanvasPanel';
@@ -11,12 +11,12 @@ import { OpenCanvas } from './useCanvas';
 const link = '[Demo timing](' + demoTiming.path + ')';
 const open = vi.fn();
 const workspace = vi.fn();
+const env = { agentName: 'Ada', onOpenWorkspacePath: workspace };
 function bubble(overrides: Partial<ChatMsg> = {}) {
   const msg: ChatMsg = { role: 'assistant', html: '', timestamp: new Date(), rawText: link, ...overrides };
   return (
     <OpenCanvas.Provider value={open}>
-      <MessageBubble msg={msg} index={0} isCollapsed={false} isMemoryCollapsed={false}
-        onToggleCollapse={vi.fn()} onToggleMemory={vi.fn()} onOpenWorkspacePath={workspace} />
+      <Transcript messages={[msg]} env={env} />
     </OpenCanvas.Provider>
   );
 }

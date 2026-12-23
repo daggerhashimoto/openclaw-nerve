@@ -134,13 +134,6 @@ export function isBlankAssistantRow(msg: ChatMsg): boolean {
   return !(msg.rawText || '').trim() && !(msg.html || '').replace(/<[^>]*>/g, '').trim();
 }
 
-/** Whether a message should default to collapsed state */
-export function isMessageCollapsible(msg: ChatMsg): boolean {
-  const isTool = msg.role === 'tool' || msg.role === 'toolResult';
-  const isSystem = msg.role === 'system' || msg.role === 'event';
-  return isTool || isSystem;
-}
-
 /** A `sessions_send` message between two agents, as either chat shows it (see agentMessages). */
 export interface AgentMessage {
   direction: 'received' | 'sent';
@@ -171,6 +164,10 @@ export interface ToolGroupEntry {
   error?: boolean;
   /** Transcript id of the entry this call came from, when the gateway gave one. */
   entryId?: string;
+  /** The call's own id: what the live run names it by (see ChatMsg.callId). */
+  callId?: string;
+  /** Epoch ms of the entry it came in; the group carries the time of its first call. */
+  at?: number;
 }
 
 import type { ChartData } from '@/features/charts/extractCharts';
@@ -216,6 +213,10 @@ export interface ChatMsg {
   plainText?: boolean;
   /** Optimistic: message send failed */
   failed?: boolean;
+  /** On a prompt sent from this tab: a reply was on screen when it went out, so it waits for that one. */
+  midRun?: boolean;
+  /** On a notice raised here: the run on screen was stopped. `you` when Stop was pressed in this tab. */
+  stopped?: 'you' | 'elsewhere';
   /** Awaiting proof from history after the gateway response was lost. */
   unconfirmed?: boolean;
   /** Temporary ID for optimistic updates; also the idempotency key chat.send carried */
@@ -252,6 +253,8 @@ export interface ChatMsg {
   toolResult?: string;
   /** On a tool call row: the result marked the call as failed (`isError`, `is_error`). */
   toolError?: boolean;
+  /** On a tool call row: the call's own id, which the live run's frames carry too. */
+  callId?: string;
   /** Intermediate assistant message (narration between tool calls, not the final answer) */
   intermediate?: boolean;
   /**
@@ -260,6 +263,11 @@ export interface ChatMsg {
    * message tool. It is never narration, whatever tool rows follow it.
    */
   delivered?: boolean;
+  /**
+   * Where a delivered message came from. `post`: this chat's agent sent it on the way to its answer.
+   * `agent`, `subagent`, `cron`: it came by itself.
+   */
+  delivery?: { from: 'post' | 'agent' | 'subagent' | 'cron'; sessionKey?: string; name?: string };
   /** A message between this chat's agent and another one. */
   agentMessage?: AgentMessage;
   /** Extracted chart data for inline rendering */
@@ -278,7 +286,7 @@ export interface ChatMsg {
   isSystemNotification?: boolean;
   /** Short label for system notification strip (e.g. "Subagent completed: kb-fix-auth") */
   systemLabel?: string;
-  /** An ended ask_user prompt shown as a compact question-and-answer summary (see QuestionSummary). */
+  /** An ended ask_user prompt that the transcript shows as your answer, or as a question nobody answered. */
   questionSummary?: QuestionPrompt;
   /**
    * On a row from history: chat.history cut the message's words short (past 8000 characters), and

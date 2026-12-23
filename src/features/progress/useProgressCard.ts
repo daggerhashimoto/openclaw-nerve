@@ -28,6 +28,8 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
     && (!target.params.agentId || nativeAttention.progressAgentScope);
   const [card, setCard] = useState<ProgressCard | null>(null);
   const [readState, setReadState] = useState<'current' | 'updating' | 'stale'>('current');
+  // The gateway has answered, so that no card means that there is none
+  const [known, setKnown] = useState(false);
   const [retry, bumpRetry] = useReducer((n: number) => n + 1, 0);
   const minimumRevision = useRef(0);
   // A gateway event can arrive before React disables the previous card's action.
@@ -68,6 +70,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
         if (next && next.revision < minimumRevision.current) return retryRead(allowRetry);
         minimumRevision.current = next?.revision ?? 0;
         setReadState('current');
+        setKnown(true);
         setCard(next);
         if (!next && (result?.card === null || isExpiredCard(result?.card, target.key))) onClear?.();
       } catch (error) {
@@ -75,6 +78,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
         if (!transient(error)) {
           minimumRevision.current = 0;
           setReadState('current');
+          setKnown(true);
           setCard(null);
           return;
         }
@@ -131,6 +135,7 @@ export function useProgressCard(sessionKey: string, { agentId, refresh, onClear 
 
   return {
     card: enabled ? card : null,
+    known,
     stale: Boolean(enabled && readState === 'stale'),
     confirmRevision: enabled && readState === 'current' ? confirmRevision : undefined,
     reload, recheck, target,

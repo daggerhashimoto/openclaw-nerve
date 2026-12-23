@@ -92,8 +92,10 @@ export function buildUserMessage(params: {
   text: string;
   images?: ImageAttachment[];
   uploadPayload?: OutgoingUploadPayload;
+  /** A reply is on screen, so this message waits for it. */
+  midRun?: boolean;
 }): { msg: ChatMsg; tempId: string } {
-  const { text, images, uploadPayload } = params;
+  const { text, images, uploadPayload, midRun = false } = params;
   const tempId = crypto.randomUUID ? crypto.randomUUID() : 'temp-' + Date.now();
 
   const msg: ChatMsg = {
@@ -111,6 +113,7 @@ export function buildUserMessage(params: {
     uploadAttachments: uploadPayload?.descriptors,
     pending: true,
     tempId,
+    ...(midRun ? { midRun } : {}),
   };
 
   return { msg, tempId };

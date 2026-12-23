@@ -2,13 +2,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RunClock } from './RunClock';
-import { ProcessingIndicator } from './ProcessingIndicator';
-import { StreamingMessage } from './StreamingMessage';
+import type { TranscriptRun } from '../transcript/run';
+import { Transcript } from '../transcript/Transcript';
 import { RetryTurn } from './RetryTurn';
 
 const NOW = 1_797_959_346_000;
 const retry = { message: 'Provider temporarily unavailable. Retrying in 15s (5/8).', retryAt: NOW + 15_000 };
-const visible = () => document.querySelector('[aria-hidden="true"]:not(.pane):not(.pane *)')?.textContent;
+const visible = () => screen.getByRole('listitem').querySelector('.step-words [aria-hidden="true"]')?.textContent;
+const asked = { msgId: 'h-1', role: 'user' as const, html: '', rawText: 'go', timestamp: new Date(NOW - 60_000) };
+const running = (more: Partial<TranscriptRun> = {}) => (
+  <Transcript messages={[asked]} env={{ agentName: 'Ada' }}
+    run={{ startedAt: NOW - 60_000, stage: 'thinking', stream: { html: '' }, text: '', activityLog: [], lastEventAt: NOW, ...more }} />
+);
 
 describe('while a model provider fails', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW); });
@@ -17,7 +22,7 @@ describe('while a model provider fails', () => {
   const under = (ui: React.ReactNode) => <RunClock start={NOW - 60_000} visible>{ui}</RunClock>;
 
   it('counts down under the message in place of "Thinking", and says it once to a screen reader', () => {
-    render(under(<ProcessingIndicator stage="thinking" lastEventTimestamp={NOW} retry={retry} />));
+    render(under(running({ retry })));
     expect(screen.queryByText('Thinking')).toBeNull();
     expect(screen.getByText(retry.message, { selector: '.sr-only' })).toBeInTheDocument();
     pass(5_000);
@@ -28,23 +33,22 @@ describe('while a model provider fails', () => {
   });
 
   it('says how long the model has been silent, but not while a wait is still counting', () => {
-    const { rerender } = render(under(<ProcessingIndicator stage="thinking" lastEventTimestamp={NOW} />));
+    const { rerender } = render(under(running()));
     expect(screen.queryByText(/Still working/)).toBeNull();
     pass(35_000);
     expect(screen.getByText(/Still working, last update/)).toHaveTextContent('Still working, last update 35s ago');
     const late = { message: 'Retrying in 60s.', retryAt: NOW + 60_000 };
-    rerender(under(<ProcessingIndicator stage="thinking" lastEventTimestamp={NOW} retry={late} />));
+    rerender(under(running({ retry: late })));
     expect(screen.queryByText(/Still working/)).toBeNull();
     pass(60_000);
     expect(screen.getByText(/Still working/)).toHaveTextContent('35s ago');
   });
 
-  it('does not say "Writing" over words that wait for another try, and notices a model that stops mid-sentence', () => {
-    const { rerender } = render(under(<StreamingMessage html="<p>Half a sen</p>" lastEventTimestamp={NOW} retry={retry} />));
-    expect(screen.queryByText('Writing')).toBeNull();
+  it('says the wait above words that wait for another try, and notices a model that stops mid-sentence', () => {
+    const { rerender } = render(under(running({ retry, stage: 'streaming', text: 'Half a sen' })));
     expect(visible()).toBe(retry.message);
-    rerender(under(<StreamingMessage html="<p>Half a sen</p>" lastEventTimestamp={NOW} />));
-    expect(screen.getByText('Writing')).toBeInTheDocument();
+    rerender(under(running({ stage: 'streaming', text: 'Half a sen' })));
+    expect(screen.queryByRole('listitem')).toBeNull();
     pass(40_000);
     expect(screen.getByText(/Still working/)).toHaveTextContent('40s ago');
   });

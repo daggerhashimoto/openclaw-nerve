@@ -1,40 +1,36 @@
-/** Tests for DiffView with the real highlighter. */
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { render } from '@testing-library/react';
 import { DiffView } from './DiffView';
 
-const JSDOC = ['/**', ' * Adds two numbers.', ' * @param a first', ' */', 'export const add = 1;'].join('\n');
+const lines = (root: HTMLElement) => [...root.querySelectorAll('.well-line')].map((line) => line.textContent);
 
 describe('DiffView', () => {
-  it('colours every line of a multi-line comment on both sides', () => {
-    const { container } = render(
-      <DiffView oldText={JSDOC} newText={JSDOC.replace('1;', '2;')} filePath="src/add.ts" />,
-    );
-
-    for (const panel of ['.diff-panel-old', '.diff-panel-new']) {
-      const codes = container.querySelectorAll(`${panel} .diff-line code`);
-      // Four unchanged comment lines, then the changed line (a removed and an added row on both sides).
-      expect(codes).toHaveLength(6);
-      for (let i = 0; i < 4; i++) {
-        expect(codes[i].querySelector('.hljs-comment')).not.toBeNull();
-      }
-      expect(codes[4].querySelector('.hljs-comment')).toBeNull();
-    }
+  it('stands the lines in one column, marked by what became of them', () => {
+    const { container } = render(<DiffView oldText={'a\nb\nc'} newText={'a\nx\nc\nd'} filePath="src/a.ts" />);
+    expect(lines(container)).toEqual([' a', '-b', '+x', ' c', '+d']);
+    expect([...container.querySelectorAll<HTMLElement>('.well-line')].map((line) => line.dataset.change)).toEqual([undefined, 'removed', 'added', undefined, 'added']);
+    expect(screen.getByLabelText('2 added, 1 removed')).toHaveTextContent('+2 -1');
+    expect(screen.getByText('src/a.ts')).toBeInTheDocument();
   });
 
-  it('shows entity text in both sides of a diff literally', () => {
-    const { container } = render(
-      <DiffView oldText={'const s = "&lt;div&gt;";'} newText={'const s = "&lt;p&gt; & more";'} filePath="src/s.ts" />,
-    );
-    const old = [...container.querySelectorAll('.diff-panel-old .diff-line code')].map((c) => c.textContent);
-    const next = [...container.querySelectorAll('.diff-panel-new .diff-line code')].map((c) => c.textContent);
-    expect(old).toContain('const s = "&lt;div&gt;";');
-    expect(next).toContain('const s = "&lt;p&gt; & more";');
+  it('shows entities and markup literally', () => {
+    const { container } = render(<DiffView oldText={'const s = "&lt;div&gt;";'} newText={'const s = "<b>p</b> & more";'} />);
+    expect(lines(container)).toEqual(['-const s = "&lt;div&gt;";', '+const s = "<b>p</b> & more";']);
+    expect(container.querySelector('b')).toBeNull();
   });
 
-  it('shows entity text literally in a file with no known language', () => {
-    const { container } = render(<DiffView oldText={'a &lt; b'} newText={'a &gt; b & c'} filePath="notes.unknownext" />);
-    const old = [...container.querySelectorAll('.diff-panel-old .diff-line code')].map((c) => c.textContent);
-    expect(old).toContain('a &lt; b');
+  it('folds what did not change, and opens it when pressed', () => {
+    const before = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
+    const { container } = render(<DiffView oldText={before} newText={before.replace('line 15', 'new')} />);
+    expect(lines(container)).toHaveLength(10);
+    fireEvent.click(screen.getByRole('button', { name: '12 unchanged lines' }));
+    expect(lines(container)).toHaveLength(21);
+  });
+
+  it('shows the start of a long one, and all of it when pressed', () => {
+    const { container } = render(<DiffView oldText="" newText={Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n')} />);
+    expect(lines(container)).toHaveLength(61);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 200 lines' }));
+    expect(lines(container)).toHaveLength(200);
   });
 });

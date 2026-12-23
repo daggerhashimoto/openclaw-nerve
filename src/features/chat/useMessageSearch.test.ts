@@ -21,6 +21,12 @@ describe('useMessageSearch', () => {
     expect(search([msg({ rawText: 'Hello there' }), msg({ rawText: 'other' })], 'HELLO')).toEqual([0]);
   });
 
+  it('does not look in what the gateway put around a prompt', () => {
+    const cron = msg({ rawText: '[cron:abc-1 Morning check] Look at the inbox.\nCurrent time: Monday, May 20, 2026\nReference UTC: x\n\nUse the message tool.' });
+    expect(search([cron], 'inbox')).toEqual([0]);
+    expect(search([cron], 'message tool')).toEqual([]);
+  });
+
   it('finds a tool row by the text of its result', () => {
     const messages = [
       msg({ rawText: 'hi' }),

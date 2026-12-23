@@ -1101,6 +1101,13 @@ html[data-theme="light"] {
       field-sizing: content;
     }
   }
+  /* A finger gets 44 of height, and the sentence stays as it is */
+  @media (pointer: coarse) {
+    .setting-text {
+      padding-block: max(0px, (44px - 1lh) / 2);
+      margin-block: min(0px, (1lh - 44px) / 2);
+    }
+  }
   /* The line is this field's focus mark, as in every field */
   .setting:has(> .setting-text:focus-visible) {
     background-color: var(--color-picked);

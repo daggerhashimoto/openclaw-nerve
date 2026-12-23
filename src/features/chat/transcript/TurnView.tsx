@@ -98,7 +98,7 @@ function CameFrom({ row }: { row: ChatMsg }) {
   return (
     <p className="turn-under">
       {from && party?.listed && from !== sessionKey && onOpenSession
-        ? <button type="button" className="turn-from" onClick={() => onOpenSession(from)}>{words}</button>
+        ? <button type="button" className="turn-from reach" onClick={() => onOpenSession(from)}>{words}</button>
         : words}
     </p>
   );

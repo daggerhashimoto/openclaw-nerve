@@ -83,10 +83,11 @@
     justify-content: space-between;
   }
 
+  /* It gives way before the box under it does */
   .chat-view {
     position: relative;
     display: flex;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 0;
     flex-direction: column;
   }
@@ -829,6 +830,19 @@
       bottom: 0;
       flex-direction: row;
       background-color: var(--color-background);
+    }
+  }
+  /* A finger needs 44: the lines of the work stand that far apart, and what opens takes the whole height of its line */
+  @media (pointer: coarse) {
+    .work-line {
+      min-height: max(44px, calc(28 * var(--u)));
+    }
+    .work-steps .steps {
+      --step-gap: 44;
+    }
+    /* A name inside the line is too small to hit. The line opens, and in there the file has the room */
+    .work-line .step-file {
+      pointer-events: none;
     }
   }
   /* No pointer rests anywhere: what it would bring stands there */

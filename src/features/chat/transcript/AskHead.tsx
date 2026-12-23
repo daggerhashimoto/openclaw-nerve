@@ -83,7 +83,7 @@ function WhoAsked({ row }: { row: ChatMsg }) {
   return (
     <p className="turn-under">
       {opens
-        ? <button type="button" className="turn-from" onClick={() => onOpenSession(from)} title={`Open ${name}’s chat`}>From {name}{where}</button>
+        ? <button type="button" className="turn-from reach" onClick={() => onOpenSession(from)} title={`Open ${name}’s chat`}>From {name}{where}</button>
         : <>From {name}{where}</>}
     </p>
   );

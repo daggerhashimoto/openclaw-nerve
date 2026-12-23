@@ -92,7 +92,7 @@ function Planned({ step, searchOf, decisionOf, instead, waiting, onOpened }: Pla
       {now && instead
         ? <span className="text-live-text">{instead}</span>
         : done.length > 0
-          ? <button type="button" className="step-open" aria-expanded={open} onClick={() => { onOpened(); toggle(); }}>{step.text}</button>
+          ? <button type="button" className="step-open reach" aria-expanded={open} onClick={() => { onOpened(); toggle(); }}>{step.text}</button>
           : step.text}
       {on && !(now && instead) && <> {on}</>}
       {done.length > 0 && <ChevronRight className="step-arrow" data-open={open || undefined} aria-hidden="true" />}

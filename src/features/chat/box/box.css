@@ -1,18 +1,32 @@
 /* The message box: one plate at the foot of a chat. What the agent needs opens inside it, above the
    field. --u is one design pixel; --box-lead is the first column, which lines up with the transcript. */
 @layer components {
+  /* As high as what is open in it, and never higher than the column: then what the agent needs scrolls, and
+     the field with its buttons stays */
   .chat-foot {
     --box-lead: calc(63 * var(--u));
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
     padding: calc(20 * var(--u)) calc(24 * var(--u)) calc(24 * var(--u));
   }
   .chat-foot:has(> .lamp-strip) {
     padding-top: calc(14 * var(--u));
   }
   .chat-foot > :is(.box, .lamp-strip) {
+    width: 100%;
     max-width: calc(840 * var(--u));
   }
   .box {
     position: relative;
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .box > * {
+    flex: none;
   }
 
   /* What was just done with a task, above the rule */
@@ -52,6 +66,10 @@
   }
 
   /* === What the agent needs === */
+  .box > .box-need {
+    flex: 0 1 auto;
+    min-height: calc(72 * var(--u));
+  }
   .box-need {
     display: grid;
     grid-template-columns: var(--box-lead) minmax(0, 1fr);
@@ -393,6 +411,14 @@
     justify-content: flex-end;
     gap: calc(2 * var(--u));
     margin-left: auto;
+  }
+  /* Large words on a small phone: the buttons need the first column as well, and a second line if that is not enough */
+  @container chat (max-width: 18rem) {
+    .box-bar {
+      flex-wrap: wrap;
+      row-gap: calc(6 * var(--u));
+      padding-left: calc(8 * var(--u));
+    }
   }
   .box-end > .tool {
     flex: 0 1 auto;

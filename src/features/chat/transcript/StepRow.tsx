@@ -58,7 +58,7 @@ export function Words({ parts, query, asLinks = true, spoken = true }: {
     const words = <SearchHighlight text={part.text} query={query} />;
     if (part.kind === 'text') return <span key={i} aria-hidden={!spoken || undefined}>{words}</span>;
     if (part.kind === 'file' && asLinks && onOpenWorkspacePath) {
-      return <button key={i} type="button" className="step-subject step-file" title={part.path} aria-label={spoken ? undefined : `Open ${part.text}`} onClick={() => void onOpenWorkspacePath(part.path)}>{words}</button>;
+      return <button key={i} type="button" className="step-subject step-file reach" title={part.path} aria-label={spoken ? undefined : `Open ${part.text}`} onClick={() => void onOpenWorkspacePath(part.path)}>{words}</button>;
     }
     return <span key={i} className="step-subject" aria-hidden={!spoken || undefined}>{words}</span>;
   });
@@ -92,7 +92,7 @@ function Openable({ step, state, words, on, time, inside, under, reveal, title, 
     >
       {inside
         ? (
-          <button type="button" data-row-key={step.key} className="step-open" aria-expanded={open} title={title}
+          <button type="button" data-row-key={step.key} className="step-open reach" aria-expanded={open} title={title}
             onClick={() => { onOpened?.(); toggle(); }}>
             {words}
           </button>
